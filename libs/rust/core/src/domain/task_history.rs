@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::task_marks::{add_agent_marks, checkpoint_slot};
-use super::task_results::checkpoint_results;
+use super::task_results::{checkpoint_results, filter_task_files};
 use super::tasks::{checkpoint_page, named_checkpoint, readable_task, task_in_space};
 use super::{Checkpoint, PageOptions, PageSizeError, TaskError, TaskTarget};
 use crate::entity::space_task;
@@ -89,6 +89,18 @@ pub async fn read_task_history(
             };
             let tx = handle.transaction();
             let mut history = history_page(tx, (caller, state.settings()), &task, &page).await?;
+            filter_task_files(
+                (state, caller),
+                handle,
+                &task.space_id.to_string(),
+                &mut Vec::new(),
+                history
+                    .items
+                    .iter_mut()
+                    .filter_map(|checkpoint| checkpoint.result.as_mut())
+                    .map(|snapshot| &mut snapshot.result),
+            )
+            .await?;
             let slots = history.items.iter_mut().map(checkpoint_slot).collect();
             add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
             Ok(history)

@@ -61,7 +61,7 @@ pub(super) fn awaits_plugin(row: &agent_sign_in::Model) -> bool {
     sign_in_tool(row).is_some_and(has_plugin) && row.renewal_token_hash.is_none()
 }
 
-/// Claude Code's plugin hooks pause while it is connected to a second organization, runs aside.
+/// Claude Code is offered the plugin only while it is connected to one organization, runs aside.
 pub(super) fn holds_second_organization(
     rows: &[agent_sign_in::Model],
     tenant: Uuid,

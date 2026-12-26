@@ -1,8 +1,8 @@
 use lorebay_types::INDEXED_LINE_CEILING;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, blob, blob_null, boolean, boolean_null, text, text_null, text_uniq,
-    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
+    big_integer, blob, blob_null, boolean, boolean_null, json_binary_null, text, text_null,
+    text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -469,7 +469,7 @@ fn agent() -> TableCreateStatement {
         .col(text(Agent::Name))
         .col(text(Agent::NameKey))
         .col(text_null(Agent::RefusalCode))
-        .col(text_null(Agent::RefusalDetail))
+        .col(json_binary_null(Agent::RefusalValues))
         .col(text_null(Agent::VendorCode))
         .col(text(Agent::VendorName))
         .col(timestamp_with_time_zone_null(Agent::DisconnectedAt))

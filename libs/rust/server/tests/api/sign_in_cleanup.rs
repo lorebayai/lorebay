@@ -21,6 +21,7 @@ use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
@@ -31,7 +32,8 @@ use crate::auth_boundary::{
     with_mounted_users,
 };
 use crate::helpers::{
-    Fixture, Records, TestUsersFileAccountMap, recording_library, write_users_file,
+    Fixture, Records, TestUsersFileAccountMap, recording_library, users_file_builder,
+    write_users_file,
 };
 
 use crate::helpers::cli_credentials;
@@ -41,7 +43,7 @@ const DAY: Duration = Duration::from_secs(86_400);
 #[tokio::test]
 async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth, _| {
+    with_cleanup_auth(&fixture, async |mut auth| {
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let hidden_client = seed_deleted_tenant_rows(&auth).await?;
@@ -91,6 +93,33 @@ async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
     .await
     .unwrap();
     fixture.close().await;
+}
+
+async fn with_cleanup_auth(
+    fixture: &Fixture,
+    run: impl AsyncFnOnce(AuthState) -> Result<()>,
+) -> Result<()> {
+    let mut config = fixture.config.clone();
+    config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let (send, receive) = oneshot::channel();
+    let _router = users_file_builder(config)
+        .on_accounts(|auth| {
+            Box::pin(async move {
+                send.send(auth)
+                    .map_err(|_| anyhow::anyhow!("auth receiver closed"))
+            })
+        })
+        .build()
+        .await?;
+    let auth = receive.await?;
+    let database = auth.database.clone();
+    let result = run(auth).await;
+    database.connection().clone().close().await?;
+    result
 }
 
 async fn run_cleanup(auth: &AuthState) -> Result<lorebay_auth::RemovedCredentials> {

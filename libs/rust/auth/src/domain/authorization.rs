@@ -14,6 +14,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
     RateLimitReservation, RecordedOutcome, TransactionHit, claim_write,
 };
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use thiserror::Error;
@@ -35,6 +36,7 @@ use super::{primary_key, random_id};
 use crate::AuthState;
 use crate::domain::stored::{millis, require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
+use crate::messages;
 use crate::rate_limit::AGENT_SIGN_IN_START_PREFIX;
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
@@ -55,7 +57,7 @@ pub(crate) enum AuthorizationError {
     AccountDeleted,
     #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
-    #[error("Agent name must be at most {AGENT_NAME_MAX_CHARS} characters.")]
+    #[error("{}", self.message().english())]
     AgentNameTooLong,
     #[error("This app can't connect.")]
     AppRefused {
@@ -76,9 +78,9 @@ pub(crate) enum AuthorizationError {
     InvalidTarget,
     #[error("Sign-in request was not found")]
     NotFound,
-    #[error("This tool already says whether it posts.")]
+    #[error("{}", self.message().english())]
     PostsFixed,
-    #[error("Choose whether this agent posts.")]
+    #[error("{}", self.message().english())]
     PostsRequired,
     #[error(transparent)]
     Tenant(#[from] TenantError),
@@ -98,8 +100,45 @@ pub(crate) enum AuthorizationError {
     #[error("Unauthorized")]
     Unauthorized,
     /// Names the signed-in account by its email, or its username where it has none.
-    #[error("You're signed in as {0}. This account can't use this connection.")]
+    #[error("{}", self.message().english())]
     WrongAccount(String),
+}
+
+impl AuthorizationError {
+    /// The refusal's words for a sentence this type owns; empty for one worded elsewhere.
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::AgentNameTooLong => message!(
+                messages,
+                "auth-validation-failed-agent-name-too-long",
+                max = MessageValue::Count(i64::try_from(AGENT_NAME_MAX_CHARS).unwrap_or(i64::MAX))
+            ),
+            Self::InvalidParameter(_) => {
+                message!(messages, "auth-validation-failed-authorization-parameter")
+            }
+            Self::PostsFixed => message!(messages, "auth-validation-failed-posts-fixed"),
+            Self::PostsRequired => message!(messages, "auth-validation-failed-posts-required"),
+            Self::WrongAccount(account) => message!(
+                messages,
+                "sign-in-wrong-account",
+                account = MessageValue::Text(account.clone())
+            ),
+            Self::AccountDeleted
+            | Self::AccountStopped
+            | Self::AppRefused { .. }
+            | Self::Caller(_)
+            | Self::Database(_)
+            | Self::Idempotency(_)
+            | Self::Internal(_)
+            | Self::InvalidTarget
+            | Self::NotFound
+            | Self::Tenant(_)
+            | Self::TooManyAppChecks { .. }
+            | Self::TooManyConnects { .. }
+            | Self::TooManySignIns { .. }
+            | Self::Unauthorized => Message::default(),
+        }
+    }
 }
 
 impl From<AccessError> for AuthorizationError {

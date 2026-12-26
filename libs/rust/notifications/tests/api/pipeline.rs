@@ -43,10 +43,10 @@ use super::helpers::{
 };
 
 #[tokio::test]
-async fn pipeline_resyncs_committed_recipients_when_outbox_is_empty() -> Result<()> {
+async fn pipeline_resyncs_surviving_recipients_when_outbox_is_empty() -> Result<()> {
     with_database(async |db| {
-        resync_parts(db, None, &[500, 502]).await?;
-        resync_parts(db, Some(501..=1000), &[500, 1000, 1002]).await
+        resync_parts(db, None, &[2]).await?;
+        resync_parts(db, Some(1..=1), &[2]).await
     })
     .await
 }

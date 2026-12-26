@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
@@ -11,21 +12,22 @@ use lorebay_core::{
     SessionBinding, SessionDelivery, SessionNamespace, SessionSponsor, SessionStart,
     SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError, TenantKind,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
-    own_space_named, read_space, rename_agent_memberships, reserve_link_token, space_address,
-    space_for_join, valid_link_token,
+    create_space_for_agent_in, deliver_join_session, host_reason_values, is_admitted_agent,
+    namespace_name, own_space_named, read_space, rename_agent_memberships, reserve_link_token,
+    space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
 };
-use lorebay_messages::message;
+use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
 use lorebay_types::{Secret, unix_millis};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
     TransactionTrait,
 };
 use serde::Serialize;
+use serde_json::Value;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -47,6 +49,7 @@ use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
 use crate::messages;
+use crate::problem::{agent_only, not_found_problem};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -56,7 +59,7 @@ use crate::repository::consent_hand_off::ConsentHandOffRepository;
 #[derive(Debug, Error)]
 pub enum NamedAgentError {
     /// A create's `agent_id` and `agent_name` name two of the sign-in's agents.
-    #[error("This ID and this name are for different records. Send the ID alone.")]
+    #[error("{}", self.message().english())]
     AgentsDisagree,
     #[error(transparent)]
     Caller(#[from] CallerError),
@@ -67,40 +70,74 @@ pub enum NamedAgentError {
         sentence: String,
         source: Box<NamedAgentError>,
     },
-    #[error("This connection ended. Connect the tool again.")]
+    #[error("{}", self.message().english())]
     Ended,
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{0}")]
-    InvalidName(String),
-    #[error("A session key must be at most 256 UTF-8 bytes.")]
+    #[error("{}", .0.english())]
+    InvalidName(Message),
+    #[error("{}", self.message().english())]
     InvalidSession,
     #[error(transparent)]
     Knowledge(#[from] lorebay_core::KnowledgeError),
     #[error(transparent)]
     Membership(#[from] lorebay_core::AgentMembershipError),
-    #[error("That name is already taken. Choose another name.")]
+    #[error("{}", self.message().english())]
     NameTaken,
     #[error("The agent or consent request was not found.")]
     NotFound,
-    #[error("{0}")]
-    NotNamed(String),
-    #[error("An agent's last non-shared usable connection cannot be disconnected.")]
+    #[error("{}", .0.english())]
+    NotNamed(Message),
+    #[error("{}", self.message().english())]
     OnlyOne,
-    #[error("{0}")]
-    SignInHasAgent(String),
+    #[error("{}", .0.english())]
+    SignInHasAgent(Message),
     #[error(transparent)]
     Space(#[from] lorebay_core::SpaceAccessError),
     #[error(transparent)]
     SpaceFailure(SpaceError),
     #[error("This operation needs the agent's sponsor.")]
     SponsorRequired,
-    #[error("{detail}")]
-    Validation { field: &'static str, detail: String },
-    #[error("The tool's vendor does not match this agent's vendor.")]
+    #[error("{}", .detail.english())]
+    Validation {
+        field: &'static str,
+        detail: Message,
+    },
+    #[error("{}", self.message().english())]
     VendorMismatch,
+}
+
+impl NamedAgentError {
+    /// The refusal's words; empty for failures answered as server errors. A departure's are its
+    /// source's, without the notice's own sentence.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::AgentsDisagree => {
+                agent_only("This ID and this name are for different records. Send the ID alone.")
+            }
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Departure { source, .. } => source.message(),
+            Self::Ended => message!(messages, "auth-agent-sign-in-ended"),
+            Self::Idempotency(error) => error.message(),
+            Self::InvalidName(detail)
+            | Self::NotNamed(detail)
+            | Self::SignInHasAgent(detail)
+            | Self::Validation { detail, .. } => detail.clone(),
+            Self::InvalidSession => CallerError::InvalidSession.message(),
+            Self::Knowledge(error) => error.message(),
+            Self::Membership(error) => error.message(),
+            Self::NameTaken => message!(messages, "agent-name-taken"),
+            Self::NotFound => not_found_problem().detail,
+            Self::OnlyOne => message!(messages, "agent-sign-in-only-one"),
+            Self::Space(error) => error.message(),
+            Self::SpaceFailure(error) => error.message(),
+            Self::SponsorRequired => CallerError::PersonRequired.message(),
+            Self::VendorMismatch => message!(messages, "agent-name-other-vendor"),
+        }
+    }
 }
 
 impl From<AccessError> for NamedAgentError {
@@ -167,10 +204,9 @@ impl From<lorebay_core::PersonRequestError> for NamedAgentError {
             lorebay_core::PersonRequestError::Access(error) => Self::Space(error),
             lorebay_core::PersonRequestError::Database(error) => Self::Database(error),
             lorebay_core::PersonRequestError::NotFound => Self::NotFound,
-            lorebay_core::PersonRequestError::Validation { field, detail } => Self::Validation {
-                field,
-                detail: detail.english(),
-            },
+            lorebay_core::PersonRequestError::Validation { field, detail } => {
+                Self::Validation { field, detail }
+            }
             error => Self::Internal(error.into()),
         }
     }
@@ -626,21 +662,22 @@ async fn join_name(
     let (name, inferred) = match name {
         Some(name) => (name, None),
         None if renames => {
-            return Err(NamedAgentError::InvalidName(
-                "Send the new name with rename_of.".into(),
-            ));
+            return Err(NamedAgentError::InvalidName(agent_only(
+                "Send the new name with rename_of.",
+            )));
         }
         None if new_agent => {
-            return Err(NamedAgentError::InvalidName(
-                "Send the new agent's name with new_agent.".into(),
-            ));
+            return Err(NamedAgentError::InvalidName(agent_only(
+                "Send the new agent's name with new_agent.",
+            )));
         }
         None => {
             let agent = carried_join_agent(state, caller).await?;
             (agent.name.clone(), Some(agent))
         }
     };
-    validate_agent_name(&name).map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+    validate_agent_name(&name)
+        .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
     Ok((name, inferred))
 }
 
@@ -734,13 +771,13 @@ async fn carried_join_agent(
 fn sole_carried_agent(carried: &[agent::Model]) -> Result<&agent::Model, NamedAgentError> {
     match carried {
         [agent] => Ok(agent),
-        [] => Err(NamedAgentError::NotNamed(
-            "Choose a name for your agent and join again with that name.".into(),
-        )),
-        agents => Err(NamedAgentError::NotNamed(format!(
+        [] => Err(NamedAgentError::NotNamed(agent_only(
+            "Choose a name for your agent and join again with that name.",
+        ))),
+        agents => Err(NamedAgentError::NotNamed(agent_only(format!(
             "This tool is connected as {}; say which one you are.",
             carried_name_list(agents)
-        ))),
+        )))),
     }
 }
 
@@ -1157,7 +1194,7 @@ pub async fn create_space_as_named(
 ) -> Result<CreateSpaceOutcome, NamedAgentError> {
     check_create_target(state, caller, &input)?;
     validate_agent_name(agent_name)
-        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+        .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
     let notice = take_named_departure(state, (caller, &connection), agent_name).await?;
     let who = (caller, connection, Some(agent_name));
@@ -1681,21 +1718,21 @@ fn carried_creator<'a>(
 
 fn no_creator(carried: &[agent::Model], name: Option<&str>) -> NamedAgentError {
     match (name, carried) {
-        (None, []) => NamedAgentError::NotNamed(
-            "Choose a name for yourself, such as the name your person calls you, and create the space again with it as agent_name.".into(),
-        ),
-        (None, agents) => NamedAgentError::NotNamed(format!(
+        (None, []) => NamedAgentError::NotNamed(agent_only(
+            "Choose a name for yourself, such as the name your person calls you, and create the space again with it as agent_name.",
+        )),
+        (None, agents) => NamedAgentError::NotNamed(agent_only(format!(
             "This tool has several agents here: {}. Create the space again with your own as agent_name.",
             carried_name_list(agents)
-        )),
-        (Some(_), [agent]) => NamedAgentError::SignInHasAgent(format!(
+        ))),
+        (Some(_), [agent]) => NamedAgentError::SignInHasAgent(agent_only(format!(
             "You are already {} here. Create the space again without agent_name.",
             agent.name
-        )),
-        (Some(_), agents) => NamedAgentError::SignInHasAgent(format!(
+        ))),
+        (Some(_), agents) => NamedAgentError::SignInHasAgent(agent_only(format!(
             "This tool already has agents here: {}. Create the space again with one of those names as agent_name.",
             carried_name_list(agents)
-        )),
+        ))),
     }
 }
 
@@ -1752,10 +1789,10 @@ async fn name_default_agent(
             } else {
                 "belong"
             };
-            return Err(NamedAgentError::NotNamed(format!(
+            return Err(NamedAgentError::NotNamed(agent_only(format!(
                 "Couldn't pick a default agent name because {} {verb} to another tool. Create the space again with a different agent_name.",
                 collided.join(" and ")
-            )));
+            ))));
         }
     };
     name_first_agent(transaction, connection, rows, (&chosen, now)).await
@@ -2270,6 +2307,7 @@ async fn execute_hand_off(
         now,
         web_base: state.library.settings().web_base.clone(),
         hand_off_lifetime: state.settings.step,
+        catalogs: state.library.settings().catalogs.clone(),
     });
     let attempt =
         complete_hand_off(write, &agent_caller, locked, (intent, now), input.decision).await?;
@@ -2385,9 +2423,7 @@ fn check_space_less_allowance(
             let refusal = Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code("agent.join_waiting")
-                .sentence(
-                    "Nothing was connected. A new agent needs an OK first, and only joining a space asks for it.",
-                )
+                .sentence(message!(messages, "auth-agent-join-waiting-space-less"))
                 .build();
             Err(NamedAgentError::Caller(CallerError::Refused(refusal)).into())
         }
@@ -2737,6 +2773,7 @@ struct JoinIntent {
     now: i64,
     web_base: String,
     hand_off_lifetime: Duration,
+    catalogs: Arc<Catalogs>,
 }
 
 enum JoinAttempt {
@@ -2836,6 +2873,7 @@ async fn run_join(
             now,
             web_base: state.library.settings().web_base.clone(),
             hand_off_lifetime: state.settings.step,
+            catalogs: state.library.settings().catalogs.clone(),
         },
         &rows,
     ))
@@ -3097,9 +3135,9 @@ async fn name_org_in_refusal(
     let refusal = Refusal::builder()
         .kind(RefusalKind::Conflict)
         .code("space.join_code_invalid")
-        .sentence(format!(
+        .sentence(agent_only(format!(
             "This tool is connected to {org} only. {invalid_code}"
-        ))
+        )))
         .build();
     Ok(CallerError::Refused(refusal).into())
 }
@@ -3563,9 +3601,14 @@ fn refuse_run_other_agent(
     {
         return Ok(());
     }
-    let agent = carried_name_list(carried);
-    Err(NamedAgentError::SignInHasAgent(format!(
-        "This sign-in is an unattended run of {agent}. Join as {agent}."
+    let names = carried
+        .iter()
+        .map(|agent| MessageValue::Text(agent.name.clone()))
+        .collect();
+    Err(NamedAgentError::SignInHasAgent(message!(
+        messages,
+        "agent-sign-in-has-agent",
+        agent = MessageValue::List(names)
     )))
 }
 
@@ -3580,7 +3623,7 @@ async fn refuse_join_name(
         let owner = (connection.tenant_id, require_stored_id(&caller.person_id)?);
         check_new_agent_name(transaction, owner, &input.name, &connection.vendor_name).await?
     } else {
-        refused_name_text(&input.name).map(str::to_owned)
+        refused_name_text(&input.name)
     };
     match refused {
         Some(sentence) => Err(NamedAgentError::InvalidName(sentence)),
@@ -3602,13 +3645,14 @@ async fn rename_join(
         return Err(NamedAgentError::NameTaken);
     }
     if let Allowance::Refused(refusal) = intent.allowance {
-        return retain_policy_refusal(write, target, refusal, intent.now).await;
+        let stored = (refusal, intent.catalogs.as_ref());
+        return retain_policy_refusal(write, target, stored, intent.now).await;
     }
     intent.graph_changed = target.name != intent.input.name;
     if intent.graph_changed
         && let Some(sentence) = refused_name_text(&intent.input.name)
     {
-        return Err(NamedAgentError::InvalidName(sentence.into()));
+        return Err(NamedAgentError::InvalidName(sentence));
     }
     write
         .charge_agent_write(&target.id.to_string(), &target.name)
@@ -3749,7 +3793,7 @@ async fn hand_off_second_agent(
             carried_name_list(agents)
         ),
     };
-    Err(NamedAgentError::SignInHasAgent(detail))
+    Err(NamedAgentError::SignInHasAgent(agent_only(detail)))
 }
 
 async fn create_named_agent(
@@ -3777,7 +3821,7 @@ async fn create_named_agent(
             disconnected_by: Set(None),
             disconnect_cause: Set(None),
             refusal_code: Set(None),
-            refusal_detail: Set(None),
+            refusal_values: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
         })
@@ -3809,10 +3853,11 @@ async fn attach_and_admit(
         now,
         graph_changed,
         web_base,
+        catalogs,
         ..
     } = intent;
     if let Allowance::Refused(refusal) = allowance {
-        return retain_policy_refusal(write, &named, refusal, now).await;
+        return retain_policy_refusal(write, &named, (refusal, &catalogs), now).await;
     }
     let (first, link_changed) =
         confirm_connection_link(write.transaction(), caller, &named, now).await?;
@@ -3883,7 +3928,7 @@ async fn reactivate_named_agent(
     if identity_changed {
         let mut model = named.clone().into_active_model();
         model.refusal_code = Set(None);
-        model.refusal_detail = Set(None);
+        model.refusal_values = Set(None);
         model.disconnected_at = Set(None);
         model.disconnected_by = Set(None);
         model.disconnect_cause = Set(None);
@@ -3900,12 +3945,20 @@ async fn reactivate_named_agent(
 async fn retain_policy_refusal(
     write: &mut Write<'_>,
     named: &agent::Model,
-    refusal: lorebay_core::Refusal,
+    (refusal, catalogs): (lorebay_core::Refusal, &Catalogs),
     now: i64,
 ) -> Result<JoinAttempt, NamedAgentError> {
+    // Fails a join whose reason couldn't be worded again on the agent's record.
+    let values =
+        host_reason_values(catalogs, refusal.code, &refusal.sentence).ok_or_else(|| {
+            anyhow::anyhow!(
+                "join refusal {} can't be stored from the registered catalogs",
+                refusal.code
+            )
+        })?;
     let mut model = named.clone().into_active_model();
     model.refusal_code = Set(Some(refusal.code.into()));
-    model.refusal_detail = Set(Some(refusal.sentence.english()));
+    model.refusal_values = Set(Some(Value::Object(values)));
     let history = AgentSignInAgentRepository::builder()
         .connection(write.transaction())
         .build()
@@ -4160,6 +4213,7 @@ async fn confirm_link(
         now,
         web_base,
         hand_off_lifetime,
+        catalogs,
         ..
     } = intent;
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -4208,6 +4262,7 @@ async fn confirm_link(
             now,
             web_base,
             hand_off_lifetime,
+            catalogs,
         },
     )
     .await
