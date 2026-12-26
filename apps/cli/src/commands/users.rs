@@ -1,3 +1,4 @@
+use lorebay_types::{Reference, ReferenceError, is_id_shaped};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 use url::form_urlencoded;
@@ -8,13 +9,13 @@ use crate::agent_shell;
 use crate::args::{OrgRole, OutputMode, PersonCommand, ServerCommand};
 use crate::constants::{
     NAMESPACES, NOT_FOUND_GENERIC, PERSON_GROUP, SERVER_GROUP, SERVER_SETTINGS_SURFACE,
-    SETUP_LINK_PERSON_ONLY, VALIDATION_FAILED,
+    SETUP_LINK_PERSON_ONLY, SETUP_LINK_VERB, VALIDATION_FAILED,
 };
-use crate::credentials::{Session, Store};
+use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::{Failure, Result};
-use crate::http::{Http, required_text};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::{Field, Fields, Outcome, safe, shell_word};
-use crate::writes::WriteKey;
+use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::{
     Listing, api_path, display_field, display_time, list_page_with_total, namespaces, person_add,
@@ -64,14 +65,21 @@ pub(super) async fn run(
 
 pub(super) async fn server(command: ServerCommand, store: &Store) -> Result<Outcome> {
     match command {
-        ServerCommand::SetupLink { person } => setup_link(store, &person).await,
+        ServerCommand::SetupLink { person, id } => {
+            setup_link(store, person.as_deref(), id.as_deref()).await
+        }
     }
 }
 
 const USERS: &str = "people";
 
 /// Resets a person's sign-in and prints the link that sets their new password.
-async fn setup_link(store: &Store, person: &str) -> Result<Outcome> {
+async fn setup_link(store: &Store, person: Option<&str>, id: Option<&str>) -> Result<Outcome> {
+    let session =
+        addressing::resolve_sign_in_for_surface(store, SERVER_GROUP, SERVER_SETTINGS_SURFACE)?;
+    if !session.sign_in.lists_command(SERVER_GROUP, SETUP_LINK_VERB) {
+        return Err(super::unsupported(&[SERVER_GROUP.to_owned()]));
+    }
     if let Some(agent) = &store.agent {
         let sponsor = agent_shell::read_names(store, agent).await?.sponsor_name;
         return Err(Failure::local(
@@ -81,12 +89,21 @@ async fn setup_link(store: &Store, person: &str) -> Result<Outcome> {
             ),
         ));
     }
-    let session =
-        addressing::resolve_sign_in_for_surface(store, SERVER_GROUP, SERVER_SETTINGS_SURFACE)?;
     let http = Http::new()?;
-    let account = account_argument(&http, &session, person).await?;
-    let path = api_path(&["server", "accounts", &account, "setup-links"])?;
-    let write = WriteKey::begin(store, &session.sign_in, None).await?;
+    let account = match WriteKey::saved_target(store, &session.sign_in).await? {
+        Some(saved) => saved.id,
+        None => account_argument(&http, &session, person, id).await?,
+    };
+    let path = api_path(&["server", "accounts", &account.to_string(), "setup-links"])?;
+    let write = WriteKey::begin_with_target(store, &session.sign_in).await?;
+    if write
+        .bind_target(store, WriteTarget::builder().id(account).build())
+        .await?
+        .id
+        != account
+    {
+        return Err(bound_elsewhere());
+    }
     let result = http
         .authorized_keyed(&session, (Method::POST, &path), None, &write)
         .await;
@@ -95,11 +112,25 @@ async fn setup_link(store: &Store, person: &str) -> Result<Outcome> {
     printed_link(result?)
 }
 
-/// An ID as typed, else the person ID of the one person with that username or name. A person's
-/// username can differ from their account's, so a name is never sent as one.
-async fn account_argument(http: &Http, session: &Session, person: &str) -> Result<String> {
-    if Uuid::parse_str(person).is_ok() {
-        return Ok(person.to_owned());
+async fn account_argument(
+    http: &Http,
+    session: &Session,
+    person: Option<&str>,
+    id: Option<&str>,
+) -> Result<Uuid> {
+    let id = id.map(canonical_id).transpose()?;
+    let Some(person) = person else {
+        return id.ok_or_else(Failure::not_found);
+    };
+    match Reference::parse(person) {
+        Reference::Id(person) => {
+            return match id {
+                Some(id) if id != person => Err(disagree()),
+                _ => Ok(person),
+            };
+        }
+        Reference::Name(_) if is_id_shaped(person) => return Err(Failure::not_found()),
+        Reference::Name(_) => {}
     }
     if namespaces::read(session).await?["kind"] != "org" {
         return Err(Failure::local(
@@ -107,15 +138,33 @@ async fn account_argument(http: &Http, session: &Session, person: &str) -> Resul
             "Name a person of an org with --namespace <org>, or use their ID.",
         ));
     }
-    let mut matches = people_called(http, session, person).await?;
-    match matches.len() {
-        0 => Err(Failure::local(
+    let matches = people_called(http, session, person).await?;
+    if let Some(id) = id {
+        return matches
+            .iter()
+            .any(|person| person["id"] == id.to_string())
+            .then_some(id)
+            .ok_or_else(disagree);
+    }
+    match matches.as_slice() {
+        [] => Err(Failure::local(
             NOT_FOUND_GENERIC,
             format!("No one named {} is in this org.", safe(person)),
         )),
-        1 => Ok(required_text(&matches.remove(0), "id")?.to_owned()),
+        [one] => canonical_id(required_text(one, "id")?).map_err(|_| invalid_response()),
         _ => Err(several_people(person, &matches)?),
     }
+}
+
+fn canonical_id(value: &str) -> Result<Uuid> {
+    match Reference::parse(value) {
+        Reference::Id(id) => Ok(id),
+        Reference::Name(_) => Err(Failure::not_found()),
+    }
+}
+
+fn disagree() -> Failure {
+    Failure::local(VALIDATION_FAILED, ReferenceError::Disagree.to_string())
 }
 
 /// Current and former people, since the server's `find` matches names alone.
@@ -174,7 +223,11 @@ fn several_people(person: &str, matches: &[Value]) -> Result<Failure> {
 
 fn printed_link(body: Value) -> Result<Outcome> {
     let message = required_text(&body, "message")?.to_owned();
-    let mut lines = Vec::new();
+    let account = required_text(&body["account"], "id")?;
+    let mut lines = vec![format!("Account ID: {account}")];
+    if let Some(person) = body["account"]["person_id"].as_str() {
+        lines.push(format!("Person ID: {person}"));
+    }
     if let Some(link) = body.get("setup_link") {
         lines.push(format!(
             "Setup link for {}, good once until {}:",

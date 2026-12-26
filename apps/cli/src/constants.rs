@@ -95,6 +95,7 @@ pub(crate) const SEARCH_GROUP: &str = "search";
 pub(crate) const SEARCH_BY_KEY_SURFACE: &str = "search_by_key";
 pub(crate) const SEARCH_BY_NAME_SURFACE: &str = "search_by_name";
 pub(crate) const SERVER_GROUP: &str = "server";
+pub(crate) const SETUP_LINK_VERB: &str = "setup-link";
 pub(crate) const SERVER_SETTINGS_SURFACE: &str = "server_settings";
 pub(crate) const SETUP_LINK_PERSON_ONLY: &str = "setup_link.person_only";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
@@ -124,7 +125,7 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 18] = [
+const WEB_API_GROUPS: [&str; 19] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
@@ -143,4 +144,5 @@ const WEB_API_GROUPS: [&str; 18] = [
     NAMESPACE_GROUP,
     SEARCH_GROUP,
     COMMENT_GROUP,
+    SERVER_GROUP,
 ];
