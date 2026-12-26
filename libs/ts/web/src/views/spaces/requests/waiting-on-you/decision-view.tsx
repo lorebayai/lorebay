@@ -629,7 +629,9 @@ export function DecisionActions({
       <>
         {review?.verified_count.trim() && (
           <p className={css.evidence}>
-            {t("web.requests.reviewTested", { count: review.verified_count })}
+            {t("web.requests.decisionView.reviewTested", {
+              count: review.verified_count,
+            })}
           </p>
         )}
         {hidden > 0 && (

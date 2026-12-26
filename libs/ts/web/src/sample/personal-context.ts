@@ -243,9 +243,9 @@ export function samplePersonalContext(state: string): PersonalContextProps {
           return Promise.resolve({
             ok: false,
             code: "knowledge.path_taken",
-            detail: `An entry already holds ${normalizedPath}. Choose another path.`,
+            detail: `An entry already holds ${normalizedPath}. Choose another folder and page name.`,
             fields: {
-              path: `An entry already holds ${normalizedPath}. Choose another path.`,
+              path: `An entry already holds ${normalizedPath}. Choose another folder and page name.`,
             },
           });
         }

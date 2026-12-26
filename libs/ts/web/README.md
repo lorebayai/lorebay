@@ -97,6 +97,7 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `goalPages` | `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
 | `home`, `homeWidgets`, `knowledge`, `library` | by name `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
 | `people` | `core-roles.ts`, and by name `member*`, `people*` |
+| `requestStepUp` | `views/spaces/requests/step-up/` and by name `request-step-up*` |
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
 | `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members,exports}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and in `@lorebay/ui`, `product/widgets/{waiting-on-people,deadlines}/` |
 | `shell` | `views/catch-up/catch-up/feed/feed-loading.tsx`, and everything else |

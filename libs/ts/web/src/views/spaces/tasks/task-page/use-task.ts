@@ -297,7 +297,6 @@ export interface TaskPageViewProps extends SceneNavigation {
   reviewer?: string | null;
   cancelReason?: string;
   cancelPending?: boolean;
-  /** The server's sentence to confirm, once it has answered with one. */
   /** Why the last cancel was refused. */
   cancelError?: string;
   /** Set once the server says the task can't be canceled. */

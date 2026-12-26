@@ -312,8 +312,8 @@ export function ReviewSheetBody({
                 label="Request changes"
                 description={t(
                   hearsNextChat
-                    ? "web.tasks.hearsNextChat"
-                    : "web.tasks.hearsNextCall",
+                    ? "web.tasks.reviewSheet.hearsNextChat"
+                    : "web.tasks.reviewSheet.hearsNextCall",
                   { agent },
                 )}
                 detail={

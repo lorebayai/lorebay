@@ -43,7 +43,7 @@ core-validation-failed-personal-context-no-saved = There is no saved Personal co
 core-validation-failed-personal-context-nul-byte = Remove the null character.
 core-validation-failed-personal-context-owner-selector = Choose a space. Personal context always belongs to you.
 core-validation-failed-personal-context-revision-required = Read your Personal context first.
-core-validation-failed-personal-context-share-path = Choose a valid new entry path outside existing entries.
+core-validation-failed-personal-context-share-path = Choose a valid folder and page name outside existing pages.
 core-validation-failed-personal-context-summary-range = Give a one-line summary of 1 to 120 characters.
 core-validation-failed-personal-context-too-many-chars = Personal context is { $actual } characters. The limit is { $limit }.
 knowledge-agent-only = Only a personal agent can suggest a private change. Save your text directly.
@@ -62,7 +62,7 @@ knowledge-detected-line-secret =
         [one] { $count } secret detected on line { $line }. Rotate it.
        *[other] { $count } secrets detected on line { $line }. Rotate them.
     }
-knowledge-path-taken = An entry already holds { $path }. Choose another path.
+knowledge-path-taken = An entry already holds { $path }. Choose another folder and page name.
     .title = Path taken
 knowledge-personal-context-delete-effect = Delete your Personal context and discard any pending proposal in { $space }? Changes already sent to Knowledge stay there.
 knowledge-personal-context-share-audience = Your party and people who can decide the change can review it when you send it. Everyone in { $space } can read it after approval.

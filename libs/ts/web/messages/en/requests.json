@@ -1,5 +1,7 @@
 {
-  "reviewTested": "Tested · {count}",
+  "decisionView": {
+    "reviewTested": "Tested · {count}"
+  },
   "decline": {
     "duplicateOf": "Duplicate of…",
     "notNeeded": "Not needed",

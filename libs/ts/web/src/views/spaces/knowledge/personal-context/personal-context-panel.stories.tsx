@@ -405,7 +405,7 @@ export const PathTaken: Story = {
     });
     await press(panel, "Preview");
     await panel.findByText(
-      "An entry already holds pricing/discounts. Choose another path.",
+      "An entry already holds pricing/discounts. Choose another folder and page name.",
     );
   }),
   name: "Path already taken",
@@ -661,7 +661,7 @@ export const PathTakenEditStaysInline: Story = {
     });
     await press(panel, "Preview");
     await panel.findByText(
-      "An entry already holds pricing/discounts. Choose another path.",
+      "An entry already holds pricing/discounts. Choose another folder and page name.",
     );
     await userEvent.type(
       await panel.findByLabelText("Folder and page name"),
