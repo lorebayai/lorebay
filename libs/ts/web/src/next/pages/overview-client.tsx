@@ -91,6 +91,13 @@ export type OverviewClientProps = {
 
 type Panel = "waiting" | "deadlines" | "pinned";
 
+const verbLabelKeys = {
+  answer: "web.spaceOverview.client.toAnswer",
+  approve: "web.spaceOverview.client.toApprove",
+  review: "web.spaceOverview.client.toReview",
+  decide: "web.spaceOverview.client.toDecide",
+} as const;
+
 function waitingBody(
   t: Translate,
   rows: OverviewAnswers["waiting"],
@@ -109,7 +116,7 @@ function waitingBody(
     verbCounts: countPeopleRequestVerbs(rows.map(({ request }) => request)).map(
       ({ verb, count }) => ({
         count,
-        label: t("web.spaceOverview.client.toVerb", { verb }),
+        label: t(verbLabelKeys[verb]),
       }),
     ),
     blockingCount: rows.filter(({ request }) => request.blocking).length,
@@ -462,9 +469,6 @@ export function OverviewClient(props: OverviewClientProps) {
     );
   }
   const members = link("space_members");
-  const people = t("web.spaceOverview.client.personCount", {
-    count: space.counts.people,
-  });
   const shown = panel && widgets[panel];
   // An open panel must not turn into an empty list when its source fails.
   const failure = shown?.retry && (
@@ -544,22 +548,25 @@ export function OverviewClient(props: OverviewClientProps) {
         mark={{ icon: Tag, tone: "tint-1" }}
         counts={
           <span>
-            {members ? (
-              <Link
-                href={members}
-                onClick={(event) => {
-                  followRouteLink(event, members, navigation.onNavigate);
-                }}
-              >
-                {people}
-              </Link>
-            ) : (
-              people
-            )}{" "}
-            ·{" "}
-            {t("web.spaceOverview.client.agentCount", {
-              count: space.counts.agents,
-            })}
+            {members
+              ? t.rich("web.spaceOverview.client.spaceCounts", {
+                  people: space.counts.people,
+                  agents: space.counts.agents,
+                  members: (chunks) => (
+                    <Link
+                      href={members}
+                      onClick={(event) => {
+                        followRouteLink(event, members, navigation.onNavigate);
+                      }}
+                    >
+                      {chunks}
+                    </Link>
+                  ),
+                })
+              : t("web.spaceOverview.client.spaceCountsPlain", {
+                  people: space.counts.people,
+                  agents: space.counts.agents,
+                })}
           </span>
         }
         headline={props.headline}

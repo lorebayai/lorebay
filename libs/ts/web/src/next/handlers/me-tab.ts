@@ -10,10 +10,6 @@ import { notificationSummary } from "../../views/catch-up/notifications/notifica
 import { call } from "../../server/caller";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
-function formatActiveBrowsers(count: number): string {
-  return `${String(count)} active ${count === 1 ? "browser" : "browsers"}`;
-}
-
 export async function GET(): Promise<Response> {
   try {
     if (!(await getViewer())) return emptyResponse(401);
@@ -50,10 +46,13 @@ export async function GET(): Promise<Response> {
       );
     }
     if (devices) {
+      const t = await getTranslations();
       const liveBrowsers = devices.filter(
         (device) => device.current || device.session !== null,
       ).length;
-      summaries.sessions = formatActiveBrowsers(liveBrowsers);
+      summaries.sessions = t("web.shell.meSheet.activeBrowsers", {
+        count: liveBrowsers,
+      });
     }
     if (Object.keys(summaries).length > 0) {
       payload.summaries = summaries;

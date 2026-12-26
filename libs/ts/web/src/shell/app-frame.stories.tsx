@@ -257,26 +257,23 @@ export const NoSpaces: Story = {
 };
 
 const openSwitcher: NonNullable<Story["play"]> = async ({
-  canvas,
+  canvasElement,
   userEvent,
 }) => {
-  const trigger = canvas
-    .getAllByRole("button")
-    .find(
-      (node) =>
-        node.getAttribute("aria-description")?.endsWith("switch space") &&
-        node.getClientRects().length > 0,
-    );
+  const trigger = [
+    ...canvasElement.querySelectorAll<HTMLElement>("[data-scope-switcher]"),
+  ].find((node) => node.getClientRects().length > 0);
   if (!trigger) throw new Error("Missing the active space switcher.");
   await userEvent.click(trigger);
 };
 
 const openArrange: NonNullable<Story["play"]> = async (context) => {
   await openSwitcher(context);
-  const page = within(context.canvasElement.ownerDocument.body);
-  await context.userEvent.click(
-    await page.findByRole("menuitem", { name: "Arrange spaces" }),
+  const item = context.canvasElement.ownerDocument.querySelector<HTMLElement>(
+    "[data-scope-arrange]",
   );
+  if (!item) throw new Error("Missing Arrange spaces menu item.");
+  await context.userEvent.click(item);
 };
 
 const crew = { ...arrangeFrame, children: crewHeader };

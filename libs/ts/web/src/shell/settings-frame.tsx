@@ -199,6 +199,7 @@ export function SettingsFrame({
   const namespaceSettingsLabel = t("web.shell.frame.namespaceSettings", {
     name: namespace.name,
   });
+  const namespaceScope = namespace.id ?? namespace.href;
   const [visit, setVisit] = useState<{
     index: SettingsIndex | null;
     scope: string;
@@ -206,12 +207,12 @@ export function SettingsFrame({
     index:
       initialIndex ??
       (phoneIndex === undefined && hasOpenMeSession() ? "me" : null),
-    scope: namespace.href,
+    scope: namespaceScope,
   }));
-  if (visit.scope !== namespace.href) {
+  if (visit.scope !== namespaceScope) {
     setVisit({
       index: visit.index === "me" ? "me" : null,
-      scope: namespace.href,
+      scope: namespaceScope,
     });
   }
   const index = phoneIndex === undefined ? visit.index : phoneIndex;
@@ -226,9 +227,9 @@ export function SettingsFrame({
     (shouldOpen) => {
       if (shouldOpen) skipMeFocus.current = false;
       setVisit((current) => {
-        if (shouldOpen) return { index: "me", scope: namespace.href };
+        if (shouldOpen) return { index: "me", scope: namespaceScope };
         return current.index === "me"
-          ? { index: null, scope: namespace.href }
+          ? { index: null, scope: namespaceScope }
           : current;
       });
     },
@@ -262,7 +263,7 @@ export function SettingsFrame({
 
   function setIndex(next: SettingsIndex | null) {
     if (phoneIndex === undefined)
-      setVisit({ index: next, scope: namespace.href });
+      setVisit({ index: next, scope: namespaceScope });
     onPhoneIndexChange?.(next);
   }
 

@@ -26,6 +26,7 @@ type UndoNotice = {
   key: string;
   message: string;
   restoredMessage: string;
+  restoredTitle?: string;
   restore: Restore;
   focusUndo?: boolean;
   onDismiss?: (focusInsideToast: boolean) => void;
@@ -103,6 +104,10 @@ export function PinUndoScope({ children }: { children: ReactNode }) {
 
 export function AppPinUndoRegion({ children }: { children: ReactNode }) {
   const t = useTranslations();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
   const [announcement, setAnnouncement] = useState({ text: "", revision: 0 });
   const toast = useRef<HTMLLIElement>(null);
@@ -199,7 +204,14 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
               }
             }
           }
-          if (restored) announce(notice.restoredMessage);
+          if (restored)
+            announce(
+              notice.restoredTitle !== undefined
+                ? tRef.current("web.shell.pinUndo.pinned", {
+                    title: notice.restoredTitle,
+                  })
+                : notice.restoredMessage,
+            );
         },
       },
       onDismiss: settle,
@@ -239,6 +251,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
       key: pin.id,
       message: t("web.shell.pinUndo.unpinned", { title: pin.title }),
       restoredMessage: t("web.shell.pinUndo.pinned", { title: pin.title }),
+      restoredTitle: pin.title,
       focusUndo: keyboard,
       onDismiss: (focusInsideToast) => {
         if (

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -40,9 +41,6 @@ type ToolEntry = { message: string | null; step: string | null };
 type FetchResult =
   | { readonly ok: true; readonly answer: JoinPromptAnswer }
   | { readonly ok: false; readonly reload?: boolean };
-
-const joinPromptReadError =
-  "Lorebay couldn’t check that tool right now. Try again.";
 
 function joinPromptEndpoint(
   webBase: string,
@@ -118,6 +116,7 @@ export function useJoinControl({
   check: ConnectCheck;
   onReceipt: (message: string) => void;
 }) {
+  const t = useTranslations();
   const [spaceId, setSpaceId] = useState<string | undefined>(
     () => initialJoin?.spaceId,
   );
@@ -264,7 +263,7 @@ export function useJoinControl({
   const toolOptions = { namespaceSlug: namespace.slug, webBase };
   const tools = joinToolCatalog.flatMap(({ code }) => {
     const answer = answerFor(code);
-    return answer ? [joinTool(code, answer, toolOptions)] : [];
+    return answer ? [joinTool(code, answer, toolOptions, t)] : [];
   });
   const parsedTool = toolId ? joinPromptTool.safeParse(toolId) : undefined;
   const activeTool =
@@ -272,7 +271,7 @@ export function useJoinControl({
       ? (() => {
           const answer = answerFor(parsedTool.data);
           return answer
-            ? joinTool(parsedTool.data, answer, toolOptions)
+            ? joinTool(parsedTool.data, answer, toolOptions, t)
             : undefined;
         })()
       : undefined;
@@ -281,10 +280,13 @@ export function useJoinControl({
     (result: FetchResult) => {
       if (!result.ok) {
         if (result.reload) window.location.reload();
-        else onReceipt(joinPromptReadError);
+        else
+          onReceipt(
+            t("web.agents.joinControl.readError", { brand: t("brand") }),
+          );
       }
     },
-    [onReceipt],
+    [onReceipt, t],
   );
 
   const applyAnswer = useCallback(
@@ -378,15 +380,12 @@ export function useJoinControl({
     if (!toolId || !currentSpace || !ownServer) return;
     const parsed = joinPromptTool.safeParse(toolId);
     if (!parsed.success) return;
-    const label = joinToolLabel(parsed.data);
+    const label = joinToolLabel(parsed.data, t);
     read(currentSpace.id, parsed.data, (answer) => {
       if (answer.connected_tool === parsed.data) setConnection("connected");
-      else
-        onReceipt(
-          `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
-        );
+      else onReceipt(t("web.agents.joinControl.notConnected", { tool: label }));
     });
-  }, [currentSpace, onReceipt, ownServer, read, toolId]);
+  }, [currentSpace, onReceipt, ownServer, read, t, toolId]);
 
   const onTargetChange = useCallback(
     (id: string) => {
@@ -501,8 +500,9 @@ export function useJoinControl({
           targets,
           target,
           connected: connectedTool !== null,
+          connectedToolCode: connectedTool,
           connectedTool: connectedTool
-            ? joinToolLabel(connectedTool)
+            ? joinToolLabel(connectedTool, t)
             : undefined,
           plugin: offeredUnder(connectedTool),
           onTargetChange,

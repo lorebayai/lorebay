@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import {
   joinPromptToolCodes,
   type JoinPromptAnswer,
@@ -23,7 +24,8 @@ export const joinToolCatalog = joinPromptToolCodes.map((code) => ({
   label: toolLabels[code],
 })) as readonly { code: JoinPromptTool; label: string }[];
 
-export function joinToolLabel(code: string): string {
+export function joinToolLabel(code: string, t?: Translate): string {
+  if (code === "other" && t) return t("web.agents.joinControl.otherTool");
   return joinPromptToolCodes.find((entry) => entry === code)
     ? toolLabels[code as JoinPromptTool]
     : code;
@@ -57,8 +59,9 @@ export function joinTool(
     "mcp_address" | "connect_message" | "connect_step"
   >,
   { namespaceSlug, webBase }: { namespaceSlug: string; webBase: string },
+  t?: Translate,
 ): JoinTool {
-  const label = toolLabels[code];
+  const label = joinToolLabel(code, t);
   const address = answer.mcp_address;
   const step = answer.connect_step ?? undefined;
   if (code === "claude-code" || code === "codex" || code === "antigravity")

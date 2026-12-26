@@ -171,10 +171,11 @@
     "columnDescription": "Description",
     "required": "required",
     "indexLabel": "Route groups",
-    "routesLabel": "Public routes",
-    "version": "v{version}"
+    "routesLabel": "Public routes"
   },
   "frame": {
+    "accountFallback": "Account",
+    "pages": "Pages",
     "search": "Search",
     "overview": "Overview",
     "searchByName": "Search by name or key",
@@ -245,11 +246,21 @@
     "help": "List these shortcuts",
     "closePanel": "Close a side panel, a menu or search"
   },
+  "search": {
+    "requests": "Requests",
+    "moreSpaces": "More Spaces",
+    "moreGoals": "More Goals",
+    "moreTasks": "More Tasks",
+    "moreKnowledge": "More Knowledge",
+    "moreFiles": "More Files",
+    "moreRequests": "More Requests"
+  },
   "meSheet": {
     "navigation": "Your account",
     "developer": "Developer",
     "help": "Help",
-    "pluginCommands": "Plugin commands"
+    "pluginCommands": "Plugin commands",
+    "activeBrowsers": "{count, plural, one {# active browser} other {# active browsers}}"
   },
   "pinUndo": {
     "undo": "Undo",

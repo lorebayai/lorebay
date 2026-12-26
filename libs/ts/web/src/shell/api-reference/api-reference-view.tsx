@@ -614,6 +614,8 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
       ? props.document.types
       : [];
   const firstOperationId = groups[0]?.operations[0]?.id;
+  const version =
+    props.state === "ready" ? `v${props.document.version}` : undefined;
 
   return (
     <div className={styles.page}>
@@ -643,10 +645,8 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
             {props.state === "loading" ? (
               <Skeleton className={styles.loadingVersion} aria-hidden="true" />
             ) : (
-              <code className={styles.version} dir="ltr">
-                {t("web.shell.apiReference.version", {
-                  version: props.document.version,
-                })}
+              <code className={styles.version} lang="en" dir="ltr">
+                {version}
               </code>
             )}
           </div>

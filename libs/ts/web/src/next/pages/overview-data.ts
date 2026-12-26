@@ -33,6 +33,7 @@ import {
   spaceActor,
   spaceFileDownloadHref,
 } from "./files-data";
+import { kindLabel } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { agePast, requestPage } from "./home-data";
 import { requestView } from "./inbox-projection";
 import { taskAgent } from "./task-projection";
@@ -108,7 +109,7 @@ async function readWaiting(context: OverviewContext) {
     const question =
       view.question && view.question !== view.target.title
         ? view.question
-        : view.kind;
+        : kindLabel(t, view.kind);
     const target = { ...view.target, href: requestPage(row, context) };
     return {
       request: { ...view, question, target },
@@ -292,6 +293,16 @@ async function readSeen({
   );
 }
 
+const recordKindKeys: Readonly<Record<string, Parameters<Translate>[0]>> = {
+  goal: "web.spaceOverview.client.recordGoal",
+  task: "web.spaceOverview.client.recordTask",
+  knowledge: "web.spaceOverview.client.recordKnowledge",
+  request: "web.spaceOverview.client.recordRequest",
+  space: "web.spaceOverview.client.recordSpace",
+  person: "web.spaceOverview.client.recordPerson",
+  agent: "web.spaceOverview.client.recordAgent",
+};
+
 async function readActivity(context: OverviewContext) {
   const { items } = await call(listFeed, {
     namespace: context.namespace,
@@ -303,9 +314,10 @@ async function readActivity(context: OverviewContext) {
   return items.map(({ id, record, lines }) => {
     const actor = lines[0]?.actor;
     const name = actor?.name ?? "";
+    const kindKey = recordKindKeys[record.kind];
     return {
       id,
-      title: record.title || record.kind,
+      title: record.title || (kindKey ? context.t(kindKey) : record.kind),
       note: lines[0]?.text,
       credit: !name
         ? undefined

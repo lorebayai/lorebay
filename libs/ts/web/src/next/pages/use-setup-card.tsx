@@ -11,7 +11,7 @@ import {
 import { useTranslations } from "#translator";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import { OverlayPresence } from "../../shell/overlay-presence";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -19,7 +19,6 @@ import { JoinFlow } from "../../views/agents/join-prompt/join-view";
 import { dismissFailed } from "../../views/spaces/spaces/space-overview/model";
 import type { SpaceOverviewViewProps } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import { hideSetupCardAction } from "../actions/space-layout";
-import { joinToolLabel } from "./join-tools";
 import { networkResult } from "./network-result";
 import type { OverviewClientProps } from "./overview-client";
 import { useJoinControl } from "./use-join-control";
@@ -120,7 +119,7 @@ export function useSetupCard(
     }
     if (left.current) return;
     if (!result.ok) {
-      say(result.detail ?? unanswered, hidden ? undefined : undo);
+      say(refusalText(t, result) ?? unanswered, hidden ? undefined : undo);
       return;
     }
     // A read may have landed during the write, so the answer stands over the newest one.
@@ -202,7 +201,7 @@ export function useSetupCard(
   const setup: SpaceOverviewViewProps["setup"] = shown && {
     data: {
       tool:
-        shown.connectedTool && shown.connectedTool !== joinToolLabel("other")
+        shown.connectedTool && shown.connectedToolCode !== "other"
           ? shown.connectedTool
           : t("web.spaceOverview.setupCard.yourTool"),
       space: space.name,

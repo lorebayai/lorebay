@@ -189,6 +189,7 @@ export interface AppFrameProps {
   frameDialogs?: ReactNode;
   rail?: readonly Area[];
   namespace: {
+    id?: string;
     name: string;
     /** The person whose own org this is; a short label cuts this name alone. */
     person?: string;
@@ -408,9 +409,10 @@ const spaceIcons = new Map([
 
 const spaceTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
-// The rail has room for a first name only.
+// The rail has room for a first name only; keep non-Latin names whole.
 function shortName(name: string) {
-  return name.split(" ")[0] ?? name;
+  const first = name.split(" ")[0] ?? name;
+  return /^[\p{Script=Latin}\p{Mark}'’-]+$/u.test(first) ? first : name;
 }
 
 function isPlainClick(event: MouseEvent) {
@@ -552,7 +554,7 @@ export function AppFrame({
     origin: HTMLElement;
   }>();
   const [arranging, setArranging] = useState(false);
-  const [orderMessage, setOrderMessage] = useState("");
+  const [orderOutcome, setOrderOutcome] = useState<"saved" | "canceled">();
   const frameController = useContext(FrameContext);
   const [localSpace, setLocalSpace] = useState<{
     id: string;
@@ -1040,7 +1042,7 @@ export function AppFrame({
         onArrange={
           isReleased("space_order", released) && onSpaceOrderChange
             ? () => {
-                setOrderMessage("");
+                setOrderOutcome(undefined);
                 setArranging(true);
               }
             : undefined
@@ -1589,11 +1591,11 @@ export function AppFrame({
                   onSave={(order) => {
                     setArranging(false);
                     onSpaceOrderChange(order);
-                    setOrderMessage(t("web.shell.frame.orderSaved"));
+                    setOrderOutcome("saved");
                   }}
                   onCancel={() => {
                     setArranging(false);
-                    setOrderMessage(t("web.shell.frame.changesCanceled"));
+                    setOrderOutcome("canceled");
                   }}
                 />
               )}
@@ -1655,7 +1657,13 @@ export function AppFrame({
           )}
         </nav>
       )}
-      <VisuallyHidden role="status">{orderMessage}</VisuallyHidden>
+      <VisuallyHidden role="status">
+        {orderOutcome === "saved"
+          ? t("web.shell.frame.orderSaved")
+          : orderOutcome === "canceled"
+            ? t("web.shell.frame.changesCanceled")
+            : ""}
+      </VisuallyHidden>
       <FrameShortcuts
         open={helpOpen}
         shortcuts={availableShortcuts}

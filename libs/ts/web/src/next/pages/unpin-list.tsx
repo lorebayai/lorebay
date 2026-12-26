@@ -6,6 +6,7 @@ import { useTranslations } from "#translator";
 
 import {
   newIdempotencyKey as newKey,
+  refusalText,
   type ActionResult,
 } from "../../shell/action-result";
 import { repinAction, unpinAction } from "../actions/space-layout";
@@ -96,7 +97,7 @@ export function UnpinList({
       throw thrown;
     });
     if (result.ok) return result;
-    refuse(result.detail ?? unanswered, result.code !== "unavailable");
+    refuse(refusalText(t, result) ?? unanswered, result.code !== "unavailable");
   }
 
   async function unpin({ pin }: Pick<Row, "pin">, at: number) {

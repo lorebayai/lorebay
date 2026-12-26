@@ -385,7 +385,7 @@ export const BackPhone: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Back" }));
     await expect(
       await canvas.findByRole("navigation", {
-        name: `${namespace.name} settings`,
+        name: `\u2068${namespace.name}\u2069 settings`,
       }),
     ).toBeVisible();
     await expect(

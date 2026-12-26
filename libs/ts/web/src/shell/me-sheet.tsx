@@ -276,13 +276,21 @@ export function useMeSheetHistory(
   }, [enabled, routeKey]);
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
 function avatarInitials(name: string): string {
   return name
     .trim()
     .split(/\s+/u)
     .filter(Boolean)
     .slice(0, 2)
-    .map((word) => Array.from(word)[0] ?? "")
+    .map(
+      (word) =>
+        graphemeSegmenter.segment(word)[Symbol.iterator]().next().value
+          ?.segment ?? "",
+    )
     .join("")
     .toUpperCase();
 }

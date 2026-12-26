@@ -1,7 +1,7 @@
 import "server-only";
 
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import type { HostPageRoute } from "../host";
 import { modeRedirect } from "../routes/page-navigation";
@@ -53,12 +53,24 @@ export type FrameData = Pick<
   rootAppearance?: RootAppearance;
 };
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function firstGrapheme(word: string): string {
+  return (
+    graphemeSegmenter.segment(word)[Symbol.iterator]().next().value?.segment ??
+    ""
+  );
+}
+
 function initials(name: string, limit: number): string {
   return name
     .trim()
     .split(/\s+/u)
+    .filter(Boolean)
     .slice(0, limit)
-    .map((word) => Array.from(word)[0])
+    .map(firstGrapheme)
     .join("")
     .toUpperCase();
 }
@@ -112,6 +124,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     readInboxDocumentRestriction(),
   ]);
   const locale = await getLocale();
+  const t = await getTranslations();
   const availability = frameAvailability(
     discovery,
     namespace,
@@ -178,6 +191,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     ),
     pageNames: readPageNames(locale),
     namespace: {
+      id: namespace.id,
       name: namespace.name,
       person: namespace.person_name,
       initial: initials(namespace.person_name ?? namespace.name, 1),
@@ -195,10 +209,13 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         : {}),
     },
     viewer: {
-      name: profile?.name ?? "Account",
+      name: profile?.name ?? t("web.shell.frame.accountFallback"),
       email: profile?.email ?? "",
       username: profile?.username,
-      initial: profile ? initials(profile.name, 2) : "A",
+      initial: initials(
+        profile?.name ?? t("web.shell.frame.accountFallback"),
+        profile ? 2 : 1,
+      ),
     },
     counts,
     spaces: spaces.map(({ id, slug, name, role }) => ({

@@ -6,7 +6,8 @@ import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { useRef, useState, type ReactNode } from "react";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import { saveLayoutFailed } from "../../views/spaces/spaces/space-overview/model";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { saveLayoutAction } from "../actions/space-layout";
 import { networkResult } from "./network-result";
@@ -28,7 +29,6 @@ type Editing = {
   saving?: boolean;
 };
 
-const unsaved = "Couldn't save the layout. Try again.";
 // Refusals that no later Save can pass while this editor is open.
 const lasting = [
   "access.role_not_allowed",
@@ -110,7 +110,11 @@ export function useLayoutEditor({
         saveLayoutAction({ ...save, idempotencyKey: key }),
       );
     } catch (error) {
-      change({ saving: false, conflict: undefined, error: unsaved });
+      change({
+        saving: false,
+        conflict: undefined,
+        error: saveLayoutFailed(t),
+      });
       throw error;
     } finally {
       inFlight.current = false;
@@ -125,7 +129,7 @@ export function useLayoutEditor({
       change({
         saving: false,
         conflict: undefined,
-        error: result.detail ?? unsaved,
+        error: refusalText(t, result) ?? saveLayoutFailed(t),
         locked: lasting.some((code) => code === result.code),
       });
     }
