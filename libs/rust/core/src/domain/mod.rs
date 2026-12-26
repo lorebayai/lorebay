@@ -501,6 +501,7 @@ mod waiting_requests;
 
 mod account_join_prompt;
 mod agent_members;
+mod connect_tool;
 mod join_prompt_connect;
 mod plugin_suggestion;
 

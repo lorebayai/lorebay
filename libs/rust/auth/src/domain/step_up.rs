@@ -450,7 +450,7 @@ async fn require_new_sign_in(
         need: FreshNeed::Write(keyed),
         action: FreshAction {
             operation: "create_step_up",
-            label: "approving a Rule change",
+            step: "step.approve_rule_change",
             target: "",
         },
     };

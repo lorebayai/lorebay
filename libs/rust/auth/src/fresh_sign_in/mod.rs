@@ -6,6 +6,7 @@ use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
     RouteCall, claim_write,
 };
+use lorebay_messages::Catalogs;
 use lorebay_types::{Clock, HashKey, Secret};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde_json::Value;
@@ -113,6 +114,7 @@ pub(crate) struct FreshParts<'a> {
     /// The idle limits and the challenge's lifetime, present even without a time window.
     pub(crate) limits: &'a Settings,
     pub(crate) clock: &'a dyn Clock,
+    pub(crate) catalogs: &'a Catalogs,
 }
 
 #[derive(Debug)]
@@ -195,6 +197,7 @@ impl AuthState {
             cli_code_window: self.settings.cli_code_sign_in_within,
             limits: &self.identity.settings,
             clock: self.clock.as_ref(),
+            catalogs: &self.library.settings().catalogs,
         }
     }
 }
@@ -358,8 +361,13 @@ fn action_freshness(
     {
         return Ok(Freshness::Fresh);
     }
-    let challenge =
-        FreshChallenge::issue(caller.account_id, sign_in, &ask, (now, parts.limits.step))?;
+    let challenge = FreshChallenge::issue(
+        parts.catalogs,
+        caller.account_id,
+        sign_in,
+        &ask,
+        (now, parts.limits.step),
+    )?;
     let replaced = matches!(sign_in.1, ChallengeVia::Cli)
         && previous.is_some_and(|proof| !proof.same_command(&challenge));
     let challenge = Some(challenge.seal(parts.hash_key)?);

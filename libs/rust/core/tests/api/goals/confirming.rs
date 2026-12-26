@@ -1107,6 +1107,7 @@ async fn not_me_returns_goal_to_its_agent() {
             TaskGroupQuery {
                 filters: filter,
                 group: None,
+                without_prompt: false,
             },
         )
         .await

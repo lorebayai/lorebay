@@ -651,7 +651,11 @@ impl Arguments {
                     &error.to_string(),
                 )
             })?;
-        Ok(TaskGroupQuery { filters, group })
+        Ok(TaskGroupQuery {
+            filters,
+            group,
+            without_prompt: false,
+        })
     }
 
     pub(super) fn enabled(&self, name: &str) -> bool {

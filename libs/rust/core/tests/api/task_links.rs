@@ -342,6 +342,7 @@ async fn assert_link_reads(
     let query = TaskGroupQuery {
         filters: filters(None),
         group: None,
+        without_prompt: false,
     };
     let groups = list_task_groups(state, caller, SPACE, page(), query)
         .await

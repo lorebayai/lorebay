@@ -1,4 +1,4 @@
-use super::request_decide::live_database_now;
+use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
 use std::time::{Duration, SystemTime};
@@ -410,10 +410,20 @@ pub struct TaskChanges {
     pub result: Option<TaskResultInput>,
 }
 
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskOffer {
+    pub request_id: String,
+    pub key: String,
+    pub to: TaskWaitingPerson,
+    pub taken: bool,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
     pub waiting_requests: Vec<TaskWaitingRequest>,
+    pub offer: Option<TaskOffer>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
@@ -1233,12 +1243,19 @@ pub async fn delete_task(
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
     }
+    let deleted_reason = message!(messages, "core-offer-reason-deleted").english();
+    let offers = end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
+        .await
+        .map_err(anyhow::Error::from)?;
+    let db_at_millis = write.pick_now().await?.timestamp_millis();
     let deletion = RecordDeletion::builder()
         .tenant_id(task.tenant_id)
         .space_id(task.space_id)
         .id(task.id)
         .at_millis(write.now_millis()?)
+        .db_at_millis(Some(db_at_millis))
         .target(DeletedRecord::Task)
+        .offers(offers)
         .build();
     let mut changed = TaskVerdictRepository::builder()
         .connection(write.transaction())
@@ -1287,6 +1304,16 @@ pub(super) async fn replay_task_deletion(
     if task.is_some_and(|task| {
         task.tenant_id == deletion.tenant_id && task.space_id == deletion.space_id
     }) {
+        let app_at = stored_time(deletion.at_millis)?.to_utc();
+        let compare_at = stored_time(deletion.db_at_millis.unwrap_or(deletion.at_millis))?.to_utc();
+        replay_end_offers(
+            tx,
+            (deletion.tenant_id, deletion.id),
+            (app_at, compare_at),
+            &deletion.offers,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
         delete_task_source(tx, entitlements, deletion).await?;
     }
     Ok(())
@@ -2231,16 +2258,8 @@ async fn read_full_task(
     checkpoints: Option<Page<Checkpoint>>,
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<TaskRead, TaskError> {
-    let tenant = &caller.tenant_id;
     let tx = handle.transaction();
-    let snapshot = TaskSnapshot::for_tasks(tx, &[task.id], db_now, timers.claim_lease).await?;
-    let task = TaskRepository::builder()
-        .connection(tx)
-        .snapshot(Some(snapshot))
-        .build()
-        .by_id(&task.id.to_string())
-        .await?
-        .ok_or(TaskError::NotFound)?;
+    let task = load_snapshot_task(tx, task.id, db_now, timers.claim_lease).await?;
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
     let goals = goals_for(handle, from_ref(&task)).await?;
     let holding = PersonRequestRepository::builder()
@@ -2249,17 +2268,19 @@ async fn read_full_task(
         .effective_open_for_tasks(&[task.id], db_now)
         .await?;
     let open_result = open_result_for_done(tx, &task).await?;
-    let names = full_task_names(caller, handle, &task, &holding, open_result.as_ref()).await?;
-    let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
-    let files =
-        completed_agent_files(handle.transaction(), state.settings(), caller, &task).await?;
-    let silent_flag = waiting_silent_flag(tx, tenant, &task, (now, timers.stalled_after)).await?;
-    let result =
-        boxed(|| load_single_task_result(handle.transaction(), (caller, state.settings()), &task))
-            .await?;
-    let task_id = task.id;
-    let task_space_id = task.space_id;
-    let task_goal_id = task.goal_id;
+    let latest_offer = latest_task_offer(tx, &task, db_now).await?;
+    let refs = FullTaskRequestRefs::builder()
+        .holding(holding.as_slice())
+        .open_result(open_result.as_ref())
+        .latest_offer(latest_offer.as_ref())
+        .build();
+    let names = full_task_names(caller, handle, &task, refs).await?;
+    let space = space_identity(tx, &task.space_id.to_string()).await?;
+    let files = completed_agent_files(tx, state.settings(), caller, &task).await?;
+    let silent_flag =
+        waiting_silent_flag(tx, &caller.tenant_id, &task, (now, timers.stalled_after)).await?;
+    let result = boxed(|| load_single_task_result(tx, (caller, state.settings()), &task)).await?;
+    let (task_id, task_space_id, task_goal_id) = (task.id, task.space_id, task.goal_id);
     let episodes = task_episodes(tx, from_ref(&task))
         .await?
         .remove(&task.space_id)
@@ -2273,8 +2294,13 @@ async fn read_full_task(
     )?;
     task.result = result;
     task.flags.extend(silent_flag);
-    let timing = (db_now, timers.claim_lease);
-    add_task_links((state, caller), tx, (task_id, &mut task), timing).await?;
+    add_task_links(
+        (state, caller),
+        tx,
+        (task_id, &mut task),
+        (db_now, timers.claim_lease),
+    )
+    .await?;
     boxed(|| {
         add_plan_flag(
             (tx, caller),
@@ -2283,12 +2309,29 @@ async fn read_full_task(
         )
     })
     .await?;
-    let viewer = ((state, caller), task_id);
     let review = (open_result, space.name.as_str(), &names);
-    boxed(|| populate_full_task_review(viewer, handle, &mut task, review)).await?;
+    boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
+        .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
+    read.offer = build_task_offer(latest_offer, &names)?;
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
+}
+
+async fn load_snapshot_task(
+    tx: &DatabaseTransaction,
+    task_id: Uuid,
+    db_now: chrono::DateTime<chrono::Utc>,
+    claim_lease: Duration,
+) -> Result<task::Model, TaskError> {
+    let snapshot = TaskSnapshot::for_tasks(tx, &[task_id], db_now, claim_lease).await?;
+    TaskRepository::builder()
+        .connection(tx)
+        .snapshot(Some(snapshot))
+        .build()
+        .by_id(&task_id.to_string())
+        .await?
+        .ok_or(TaskError::NotFound)
 }
 
 async fn add_plan_flag(
@@ -2450,24 +2493,95 @@ pub(super) fn apply_returned_task_reason(
     Ok(())
 }
 
+async fn latest_task_offer(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+    db_now: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<space_person_request::Model>, TaskError> {
+    if task.state != "planned" {
+        return Ok(None);
+    }
+    let Some(row) = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_offer_for_task(task.tenant_id, task.id, task.state_changed_at)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let effective = super::person_request_list::effective_requests(tx, from_ref(&row), db_now)
+        .await?
+        .into_iter()
+        .next();
+    Ok(effective.filter(|row| {
+        row.status == "pending"
+            || (row.status == "resolved"
+                && row.take_option_id.is_some()
+                && row.resolution_option_id == row.take_option_id)
+    }))
+}
+
+fn build_task_offer(
+    row: Option<space_person_request::Model>,
+    names: &HashMap<String, String>,
+) -> Result<Option<TaskOffer>, TaskError> {
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let Some(recipient) = row.waits_on else {
+        return Ok(None);
+    };
+    let id = recipient.to_string();
+    let name = names
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| DbErr::Type("Missing offer recipient name".into()))?;
+    let key = format_key(
+        KeyKind::Request,
+        row.number
+            .ok_or_else(|| DbErr::Type("Offer request is missing its number".into()))?,
+    );
+    Ok(Some(TaskOffer {
+        request_id: row.id.to_string(),
+        key,
+        to: TaskWaitingPerson { id, name },
+        taken: row.status == "resolved",
+    }))
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct FullTaskRequestRefs<'a> {
+    holding: &'a [space_person_request::Model],
+    latest_offer: Option<&'a space_person_request::Model>,
+    open_result: Option<&'a space_person_request::Model>,
+}
+
 async fn full_task_names(
     caller: &Caller,
     handle: OperationHandle<'_>,
     task: &task::Model,
-    holding: &[space_person_request::Model],
-    open_result: Option<&space_person_request::Model>,
+    requests: FullTaskRequestRefs<'_>,
 ) -> Result<HashMap<String, String>, TaskError> {
     let extra = task
         .state_changed_by
         .map(|id| id.to_string())
         .into_iter()
         .chain(
-            holding
+            requests
+                .holding
                 .iter()
                 .filter_map(|row| row.waits_on.map(|id| id.to_string())),
         )
         .chain(
-            open_result
+            requests
+                .open_result
+                .and_then(|row| row.waits_on)
+                .map(|id| id.to_string()),
+        )
+        .chain(
+            requests
+                .latest_offer
                 .and_then(|row| row.waits_on)
                 .map(|id| id.to_string()),
         );
@@ -2564,6 +2678,7 @@ fn task_record(
     name_task_state_changer(&mut task, names)?;
     Ok(TaskRead {
         waiting_requests: Vec::new(),
+        offer: None,
         space,
         task,
         outline: checkpoints,
