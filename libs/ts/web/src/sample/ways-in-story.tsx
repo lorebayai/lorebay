@@ -409,6 +409,9 @@ function WaysInScenario({
     start === "sign-in:unconfirmed" ? { email: cast.email } : {},
   );
   const [errors, setErrors] = useState(() => initialErrors(start));
+  const [passwordIsRule, setPasswordIsRule] = useState(
+    () => start === "sign-up:errors" || start === "new-password:weak",
+  );
   const [refusal, setRefusal] = useState(() => initialRefusal(start));
   const [outcome, setOutcome] = useState<Outcome>("works");
   const [form, setForm] = useState(0);
@@ -451,6 +454,7 @@ function WaysInScenario({
     setWaitingPreview(false);
     setOffline(false);
     setErrors({});
+    setPasswordIsRule(false);
     setRefusal(undefined);
     setFilled(false);
     setOutcome("works");
@@ -557,6 +561,7 @@ function WaysInScenario({
       password: draft.password.length < 8 ? passwordRule : undefined,
     };
     setErrors(nextErrors);
+    setPasswordIsRule(draft.password.length < 8);
     if (Object.values(nextErrors).some(Boolean)) return;
     run((result) => {
       if (result === "allowlist") {
@@ -646,12 +651,14 @@ function WaysInScenario({
   function submitNewPassword(password: string) {
     if (busy || pending.current !== undefined) return;
     setErrors({ password: password.length < 8 ? passwordRule : undefined });
+    setPasswordIsRule(password.length < 8);
     if (password.length < 8) return;
     run((result) => {
       if (result === "unchanged") {
         setErrors({
           password: "Choose a password you don't use here already.",
         });
+        setPasswordIsRule(false);
       } else if (result === "expired") {
         expire("new-password:expired");
       } else {
@@ -1087,6 +1094,7 @@ function WaysInScenario({
             start === "sign-up:setup" ? { addressFor: cast.email } : undefined
           }
           passwordRule={passwordRule}
+          passwordHintHidden={passwordIsRule}
           initialDraft={{
             name: filled ? cast.name : name,
             email:

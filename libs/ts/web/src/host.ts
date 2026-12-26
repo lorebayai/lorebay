@@ -160,6 +160,17 @@ export type NavMode = (ctx: HostContext) => {
   redirects: Readonly<Record<string, string>>;
 } | null;
 
+/** A host's password rule, worded in the locale it is given. */
+export type PasswordRule = {
+  readonly sentence: string;
+  readonly minLength: number;
+  /** The most UTF-8 bytes the store takes, and the sentence for a longer password. */
+  readonly tooLong?: {
+    readonly sentence: string;
+    readonly maxBytes: number;
+  };
+};
+
 /** What a host passes the shared web. */
 export interface Host {
   readonly brand: Brand;
@@ -171,16 +182,8 @@ export interface Host {
   readonly bases: Bases;
   readonly session: WebSession;
   readonly auth: WebAuth;
-  /** The account store's rule, on the hosted confirm and new password pages; without it they print none and check no length. */
-  readonly passwordRule?: {
-    readonly sentence: string;
-    readonly minLength: number;
-    /** The most UTF-8 bytes the store takes, and the sentence for a longer password. */
-    readonly tooLong?: {
-      readonly sentence: string;
-      readonly maxBytes: number;
-    };
-  };
+  /** The account store's rule in `locale`, on the hosted confirm and new password pages; without it they print none and check no length. */
+  readonly passwordRule?: (locale: string) => PasswordRule;
   /** The sentence each code field of the second step's page states; unset, the fields state none. */
   readonly secondStepCodeRules?: (locale: string) => {
     readonly authenticator: string;

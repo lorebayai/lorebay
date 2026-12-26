@@ -1,9 +1,10 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
-import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
+import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import { newPasswordAction } from "../actions/new-password";
 import { entryAddress } from "../auth/account-entry";
 import {
@@ -21,10 +22,14 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const mode = (await readDiscovery()).capabilities.flow_modes.recovery;
   if (!mode) notFound();
+  const passwordRule =
+    mode === "run"
+      ? (await getTranslations())(validation.passwordRule)
+      : host.passwordRule?.(await getLocale()).sentence;
   return (
     <NewPasswordClient
       action={newPasswordAction}
-      passwordRule={mode === "run" ? passwordRule : host.passwordRule?.sentence}
+      passwordRule={passwordRule}
       recovery={{
         forgotPasswordHref: entryAddress("forgot_password"),
         newerEmail: mode === "hosted",

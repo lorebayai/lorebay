@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useLayoutEffect,
   useRef,
@@ -8,6 +9,7 @@ import {
   type SubmitEvent,
 } from "react";
 
+import { refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import { AuthenticatorSetupView } from "../../views/account/accounts/sign-in-and-security/security-dialogs";
@@ -63,6 +65,7 @@ export function SecondStepClient({
   step,
   codeRules,
 }: Props) {
+  const t = useTranslations();
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const hydrated = useHydrated();
   const phone = useSyncExternalStore(
@@ -80,10 +83,8 @@ export function SecondStepClient({
     reader: codes ? userId : undefined,
   });
   const setup = value?.kind === "set_up" ? value : result?.setup;
-  const invalid =
-    result?.ok === false && result.code === "validation.failed"
-      ? result.detail
-      : undefined;
+  const invalid = result?.ok === false && result.code === "validation.failed";
+  const refusal = result?.ok === false ? refusalText(t, result) : undefined;
 
   const screen = codes
     ? "codes"
@@ -142,7 +143,7 @@ export function SecondStepClient({
             qrOpen,
             verification:
               invalid && !pending
-                ? { status: "wrong", value: sent, message: invalid }
+                ? { status: "wrong", value: sent, message: refusal }
                 : undefined,
           }}
           busy={pending}
@@ -176,7 +177,8 @@ export function SecondStepClient({
               ? { kind: "wrong", value: sent }
               : { kind: result?.ok === false ? "refused" : "ready" }
         }
-        refusal={result?.ok === false ? result.detail : undefined}
+        refusal={refusal}
+        focusKey={result}
         codeRules={codeRules}
         initialMethod={method}
         controls={controls({ intent: "verify", method })}

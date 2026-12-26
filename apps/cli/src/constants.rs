@@ -25,6 +25,7 @@ pub(crate) const CLI_CANCELLED: &str = "cli.cancelled";
 pub(crate) const CLI_CONNECTION: &str = "cli.connection";
 pub(crate) const CLI_CREDENTIALS: &str = "cli.credentials";
 pub(crate) const CLI_LOGIN_REQUIRED: &str = "cli.login_required";
+pub(crate) const CLI_NOTHING_TO_TAKE_BACK: &str = "cli.nothing_to_take_back";
 pub(crate) const CLI_SIGN_IN_SURFACE: &str = "cli_sign_in";
 pub(crate) const CLI_TIMEOUT: &str = "cli.timeout";
 pub(crate) const CLI_USAGE: &str = "cli.usage";

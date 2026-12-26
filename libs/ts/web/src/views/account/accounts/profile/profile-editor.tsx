@@ -43,33 +43,45 @@ import styles from "./profile-view.module.css";
 
 const letters = new Intl.Segmenter();
 
+type ValidationReason = "name" | "username" | "email" | "sameEmail";
+
 function validate(
-  t: Translate,
   field: ProfileField,
   value: string,
   invalidEmail: boolean,
-) {
+): ValidationReason | undefined {
   if (
     field === "name" &&
     (!value || Array.from(letters.segment(value)).length > 100)
   )
-    return t("web.account.profile.editor.invalidName");
-  if (field === "username" && !slugShape.test(value)) {
-    const rule = t("web.account.profile.editor.usernameRule");
-    const folded = slugFromName(value);
-    const suggested =
-      folded && isReservedRoot(folded)
-        ? `${folded.slice(0, 61).replace(/-+$/u, "")}-2`
-        : folded;
-    return suggested && suggested !== value
-      ? t("web.account.profile.usernameSuggestion", {
-          rule,
-          suggestion: suggested,
-        })
-      : rule;
+    return "name";
+  if (field === "username" && !slugShape.test(value)) return "username";
+  if (field === "email" && (!value || invalidEmail)) return "email";
+}
+
+function validationText(t: Translate, reason: ValidationReason, value: string) {
+  switch (reason) {
+    case "name":
+      return t("web.account.profile.editor.invalidName");
+    case "username": {
+      const rule = t("web.account.profile.editor.usernameRule");
+      const folded = slugFromName(value);
+      const suggested =
+        folded && isReservedRoot(folded)
+          ? `${folded.slice(0, 61).replace(/-+$/u, "")}-2`
+          : folded;
+      return suggested && suggested !== value
+        ? t.rich("web.account.profile.usernameSuggestion", {
+            rule,
+            suggestion: () => <bdi>{suggested}</bdi>,
+          })
+        : rule;
+    }
+    case "email":
+      return t("web.account.profile.editor.invalidEmail");
+    case "sameEmail":
+      return t("web.account.profile.editor.sameEmail");
   }
-  if (field === "email" && (!value || invalidEmail))
-    return t("web.account.profile.editor.invalidEmail");
 }
 
 function profileFieldLabel(t: Translate, field: ProfileField) {
@@ -129,7 +141,7 @@ export function ProfileEditor({
             : value
           : value),
   );
-  const [error, setError] = useState<string>();
+  const [errorReason, setErrorReason] = useState<ValidationReason>();
   const [edited, setEdited] = useState(false);
   const [zoneOpen, setZoneOpen] = useState(false);
   const [zoneQuery, setZoneQuery] = useState("");
@@ -142,6 +154,9 @@ export function ProfileEditor({
     [deviceZone, field, format, timeZones, value],
   );
   const saving = save?.state === "saving";
+  const error = errorReason
+    ? validationText(t, errorReason, draft.trim())
+    : undefined;
   const message =
     error ?? (!edited && save?.state === "error" ? save.message : undefined);
   const label =
@@ -177,7 +192,7 @@ export function ProfileEditor({
 
   function change(value: string) {
     setDraft(value);
-    setError(undefined);
+    setErrorReason(undefined);
     setEdited(true);
   }
 
@@ -185,13 +200,13 @@ export function ProfileEditor({
     event.preventDefault();
     if (saving) return;
     const next = draft.trim();
-    const error =
-      validate(t, field, next, input.current?.validity.typeMismatch ?? false) ??
+    const reason =
+      validate(field, next, input.current?.validity.typeMismatch ?? false) ??
       (field === "email" && next.toLowerCase() === value.toLowerCase()
-        ? t("web.account.profile.editor.sameEmail")
+        ? "sameEmail"
         : undefined);
-    if (error) {
-      setError(error);
+    if (reason) {
+      setErrorReason(reason);
       control.current?.focus();
       return;
     }

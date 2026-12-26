@@ -473,7 +473,7 @@ fn content_only() -> Result<KnowledgeChanges, KnowledgeInputError> {
     KnowledgeChanges::new(None, DisplayNameChange::Keep, None, content, None)
 }
 
-async fn assert_requests_found(
+pub(super) async fn assert_requests_found(
     fixture: &Fixture,
     keyword: &str,
     expected: &[&str],

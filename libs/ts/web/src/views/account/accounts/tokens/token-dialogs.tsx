@@ -419,7 +419,11 @@ export function TokenReference({
         <p>{t("web.account.tokens.reference.limit")}</p>
         <p>
           {t.rich("web.account.tokens.reference.example", {
-            example: () => <strong>{actorExample}</strong>,
+            example: () => (
+              <strong>
+                <bdi>{actorExample}</bdi>
+              </strong>
+            ),
           })}
         </p>
       </div>
