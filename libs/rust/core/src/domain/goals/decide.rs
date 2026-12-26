@@ -13,7 +13,7 @@ use super::confirm::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::DeciderRefusal;
-use super::pursuit::{PursuitTarget, latest_row, update_goal};
+use super::pursuit::{PursuitTarget, apply_health, latest_row};
 use super::read::render;
 use super::write::enum_text;
 use super::{GoalError, GoalState, GoalWrite};
@@ -31,8 +31,8 @@ use crate::domain::task_input::validate_one_line;
 use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
-    PersonRequestRepository, TaskRepository,
+    GoalTermCheckRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository,
+    TaskRepository,
 };
 use crate::{Caller, GOAL_APPROVED, GOAL_DECLINED, Write, WriteOperation};
 
@@ -370,17 +370,17 @@ async fn activate(
     let mut updated = row.clone().into_active_model();
     let now = stored_time(write.now_millis()?)?;
     updated.state = Set(enum_text(state)?);
-    updated.active_since = Set(now);
-    updated.updated_at = Set(now);
-    updated.revision = Set(row.revision + 1);
-    let updated = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(updated)
-        .await?;
+    if state == GoalState::Active {
+        updated.active_since = Set(now);
+    }
+    let mut facts = row.clone();
+    facts.state = enum_text(state)?;
+    if state == GoalState::Active {
+        facts.active_since = now;
+    }
     let latest = latest_row(write, row.id).await?;
     let now = super::health::now(write)?;
-    update_goal(write, &updated, latest.as_ref(), now).await
+    apply_health(write, (row, updated, &facts), latest.as_ref(), now).await
 }
 
 async fn record_terms(

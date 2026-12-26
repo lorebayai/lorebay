@@ -1267,6 +1267,10 @@ async fn agent_proposes_goal_and_owner_approves_it() {
     let approved: Value = approved.json().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{approved}");
     assert_eq!(approved["state"], "active");
+    assert_eq!(
+        approved["revision"].as_i64(),
+        goal["revision"].as_i64().map(|revision| revision + 1)
+    );
     let pursued = call(
         &server,
         &agent,
@@ -1304,6 +1308,10 @@ async fn goal_proposal_answers_the_same_through_web_api_and_mcp() {
     )
     .await;
     assert_eq!(declined["state"], "declined", "{declined}");
+    assert_eq!(
+        declined["revision"].as_i64(),
+        read["revision"].as_i64().map(|revision| revision + 1)
+    );
     let proposal = list_page(
         &server,
         &person,
