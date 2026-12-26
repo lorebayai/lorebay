@@ -372,10 +372,11 @@ async function shortNotice(
     );
   }
   if (!scope) notFound();
-  if (link.kind === "task") {
-    return redirectWithPageQuery(host.bases.web, link.address, query);
-  }
-  if (link.kind === "file" || link.kind === "knowledge") {
+  if (
+    link.kind === "task" ||
+    link.kind === "file" ||
+    link.kind === "knowledge"
+  ) {
     return redirectWithPageQuery(host.bases.web, link.address, query);
   }
   if (link.kind === "space") {

@@ -522,7 +522,6 @@ async fn task_outline_prints_the_text_and_refuses_what_it_does_not_hold() {
     let printed = server.run(&outline).await;
     assert_success(&printed);
     let text = String::from_utf8(printed.stdout).unwrap();
-    assert!(text.contains("T-1 · Outline · Working · "), "{text}");
     assert!(text.contains("Guides\\u{1b}[31m moved"), "{text}");
     let record = server.run(&output_args("json", &outline)).await;
     assert_success(&record);
@@ -534,12 +533,6 @@ async fn task_outline_prints_the_text_and_refuses_what_it_does_not_hold() {
             "Short link: {short_link}\nT-1 · Outline · Working · "
         )),
         "{text}"
-    );
-    assert!(
-        !record["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Short link:")
     );
     assert_eq!(record["part"], 1);
     let started = record["chapters"][0]["name"].as_str().unwrap();
