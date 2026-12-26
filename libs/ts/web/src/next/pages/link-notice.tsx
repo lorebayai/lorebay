@@ -725,14 +725,6 @@ export default async function LinkNoticePage() {
     );
   }
   if (page.value.kind === "rule_step_up") {
-    const client = (
-      <RequestStepUpClient
-        initial={page.value.model}
-        webBase={page.value.webBase}
-        viewerId={page.value.viewerId}
-        normalHref={page.value.normalHref}
-      />
-    );
     return (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
@@ -740,23 +732,24 @@ export default async function LinkNoticePage() {
         returnPath={address}
         reloadOnRestore
       >
-        {page.value.model.kind === "goal" ? (
-          <Messages areas={["web.stepUp", "web.goalStepUp", "ui.goals"]}>
-            {client}
-          </Messages>
-        ) : (
-          <Messages
-            areas={[
-              "ui.diffView",
-              "web.requestStepUp",
-              "web.stepUp",
-              "web.knowledge",
-              "web.requests",
-            ]}
-          >
-            {client}
-          </Messages>
-        )}
+        <Messages
+          areas={[
+            "ui.diffView",
+            "ui.goals",
+            "web.requests",
+            "web.knowledge",
+            "web.requestStepUp",
+            "web.stepUp",
+            "web.goalStepUp",
+          ]}
+        >
+          <RequestStepUpClient
+            initial={page.value.model}
+            webBase={page.value.webBase}
+            viewerId={page.value.viewerId}
+            normalHref={page.value.normalHref}
+          />
+        </Messages>
       </StandaloneNoticeClient>
     );
   }
