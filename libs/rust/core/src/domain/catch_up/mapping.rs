@@ -50,6 +50,7 @@ const IGNORED: &[&str] = &[
     "person.changed",
     "person.grants_changed",
     "person.removed",
+    "person.setup_link_given",
     "person.space_role_cap_changed",
     "pin.added",
     "pin.moved",

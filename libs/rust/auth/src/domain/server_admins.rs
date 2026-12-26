@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::account::{join_org, promote_configured_admin, provision_account, read_sync_state};
 use super::account_deletion::refuse_inactive_account;
-use super::password_setup::end_every_sign_in;
+use super::password_setup::reset_sign_in;
 use super::stored::{require_stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::repository::account::AccountRepository;
@@ -248,18 +248,4 @@ async fn give_link(
         })
         .await?;
     Ok(PreparedWrite::from(outcome))
-}
-
-async fn reset_sign_in(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    account_id: Uuid,
-) -> Result<()> {
-    AccountPasswordRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_account(account_id)
-        .await?;
-    end_every_sign_in(state, transaction, account_id).await?;
-    Ok(())
 }
