@@ -1444,8 +1444,6 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
         let (org, session) = create_restore_org(&original, alice, bob).await?;
         let alice_creds = issue_user_creds(&original.state, "alice", "restore-agent").await?;
         let bob_cli = cli_sign_in(&original.state, "bob").await?;
-        let bearers = [token(&session)?, token(&alice_creds.cli)?];
-        let agent = token(&alice_creds.agent)?;
         original
             .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT, None)
             .await?;
@@ -1469,8 +1467,7 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
                     .await?
                     .is_some()
             );
-            assert_deleted_tokens_refused(&restored.parts, &bearers).await?;
-            assert_deleted_agent_refused(&restored.parts, agent).await?;
+            assert_deleted_credentials(&restored.parts, &alice_creds, &session).await?;
             assert_failed_password_sign_in(&restored.state).await?;
             let identities = account_identities_in(db.connection(), alice).await?;
             assert!(identities.is_empty());
@@ -1481,7 +1478,7 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
             );
             if phase == RestorePhase::Finished {
                 finish_restore_deletion(&restored, copy, alice).await?;
-                assert_cleaned_credentials(&restored, bearers, agent).await?;
+                assert_cleaned_credentials(&restored, &alice_creds, &session).await?;
                 let session_id = token_sid(&session)?;
                 assert_restored_cleanup(&restored, org, alice, alice_p, session_id).await?;
             }
@@ -1553,7 +1550,13 @@ async fn finish_restore_deletion(
 }
 
 async fn assert_failed_password_sign_in(state: &AuthState) -> Result<()> {
-    let problem = response_json(
+    let problem = password_sign_in_problem(state).await?;
+    assert_eq!(problem["code"], "sign_in.failed");
+    Ok(())
+}
+
+async fn password_sign_in_problem(state: &AuthState) -> Result<Value> {
+    response_json(
         auth_request(
             state,
             Method::POST,
@@ -1564,20 +1567,18 @@ async fn assert_failed_password_sign_in(state: &AuthState) -> Result<()> {
         .await?,
         StatusCode::UNAUTHORIZED,
     )
-    .await?;
-    assert_eq!(problem["code"], "sign_in.failed");
-    Ok(())
+    .await
 }
 
 async fn assert_cleaned_credentials(
     harness: &AuthHarness,
-    bearers: [&str; 2],
-    agent: &str,
+    user: &UserCreds,
+    session: &Value,
 ) -> Result<()> {
-    for bearer in bearers {
+    for bearer in [token(session)?, token(&user.cli)?] {
         assert!(verify_token(&harness.parts, bearer).await?.is_none());
     }
-    let Err(error) = resolve_agent(&harness.parts, agent).await else {
+    let Err(error) = resolve_agent(&harness.parts, token(&user.agent)?).await else {
         anyhow::bail!("expected the agent's former sponsor to be reported");
     };
     if !matches!(
@@ -2212,6 +2213,7 @@ async fn assert_s3_journal_entries(
 }
 
 async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()> {
+    assert_deleted_credentials(&creds.parts, &creds.alice, session).await?;
     assert_auth_deleted(
         &creds.state,
         Method::GET,
@@ -2220,7 +2222,6 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
         Some(token(&creds.alice.cli)?),
     )
     .await?;
-    assert_deleted_agent_refused(&creds.parts, token(&creds.alice.agent)?).await?;
     let deleted = response_json(
         refresh_oauth_response(&creds.state, "lorebay-cli", refresh(&creds.alice.cli)?).await?,
         StatusCode::BAD_REQUEST,
@@ -2244,8 +2245,7 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
         None,
     )
     .await?;
-    assert_s5_session_creation_refused(&creds.state).await?;
-    assert_deleted_tokens_refused(&creds.parts, &[token(&creds.alice.cli)?, token(session)?]).await
+    assert_s5_session_creation_refused(&creds.state).await
 }
 
 async fn assert_deleted_stale_cli_refused(creds: &OrgCreds) -> Result<()> {
@@ -2270,38 +2270,19 @@ async fn assert_deleted_stale_cli_refused(creds: &OrgCreds) -> Result<()> {
 }
 
 async fn assert_s5_session_creation_refused(state: &AuthState) -> Result<()> {
-    let session_err = response_json(
-        auth_request(
-            state,
-            Method::POST,
-            "/me/sessions",
-            json!({ "method": "password", "login": "alice", "password": "test-password" }),
-            None,
-        )
-        .await?,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await?;
+    let session_err = password_sign_in_problem(state).await?;
     assert_eq!(session_err["code"], "caller.account_deleted");
     assert_eq!(session_err["detail"], "This account was deleted.");
     assert_eq!(session_err["exit_code"], 3);
     Ok(())
 }
 
-async fn assert_deleted_agent_refused(parts: &Parts, agent: &str) -> Result<()> {
-    let err = resolve_agent(parts, agent)
-        .await
-        .err()
-        .context("deleted account agent must fail caller resolution")?;
-    assert!(matches!(
-        err.downcast_ref::<CallerError>(),
-        Some(CallerError::AccountDeleted)
-    ));
-    Ok(())
-}
-
-async fn assert_deleted_tokens_refused(parts: &Parts, bearers: &[&str]) -> Result<()> {
-    for bearer in bearers {
+async fn assert_deleted_credentials(
+    parts: &Parts,
+    user: &UserCreds,
+    session: &Value,
+) -> Result<()> {
+    for bearer in [token(session)?, token(&user.cli)?] {
         let Err(error) = verify_token(parts, bearer).await else {
             anyhow::bail!("expected AccountDeleted refusal");
         };
@@ -2310,6 +2291,14 @@ async fn assert_deleted_tokens_refused(parts: &Parts, bearers: &[&str]) -> Resul
             Some(CallerError::AccountDeleted)
         ));
     }
+    let error = resolve_agent(parts, token(&user.agent)?)
+        .await
+        .err()
+        .context("deleted account agent must fail caller resolution")?;
+    assert!(matches!(
+        error.downcast_ref::<CallerError>(),
+        Some(CallerError::AccountDeleted)
+    ));
     Ok(())
 }
 
