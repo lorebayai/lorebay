@@ -258,8 +258,8 @@ async fn list_spaces_gives_later_join_time_to_space_joined_later() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    create_space(&server, &alice, "Crew launch").await;
     create_space(&server, &bob, "Annual plans").await;
+    create_space(&server, &alice, "Crew launch").await;
     let join = format!("{}/join", namespace_space_path("annual-plans"));
     request(&server, &alice, Method::POST, &join, json!({})).await;
 
