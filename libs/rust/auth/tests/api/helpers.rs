@@ -47,8 +47,8 @@ use lorebay_core::{
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
-    ClientIp, DatabaseRateLimitStore, IdempotencyKey, ListenerKind, MemoryRateLimitStore,
-    ProblemSettings, RateLimitStore, apply_problems,
+    ClientIp, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyKey, ListenerKind,
+    MemoryRateLimitStore, ProblemSettings, RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
@@ -293,7 +293,7 @@ impl BlobStore for JournalingBlobStore {
     fn capabilities(&self) -> BlobStoreCapabilities {
         BlobStoreCapabilities {
             conditional_writes: self.inner.capabilities().conditional_writes,
-            erasure_journal: true,
+            erasure_journal: Some(Duration::from_secs(42 * 86_400)),
         }
     }
 
@@ -678,6 +678,7 @@ pub(super) fn settings(config: &Config) -> Result<Settings> {
 fn insert_config(parts: &mut Parts, config: &Config) -> Result<()> {
     parts.insert(config.clone());
     parts.insert(settings(config)?);
+    parts.insert(test_catalogs());
     Ok(())
 }
 
@@ -1060,6 +1061,7 @@ impl AuthHarness {
         org_tenant.set(org_id.to_string())?;
         let mut parts = Parts::default();
         parts.insert(self.state.config.clone());
+        parts.insert(self.state.library.settings().catalogs.clone());
         parts.insert(self.state.settings.clone());
         parts.insert(self.state.agent_timers.clone());
         parts.insert(org_tenant.clone());
@@ -1701,6 +1703,11 @@ pub(super) async fn assert_agent_ended_detail(parts: &Parts, bearer: &str) -> Re
 pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()> {
     assert_agent_ended_detail(parts, bearer).await?;
     Ok(())
+}
+
+/// An `Idempotency-Key` kept the default time.
+pub(super) fn new_key() -> IdempotencyKey {
+    IdempotencyKey::mint(DEFAULT_WRITE_REPLAY)
 }
 
 pub(super) fn token(tokens: &Value) -> Result<&str> {
@@ -2596,6 +2603,16 @@ impl Debug for LibraryOverrides {
     }
 }
 
+fn test_catalogs() -> Arc<Catalogs> {
+    Arc::new(Catalogs::new(&[
+        &lorebay_auth::MESSAGES,
+        &lorebay_problem::MESSAGES,
+        &lorebay_http::MESSAGES,
+        &lorebay_core::MESSAGES,
+        &messages::MESSAGES,
+    ]))
+}
+
 fn build_library_state_with_consumers(
     database: Database,
     records: Records,
@@ -2676,12 +2693,7 @@ fn build_library_state_with(
         .server_version("0")
         .authorization_server("http://127.0.0.1:8080/api")
         .request_kinds(request_kinds.unwrap_or_default())
-        .catalogs(Arc::new(Catalogs::new(&[
-            &lorebay_problem::MESSAGES,
-            &lorebay_http::MESSAGES,
-            &lorebay_core::MESSAGES,
-            &messages::MESSAGES,
-        ])))
+        .catalogs(test_catalogs())
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,

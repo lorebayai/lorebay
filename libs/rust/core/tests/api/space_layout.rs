@@ -137,7 +137,6 @@ async fn change_space_template_replaces_widgets_with_the_templates() {
             .unwrap();
 
         let hub = [
-            ("knowledge_health", "l"),
             ("waiting_on_people", "m"),
             ("feed", "s"),
             ("pinned", "m"),

@@ -3,7 +3,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::remove_applied_previous_account_addresses;
@@ -17,6 +17,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::INBOX_KIND;
+use crate::NotificationHistory;
 use crate::code_allocation::lock_counted_accounts;
 use crate::generation::{GenerationState, remove_retired, retired_generation};
 use crate::pipeline::{BusPublish, publish};
@@ -29,10 +30,8 @@ use crate::repository::notification_read::NotificationReadRows;
 
 /// The library lease for notification retention.
 pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
-/// The event-time window for updates and the minimum code hold after disappearance.
-pub const UPDATE_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
-
 /// Expires Inbox updates, code holds and delivery intents, and removes a retired generation.
+/// Updates go after `history.changes`, from the `NotificationHistory` among the job's parts.
 pub struct NotificationRetentionJob {
     bus: Arc<dyn LiveBus>,
     clock: Arc<dyn Clock>,
@@ -69,11 +68,17 @@ impl Job for NotificationRetentionJob {
         let tick_context = context.clone();
         let bus = self.bus.clone();
         let clock = self.clock.clone();
+        let Some(history) = context.parts().get::<NotificationHistory>() else {
+            return Box::pin(async {
+                Err(anyhow!("notification retention needs NotificationHistory"))
+            });
+        };
         Box::pin(every(context, RETENTION_INTERVAL, async move || {
             let tick_context = tick_context.clone();
             let bus = bus.clone();
             let clock = clock.clone();
-            sweep(&tick_context, &*bus, &*clock).await
+            let window = TimeDelta::from_std(history.changes)?;
+            sweep(&tick_context, &*bus, &*clock, window).await
         }))
     }
 }
@@ -106,10 +111,14 @@ enum BatchError {
     Publish(#[from] BusPublish),
 }
 
-async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Result<()> {
+async fn sweep(
+    context: &JobContext,
+    bus: &dyn LiveBus,
+    clock: &dyn Clock,
+    window: TimeDelta,
+) -> Result<()> {
     sweep_previous_addresses(context).await?;
     sweep_deliveries(context, DateTime::<Utc>::from(clock.now())).await?;
-    let window = TimeDelta::from_std(UPDATE_RETENTION)?;
     while !context.is_stopping() {
         if !context
             .step(sweep_batch(context, bus, clock, window))
@@ -190,18 +199,18 @@ async fn sweep_deliveries(context: &JobContext, now: DateTime<Utc>) -> Result<()
     let mut after = None;
     while !context.is_stopping() {
         let page = context
-            .step(rows.event_retention_page(after, BATCH))
+            .step(rows.event_retention_page(now, after, BATCH))
             .await?;
         let Some(&(last, _)) = page.last() else {
             break;
         };
         after = Some(last);
-        let orphaned: Vec<_> = page
+        let prunable: Vec<_> = page
             .into_iter()
-            .filter_map(|(id, orphaned)| orphaned.then_some(id))
+            .filter_map(|(id, prunable)| prunable.then_some(id))
             .collect();
-        if !orphaned.is_empty() {
-            delete_deliveries(context, now, &orphaned).await?;
+        if !prunable.is_empty() {
+            delete_deliveries(context, now, &prunable).await?;
         }
     }
     Ok(())

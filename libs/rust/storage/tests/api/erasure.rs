@@ -9,11 +9,11 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{Job, JobContext, ProcessRole, RetentionJob, RunMode};
 use lorebay_storage::{
-    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location, LocationOwner,
-    ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind, StorageError,
-    TombstoneWindow, advance_tombstone_cutoff, covering_tombstones, erase, lock_scope_for_publish,
-    next_tombstone_before, open, purge_functions, read_tombstone_window, retention_rules, seal,
-    take_bytes, write,
+    BlobStore, DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location,
+    LocationOwner, ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind,
+    StorageError, TombstoneWindow, advance_tombstone_cutoff, covering_tombstones, erase,
+    lock_scope_for_publish, next_tombstone_before, open, purge_functions, read_tombstone_window,
+    retention_rules, seal, take_bytes, write,
 };
 use lorebay_testkit::object_store::object_store;
 use lorebay_types::{Clock, SystemClock};
@@ -419,7 +419,13 @@ async fn large_scope_splits_into_child_rows() {
     let mut functions = purge_functions();
     functions.push(other.clone());
     let registry = ErasureRegistry::new(functions, Vec::new()).unwrap();
-    let second = PurgeJob::new(store, registry, fixture.clock.clone(), provider_meter());
+    let second = PurgeJob::new(
+        store,
+        registry,
+        fixture.clock.clone(),
+        provider_meter(),
+        DeletionLate::default(),
+    );
     let second_worker = fixture.start(vec![Arc::new(second.clone())]).await;
     {
         timeout(TIMEOUT, async {
@@ -472,6 +478,7 @@ async fn overdue_purge_rows_alert() {
         fixture.registry.clone(),
         fixture.clock.clone(),
         provider.meter("storage-tests"),
+        DeletionLate::default(),
     );
     let capture = LogCapture::new();
     let subscriber = capture.dispatch.clone();

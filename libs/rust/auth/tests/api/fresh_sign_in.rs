@@ -4,7 +4,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, FreshCaller, FreshClaim, FreshWrite, PersonAccount};
 use lorebay_core::FreshAction;
-use lorebay_http::{IdempotencyKey, ListenerKind, RecordedOutcome, RouteCall};
+use lorebay_http::{
+    DEFAULT_WRITE_REPLAY, IdempotencyKey, ListenerKind, RecordedOutcome, RouteCall,
+};
 use lorebay_problem::Problem;
 use lorebay_types::{Clock, Secret};
 use serde_json::{Value, json};
@@ -12,7 +14,8 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, TestDatabase, auth_json, auth_request_inner, auth_request_on_listener,
-    cli_sign_in, create_browser_session, past_org_id, response_json, token, with_database,
+    auth_request_with_headers, cli_sign_in, create_browser_session, past_org_id,
+    pending_device_code, response_json, token, with_database,
 };
 use super::profile_sessions::org_free_account;
 use super::tokens::run_cleanup;
@@ -107,7 +110,11 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         let denied = get_step(&auth, &device, token(&bob)?, StatusCode::NOT_FOUND).await?;
         assert_eq!(denied["code"], "not_found.generic");
         let details = get_step(&auth, &device, alice, StatusCode::OK).await?;
-        assert_eq!(details["step"], json!({ "label": "adding Team access" }));
+        let code = details["user_code"].as_str().context("missing code")?;
+        let question = format!(
+            "Confirm adding an unattended run to Team access from the Lorebay CLI on an unnamed computer? Code {code}"
+        );
+        assert_eq!(details["step"], json!({ "question": question }));
         assert!(details.get("namespaces").is_none());
         assert_step_state(&auth, &poll, bearer, "waiting").await?;
         let session = confirm_after_sign_in(&auth, &device, alice, &challenge).await?;
@@ -129,6 +136,71 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
     })
     .await?;
     with_database(cli_step_uses_web_window).await
+}
+
+#[tokio::test]
+async fn cli_step_question_follows_request() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "team").await?;
+        let (auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        let browser_session = create_browser_session(&auth, "alice").await?;
+        let caller = fresh_caller(&auth, token(&cli)?, true).await?;
+        let challenge = refused(&auth, &caller, &fresh_write()?).await?;
+        let step = start_step(&auth, token(&cli)?, &challenge, StatusCode::OK).await?;
+        let (_, device) = step_paths(&step)?;
+
+        let response = auth_request_with_headers(
+            &auth,
+            (Method::GET, &device),
+            Value::Null,
+            Some(token(&browser_session)?),
+            &[("accept-language", "qaa")],
+        )
+        .await?;
+
+        assert_eq!(response.headers()["content-language"], "qaa");
+        assert_eq!(response.headers()["vary"], "Accept-Language");
+        let details = response_json(response, StatusCode::OK).await?;
+        let code = details["user_code"].as_str().context("missing code")?;
+        let question = format!(
+            "[qaa] Confirm adding an unattended run to Team access from the Lorebay CLI on [qaa] an unnamed computer? Code {code}"
+        );
+        assert_eq!(details["step"]["question"], question);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cli_sign_in_read_omits_language_headers() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "team").await?;
+        let (auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (device, _) = pending_device_code(&auth).await?;
+
+        let response = auth_request_with_headers(
+            &auth,
+            (Method::GET, &device),
+            Value::Null,
+            Some(token(&browser)?),
+            &[("accept-language", "qaa")],
+        )
+        .await?;
+
+        assert!(!response.headers().contains_key("content-language"));
+        assert!(!response.headers().contains_key("vary"));
+        let details = response_json(response, StatusCode::OK).await?;
+        assert!(details["namespaces"].is_array());
+        assert!(details.get("step").is_none());
+        Ok(())
+    })
+    .await
 }
 
 async fn assert_renamed_write_requires_confirmation(
@@ -421,7 +493,8 @@ async fn hosted_binding(db: &TestDatabase) -> Result<()> {
 
 fn fresh_write() -> Result<FreshWrite<'static>> {
     Ok(FreshWrite {
-        key: IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("valid UUIDv7 key")?,
+        key: IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+            .context("valid UUIDv7 key")?,
         call: RouteCall::builder()
             .method("POST")
             .route("/v1/example")
@@ -429,7 +502,7 @@ fn fresh_write() -> Result<FreshWrite<'static>> {
         request: Some(json!({"label":"Team access"})),
         action: FreshAction {
             operation: "add_example",
-            label: "adding {target}",
+            step: "step.add_run",
             target: "Team access",
         },
     })

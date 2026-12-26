@@ -34,7 +34,9 @@ use lorebay_core::{
     read_task_verdict, read_verified_item, record_task_opening_if_needed, resolve_result_passages,
     return_task as core_return_task, review_task, take_over_task, verify_task,
 };
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
+use lorebay_core::{
+    CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
+};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
 use lorebay_http::{
@@ -564,6 +566,10 @@ pub(crate) struct ListTasksQuery {
     /// The group to read. Omit both `group` and `cursor` to read the first page
     /// of each group. Send only `cursor` to continue the group it encodes.
     group: Option<String>,
+    /// Leaves `prompt` out.
+    #[param(required = false)]
+    #[serde(default)]
+    without_prompt: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -1038,10 +1044,11 @@ pub(crate) struct TaskListPromptAgentResponse {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum TaskListPromptResponse {
     Connect {
-        /// The message to paste into a live Claude Code, Codex, or Antigravity tool, or null.
+        /// The message to paste into Claude Code, Codex or Antigravity, for the reader's connected
+        /// tool, else the one they last named, or null.
         #[schema(required = true)]
         connect_message: Option<String>,
-        /// Always null until a person's last-named tool is stored.
+        /// The step that connects the tool the reader last named, while none is connected, or null.
         #[schema(required = true)]
         connect_step: Option<String>,
         /// The reader's most recently used live tool, or null.
@@ -2072,7 +2079,11 @@ impl TryFrom<ListTasksQuery> for TaskGroupQuery {
             .as_deref()
             .map(TaskGroup::try_from)
             .transpose()?;
-        Ok(Self::builder().filters(filters).group(group).build())
+        Ok(Self::builder()
+            .filters(filters)
+            .group(group)
+            .without_prompt(query.without_prompt)
+            .build())
     }
 }
 
@@ -2689,10 +2700,6 @@ async fn fill_connect_prompt<S: WebApiState>(
         .live_agent_tools(&caller.tenant_id, caller.person_id())
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()))?;
-    // TODO(#774): no last-named tool is stored yet, so readers with no live tool get null fields.
-    if tools.is_empty() {
-        return Ok(());
-    }
     match get_space_join_prompt_for_tool(
         state.library(),
         caller,
@@ -2700,6 +2707,7 @@ async fn fill_connect_prompt<S: WebApiState>(
         JoinPromptRequest::builder()
             .tool(None)
             .connect_step(ConnectStep::UnlessLive)
+            .naming(ToolNaming::Look)
             .build(),
         &tools,
     )
@@ -2709,7 +2717,7 @@ async fn fill_connect_prompt<S: WebApiState>(
             *connect_message = join.connect_message;
             *connect_step = join.connect_step;
             *connected_tool = join.connected_tool;
-            *join_prompt = Some(join.prompt);
+            *join_prompt = connected_tool.is_some().then_some(join.prompt);
             Ok(())
         }
         Err(

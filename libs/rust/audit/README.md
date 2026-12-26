@@ -7,8 +7,8 @@ none under a deleted tenant, account, space, record or file.
 `list_audit_entries` and `count_hidden_audit_entries` read filtered entries
 through `AuditQuery`, newest first. `routes()` and `openapi()` serve
 `GET /v1/namespaces/{namespace}/audit-events` as keyset-paginated JSON or
-streamed `text/csv` exports. The crate provides a 400-day retention rule based
-on when events occurred.
+streamed `text/csv` exports. The crate provides a retention rule based on when
+events occurred, 400 days unless `AuditRetention` says another time.
 
 ## Usage
 
@@ -51,7 +51,8 @@ calling `lorebay_jobs::jobs`.
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
 entry in the same transaction. The consumer drains after commit and republishes
 hints from existing entries during recovery. Each entry holds its moment's facts
-until the entry expires. Recording export events requires library version 6
+until the entry expires, by Core's `Settings::audit_kept`: give it the time
+`AuditRetention` holds. Recording export events requires library version 6
 or later. Drain or stop older audit holders, run workers with the complete
 event-kind map, and verify the durable audit position has `handler_version >= 6`
 before routing export traffic to either listener. All holders sharing a
