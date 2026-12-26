@@ -15,10 +15,11 @@ use super::words::{goal_achieved_reason, goal_dropped_reason, queue_goal_task_no
 use super::{GoalDrop, GoalError, GoalWrite};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
+use crate::domain::space_access::SpaceAccessError;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_leases::{
-    cascade_walk, finish_canceled_task, open_descendant_ids, task_event,
+    cascade_walk, finish_canceled_task, has_unlocked_open_children, open_descendant_ids, task_event,
 };
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
@@ -98,7 +99,7 @@ pub async fn drop_goal(
             preview: ending_preview_lines(&row, pursuer.as_ref(), &open, PreviewCase::Separate),
         });
     }
-    let open = lock_open_with_descendants(write.transaction(), row.id).await?;
+    let open = lock_open_with_descendants(write, row.id).await?;
     let ending = Ending::Dropped(input.reason);
     let updated = end_goal(write, caller, &row, (ending, open)).await?;
     let actor = (caller, &authorized);
@@ -287,9 +288,10 @@ pub(super) async fn preview_open_with_descendants(
 /// Locks open tasks under `goal_id` and open descendants of its Planned tasks in ID order.
 /// Call only while holding `goal_id`'s `NO KEY UPDATE` lock so filing cannot change the set.
 pub(super) async fn lock_open_with_descendants(
-    tx: &DatabaseTransaction,
+    write: &Write<'_>,
     goal_id: Uuid,
-) -> Result<Vec<space_task::Model>, DbErr> {
+) -> Result<Vec<space_task::Model>, GoalError> {
+    let tx = write.transaction();
     let repo = TaskRepository::builder().connection(tx).build();
     let direct = repo.open_under_goal(goal_id).await?;
     let planned_ids: Vec<_> = direct
@@ -306,11 +308,29 @@ pub(super) async fn lock_open_with_descendants(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let locked = repo.lock_no_key_update(&ids).await?;
-    Ok(locked
+    let open: Vec<_> = repo
+        .lock_no_key_update(&ids)
+        .await?
         .into_iter()
         .filter(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"))
-        .collect())
+        .collect();
+    let locked_ids: BTreeSet<Uuid> = open.iter().map(|task| task.id).collect();
+    let direct_planned: Vec<_> = open
+        .iter()
+        .filter(|task| task.goal_id == Some(goal_id) && task.state == "planned")
+        .cloned()
+        .collect();
+    let (planned_desc, _) = cascade_walk(&direct_planned, &open);
+    let parents: Vec<Uuid> = direct_planned
+        .iter()
+        .map(|task| task.id)
+        .chain(planned_desc)
+        .collect();
+    if has_unlocked_open_children(tx, &parents, &locked_ids).await? {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok(open)
 }
 
 async fn cancel_and_notify_open_tasks(

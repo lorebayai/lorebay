@@ -984,6 +984,10 @@ pub(crate) struct TaskSummaryResponse {
     parent: Option<ParentTaskResponse>,
     #[schema(required = true)]
     goal: Option<TaskGoalResponse>,
+    /// True when the task serves a goal the reader cannot read; `goal` is then null.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    goal_hidden: bool,
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
@@ -2181,6 +2185,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .flags(task.flags)
             .parent(task.parent.map(Into::into))
             .goal(task.goal.map(Into::into))
+            .goal_hidden(task.goal_hidden)
             .key(task.key)
             .task_id(task.task_id)
             .short_link(task.short_link)

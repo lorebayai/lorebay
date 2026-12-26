@@ -333,7 +333,7 @@ pub(super) async fn summaries(
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
-    let goals = goals_for(handle, &records).await?;
+    let goals = goals_for((state, Some(caller)), handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;

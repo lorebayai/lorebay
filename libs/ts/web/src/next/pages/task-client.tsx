@@ -176,7 +176,11 @@ export function TaskClient({
   const task = useMemo(() => {
     const withVerdict = applyVerdictOverride(baseTask, verdictOverride);
     if (goalOverride && goalOverride.base === first) {
-      return { ...withVerdict, goal: goalOverride.goal };
+      return {
+        ...withVerdict,
+        goal: goalOverride.goal,
+        goal_hidden: false,
+      };
     }
     return withVerdict;
   }, [baseTask, first, goalOverride, verdictOverride]);
@@ -713,6 +717,7 @@ export function TaskClient({
         onCancel={cancel.onCancel}
         filing={
           canFile &&
+          !task.goal_hidden &&
           (filingGoals.length > 0 ||
             task.goal != null ||
             filing.error !== undefined ||

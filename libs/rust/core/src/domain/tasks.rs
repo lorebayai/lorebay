@@ -320,6 +320,9 @@ pub struct Task {
     pub flags: Vec<super::TaskFlag>,
     pub parent: Option<ParentTask>,
     pub goal: Option<TaskGoal>,
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_hidden: bool,
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
@@ -866,6 +869,9 @@ pub struct TaskSummary {
     pub flags: Vec<super::TaskFlag>,
     pub parent: Option<ParentTask>,
     pub goal: Option<TaskGoal>,
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_hidden: bool,
     pub holder_id: Option<String>,
     pub agent_name: Option<String>,
     #[builder(default = None)]
@@ -918,6 +924,7 @@ impl From<Task> for TaskSummary {
                 .collect(),
             parent: task.parent,
             goal: task.goal,
+            goal_hidden: task.goal_hidden,
             agent_name: task.agent_name,
             agent_mark: task.agent_mark,
             planner_agent_name: task.planner_agent_name,
@@ -965,6 +972,9 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("short_link", &task.short_link)?;
         row.serialize_entry("parent", &task.parent)?;
         row.serialize_entry("goal", &task.goal)?;
+        if task.goal_hidden {
+            row.serialize_entry("goal_hidden", &true)?;
+        }
         row.serialize_entry("title", &task.title)?;
         row.serialize_entry("state", &task.state)?;
         row.serialize_entry("attempt", &task.attempt)?;
@@ -1065,6 +1075,7 @@ pub async fn plan_task(
             .into());
     }
     if let Some(goal) = goal.as_ref() {
+        require_parent_goal_visible(write, caller, &parent, goal).await?;
         check_active_goal(write.transaction(), &caller.tenant_id, goal, GoalUse::Plan).await?;
     }
     let content = PlannedContent {
@@ -1310,7 +1321,7 @@ async fn apply_goal_change(
         let reference = goal_change.reference().unwrap_or_default().to_owned();
         checks.push((target, reference));
     }
-    require_visible_goals(write, caller, task, &checks).await?;
+    require_visible_goals(write, caller, (task.tenant_id, task.space_id), &checks).await?;
     if action == TaskAction::File && !caller.is_agent() {
         if !matches!(task.state.as_str(), "working" | "waiting" | "done") {
             return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
@@ -1335,35 +1346,71 @@ async fn apply_goal_change(
     Ok(())
 }
 
-async fn require_visible_goals(
+async fn visible_goal_ids(
     write: &Write<'_>,
     caller: &Caller,
-    task: &task::Model,
-    checks: &[(Uuid, String)],
-) -> Result<(), TaskError> {
-    if checks.is_empty() {
-        return Ok(());
+    (tenant_id, space_id): (Uuid, Uuid),
+    ids: &[Uuid],
+) -> anyhow::Result<HashSet<Uuid>> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
     }
-    let records = checks
+    let records = ids
         .iter()
-        .map(|(id, _)| ReadRecord {
-            tenant_id: task.tenant_id,
-            space_id: task.space_id,
+        .map(|id| ReadRecord {
+            tenant_id,
+            space_id,
             id: *id,
             target_id: id.to_string(),
         })
         .collect();
-    let allowed = readable_records(
+    readable_records(
         write.state(),
         write.transaction(),
         Some(caller),
         ("get_goal", TargetKind::Goal),
         records,
     )
+    .await
+}
+
+async fn require_parent_goal_visible(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &task::Model,
+    goal: &space_goal::Model,
+) -> Result<(), TaskError> {
+    let visible = visible_goal_ids(
+        write,
+        caller,
+        (parent.tenant_id, parent.space_id),
+        from_ref(&goal.id),
+    )
     .await?;
+    if !visible.contains(&goal.id) {
+        return Err(TaskError::Validation {
+            field: "goal",
+            code: "invalid",
+            detail: message!(messages, "core-validation-failed-parent-goal-missing"),
+        });
+    }
+    Ok(())
+}
+
+async fn require_visible_goals(
+    write: &Write<'_>,
+    caller: &Caller,
+    scope: (Uuid, Uuid),
+    checks: &[(Uuid, String)],
+) -> Result<(), TaskError> {
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = checks.iter().map(|(id, _)| *id).collect();
+    let allowed = visible_goal_ids(write, caller, scope, &ids).await?;
     for (id, reference) in checks {
         if !allowed.contains(id) {
-            return Err(missing_goal_error(write.transaction(), task.space_id, reference).await?);
+            return Err(missing_goal_error(write.transaction(), scope.1, reference).await?);
         }
     }
     Ok(())
@@ -1423,19 +1470,14 @@ pub async fn goals_to_file_under(
             }
         };
         if !listed.items.is_empty() {
-            match visible_goal_items(state, caller, space_id, listed.items).await {
-                Ok(items) => {
-                    for item in items {
-                        if seen.insert(item.id) {
-                            visible.push(item);
-                        }
-                    }
-                }
+            let items = match visible_goal_items(state, caller, space_id, listed.items).await {
+                Ok(items) => items,
                 Err(error) => {
                     tracing::warn!(%error, space_id, "Could not check goal visibility for task start");
                     return (Vec::new(), false);
                 }
-            }
+            };
+            visible.extend(items.into_iter().filter(|item| seen.insert(item.id)));
         }
         if visible.len() as u64 > limit || listed.next_cursor.is_none() {
             break;
@@ -1971,20 +2013,33 @@ impl<'a> TaskCreation<'a> {
 }
 
 async fn resolve_start_goal(
-    transaction: &DatabaseTransaction,
-    tenant: &str,
+    write: &Write<'_>,
+    caller: &Caller,
     space: &space::Model,
     reference: &str,
 ) -> Result<space_goal::Model, TaskError> {
     let Some(goal) = GoalRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .share_in_space(space.id, reference)
         .await?
     else {
         return Err(missing_goal_validation(&space.name, reference));
     };
-    check_active_goal(transaction, tenant, &goal, GoalUse::Start).await?;
+    require_visible_goals(
+        write,
+        caller,
+        (space.tenant_id, space.id),
+        &[(goal.id, reference.to_owned())],
+    )
+    .await?;
+    check_active_goal(
+        write.transaction(),
+        &caller.tenant_id,
+        &goal,
+        GoalUse::Start,
+    )
+    .await?;
     Ok(goal)
 }
 
@@ -2232,15 +2287,9 @@ async fn create_new_task(
     let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id;
     let started_goal = match creation {
-        TaskCreation::Started(Some(reference)) => Some(
-            resolve_start_goal(
-                write.transaction(),
-                &caller.tenant_id,
-                &authorized.space,
-                reference,
-            )
-            .await?,
-        ),
+        TaskCreation::Started(Some(reference)) => {
+            Some(resolve_start_goal(write, caller, &authorized.space, reference).await?)
+        }
         _ => None,
     };
     let goal = creation.goal().or(started_goal.as_ref());
@@ -2463,36 +2512,70 @@ pub(super) async fn parents_for(
 }
 
 pub(super) async fn goals_for(
+    (state, caller): (&LibraryState, Option<&Caller>),
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
-) -> Result<HashMap<Uuid, TaskGoal>, DbErr> {
+) -> anyhow::Result<HashMap<Uuid, Option<TaskGoal>>> {
     let mut ids = tasks
         .iter()
         .filter_map(|task| task.goal_id)
         .collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
-    Ok(GoalRepository::builder()
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = GoalRepository::builder()
         .connection(handle.transaction())
         .build()
         .by_ids(&ids)
-        .await?
+        .await?;
+    let allowed = if caller.is_some() {
+        let records = rows
+            .iter()
+            .map(|goal| ReadRecord {
+                tenant_id: goal.tenant_id,
+                space_id: goal.space_id,
+                id: goal.id,
+                target_id: goal.id.to_string(),
+            })
+            .collect();
+        Some(
+            readable_records(
+                state,
+                handle.transaction(),
+                caller,
+                ("get_goal", TargetKind::Goal),
+                records,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    Ok(rows
         .into_iter()
-        .map(|goal| (goal.id, TaskGoal::from(&goal)))
+        .map(|goal| {
+            let visible = allowed
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(&goal.id));
+            (goal.id, visible.then(|| TaskGoal::from(&goal)))
+        })
         .collect())
 }
 
 fn related_goal(
     id: Option<Uuid>,
-    goals: &HashMap<Uuid, TaskGoal>,
-) -> Result<Option<TaskGoal>, DbErr> {
-    id.map(|id| {
-        goals
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| DbErr::Type("Missing task goal identity".into()))
-    })
-    .transpose()
+    goals: &HashMap<Uuid, Option<TaskGoal>>,
+) -> Result<(Option<TaskGoal>, bool), DbErr> {
+    match id {
+        None => Ok((None, false)),
+        Some(id) => match goals.get(&id) {
+            Some(Some(goal)) => Ok((Some(goal.clone()), false)),
+            Some(None) => Ok((None, true)),
+            None => Err(DbErr::Type("Missing task goal identity".into())),
+        },
+    }
 }
 
 pub(super) fn named_task(
@@ -2500,7 +2583,7 @@ pub(super) fn named_task(
     names: &HashMap<String, String>,
     (now, episodes, timers, settings): (i64, &HoldEpisodes, &TaskSettings, &LibrarySettings),
     grouped: bool,
-    (parents, goals): (&HashMap<Uuid, ParentTask>, &HashMap<Uuid, TaskGoal>),
+    (parents, goals): (&HashMap<Uuid, ParentTask>, &HashMap<Uuid, Option<TaskGoal>>),
 ) -> Result<Task, TaskError> {
     let name = names
         .get(&task.person_id.to_string())
@@ -2518,11 +2601,12 @@ pub(super) fn named_task(
         .transpose()?;
     let parent = task.parent_id.and_then(|id| parents.get(&id).cloned());
     let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
-    let goal = related_goal(task.goal_id, goals)?;
+    let (goal, goal_hidden) = related_goal(task.goal_id, goals)?;
     let claim = task_claim(&task, now, episodes, timers.lapse)?;
     let task_flags = super::task_leases::flags(&task, (now, timers.stalled_after), episodes, claim);
     let quiet = task.quiet && task.state == "working";
     let mut result = Task::from_model((task, name, parent, cancel_of, goal), settings)?;
+    result.goal_hidden = goal_hidden;
     result.flags = task_flags;
     result.claim = claim.map(|claim| super::TaskClaim {
         lapses_at: claim.lapses_at.timestamp_millis(),
@@ -2598,7 +2682,7 @@ async fn read_full_task(
     let tx = handle.transaction();
     let task = load_snapshot_task(tx, task.id, db_now, timers.claim_lease).await?;
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
-    let goals = goals_for(handle, from_ref(&task)).await?;
+    let goals = goals_for((state, Some(caller)), handle, from_ref(&task)).await?;
     let holding = PersonRequestRepository::builder()
         .connection(tx)
         .build()
@@ -3529,7 +3613,7 @@ pub(super) async fn namespace_task_items(
         .identities(&caller.tenant_id, &ids, handle.catalogs())
         .await?;
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
-    let goals = goals_for(handle, &records).await?;
+    let goals = goals_for((state, Some(caller)), handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let names = names_for(
         caller,

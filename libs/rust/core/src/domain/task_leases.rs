@@ -217,22 +217,32 @@ pub async fn cancel_task(
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
 }
 
+pub(in crate::domain) async fn has_unlocked_open_children(
+    tx: &DatabaseTransaction,
+    parents: &[Uuid],
+    locked: &BTreeSet<Uuid>,
+) -> Result<bool, sea_orm::DbErr> {
+    if parents.is_empty() {
+        return Ok(false);
+    }
+    // A concurrent plan_task may commit a child before its parent row is locked.
+    Ok(TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .open_child_ids(parents)
+        .await?
+        .into_iter()
+        .any(|id| !locked.contains(&id)))
+}
+
 async fn ensure_locked_children(
     write: &Write<'_>,
     root_id: Uuid,
     descendants: &[task::Model],
 ) -> Result<(), TaskError> {
-    // A concurrent plan_task may commit a child before lock_task locks its parent.
     let locked: BTreeSet<Uuid> = descendants.iter().map(|t| t.id).chain([root_id]).collect();
     let parents: Vec<Uuid> = locked.iter().copied().collect();
-    if TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .open_child_ids(&parents)
-        .await?
-        .into_iter()
-        .any(|id| !locked.contains(&id))
-    {
+    if has_unlocked_open_children(write.transaction(), &parents, &locked).await? {
         write.mark_stale_plan();
         return Err(TaskAccessError::from(SpaceAccessError::StalePlan).into());
     }

@@ -143,7 +143,7 @@ pub async fn confirm_goal(
     }
     // Tasks lock before the request, as every writer of the goal takes them.
     let open = if input.confirm {
-        lock_open_with_descendants(write.transaction(), row.id).await?
+        lock_open_with_descendants(write, row.id).await?
     } else {
         Vec::new()
     };

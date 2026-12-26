@@ -696,7 +696,11 @@ export function projectLiveScene({
     harness: agent.harness,
     sponsor: task.person,
     viewer: task.person_id === reader ? task.person : "",
-    goal: task.goal ? `${task.goal.key} · ${task.goal.title}` : "Unfiled",
+    goal: task.goal
+      ? `${task.goal.key} · ${task.goal.title}`
+      : task.goal_hidden
+        ? "Restricted goal"
+        : "Unfiled",
     goalHref: "",
     elapsed:
       task.started_at && task.state !== "planned"
