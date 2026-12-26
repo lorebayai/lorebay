@@ -4,7 +4,10 @@ import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import { sampleBases } from "../../../../sample/ways-in";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { allFiles, taskOf } from "../../../../sample/space-files-data";
 import { PinnedSpaceFilesStory } from "../../../../sample/space-files-story";
+import { fileNameKind } from "../../tasks/task-page/files-model";
+import { FilesListView } from "./files-list-view";
 const meta = {
   title: "Spaces/Files/Files page",
   component: PinnedSpaceFilesStory,
@@ -383,4 +386,59 @@ export const EditMovedPhone: Story = {
       "Latest results",
     );
   },
+};
+
+function FewFilesPreview({ phone = false }: { phone?: boolean }) {
+  const sample = allFiles(false, false).slice(0, 3);
+  const rows = sample.map((item) => {
+    const task = taskOf(item);
+    const waiting = item.review === "to-review";
+    return {
+      id: item.id,
+      title: item.filename,
+      description: [task.title, task.agent].filter(Boolean).join(" · "),
+      cover: {
+        kind:
+          item.kind === "link"
+            ? ("link" as const)
+            : fileNameKind(item.filename),
+      },
+      mark: waiting ? "To review" : undefined,
+      markTone: waiting ? ("to-review" as const) : undefined,
+      onOpen: () => {},
+    };
+  });
+  return (
+    <FilesListView
+      spaceId="crew"
+      count={`${String(rows.length)} files`}
+      rows={rows}
+      phone={phone}
+    />
+  );
+}
+
+export const FewFiles: Story = {
+  name: "Files page, a few files",
+  render: () => <FewFilesPreview />,
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("heading", { name: "Files" })).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "All files" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("list", { name: "Latest results" }),
+    ).not.toBeInTheDocument();
+    await expect(canvas.getByRole("list", { name: "Files" })).toHaveAttribute(
+      "data-list-keys",
+      "[data-file]",
+    );
+  },
+};
+
+export const FewFilesPhone: Story = {
+  ...FewFiles,
+  name: "Files page, a few files on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <FewFilesPreview phone />,
 };

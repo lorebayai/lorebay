@@ -244,10 +244,7 @@ const isVersionConflict = (error: unknown): error is WebApiError =>
   error instanceof WebApiError && error.code === "knowledge.version_changed";
 
 const isEntryNotFound = (error: unknown): error is WebApiError =>
-  error instanceof WebApiError &&
-  (error.status === 404 ||
-    error.code === "knowledge.not_found" ||
-    error.code === "not_found.generic");
+  error instanceof WebApiError && error.status === 404;
 
 async function readRemovedEntry(
   namespace: string,

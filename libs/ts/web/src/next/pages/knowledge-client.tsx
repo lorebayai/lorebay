@@ -165,6 +165,7 @@ type EditorSession = {
   version: number;
   base: Draft;
   draft: Draft;
+  replacedRemoved?: { id: string; path?: string };
 };
 
 type BannerReceipt = {
@@ -230,6 +231,18 @@ function resolveFolderSegments(
     };
   }
   return { ok: true, segments };
+}
+
+function nextFreeEntryPath(
+  candidate: string,
+  taken: ReadonlySet<string>,
+): string {
+  if (!taken.has(candidate.toLowerCase())) return candidate;
+  let suffix = 2;
+  while (taken.has(`${candidate}-${String(suffix)}`.toLowerCase())) {
+    suffix += 1;
+  }
+  return `${candidate}-${String(suffix)}`;
 }
 
 function buildEntryPath(
@@ -1072,15 +1085,6 @@ function KnowledgeWorkspace({
               !hasDraftChanges(current.draft, expected.draft),
             );
 
-          const marker = [
-            submitted.creating ? "create" : submitted.recordId,
-            submitted.version,
-            (submitted.draft.folderPath ?? [submitted.draft.folder]).join("/"),
-            submitted.draft.name,
-            submitted.draft.summary,
-            submitted.draft.body,
-          ].join("|");
-          const idempotencyKey = idempotencyKeyFor(marker);
           const changed = draftChanges(submitted.draft, submitted.base);
           const folderChanged = !submitted.creating && changed.folder;
 
@@ -1090,8 +1094,32 @@ function KnowledgeWorkspace({
             if (!built.ok) {
               return { kind: "refused", message: built.error };
             }
-            writePath = built.path;
+            if (submitted.replacedRemoved) {
+              const taken = new Set(
+                allEntries.map((item) =>
+                  [...(item.canonicalPath ?? []), item.slug ?? item.id]
+                    .join("/")
+                    .toLowerCase(),
+                ),
+              );
+              if (submitted.replacedRemoved.path) {
+                taken.add(submitted.replacedRemoved.path.toLowerCase());
+              }
+              writePath = nextFreeEntryPath(built.path, taken);
+            } else {
+              writePath = built.path;
+            }
           }
+
+          const marker = [
+            submitted.creating ? `create:${writePath}` : submitted.recordId,
+            submitted.version,
+            (submitted.draft.folderPath ?? [submitted.draft.folder]).join("/"),
+            submitted.draft.name,
+            submitted.draft.summary,
+            submitted.draft.body,
+          ].join("|");
+          const idempotencyKey = idempotencyKeyFor(marker);
 
           let moveTo = "";
           if (folderChanged) {
@@ -1223,6 +1251,7 @@ function KnowledgeWorkspace({
               who: result.value.who,
               date: result.value.date,
             });
+            router.refresh();
             return undefined;
           }
 
@@ -1757,7 +1786,8 @@ function KnowledgeWorkspace({
                 draft={editor.draft}
                 // A stale tree holds this entry at its old folder, taking that path.
                 entries={availableEntries.filter(
-                  ({ id }) => id !== editor.recordId,
+                  ({ id }) =>
+                    id !== editor.recordId && id !== editor.replacedRemoved?.id,
                 )}
                 folders={folderOptions}
                 creating={editor.creating}
@@ -1806,7 +1836,11 @@ function KnowledgeWorkspace({
                       recordId: "new",
                       version: 1,
                       base,
-                      draft: current.draft,
+                      draft: { ...current.draft, rule: false },
+                      replacedRemoved: {
+                        id: current.recordId,
+                        path: current.base.path,
+                      },
                     };
                   });
                   setConflict(undefined);

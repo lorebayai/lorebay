@@ -177,17 +177,17 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       ).toBeVisible();
       if (spacePagesReleased) {
         await expect(
-          session.page.getByRole("button", { name: "All files", exact: true }),
-        ).toBeHidden();
-        await expect(
-          session.page.getByRole("list", { name: "Latest results" }),
-        ).toBeHidden();
-        await expect(
           session.page.getByText(/Write the bug report/),
         ).toBeVisible();
         await expect(
           session.page.getByText(fileName, { exact: true }),
         ).toBeVisible();
+        await expect(
+          session.page.getByRole("button", { name: "All files", exact: true }),
+        ).toBeHidden();
+        await expect(
+          session.page.getByRole("list", { name: "Latest results" }),
+        ).toBeHidden();
       }
     }
 
