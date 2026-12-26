@@ -807,6 +807,7 @@ function spaceAssignment(
   return {
     task,
     assigned,
+    assignedId: transfer?.id,
     assignmentKey,
     localId,
     crew,
@@ -1499,7 +1500,7 @@ export function spaceRequestConnections(
       connected &&
       connected.role !== "Viewer" &&
       !connected.join
-      ? [{ ...agent, ...current, sponsor: member.name }]
+      ? [{ ...agent, ...current, sponsor: member.name, sponsorId: member.id }]
       : [];
   });
 }
@@ -4100,7 +4101,10 @@ function SpaceStoryRouteBody({
           readOnly={!writable}
           linked={{
             reader: viewer.name,
-            pursuingAgent: goal?.agent?.name,
+            readerId: access.id,
+            pursuingAgentId:
+              goal?.agent &&
+              world.agents.find(({ name }) => name === goal.agent?.name)?.id,
             connectionsFor: (request) =>
               inboxCanDecide(request)
                 ? spaceRequestConnections(session, request.target.spaceId)
@@ -4108,13 +4112,21 @@ function SpaceStoryRouteBody({
             role:
               access.role === "Viewer"
                 ? "viewer"
-                : goal?.owner === reader.name
+                : goal?.ownerId === access.id
                   ? "owner"
                   : "member",
             canDecide: (request) =>
               inboxCanDecide(request) || Boolean(heldPicks[request.id]),
-            recipientFor: (request) =>
-              spaceAssignment(session, request, viewer.name).assigned,
+            recipientFor: (request) => {
+              const { assigned, assignedId } = spaceAssignment(
+                session,
+                request,
+                viewer.name,
+              );
+              return assignedId
+                ? { name: assigned, id: assignedId }
+                : undefined;
+            },
             read: (request) => {
               const outcome = savedSpaceRequest(session, request);
               if (!outcome)

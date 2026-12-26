@@ -149,7 +149,7 @@ export function SuggestionEditor({
     { kind: "suggest" } | { kind: "correct"; key: string } | null
   >(view.initialSuggestion ? { kind: "suggest" } : null);
   const [text, setText] = useState("");
-  const [rejected, setRejected] = useState(false);
+  const [rejected, setRejected] = useState<"empty" | "too-long">();
   const refusal = useId();
   const composer = useRef<HTMLTextAreaElement>(null);
   const suggestion = view.suggestion?.about === id ? view.suggestion : null;
@@ -186,7 +186,7 @@ export function SuggestionEditor({
   function closeEditor() {
     setWriting(null);
     setText("");
-    setRejected(false);
+    setRejected(undefined);
   }
 
   if (
@@ -290,15 +290,15 @@ export function SuggestionEditor({
         (writing ? (
           <form
             className={css.editor}
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              if (Array.from(text).length > 2_000) {
-                setRejected(true);
+              const words = text.trim();
+              if (!words || Array.from(text).length > 2_000) {
+                setRejected(words ? "too-long" : "empty");
                 composer.current?.focus();
                 return;
               }
-              const words = text.trim();
-              if (!words) return;
               if (writing.kind === "correct") {
                 if (canCorrect && writing.key === key)
                   view.send(id, words, revision, "correction");
@@ -320,23 +320,35 @@ export function SuggestionEditor({
                 rows={3}
                 ref={composer}
                 autoFocus={writing.kind === "correct"}
-                aria-invalid={rejected || undefined}
+                data-testid="goal-suggestion-editor"
+                aria-invalid={Boolean(rejected) || undefined}
                 aria-describedby={rejected ? refusal : undefined}
                 value={text}
                 onChange={(event) => {
                   const next = event.target.value;
                   setText(next);
-                  if (rejected && Array.from(next).length <= 2_000)
-                    setRejected(false);
+                  if (
+                    rejected &&
+                    next.trim() &&
+                    Array.from(next).length <= 2_000
+                  )
+                    setRejected(undefined);
                 }}
               />
             </label>
             {rejected && (
               <p id={refusal} className={css.refusal} role="alert">
-                {outlineWords.tooLong(t, { limit: formats.number(2_000) })}
+                {rejected === "empty"
+                  ? t("web.goalOutlines.record.emptySuggestion")
+                  : outlineWords.tooLong(t, { limit: formats.number(2_000) })}
               </p>
             )}
-            <Button type="submit" size="page-action" variant="primary">
+            <Button
+              type="submit"
+              size="page-action"
+              variant="primary"
+              data-testid="goal-suggestion-send"
+            >
               {t("web.goalOutlines.record.send")}
             </Button>
             <Button

@@ -1,6 +1,6 @@
 "use client";
 
-import { isolateText } from "../task-live-view/model";
+import { confirmationWords } from "./confirmation-words";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -174,7 +174,7 @@ function ScopedConfirmation({
       }
       title={
         <h1 ref={heading} tabIndex={-1}>
-          {subject.title}
+          {t("web.goalOutlines.request.confirmation")}
         </h1>
       }
       trust={
@@ -196,15 +196,7 @@ function ScopedConfirmation({
           <div className={styles.confirmationActions}>
             {reason ? (
               <ReasonForm
-                form={{
-                  label: t("web.goalOutlines.request.remaining"),
-                  variant: "required",
-                  options: [],
-                  hint: t("web.goalOutlines.request.nextCall", {
-                    agent: isolateText(asker.name),
-                  }),
-                  submit: t("web.goalOutlines.request.keepOpen"),
-                }}
+                form={confirmationWords(t, asker.name).reason}
                 phone={phone}
                 actionSize="page-action"
                 actionDensity={density}
@@ -237,7 +229,7 @@ function ScopedConfirmation({
                     submit("confirm");
                   }}
                 >
-                  {subject.confirm}
+                  {t("web.goalOutlines.request.confirmAchieved")}
                 </Button>
                 <Button
                   ref={decline}

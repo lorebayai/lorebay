@@ -225,9 +225,16 @@ export function DecisionEvidence({
   return null;
 }
 
+export type ConfirmationWords = {
+  confirm: string;
+  notYet: string;
+  reason: DecisionReason;
+};
+
 function decisionsFor(
   request: Request,
   isProposal: boolean,
+  confirmationWords?: ConfirmationWords,
 ):
   | {
       yes: string;
@@ -244,14 +251,14 @@ function decisionsFor(
   const asker = request.asker;
   if (request.goalAction === "confirm")
     return {
-      yes: "Confirm achieved",
+      yes: confirmationWords?.confirm ?? "Confirm achieved",
       verb: "Confirmed",
       answer: "Achieved",
       others: [
         {
-          label: "Not yet…",
+          label: confirmationWords?.notYet ?? "Not yet…",
           verb: "Not yet",
-          form: {
+          form: confirmationWords?.reason ?? {
             label: "What remains?",
             variant: "required",
             options: [],
@@ -473,6 +480,8 @@ export function DecisionActions({
   presentation,
   decide,
   onConfirmGoal,
+  confirmationWords,
+  handoffLabel,
   navigation,
   isDecisionAllowed = () => true,
   editorKeys,
@@ -488,6 +497,8 @@ export function DecisionActions({
   presentation?: "record" | "compact-record" | "proposal";
   decide: (...details: Parameters<Decide>) => void;
   onConfirmGoal?: () => void;
+  confirmationWords?: ConfirmationWords;
+  handoffLabel?: string;
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
   editorKeys?: Readonly<Record<string, string>>;
@@ -519,7 +530,7 @@ export function DecisionActions({
       variant="primary"
       size={size}
     >
-      Continue to approval
+      {handoffLabel ?? "Continue to approval"}
     </Button>
   );
   const finish = (actions: ReactNode, fields?: ReactNode) =>
@@ -571,7 +582,11 @@ export function DecisionActions({
     );
   }
 
-  const decisions = decisionsFor(request, presentation === "proposal");
+  const decisions = decisionsFor(
+    request,
+    presentation === "proposal",
+    confirmationWords,
+  );
   if (!decisions) {
     const verbs: Record<ResultVerdict, string> = {
       accepted: "Accepted",

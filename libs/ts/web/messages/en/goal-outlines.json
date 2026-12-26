@@ -6,7 +6,8 @@
     "openTasks": "Open tasks",
     "openStep": "Open step",
     "previousTask": "Previous task",
-    "openCheck": "Open check"
+    "openCheck": "Open check",
+    "context": "<person></person> · <date></date>"
   },
   "history": {
     "noPeriods": "No earlier periods yet.",
@@ -58,7 +59,13 @@
     "answer": "Answer",
     "askContext": "<person></person>{verb, select, payment { asks to pay} done { reports done} asks { asks} other {}}{timed, select, yes { · {age}} other {}}",
     "askingAgentChat": "or reply to <name>{agent}</name> in your chat",
-    "ownAgentChat": "or in your own agent's chat"
+    "ownAgentChat": "or in your own agent's chat",
+    "receiptText": "{code, select, approved {Approved} accepted {Accepted} returned {Changes requested} declined {Declined} answered {Answered} provided {Provided} confirmed {Confirmed · Goal achieved} notYet {Not yet} other {{fallback}}}{code, select, confirmed {} other {{hasValue, select, yes { · {value}} other {}}}}",
+    "alreadyAnswered": "Already answered by {actor} in chat at {time}",
+    "receiptChat": "in chat",
+    "receiptWeb": "on the web",
+    "duplicateReason": "Duplicate of {task}",
+    "taggedReason": "{tag} · {text}"
   },
   "now": {
     "waitingOnOther": "Waiting on someone else",
@@ -92,14 +99,13 @@
     "results": "Results",
     "taskSummary": "{done, plural, =0 {} one {# task {standing, select, yes {ended} other {done}}} other {# tasks {standing, select, yes {ended} other {done}}}}{failed, plural, =0 {} other {{done, plural, =0 {} other { · }}# failed}}{open, plural, =0 {} other {{beforeOpen, select, yes { · } other {}}# open}}",
     "periodSummary": "{done, plural, one {# task ended} other {# tasks ended}} · {spend}",
-    "dateSuffix": " · {date}",
-    "revisionSuffix": " · revision {revision, number}",
     "resultsSoFar": "Results so far",
     "records": "Records",
     "empty": "No records in this chapter yet.",
     "detailTaskSummary": "{done, plural, =0 {} one {# task {standing, select, yes {ended} other {done}}} other {# tasks {standing, select, yes {ended} other {done}}}}{open, plural, =0 {} one {{done, plural, =0 {} other { · }}# other open task} other {{done, plural, =0 {} other { · }}# other open tasks}}{failed, plural, =0 {} one {{beforeFailed, select, yes { · } other {}}# task failed} other {{beforeFailed, select, yes { · } other {}}# tasks failed}}",
     "more": "{count, plural, one {# more} other {# more}}",
-    "datesEnded": "{dates} · {ended}"
+    "datesEnded": "{dates} · {ended}",
+    "attribution": "<person></person>{hasDate, select, yes { · <date></date>} other {}}{revision, plural, =0 {} other { · revision #}}"
   },
   "catchUp": {
     "allSeen": "All seen",
@@ -125,7 +131,9 @@
     "noSpend": "No spend recorded",
     "spendCrossings": "{count, plural, one {{spend} · # budget crossing} other {{spend} · # budget crossings}}",
     "summary": "{updates, plural, one {# update} other {# updates}} · {plan, plural, one {# plan revision} other {# plan revisions}}{showChecks, select, yes {{checks, plural, one { · # check change} other { · # check changes}}} other {}} · {results, plural, one {# result} other {# results}}{failureStyle, select, failed { · {failed, number} failed} failures {{failures, plural, one { · # failure} other { · # failures}}} other {}}{answered, plural, =0 {} one { · # answer} other { · # answers}}{decisions, plural, =0 {} one { · # decision} other { · # decisions}}{requests, plural, =0 {} one { · # new request} other { · # new requests}}{missedWeek, plural, =0 {} other { · wk # missed}}",
-    "exceptionDetail": "{kind, select, failedCheck {{text} · Failed check} outside {{text} · Outside the plan} failed {{text} · Failed} waiting {{text} · Waiting} missed {Week {week, number} update missing, {text}} other {{text}}}"
+    "exceptionDetail": "{kind, select, failedCheck {{text} · Failed check} outside {{text} · Outside the plan} failed {{text} · Failed} waiting {{text} · Waiting} missed {Week {week, number} update missing, {text}} other {{text}}}",
+    "sinceSummary": "<heading></heading> <age></age> · <counts></counts>",
+    "healthStatus": "{state, select, onTrack {On track} offTrack {Off track} other {}}"
   },
   "panel": {
     "finish": "Finish",
@@ -146,7 +154,18 @@
     "canvas": "Canvas",
     "outline": "Outline",
     "headerSummary": "{status} · {reason}",
-    "pursuitPrompt": "Work on {goal}: {href}"
+    "pursuitPrompt": "Work on {goal}: {href}",
+    "readOnly": "This space is read-only",
+    "openSpace": "Open space",
+    "moved": "Moved to {space}",
+    "openGoal": "Open goal",
+    "archived": "Archived by {actor} · {date}",
+    "removed": "{actor} removed this goal {date}",
+    "versionKept": "You’re viewing version {current, number}. Version {newer, number} is available.",
+    "openVersion": "Open version {version, number}",
+    "versionExpired": "This version is no longer available",
+    "openCurrent": "Open current goal",
+    "offlineCached": "You’re offline · showing the last update"
   },
   "record": {
     "relatedWork": "Related work",
@@ -169,7 +188,8 @@
     "reportsPass": "<person></person> reports a pass",
     "decides": "<person></person> decides",
     "usedResult": "<person></person> used this result",
-    "neededForStep": "<person></person> needed for this step"
+    "neededForStep": "<person></person> needed for this step",
+    "emptySuggestion": "Enter a suggestion."
   },
   "period": {
     "held": "held",
@@ -196,6 +216,15 @@
     "numberRange": "{unit} {first, number}–{last, number}",
     "allHeld": "{count, plural, one {# period, all held} other {# periods, all held}}",
     "foldMultiplier": "×{count, number}",
-    "summary": "Periods · {now}"
+    "summary": "Periods · {number, number} now · {age} · update due {due}",
+    "shortUnit": "{unit, select, week {wk} other {wk}}",
+    "since": "since {date}",
+    "headline": "“<headline></headline>”",
+    "continuation": "{number, number} now · {age} · update due {due}"
+  },
+  "file": {
+    "document": "Document",
+    "email": "Email",
+    "spreadsheet": "Spreadsheet"
   }
 }

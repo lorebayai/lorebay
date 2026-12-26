@@ -1,3 +1,4 @@
+import { isolateText } from "../task-live-view/model";
 import type { Translate } from "@lorebay/ui/messages";
 import { useFormats } from "@lorebay/ui/format";
 import { outlineWords } from "../outline-words";
@@ -154,7 +155,7 @@ function phoneWeeks(
       day: "",
       state: period.state,
       checks: checkStates(period),
-      note: alerts.join(" · ") || undefined,
+      note: alerts.length ? formats.list(alerts, "comma") : undefined,
     };
   });
   if (rolledOver) {
@@ -175,7 +176,9 @@ function phoneWeeks(
       day: "",
       state: "open",
       checks: checkStates(current),
-      subtitle: current.since,
+      subtitle: t("web.goalOutlines.period.since", {
+        date: formats.monthDay(current.since),
+      }),
     });
   }
   return weeks;
@@ -186,7 +189,8 @@ function standingPeriodTable(
   formats: Formats,
   grid: ProjectedStandingGrid,
 ): NonNullable<Exclude<PeriodGridProps, { variant: "table" }>["table"]> {
-  const { unit, current, periods, rolledOver } = grid;
+  const { current, periods, rolledOver } = grid;
+  const unit = t("web.goalOutlines.period.shortUnit", { unit: grid.unit });
   const columns = periods.map<PeriodGridColumn>((period) => ({
     id: period.id,
     label: t("web.goalOutlines.period.unitNumber", {
@@ -208,7 +212,9 @@ function standingPeriodTable(
     columns.push({
       id: current.id,
       label: t("web.goalOutlines.period.numberNow", { number: current.number }),
-      note: current.since,
+      note: t("web.goalOutlines.period.since", {
+        date: formats.monthDay(current.since),
+      }),
       current: true,
     });
   }
@@ -243,7 +249,7 @@ function standingPeriodTable(
       ({ headline, spend }) => ({
         lines: [
           ...(headline
-            ? [outlineWords.titleQuoted(t, { title: headline })]
+            ? [outlineWords.titleQuoted(t, { title: isolateText(headline) })]
             : []),
           ...(spend === undefined
             ? []
@@ -260,7 +266,9 @@ function standingPeriodTable(
           <div className={local.frozen}>
             {rolledOver.headline && (
               <div>
-                {outlineWords.titleQuoted(t, { title: rolledOver.headline })}
+                {t.rich("web.goalOutlines.period.headline", {
+                  headline: () => <bdi>{rolledOver.headline}</bdi>,
+                })}
               </div>
             )}
             {rolledOver.spend !== undefined && (
@@ -483,12 +491,21 @@ export function StandingPeriodGrid({
   const formats = useFormats();
   const t = useTranslations();
   const table = standingPeriodTable(t, formats, grid);
+  const summary = grid.current &&
+    grid.summary && {
+      number: grid.current.number,
+      age: formats.ago(grid.summary.ageMinutes),
+      due: formats.monthDay(grid.summary.due),
+    };
   const closedPeriods = grid.rolledOver
     ? [...grid.periods, grid.rolledOver]
     : grid.periods;
   const cells = closedPeriods.map<DotStripCell>(({ id, number, state }) => ({
     id,
-    label: t("web.goalOutlines.period.unitNumber", { unit: grid.unit, number }),
+    label: t("web.goalOutlines.period.unitNumber", {
+      unit: t("web.goalOutlines.period.shortUnit", { unit: grid.unit }),
+      number,
+    }),
     ...states[state],
     status: t(statusKeys[state]),
   }));
@@ -496,7 +513,7 @@ export function StandingPeriodGrid({
     cells.push({
       id: grid.current.id,
       label: t("web.goalOutlines.period.unitNumber", {
-        unit: grid.unit,
+        unit: t("web.goalOutlines.period.shortUnit", { unit: grid.unit }),
         number: grid.current.number,
       }),
       ...states.open,
@@ -508,10 +525,14 @@ export function StandingPeriodGrid({
       <DotStrip
         name={t("web.goalOutlines.period.name")}
         word={t("web.goalOutlines.period.name")}
-        continuation={grid.now || undefined}
+        continuation={
+          summary
+            ? t("web.goalOutlines.period.continuation", summary)
+            : undefined
+        }
         words={
-          grid.now
-            ? t("web.goalOutlines.period.summary", { now: grid.now })
+          summary
+            ? t("web.goalOutlines.period.summary", summary)
             : t("web.goalOutlines.period.name")
         }
         variant={phone ? "words" : "auto"}

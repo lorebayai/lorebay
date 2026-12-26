@@ -1,7 +1,9 @@
 import type { Translate } from "@lorebay/ui/messages";
 
 export const outlineWords = {
-  acceptVersion: (t: Translate, values: { version: number }) =>
+  continueToApproval: (t: Translate) =>
+    t("web.outlines.proposal.continueToApproval"),
+  acceptVersion: (t: Translate, values: { version: string }) =>
     t("web.outlines.result.acceptVersion", values),
   actionsFor: (t: Translate, values: { title: string }) =>
     t("web.outlines.menu.actionsFor", values),
@@ -33,7 +35,7 @@ export const outlineWords = {
   openRequest: (t: Translate) => t("web.outlines.menu.openRequest"),
   previous: (t: Translate) => t("web.outlines.live.previous"),
   previousChapter: (t: Translate) => t("web.outlines.menu.previousChapter"),
-  recordsIn: (t: Translate, values: { seconds: number }) =>
+  recordsIn: (t: Translate, values: { seconds: string }) =>
     t("web.outlines.question.recordsIn", values),
   review: (t: Translate) => t("web.outlines.bar.review"),
   sinceYouLooked: (t: Translate) => t("web.outlines.live.sinceYouLooked"),

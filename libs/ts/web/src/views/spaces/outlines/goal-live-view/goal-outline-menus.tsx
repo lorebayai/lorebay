@@ -54,6 +54,7 @@ export function GoalChapterMenu({
     chapter.things.some(isTaskThing);
   return (
     <OutlineActionMenu
+      recordId={chapter.id}
       label={outlineWords.actionsFor(t, { title: isolateText(chapter.name) })}
       title={chapter.name}
       context={chapter.dates}
@@ -149,9 +150,17 @@ export function GoalThingMenu({
   const related = relatedWork(view, thing.links);
   return (
     <OutlineActionMenu
+      recordId={thing.id}
       label={outlineWords.actionsFor(t, { title: isolateText(thing.title) })}
       title={thing.title}
-      context={[thing.who, thing.date].filter(Boolean).join(" · ") || undefined}
+      context={
+        thing.who && thing.date
+          ? t.rich("web.goalOutlines.menu.context", {
+              person: () => <bdi>{thing.who}</bdi>,
+              date: () => <bdi>{thing.date}</bdi>,
+            })
+          : (thing.who ?? thing.date)
+      }
     >
       {(getOrigin) => {
         const openFromMenu = (target: Open) => {
@@ -171,6 +180,7 @@ export function GoalThingMenu({
             )}
             <PhoneSheetAction
               icon={FileText}
+              data-testid="outline-open-details"
               onClick={() => {
                 openFromMenu({
                   kind: isTask ? "task" : "record",
@@ -273,6 +283,7 @@ export function GoalStepMenu({
   const related = relatedWork(view, step.links);
   return (
     <OutlineActionMenu
+      recordId={step.id}
       label={outlineWords.actionsFor(t, { title: isolateText(step.title) })}
       title={step.title}
       context={step.line || undefined}

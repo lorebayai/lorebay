@@ -1,5 +1,6 @@
 "use client";
 
+import { isolateText } from "../task-live-view/model";
 import { outlineWords } from "../outline-words";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -141,7 +142,7 @@ export function CatchUp({
   });
   const steps = [
     ...scene.asks
-      .filter(({ waitsOn }) => waitsOn === scene.reader)
+      .filter(({ waitsOnId }) => waitsOnId === scene.readerId)
       .map((request) => ({
         kind: "request" as const,
         key: `request:${request.id}`,
@@ -227,14 +228,21 @@ export function CatchUp({
         aria-label={outlineWords.sinceYouLooked(t)}
       >
         <p ref={summary} tabIndex={-1}>
-          <strong>{outlineWords.sinceYouLooked(t)}</strong>{" "}
-          <time dateTime={lastSeenAt.dateTime}>{lastSeenAt.age}</time>
-          {" · "}
-          <span role="status">
-            {lastSeenAt.allSeen
-              ? t("web.goalOutlines.catchUp.allSeen")
-              : countSummary}
-          </span>
+          {t.rich("web.goalOutlines.catchUp.sinceSummary", {
+            heading: () => <strong>{outlineWords.sinceYouLooked(t)}</strong>,
+            age: () => (
+              <time dateTime={lastSeenAt.dateTime}>
+                {formats.ago(lastSeenAt.ageMinutes)}
+              </time>
+            ),
+            counts: () => (
+              <span role="status">
+                {lastSeenAt.allSeen
+                  ? t("web.goalOutlines.catchUp.allSeen")
+                  : countSummary}
+              </span>
+            ),
+          })}
         </p>
         {!lastSeenAt.allSeen && (
           <div className={css.actions}>
@@ -285,7 +293,7 @@ export function CatchUp({
               <p>
                 <strong>
                   {t("web.goalOutlines.catchUp.noUpdate", {
-                    date: lastSeenAt.label,
+                    date: formats.monthDay(lastSeenAt.dateTime),
                   })}
                 </strong>
               </p>
@@ -358,7 +366,7 @@ export function CatchUp({
                   <p dir="auto">
                     {t("web.goalOutlines.catchUp.exceptionDetail", {
                       kind: step.reason,
-                      text: step.text,
+                      text: isolateText(step.text),
                       week: step.week ?? 0,
                     })}
                   </p>
@@ -377,7 +385,9 @@ export function CatchUp({
                     t.rich("web.goalOutlines.catchUp.reported", {
                       person: () => person,
                       health: (text) => <bdi>{text}</bdi>,
-                      healthText: latestUpdate.statedHealth,
+                      healthText: t("web.goalOutlines.catchUp.healthStatus", {
+                        state: latestUpdate.statedHealth,
+                      }),
                     })
                   }
                 />

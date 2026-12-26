@@ -22,7 +22,7 @@ import {
 } from "./record-panel";
 import { checkOf, findThing } from "./records";
 import { requestAction } from "./request-bar";
-import { PersonLine, RequestPanel } from "./request-panel";
+import { PersonAttribution, PersonLine, RequestPanel } from "./request-panel";
 import { TaskLinks } from "./task-panel";
 import { WaitingRequestRow, Work } from "./work-panel";
 import { useMedia, type LiveView, type Open } from "./view-model";
@@ -152,7 +152,7 @@ export function Opened({
   if (target.kind === "history")
     return frame(
       outlineWords.historyTitle(t),
-      view.standing ? undefined : scene.goal,
+      view.standing ? undefined : isolateText(scene.goal),
       <History
         view={view}
         open={open}
@@ -183,7 +183,9 @@ export function Opened({
     };
     const tool =
       tools[pursuer.harness ?? ""] ?? t("web.goalOutlines.panel.agentTool");
-    const prompt = t("web.goalOutlines.panel.stopPrompt", { goal: scene.goal });
+    const prompt = t("web.goalOutlines.panel.stopPrompt", {
+      goal: isolateText(scene.goal),
+    });
     return frame(
       t("web.goalOutlines.panel.stop", { agent: isolateText(scene.agent) }),
       <PersonLine name={scene.sponsor} />,
@@ -195,7 +197,7 @@ export function Opened({
           <>
             <p className={css.paragraph}>
               {t("web.goalOutlines.panel.stopOwn", {
-                agent: scene.agent,
+                agent: isolateText(scene.agent),
                 tool,
               })}
             </p>
@@ -204,8 +206,8 @@ export function Opened({
         ) : (
           <p className={css.paragraph}>
             {t("web.goalOutlines.panel.stopBySponsor", {
-              sponsor: scene.sponsor,
-              agent: scene.agent,
+              sponsor: isolateText(scene.sponsor),
+              agent: isolateText(scene.agent),
               tool,
             })}
           </p>
@@ -217,6 +219,7 @@ export function Opened({
             size="page-action"
             text={prompt}
             label={t("web.goalOutlines.panel.copyStop")}
+            data-testid="goal-copy-stop"
             selectionRef={stopPrompt}
           />
         ) : (
@@ -228,7 +231,7 @@ export function Opened({
               }}
             >
               {t("web.goalOutlines.panel.askToStop", {
-                sponsor: scene.sponsor,
+                sponsor: isolateText(scene.sponsor),
               })}
             </Button>
           )
@@ -264,9 +267,7 @@ export function Opened({
     const who = chapter.by ?? scene.agent;
     return frame(
       chapter.name,
-      <PersonLine name={who}>
-        {t("web.goalOutlines.chapter.dateSuffix", { date: chapter.dates })}
-      </PersonLine>,
+      <PersonAttribution name={who} date={chapter.dates} />,
       <ChapterRecords
         chapter={chapter}
         view={view}
@@ -303,15 +304,15 @@ export function Opened({
   const thing = findThing(scene, target.id);
   if (!thing) return null;
   const context = thing.who ? (
-    <PersonLine name={thing.who}>
-      {thing.date &&
-        t("web.goalOutlines.chapter.dateSuffix", { date: thing.date })}
-      {target.kind === "task" && thing.revision && thing.revision > 1
-        ? t("web.goalOutlines.chapter.revisionSuffix", {
-            revision: thing.revision,
-          })
-        : undefined}
-    </PersonLine>
+    <PersonAttribution
+      name={thing.who}
+      date={thing.date}
+      revision={
+        target.kind === "task" && (thing.revision ?? 0) > 1
+          ? thing.revision
+          : undefined
+      }
+    />
   ) : undefined;
   if (target.kind === "record")
     return frame(

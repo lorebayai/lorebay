@@ -19,6 +19,7 @@ type Agent = {
   vendor: (typeof harnesses)[number]["name"];
   tint: Tint;
   sponsor: string;
+  sponsorId: string;
   space: string;
 };
 
@@ -146,6 +147,7 @@ const tidewaterPayment = { payee: "Tidewater Print", amount: 1240 };
 export const world = {
   today: "Sat Nov 21",
   org: {
+    id: "org-demo-1",
     name: "Rowanfield",
     initial: "R",
     slug: "rowanfield",
@@ -338,6 +340,7 @@ export const world = {
       vendor: "Cursor",
       tint: 2,
       sponsor: "Alex Novak",
+      sponsorId: "alex",
       space: "ops",
     },
     {
@@ -347,6 +350,7 @@ export const world = {
       vendor: "Claude",
       tint: 2,
       sponsor: "Miles Carter",
+      sponsorId: "miles",
       space: "crew",
     },
     {
@@ -356,6 +360,7 @@ export const world = {
       vendor: "Codex",
       tint: 1,
       sponsor: "Priya Nair",
+      sponsorId: "priya",
       space: "crew",
     },
     {
@@ -365,6 +370,7 @@ export const world = {
       vendor: "Claude Code",
       tint: 3,
       sponsor: "Miles Carter",
+      sponsorId: "miles",
       space: "research",
     },
     {
@@ -374,6 +380,7 @@ export const world = {
       vendor: "ChatGPT",
       tint: 1,
       sponsor: "Elena Ortiz",
+      sponsorId: "elena",
       space: "crew",
     },
   ] satisfies Agent[],

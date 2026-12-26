@@ -21,13 +21,14 @@ import { requested } from "./task-documents";
 import { tested } from "./task-rows";
 import { requestHref, type Request } from "../views/spaces/requests/request";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
-import { person, world } from "@lorebay/ui/story-data";
+import { agent, world } from "@lorebay/ui/story-data";
 import type {
   Ask,
   Chapter,
   Check,
   ChapterEvent,
   Decision,
+  GoalChapterEvent,
   PlanTask,
   Scene as GoalScene,
   ScopedChapter,
@@ -36,8 +37,8 @@ import type {
   Thing,
 } from "../views/spaces/outlines/goal-live-view/records";
 
-type SampleChapter = Chapter & Pick<ScopedChapter, "periodNumber">;
-type Scene = Omit<GoalScene, "chapters" | "spaceId" | "readerId"> & {
+type SampleChapter = Chapter & Pick<ScopedChapter, "periodNumber" | "events">;
+type Scene = Omit<GoalScene, "chapters" | "spaceId"> & {
   chapters: readonly SampleChapter[];
 };
 
@@ -58,11 +59,9 @@ function scopeScene(scene: SampleScene): PublishedScene {
   const match = matchRoute(new URL(scene.goalHref, sampleBases.web).pathname);
   const spaceId = fixture(match?.params.space);
   const id = fixture(scene.key);
-  const readerId = person(scene.reader)?.id ?? scene.reader;
   return {
     ...scene,
     id,
-    readerId,
     spaceId,
     chapters: scene.chapters.map((chapter) => scopeChapter(chapter, spaceId)),
   };
@@ -266,9 +265,20 @@ const event = (
   date: string,
   who = "Harbor",
   links?: readonly string[],
-): ChapterEvent => ({ kind, key, revision, name, line, date, who, links });
+  facts?: Pick<GoalChapterEvent, "detail" | "health">,
+): GoalChapterEvent => ({
+  kind,
+  key,
+  revision,
+  name,
+  line,
+  date,
+  who,
+  links,
+  ...facts,
+});
 
-const checklist: Chapter = {
+const checklist: SampleChapter = {
   id: "ch1",
   name: "The launch checklist is in place",
   dates: "Nov 3–13",
@@ -313,6 +323,13 @@ const checklist: Chapter = {
       "Nov 13",
       "Harbor",
       ["d-sheet"],
+      {
+        health: "onTrack",
+        detail: {
+          lead: "On track · Plan revision 1 · Next: ship the plan sheet.",
+          excerpt: "Update due Nov 20.",
+        },
+      },
     ),
   ],
   things: [
@@ -379,7 +396,7 @@ function withCatchUpOutcome(
   return { ...thing, catchUpOutcome };
 }
 
-const disagree: Chapter = {
+const disagree: SampleChapter = {
   id: "ch2",
   name: "The plan sheet and pricing page disagree",
   dates: "Nov 14–20",
@@ -428,6 +445,13 @@ const disagree: Chapter = {
       "Nov 20",
       "Harbor",
       ["r-sheet", "f-limits"],
+      {
+        health: "offTrack",
+        detail: {
+          lead: "Off track · Plan revision 2 · Priya found a mismatch.",
+          excerpt: "Next: correct the limits. Update due Nov 24.",
+        },
+      },
     ),
   ],
   things: [
@@ -494,7 +518,7 @@ const disagree: Chapter = {
   ],
 };
 
-const correcting: Chapter = {
+const correcting: SampleChapter = {
   id: "ch3",
   name: "Plan-sheet correction is underway",
   dates: "Nov 21–24",
@@ -534,6 +558,13 @@ const correcting: Chapter = {
       "Nov 24",
       "Harbor",
       ["r-faq", "f-limits"],
+      {
+        health: "offTrack",
+        detail: {
+          lead: "Off track · Plan revision 3 · The correction is ready to review.",
+          excerpt: "Next: line up the Help center copy. Update due Dec 1.",
+        },
+      },
     ),
   ],
   things: [
@@ -625,6 +656,12 @@ const live: Chapter = {
       "Nov 25",
       "Harbor",
       ["t-43", "t-print", "t-22"],
+      {
+        detail: {
+          lead: "Writing how to change plans.",
+          excerpt: "The print order and launch schedule wait on Elena Ortiz.",
+        },
+      },
     ),
   ],
 };
@@ -681,9 +718,10 @@ function requestById(id: string): Request {
 }
 const payment: Request = {
   ...requestById("R-33"),
+  askerId: "tide",
   effect: "Approving lets Tide send the print order to Tidewater Print.",
 };
-const resultSource = requestById("R-35");
+const resultSource = { ...requestById("R-35"), askerId: "harbor" };
 const result: Request = {
   ...resultSource,
   question:
@@ -695,7 +733,11 @@ const result: Request = {
     preview: faq,
   },
 };
-const question: Request = { ...requestById("R-32"), submittedVersion: 1 };
+const question: Request = {
+  ...requestById("R-32"),
+  askerId: "harbor",
+  submittedVersion: 1,
+};
 
 const payAsk: Ask = {
   goalId: "G-1",
@@ -712,6 +754,7 @@ const payAsk: Ask = {
   about: ["t-print"],
   request: payment,
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   why: "The printer needs approval before Tide sends the launch card order.",
 };
 const resultAsk: Ask = {
@@ -726,6 +769,7 @@ const resultAsk: Ask = {
   about: ["r-faq"],
   request: result,
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   why: "Support will use version 2 to answer questions about plan limits.",
 };
 const questionAsk: Ask = {
@@ -741,6 +785,7 @@ const questionAsk: Ask = {
   about: ["t-22"],
   request: question,
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   why: "The launch email needs a send date before Harbor can schedule it.",
   fallback:
     "If I don’t hear by Nov 28, I’ll ask again before scheduling anything.",
@@ -799,10 +844,12 @@ const confirmAsk: Ask = {
   act: "Review",
   about: [],
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   request: {
     id: "R-41",
     kind: "Goal decision",
     asker: "Harbor",
+    askerId: "harbor",
     age: "20 min",
     minutes: 20,
     target: { ...payment.target, title: "Crew launch" },
@@ -883,6 +930,11 @@ const planTasks: readonly PlanTask[] = [
 ];
 
 const base: Scene = {
+  decisionScope: {
+    organizationId: world.org.id,
+    spaceId: "space-demo-1",
+    goalId: "goal-demo-1",
+  },
   id: "waiting",
   goal: goalSample("default").title,
   key: "G-1",
@@ -898,6 +950,7 @@ const base: Scene = {
   agents: agents.filter(({ name }) => name === "Harbor" || name === "Tide"),
   sponsor: "Miles Carter",
   reader: "Elena Ortiz",
+  readerId: "elena",
   owner: "Elena Ortiz",
   role: "owner",
   readerPresence: "Here now",
@@ -1413,7 +1466,7 @@ const passed: readonly Check[] = confirmation.checks.map((finding, index) => ({
   },
 }));
 
-const ready: Chapter = {
+const ready: SampleChapter = {
   ...live,
   name: "Waiting for launch confirmation",
   tasksOpen: 3,
@@ -1456,6 +1509,14 @@ const ready: Chapter = {
       "Waiting for launch confirmation",
       "The corrected copy and the buyer read-through are ready.",
       "Nov 25",
+      "Harbor",
+      undefined,
+      {
+        detail: {
+          lead: "The corrected copy and the buyer read-through are ready.",
+          excerpt: "",
+        },
+      },
     ),
     event(
       "update",
@@ -1466,6 +1527,7 @@ const ready: Chapter = {
       "Nov 25",
       "Harbor",
       ["f-limits2", "f-assets2", "f-clear"],
+      { health: "onTrack" },
     ),
   ],
   things: [
@@ -2049,10 +2111,11 @@ const waitingOther: Scene = {
     {
       ...payAsk,
       waitsOn: "Dana Brooks",
+      waitsOnId: "dana",
       line: "The print order waits on Dana Brooks.",
     },
-    { ...resultAsk, waitsOn: "Priya Nair" },
-    { ...questionAsk, waitsOn: "Priya Nair" },
+    { ...resultAsk, waitsOn: "Priya Nair", waitsOnId: "priya" },
+    { ...questionAsk, waitsOn: "Priya Nair", waitsOnId: "priya" },
   ],
   planTasks: base.planTasks?.map((task) =>
     task.id === "t-print"
@@ -2067,6 +2130,7 @@ const doneViewer: Scene = {
   id: "done-viewer",
   role: "member",
   reader: "Miles Carter",
+  readerId: "miles",
   readerPresence: undefined,
   why: "All 3 checks pass · waiting for Elena Ortiz to confirm",
   asks: [],
@@ -2347,6 +2411,7 @@ const blockedChapter: Chapter = {
       "Nov 25",
       "Harbor",
       [blockedRecordId, helpPage.id],
+      { detail: { lead: blockedRequest.meanwhile, excerpt: "" } },
     ),
   ],
 };
@@ -2402,10 +2467,12 @@ const nineAsks: readonly Ask[] = [
     line: "Continuing the launch checks.",
     about: [],
     waitsOn: "Elena Ortiz",
+    waitsOnId: "elena",
     request: {
       id: `R-${String(index + 43)}`,
       kind: "Question",
       asker: who,
+      askerId: agent(who)?.id,
       age: `${String(index + 3)} h`,
       minutes: (index + 3) * 60,
       question: topic,
@@ -2423,9 +2490,9 @@ const nineAsks: readonly Ask[] = [
 function unavailable(
   id: string,
   surface: Scene["surface"],
-  availability: string,
+  availabilityDetails?: Scene["availabilityDetails"],
 ): Scene {
-  return { ...base, id, surface, availability, asks: [] };
+  return { ...base, id, surface, availabilityDetails, asks: [] };
 }
 
 function frozenChecks(current: readonly Check[]): readonly Check[] {
@@ -2463,7 +2530,7 @@ const unavailableRequests = {
 
 function unavailableGoal(
   state: keyof typeof unavailableRequests,
-  availability: string,
+  availabilityDetails: Scene["availabilityDetails"],
 ): Scene {
   const { group, payment, question, result, work } = unavailableRequests[state];
   const lineById: Record<string, string> = {
@@ -2473,22 +2540,25 @@ function unavailableGoal(
     "t-43": work,
   };
   return {
-    ...things(scopeScene(unavailable(state, state, availability)), (thing) => {
-      const line = lineById[thing.id];
-      if (!line) return thing;
-      return {
-        ...thing,
-        line,
-        kind:
-          thing.kind === "working" || thing.kind === "waiting"
-            ? "stopped"
-            : thing.kind,
-        state: thing.state === "review" ? undefined : thing.state,
-        amount: undefined,
-        days: undefined,
-        steps: undefined,
-      };
-    }),
+    ...things(
+      scopeScene(unavailable(state, state, availabilityDetails)),
+      (thing) => {
+        const line = lineById[thing.id];
+        if (!line) return thing;
+        return {
+          ...thing,
+          line,
+          kind:
+            thing.kind === "working" || thing.kind === "waiting"
+              ? "stopped"
+              : thing.kind,
+          state: thing.state === "review" ? undefined : thing.state,
+          amount: undefined,
+          days: undefined,
+          steps: undefined,
+        };
+      },
+    ),
     requestNotice: group,
     checks: frozenChecks(base.checks),
     planTasks: base.planTasks?.map((task) => {
@@ -2616,7 +2686,6 @@ const examples: Record<string, SampleScene> = {
     ...base,
     id: "offline-cached",
     offlineWithData: true,
-    availability: "You’re offline · showing the last update",
   },
   waiting: base,
   overview: base,
@@ -2672,52 +2741,42 @@ const examples: Record<string, SampleScene> = {
     id: "viewer",
     role: "viewer",
     reader: "Dana Brooks",
+    readerId: "dana",
     readerPresence: undefined,
     asks: [],
     otherAsks: base.asks,
   },
   history: base,
-  loading: unavailable("loading", "loading", "Loading live view"),
-  "not-found": unavailable(
-    "not-found",
-    "missing",
-    "This doesn’t exist or you don’t have access",
-  ),
-  "no-access": unavailable(
-    "no-access",
-    "missing",
-    "This doesn’t exist or you don’t have access",
-  ),
-  offline: unavailable(
-    "offline",
-    "offline",
-    "You’re offline · showing the last update",
-  ),
+  loading: unavailable("loading", "loading"),
+  "not-found": unavailable("not-found", "missing"),
+  "no-access": unavailable("no-access", "missing"),
+  offline: unavailable("offline", "offline"),
   "read-only": {
-    ...unavailable("read-only", "read-only", "This space is read-only"),
+    ...unavailable("read-only", "read-only"),
     otherAsks: base.asks,
   },
   moved: {
-    ...unavailableGoal("moved", "Moved to Field Operations"),
+    ...unavailableGoal("moved", { destination: "Field Operations" }),
     canonicalHref: routePath("goal", {
       namespace: "rowanfield",
       space: "ops",
       key: "G-1",
     }),
   },
-  archived: unavailableGoal("archived", "Archived by Elena Ortiz · Nov 25"),
-  removed: unavailableGoal("removed", "Elena Ortiz removed this goal Nov 25"),
-  "old-version": unavailable(
-    "old-version",
-    "version-expired",
-    "This version is no longer available",
-  ),
+  archived: unavailableGoal("archived", {
+    actor: world.me.name,
+    date: "2026-11-25",
+  }),
+  removed: unavailableGoal("removed", {
+    actor: world.me.name,
+    date: "2026-11-25",
+  }),
+  "old-version": unavailable("old-version", "version-expired"),
   "kept-version": {
-    ...unavailable(
-      "kept-version",
-      "version-kept",
-      "You’re viewing version 1. Version 2 is available.",
-    ),
+    ...unavailable("kept-version", "version-kept", {
+      currentVersion: 1,
+      newerVersion: 2,
+    }),
     chapters: [checklist, { ...disagree, live: true, dates: "Since Nov 14" }],
     checks: frozenChecks(base.checks),
     steps: [],
@@ -2810,17 +2869,16 @@ const examples: Record<string, SampleScene> = {
 } satisfies Record<GoalLiveExample, SampleScene>;
 
 const handoffActions = {
-  "read-only": { label: "Open space", href: base.spaceHref },
+  "read-only": { href: base.spaceHref },
   moved: {
-    label: "Open goal",
     href: routePath("goal", {
       namespace: "rowanfield",
       space: "ops",
       key: "G-1",
     }),
   },
-  "version-kept": { label: "Open version 2", href: goalHref },
-  "version-expired": { label: "Open current goal", href: goalHref },
+  "version-kept": { href: goalHref },
+  "version-expired": { href: goalHref },
 };
 
 const taskRuns: Readonly<Record<string, Thing["run"]>> = {
@@ -2850,22 +2908,25 @@ const taskStates = new Set(["working", "waiting", "stopped"]);
 
 export function goalLiveAsksWithChat(
   asks: readonly Ask[],
-  reader: string,
-  pursuingAgent: string,
+  readerId: string,
+  pursuingAgentId: string | undefined,
   connectionsFor: (request: Request) => readonly RequestChatConnection[],
-  recipientFor?: (request: Request) => string,
+  recipientFor?: (request: Request) => { name: string; id: string } | undefined,
 ): Ask[] {
   return asks.map((ask) => {
-    const recipient = recipientFor?.(ask.request) ?? ask.waitsOn;
+    const recipient = recipientFor?.(ask.request);
+    const recipientId = recipient ? recipient.id : ask.waitsOnId;
     return {
       ...ask,
-      waitsOn: recipient,
+      waitsOn: recipient?.name ?? ask.waitsOn,
+      waitsOnId: recipientId,
       chat: sampleRequestChat({
         request: ask.request,
-        recipient,
-        reader,
+        recipientId,
+        readerId,
+        askerId: ask.request.askerId,
         connections: connectionsFor(ask.request),
-        authoringAgents: [pursuingAgent],
+        authoringAgents: pursuingAgentId ? [pursuingAgentId] : undefined,
       }),
     };
   });
@@ -2898,9 +2959,11 @@ function standingGoalSample(state: string): SampleScene {
     day: "numeric",
     timeZone: "UTC",
   });
+  const instantAt = (week: number, offset = 0) =>
+    startsAt + ((week - 1) * 7 + offset) * day;
   const dateAt = (week: number, offset = 0) =>
-    dateFormat.format(startsAt + ((week - 1) * 7 + offset) * day);
-  const grid = standingGrid(total, dateAt, dropped);
+    dateFormat.format(instantAt(week, offset));
+  const grid = standingGrid(total, dateAt, dropped, instantAt);
   const currentStart = dateAt(total);
   const periodEnd = dateAt(total, 6);
   const start = dateAt(1);
@@ -3016,7 +3079,7 @@ function standingGoalSample(state: string): SampleScene {
           });
       });
     }
-    const events: ChapterEvent[] | undefined =
+    const events: GoalChapterEvent[] | undefined =
       week === 11
         ? [
             {
@@ -3034,6 +3097,7 @@ function standingGoalSample(state: string): SampleScene {
               revision: 1,
               name: "Refunds are back on pace",
               line: status,
+              health: "onTrack",
               who: agent,
               date: dateAt(week, 5),
             },
@@ -3043,6 +3107,8 @@ function standingGoalSample(state: string): SampleScene {
               revision: 2,
               name,
               line: status,
+              health: "onTrack",
+              detail: { repeatsHeadline: true },
               who: agent,
               date: dateAt(week, 6),
             },
@@ -3065,7 +3131,7 @@ function standingGoalSample(state: string): SampleScene {
       href: `${liveHref}?at=${String(week)}`,
       periodNumber: week,
       name,
-      dates: `Week ${String(week)}${live ? ` · ${period.since}` : ""}`,
+      dates: `Week ${String(week)}${live ? ` · since ${dateAt(week)}` : ""}`,
       tasksDone,
       notes: 0,
       live,
@@ -3122,8 +3188,7 @@ function standingGoalSample(state: string): SampleScene {
       ? {
           lastSeenAt: {
             dateTime: "2026-11-10T12:00:00Z",
-            age: "13 days ago",
-            label: "Nov 10",
+            ageMinutes: 13 * 24 * 60,
             counts: {
               updates: changes.reduce(
                 (total, { updates }) => total + updates.length,
@@ -3141,7 +3206,7 @@ function standingGoalSample(state: string): SampleScene {
             chapterId: latest.chapter.id,
             headline: latest.chapter.name,
             author: agent,
-            statedHealth: status,
+            statedHealth: "onTrack",
             healthHref: goalHref,
           },
           chapterDigests: changes.map(
@@ -3170,6 +3235,11 @@ function standingGoalSample(state: string): SampleScene {
       : undefined;
   return {
     ...base,
+    decisionScope: {
+      organizationId: world.org.id,
+      spaceId: "space-demo-2",
+      goalId: "goal-demo-2",
+    },
     id: "G-5",
     key: "G-5",
     goal: "Keep refunds under 48\u00a0h",
@@ -3227,8 +3297,8 @@ export function goalLiveSample(state: string): PublishedScene {
   const scene = examples[state] ?? base;
   const active = goalLiveAsksWithChat(
     scene.asks,
-    scene.reader,
-    scene.agent,
+    scene.readerId,
+    agent(scene.agent)?.id,
     (request) => sampleRequestConnections(request.target.spaceId),
   );
   const chapters = scene.chapters.map((chapter, index) => ({
@@ -3433,6 +3503,7 @@ function withGoalConfirmation(
     short: request.question,
     figure: undefined,
     waitsOn: request.decider,
+    waitsOnId: goal.ownerId,
     request: {
       id: request.id,
       kind: "Goal decision",
@@ -3512,6 +3583,11 @@ export function addressedGoalLive(
     }));
   if (research || customerStories) {
     const scene: SampleScene = {
+      decisionScope: {
+        organizationId: world.org.id,
+        spaceId: "space-demo-3",
+        goalId: goal.id,
+      },
       id: goal.key,
       key: goal.key,
       goal: goal.title,
@@ -3528,6 +3604,7 @@ export function addressedGoalLive(
       sponsor: goal.agent?.sponsor ?? goal.owner,
       owner: goal.owner,
       reader: world.me.name,
+      readerId: "elena",
       since: historyChapters[0]?.dates ?? "",
       due: goal.due ?? "",
       startLabel: historyChapters[0]?.dates ?? "",

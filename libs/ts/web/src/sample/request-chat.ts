@@ -3,7 +3,9 @@ import type { Request } from "../views/spaces/requests/request";
 
 export type RequestChatConnection = {
   name: string;
+  id?: string;
   sponsor: string;
+  sponsorId?: string;
   teamBot?: boolean;
 };
 
@@ -13,8 +15,9 @@ export function sampleRequestConnections(space: string) {
 
 export function sampleRequestChat({
   request,
-  recipient,
-  reader,
+  recipientId,
+  readerId,
+  askerId,
   connections,
   stepsUp,
   authoringAgents = [],
@@ -29,14 +32,15 @@ export function sampleRequestChat({
     | "kind"
     | "stepUpHref"
   >;
-  recipient?: string;
-  reader: string;
+  recipientId?: string;
+  readerId: string;
+  askerId?: string;
   connections: readonly RequestChatConnection[];
   stepsUp?: boolean;
   authoringAgents?: readonly string[];
 }): "asking-agent" | "own-agent" | undefined {
   if (
-    recipient !== reader ||
+    recipientId !== readerId ||
     stepsUp ||
     // Only a server's own kind says this, and no agent's chat decides those.
     request.alreadyHolds ||
@@ -45,7 +49,7 @@ export function sampleRequestChat({
     request.achievement?.checks.some(({ claim }) => Boolean(claim))
   )
     return undefined;
-  const { asker, kind, goalAction } = request;
+  const { kind, goalAction } = request;
   const restricted =
     kind === "Review" ||
     (kind === "Goal decision" &&
@@ -53,19 +57,38 @@ export function sampleRequestChat({
       goalAction !== "ownership");
   const chats = connections.filter(
     (agent) =>
-      agent.sponsor === recipient &&
+      !!agent.id &&
+      agent.sponsorId === recipientId &&
       !agent.teamBot &&
       (!restricted ||
-        (agent.name !== asker && !authoringAgents.includes(agent.name))),
+        (agent.id !== askerId &&
+          !!agent.id &&
+          !authoringAgents.includes(agent.id))),
   );
-  if (chats.some(({ name }) => name === asker)) return "asking-agent";
+  if (askerId && chats.some(({ id }) => id === askerId)) return "asking-agent";
   return chats.length > 0 ? "own-agent" : undefined;
 }
 
-export function sampleRequestChatHint(
-  options: Parameters<typeof sampleRequestChat>[0],
-) {
-  const chat = sampleRequestChat(options);
+type ChatHintOptions = Omit<
+  Parameters<typeof sampleRequestChat>[0],
+  "recipientId" | "readerId" | "askerId"
+> & {
+  recipient?: string;
+  reader: string;
+};
+
+export function sampleRequestChatHint(options: ChatHintOptions) {
+  const chat = sampleRequestChat({
+    ...options,
+    recipientId: options.recipient,
+    readerId: options.reader,
+    askerId: options.request.asker,
+    connections: options.connections.map((connection) => ({
+      ...connection,
+      id: connection.name,
+      sponsorId: connection.sponsor,
+    })),
+  });
   if (chat === "asking-agent")
     return `or reply to ${options.request.asker} in your chat`;
   if (chat === "own-agent") return "or in your own agent's chat";

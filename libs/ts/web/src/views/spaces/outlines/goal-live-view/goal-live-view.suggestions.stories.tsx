@@ -111,25 +111,27 @@ function correctedStory(phone = false): Story {
           ["2026-11-25T10:03:00", "10:03 AM"],
         ]);
       }
-      await userEvent.click(
-        await page.findByRole("button", { name: "Correct it" }),
+      await userEvent.click(await page.findByTestId("receipt-correct"));
+      const editor = await page.findByTestId("goal-suggestion-editor");
+      const form = editor.closest("form");
+      if (!form) throw new Error("Missing suggestion form");
+      await userEvent.click(within(form).getByTestId("goal-suggestion-send"));
+      await expect(await within(form).findByRole("alert")).toHaveTextContent(
+        "Enter a suggestion.",
       );
-      const editor = await page.findByRole("textbox", {
-        name: /^Suggest to \u2068Harbor\u2069/u,
-      });
+      await expect(editor).toHaveFocus();
+      await userEvent.type(editor, " ");
+      await userEvent.click(page.getByTestId("goal-suggestion-send"));
+      await expect(editor).toHaveAttribute("aria-invalid", "true");
       await userEvent.type(editor, reply);
-      await userEvent.click(
-        page.getByRole("button", { name: "Send suggestion" }),
-      );
+      await userEvent.click(page.getByTestId("goal-suggestion-send"));
       await checkReceipt();
-      await userEvent.click(page.getByRole("button", { name: "Close" }));
+      await userEvent.click(page.getByTestId("live-record-close"));
       await waitFor(() =>
         expect(page.queryByRole("list", receipts)).not.toBeInTheDocument(),
       );
-      await userEvent.click(await page.findByText("Pursuit and plan"));
-      await userEvent.click(
-        await page.findByRole("button", { name: /^Plan rev 3/u }),
-      );
+      await userEvent.click(await page.findByTestId("live-pursuit-plan"));
+      await userEvent.click(await page.findByTestId("live-open-plan"));
       await page.findByRole("heading", { name: "Plan" });
       await userEvent.click(
         await page.findByRole("button", { name: /^Check plan limits again/u }),

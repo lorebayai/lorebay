@@ -14,6 +14,7 @@ import type { Request } from "../../requests/request";
 import {
   type GoalRoad,
   type Chapter,
+  type ChapterEvent,
   type Check,
   type Milestone,
   type PlanRevision,
@@ -55,6 +56,7 @@ export interface Ask {
   resultAuthority?: BoundResultAuthority;
   focusAuthority?: BoundRequestAuthority;
   waitsOn?: string;
+  waitsOnId?: string;
   why?: string;
   fallback?: string;
 }
@@ -74,12 +76,27 @@ export interface Decision {
 }
 
 export type ScopedThing = Thing & { spaceId: string };
-export type ScopedChapter = Omit<Chapter, "things"> & {
+export type GoalHealth = "onTrack" | "offTrack";
+
+export type GoalChapterEvent = ChapterEvent & {
+  detail?: { lead: string; excerpt: string } | { repeatsHeadline: true };
+  health?: GoalHealth;
+};
+
+export type ScopedChapter = Omit<Chapter, "things" | "events"> & {
+  events?: readonly GoalChapterEvent[];
   periodNumber?: number;
   things: readonly ScopedThing[];
 };
 
+export type GoalDecisionScope = {
+  organizationId: string;
+  spaceId: string;
+  goalId: string;
+};
+
 export interface Scene extends GoalRoad {
+  decisionScope: GoalDecisionScope;
   chapters: readonly ScopedChapter[];
   spaceId: string;
   id: string;
@@ -117,7 +134,7 @@ export interface Scene extends GoalRoad {
     connectHref?: string;
   };
   pursuit?: "unassigned" | "paused" | "released";
-  availabilityAction?: { label: string; href: string };
+  availabilityAction?: { href: string };
   liveHref: string;
   goalHref: string;
   spaceHref: string;
@@ -137,7 +154,13 @@ export interface Scene extends GoalRoad {
     | "removed"
     | "version-kept"
     | "version-expired";
-  availability?: string;
+  availabilityDetails?: {
+    destination?: string;
+    actor?: string;
+    date?: string;
+    currentVersion?: number;
+    newerVersion?: number;
+  };
   offlineWithData?: boolean;
   canonicalHref?: string;
   confirmation?: ConfirmationEvidence & {

@@ -1,5 +1,6 @@
 "use client";
 
+import { isolateText } from "../task-live-view/model";
 import { useTranslations } from "#translator";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { AgentHarness, Mark } from "./actors";
@@ -28,7 +29,9 @@ export function WaitingRequestRow({
   return (
     <Row
       title={ask.title}
-      description={t("web.goalOutlines.request.decides", { name: approver })}
+      description={t("web.goalOutlines.request.decides", {
+        name: isolateText(approver),
+      })}
       line={
         <span className={css.workByline} title={approver}>
           <Mark name={approver} />
@@ -36,7 +39,13 @@ export function WaitingRequestRow({
             {t.rich("web.goalOutlines.request.personDecides", {
               person: () => (
                 <>
-                  <bdi>{approver.split(" ")[0]}</bdi>{" "}
+                  <bdi>
+                    {/^[\p{Script=Latin}\p{Mark}]+(?: +[\p{Script=Latin}\p{Mark}]+)+$/u.test(
+                      approver,
+                    )
+                      ? approver.split(" ", 1)[0]
+                      : approver}
+                  </bdi>{" "}
                   <AgentHarness name={approver} />
                 </>
               ),

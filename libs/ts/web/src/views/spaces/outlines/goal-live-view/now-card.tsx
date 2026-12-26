@@ -1,5 +1,7 @@
 "use client";
 
+import { isolateText } from "../task-live-view/model";
+import type { ReactNode } from "react";
 import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
 import {
@@ -51,7 +53,9 @@ export function StoryTask({
   const held = view.heldFor(requestId);
   const receipt = requestId ? view.receiptFor(requestId) : undefined;
   const figure = held
-    ? t("web.goalOutlines.request.pending", { answer: held.answer.answer })
+    ? t("web.goalOutlines.request.pending", {
+        answer: isolateText(held.answer.answer),
+      })
     : receipt?.answer;
   const row = (
     <TaskRow
@@ -121,7 +125,7 @@ export function NowCard({
           ...things.filter((thing) => !priorities.includes(thing)),
         ].slice(0, max)
       : things.slice(0, max);
-  const ownerGroups = new Map<string, Thing[]>();
+  const ownerGroups = new Map<"notice" | "other" | "you", Thing[]>();
   const answered: Thing[] = [];
   const working: Thing[] = [];
   for (const thing of rows) {
@@ -145,14 +149,10 @@ export function NowCard({
       continue;
     }
     const other = Boolean(otherAsk && !ownAsk);
-    const title =
-      view.scene.requestNotice ??
-      (other
-        ? t("web.goalOutlines.now.waitingOnOther")
-        : outlineWords.waitingOnYou(t));
-    const group = ownerGroups.get(title);
+    const id = view.scene.requestNotice ? "notice" : other ? "other" : "you";
+    const group = ownerGroups.get(id);
     if (group) group.push(thing);
-    else ownerGroups.set(title, [thing]);
+    else ownerGroups.set(id, [thing]);
   }
   const row = (thing: Thing) => (
     <StoryTask
@@ -166,17 +166,27 @@ export function NowCard({
       onSuggest={onSuggest}
     />
   );
-  const groups = [...ownerGroups].map(([title, rows]) => ({
-    title,
+  const titles = {
+    notice: view.scene.requestNotice ?? "",
+    other: t("web.goalOutlines.now.waitingOnOther"),
+    you: outlineWords.waitingOnYou(t),
+  };
+  const groups: { id: string; title: string; rows: ReactNode }[] = [
+    ...ownerGroups,
+  ].map(([id, rows]) => ({
+    id,
+    title: titles[id],
     rows: rows.map(row),
   }));
   if (answered.length)
     groups.push({
+      id: "answered",
       title: t("web.goalOutlines.request.answered"),
       rows: answered.map(row),
     });
   if (working.length)
     groups.push({
+      id: "working",
       title: view.scene.requestNotice
         ? t("web.goalOutlines.now.lastWork")
         : t("web.goalOutlines.now.underWay"),

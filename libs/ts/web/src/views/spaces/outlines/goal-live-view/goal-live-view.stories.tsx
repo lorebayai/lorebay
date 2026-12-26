@@ -894,14 +894,10 @@ export const GoalLiveLinkCopyRefused: Story = {
       basedRouteHref(sampleStoryWebBase(""), "goal_live", rootGoal),
       "Goal Live address",
     );
-    await userEvent.click(
-      await page.findByRole("button", { name: "More for this live view" }),
-    );
-    await userEvent.click(
-      await page.findByRole("menuitem", { name: "Copy link" }),
-    );
+    await userEvent.click(await page.findByTestId("live-menu"));
+    await userEvent.click(await page.findByTestId("live-copy-link"));
     await expect(
-      await page.findByLabelText("Live view link to copy by hand"),
+      (await page.findByTestId("live-link-manual")).querySelector("pre"),
     ).toHaveTextContent(expected);
     await expect(liveClipboard.writes).toEqual([expected]);
   },
@@ -966,17 +962,11 @@ export const GoalLiveStopCopyRefused: Story = {
   beforeEach: liveClipboard.beforeEach,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "More for this live view" }),
-    );
-    await userEvent.click(
-      await page.findByRole("menuitem", { name: /^How to stop /u }),
-    );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy stop prompt" }),
-    );
+    await userEvent.click(await page.findByTestId("live-menu"));
+    await userEvent.click(await page.findByTestId("live-extra-action"));
+    await userEvent.click(await page.findByTestId("goal-copy-stop"));
     const selection = canvasElement.ownerDocument.getSelection()?.toString();
-    await expect(selection).toMatch(/Stop work on Crew launch/u);
+    await expect(selection).toMatch(/Stop work on \u2068Crew launch\u2069/u);
     await expect(liveClipboard.writes).toEqual([selection]);
   },
 };
@@ -987,12 +977,11 @@ export const GoalLiveWithoutGoalLinkCopyRefused: Story = {
   beforeEach: liveClipboard.beforeEach,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy link" }),
-    );
-    const fallback = await page.findByLabelText(
-      "Live view link to copy by hand",
-    );
+    await userEvent.click(await page.findByTestId("live-copy-link"));
+    const fallback = (
+      await page.findByTestId("live-link-manual")
+    ).querySelector("pre");
+    if (!fallback) throw new Error("Missing manual link text");
     await expect(fallback).toHaveTextContent(routePath("goal_live", rootGoal));
     await expect(liveClipboard.writes).toEqual([fallback.textContent]);
   },

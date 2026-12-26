@@ -1,12 +1,12 @@
 import type {
-  Chapter,
+  ScopedChapter,
   Scene,
 } from "../views/spaces/outlines/goal-live-view/records";
 import type { GoalLiveViewProps } from "../views/spaces/outlines/goal-live-view/view-model";
 
 function chapterChanges(
-  chapter: Chapter,
-  seen: Chapter | undefined,
+  chapter: ScopedChapter,
+  seen: ScopedChapter | undefined,
   reader: string,
 ) {
   const events = (chapter.events ?? []).filter(
@@ -74,9 +74,9 @@ export function goalCatchUp(
   const byId = new Map(seenChapters.map((chapter) => [chapter.id, chapter]));
   const current = scene.chapters.find(({ live }) => live);
   const newRequests = scene.asks.filter(
-    ({ id, waitsOn, who }) =>
-      waitsOn === scene.reader &&
-      who !== scene.reader &&
+    ({ id, waitsOnId, request }) =>
+      waitsOnId === scene.readerId &&
+      request.askerId !== scene.readerId &&
       !(recent && seen.asks.some((ask) => ask.id === id)),
   );
   const requestTargets = new Set(newRequests.flatMap(({ about }) => about));
@@ -131,9 +131,8 @@ export function goalCatchUp(
 
   return {
     lastSeenAt: {
-      label: noUpdateSinceLook ? "Nov 25" : "Nov 20",
       dateTime: noUpdateSinceLook ? "2026-11-25" : "2026-11-20",
-      age: noUpdateSinceLook ? "2 min ago" : "5 d ago",
+      ageMinutes: noUpdateSinceLook ? 2 : 5 * 24 * 60,
       counts: {
         updates: total.updates,
         plan: total.plan,
@@ -153,7 +152,7 @@ export function goalCatchUp(
             chapterId: latestChapterId,
             headline: latest.name,
             author: latest.who,
-            statedHealth: latest.line.split(" · ")[0] ?? latest.line,
+            statedHealth: latest.health ?? "onTrack",
             healthHref: scene.goalHref,
           }
         : undefined,

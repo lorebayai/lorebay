@@ -1,5 +1,6 @@
 "use client";
 
+import { isolateText } from "../task-live-view/model";
 import { outlineWords } from "../outline-words";
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
@@ -52,7 +53,7 @@ export function RequestBar({
       title={
         held
           ? t("web.goalOutlines.request.answerPending", {
-              answer: held.answer.answer,
+              answer: isolateText(held.answer.answer),
             })
           : (ask.barTitle ?? ask.short)
       }

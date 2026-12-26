@@ -8,22 +8,31 @@ import type {
 } from "@lorebay/ui/goal-live-road";
 import type { PeriodGridCheckState } from "@lorebay/ui/period-grid";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
-import type { ReceiptTime, SuggestionReceipt } from "@lorebay/ui/receipt-row";
+import type { SuggestionReceipt } from "@lorebay/ui/receipt-row";
 import type { StepUpDecision } from "../../requests/step-up/model";
 import type { StepUpViewProps } from "../../requests/step-up/step-up-view";
-import type { Ask, Chapter, Decision, Scene, ScopedChapter } from "./records";
+import type {
+  Ask,
+  Chapter,
+  Decision,
+  GoalDecisionScope,
+  GoalHealth,
+  Scene,
+  ScopedChapter,
+} from "./records";
 import type { LiveViewAddress, Open } from "./address";
 
 export { useMedia } from "@lorebay/ui/goal-live-road";
 export type { Open } from "./address";
 
 export type Answer = Decision & {
-  goalId: string;
-  spaceId: string;
-  text: string;
+  scope: GoalDecisionScope;
+  requestId: string;
+  actorId?: string;
   actor: string;
-  channel: string;
-  time: string;
+  channel: "web" | "chat";
+  at: number;
+  alreadyAnswered?: boolean;
   addressed?: string;
   addressedHref?: string;
 };
@@ -64,8 +73,7 @@ export type StandingGridPeriod = {
 };
 
 export type StandingGrid = {
-  /** Short period word in column names, such as "wk". */
-  unit: string;
+  unit: "week";
   checks: readonly { id: string; label: string }[];
   /** A periodic kind runs every period, so a period without its runs is an alert. */
   taskKinds: readonly { id: string; label: string; periodic: boolean }[];
@@ -74,7 +82,7 @@ export type StandingGrid = {
   current?: {
     id: string;
     number: number;
-    since: string;
+    since: number;
     headline?: string;
     spend?: number;
     checks: Readonly<Partial<Record<string, StandingGridReading>>>;
@@ -94,8 +102,7 @@ export type StandingGrid = {
     }[];
     decisions: readonly { text: string; deadEnd?: string }[];
   };
-  /** The Periods line's words, such as "12 now · 2 h ago · update due Nov 23". */
-  now: string;
+  summary?: { ageMinutes: number; due: number };
 };
 
 export type StandingLive = {
@@ -130,11 +137,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
   canSuggest: boolean;
   canAssign: boolean;
   stopAuthority?: "direct" | "request";
-  onDecision: (
-    ask: Ask,
-    decision: Omit<Decision, "ask">,
-    message: string,
-  ) => void;
+  onDecision: (ask: Ask, decision: Omit<Decision, "ask">) => void;
   onUndo: (pick: QuestionPick) => void;
   /** Correction intent attaches a reply to the current suggestion. */
   onSuggest: (
@@ -149,8 +152,9 @@ export interface GoalLiveViewProps extends SceneNavigation {
   receipt?: Answer & { stage: "answered" | "picked-up" | "addressed" };
   suggestion?: Suggestion;
   catchUp?: {
-    lastSeenAt: ReceiptTime & {
-      age: string;
+    lastSeenAt: {
+      dateTime: string;
+      ageMinutes: number;
       counts: {
         updates: number;
         plan: number;
@@ -169,7 +173,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
       chapterId: string;
       headline: string;
       author: string;
-      statedHealth: string;
+      statedHealth: GoalHealth;
       healthHref?: string;
     };
     chapterDigests: readonly {

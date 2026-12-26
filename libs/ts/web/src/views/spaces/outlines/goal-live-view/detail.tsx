@@ -27,7 +27,7 @@ import { useActorDirectory } from "./actors";
 import { openThing } from "./chapter-panel";
 import { StoryTask } from "./now-card";
 import type { Open } from "./address";
-import { type Chapter, type Thing } from "./records";
+import { type Chapter, type ScopedChapter, type Thing } from "./records";
 import type { LiveView } from "./view-model";
 
 export const DetailSheet = memo(function DetailSheet({
@@ -38,7 +38,7 @@ export const DetailSheet = memo(function DetailSheet({
   style,
   availableHeight,
 }: {
-  chapter: Chapter;
+  chapter: Omit<Chapter, "events"> & Pick<ScopedChapter, "events">;
   view: LiveView;
   open: (target: Open) => void;
   turn: (chapter: string) => void;
@@ -132,14 +132,10 @@ export const DetailSheet = memo(function DetailSheet({
       }));
 
   const events = (chapter.events ?? []).flatMap((event): DetailRow[] => {
-    const repeatsHeadline = event.name === chapter.name;
-    const lead = repeatsHeadline
-      ? event.line.match(/^.*?(?:[.!?](?=\s|$)|$)/u)?.[0]
-      : event.name;
-    if (!lead || lead.replace(/[.!?]$/u, "") === chapter.name) return [];
-    const excerpt = repeatsHeadline
-      ? event.line.slice(lead.length).trim()
-      : event.line;
+    const detail = event.detail;
+    if (detail && "repeatsHeadline" in detail) return [];
+    const lead = detail?.lead ?? event.name;
+    const excerpt = detail?.excerpt ?? event.line;
     const id = event.key + ":" + String(event.revision) + ":" + event.kind;
     return [
       {

@@ -93,6 +93,7 @@ export function RecordPanel({
                   size="touch"
                   icon={X}
                   label={t("ui.goals.recordPanel.close")}
+                  data-testid="live-record-close"
                   onClick={close}
                 />
               </span>
@@ -156,6 +157,7 @@ export function RecordPanel({
           size="touch"
           variant="ghost"
           label={t("ui.goals.recordPanel.close")}
+          data-testid="live-record-close"
           onClick={close}
         />
       </header>

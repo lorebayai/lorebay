@@ -26,6 +26,7 @@ export function standingGrid(
   week: number,
   dateAt: (week: number, offset?: number) => string,
   dropped: boolean,
+  instantAt: (week: number, offset?: number) => number,
 ): StandingGrid {
   const harbor = agent("harbor");
   const dana = person("dana");
@@ -109,7 +110,7 @@ export function standingGrid(
   ];
   const due = dateAt(week, 6);
   return {
-    unit: "wk",
+    unit: "week",
     checks: [
       { id: "C-1", label: "C-1 Median under 48 h" },
       { id: "C-2", label: "C-2 Over-cap approved" },
@@ -126,7 +127,7 @@ export function standingGrid(
       : {
           id: `refunds-week-${String(week)}`,
           number: week,
-          since: `since ${dateAt(week)}`,
+          since: instantAt(week),
           headline: "Drafting the weekly report",
           spend: 41,
           checks: {
@@ -168,6 +169,6 @@ export function standingGrid(
             { text: "Skip Sunday batches", deadEnd: "hourly: “no new orders”" },
           ],
         },
-    now: dropped ? "" : `${String(week)} now · 2 h ago · update due ${due}`,
+    summary: dropped ? undefined : { ageMinutes: 120, due: instantAt(week, 6) },
   };
 }

@@ -1,5 +1,8 @@
 "use client";
 
+import { confirmationWords } from "./confirmation-words";
+import { receiptChannel, receiptText, receiptTime } from "./receipt-text";
+import { useFormats } from "@lorebay/ui/format";
 import { outlineWords } from "../outline-words";
 import { isolateText } from "../task-live-view/model";
 import { useTranslations } from "#translator";
@@ -78,7 +81,39 @@ export function PersonLine({
   );
 }
 
+const fileKindKeys = {
+  Document: "web.goalOutlines.file.document",
+  Email: "web.goalOutlines.file.email",
+  Spreadsheet: "web.goalOutlines.file.spreadsheet",
+} as const;
+
+export function PersonAttribution({
+  name,
+  date,
+  revision,
+}: {
+  name: string;
+  date?: string;
+  revision?: number;
+}) {
+  const t = useTranslations();
+  return (
+    <PersonLine
+      name={name}
+      words={(person) =>
+        t.rich("web.goalOutlines.chapter.attribution", {
+          person: () => person,
+          date: () => <bdi>{date}</bdi>,
+          hasDate: date ? "yes" : "no",
+          revision: revision ?? 0,
+        })
+      }
+    />
+  );
+}
+
 export function FileRecords({ files }: { files: readonly ResultFile[] }) {
+  const t = useTranslations();
   return (
     <ul className={css.fileRecords}>
       {files.map((file) => {
@@ -89,7 +124,7 @@ export function FileRecords({ files }: { files: readonly ResultFile[] }) {
             </span>
             <span>
               <strong>{file.name}</strong>
-              {file.kind && <small>{file.kind}</small>}
+              {file.kind && <small>{t(fileKindKeys[file.kind])}</small>}
             </span>
           </li>
         );
@@ -178,6 +213,7 @@ function ResultTarget({ ask, result }: { ask: Ask; result?: Thing }) {
 
 function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
   const t = useTranslations();
+  const formats = useFormats();
   const result = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     result.current?.focus({ preventScroll: true });
@@ -195,11 +231,11 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
   );
   return (
     <div className={css.receipt} role="status" ref={result} tabIndex={-1}>
-      <strong>{receipt.text}</strong>
+      <strong>{receiptText(t, formats, receipt)}</strong>
       <PersonLine name={receipt.actor}>
         {t("web.goalOutlines.request.channelTime", {
-          channel: receipt.channel,
-          time: receipt.time,
+          channel: receiptChannel(t, receipt),
+          time: receiptTime(formats, receipt),
         })}
       </PersonLine>
       <ol
@@ -250,6 +286,7 @@ function HeldAnswer({
   onUndo: (pick: QuestionPick) => void;
 }) {
   const t = useTranslations();
+  const formats = useFormats();
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     undo.current?.focus({ preventScroll: true });
@@ -269,7 +306,7 @@ function HeldAnswer({
         })}
       </p>
       <p className={css.paragraph}>
-        {outlineWords.recordsIn(t, { seconds: held.seconds })}
+        {outlineWords.recordsIn(t, { seconds: formats.number(held.seconds) })}
       </p>
       <Button
         ref={undo}
@@ -321,17 +358,13 @@ function QuestionOptions({
         shortcuts={!view.phone && view.shortcuts}
         holdKeyboardPicks
         onDecision={(verb, answer, picked, details) => {
-          view.decide(
-            ask,
-            {
-              verb,
-              answer,
-              picked,
-              optionId: details?.pickedOptionId,
-              question: subject,
-            },
-            `${verb} · ${answer}`,
-          );
+          view.decide(ask, {
+            verb,
+            answer,
+            picked,
+            optionId: details?.pickedOptionId,
+            question: subject,
+          });
         }}
       />
     </div>
@@ -390,18 +423,24 @@ export function RequestPanel({
   ) => ReactNode;
 }) {
   const t = useTranslations();
+  const formats = useFormats();
   const [notYet, setNotYet] = useState(false);
   const [restore, setRestore] = useState<QuestionPick>();
   const { request } = ask;
   const question = request.kind === "Question";
   const subject =
     question &&
-    questionBinding(view.namespace, view.scene.spaceId, view.scene.id, {
-      id: request.id,
-      version: request.submittedVersion,
-      wording: request.question,
-      options: request.options,
-    });
+    questionBinding(
+      view.scene.decisionScope.organizationId,
+      view.scene.decisionScope.spaceId,
+      view.scene.decisionScope.goalId,
+      {
+        id: request.id,
+        version: request.submittedVersion,
+        wording: request.question,
+        options: request.options,
+      },
+    );
   const confirmation = request.goalAction === "confirm";
   const providing = request.goalAction === "provide";
   const providedEffect = providing ? (request.effect ?? ask.why) : undefined;
@@ -464,7 +503,7 @@ export function RequestPanel({
     needsStepUp(request),
   );
   const attempted = useRef<string | undefined>(undefined);
-  const [refusal, setRefusal] = useState<{ key: string; words: string }>();
+  const [refusal, setRefusal] = useState<string>();
   const confirmPayment =
     request.kind === "Approval" && Boolean(request.askBefore);
   const title = confirmation
@@ -535,8 +574,8 @@ export function RequestPanel({
       {question && <QuestionDetails ask={ask} view={view} />}
       <OutcomeLine
         outcome={
-          refusal?.key === decisionKey
-            ? { kind: "refused", message: refusal.words }
+          refusal === decisionKey
+            ? { kind: "refused", message: outlineWords.declineRefused(t) }
             : undefined
         }
       />
@@ -569,6 +608,10 @@ export function RequestPanel({
       navigation={view.navigation}
       phone={view.phone}
       presentation={compactFoot ? "compact-record" : "record"}
+      confirmationWords={
+        confirmation ? confirmationWords(t, ask.who) : undefined
+      }
+      handoffLabel={outlineWords.continueToApproval(t)}
       stacked={!compactFoot || Boolean(request.stepUpHref)}
       onConfirmGoal={() => {
         if (!canConfirm || !revision || attempted.current === decisionKey)
@@ -583,9 +626,7 @@ export function RequestPanel({
         });
       }}
       decide={(verb, answer, _pointer, details) => {
-        const text =
-          details?.message ?? (answer ? `${verb} · ${answer}` : verb);
-        view.decide(ask, { verb, answer, reason: details?.reason }, text);
+        view.decide(ask, { verb, answer, reason: details?.reason });
       }}
     />
   );
@@ -624,6 +665,7 @@ export function RequestPanel({
           phone={view.phone}
           navigation={view.navigation}
           presentation="record"
+          handoffLabel={outlineWords.continueToApproval(t)}
           decide={() => {}}
         />
       )}
@@ -642,7 +684,7 @@ export function RequestPanel({
         stickyFooter={compactFoot}
         overlayReasons
         acceptLabel={outlineWords.acceptVersion(t, {
-          version: full.task.result.version,
+          version: formats.number(full.task.result.version),
         })}
         key={decisionKey}
         editorKeys={{ changes: decisionKey, decline: decisionKey }}
@@ -669,10 +711,7 @@ export function RequestPanel({
                 )
               : undefined;
           if (decision === "declined" && !decline) {
-            setRefusal({
-              key: decisionKey,
-              words: outlineWords.declineRefused(t),
-            });
+            setRefusal(decisionKey);
             return;
           }
           attempted.current = decisionKey;
@@ -684,20 +723,16 @@ export function RequestPanel({
           }[decision];
           const answer = request.result?.name ?? request.target.title;
           setRefusal(undefined);
-          view.decide(
-            ask,
-            {
-              verb,
-              answer,
-              operation: operation[decision],
-              reason: decision === "declined" ? undefined : reason,
-              details: {
-                ...(decline ?? details),
-                version: full.task.result.version,
-              },
+          view.decide(ask, {
+            verb,
+            answer,
+            operation: operation[decision],
+            reason: decision === "declined" ? undefined : reason,
+            details: {
+              ...(decline ?? details),
+              version: full.task.result.version,
             },
-            `${verb} · ${reason ?? answer}`,
-          );
+          });
         }}
       />
     </div>
@@ -716,15 +751,7 @@ export function RequestPanel({
   ) : confirmation && notYet ? (
     <ReasonForm
       key={decisionKey}
-      form={{
-        label: t("web.goalOutlines.request.remaining"),
-        variant: "required",
-        options: [],
-        hint: t("web.goalOutlines.request.nextCall", {
-          agent: isolateText(ask.who),
-        }),
-        submit: t("web.goalOutlines.request.keepOpen"),
-      }}
+      form={confirmationWords(t, ask.who).reason}
       phone={view.phone}
       actionSize="page-action"
       actionDensity={view.phone ? undefined : "compact"}
@@ -733,11 +760,12 @@ export function RequestPanel({
       overlay
       send={(reason) => {
         if (reason)
-          view.decide(
-            ask,
-            { verb: "Not yet", answer: reason, reason },
-            `Not yet · ${reason}`,
-          );
+          view.decide(ask, {
+            verb: "Not yet",
+            answer: reason,
+            reason,
+            operation: "not_yet_goal",
+          });
       }}
       cancel={() => {
         setNotYet(false);

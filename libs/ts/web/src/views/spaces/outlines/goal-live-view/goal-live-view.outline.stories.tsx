@@ -28,9 +28,7 @@ export const OutlineChapterMenuPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const trigger = await page.findByRole("button", {
-      name: "Actions for \u2068Checking launch copy against the plan sheet\u2069",
-    });
+    const trigger = await page.findByTestId("outline-actions-ch4");
     await expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(
       44,
     );
@@ -62,9 +60,7 @@ export const OutlineObjectMenuPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const trigger = await page.findByRole("button", {
-      name: "Actions for \u2068Help center page\u2069",
-    });
+    const trigger = await page.findByTestId("outline-actions-t-43");
     await expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(
       44,
     );
@@ -93,9 +89,7 @@ export const OutlineWaitingTaskMenuPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const trigger = await page.findByRole("button", {
-      name: "Actions for \u2068Launch card print\u2069",
-    });
+    const trigger = await page.findByTestId("outline-actions-t-print");
     await userEvent.click(trigger);
     const sheet = within(
       await page.findByRole("dialog", { name: "Launch card print" }),
@@ -103,7 +97,7 @@ export const OutlineWaitingTaskMenuPhone: Story = {
     await expect(
       sheet.getByRole("button", { name: "Suggest to \u2068Tide\u2069" }),
     ).toBeVisible();
-    const openDetails = sheet.getByRole("button", { name: "Open details" });
+    const openDetails = sheet.getByTestId("outline-open-details");
     await expect(
       openDetails.getBoundingClientRect().height,
     ).toBeGreaterThanOrEqual(44);

@@ -14,7 +14,7 @@ import {
   type OpenGoalPanel,
   type OpenGoalSuggest,
 } from "./goal-outline-menus";
-import { PersonLine } from "./request-panel";
+import { PersonAttribution } from "./request-panel";
 import { type Chapter, type Thing } from "./records";
 import css from "./panel-content.module.css";
 import type { LiveView, PanelSelection } from "./view-model";
@@ -72,15 +72,15 @@ export function EventRows({
               <>
                 <span>{event.line}</span>
                 <span className={css.attribution}>
-                  <PersonLine name={event.who}>
-                    {t("web.goalOutlines.chapter.dateSuffix", {
-                      date: event.date,
-                    })}
-                  </PersonLine>
-                  {(event.kind === "round" || event.kind === "read-back") &&
-                    t("web.goalOutlines.chapter.revisionSuffix", {
-                      revision: event.revision,
-                    })}
+                  <PersonAttribution
+                    name={event.who}
+                    date={event.date}
+                    revision={
+                      event.kind === "round" || event.kind === "read-back"
+                        ? event.revision
+                        : undefined
+                    }
+                  />
                 </span>
               </>
             }
@@ -165,12 +165,10 @@ export function ChapterRecords({
                       <span>{thing.line}</span>
                       {thing.who ? (
                         <span className={css.attribution}>
-                          <PersonLine name={thing.who}>
-                            {thing.date &&
-                              t("web.goalOutlines.chapter.dateSuffix", {
-                                date: thing.date,
-                              })}
-                          </PersonLine>
+                          <PersonAttribution
+                            name={thing.who}
+                            date={thing.date}
+                          />
                         </span>
                       ) : thing.date ? (
                         <span>{thing.date}</span>
