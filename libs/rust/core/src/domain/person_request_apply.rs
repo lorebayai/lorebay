@@ -122,14 +122,20 @@ pub async fn approve_person_request(
                 return Ok(ApprovePersonRequestOutcome::Waiting(wait));
             }
         };
-    let (decision, removed_words) =
-        persist_approval(write, caller, (&parent, model), &entry, relay.as_ref()).await?;
+    let (decision, removed_words) = persist_approval(
+        write,
+        caller,
+        (&parent, model),
+        &entry,
+        (relay.as_ref(), spent_step_up, hash),
+    )
+    .await?;
     let request = finish_decision(
         write,
         caller,
         parent,
         (WriteOperation::ApprovePersonRequest, decision, None),
-        (relay.is_some(), spent_step_up),
+        relay.is_some(),
     )
     .await?;
     Ok(ApprovePersonRequestOutcome::Done {
@@ -221,8 +227,8 @@ pub async fn reject_person_request(
         write.transaction(),
         caller,
         model,
-        "rejected",
-        rejection.text,
+        ("rejected", rejection.text, Some(rejection.hash)),
+        (relay.is_some(), from_step_up_page),
     )
     .await?;
     if let Some(relay) = &relay {
@@ -244,7 +250,7 @@ pub async fn reject_person_request(
                 reason: rejection.reason,
             }),
         ),
-        (relay.is_some(), from_step_up_page),
+        relay.is_some(),
     )
     .await?;
     Ok(PersonRequestWrite { request, removed })
@@ -316,19 +322,12 @@ async fn finish_decision(
         (Uuid, DateTimeWithTimeZone),
         Option<Decline>,
     ),
-    (relayed, from_step_up_page): (bool, bool),
+    relayed: bool,
 ) -> Result<PersonRequest, PersonRequestError> {
     let parent_space_id = parent
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
-    let resolved = close_if_decided(
-        write.transaction(),
-        caller,
-        parent.clone(),
-        decision,
-        (relayed, from_step_up_page),
-    )
-    .await?;
+    let resolved = close_if_decided(write.transaction(), parent.clone(), decision).await?;
     let result = person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -846,9 +845,11 @@ async fn save_decision(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     model: proposal::Model,
-    status: &str,
-    reason: Option<String>,
+    (status, reason, hash): (&str, Option<String>, Option<String>),
+    channel_source: (bool, bool),
 ) -> Result<(Uuid, DateTimeWithTimeZone), PersonRequestError> {
+    let (channel, device, tool) =
+        resolution_channel_and_tool(transaction, caller, model.request_id, channel_source).await?;
     let decision = Uuid::now_v7();
     let decided_at = stored_time(now_millis()?)?;
     let (reason_code, duplicate) = (model.decline_reason.clone(), model.decline_duplicate_of);
@@ -859,6 +860,10 @@ async fn save_decision(
     model.status = Set(status.to_owned());
     model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
     model.decided_at = Set(Some(decided_at));
+    model.decided_channel = Set(Some(channel.into()));
+    model.decided_device = Set(device);
+    model.decided_tool = Set(tool);
+    model.decision_hash = Set(hash);
     model.reject_reason = Set(reason);
     KnowledgeProposalRepository::builder()
         .connection(transaction)
@@ -870,10 +875,8 @@ async fn save_decision(
 
 async fn close_if_decided(
     transaction: &DatabaseTransaction,
-    caller: &Caller,
     parent: person_request::Model,
     decision: Uuid,
-    (relayed, from_step_up_page): (bool, bool),
 ) -> Result<bool, PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(transaction)
@@ -883,24 +886,32 @@ async fn close_if_decided(
     if children.iter().any(|(child, _)| child.status == "pending") {
         return Ok(false);
     }
-    let (channel, device, tool) =
-        resolution_channel_and_tool(transaction, caller, parent.id, (relayed, from_step_up_page))
-            .await?;
-    let mut model = parent.clone().into_active_model();
+    let (child, _) = children
+        .iter()
+        .find(|(child, _)| child.decision_id == Some(decision))
+        .ok_or_else(|| anyhow::anyhow!("Closing proposal decision is missing"))?;
+    let mut model = parent.into_active_model();
     model.status = Set("resolved".to_owned());
     model.open_task_id = Set(None);
-    model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
+    model.decided_by = Set(child.decided_by);
     model.decided_at = Set(Some(stored_time(now_millis()?)?));
     model.decision_id = Set(Some(decision));
-    model.decided_channel = Set(Some(channel.into()));
-    model.decided_device = Set(device);
-    model.decided_tool = Set(tool);
+    keep_channel(&mut model, Some(child));
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
         .update(model)
         .await?;
     Ok(true)
+}
+
+pub(super) fn keep_channel(
+    model: &mut person_request::ActiveModel,
+    decision: Option<&proposal::Model>,
+) {
+    model.decided_channel = Set(decision.and_then(|child| child.decided_channel.clone()));
+    model.decided_device = Set(decision.and_then(|child| child.decided_device.clone()));
+    model.decided_tool = Set(decision.and_then(|child| child.decided_tool.clone()));
 }
 
 async fn resolution_channel_and_tool(
@@ -1424,8 +1435,8 @@ pub async fn dismiss_person_request(
         write.transaction(),
         caller,
         locked.proposal,
-        "dismissed",
-        None,
+        ("dismissed", None, None),
+        (false, false),
     )
     .await?;
     write.record_kind_metadata(
@@ -1448,7 +1459,7 @@ pub async fn dismiss_person_request(
         caller,
         locked.parent,
         (operation, decision, None),
-        (false, false),
+        false,
     )
     .await?;
     Ok(PersonRequestWrite {
@@ -1462,13 +1473,20 @@ async fn persist_approval(
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),
     entry: &entry::Model,
-    relay: Option<&RelayContext>,
+    (relay, spent_step_up, hash): (Option<&RelayContext>, bool, String),
 ) -> Result<((Uuid, DateTimeWithTimeZone), Vec<String>), PersonRequestError> {
     let version = latest(write.transaction(), entry).await?;
     let removed = model.action == "delete" && model.base_version != entry.latest_version;
     let action = model.action.clone();
     let (proposal_id, proposer) = (model.id, model.requested_by);
-    let decision = save_decision(write.transaction(), caller, model, "approved", None).await?;
+    let decision = save_decision(
+        write.transaction(),
+        caller,
+        model,
+        ("approved", None, Some(hash)),
+        (relay.is_some(), spent_step_up),
+    )
+    .await?;
     let removed_words = if let Some(relay) = &relay {
         relay
             .record(
