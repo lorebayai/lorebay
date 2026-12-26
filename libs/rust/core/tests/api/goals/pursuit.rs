@@ -2,12 +2,12 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AgentDeparture, AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalChanges, GoalDrop,
-    LibraryState, NewSpace, NewTask, PursuedGoal, PursuitTarget, RemovalConfirmation,
-    SpaceMemberError, SpaceRoleCapError, SpaceVisibility, WriteOperation, change_agent_member_role,
-    change_goal, create_space_as_owner, create_task, drop_goal, end_agent_work, list_arrivals,
-    preview_person_departure, pursue_goal, release_goal, remove_agent, remove_person_as,
-    reopen_goal,
+    ActorChannel, AgentDeparture, AgentDepartureInput, AgentMembershipEffect, CallTarget,
+    GoalChanges, GoalDrop, LibraryState, NewSpace, NewTask, PursuedGoal, PursuitTarget,
+    RemovalConfirmation, SpaceMemberError, SpaceRoleCapError, SpaceVisibility, WriteOperation,
+    change_agent_member_role, change_goal, create_space_as_owner, create_task, drop_goal,
+    end_agent_work, list_arrivals, preview_person_departure, pursue_goal, release_goal,
+    remove_agent, remove_person_as, reopen_goal,
 };
 use sea_orm::TransactionTrait;
 
@@ -620,7 +620,9 @@ async fn drop_preview(f: &Fixture) -> Vec<String> {
         .await
         .unwrap_err();
     match refused {
-        GoalError::DropPreview { preview, .. } => preview,
+        GoalError::DropPreview { preview, .. } => {
+            preview.into_iter().map(|line| line.english()).collect()
+        }
         other => vec![other.to_string()],
     }
 }
@@ -778,6 +780,22 @@ async fn remove_person_and_role_cap_count_goals_that_lose_their_agent() {
         };
         let released = preview.spaces.iter().flat_map(|space| &space.agents);
         assert_eq!(released.map(|agent| agent.goals_released).sum::<u64>(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn release_answers_bare_agent_name_to_another_persons_cli() {
+    databases(async |f| {
+        let (_, quill) = sam_and_quill(f).await;
+        pursue(&f.state, &quill, "G-1").await.unwrap();
+        release(&f.state, &quill, "G-1", "Moving on").await.unwrap();
+        let cli = Caller {
+            channel: Some(ActorChannel::Cli),
+            ..f.person.clone()
+        };
+        let released = read(&f.state, &cli, "G-1").await.released.unwrap();
+        assert_eq!(released.agent.name, "Quill");
     })
     .await;
 }

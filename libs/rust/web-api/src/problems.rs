@@ -8,7 +8,7 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
-    TaskTextError, TenantError, ViewChoiceError,
+    TaskTextError, TenantError, ViewChoiceError, mark_general_role_refusal,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -566,7 +566,14 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::Failed(_) => Self::new(TASK_FAILED, detail),
             TaskAccessError::NotFound => Self::not_found(),
             TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, detail),
-            TaskAccessError::PermissionRequired => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
+            TaskAccessError::PermissionRequired => {
+                let mut problem = Problem::builder()
+                    .code(ACCESS_ROLE_NOT_ALLOWED)
+                    .detail(detail)
+                    .build();
+                mark_general_role_refusal(&mut problem);
+                problem.into()
+            }
             TaskAccessError::Space(error) => error.into(),
             TaskAccessError::StateInvalid(_)
             | TaskAccessError::StateOperationInvalid { .. }
@@ -619,7 +626,10 @@ impl From<TaskError> for ApiProblem {
                     InvalidField::builder()
                         .field("confirm")
                         .code("required")
-                        .detail("Confirm this cancellation.")
+                        .detail(message!(
+                            messages,
+                            "web-api-validation-failed-cancel-confirm"
+                        ))
                         .build(),
                 ]);
                 problem.preview = Some(vec![PreviewItem::Line(preview)]);
@@ -645,7 +655,7 @@ impl From<TaskError> for ApiProblem {
                     "task.passage_ambiguous" => TASK_PASSAGE_AMBIGUOUS,
                     _ => return Self::internal(&error),
                 };
-                Self::new(code, error.to_string())
+                Self::new(code, error.message())
             }
             TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.message()),
             TaskError::CheckpointTooLong { .. } => {
