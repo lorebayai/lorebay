@@ -693,10 +693,7 @@ async fn not_me_request_answers_documented_refusals() {
     )
     .await;
     let detail = problem["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("isn't taken back yet") && detail.contains("takes it back at"),
-        "{detail}"
-    );
+    assert_eq!(detail, "Decide in Lorebay; this sign-in cannot relay.");
     assert_problem(
         take_back(&server, &juno, &declined, None).await,
         StatusCode::UNPROCESSABLE_ENTITY,
