@@ -16,8 +16,8 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, Refusal,
-    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, TargetKind, WriteOperation,
-    read_role, space_of_target,
+    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, WriteOperation, read_role,
+    space_of_target,
 };
 
 /// Reports whether an agent was ever admitted to a space in `tenant_id`; erased spaces don't count.
@@ -188,14 +188,11 @@ pub(crate) async fn check_agent_in_space(
     if call.caller.agent.is_none() {
         return Ok(Ok(()));
     }
-    let id_only_not_me = call.operation == CallOperation::Write(WriteOperation::NotMeRequest)
-        && matches!(call.target, CallTarget::Object(TargetKind::Request, _));
     if !matches!(
         call.operation,
         CallOperation::Write(WriteOperation::JoinSpace)
             | CallOperation::Read("resolve_caller_namespace")
-    ) && !id_only_not_me
-    {
+    ) {
         let target = call
             .space
             .map_or(call.target, |space| CallTarget::Space(&space.id));
@@ -222,12 +219,7 @@ pub(crate) async fn check_agent_in_space(
     if no_space_exempt(call.operation) {
         return Ok(Ok(()));
     }
-    let target = if id_only_not_me {
-        CallTarget::None
-    } else {
-        call.target
-    };
-    require_named_agent_space(state, transaction, call.caller, target).await
+    require_named_agent_space(state, transaction, call.caller, call.target).await
 }
 
 /// The refusal of a withdrawn join, with the reason of the request that ended it.

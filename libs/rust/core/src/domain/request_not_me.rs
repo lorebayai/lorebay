@@ -1286,17 +1286,14 @@ async fn not_me_parent(
         .connection(write.transaction())
         .build();
     let (space, item) = match target {
-        super::PersonRequestTarget::Id(id) => {
-            let sponsor = require_stored_id(caller.person_id())?;
-            (
-                repository
-                    .active_space_of((&caller.tenant_id, id), (sponsor, caller.agent_id()))
-                    .await?
-                    .ok_or(PersonRequestError::NotFound)?
-                    .to_string(),
-                super::key::ItemRef::Id(id),
-            )
-        }
+        super::PersonRequestTarget::Id(id) => (
+            repository
+                .space_of(&caller.tenant_id, id)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?
+                .to_string(),
+            super::key::ItemRef::Id(id),
+        ),
         super::PersonRequestTarget::Space { space, request } => (
             space.to_owned(),
             super::key::ItemRef::parse(KeyKind::Request, request),

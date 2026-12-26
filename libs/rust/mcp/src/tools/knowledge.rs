@@ -449,14 +449,7 @@ pub(super) async fn not_me(
         let id = record_id(&result.request.details.id)?;
         Ok::<_, ToolError>((result, recorded(id)))
     })
-    .await
-    .map_err(|error| {
-        if error.is_space_not_found() {
-            ToolError::from(PersonRequestError::NotFound)
-        } else {
-            error
-        }
-    })?;
+    .await?;
     decided(state, caller, written).await
 }
 

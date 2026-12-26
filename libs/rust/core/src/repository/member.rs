@@ -1155,26 +1155,6 @@ pub(crate) fn reader_active_spaces(person: Uuid) -> SelectStatement {
         .to_owned()
 }
 
-pub(crate) fn active_member_exists(
-    (tenant, account): (Uuid, Uuid),
-    agent: Option<Uuid>,
-    space_id: Expr,
-) -> SelectStatement {
-    let mut query = Query::select()
-        .expr(Expr::val(1))
-        .from(Entity)
-        .and_where(Expr::col(Column::TenantId).eq(tenant))
-        .and_where(Expr::col(Column::AccountId).eq(account))
-        .and_where(Expr::col(Column::SpaceId).eq(space_id))
-        .and_where(Column::State.eq("active"))
-        .to_owned();
-    match agent {
-        Some(agent) => query.and_where(Expr::col(Column::AgentId).eq(agent)),
-        None => query.and_where(Column::AgentId.is_null()),
-    };
-    query
-}
-
 pub(crate) fn agent_active_spaces(agent: Uuid) -> SelectStatement {
     Query::select()
         .column(Column::SpaceId)

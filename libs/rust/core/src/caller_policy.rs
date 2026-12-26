@@ -441,11 +441,7 @@ pub async fn space_of_target(
     if tenants.by_id(&caller.tenant_id).await?.is_none() {
         return Ok(None);
     }
-    let space = if let CallTarget::Object(TargetKind::Request, id) = target {
-        active_request_space(transaction, caller, id).await?
-    } else {
-        target_space_row(transaction, caller, target).await?
-    };
+    let space = target_space_row(transaction, caller, target).await?;
     visible_target_space(transaction, caller, target, space.as_ref()).await
 }
 
@@ -478,30 +474,6 @@ pub(crate) async fn visible_target_space(
         id,
         name: space.name.clone(),
     }))
-}
-
-pub(crate) async fn active_request_space(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    id: &str,
-) -> Result<Option<space::Model>> {
-    let Some(sponsor) = stored_id(caller.person_id()) else {
-        return Ok(None);
-    };
-    let Some(space_id) = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .active_space_of((&caller.tenant_id, id), (sponsor, caller.agent_id()))
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .live_by_id(&space_id.to_string())
-        .await?
-        .filter(|found| Some(found.tenant_id) == stored_id(&caller.tenant_id)))
 }
 
 pub(crate) async fn target_space_row(

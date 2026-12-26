@@ -35,9 +35,7 @@ use uuid::Uuid;
 use crate::FactName;
 use crate::STALE_PLAN_RERUNS;
 use crate::TenantSlug;
-use crate::caller_policy::{
-    active_request_space, space_of_target, target_space_row, visible_target_space,
-};
+use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::created_join_waiting;
@@ -57,9 +55,9 @@ use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
     OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
-    SpaceError, SpaceRole, SpaceView, StoreAsk, TargetKind, TargetSpace, TaskKeyword, TenantError,
-    TenantKind, VendorStrength, WriteAsk, WriteOutcome, WriteSubject,
-    lock_tenant_for_person_change, lock_tenant_for_write, require_live_tenant,
+    SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
+    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, lock_tenant_for_person_change,
+    lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1213,20 +1211,11 @@ impl LibraryState {
         let result = self
             .run_server_read(async |handle| {
                 let prepared = prepare(handle).await.map_err(ReadFailure::Operation)?;
-                let space = match (operation, target) {
-                    (
-                        CallOperation::Write(WriteOperation::NotMeRequest),
-                        CallTarget::Object(TargetKind::Request, id),
-                    ) => active_request_space(handle.transaction(), caller, id)
-                        .await?
-                        .map(|space| TargetSpace {
-                            id: space.id.to_string(),
-                            name: space.name,
-                        }),
-                    (CallOperation::Write(_), _) => {
+                let space = match operation {
+                    CallOperation::Write(_) => {
                         space_of_target(handle.transaction(), caller, target).await?
                     }
-                    (CallOperation::Read(_), _) => None,
+                    CallOperation::Read(_) => None,
                 };
                 let call = CallContext {
                     caller,
@@ -3180,13 +3169,7 @@ impl<'a> Write<'a> {
         if target == CallTarget::None {
             return Ok(None);
         }
-        let row = if self.current_operation == Some(WriteOperation::NotMeRequest)
-            && let CallTarget::Object(TargetKind::Request, id) = target
-        {
-            active_request_space(self.transaction, caller, id).await?
-        } else {
-            target_space_row(self.transaction, caller, target).await?
-        };
+        let row = target_space_row(self.transaction, caller, target).await?;
         self.planned_space = Some(row.as_ref().map(|space| space.id));
         visible_target_space(self.transaction, caller, target, row.as_ref()).await
     }

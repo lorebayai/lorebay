@@ -1802,17 +1802,6 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
     manager.create_table(request_relay()).await?;
     manager
         .create_index(index(
-            "space_request_relay_tenant_id_request_id_person_id_idx",
-            SpaceRequestRelay::Table,
-            [
-                SpaceRequestRelay::TenantId,
-                SpaceRequestRelay::RequestId,
-                SpaceRequestRelay::PersonId,
-            ],
-        ))
-        .await?;
-    manager
-        .create_index(index(
             "space_request_relay_request_id_idx",
             SpaceRequestRelay::Table,
             [SpaceRequestRelay::RequestId],

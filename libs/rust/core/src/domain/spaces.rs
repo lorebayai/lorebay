@@ -33,7 +33,6 @@ use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
 use super::tenants::{TenantError, namespace_name, resolve_tenant, tenants_by_id};
 use super::time::now_millis;
-use crate::caller_policy::active_request_space;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{member, space, space_person, space_tenant};
 use crate::members::{PersonMemberRoles, person_join_target};
@@ -1590,19 +1589,6 @@ async fn authorize_repeat_target(
                 .await
                 .map_err(SpaceError::from);
         }
-        (WriteOperation::NotMeRequest, CallTarget::Object(crate::TargetKind::Request, id)) => {
-            let space = active_request_space(handle.transaction(), caller, id)
-                .await?
-                .ok_or(SpaceAccessError::NotFound)?;
-            check_space(
-                OperationAccess::Read(handle),
-                caller,
-                &space.id.to_string(),
-                roles,
-            )
-            .await?;
-            return Ok(());
-        }
         (
             WriteOperation::OkAgent | WriteOperation::DeclineAgent,
             CallTarget::Object(_, request),
@@ -1625,44 +1611,34 @@ async fn authorize_repeat_target(
     };
     if let Some(space) = space {
         let authorized = check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
-        authorize_repeat_role_checks(handle, caller, operation, (target, &authorized)).await?;
-    }
-    Ok(())
-}
-
-async fn authorize_repeat_role_checks(
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    operation: WriteOperation,
-    (target, authorized): (CallTarget<'_>, &AuthorizedSpace),
-) -> Result<(), SpaceError> {
-    if operation == WriteOperation::SetGoal && authorized.role == SpaceRole::Viewer {
-        return Err(SpaceAccessError::GoalRoleRequired {
-            space: authorized.space.name.clone(),
+        if operation == WriteOperation::SetGoal && authorized.role == SpaceRole::Viewer {
+            return Err(SpaceAccessError::GoalRoleRequired {
+                space: authorized.space.name,
+            }
+            .into());
         }
-        .into());
-    }
-    if matches!(
-        operation,
-        WriteOperation::ChangeSpaceLayout
-            | WriteOperation::ChangeSpaceTemplate
-            | WriteOperation::DismissSetupCard
-            | WriteOperation::RestoreSpaceLayout
-    ) {
-        super::space_layout::require_lead(authorized)?;
-    }
-    if operation == WriteOperation::RemoveComment {
-        super::comments::require_removal_owner(authorized)?;
-    }
-    if operation == WriteOperation::CancelTask {
-        authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
-    }
-    if matches!(
-        operation,
-        WriteOperation::ChangeTask | WriteOperation::FinishTask
-    ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
-    {
-        authorize_task_change_repeat(handle, caller, target).await?;
+        if matches!(
+            operation,
+            WriteOperation::ChangeSpaceLayout
+                | WriteOperation::ChangeSpaceTemplate
+                | WriteOperation::DismissSetupCard
+                | WriteOperation::RestoreSpaceLayout
+        ) {
+            super::space_layout::require_lead(&authorized)?;
+        }
+        if operation == WriteOperation::RemoveComment {
+            super::comments::require_removal_owner(&authorized)?;
+        }
+        if operation == WriteOperation::CancelTask {
+            authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
+        }
+        if matches!(
+            operation,
+            WriteOperation::ChangeTask | WriteOperation::FinishTask
+        ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
+        {
+            authorize_task_change_repeat(handle, caller, target).await?;
+        }
     }
     Ok(())
 }

@@ -1342,71 +1342,11 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let id = answered_question_id(fixture, &state, &agent).await;
     let err = not_me_latest(&state, &other, &id).await.unwrap_err();
     assert_eq!(err.code(), "person_request.not_found");
-    let (waiting_id, hidden_id) = hidden_waiting_request(fixture, &state).await;
-    fixture.join_agent(&agent, &waiting_id).await;
-    assert_same_not_me_refusal(&state, &agent, &hidden_id).await;
-    let replay = lorebay_core::authorize_repeat(
-        &state,
-        &agent,
-        lorebay_core::WriteOperation::NotMeRequest,
-        lorebay_core::CallTarget::Object(lorebay_core::TargetKind::Request, &hidden_id),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(replay.code(), "space.not_found");
-    let first = Caller {
-        account_id: None,
-        agent: Some(lorebay_core::AgentIdentity {
-            id: Uuid::now_v7().to_string(),
-            name: "First".into(),
-        }),
-        ..fixture.person.clone()
-    };
-    fixture.join_agent(&first, &waiting_id).await;
-    assert_same_not_me_refusal(&state, &first, &hidden_id).await;
-    let target = lorebay_core::CallTarget::Object(lorebay_core::TargetKind::Request, &hidden_id);
-    let seen = state
-        .run_server_read(async |handle| {
-            lorebay_core::space_of_target(handle.transaction(), &first, target).await
-        })
-        .await
-        .unwrap();
-    assert!(seen.is_none());
-}
-
-async fn assert_same_not_me_refusal(state: &LibraryState, caller: &Caller, hidden_id: &str) {
-    let missing = not_me_latest(state, caller, &Uuid::now_v7().to_string())
+    let outsider = writes::person(fixture, "outsider").await.unwrap();
+    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
         .await
         .unwrap_err();
-    let hidden = not_me_latest(state, caller, hidden_id).await.unwrap_err();
+    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
-}
-
-async fn hidden_waiting_request(fixture: &Fixture, state: &LibraryState) -> (String, String) {
-    let (waiting, _) = state
-        .run_write(async |w| {
-            let space = lorebay_core::NewSpace::new("Waiting".into(), None)
-                .unwrap()
-                .agent_joining(true, SpaceRole::Contributor)
-                .unwrap();
-            lorebay_core::create_space(w, &fixture.person, space).await
-        })
-        .await
-        .unwrap();
-    let hidden_id = state
-        .run_write(async |w| {
-            let src = PersonRequestSource::Space(&waiting.id);
-            let mut body = writes::create("Hidden").unwrap();
-            if let PersonRequestContent::Create { rationale, .. } = &mut body {
-                *rationale = None;
-            }
-            submit_person_request(w, &fixture.person, src, body).await
-        })
-        .await
-        .unwrap()
-        .person_request
-        .details
-        .id;
-    (waiting.id, hidden_id)
 }
