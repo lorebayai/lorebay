@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { isOtherTaskKey } from "../../tasks/task-page/task-verdict-reason";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
@@ -120,13 +121,21 @@ function FocusedReasonFields({
   duplicateError?: string;
   choiceLabel?: string;
 }) {
+  const t = useTranslations();
   const optionalChoice = form.written || form.variant === "optional";
-  const choice = choiceLabel ?? (form.written ? "Tag" : "Reason");
+  const choice =
+    choiceLabel ??
+    t(
+      form.written
+        ? "web.requests.reasonForm.tag"
+        : "web.requests.reasonForm.reason",
+    );
   const field = (
     <Field className={css.focusedField}>
       <FieldLabel>
-        {form.label}
-        {form.variant === "optional" && " (optional)"}
+        {form.variant === "optional"
+          ? t("web.requests.reasonForm.optionalLabel", { label: form.label })
+          : form.label}
       </FieldLabel>
       <Textarea
         rows={3}
@@ -161,8 +170,9 @@ function FocusedReasonFields({
             }}
           >
             <SelectLabel>
-              {choice}
-              {optionalChoice && " (optional)"}
+              {optionalChoice
+                ? t("web.requests.reasonForm.optionalLabel", { label: choice })
+                : choice}
             </SelectLabel>
             <SelectTrigger className={css.fullChoice}>
               <SelectValue />
@@ -170,18 +180,22 @@ function FocusedReasonFields({
             <SelectContent sheetTitle={choice}>
               <SelectList>
                 <SelectItem value="none">
-                  {form.written
-                    ? "No tag"
-                    : optionalChoice
-                      ? "No reason"
-                      : "Choose a reason"}
+                  {t(
+                    form.written
+                      ? "web.requests.reasonForm.noTag"
+                      : optionalChoice
+                        ? "web.requests.reasonForm.noReason"
+                        : "web.requests.reasonForm.chooseReason",
+                  )}
                 </SelectItem>
                 {form.options.map(({ id, label }) => (
                   <SelectItem key={id} value={id}>
                     {id === "duplicate"
-                      ? form.duplicateKind === "task"
-                        ? "Duplicate of T-n"
-                        : "Duplicate of an entry"
+                      ? t(
+                          form.duplicateKind === "task"
+                            ? "web.requests.reasonForm.duplicateOfTaskOption"
+                            : "web.requests.reasonForm.duplicateOfEntryOption",
+                        )
                       : label}
                   </SelectItem>
                 ))}
@@ -196,14 +210,20 @@ function FocusedReasonFields({
           invalid={invalidDuplicate || Boolean(duplicateError)}
         >
           <FieldLabel>
-            {form.duplicateKind === "task"
-              ? "Duplicate task key"
-              : "Entry name or key"}
+            {t(
+              form.duplicateKind === "task"
+                ? "web.requests.reasonForm.duplicateTaskKeyLabel"
+                : "web.requests.reasonForm.entryNameOrKeyLabel",
+            )}
           </FieldLabel>
           <Input
             required
             disabled={disabled}
-            placeholder={form.duplicateKind === "task" ? "T-41" : undefined}
+            placeholder={
+              form.duplicateKind === "task"
+                ? t("web.requests.reasonForm.duplicateTaskPlaceholder")
+                : undefined
+            }
             value={value.text}
             onChange={(event) => {
               setValue({ ...value, text: event.target.value });
@@ -212,7 +232,7 @@ function FocusedReasonFields({
           {(invalidDuplicate || duplicateError) && (
             <FieldError>
               {invalidDuplicate
-                ? "Enter another task’s key, such as T-41."
+                ? t("web.requests.reasonForm.invalidTaskKey")
                 : duplicateError}
             </FieldError>
           )}
@@ -280,12 +300,15 @@ export function ReasonForm({
   /** Splits the form fields into the body container while keeping actions in the footer. */
   children?: SplitDecisionLayout;
 }) {
+  const t = useTranslations();
   const formId = useId();
   const [ownValue, setOwnValue] = useState<ReasonFieldValue>(emptyReason);
+  const [invalidSubmit, setInvalidSubmit] = useState(false);
   const value = draft?.value ?? ownValue;
   const setValue = draft?.onValueChange ?? setOwnValue;
   const updateValue = (next: ReasonFieldValue) => {
     if (error) onClearError?.();
+    if (invalidSubmit) setInvalidSubmit(false);
     setValue(next);
   };
   const body = useRef<HTMLFormElement>(null);
@@ -324,12 +347,24 @@ export function ReasonForm({
     body.current?.scrollIntoView({ block: "nearest" });
   }, [focusOnOpen]);
   const buttonSize = actionSize ?? (stacked ? (phone ? "touch" : "lg") : "md");
+  const usesFocusedFields = Boolean(
+    focused || compactTaskKey || form.choiceRequired,
+  );
+  const showsInlineDuplicate = usesFocusedFields && duplicate;
   const submitLabel =
     !inputsValid && confirmation
       ? duplicate && form.duplicateKind === "task"
-        ? "Enter a task key"
+        ? t("web.requests.reasonForm.enterTaskKey")
         : confirmation.blockedLabel
       : form.submit;
+  const invalidMessage =
+    invalidSubmit && !formDisabled && !inputsValid
+      ? duplicate
+        ? form.duplicateKind === "task" && text
+          ? t("web.requests.reasonForm.invalidTaskKey")
+          : t("web.requests.reasonForm.duplicateRequired")
+        : t("web.requests.reasonForm.requiredInput")
+      : undefined;
   const submit = (
     <Button
       className={actionClassName}
@@ -353,7 +388,12 @@ export function ReasonForm({
       disabled={formDisabled}
       onClick={cancel}
     >
-      {form.cancelLabel ?? (focused ? "Back" : "Cancel")}
+      {form.cancelLabel ??
+        t(
+          focused
+            ? "web.requests.reasonForm.back"
+            : "web.requests.reasonForm.cancel",
+        )}
     </Button>
   );
   const actions =
@@ -392,6 +432,7 @@ export function ReasonForm({
     <form
       id={children ? formId : undefined}
       ref={body}
+      noValidate
       data-decision-reason=""
       data-focused={focused ? "" : undefined}
       data-phone={phone || undefined}
@@ -400,8 +441,15 @@ export function ReasonForm({
       data-size={size}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!ready) return;
-        const words = duplicate ? `Duplicate of ${duplicateText}` : text;
+        if (!ready) {
+          if (!formDisabled) setInvalidSubmit(true);
+          return;
+        }
+        const words = duplicate
+          ? t("web.requests.reasonForm.duplicateOfTarget", {
+              target: duplicateText,
+            })
+          : text;
         send(
           form.written
             ? [label, words].filter(Boolean).join(" · ")
@@ -431,15 +479,17 @@ export function ReasonForm({
         cancel();
       }}
     >
-      {!duplicate && error && (
-        <OutcomeLine outcome={{ kind: "refused", message: error }} />
+      {(error ?? invalidMessage) && !showsInlineDuplicate && (
+        <OutcomeLine
+          outcome={{ kind: "refused", message: error ?? invalidMessage ?? "" }}
+        />
       )}
       {compactChanges ? (
         <>
           <div
             className={css.taskChangeTags}
             role="group"
-            aria-label="What should change?"
+            aria-label={t("web.requests.reasonForm.whatShouldChange")}
           >
             {form.options.map(({ id, label }) => {
               const pressed = value.selectedId === id;
@@ -479,7 +529,7 @@ export function ReasonForm({
             </p>
           )}
         </>
-      ) : focused || compactTaskKey || form.choiceRequired ? (
+      ) : usesFocusedFields ? (
         <FocusedReasonFields
           form={form}
           phone={phone}
@@ -488,7 +538,7 @@ export function ReasonForm({
           setValue={updateValue}
           duplicate={duplicate}
           invalidDuplicate={duplicate && !!text && !validDuplicate}
-          duplicateError={error}
+          duplicateError={error ?? (duplicate ? invalidMessage : undefined)}
           choiceLabel={compactTaskKey && !form.written ? form.label : undefined}
         />
       ) : (
@@ -501,7 +551,8 @@ export function ReasonForm({
           disabled={formDisabled}
           placeholder={
             duplicate
-              ? (form.duplicatePlaceholder ?? "Which one? Its name or key")
+              ? (form.duplicatePlaceholder ??
+                t("web.requests.reasonForm.duplicatePlaceholder"))
               : form.placeholder
           }
           hint={form.hint}

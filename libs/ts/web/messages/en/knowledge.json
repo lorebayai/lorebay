@@ -57,7 +57,7 @@
     "takeBackTitle": "Take back this change?",
     "keepIt": "Keep it",
     "statusBy": "{status, select, declined {Declined by <actor></actor>} editedAndApproved {Edited and approved by <actor></actor>} other {Approved by <actor></actor>}}",
-    "destination": "· Destination · {folder}",
+    "statusByWithDestination": "<statusLine>{status, select, declined {Declined by <actor></actor>} editedAndApproved {Edited and approved by <actor></actor>} other {Approved by <actor></actor>}}</statusLine> <destinationLine>· Destination · {folder}</destinationLine>",
     "whyDecline": "Why decline?",
     "writeReason": "Write a reason",
     "duplicatePlaceholder": "Entry name or key",
@@ -80,7 +80,7 @@
   "ruleConfirmation": {
     "range": "{min}–{max}",
     "impactTextFormatted": "Rules limit {before} → {after}",
-    "restriction": "This change needs {needed} of the Rules limit. {leftKind, select, zero {0% is left.} underOne {Less than 1% is left.} other {{left} is left.}}",
+    "restriction": "This change needs {needed} of the Rules limit. {leftKind, select, zero {{zero} is left.} underOne {Less than {one} is left.} other {{left} is left.}}",
     "consequence": "{operation, select, add {This adds the Rule to <value>{space}</value>. Agents read it in full at the start of every session in this space.} update {This updates the Rule in <value>{space}</value>. Agents read the updated wording in full at the start of every session in this space.} move {This moves the Rule in <value>{space}</value>. Agents still read it in full at the start of every session in this space.} rename {This renames the Rule in <value>{space}</value>. Agents still read it in full at the start of every session in this space.} other {This removes the Rule from <value>{space}</value>. Agents no longer read it at the start of every session in this space.}}",
     "snapshotMeta": "Proposal {proposal}, revision {revision}",
     "before": "Before",
@@ -148,7 +148,7 @@
     "emptyTitle": "Nothing waits on you",
     "emptyLine": "Knowledge changes your agents propose show up here for your review.",
     "otherWaits": "{count, plural, one {# change waiting on other people} other {# changes waiting on other people}}",
-    "hiddenRules": "{count, plural, one {# Rule change waiting. An owner or admin decides it.} other {# Rule changes waiting. An owner or admin decides it.}}"
+    "hiddenRules": "{count, plural, one {# Rule change waiting. An owner or admin decides it.} other {# Rule changes waiting. An owner or admin decides them.}}"
   },
   "server": {
     "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} not_true {Not true} other {Wrong place}}",

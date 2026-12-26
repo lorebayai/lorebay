@@ -51,7 +51,8 @@ tasks, waiting requests, Rules, map and supported work. Pass any `session_id`
 and `agent_id` the session-start context or `get_session_start` supplies on every
 Lorebay call; without a `session_id` the connection is the session. After a
 compaction, call `get_session_start` again unless a hook has delivered that
-context since.
+context since. When your person asks what happened or what the team did over a
+period, call `list_feed`.
 
 If asked whether Lorebay's hooks are on, say they are on when this chat
 received a `Lorebay session_id` line from the plugin (and mention it if that
