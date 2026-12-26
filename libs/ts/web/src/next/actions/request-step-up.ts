@@ -571,6 +571,13 @@ export async function notYetGoalAction(
     } catch (error) {
       if (error instanceof WebApiError && isChangedOrGone(error))
         return changedOutcome(token, [], error);
+      if (
+        error instanceof WebApiError &&
+        error.status === 422 &&
+        error.code === "validation.failed"
+      ) {
+        return { kind: "decline_refused", detail: error.detail };
+      }
       const moved = await sessionRedirect(error);
       if (moved) return moved;
       throw error;

@@ -145,15 +145,16 @@ export function RequestStepUpClient({
     const previousById = new Map(
       modelRef.current.changes.map((item) => [item.id, item]),
     );
-    if (
-      next.kind === "goal" &&
-      (modelRef.current.kind !== "goal" ||
+    if (next.kind === "goal") {
+      if (
+        modelRef.current.kind !== "goal" ||
         !next.preview ||
         !modelRef.current.preview ||
         goalConfirmationKey(next.preview) !==
-          goalConfirmationKey(modelRef.current.preview))
-    ) {
-      setPasses(new Set());
+          goalConfirmationKey(modelRef.current.preview)
+      ) {
+        setPasses(new Set());
+      }
       updateCard(next.requestId, () => ({
         ...initialCardState,
         ...(pressedDetail
@@ -539,8 +540,15 @@ export function RequestStepUpClient({
       }),
     );
 
+    finishDecline(change.id, result);
+  }
+
+  function finishDecline(
+    changeId: string,
+    result: ActionResult<RuleStepUpActionOutcome>,
+  ) {
     if (!result.ok) {
-      updateCard(change.id, (state) => ({
+      updateCard(changeId, (state) => ({
         ...state,
         pending: false,
         refusal: {
@@ -559,7 +567,7 @@ export function RequestStepUpClient({
     const outcome = result.value;
     switch (outcome.kind) {
       case "decline_refused":
-        updateCard(change.id, (state) => ({
+        updateCard(changeId, (state) => ({
           ...state,
           mode: "declining",
           pending: false,
@@ -575,13 +583,13 @@ export function RequestStepUpClient({
         }));
         return;
       case "changed":
-        applyReread(outcome.page, change.id, outcome.detail);
+        applyReread(outcome.page, changeId, outcome.detail);
         return;
       case "done":
-        applyReread(outcome.page, change.id);
+        applyReread(outcome.page, changeId);
         return;
       case "refused_refresh_failed":
-        updateCard(change.id, (state) => ({
+        updateCard(changeId, (state) => ({
           ...state,
           pending: true,
           refusal: {
@@ -595,13 +603,13 @@ export function RequestStepUpClient({
         return;
       case "recorded_refresh_failed":
         setRefreshFailed(true);
-        updateCard(change.id, () => initialCardState);
+        updateCard(changeId, () => initialCardState);
         return;
       case "not_found":
         setNotFound(true);
         return;
       default:
-        updateCard(change.id, (state) => ({ ...state, pending: false }));
+        updateCard(changeId, (state) => ({ ...state, pending: false }));
         return;
     }
   }
@@ -652,9 +660,13 @@ export function RequestStepUpClient({
   }
   async function handleGoalNotYet(reason: string) {
     if (model.kind !== "goal") return;
+    const current = cards[model.requestId] ?? initialCardState;
+    if (current.pending || offline) return;
+    setSignInNotice(undefined);
     updateCard(model.requestId, (state) => ({
       ...state,
       pending: true,
+      refusal: undefined,
       declineError: undefined,
     }));
     const result = await networkResult(() =>
@@ -665,35 +677,7 @@ export function RequestStepUpClient({
         idempotencyKey: newIdempotencyKey(),
       }),
     );
-    if (
-      result.ok &&
-      (result.value.kind === "done" || result.value.kind === "changed")
-    ) {
-      applyReread(result.value.page, model.requestId);
-      return;
-    }
-    if (result.ok && result.value.kind === "redirect") {
-      window.location.assign(result.value.href);
-      return;
-    }
-    if (result.ok && result.value.kind === "recorded_refresh_failed") {
-      setRefreshFailed(true);
-      return;
-    }
-    if (result.ok && result.value.kind === "not_found") {
-      setNotFound(true);
-      return;
-    }
-    updateCard(model.requestId, (state) => ({
-      ...state,
-      pending: false,
-      declineError:
-        result.ok && result.value.kind === "refused"
-          ? result.value.detail
-          : !result.ok
-            ? refusalText(t, result)
-            : t("web.stepUp.declineUnavailable", { brand: t("brand") }),
-    }));
+    finishDecline(model.requestId, result);
   }
 
   const runResume = useEffectEvent(() => {
