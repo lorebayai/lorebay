@@ -58,7 +58,7 @@ export function previewSignature(change: RoleChange): string {
   });
 }
 
-function isRoleResumeEntry(
+export function isRoleResumeEntry(
   raw: unknown,
   expectedKey: string,
 ): raw is RoleResumeEntry {

@@ -85,13 +85,16 @@ const hostRoleSchema = z.strictObject({
 
 const removeSchema = z.strictObject({
   namespace: liveSlug,
+  viewerId: z.string().trim().min(1),
   person: z.string().trim().min(1),
   confirm: z.literal(true).optional(),
   idempotencyKey: z.uuidv7(),
 });
 
 export type PersonRemovalAnswer =
-  { kind: "removed" } | ({ kind: "preview" } & PersonRemovalPreview);
+  | { kind: "removed" }
+  | { kind: "left"; href: string }
+  | ({ kind: "preview" } & PersonRemovalPreview);
 
 async function answerResumable<T>(
   { viewerId, idempotencyKey }: { viewerId: string; idempotencyKey: string },
@@ -190,16 +193,16 @@ export async function changeHostRoleAction(
 
 export async function removePersonAction(
   input: z.input<typeof removeSchema>,
-): Promise<ActionResult<PersonRemovalAnswer> | undefined> {
+): Promise<RoleActionResult<PersonRemovalAnswer> | undefined> {
   const checked = removeSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, ...body } = checked.data;
+  const { idempotencyKey, viewerId, ...body } = checked.data;
   const address = await requestAddress();
-  const result = await answerAction(
-    async (): Promise<PersonRemovalAnswer | LocalRefusal> => {
-      await requireViewer(address);
+  const result = await answerResumable<PersonRemovalAnswer>(
+    { viewerId, idempotencyKey },
+    async () => {
       if (!isReleased("members", await readReleasedSurfaces())) {
-        return localRefusals.pageUnavailable;
+        return { local: localRefusals.pageUnavailable };
       }
       try {
         await call(
@@ -207,32 +210,23 @@ export async function removePersonAction(
           { ...body, confirm: body.confirm ?? false },
           { idempotencyKey },
         );
-        return { kind: "removed" };
+        return { done: { kind: "removed" } };
       } catch (error) {
         if (body.confirm || !isConfirmPreviewError(error)) {
           throw error;
         }
         return {
-          kind: "preview",
-          ...parseConfirmPreview(error.preview, parsePersonRemovalPreview),
+          done: {
+            kind: "preview",
+            ...parseConfirmPreview(error.preview, parsePersonRemovalPreview),
+          },
         };
       }
     },
-    unavailableMessage,
   );
 
-  if (!result.ok) {
-    return {
-      ok: false,
-      code: result.code,
-      detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-      messageKey: result.messageKey,
-    };
-  }
-
-  if ("ok" in result.value) return result.value;
-  if (result.value.kind === "preview") {
-    return { ok: true, value: result.value };
+  if (!result.ok || result.value.kind === "preview") {
+    return result;
   }
 
   let namespaces: Awaited<ReturnType<typeof readNamespaces>> | undefined;
@@ -248,10 +242,10 @@ export async function removePersonAction(
       start.searchParams.set("namespace", personal.slug);
       const query = new URL(address, host.bases.web).searchParams;
       const consumed = query.getAll("notice").includes("lost")
-        ? ["notice", "org", "lost", "person"]
-        : ["person"];
+        ? ["notice", "org", "lost", "person", "resume"]
+        : ["person", "resume"];
       const href = withPageQuery(host.bases.web, start.href, query, consumed);
-      redirect(href, RedirectType.replace);
+      return { ok: true, value: { kind: "left", href } };
     }
     redirect(
       webAddress(host.bases, routePath("sign_in")).href,
