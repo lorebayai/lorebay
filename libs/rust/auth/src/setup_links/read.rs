@@ -37,7 +37,8 @@ pub struct SetupLinkView {
     /// Who gave it, or none for the server.
     #[builder(default = None)]
     pub issued_by: Option<Uuid>,
-    /// The spaces an acceptance would add now, in the link's order.
+    /// The spaces an acceptance would add now, in the link's order, leaving out default Open
+    /// spaces the host keeps from the reader (which accepting may still add).
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
     /// The Open spaces the person may choose to join, on a read by the link's code.
@@ -94,33 +95,8 @@ pub(crate) async fn read_by_code(
         return Err(SetupLinkError::NotOffered { org: tenant.name });
     }
 
-    let hash = state
-        .identity
-        .hash_key
-        .keyed_hash(CODE_LABEL, code.expose());
-    let original = SetupLinkRepository::builder()
-        .connection(&transaction)
-        .build()
-        .by_code_hash(&hash)
-        .await?;
-    let confirmed = original.is_none();
-    let (link, acceptance) = if let Some(link) = original {
-        if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
-            return Err(SetupLinkError::Ended);
-        }
-        // A link that names an account adds no person, so it offers no acceptance.
-        let acceptance = match account.filter(|_| link.account_id.is_none()) {
-            Some(id) => Some(original_acceptance(&transaction, state, &link, id).await?),
-            None => None,
-        };
-        (link, acceptance)
-    } else {
-        let account = account.ok_or(SetupLinkError::NotFound)?;
-        (
-            live_confirm_link(&transaction, state, account, code).await?,
-            Some(SetupLinkAcceptanceMode::WithCode),
-        )
-    };
+    let (link, acceptance, confirmed) =
+        resolve_link_by_code(&transaction, state, code, account).await?;
     let tenant = live_tenant(&transaction, &link.tenant_id.to_string()).await?;
     // The link's own code names no space; only a confirm link proves the account may see them.
     let link_offers = if confirmed {
@@ -142,6 +118,38 @@ pub(crate) async fn read_by_code(
     (view.spaces, view.open_spaces) = (spaces, open_spaces);
     view.account = named;
     Ok((view, acceptance))
+}
+
+async fn resolve_link_by_code(
+    transaction: &DatabaseTransaction,
+    state: &AuthState,
+    code: &Secret<String>,
+    account: Option<Uuid>,
+) -> Result<(setup_link::Model, Option<SetupLinkAcceptanceMode>, bool), SetupLinkError> {
+    let hash = state
+        .identity
+        .hash_key
+        .keyed_hash(CODE_LABEL, code.expose());
+    let original = SetupLinkRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_code_hash(&hash)
+        .await?;
+    if let Some(link) = original {
+        if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
+            return Err(SetupLinkError::Ended);
+        }
+        // A link that names an account adds no person, so it offers no acceptance.
+        let acceptance = match account.filter(|_| link.account_id.is_none()) {
+            Some(id) => Some(original_acceptance(transaction, state, &link, id).await?),
+            None => None,
+        };
+        Ok((link, acceptance, false))
+    } else {
+        let account = account.ok_or(SetupLinkError::NotFound)?;
+        let link = live_confirm_link(transaction, state, account, code).await?;
+        Ok((link, Some(SetupLinkAcceptanceMode::WithCode), true))
+    }
 }
 
 async fn named_account(

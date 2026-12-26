@@ -8,15 +8,18 @@ use lorebay_problem::Problem;
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use read::{Found, Search};
 
 use crate::messages;
 use crate::problems::search_problem;
+use crate::repository::SearchRow;
 use crate::search_text::fold;
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
@@ -210,20 +213,31 @@ pub async fn search_records(
         })
         .await?;
     if let Some(names) = names {
-        let owned = words.iter().map(ToString::to_string).collect::<Vec<_>>();
-        // The slot goes with the work, so a dropped request can't free it while it still runs.
-        let (_slot, close) = spawn_blocking(move || (slot, typos::closest(&owned, names)))
-            .await
-            .map_err(anyhow::Error::from)?;
-        if !close.is_empty() {
-            state
-                .run_read(caller, "search_records", CallTarget::None, async |handle| {
-                    let (search, _) =
-                        Search::open(state, handle, caller, current, sees_open).await?;
-                    search.by_misspelled_name(&words, close, &mut found).await
-                })
-                .await?;
-        }
+        let context = (caller, words.as_slice(), current, sees_open);
+        search_typos(state, slot, names, context, &mut found).await?;
     }
     Ok(found.into_results())
+}
+
+async fn search_typos(
+    state: &LibraryState,
+    slot: OwnedSemaphorePermit,
+    names: Vec<SearchRow>,
+    (caller, words, current, sees_open): (&Caller, &[&str], Option<Uuid>, Option<bool>),
+    found: &mut Found,
+) -> Result<(), SearchError> {
+    let owned = words.iter().map(ToString::to_string).collect::<Vec<_>>();
+    // The slot goes with the work, so a dropped request can't free it while it still runs.
+    let (_slot, close) = spawn_blocking(move || (slot, typos::closest(&owned, names)))
+        .await
+        .map_err(anyhow::Error::from)?;
+    if close.is_empty() {
+        return Ok(());
+    }
+    state
+        .run_read(caller, "search_records", CallTarget::None, async |handle| {
+            let (search, _) = Search::open(state, handle, caller, current, sees_open).await?;
+            search.by_misspelled_name(words, close, found).await
+        })
+        .await
 }

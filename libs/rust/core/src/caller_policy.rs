@@ -66,6 +66,7 @@ pub trait CallerPolicy: Send + Sync {
 
     /// Whether Open spaces the caller isn't in are discovered by Open visibility alone.
     /// Asked once per call that needs it, in that read's transaction. Defaults to `true`.
+    /// Setup-link reads may pass no org role and a new person ID for an account not yet in the org.
     fn sees_open_spaces<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,

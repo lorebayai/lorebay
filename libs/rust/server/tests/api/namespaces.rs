@@ -1,6 +1,7 @@
 use std::future::ready;
 use std::mem::take;
 use std::net::SocketAddr;
+use std::slice::from_ref;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -1124,11 +1125,12 @@ async fn check_open_space_visibility(policy: Option<Arc<HideOpenFrom>>) {
         policy.asks.lock().unwrap().clear();
     }
     let first = get(internal, &format!("{SPACES}?limit=1"), &alice).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 1, "{first}");
     assert_eq!(first["items"][0]["role"], "owner");
     assert_eq!(first["items"][0]["counts"]["people"], 1);
     assert_eq!(first["items"][0]["counts"]["agents"], 0);
     if let Some(policy) = &policy {
-        assert_eq!(*policy.asks.lock().unwrap(), [alice_id.clone()]);
+        assert_eq!(*policy.asks.lock().unwrap(), from_ref(&alice_id));
         assert_eq!(first["items"][0]["name"], "Alice Home");
         assert_eq!(first["next_cursor"], Value::Null, "{first}");
     } else {
@@ -1219,6 +1221,9 @@ async fn three_space_pages(internal: SocketAddr, token: &str, first: Value) -> [
     );
     let third = get(internal, &third_path, token).await;
     assert_eq!(third["next_cursor"], Value::Null, "{third}");
+    for page in [&first, &second, &third] {
+        assert_eq!(page["items"].as_array().unwrap().len(), 1, "{page}");
+    }
     [
         first["items"][0].clone(),
         second["items"][0].clone(),
