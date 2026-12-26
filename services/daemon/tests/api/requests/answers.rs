@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::accounts::database_accounts::restart_on_database_accounts_with;
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
-    DEVICE_A, Server, TEST_USERNAME, assert_problem, create_password_session_ok, done_result,
+    DEVICE_A, Server, TEST_USERNAME, assert_problem, call, create_password_session_ok, done_result,
     namespace_space_path, request,
 };
 use crate::requests::inbox::{
@@ -192,6 +192,47 @@ async fn accepted_result_gives_sponsor_only_result_update_and_no_reply() -> Resu
         Some(TXN_DOMAIN),
     )
     .await?;
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn later_decision_suppresses_earlier_reply_quote() -> Result<()> {
+    let (issuer, _stub, stub_url) = email_env().await?;
+    let server = start_mail_server(&issuer.settings(), &stub_url, None).await;
+    let (_, dana) = person_with_email(&server, TEST_USERNAME, "dana@example.com").await?;
+    let (_, sam) = person_with_email(&server, "bob", "sam@example.com").await?;
+    let space = create_space_as(&server, &dana, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?;
+    add_member(&server, &dana, slug, "bob", "contributor").await?;
+    let juno = authorized_agent(&server, &dana, "Juno").await;
+    let dana_id = person_id(&server, &dana, TEST_USERNAME).await?;
+    let asked = ask_person_question(&server, &sam, slug, dana_id, None).await?;
+    let req_id = asked["id"].as_str().context("req id")?;
+    let relay = json!({"request_id": req_id, "text": "First words", "quote": "First words"});
+    call(&server, &juno, "answer_request", relay).await;
+    let sam_bearer = sam["access_token"].as_str().context("sam token")?;
+    let first = wait_for_inbox_update(&server, sam_bearer, REPLY_INBOX, |item| {
+        item["text"].as_str().is_some_and(|t| t.contains("First words"))
+    })
+    .await
+    .context("Sam's first Reply update")?;
+    let first_id = first["items"][0]["id"].as_str().context("first id")?.to_owned();
+    let req_path = format!("{}/requests/{req_id}", namespace_space_path(slug));
+    let current: Value = request(&server, &dana, Method::GET, &req_path, Value::Null).await.json().await?;
+    let not_me = json!({"decision": current["resolution"]["not_me"]["decision"]});
+    let taken = request(&server, &dana, Method::POST, &format!("{req_path}/not-me"), not_me).await;
+    ensure!(taken.status() == StatusCode::OK, "not-me failed: {}", taken.text().await?);
+    answer_with(&server, &dana, slug, req_id, "Second words").await?;
+    wait_for_inbox_update(&server, sam_bearer, REPLY_INBOX, |item| {
+        item["text"].as_str().is_some_and(|t| t.contains("Second words"))
+    })
+    .await
+    .context("Sam's second Reply update")?;
+    let items = get_inbox(&server, sam_bearer, REPLY_INBOX).await?["items"].as_array().cloned().context("items")?;
+    let stale = items.iter().find(|item| item["id"] == first_id).context("missing first item")?;
+    let stale_text = stale["text"].as_str().context("stale text")?;
+    ensure!(items.len() == 2 && !stale_text.contains("First words") && !stale_text.contains("Second words"), "{items:?}");
     server.stop().await;
     Ok(())
 }
