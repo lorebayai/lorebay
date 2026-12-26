@@ -22,7 +22,7 @@ use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_agent, link_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
-use super::goals::{GoalQuery, GoalSummary, list_goals};
+use super::goals::{GoalQuery, list_goals};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::live::{ReadRecord, can_read_live_task, readable_live_tasks, readable_records};
@@ -590,6 +590,7 @@ impl Task {
             Option<ParentTask>,
             Option<TaskGoal>,
         ),
+        goal_hidden: bool,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let claim = task.claim_lapses_at.map(|at| super::TaskClaim {
@@ -598,7 +599,8 @@ impl Task {
         });
         let failure = stored_failure(&task);
         let cancel_reason = stored_cancellation(&task, cancel_of)?;
-        let state_reason = visible_state_reason(task.state_reason, cancel_reason.as_ref());
+        let state_reason =
+            visible_state_reason(task.state_reason, cancel_reason.as_ref(), goal_hidden);
         let attempt = if task.state == "done" {
             task.result_version
         } else {
@@ -652,19 +654,36 @@ impl Task {
     }
 }
 
+fn is_goal_ending_reason(reason: &str) -> bool {
+    let Some(rest) = reason.strip_prefix("not needed: G-") else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return false;
+    }
+    let after = &rest[digits..];
+    after == " was achieved" || after.starts_with(" was dropped by ")
+}
+
 fn visible_state_reason(
     stored: Option<String>,
     cancel_reason: Option<&TaskCancellation>,
+    goal_hidden: bool,
 ) -> Option<String> {
-    match cancel_reason {
-        Some(reason) if reason.code == TaskCancelCode::Duplicate && reason.of.is_none() => {
-            Some("duplicate".to_owned())
-        }
-        _ => stored,
+    if let Some(reason) = cancel_reason
+        && reason.code == TaskCancelCode::Duplicate
+        && reason.of.is_none()
+    {
+        return Some("duplicate".to_owned());
     }
+    if goal_hidden && stored.as_deref().is_some_and(is_goal_ending_reason) {
+        return None;
+    }
+    stored
 }
 
-/// The state reason a read would show this caller, which hides a duplicate of a task they can't read.
+/// The state reason a read would show this caller, which hides unreadable duplicates and goal endings.
 pub(super) async fn readable_state_reason(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
@@ -673,9 +692,21 @@ pub(super) async fn readable_state_reason(
     let parents = parents_for((state, Some(caller)), handle, from_ref(task)).await?;
     let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
     let cancel_reason = stored_cancellation(task, cancel_of)?;
+    let goal_hidden = if task.goal_id.is_some()
+        && task
+            .state_reason
+            .as_deref()
+            .is_some_and(is_goal_ending_reason)
+    {
+        let goals = goals_for((state, Some(caller)), handle, from_ref(task)).await?;
+        related_goal(task.goal_id, &goals)?.1
+    } else {
+        false
+    };
     Ok(visible_state_reason(
         task.state_reason.clone(),
         cancel_reason.as_ref(),
+        goal_hidden,
     ))
 }
 
@@ -1480,16 +1511,13 @@ pub async fn goals_to_file_under(
                 return (Vec::new(), false);
             }
         };
-        if !listed.items.is_empty() {
-            let items = match visible_goal_items(state, caller, space_id, listed.items).await {
-                Ok(items) => items,
-                Err(error) => {
-                    tracing::warn!(%error, space_id, "Could not check goal visibility for task start");
-                    return (Vec::new(), false);
-                }
-            };
-            visible.extend(items.into_iter().filter(|item| seen.insert(item.id)));
-        }
+        visible.extend(listed.items.into_iter().filter_map(|item| {
+            seen.insert(item.id).then_some(TaskGoal {
+                id: item.id,
+                key: item.key,
+                title: item.title,
+            })
+        }));
         if visible.len() as u64 > limit || listed.next_cursor.is_none() {
             break;
         }
@@ -1498,50 +1526,6 @@ pub async fn goals_to_file_under(
     let more = visible.len() as u64 > limit;
     visible.truncate(limit as usize);
     (visible, more)
-}
-
-async fn visible_goal_items(
-    state: &LibraryState,
-    caller: &Caller,
-    space_id: &str,
-    items: Vec<GoalSummary>,
-) -> anyhow::Result<Vec<TaskGoal>> {
-    let tenant_id = require_stored_id(&caller.tenant_id)?;
-    state
-        .run_read(
-            caller,
-            "list_goals",
-            CallTarget::Space(space_id),
-            async |handle| {
-                let records = items
-                    .iter()
-                    .map(|item| ReadRecord {
-                        tenant_id,
-                        space_id: item.space.id,
-                        id: item.id,
-                        target_id: item.id.to_string(),
-                    })
-                    .collect();
-                let allowed = readable_records(
-                    state,
-                    handle.transaction(),
-                    Some(caller),
-                    ("get_goal", TargetKind::Goal),
-                    records,
-                )
-                .await?;
-                Ok(items
-                    .into_iter()
-                    .filter(|item| allowed.contains(&item.id))
-                    .map(|item| TaskGoal {
-                        id: item.id,
-                        key: item.key,
-                        title: item.title,
-                    })
-                    .collect())
-            },
-        )
-        .await
 }
 
 pub(super) async fn task_write_response(
@@ -2616,7 +2600,8 @@ pub(super) fn named_task(
     let claim = task_claim(&task, now, episodes, timers.lapse)?;
     let task_flags = super::task_leases::flags(&task, (now, timers.stalled_after), episodes, claim);
     let quiet = task.quiet && task.state == "working";
-    let mut result = Task::from_model((task, name, parent, cancel_of, goal), settings)?;
+    let mut result =
+        Task::from_model((task, name, parent, cancel_of, goal), goal_hidden, settings)?;
     result.goal_hidden = goal_hidden;
     result.flags = task_flags;
     result.claim = claim.map(|claim| super::TaskClaim {

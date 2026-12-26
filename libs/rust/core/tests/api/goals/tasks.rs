@@ -9,16 +9,16 @@ use sea_orm::DatabaseTransaction;
 use lorebay_core::{
     ActorChannel, AgentDepartureKey, AllowAll, Allowance, AskedRequest, CallContext, CallOperation,
     CallTarget, Caller, CallerPolicy, CreatedTask, GoalChanges, GoalConfirm, GoalDrop, GoalError,
-    GoalGateChanges, GoalVerdict, GoalWrite, LibraryState, NewFinding, NewGoalGate, NewSpace,
-    NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN,
-    Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding,
-    TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup,
-    TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings,
-    TaskState, add_finding, answer_request, ask_question, change_goal, change_goal_gates,
-    change_lapsed_claims, change_person, change_task, claim_task, confirm_goal, create_space,
-    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
-    list_namespace_tasks, list_task_groups, plan_task, pursue_goal, read_person_request, read_task,
-    remove_agent,
+    GoalGateChanges, GoalQuery, GoalVerdict, GoalWrite, LibraryState, NewFinding, NewGoalGate,
+    NewSpace, NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget,
+    REQUEST_WITHDRAWN, Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task,
+    TaskChanges, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind,
+    TaskGoalChange, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskSettings, TaskState, add_finding, answer_request, ask_question,
+    change_goal, change_goal_gates, change_lapsed_claims, change_person, change_task, claim_task,
+    confirm_goal, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
+    get_goal, list_arrivals, list_goals, list_namespace_tasks, list_task_groups, plan_task,
+    pursue_goal, read_person_request, read_task, remove_agent,
 };
 use serde_json::{Value, json};
 
@@ -1466,6 +1466,121 @@ async fn hidden_goal_is_refused_on_start() {
             !start_err.to_string().contains("Secret reason"),
             "{start_err:?}"
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn hidden_goal_hides_goal_ending_cancel_reason_on_read_and_refusal() {
+    databases(async |f| {
+        let (hidden, goal, parent) = seed_hidden_goal_task(f).await;
+        let child = try_plan(
+            &f.state,
+            (&f.agent, SPACE),
+            parent.task_id.expose(),
+            "Child",
+            None,
+        )
+        .await
+        .unwrap();
+        drop_g(
+            &f.state,
+            &f.person,
+            (SPACE, &goal.key),
+            ("Secret reason", true),
+        )
+        .await
+        .unwrap();
+        let read = read_task(&hidden, &f.person, SPACE, &child.key, None)
+            .await
+            .unwrap();
+        assert!(read.task.goal.is_none());
+        assert!(read.task.goal_hidden);
+        assert!(
+            read.task.state_reason.is_none(),
+            "{:?}",
+            read.task.state_reason
+        );
+        let err = hidden
+            .run_write(async |w| {
+                change_task(
+                    w,
+                    &f.agent,
+                    target(&child),
+                    TaskChanges::builder().goal(TaskGoalChange::Unfiled).build(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        let detail = err.to_string();
+        assert_eq!(err.code(), "task.canceled", "{err:?}");
+        assert!(!detail.contains(&goal.key), "{detail}");
+        assert!(!detail.contains(&goal.id.to_string()), "{detail}");
+        assert!(!detail.contains("dropped by"), "{detail}");
+        assert!(!detail.contains("Secret reason"), "{detail}");
+    })
+    .await;
+}
+
+struct HideOneGoal(String);
+
+impl CallerPolicy for HideOneGoal {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        let hidden_id = self.0.clone();
+        Box::pin(async move {
+            if matches!(call.operation, CallOperation::Read("get_goal"))
+                && matches!(call.target, CallTarget::Object(TargetKind::Goal, id) if id == hidden_id)
+            {
+                return Ok(Allowance::Refused(Refusal {
+                    kind: RefusalKind::Rule,
+                    code: "access.role_not_allowed",
+                    sentence: "Hidden goal".into(),
+                    members: Default::default(),
+                }));
+            }
+            Ok(Allowance::Allowed)
+        })
+    }
+}
+
+#[tokio::test]
+async fn hidden_goal_is_excluded_from_list_goals() {
+    databases(async |f| {
+        f.space().await;
+        let first = set(f, &f.person, SPACE, input()).await.unwrap();
+        let second = set(f, &f.person, SPACE, input()).await.unwrap();
+        let hidden = f.state_with(Gates {
+            caller_policy: Some(Arc::new(HideOneGoal(first.id.to_string()))),
+            ..Gates::default()
+        });
+        let listed = list_goals(
+            &hidden,
+            &f.person,
+            SPACE,
+            GoalQuery::default(),
+            PageOptions {
+                page_size: 1,
+                cursor: None,
+            },
+        )
+        .await
+        .unwrap();
+        let keys: Vec<_> = listed.items.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(keys, vec![second.key.as_str()]);
+        assert!(listed.next_cursor.is_none());
     })
     .await;
 }
