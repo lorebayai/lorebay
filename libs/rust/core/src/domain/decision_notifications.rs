@@ -62,9 +62,14 @@ struct ReadTargets {
     tasks: HashMap<Uuid, (i64, String)>,
     goals: HashMap<Uuid, (i64, String)>,
     people: HashMap<Uuid, String>,
-    erased_records: HashSet<Uuid>,
+    erased_targets: HashSet<Uuid>,
     tenant_name: Option<String>,
     namespace: String,
+}
+
+struct ErasedRecords {
+    targets: HashSet<Uuid>,
+    people: HashSet<Uuid>,
 }
 
 /// Reads decision notifications in the caller's snapshot, returning nothing for requests the caller
@@ -334,10 +339,10 @@ async fn load_targets(
             .copied()
             .collect::<Vec<_>>(),
     );
-    let erased_records = erased_record_ids(tx, &record_ids).await?;
+    let erased = erased_record_ids(tx, &record_ids).await?;
     let tasks = load_tasks(tx, tenant_id, &task_ids).await?;
     let goals = load_goals(tx, &goal_ids).await?;
-    let people = load_people(tx, tenant_id, &person_ids, &erased_records).await?;
+    let people = load_people(tx, tenant_id, &person_ids, &erased.people).await?;
     let tenant_name = if need_tenant_name {
         tenant::Entity::find_by_id(tenant_id)
             .select_only()
@@ -352,7 +357,7 @@ async fn load_targets(
         tasks,
         goals,
         people,
-        erased_records,
+        erased_targets: erased.targets,
         tenant_name,
         namespace,
     }))
@@ -514,13 +519,14 @@ fn resolve_target(row: &request::Model, targets: &ReadTargets) -> (Option<String
     if let Some(id) = row.goal_id
         && let Some((number, title)) = targets.goals.get(&id)
     {
-        let title = (!targets.erased_records.contains(&id)).then(|| title.clone());
+        let title = (!targets.erased_targets.contains(&id)).then(|| title.clone());
         return (Some(format_key(KeyKind::Goal, *number)), title);
     }
     if let Some(id) = row.from_task_id
         && let Some((number, title)) = targets.tasks.get(&id)
     {
-        let title = (!targets.erased_records.contains(&id)).then(|| title.clone());
+        let title = (!row.from_task_deleted && !targets.erased_targets.contains(&id))
+            .then(|| title.clone());
         return (Some(format_key(KeyKind::Task, *number)), title);
     }
     (None, None)
@@ -560,20 +566,26 @@ async fn tombstoned_ids(tx: &DatabaseTransaction, scopes: &[Scope]) -> Result<Ha
     Ok(out)
 }
 
-async fn erased_record_ids(tx: &DatabaseTransaction, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
+async fn erased_record_ids(tx: &DatabaseTransaction, ids: &[Uuid]) -> Result<ErasedRecords> {
     let scopes: Vec<Scope> = ids
         .iter()
         .map(|&id| Scope::builder().kind(Record).id(id).build())
         .collect();
-    let mut out = HashSet::new();
+    let mut erased = ErasedRecords {
+        targets: HashSet::new(),
+        people: HashSet::new(),
+    };
     for chunk in scopes.chunks(READ_BATCH) {
         for tombstone in covering_tombstones(tx, chunk).await? {
-            if tombstone.cause == ErasureCause::Erasure {
-                out.insert(tombstone.scope.id);
+            if tombstone.cause != ErasureCause::Removal {
+                erased.targets.insert(tombstone.scope.id);
+            }
+            if tombstone.cause != ErasureCause::Deletion {
+                erased.people.insert(tombstone.scope.id);
             }
         }
     }
-    Ok(out)
+    Ok(erased)
 }
 
 fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
