@@ -121,7 +121,7 @@ function sessionIdentity(
         name === sessionCookie ||
         (name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))),
     )
-    .sort(([left], [right]) => left.localeCompare(right));
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   return [session.userId, session.accessToken, ...sharedCookies.flat()]
     .map((part) => `${String(part.length)}:${part}`)
     .join("");

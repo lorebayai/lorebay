@@ -148,10 +148,12 @@ function PhoneSuggestion() {
 }
 
 const openGallery: NonNullable<Story["play"]> = async ({
-  canvas,
+  canvasElement,
   userEvent,
 }) => {
-  await userEvent.click(canvas.getByRole("button", { name: "Add widget" }));
+  const trigger = canvasElement.querySelector<HTMLElement>("[data-grid-add]");
+  if (!trigger) throw new Error("Expected add widget button");
+  await userEvent.click(trigger);
 };
 
 export const HomePanel: Story = {
