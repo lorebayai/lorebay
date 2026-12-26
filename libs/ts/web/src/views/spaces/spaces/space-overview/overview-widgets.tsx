@@ -27,6 +27,7 @@ import {
   SinceYouLooked,
   type SinceYouLookedProps,
 } from "@lorebay/ui/since-you-looked";
+import { Skeleton } from "@lorebay/ui/skeleton";
 import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
 import { RequestAges } from "@lorebay/ui/waiting-on-people";
 import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
@@ -260,6 +261,7 @@ export type OverviewWidget = {
   empty: boolean;
   open?: () => void;
   loading?: boolean;
+  unread?: boolean;
   retry?: () => void;
   addToHome?: () => void;
 };
@@ -1077,8 +1079,6 @@ export function OverviewWidgetBody({
               unrated: 4,
               noagent: 4,
               proposed: 5,
-              achieved: 6,
-              dropped: 6,
             };
             const health = (state: string) => rank[state] ?? 4;
             if (data.order === "deadline") {
@@ -1315,6 +1315,12 @@ export function OverviewWidgetFrame({
       : widget.loading
         ? { kind: "loading" as const }
         : undefined;
+  if (preview && widget.unread)
+    return (
+      <WidgetFrame {...frame} title={widget.title} icon={widget.icon}>
+        <Skeleton shape="sheet" className={css.previewSheet} />
+      </WidgetFrame>
+    );
   if (data.type === "live")
     return (
       <LiveNow

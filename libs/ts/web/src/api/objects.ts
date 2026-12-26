@@ -93,7 +93,6 @@ export const listSpaceGoals = {
           reason: z.string(),
         }),
         checks_passed: checksPassed,
-        finished: z.object({ words: z.string() }).nullable(),
       }),
     ),
     next_cursor: z.string().nullable(),

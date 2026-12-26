@@ -103,34 +103,29 @@ async function readGoals(context: OverviewContext): Promise<HomeGoal[]> {
     call(listSpaceGoals, {
       namespace: namespaceId,
       space: space.id,
+      view: "active",
       order: "deadline",
       limit: 100,
       cursor,
     }),
   );
-  return rows.map((item) => {
-    const finished = item.state === "achieved" || item.state === "dropped";
-    const state =
-      finished || item.state === "proposed"
-        ? item.state
+  return rows.map((item) => ({
+    id: item.id,
+    key: item.key,
+    name: item.title,
+    space: space.id,
+    owner: item.owner.name,
+    ownerId: item.owner.id,
+    state:
+      item.state === "proposed"
+        ? "proposed"
         : item.health.health
           ? goalHealthStates[item.health.health]
-          : "unrated";
-    return {
-      id: item.id,
-      key: item.key,
-      name: item.title,
-      space: space.id,
-      owner: item.owner.name,
-      ownerId: item.owner.id,
-      state,
-      reason: finished
-        ? (item.finished?.words ?? item.health.reason)
-        : item.health.reason,
-      passed: item.checks_passed.passed,
-      total: item.checks_passed.total,
-    };
-  });
+          : "unrated",
+    reason: item.health.reason,
+    passed: item.checks_passed.passed,
+    total: item.checks_passed.total,
+  }));
 }
 
 async function readWaiting(context: OverviewContext) {

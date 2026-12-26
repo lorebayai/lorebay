@@ -7,6 +7,7 @@ import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { HealthFigure, type DirectorySpace } from "@lorebay/ui/space-card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   healthWords,
   type HomeGoal,
@@ -16,7 +17,6 @@ import {
 } from "@lorebay/ui/widget-content";
 import { useState, type ReactNode } from "react";
 import type { Translate } from "../../../../messages";
-import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import css from "../widget-content/records.module.css";
 
 type CheckState = CheckPipState;
@@ -86,6 +86,10 @@ function DotWord({ state, children }: { state: string; children: ReactNode }) {
       {children}
     </span>
   );
+}
+
+function firstName(name: string) {
+  return name.trim().split(/\s+/u)[0] ?? "";
 }
 
 function checkStates(goal: HomeGoal): readonly CheckState[] {
@@ -177,14 +181,10 @@ export function HomeGoals({
       data-variant={variant}
     >
       {visibleGoals.map((goal) => {
-        const statusWord =
-          goal.state === "dropped"
-            ? resolveStatusLabel(t, { object: "goal", state: "dropped" })?.label
-            : undefined;
         const word =
           goal.state === "unrated"
             ? undefined
-            : (words[goal.state] ?? statusWord ?? goal.state);
+            : (words[goal.state] ?? goal.state);
         const href = `${spaces.find(({ id }) => id === goal.space)?.href ?? "/spaces"}/goals/${goal.key}`;
         const states = goal.checks ? checkStates(goal) : undefined;
         const passed = states
@@ -218,10 +218,18 @@ export function HomeGoals({
         const showChecks = total > 0;
         const body = (
           <>
-            {variant === "check-progress" && !phone && goal.owner && (
-              <Avatar size="md" aria-label={goal.owner} role="img">
-                <AvatarFallback>{Array.from(goal.owner)[0]}</AvatarFallback>
-              </Avatar>
+            {variant === "check-progress" && detail && !phone && goal.owner && (
+              <span className={css.goalOwner} title={goal.owner}>
+                <Avatar size="md" aria-hidden="true">
+                  <AvatarFallback>{Array.from(goal.owner)[0]}</AvatarFallback>
+                </Avatar>
+                <span aria-hidden="true">
+                  <bdi>{firstName(goal.owner)}</bdi>
+                </span>
+                <VisuallyHidden>
+                  <bdi>{goal.owner}</bdi>
+                </VisuallyHidden>
+              </span>
             )}
             <span className={css.goalText}>
               <strong dir="auto">{goal.name}</strong>
@@ -242,29 +250,29 @@ export function HomeGoals({
                 {showWord && word && (
                   <DotWord state={goal.state}>{word}</DotWord>
                 )}
-                {showChecks && (
-                  <span
-                    className={css.checkFigure}
-                    role="img"
-                    aria-label={t(
-                      "ui.homeWidgets.homeGoals.checksPassedSummary",
-                      {
-                        passed,
-                        total,
-                        checks: checksLabel,
-                      },
-                    ).trim()}
-                    title={checksLabel || undefined}
-                  >
-                    <span>
-                      <bdi>
-                        {t("ui.homeWidgets.homeGoals.checksFraction", {
+                {showChecks &&
+                  (states ? (
+                    <span
+                      className={css.checkFigure}
+                      role="img"
+                      aria-label={t(
+                        "ui.homeWidgets.homeGoals.checksPassedSummary",
+                        {
                           passed,
                           total,
-                        })}
-                      </bdi>
-                    </span>
-                    {states && (
+                          checks: checksLabel,
+                        },
+                      )}
+                      title={checksLabel}
+                    >
+                      <span>
+                        <bdi>
+                          {t("ui.homeWidgets.homeGoals.checksFraction", {
+                            passed,
+                            total,
+                          })}
+                        </bdi>
+                      </span>
                       <CheckPipsTrack
                         variant="pips"
                         name={t("ui.homeWidgets.homeGoals.checksLabel")}
@@ -277,9 +285,18 @@ export function HomeGoals({
                           state,
                         }))}
                       />
-                    )}
-                  </span>
-                )}
+                    </span>
+                  ) : (
+                    <span className={css.checkFigure} data-aggregate="">
+                      <bdi>
+                        {t("ui.homeWidgets.homeGoals.checksPassedSummary", {
+                          passed,
+                          total,
+                          checks: "",
+                        }).trim()}
+                      </bdi>
+                    </span>
+                  ))}
                 {weeks && historyWords && (
                   <span
                     className={css.goalHistory}

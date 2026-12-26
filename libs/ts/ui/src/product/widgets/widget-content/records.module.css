@@ -203,6 +203,19 @@ button.changeRow:hover .changedSpace strong {
   padding-block: var(--space-3xs);
 }
 
+.goalList[data-variant="check-progress"] .goalRow:not(:has(.goalOwner)) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+}
+
+.goalOwner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
 .goalList[data-variant="check-progress"] {
   container-type: inline-size;
   margin-block: calc(-1 * var(--space-xs));
@@ -249,6 +262,10 @@ button.changeRow:hover .changedSpace strong {
   font: var(--type-body-sm);
 }
 
+.goalList[data-variant="check-progress"] .checkFigure[data-aggregate] {
+  white-space: nowrap;
+}
+
 .goalList[data-variant="check-progress"][data-phone] .goalRow {
   grid-template-columns: minmax(0, 1fr) minmax(0, auto);
 }
@@ -256,7 +273,7 @@ button.changeRow:hover .changedSpace strong {
 @container (inline-size >= 28rem) {
   .goalList[data-variant="check-progress"] .goalFigures {
     display: grid;
-    grid-template-columns: minmax(4.6875rem, auto) minmax(0, 8.25rem);
+    grid-template-columns: minmax(4.6875rem, auto) auto;
     align-items: center;
     justify-items: start;
     gap: var(--space-xs);

@@ -326,6 +326,8 @@ export function OverviewClient(props: OverviewClientProps) {
     },
   ): OverviewWidget {
     const { panel: opens, ...shown } = ready;
+    if (sources.some((source) => !addresses.has(source)))
+      return { ...shown, empty: false, unread: true };
     if (sources.some((source) => unanswered[source] === "failed"))
       return { ...shown, empty: true, retry: refresh };
     if (sources.some((source) => unanswered[source] === "loading"))
