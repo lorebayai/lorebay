@@ -484,7 +484,7 @@ async fn delete_relayed_tasks(fixture: &Fixture) {
         .unwrap_err();
         assert_eq!(err.code(), "task.not_found");
     }
-    let req_err = read_person_request(&state, &fixture.person, SPACE, &req_id)
+    let req_err = read_person_request(&state, &fixture.person, SPACE, req_id)
         .await
         .unwrap_err();
     assert_eq!(req_err.code(), "person_request.not_found");
