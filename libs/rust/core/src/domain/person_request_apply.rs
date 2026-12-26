@@ -1505,6 +1505,20 @@ async fn decision_relay(
     operation: WriteOperation,
     quote: Option<String>,
 ) -> Result<Option<RelayContext>, PersonRequestError> {
+    let act = if operation == WriteOperation::ApprovePersonRequest {
+        RelayAct::Approve
+    } else {
+        RelayAct::Decline
+    };
+    let target = RelayTarget::Entry(&locked.parent, &locked.entry);
+    let sign_in = if matches!(
+        operation,
+        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
+    ) {
+        super::request_relays::relay_gate(write, caller, target, (quote.is_some(), act)).await?
+    } else {
+        None
+    };
     // Relay refusals say where the person approves, and this server serves no step-up page.
     if caller.is_agent()
         && operation == WriteOperation::ApprovePersonRequest
@@ -1518,26 +1532,5 @@ async fn decision_relay(
             super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL
         ))));
     }
-    let relay = if matches!(
-        operation,
-        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
-    ) {
-        super::request_relays::relay_context(
-            write,
-            caller,
-            RelayTarget::Entry(&locked.parent, &locked.entry),
-            (
-                quote,
-                if operation == WriteOperation::ApprovePersonRequest {
-                    RelayAct::Approve
-                } else {
-                    RelayAct::Decline
-                },
-            ),
-        )
-        .await?
-    } else {
-        None
-    };
-    Ok(relay)
+    super::request_relays::relay_words(write, caller, target, (sign_in, quote, act)).await
 }
