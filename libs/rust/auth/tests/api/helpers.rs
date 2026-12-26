@@ -816,8 +816,13 @@ impl AuthHarness {
             .bind(
                 state.database.clone(),
                 &state.config,
-                &state.settings.password,
-                state.clock.clone(),
+                &state.settings,
+                (
+                    state.clock.clone(),
+                    self.parts
+                        .get::<Arc<dyn RateLimitStore>>()
+                        .context("missing RateLimitStore")?,
+                ),
             )
             .await?;
         let library = Arc::new(state.library.clone());

@@ -6,6 +6,7 @@ import {
   changePassword,
   createAccount,
   createSession,
+  createRecoveryLink,
   resendConfirmation,
 } from "../api/accounts";
 import type { Endpoint } from "../api/endpoint";
@@ -300,6 +301,19 @@ function passwordRefusal(error: unknown): AuthRefusal {
   };
 }
 
+function recoveryRefusal(error: unknown): AuthRefusal {
+  if (!(error instanceof WebApiError) || error.kind !== "problem") throw error;
+  return {
+    kind: "refused",
+    code: error.code,
+    sentence: error.detail ?? "Try again in a minute.",
+    ...(error.detail === undefined && {
+      messageKey: "web.account.validation.retry" as const,
+    }),
+    retryAt: error.retryAt,
+  };
+}
+
 /** Sets the password of the account a setup link names, which also signs this browser in. */
 async function setUpPassword({
   code,
@@ -439,6 +453,55 @@ export const ossAuth: WebAuth = {
   },
   async recover(form) {
     if (form.step === "setup_password") return setUpPassword(form);
+    if (form.step === "request") {
+      try {
+        await call(
+          createRecoveryLink,
+          { email: form.email, bot_check: form.botCheck },
+          { token: null, idempotencyKey: newIdempotencyKey() },
+        );
+        return {
+          kind: "next_page",
+          page: "check_email",
+          address: webAddress(getConfig().bases, routePath("forgot_password"))
+            .href,
+        };
+      } catch (error) {
+        return recoveryRefusal(error);
+      }
+    }
+    if (form.step === "confirm_link" && form.kind === "recovery") {
+      try {
+        const { result, change } = await startDevice(() =>
+          call(
+            createSession,
+            { method: "recovery", code: form.code },
+            { token: null, idempotencyKey: newIdempotencyKey() },
+          ),
+        );
+        const expiresAt = Date.parse(result.recovery_expires_at ?? "");
+        if (!result.recovery_reference || !Number.isFinite(expiresAt))
+          throw new WebApiError(500, "server.invalid_answer", "invalid_answer");
+        const answer = signedIn(result, change, routePath("new_password"));
+        if (answer.kind !== "signed_in") return answer;
+        return {
+          ...answer,
+          changes: {
+            ...answer.changes,
+            cookies: [
+              ...answer.changes.cookies,
+              cookieChange(
+                recoveryCookie,
+                result.recovery_reference,
+                Math.max(0, Math.floor((expiresAt - Date.now()) / 1000)),
+              ),
+            ],
+          },
+        };
+      } catch (error) {
+        return recoveryRefusal(error);
+      }
+    }
     if (form.step !== "new_password") return unsupportedRefusal;
     try {
       await call(

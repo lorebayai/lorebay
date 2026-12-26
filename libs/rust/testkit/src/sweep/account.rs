@@ -112,6 +112,18 @@ async fn signed_out_routes(
         }
         record(ledger, "POST", "/v1/me/bot-checks");
     }
+    let response = server
+        .request(Method::POST, "/v1/me/recovery-links", None)
+        .json(&json!({"email":"unknown@example.com"}))
+        .send()
+        .await?;
+    problem(
+        response,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await?;
+    record(ledger, "POST", "/v1/me/recovery-links");
     sign_in_attempts(server, ledger, advertised).await?;
     let response = server
         .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)

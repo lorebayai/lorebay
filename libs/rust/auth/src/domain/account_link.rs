@@ -1,0 +1,129 @@
+use std::fmt::{self, Debug, Formatter};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, Utc};
+use lorebay_http::{RateLimitReservation, RateLimitStore};
+use lorebay_types::{HashKey, Secret};
+use sea_orm::{DatabaseTransaction, DbErr};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::account_deletion::account_is_live_in;
+use crate::entity::{account, account_link};
+use crate::rate_limit::{FixedRateLimit, reserve_address_email};
+use crate::repository::account::AccountRepository;
+use crate::repository::account_email_change::AccountEmailChangeRepository;
+use crate::repository::account_link::AccountLinkRepository;
+use crate::{AccountEmail, account_language_in};
+
+pub(crate) const RECOVERY: &str = "recovery";
+// Codes need 256 random bits of entropy.
+const CODE_BYTES: usize = 32;
+const RECOVERY_LABEL: &str = "account-link.recovery";
+
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct IssueLink<'a> {
+    pub account: &'a account::Model,
+    pub address_key: &'a str,
+    pub hash_key: &'a HashKey,
+    pub expires_at: DateTime<Utc>,
+    pub now: DateTime<Utc>,
+    pub limiter: &'a dyn RateLimitStore,
+    pub window: &'a FixedRateLimit,
+}
+
+pub(crate) async fn issue_in(
+    tx: &DatabaseTransaction,
+    input: IssueLink<'_>,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> anyhow::Result<Option<AccountEmail>> {
+    let Some(address) = input.account.email.as_ref() else {
+        return Ok(None);
+    };
+    if !reserve_address_email(
+        tx,
+        input.hash_key,
+        input.limiter,
+        input.window,
+        (input.address_key, reservations),
+    )
+    .await?
+    {
+        return Ok(None);
+    }
+    let mut bytes = [0; CODE_BYTES];
+    getrandom::fill(&mut bytes)?;
+    let code = Secret::from(URL_SAFE_NO_PAD.encode(bytes));
+    AccountLinkRepository { connection: tx }
+        .replace(account_link::Model {
+            account_id: input.account.id,
+            purpose: RECOVERY.into(),
+            code_hash: input.hash_key.keyed_hash(RECOVERY_LABEL, code.expose()),
+            expires_at: input.expires_at.fixed_offset(),
+            created_at: input.now.fixed_offset(),
+            updated_at: input.now.fixed_offset(),
+        })
+        .await?;
+    Ok(Some(
+        AccountEmail::builder()
+            .address(address.clone())
+            .code(code)
+            .expires_at(input.expires_at)
+            .language(account_language_in(tx, input.account.id).await?)
+            .time_zone(input.account.time_zone.clone())
+            .build(),
+    ))
+}
+
+pub(crate) async fn take_in(
+    tx: &DatabaseTransaction,
+    key: &HashKey,
+    code: &Secret<String>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<account_link::Model>> {
+    let links = AccountLinkRepository { connection: tx };
+    let hash = key.keyed_hash(RECOVERY_LABEL, code.expose());
+    let Some(link) = links.by_hash(RECOVERY, &hash).await? else {
+        return Ok(None);
+    };
+    let Some(account) = (AccountRepository { connection: tx })
+        .lock_for_no_key_update(link.account_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if account.stopped_at.is_some() || !account_is_live_in(tx, account.id).await? {
+        return Ok(None);
+    }
+    Ok(links.take(&link, now.fixed_offset()).await?.then_some(link))
+}
+
+pub(crate) async fn end_in(
+    tx: &DatabaseTransaction,
+    account: Uuid,
+    purposes: &[&str],
+) -> Result<(), DbErr> {
+    AccountLinkRepository { connection: tx }
+        .end(account, purposes)
+        .await
+}
+
+pub(crate) async fn end_password_links_in(
+    tx: &DatabaseTransaction,
+    account: Uuid,
+) -> Result<(), DbErr> {
+    end_in(tx, account, &[RECOVERY]).await?;
+    AccountEmailChangeRepository { connection: tx }
+        .delete_by_account(account)
+        .await
+}
+
+impl Debug for IssueLink<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IssueLink")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}

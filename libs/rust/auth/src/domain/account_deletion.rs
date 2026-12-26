@@ -353,6 +353,7 @@ async fn record_deletion_start(
     change_id: Uuid,
     changes: &[account_change::Model],
 ) -> Result<(), AccountDeletionError> {
+    super::account_link::end_in(transaction, account_id, &[super::account_link::RECOVERY]).await?;
     let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
     let change_repo = AccountChangeRepository::builder()
         .connection(transaction)
@@ -657,6 +658,7 @@ async fn delete_account_rows(
         .build()
         .delete_by_account(account_id)
         .await?;
+    super::account_link::end_in(transaction, account_id, &[super::account_link::RECOVERY]).await?;
     accounts.delete(account_id).await?;
     Ok(())
 }

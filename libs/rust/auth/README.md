@@ -4,8 +4,7 @@
 `signing_keys` job, routes and migrations. `AccountStore` holds Host sign-ins;
 `UsersFileAccounts` supplies the OSS password adapter. `AccountInbound` handles
 account creation, email, session ends, second-step passes, deletion and events in-process, with Host write forms for email, session ends, passes and events.
-`default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants.
-`default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
+`default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants. `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
 `SignUpPolicy` and `Settings`. `profile_routes()` serves `profile` GET/PATCH; `appearance_routes()` serves `appearance` GET/PATCH.
 
@@ -16,7 +15,8 @@ stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
 | `session_routes()` | Internal refresh, username acceptance and sign-in attempts, requiring a key. |
 | `setup_link_routes(state)` | Internal reads and confirm requests under `sign_in`. Original codes read signed out. Confirm codes work once for that account within `sign_in.advanced.links.confirm` while the setup link lives. |
 | `server_account_routes()` | `POST /server/accounts/{account}/setup-links` resets a sign-in; a Host gates it by `server_settings`. |
-| `create_session_route()` | Internal `POST /me/sessions` for `password`/`hosted`. Hosted sign-in reuses a live session or records an outside bearer; under `recovery`, `password_route()` (Internal `PATCH /me/password`) takes the reference its first use records. Verification exposes immutable `Verified.qualifying_sign_in` from password sign-in or the issuer's first-use claims. Session and identity routes mount on both listeners (`/me/sessions`, `/me/identities`). |
+| `create_session_route()` | Internal `POST /me/sessions` for `password`/`hosted`/`recovery`. Database recovery consumes its emailed code once and returns the reference and original deadline; it is never a fresh sign-in. Hosted sign-in reuses a live session or records an outside bearer; under `recovery`, `password_route()` (Internal `PATCH /me/password`) takes the reference its first use records. Verification exposes immutable `Verified.qualifying_sign_in` from password sign-in or the issuer's first-use claims. Session and identity routes mount on both listeners (`/me/sessions`, `/me/identities`). |
+| `recovery_link_route()` | Internal `POST /me/recovery-links` sends a one-time link only to a live account's confirmed address, with the same answer and write window for every address. Database recovery requires an `AccountMail` sender; the server binds it only where the notifier offers Security email. |
 | `create_account_route()` | Internal `POST /me/account` creates a database account and session from a live setup link. `BotCheckConfig` selects Turnstile or hCaptcha; `bot_check_route()` verifies tokens for hosted flows. |
 | `consent_request_routes()` | Internal browser-only. |
 | `link_routes()` | Both Web API listeners under `short_links`. |

@@ -16,6 +16,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(account()).await?;
         manager.create_table(account_password()).await?;
+        create_account_link_table(manager).await?;
         create_previous_email_table(manager).await?;
         create_email_change_table(manager).await?;
         manager.create_table(account_change()).await?;
@@ -677,4 +678,43 @@ fn device() -> TableCreateStatement {
                 .to(Account::Table, Account::Id),
         )
         .to_owned()
+}
+
+async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_table(
+            Table::create()
+                .table(AccountLink::Table)
+                .col(uuid(AccountLink::AccountId))
+                .col(text(AccountLink::Purpose))
+                .col(text_uniq(AccountLink::CodeHash))
+                .col(timestamp_with_time_zone(AccountLink::ExpiresAt))
+                .col(timestamp_with_time_zone(AccountLink::CreatedAt))
+                .col(timestamp_with_time_zone(AccountLink::UpdatedAt))
+                .primary_key(
+                    Index::create()
+                        .name("account_link_pkey")
+                        .col(AccountLink::AccountId)
+                        .col(AccountLink::Purpose),
+                )
+                .check((
+                    "account_link_purpose_check",
+                    Expr::col(AccountLink::Purpose).is_in(["recovery"]),
+                ))
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("account_link_account_id_fkey")
+                        .from(AccountLink::Table, AccountLink::AccountId)
+                        .to(Account::Table, Account::Id),
+                )
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(index(
+            "account_link_expires_at_idx",
+            AccountLink::Table,
+            [AccountLink::ExpiresAt],
+        ))
+        .await
 }

@@ -20,6 +20,7 @@ pub(crate) mod account_change;
 pub(crate) mod account_deletion;
 pub(crate) mod account_email_change;
 pub(crate) mod account_identity;
+pub(crate) mod account_link;
 pub(crate) mod account_password;
 pub(crate) mod account_person;
 pub(crate) mod account_previous_email;

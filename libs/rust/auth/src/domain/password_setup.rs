@@ -12,7 +12,7 @@ use super::account::account_scoped_record;
 use super::password_change::{
     PasswordChangeError, ended_counts_of, password_refusal, session_refusal,
 };
-use super::session::{SessionCreated, SessionError, write_session_and_device};
+use super::session::{SessionCreated, SessionError, SessionStart, write_session_and_device};
 use super::write::{PreparedWrite, finish_write};
 use crate::account_store::EndedCounts;
 use crate::database_accounts::{PasswordSet, PreparedPassword, prepare_password, set_password_in};
@@ -90,6 +90,7 @@ pub(crate) async fn reset_sign_in(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
 ) -> anyhow::Result<()> {
+    super::account_link::end_password_links_in(transaction, account_id).await?;
     AccountPasswordRepository::builder()
         .connection(transaction)
         .build()
@@ -154,9 +155,15 @@ async fn set_in_write(
     let ended = end_every_sign_in(state, transaction, account_id)
         .await
         .map_err(session_refusal)?;
-    let session = write_session_and_device(state, transaction, account_id, device, (None, None))
-        .await
-        .map_err(session_refusal)?;
+    let session = write_session_and_device(
+        state,
+        transaction,
+        account_id,
+        device,
+        SessionStart::builder().build(),
+    )
+    .await
+    .map_err(session_refusal)?;
     append_password_changed(state, transaction, account_id, &ended).await?;
     Ok(set_up(account_id, ended_counts_of(&ended), session))
 }

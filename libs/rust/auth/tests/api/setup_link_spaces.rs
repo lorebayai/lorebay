@@ -16,6 +16,7 @@ use lorebay_core::{
     change_space_role_cap, create_space_as_owner, read_role, remove_person, remove_space_member,
 };
 use lorebay_database::begin_read;
+use lorebay_http::RateLimitStore;
 use lorebay_types::Secret;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -442,8 +443,14 @@ impl Team {
             .bind(
                 state.database.clone(),
                 &state.config,
-                &state.settings.password,
-                state.clock.clone(),
+                &state.settings,
+                (
+                    state.clock.clone(),
+                    self.harness
+                        .parts
+                        .get::<Arc<dyn RateLimitStore>>()
+                        .context("missing RateLimitStore")?,
+                ),
             )
             .await?;
         // The store holds the library weakly, so it lives to the end of this creation.

@@ -23,6 +23,7 @@ base64.workspace = true
 clap.workspace = true
 futures-util.workspace = true
 http-body.workspace = true
+jiff.workspace = true
 hyper-rustls = { workspace = true, features = ["aws-lc-rs", "http1", "rustls-platform-verifier", "tls12"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1"] }
 lorebay-audit.workspace = true
@@ -59,7 +60,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
-jiff.workspace = true
 jsonwebtoken.workspace = true
 lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-server = { path = ".", features = ["sqlite", "postgres"] }

@@ -8,6 +8,7 @@ use super::events::{AccountEvent, AccountEventKind, append_account_event};
 use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_inactive_account;
+use crate::domain::account_link::{self, RECOVERY};
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account;
 use crate::previous_email::keep_previous_account_address;
@@ -83,6 +84,8 @@ impl AccountInbound {
             .await?
             .ok_or(InboundError::NotFound)?;
         refuse_inactive_account(transaction, account_id).await?;
+
+        account_link::end_in(transaction, account_id, &[RECOVERY]).await?;
 
         let key = address_key(&self.state.identity.hash_key, &email);
         let same_address = account.email_key.as_deref() == Some(key.as_str());

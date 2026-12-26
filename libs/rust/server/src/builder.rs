@@ -64,6 +64,7 @@ use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, fmt, registry};
 use utoipa::openapi::OpenApi;
 
+use crate::account_mail::ServerAccountMail;
 use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
 use crate::confirm_link::ServerConfirmLinkReader;
@@ -924,6 +925,7 @@ impl ServerBuilder {
         let erasure = self.open_live(database, blobs, &root, hub_stop).await?;
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
+        insert_rate_limit_store(&mut self.parts, database)?;
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
             let clock = self
                 .parts
@@ -937,8 +939,13 @@ impl ServerBuilder {
                 .bind(
                     database.clone(),
                     &self.config.identity,
-                    &settings.password,
-                    clock,
+                    &settings,
+                    (
+                        clock,
+                        self.parts
+                            .get::<Arc<dyn RateLimitStore>>()
+                            .context("missing RateLimitStore")?,
+                    ),
                 )
                 .await?;
         }
@@ -955,7 +962,6 @@ impl ServerBuilder {
         reapply_journal(database, blobs.as_ref(), erasure)
             .await
             .context("could not re-apply the erasure journal")?;
-        insert_rate_limit_store(&mut self.parts, database)?;
         server_setting::initialize(database, &self.parts).await?;
         register_log_positions(&self.parts, database).await?;
         let clock = self
@@ -1099,6 +1105,22 @@ impl ServerBuilder {
                 .get::<Arc<dyn AccountStore>>()
                 .unwrap_or_else(default_account_store);
             if let Some(accounts) = store.clone().database_accounts() {
+                let notifier = self
+                    .parts
+                    .get::<Arc<dyn Notifier>>()
+                    .context("missing Notifier")?;
+                if notifier.capabilities().offers_email(EmailClass::Security) {
+                    let bases = self.parts.get::<Bases>().context("missing Bases")?;
+                    let catalogs = self
+                        .parts
+                        .get::<Arc<Catalogs>>()
+                        .context("missing Catalogs")?;
+                    accounts.bind_mail(Arc::new(ServerAccountMail {
+                        notifier,
+                        web_base: bases.web.clone(),
+                        catalogs,
+                    }))?;
+                }
                 self.parts.insert(accounts);
             }
             self.parts.insert(store);

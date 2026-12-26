@@ -13,6 +13,7 @@ pub const OSS_TABLES: &[&str] = &[
     "account_change",
     "account_deletion",
     "account_email_change",
+    "account_link",
     "account_identity",
     "account_password",
     "account_person",

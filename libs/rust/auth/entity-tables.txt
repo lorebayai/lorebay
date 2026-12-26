@@ -1,6 +1,7 @@
 account
 account_change
 account_deletion
+account_link
 account_email_change
 account_identity
 account_password

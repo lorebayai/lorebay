@@ -42,6 +42,8 @@ pub enum Relation {
     AccountEmailChange,
     #[sea_orm(has_many = "super::account_identity::Entity")]
     AccountIdentity,
+    #[sea_orm(has_many = "super::account_link::Entity")]
+    AccountLink,
     #[sea_orm(has_one = "super::account_password::Entity")]
     AccountPassword,
     #[sea_orm(has_many = "super::account_person::Entity")]
@@ -75,6 +77,12 @@ impl Related<super::account_email_change::Entity> for Entity {
 impl Related<super::account_identity::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AccountIdentity.def()
+    }
+}
+
+impl Related<super::account_link::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AccountLink.def()
     }
 }
 

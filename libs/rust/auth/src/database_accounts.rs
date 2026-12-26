@@ -1,6 +1,6 @@
 use std::fmt::Display;
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use argon2::Params;
@@ -20,29 +20,37 @@ use tokio::task::spawn_blocking;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use crate::account_store::{refuse, refuse_change};
+use crate::account_store::refuse_change;
 use crate::domain::access::AccessError;
 use crate::domain::account::{NewAccountRow, create_database_account};
+use crate::domain::account_deletion::account_is_live_in;
 use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_link::{self, IssueLink};
 use crate::domain::password::{hash_password_with, password_cost, verify_password};
 use crate::domain::random_id;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::write::finish_write;
+use crate::rate_limit::FixedRateLimit;
 use crate::rate_limit::hash_key;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_password::AccountPasswordRepository;
+use crate::sign_up_policy::address::address_key;
 use crate::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, LinkedIdentity,
     NewAccount, OutsideIdentity, PasswordChangeReason, PasswordSettings, PasswordWay, SecondStep,
     WaysToSignIn, messages, normalized_address,
 };
+use crate::{AccountMail, Settings};
+use lorebay_http::{RateLimitReservation, RateLimitStore};
+use tokio::time::{Instant, timeout_at};
 
 /// Keeps local account credentials in the server's database.
 pub struct DatabaseAccounts {
     bound: OnceLock<BoundDatabase>,
     library: OnceLock<Weak<LibraryState>>,
+    mail: OnceLock<Arc<dyn AccountMail>>,
 }
 
 #[derive(Debug, Error)]
@@ -96,6 +104,7 @@ impl Default for DatabaseAccounts {
         Self {
             bound: OnceLock::new(),
             library: OnceLock::new(),
+            mail: OnceLock::new(),
         }
     }
 }
@@ -106,9 +115,10 @@ impl DatabaseAccounts {
         &self,
         database: Database,
         config: &Config,
-        rule: &PasswordSettings,
-        clock: Arc<dyn Clock>,
+        settings: &Settings,
+        (clock, rate_limits): (Arc<dyn Clock>, Arc<dyn RateLimitStore>),
     ) -> Result<()> {
+        let rule = &settings.password;
         let hash_key = hash_key(config)?;
         let cost = password_cost(&rule.hash)?;
         let dummy_hash = spawn_blocking(move || {
@@ -124,8 +134,18 @@ impl DatabaseAccounts {
                 dummy_hash,
                 password_checks: Arc::new(Semaphore::new(rule.hash.checks_at_once)),
                 rule: rule.clone(),
+                recovery_lifetime: settings.links.recovery,
+                email_window: settings.email_address_window.clone(),
+                rate_limits,
             })
             .map_err(|_| anyhow!("database accounts are already bound"))
+    }
+
+    /// Enables emailed recovery before discovery reads the store's capabilities.
+    pub fn bind_mail(&self, mail: Arc<dyn AccountMail>) -> Result<()> {
+        self.mail
+            .set(mail)
+            .map_err(|_| anyhow!("account mail is already bound"))
     }
 
     /// Shares the server's write adapters without retaining its caller resolver.
@@ -209,16 +229,117 @@ impl DatabaseAccounts {
     }
 }
 
+impl DatabaseAccounts {
+    async fn recover(&self, email: &str) -> Result<()> {
+        let mail = self
+            .mail
+            .get()
+            .context("account mail is not configured")?
+            .clone();
+        let bound = self.database()?;
+        let library = self
+            .library
+            .get()
+            .and_then(Weak::upgrade)
+            .context("database account write adapters are not bound")?;
+        let Some(email) = normalized_address(email) else {
+            return Ok(());
+        };
+        let key = address_key(&bound.hash_key, &email);
+        let tx = bound.database.begin_write().await?;
+        let deadline = Instant::now() + bound.database.write_time();
+        let mut reservations = Vec::new();
+        let result = timeout_at(
+            deadline,
+            bound.prepare_recovery(&tx, &key, &mut reservations),
+        )
+        .await
+        .map_err(|_| anyhow::Error::from(lorebay_database::DatabaseTimeout))
+        .and_then(|result| result);
+        let outcome = match result {
+            Ok(email) => library.finish_write(tx, &[], None).await.map(|()| email),
+            Err(error) => {
+                if tx.rollback().await.is_err() {
+                    tracing::warn!("could not roll back recovery link");
+                }
+                Err(error)
+            }
+        };
+        if outcome.is_err() {
+            for reservation in reservations {
+                if bound
+                    .rate_limits
+                    .release_reservation(reservation)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("could not release account link attempt");
+                }
+            }
+        }
+        if let Some(email) = outcome? {
+            tokio::spawn(async move {
+                mail.send(email).await;
+            });
+        }
+        Ok(())
+    }
+}
+
+impl BoundDatabase {
+    async fn prepare_recovery(
+        &self,
+        tx: &DatabaseTransaction,
+        key: &str,
+        reservations: &mut Vec<RateLimitReservation>,
+    ) -> Result<Option<crate::AccountEmail>> {
+        let accounts = AccountRepository { connection: tx };
+        let Some(account) = accounts.by_verified_email_key(key).await? else {
+            return Ok(None);
+        };
+        let Some(account) = accounts.lock_for_no_key_update(account.id).await? else {
+            return Ok(None);
+        };
+        if account.stopped_at.is_some()
+            || account.email_key.as_deref() != Some(key)
+            || account.email_verified_at.is_none()
+            || !account_is_live_in(tx, account.id).await?
+        {
+            return Ok(None);
+        }
+        let now = DateTime::<Utc>::from(self.clock.now());
+        let expires_at = now + self.recovery_lifetime;
+        account_link::issue_in(
+            tx,
+            IssueLink::builder()
+                .account(&account)
+                .address_key(key)
+                .hash_key(&self.hash_key)
+                .expires_at(expires_at)
+                .now(now)
+                .limiter(self.rate_limits.as_ref())
+                .window(&self.email_window)
+                .build(),
+            reservations,
+        )
+        .await
+    }
+}
+
 impl AccountStore for DatabaseAccounts {
     fn capabilities(&self) -> AccountStoreCapabilities {
+        let mut features = vec![
+            AccountFeature::SignUp,
+            AccountFeature::Password,
+            AccountFeature::EmailVerified,
+            AccountFeature::UsernameChange,
+            AccountFeature::SetupLinks,
+        ];
+        if self.mail.get().is_some() {
+            features.push(AccountFeature::Recovery);
+        }
         AccountStoreCapabilities::builder()
-            .features(vec![
-                AccountFeature::SignUp,
-                AccountFeature::Password,
-                AccountFeature::EmailVerified,
-                AccountFeature::UsernameChange,
-                AccountFeature::SetupLinks,
-            ])
+            .features(features)
             .confirmation_link(false)
             .build()
     }
@@ -276,6 +397,7 @@ impl AccountStore for DatabaseAccounts {
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
         match flow {
             AccountFlow::SessionToken | AccountFlow::SignUp => Some(FlowMode::Run),
+            AccountFlow::Recovery if self.mail.get().is_some() => Some(FlowMode::Run),
             _ => None,
         }
     }
@@ -356,9 +478,9 @@ impl AccountStore for DatabaseAccounts {
     fn start_recovery<'a>(
         &'a self,
         _credential: Option<&'a Secret<String>>,
-        _email: &'a str,
+        email: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
-        refuse()
+        self.recover(email).boxed()
     }
 
     fn ways_to_sign_in<'a>(
@@ -468,6 +590,7 @@ async fn set_locked_password_in(
         now.max(former + TimeDelta::milliseconds(1))
     });
     passwords.upsert(account_id, &prepared.hash, set_at).await?;
+    account_link::end_password_links_in(transaction, account_id).await?;
     Ok(PasswordSet::Changed)
 }
 
@@ -522,6 +645,9 @@ struct BoundDatabase {
     dummy_hash: Secret<String>,
     password_checks: Arc<Semaphore>,
     rule: PasswordSettings,
+    recovery_lifetime: Duration,
+    email_window: FixedRateLimit,
+    rate_limits: Arc<dyn RateLimitStore>,
 }
 
 pub(crate) fn password_rule(
