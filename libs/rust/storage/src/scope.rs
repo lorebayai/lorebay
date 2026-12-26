@@ -14,8 +14,12 @@ use uuid::Uuid;
 
 use crate::entity::scope_keys::{self, Column, Entity};
 use crate::erasure::{key_tombstones, refuse_tombstones};
-use crate::keys::{KEY_LEN, framed, key_call, random_key, storage_error, unwrap_bytes, wrap_bytes};
-use crate::{KeyMaterial, KeyProvider, KeyProviderError, RootCache, StorageError, WrappedKey};
+use crate::keys::{
+    KEY_LEN, call_error, framed, key_call, random_key, storage_error, unwrap_bytes, wrap_bytes,
+};
+use crate::{
+    KeyMaterial, KeyProvider, KeyProviderError, RootCache, Settings, StorageError, WrappedKey,
+};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ObjectKind {
@@ -66,6 +70,7 @@ pub struct ScopeKeys {
     provider: Arc<dyn KeyProvider>,
     cache: RootCache,
     clock: Arc<dyn Clock>,
+    settings: Settings,
 }
 
 impl Location {
@@ -177,12 +182,18 @@ impl ScopeKey {
 
 impl ScopeKeys {
     /// Starts the root-cache sweep on the current Tokio runtime.
-    pub fn new(database: Database, provider: Arc<dyn KeyProvider>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        database: Database,
+        provider: Arc<dyn KeyProvider>,
+        clock: Arc<dyn Clock>,
+        settings: &Settings,
+    ) -> Self {
         Self {
             database,
-            cache: RootCache::new(provider.clone(), clock.clone()),
+            cache: RootCache::new(provider.clone(), clock.clone(), settings),
             provider,
             clock,
+            settings: *settings,
         }
     }
 
@@ -384,9 +395,10 @@ impl ScopeKeys {
     ) -> Result<scope_keys::Model, StorageError> {
         let scope = chain.0[index];
         let context = scope.context();
-        let generated = key_call(|| self.provider.generate(&context))
+        let limit = self.settings.provider_timeout;
+        let generated = key_call(limit, || self.provider.generate(&context))
             .await
-            .map_err(storage_error)?;
+            .map_err(|error| call_error(error, &self.settings))?;
         if generated.key.expose().len() != KEY_LEN {
             return Err(storage_error(KeyProviderError::InvalidKey));
         }

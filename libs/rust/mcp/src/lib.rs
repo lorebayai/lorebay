@@ -38,6 +38,7 @@ use error::{ToolError, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
 pub use address::verify_call;
+pub use capacity::*;
 pub use mcp_tool::*;
 pub use messages::*;
 pub use routes::*;
@@ -254,7 +255,10 @@ impl McpServer {
             .as_ref()
             .and_then(|value| value.get("replayed"))
             == Some(&Value::Bool(true));
+        // Feed reads never consume arrivals or run session delivery, for direct or shared callers.
+        let skip_extras = tool.definition.name.as_ref() == "list_feed";
         if !is_private_replay
+            && !skip_extras
             && caller.agent.is_some()
             && result.is_error != Some(true)
             && let Some(target) = target
@@ -264,6 +268,7 @@ impl McpServer {
                 .await;
         }
         if !is_private_replay
+            && !skip_extras
             && caller.agent.is_some()
             && result.is_error != Some(true)
             && !skip_arrivals
@@ -422,7 +427,8 @@ impl McpServer {
         request: CallToolRequestParams,
         target: &mut Option<catalog::OwnedCallTarget>,
     ) -> Result<CallToolResult, ToolError> {
-        let (agent, session) = selectors(tool, caller, request.arguments.as_ref())?;
+        let named = self.tools.unknown_fields_named();
+        let (agent, session) = selectors(tool, (caller, named), request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
         // Before anything is selected, recorded or told, as a refused namespace writes nothing.
@@ -610,12 +616,16 @@ impl McpServer {
                 {
                     *target = Some(catalog::OwnedCallTarget::Space(space.clone()));
                 }
-                let kept = self.state.settings().core.write_replay;
+                let settings = self.state.settings();
                 let arguments = Arguments::parse(
                     caller,
                     &tool.definition,
                     request.arguments,
-                    (resolved_space, kept),
+                    (
+                        resolved_space,
+                        settings.core.pages,
+                        settings.core.write_replay,
+                    ),
                 )?;
                 tools::call(&self.state, &self.streams, caller, *name, arguments).await
             }
@@ -826,11 +836,11 @@ fn tool_origin(tool: &RegisteredTool) -> ToolOrigin {
 
 fn selectors<'a>(
     tool: &RegisteredTool,
-    caller: &Caller,
+    (caller, unknown_named): (&Caller, usize),
     arguments: Option<&'a JsonObject>,
 ) -> Result<(Option<&'a str>, Option<&'a str>), ToolError> {
     if tool_origin(tool) != ToolOrigin::HostExtension {
-        arguments::validate_schema(tool, caller, arguments)?;
+        arguments::validate_schema(tool, caller, arguments, unknown_named)?;
     } else {
         let errors = ["agent_id", "session_id"]
             .into_iter()
@@ -950,6 +960,7 @@ struct PoolTimeout(Arc<AtomicBool>, Arc<Mutex<Option<String>>>);
 
 mod address;
 mod arguments;
+mod capacity;
 mod catalog;
 mod error;
 mod idempotency;

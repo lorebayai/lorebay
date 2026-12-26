@@ -25,7 +25,6 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
 use crate::repository::account_person::AccountPersonRepository;
 
-const PASS_CONCURRENCY: usize = 8;
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 pub(crate) async fn run_job(context: &JobContext) -> Result<()> {
@@ -76,11 +75,14 @@ async fn run_pass(context: &JobContext, state: &AuthState) {
         }
     };
     stream::iter(changes)
-        .for_each_concurrent(PASS_CONCURRENCY, |change| async move {
-            if let Err(error) = process_change(context, state, change.id).await {
-                tracing::error!(%error, change_id = %change.id, "account change failed");
-            }
-        })
+        .for_each_concurrent(
+            state.settings.account_changes_at_once,
+            |change| async move {
+                if let Err(error) = process_change(context, state, change.id).await {
+                    tracing::error!(%error, change_id = %change.id, "account change failed");
+                }
+            },
+        )
         .await;
 }
 

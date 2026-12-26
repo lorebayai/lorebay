@@ -93,7 +93,7 @@ function LiveTasks({
     <FoldRow
       className={styles.fold}
       defaultOpen={defaultOpen}
-      label={t("ui.goals.spanStrip.liveTasks", {
+      label={t("ui.goalCards.spanStrip.liveTasks", {
         number: tasks.length,
         count: formats.number(tasks.length),
       })}
@@ -122,7 +122,7 @@ function Spend({ value }: { value: SpanStripSpend }) {
   const t = useTranslations();
   const formats = useFormats();
   if (value.amount === null) {
-    return <>{t("ui.goals.spanStrip.spendNothingReported")}</>;
+    return <>{t("ui.goalCards.spanStrip.spendNothingReported")}</>;
   }
   const mono = (chunks: ReactNode) => (
     <span className={styles.mono}>{chunks}</span>
@@ -137,8 +137,8 @@ function Spend({ value }: { value: SpanStripSpend }) {
       <>
         {t.rich(
           value.soFar
-            ? "ui.goals.spanStrip.spendUnitSoFar"
-            : "ui.goals.spanStrip.spendUnit",
+            ? "ui.goalCards.spanStrip.spendUnitSoFar"
+            : "ui.goalCards.spanStrip.spendUnit",
           { amount, unit, mono, v: bdi },
         )}
       </>
@@ -149,7 +149,7 @@ function Spend({ value }: { value: SpanStripSpend }) {
     minimumFractionDigits: 0,
   });
   if (!value.soFar) return <span className={styles.mono}>{amount}</span>;
-  return <>{t.rich("ui.goals.spanStrip.spendSoFar", { amount, mono })}</>;
+  return <>{t.rich("ui.goalCards.spanStrip.spendSoFar", { amount, mono })}</>;
 }
 
 function PeriodCell({
@@ -169,7 +169,7 @@ function PeriodCell({
     : undefined;
   const failure = failed > 0 && (
     <Failure>
-      {t("ui.goals.spanStrip.failedCount", {
+      {t("ui.goalCards.spanStrip.failedCount", {
         number: failed,
         count: formats.number(failed),
       })}
@@ -187,7 +187,9 @@ function PeriodCell({
         <VisuallyHidden>{period.headline}</VisuallyHidden>
       ) : (
         <p className={styles.headline}>
-          {period.live && <small>{t("ui.goals.spanStrip.nowPrefix")}</small>}
+          {period.live && (
+            <small>{t("ui.goalCards.spanStrip.nowPrefix")}</small>
+          )}
           {period.headline}
         </p>
       )}
@@ -195,7 +197,7 @@ function PeriodCell({
       {compact && !period.live ? (
         <p className={styles.tally}>
           <span>
-            {t.rich("ui.goals.spanStrip.endedCompact", {
+            {t.rich("ui.goalCards.spanStrip.endedCompact", {
               number: period.tasksEnded,
               count: formats.number(period.tasksEnded),
               mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
@@ -203,7 +205,7 @@ function PeriodCell({
           </span>
           {failure}
           <span className={styles.mono}>
-            {t.rich("ui.goals.spanStrip.checksCompact", {
+            {t.rich("ui.goalCards.spanStrip.checksCompact", {
               passed: formats.number(period.checks.passed),
               total: formats.number(period.checks.total),
               sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
@@ -217,14 +219,14 @@ function PeriodCell({
               <>
                 {failure}
                 {failed > 0 && " · "}
-                {t("ui.goals.spanStrip.liveCount", {
+                {t("ui.goalCards.spanStrip.liveCount", {
                   number: liveTasks?.length ?? 0,
                   count: formats.number(liveTasks?.length ?? 0),
                 })}
               </>
             ) : (
               <>
-                {t("ui.goals.spanStrip.tasksEnded", {
+                {t("ui.goalCards.spanStrip.tasksEnded", {
                   number: period.tasksEnded,
                   count: formats.number(period.tasksEnded),
                 })}
@@ -234,7 +236,7 @@ function PeriodCell({
             )}
           </span>
           <span>
-            {t.rich("ui.goals.spanStrip.checks", {
+            {t.rich("ui.goalCards.spanStrip.checks", {
               passed: formats.number(period.checks.passed),
               total: formats.number(period.checks.total),
               mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
@@ -318,7 +320,7 @@ function DatedPeriods({
 
   return (
     <div
-      aria-label={t("ui.goals.spanStrip.periodsLabel", { goalName })}
+      aria-label={t("ui.goalCards.spanStrip.periodsLabel", { goalName })}
       className={styles.scroll}
       ref={scroller}
       role="region"
@@ -367,7 +369,7 @@ function LiveSummary({
       </div>
       <ul
         className={styles.marks}
-        aria-label={t("ui.goals.spanStrip.marksLabel", {
+        aria-label={t("ui.goalCards.spanStrip.marksLabel", {
           periodNumber: periods.length,
           periodCount: formats.number(periods.length),
           failedNumber: failed.length,
@@ -388,12 +390,12 @@ function LiveSummary({
             >
               <VisuallyHidden>
                 {period.live
-                  ? t("ui.goals.spanStrip.markLive", {
+                  ? t("ui.goalCards.spanStrip.markLive", {
                       range: period.range,
                       passed: formats.number(period.checks.passed),
                       total: formats.number(period.checks.total),
                     })
-                  : t("ui.goals.spanStrip.markEnded", {
+                  : t("ui.goalCards.spanStrip.markEnded", {
                       range: period.range,
                       taskNumber: period.tasksEnded,
                       taskCount: formats.number(period.tasksEnded),
@@ -412,7 +414,7 @@ function LiveSummary({
         <span>{firstDate ?? periods[0]?.range}</span>
         {live && (
           <span>
-            {t.rich("ui.goals.spanStrip.nowHeadline", {
+            {t.rich("ui.goalCards.spanStrip.nowHeadline", {
               headline: live.headline,
               v: (chunks) => <bdi>{chunks}</bdi>,
             })}
@@ -424,7 +426,7 @@ function LiveSummary({
           <Failure>
             {failed
               .map((period) =>
-                t("ui.goals.spanStrip.failedPeriod", {
+                t("ui.goalCards.spanStrip.failedPeriod", {
                   range: period.range,
                   number: failedCount(period),
                   count: formats.number(failedCount(period)),

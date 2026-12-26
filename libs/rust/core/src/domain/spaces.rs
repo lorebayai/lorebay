@@ -1017,7 +1017,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let call = CallContext {
         caller,
         operation: SESSION_START_OPERATION.into(),
@@ -1056,7 +1056,7 @@ async fn space_page(
     q: Option<&TaskKeyword>,
     (view, operation): (SpaceView, &'static str),
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let hash = space_cursor_scope(caller, q, view, None)?;
     let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;
@@ -1750,6 +1750,7 @@ async fn insert_space(
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
             next_person_request_number: Set(1),
+            next_decision_number: Set(1),
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
             state: Set("active".into()),
@@ -2106,7 +2107,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
         AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun, AnswerRequest,
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
-        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeAccountStop,
+        AskApproval, AskQuestion, BindAgentSession, BindGoal, CancelTask, ChangeAccountStop,
         ChangeAppearance, ChangeConnectTool, ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate,
         ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
         ChangePassword, ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags,
@@ -2144,6 +2145,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal
         | PursueGoal
+        | BindGoal
         | ReleaseGoal => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         AddPin | MovePin | RemovePin => {
             caller.person()?;

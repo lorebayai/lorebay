@@ -67,7 +67,6 @@ const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
 const BATCH: u64 = 100;
 const INDEX_BATCH: usize = 200;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
-const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// Builds export ZIPs and schedules expired bytes for deletion.
 pub struct BuildExportsJob;
@@ -166,7 +165,7 @@ impl Schedule<'_> {
         let removal = context.step(state.run_write(async |write| lapse_exports(write).await));
         let delay = match self.beside_builds(removal).await {
             Ok(true) => Duration::ZERO,
-            Ok(false) => EXPIRY_INTERVAL,
+            Ok(false) => context.clean_up_every(),
             Err(error) => {
                 tracing::warn!(%error, "could not clean up expired exports");
                 RETRY_DELAY
@@ -1649,7 +1648,7 @@ fn request_entry(
     goals: &HashMap<Uuid, String>,
 ) -> Result<Entry> {
     let values = (row.kind == "approval")
-        .then(|| approval_values(&row))
+        .then(|| approval_values(row.values.as_ref()))
         .transpose()?;
     let title = request_title(&row, goals);
     let key = row

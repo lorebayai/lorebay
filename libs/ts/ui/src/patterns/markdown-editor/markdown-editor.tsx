@@ -15,7 +15,7 @@ import {
 } from "../../primitives/segmented-control";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { partClassName } from "../../styles/part-class-name";
-import { MarkdownView } from "../markdown-view";
+import { MarkdownView, type MarkdownEntryLink } from "../markdown-view";
 import { EntryPicker, type MarkdownEditorEntry } from "./entry-picker";
 import { formatBold, formatLines, insertEntryLink } from "./format-markdown";
 import styles from "./markdown-editor.module.css";
@@ -27,6 +27,8 @@ export type MarkdownEditorProps = Omit<
   value: string;
   onValueChange: (value: string) => void;
   entries?: readonly MarkdownEditorEntry[];
+  /** Extra ID/slug links for Preview when stored bodies reference entries by keys outside `entries`. */
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   defaultMode?: "write" | "preview";
   placeholder?: string;
   readOnly?: boolean;
@@ -39,6 +41,7 @@ export function MarkdownEditor({
   value,
   onValueChange,
   entries = [],
+  entryLinks: suppliedEntryLinks,
   defaultMode = "write",
   placeholder,
   readOnly = false,
@@ -66,13 +69,14 @@ export function MarkdownEditor({
   );
   const entryLinks = useMemo(
     () =>
+      suppliedEntryLinks ??
       Object.fromEntries(
         validEntries.map(({ slug, name, path, href }) => [
           slug,
           { href, title: `${path} › ${name}` },
         ]),
       ),
-    [validEntries],
+    [suppliedEntryLinks, validEntries],
   );
 
   useLayoutEffect(() => {
@@ -107,15 +111,15 @@ export function MarkdownEditor({
         htmlFor={fieldId}
         data-required={required || undefined}
       >
-        {t("ui.patterns.markdownEditor.body")}
+        {t("ui.markdownEditor.markdownEditor.body")}
       </label>
       <p id={hintId} className={styles.hint}>
-        {t("ui.patterns.markdownEditor.hint")}
+        {t("ui.markdownEditor.markdownEditor.hint")}
       </p>
       <div className={styles.editor}>
         <div className={styles.bar}>
           <SegmentedControl
-            aria-label={t("ui.patterns.markdownEditor.mode")}
+            aria-label={t("ui.markdownEditor.markdownEditor.mode")}
             className={styles.mode}
             value={mode}
             onValueChange={(next) => {
@@ -126,10 +130,10 @@ export function MarkdownEditor({
             }}
           >
             <SegmentedControlItem className={styles.modeItem} value="write">
-              {t("ui.patterns.markdownEditor.write")}
+              {t("ui.markdownEditor.markdownEditor.write")}
             </SegmentedControlItem>
             <SegmentedControlItem className={styles.modeItem} value="preview">
-              {t("ui.patterns.markdownEditor.preview")}
+              {t("ui.markdownEditor.markdownEditor.preview")}
             </SegmentedControlItem>
           </SegmentedControl>
           <div
@@ -137,7 +141,7 @@ export function MarkdownEditor({
             className={styles.tools}
             data-overflow={hasMoreTools || undefined}
             role="group"
-            aria-label={t("ui.patterns.markdownEditor.formatting")}
+            aria-label={t("ui.markdownEditor.markdownEditor.formatting")}
           >
             <Button
               className={styles.tool}
@@ -151,7 +155,7 @@ export function MarkdownEditor({
                 formatLines(textRef.current, "## ", /^#{1,6}\s+/);
               }}
             >
-              {t("ui.patterns.markdownEditor.heading")}
+              {t("ui.markdownEditor.markdownEditor.heading")}
             </Button>
             <Button
               className={styles.tool}
@@ -159,17 +163,17 @@ export function MarkdownEditor({
               size="sm"
               variant="ghost"
               leadingIcon={Bold}
-              title={t("ui.patterns.markdownEditor.boldTitle")}
+              title={t("ui.markdownEditor.markdownEditor.boldTitle")}
               disabled={inactive}
               focusableWhenDisabled
               onClick={() => {
                 formatBold(
                   textRef.current,
-                  t("ui.patterns.markdownEditor.boldPlaceholder"),
+                  t("ui.markdownEditor.markdownEditor.boldPlaceholder"),
                 );
               }}
             >
-              {t("ui.patterns.markdownEditor.bold")}
+              {t("ui.markdownEditor.markdownEditor.bold")}
             </Button>
             <Button
               className={styles.tool}
@@ -183,7 +187,7 @@ export function MarkdownEditor({
                 formatLines(textRef.current, "- ", /^\s*([-*]|\d+[.)])\s+/);
               }}
             >
-              {t("ui.patterns.markdownEditor.list")}
+              {t("ui.markdownEditor.markdownEditor.list")}
             </Button>
             <EntryPicker
               entries={validEntries}
@@ -198,7 +202,7 @@ export function MarkdownEditor({
                   disabled={inactive}
                   focusableWhenDisabled
                 >
-                  {t("ui.patterns.markdownEditor.linkEntry")}
+                  {t("ui.markdownEditor.markdownEditor.linkEntry")}
                 </Button>
               }
               onOpen={() => {
@@ -220,7 +224,7 @@ export function MarkdownEditor({
                 }
                 insertEntryLink(textRef.current, selection, entry);
                 setAnnouncement(
-                  t("ui.patterns.markdownEditor.linked", {
+                  t("ui.markdownEditor.markdownEditor.linked", {
                     name: `\u2068${entry.name}\u2069`,
                   }),
                 );
@@ -254,7 +258,7 @@ export function MarkdownEditor({
                 event.preventDefault();
                 formatBold(
                   event.currentTarget,
-                  t("ui.patterns.markdownEditor.boldPlaceholder"),
+                  t("ui.markdownEditor.markdownEditor.boldPlaceholder"),
                 );
               }
             }}
@@ -271,7 +275,7 @@ export function MarkdownEditor({
               />
             ) : (
               <p className={styles.empty}>
-                {t("ui.patterns.markdownEditor.emptyPreview")}
+                {t("ui.markdownEditor.markdownEditor.emptyPreview")}
               </p>
             )}
           </div>

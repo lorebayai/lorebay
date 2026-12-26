@@ -731,10 +731,14 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("get_file_url", true),
     ("list_knowledge", true),
     ("get_goal", true),
+    ("get_goal_bearings", true),
+    ("get_goal_dead_ends", true),
+    ("get_goal_done_condition", true),
     ("list_goals", true),
     ("pursue_goal", false),
     ("join_goal", false),
     ("release_goal", false),
+    ("bind_goal", false),
     ("add_finding", false),
     ("add_round", false),
     ("revise_plan", false),
@@ -939,10 +943,12 @@ fn assert_request_card_metadata(resource: &Value) {
 }
 
 fn assert_agent_tools(tools: &[Value], core_count: usize) {
-    assert_eq!(tools.len(), core_count + 3);
+    assert_eq!(tools.len(), core_count + 4);
     assert_eq!(tools[core_count]["name"], "join_space");
     assert_eq!(tools[core_count + 1]["name"], "create_space");
     assert_eq!(tools[core_count + 2]["name"], "get_session_start");
+    assert_eq!(tools[core_count + 3]["name"], "list_feed");
+    assert_eq!(tools[core_count + 3]["annotations"]["readOnlyHint"], true);
     assert!(
         tools[core_count + 2]["description"]
             .as_str()

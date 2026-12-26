@@ -179,4 +179,4 @@ function AgentPage({
   );
 }
 
-export default withAreas(["agents", "requests", "widgets"], AgentPage);
+export default withAreas(["agents", "requests", "ui.widgets"], AgentPage);

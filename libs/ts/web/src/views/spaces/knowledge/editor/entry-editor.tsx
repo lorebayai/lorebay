@@ -43,6 +43,7 @@ import {
 } from "./entry-draft";
 import { knowledgeRootName } from "../review/review-model";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
+import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
@@ -128,12 +129,14 @@ function ConflictSection({
   initial,
   draft,
   phone,
+  entryLinks,
   onResolve,
 }: {
   conflict: { latest: EntryParts; who?: string; date: string };
   initial: Draft;
   draft: Draft;
   phone: boolean;
+  entryLinks: Readonly<Record<string, MarkdownEntryLink>>;
   onResolve: (keep: boolean) => void;
 }) {
   const t = useTranslations();
@@ -168,6 +171,7 @@ function ConflictSection({
         <DiffView
           path={draft.folder}
           title={draft.name}
+          entries={entryLinks}
           header="legend"
           surface="embedded"
           className={css.conflictDiff}
@@ -205,6 +209,7 @@ function ConflictSection({
           <DiffView
             path={draft.folder}
             title={draft.name}
+            entries={entryLinks}
             header="legend"
             surface="embedded"
             className={css.conflictDiff}
@@ -286,6 +291,7 @@ export function EntryEditor({
   availableFolders,
   today,
   entryHref,
+  entryLinks,
   impact,
   onConfirm,
   formId,
@@ -308,6 +314,7 @@ export function EntryEditor({
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   impact: ReturnType<typeof ruleImpact>;
   onConfirm: (draft: Draft) => void;
   formId: string;
@@ -416,13 +423,28 @@ export function EntryEditor({
   const linked = entries.flatMap(({ id, name, removed, proposed }) => {
     const href = entryHref(id);
     return href && !removed && !proposed
-      ? [{ slug: id, name, path: folderOf(id), href }]
+      ? [
+          {
+            slug: id,
+            name,
+            path: folderOf(id),
+            href: new URL(href, "https://lorebay.example.com").pathname,
+          },
+        ]
       : [];
   });
+  const markdownLinks =
+    entryLinks ??
+    Object.fromEntries(
+      linked.map(({ slug, name, path, href }) => [
+        slug,
+        { href, title: `${path} › ${name}` },
+      ]),
+    );
 
   const unfollowable = deadLinks(
     draft.body,
-    new Set(linked.map(({ slug }) => slug)),
+    new Set([...linked.map(({ slug }) => slug), ...Object.keys(markdownLinks)]),
   );
 
   return (
@@ -786,6 +808,7 @@ export function EntryEditor({
           initial={initial}
           draft={draft}
           phone={phone}
+          entryLinks={markdownLinks}
           onResolve={(keep) => {
             setRefusal(undefined);
             onResolveConflict?.(keep);
@@ -801,6 +824,7 @@ export function EntryEditor({
           update({ ...draft, body: cleaned.value });
         }}
         entries={linked}
+        entryLinks={markdownLinks}
         className={css.editorBody}
         required
       />

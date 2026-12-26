@@ -79,6 +79,9 @@ export type RuleStepUpModel = {
   waitsOnReader: boolean;
   target: { title: string; href?: string; objectKey?: string; space: string };
   inboxHref?: string;
+  knowledgeEntries?: Readonly<
+    Record<string, { readonly href: string; readonly title: string }>
+  >;
   changes: RuleStepUpChange[];
   released: string[];
   navigation: {

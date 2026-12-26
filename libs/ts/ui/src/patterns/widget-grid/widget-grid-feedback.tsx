@@ -22,7 +22,7 @@ export function useWidgetGridFeedback(
   undoLabel?: string,
 ) {
   const t = useTranslations();
-  const label = undoLabel ?? t("ui.patterns.widgetGrid.undo");
+  const label = undoLabel ?? t("ui.widgetPatterns.widgetGrid.undo");
   const toast = useRef<{ id: string; timer: number } | undefined>(undefined);
   const dismiss = useCallback(() => {
     const pending = toast.current;

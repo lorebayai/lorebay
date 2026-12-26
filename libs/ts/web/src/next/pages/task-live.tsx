@@ -4,7 +4,6 @@ import { notFound, redirect } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { readTaskOutline } from "../../api/outlines";
-import { listSpacePins } from "../../api/pins";
 import { readTask } from "../../api/tasks";
 import {
   DEFAULT_LIVE_VIEW_CHOICE,
@@ -30,7 +29,8 @@ import {
   SpacePageFailure,
 } from "./space-page";
 import type { TaskParams } from "./task";
-import { TaskLiveClient, type TaskLivePinState } from "./task-live-client";
+import { readRecordPin } from "../../server/record-pin-read";
+import { TaskLiveClient } from "./task-live-client";
 import { CHAPTER } from "./task-live-projection";
 
 export const generateMetadata = pageTitleMetadata("task");
@@ -61,39 +61,6 @@ async function readChapter(
   }
 }
 
-async function readTaskLivePin(
-  namespace: string,
-  space: string,
-  taskId: string,
-  reader: string,
-): Promise<TaskLivePinState | undefined> {
-  try {
-    let cursor: string | undefined;
-    do {
-      const answer = await call(listSpacePins, {
-        namespace,
-        space,
-        kind: "live_view",
-        limit: 100,
-        cursor,
-      });
-      const found = answer.items.find((item) => item.target.id === taskId);
-      if (found)
-        return {
-          pinned: true,
-          place: found.place,
-          pinnedBy:
-            found.pinned_by.id === reader ? undefined : found.pinned_by.name,
-        };
-      cursor = answer.next_cursor ?? undefined;
-    } while (cursor);
-    return { pinned: false };
-  } catch (error) {
-    if (error instanceof WebApiError && error.status !== 401) return undefined;
-    throw error;
-  }
-}
-
 async function readViewChoice(namespace: string): Promise<LiveViewChoice> {
   try {
     return await call(getLiveViewChoice, { namespace });
@@ -120,11 +87,12 @@ async function readTaskLivePage(
     task: detail.key,
   };
   const pinPromise = isReleased("pins", page.navigation.released)
-    ? readTaskLivePin(
+    ? readRecordPin(
         page.namespace.id,
         page.space.id,
+        "live_view",
         detail.task_id,
-        page.namespace.person_id ?? "",
+        page.namespace.person_id ?? page.space.caller_person,
       )
     : Promise.resolve(undefined);
   const choice = await readViewChoice(page.namespace.id);
@@ -218,7 +186,7 @@ async function TaskLivePage({
           }}
           webBase={host.bases.web}
           namespaceId={namespace.id}
-          reader={namespace.person_id ?? ""}
+          reader={namespace.person_id ?? space.caller_person}
           space={{
             role: space.role,
             name: space.name,
@@ -239,14 +207,16 @@ async function TaskLivePage({
 
 export default withAreas(
   [
-    "agents",
+    "ui.diffView",
     "ui.files",
-    "goals",
+    "ui.goalLive",
+    "ui.goals",
+    "web.goals",
     "knowledge",
-    "outlines",
+    "web.outlines",
     "requests",
     "spaces",
-    "tasks",
+    "web.tasks",
   ],
   TaskLivePage,
 );

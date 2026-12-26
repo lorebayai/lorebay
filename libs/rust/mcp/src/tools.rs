@@ -1,14 +1,14 @@
 use lorebay_core::{
-    AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
-    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews,
-    SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle,
-    TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
-    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, goals_to_file_under, list_arrivals_with_news, list_directory_people,
-    list_space_members, list_spaces_filtered, list_task_groups, plan_task, read_checkpoint,
-    read_review_outcome, read_space, read_task_by_id, read_task_history, read_task_outline_text,
-    read_task_verdict, read_verified_item, resolve_result_passages, resolve_verified_item_id,
-    return_task, review_task, take_over_task, verify_task,
+    AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
+    ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
+    SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome,
+    TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task, change_task,
+    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
+    goals_to_file_under, list_arrivals_with_news, list_directory_people, list_space_members,
+    list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
+    read_space, read_task_by_id, read_task_history, read_task_outline_text, read_task_verdict,
+    read_verified_item, resolve_result_passages, resolve_verified_item_id, return_task,
+    review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -48,6 +48,12 @@ pub(super) async fn call(
         ToolName::ListGoals => Box::pin(goals::list(state, caller, &arguments)).await,
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
+        ToolName::BindGoal => Box::pin(goals::bind(state, caller, &arguments)).await,
+        ToolName::GetGoalBearings => Box::pin(goals::bearings(state, caller, &arguments)).await,
+        ToolName::GetGoalDeadEnds => Box::pin(goals::dead_ends(state, caller, &arguments)).await,
+        ToolName::GetGoalDoneCondition => {
+            Box::pin(goals::done_condition(state, caller, &arguments)).await
+        }
         ToolName::ReleaseGoal => Box::pin(goals::release(state, caller, &arguments)).await,
         ToolName::AddFinding => Box::pin(goals::add_finding(state, caller, &arguments)).await,
         ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,
@@ -450,7 +456,7 @@ async fn tasks(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let query = arguments.tasks()?;
-    let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
+    let options = arguments.task_page()?;
     groups_response(list_task_groups(state, caller, &arguments.space_id()?, options, query).await?)
 }
 

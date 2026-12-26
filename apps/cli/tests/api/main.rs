@@ -17,6 +17,11 @@ mod context;
 mod current_namespace;
 mod device;
 mod exports;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require valid Feed cards and CLI output."
+)]
+mod feed;
 mod goals;
 mod login;
 mod namespaces;

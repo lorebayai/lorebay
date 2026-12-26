@@ -57,22 +57,22 @@ type BarSeriesTableOptions = Pick<BarSeriesProps, "unit" | "latestLabel"> & {
 
 function formatTableValue(t: Translate, unit: BarSeriesUnit, value: number) {
   if (typeof unit === "function") return unit(value);
-  if (unit === "money") return t("ui.patterns.barSeries.money", { value });
-  if (unit === "gb") return t("ui.patterns.barSeries.gb", { value });
-  return t("ui.patterns.barSeries.amount", { value });
+  if (unit === "money") return t("ui.charts.barSeries.money", { value });
+  if (unit === "gb") return t("ui.charts.barSeries.gb", { value });
+  return t("ui.charts.barSeries.amount", { value });
 }
 
 function periodLabel(t: Translate, point: BarSeriesPoint, latest: string) {
   const values = { period: point.label, latest };
   if (latest) {
     if (point.unallocated)
-      return t("ui.patterns.barSeries.latestIncomplete", values);
+      return t("ui.charts.barSeries.latestIncomplete", values);
     return point.incomplete
-      ? t("ui.patterns.barSeries.latestSoFar", values)
-      : t("ui.patterns.barSeries.latest", values);
+      ? t("ui.charts.barSeries.latestSoFar", values)
+      : t("ui.charts.barSeries.latest", values);
   }
   return point.incomplete || point.unallocated
-    ? t("ui.patterns.barSeries.incomplete", values)
+    ? t("ui.charts.barSeries.incomplete", values)
     : point.label;
 }
 
@@ -82,9 +82,9 @@ export function barSeriesTable(
   {
     caption,
     unit = "money",
-    latestLabel = t("ui.patterns.barSeries.today"),
-    periodColumn = t("ui.patterns.barSeries.dayColumn"),
-    valueColumn = t("ui.patterns.barSeries.valueColumn"),
+    latestLabel = t("ui.charts.barSeries.today"),
+    periodColumn = t("ui.charts.barSeries.dayColumn"),
+    valueColumn = t("ui.charts.barSeries.valueColumn"),
   }: BarSeriesTableOptions,
 ): FigureTableData {
   return {
@@ -203,7 +203,7 @@ export function BarSeries({
 }: BarSeriesProps) {
   const t = useTranslations();
   const { locale, money, number } = useFormats();
-  const latestLabel = givenLatestLabel ?? t("ui.patterns.barSeries.today");
+  const latestLabel = givenLatestLabel ?? t("ui.charts.barSeries.today");
   const formatValue = (value: number) => {
     if (typeof unit === "function") return unit(value);
     if (unit === "money") return money(value);
@@ -260,7 +260,7 @@ export function BarSeries({
   const averageText =
     reference === undefined
       ? undefined
-      : t("ui.patterns.barSeries.average", { value: formatValue(reference) });
+      : t("ui.charts.barSeries.average", { value: formatValue(reference) });
 
   const chart = draft ? (
     <div className={styles.columns} dir="ltr">
@@ -366,7 +366,7 @@ export function BarSeries({
         className: cx(styles.series, className),
         role: draft ? "img" : undefined,
         "aria-label": draft
-          ? t("ui.patterns.barSeries.empty", { name })
+          ? t("ui.charts.barSeries.empty", { name })
           : undefined,
         "data-size": size,
         "data-variant": variant,

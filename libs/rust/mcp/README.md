@@ -17,7 +17,7 @@ whose state supplies `McpState` via `FromRef`. Wrap all three routers and any
 path returning `verify_call` refusals with `lorebay_http::apply_problems`, using
 `ProblemSettings` (Host name, `ExitCodes::Include`), so `404`/`500`/`503`
 refusals render as `application/problem+json` with `exit_code`, and `503`
-carries `Retry-After: 1`. `transport_routes()` and `metadata_routes()` serve
+carries `Retry-After`. `transport_routes()` and `metadata_routes()` serve
 `/{namespace}/{id}`; `slug_routes()` serves `/{namespace}` (browser GET
 redirects; else 404). `verify_call` checks every call first and takes an agent
 token only at its namespace address.

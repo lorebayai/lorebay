@@ -173,25 +173,9 @@ impl Identity {
         org_tenant: OrgTenant,
     ) -> anyhow::Result<Self> {
         let hash_key = hash_key(config)?;
-        let database = parts.get::<Database>().context("missing Database")?;
-        let keys = parts
-            .get::<Arc<dyn KeyProvider>>()
-            .context("missing KeyProvider")?;
-        let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
-        let tokens = LocalTokens::open(&database, keys.as_ref(), issuer, clock.as_ref()).await?;
-        if let Some(index) = config
-            .issuers
-            .iter()
-            .position(|outside| outside.issuer == tokens.issuer())
-        {
-            return Err(SectionsError::Invalid {
-                key: format!("identity.issuers[{index}].issuer"),
-                reason: "must differ from the local token issuer".into(),
-            }
-            .into());
-        }
-        let database_accounts = parts.get::<Arc<DatabaseAccounts>>();
         let settings = Arc::new(parts.get::<Settings>().context("missing auth Settings")?);
+        let tokens = open_local_tokens(config, issuer, parts, settings.provider_timeout).await?;
+        let database_accounts = parts.get::<Arc<DatabaseAccounts>>();
         let password_checks = database_accounts
             .as_ref()
             .and_then(|store| store.password_checks())
@@ -235,6 +219,39 @@ impl Debug for Identity {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str("Identity")
     }
+}
+
+async fn open_local_tokens(
+    config: &Config,
+    issuer: &str,
+    parts: &Parts,
+    provider_timeout: Duration,
+) -> anyhow::Result<LocalTokens> {
+    let database = parts.get::<Database>().context("missing Database")?;
+    let keys = parts
+        .get::<Arc<dyn KeyProvider>>()
+        .context("missing KeyProvider")?;
+    let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let tokens = LocalTokens::open(
+        &database,
+        keys.as_ref(),
+        issuer,
+        clock.as_ref(),
+        provider_timeout,
+    )
+    .await?;
+    if let Some(index) = config
+        .issuers
+        .iter()
+        .position(|outside| outside.issuer == tokens.issuer())
+    {
+        return Err(SectionsError::Invalid {
+            key: format!("identity.issuers[{index}].issuer"),
+            reason: "must differ from the local token issuer".into(),
+        }
+        .into());
+    }
+    Ok(tokens)
 }
 
 pub(super) enum PasswordAttemptError {
@@ -1225,7 +1242,7 @@ pub(crate) async fn list_cli_sign_ins(
     state: &AuthState,
     (account, tenant): (&str, &str),
     after: Option<(DateTimeWithTimeZone, Uuid)>,
-    limit: u8,
+    limit: u16,
 ) -> Result<(Vec<Model>, Option<KeysetPosition>), LoginError> {
     let owner = (require_stored_id(account)?, require_stored_id(tenant)?);
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
