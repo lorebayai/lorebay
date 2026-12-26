@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{Path, State, rejection::PathRejection},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use lorebay_http::{ApiTime, IdempotencyKey, WriteOutcome};
@@ -14,13 +14,11 @@ use uuid::Uuid;
 
 use super::setup_links::setup_link_problem;
 use crate::account_store::SETUP_LINK_NOT_OFFERED;
-use crate::domain::access::PersonSignIn;
 use crate::domain::caller::VerifiedCaller;
-use crate::me::password::require_key;
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, SETUP_LINK_ADMIN_ONLY, SETUP_LINK_PERSON_ONLY, idempotency_problem, internal,
-    not_found_problem, tenant_problem,
+    AuthProblem, SETUP_LINK_ADMIN_ONLY, SETUP_LINK_PERSON_ONLY, field_problem, idempotency_problem,
+    internal, not_found_problem, tenant_problem,
 };
 use crate::setup_links::{AccountLinkError, ResetAccount, reset_account_by_link};
 use crate::{AuthState, messages};
@@ -30,6 +28,9 @@ use crate::{AuthState, messages};
 pub(crate) struct LinkedAccount {
     #[schema(value_type = String)]
     id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    person_id: Option<Uuid>,
     username: String,
     name: String,
 }
@@ -65,7 +66,10 @@ pub(crate) struct AccountSetupLinkResponse {
     post,
     path = "/v1/server/accounts/{account}/setup-links",
     operation_id = "create_setup_link",
-    params(("account" = String, Path, description = "The account's username or ID, or a person ID of the server's org")),
+    params(
+        ("account" = String, Path, description = "The account's username or ID, or a person ID of the server's org"),
+        ("Idempotency-Key" = Option<String>, Header, description = "UUIDv7. Required when the fresh-sign-in window is zero. Supply the key on the first CLI request and reuse it after confirming in the browser."),
+    ),
     responses(
         (status = 201, body = AccountSetupLinkResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
@@ -83,32 +87,21 @@ pub(crate) async fn create_setup_link(
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
     key: Option<IdempotencyKey>,
-    headers: HeaderMap,
 ) -> Result<Response, AuthProblem> {
     let Path(named) = path.map_err(|_| not_found_problem())?;
-    // With no window every write is confirmed by its key, so the caller must choose it.
-    let key = if state.settings.fresh_sign_in_for.is_zero() {
-        require_key(&headers)?
-    } else {
-        key.unwrap_or_else(IdempotencyKey::mint)
-    };
     let reset = reset_account_by_link(&state, &caller, &named, key)
         .await
         .map_err(problem)?;
-    let cli = matches!(
-        &caller,
-        VerifiedCaller::Person(person) if matches!(person.sign_in, PersonSignIn::Cli(_))
-    );
-    let response = response(reset, cli);
+    let response = response(reset);
     Ok((StatusCode::CREATED, no_store_headers(), Json(response)).into_response())
 }
 
-fn response(reset: ResetAccount, cli: bool) -> AccountSetupLinkResponse {
+fn response(reset: ResetAccount) -> AccountSetupLinkResponse {
     let name = || MessageValue::Text(reset.name.clone());
-    let next = match (reset.own, cli) {
-        (false, _) => message!(messages, "setup-link-pass-on", name = name()),
-        (true, true) => message!(messages, "setup-link-own-next-cli"),
-        (true, false) => message!(messages, "setup-link-own-next"),
+    let next = if reset.own {
+        message!(messages, "setup-link-own-next-cli")
+    } else {
+        message!(messages, "setup-link-pass-on", name = name())
     };
     let username = MessageValue::Text(reset.username.clone());
     let notice = message!(messages, "setup-link-not-shown-again", username = username);
@@ -128,6 +121,7 @@ fn response(reset: ResetAccount, cli: bool) -> AccountSetupLinkResponse {
         .account(
             LinkedAccount::builder()
                 .id(reset.id)
+                .person_id(reset.person_id)
                 .username(reset.username.clone())
                 .name(reset.name.clone())
                 .build(),
@@ -147,14 +141,42 @@ fn problem(error: AccountLinkError) -> AuthProblem {
             ))
             .build()
             .into(),
+        AccountLinkError::CliOnly => Problem::builder()
+            .code(SETUP_LINK_PERSON_ONLY)
+            .detail(message!(messages, "setup-link-cli-only"))
+            .build()
+            .into(),
         AccountLinkError::Caller(error) => error.into(),
         AccountLinkError::Database(error) => internal(&error, "account setup link").into(),
         AccountLinkError::Idempotency(error) => idempotency_problem(error),
         AccountLinkError::Internal(error) => internal(error.as_ref(), "account setup link").into(),
         AccountLinkError::Link(error) => setup_link_problem(error).into(),
+        AccountLinkError::MissingKey => field_problem(
+            "Idempotency-Key",
+            "required",
+            message!(messages, "auth-validation-failed-idempotency-key"),
+        )
+        .into(),
         AccountLinkError::NoServerOrg => Problem::builder()
             .code(SETUP_LINK_NOT_OFFERED)
             .detail(message!(messages, "setup-link-not-offered-server"))
+            .build()
+            .into(),
+        AccountLinkError::NotOffered { org, provider } => Problem::builder()
+            .code(SETUP_LINK_NOT_OFFERED)
+            .detail(match provider {
+                Some(provider) => message!(
+                    messages,
+                    "setup-link-not-offered-provider",
+                    org = MessageValue::Text(org),
+                    provider = MessageValue::Text(provider)
+                ),
+                None => message!(
+                    messages,
+                    "setup-link-not-offered-store",
+                    org = MessageValue::Text(org)
+                ),
+            })
             .build()
             .into(),
         AccountLinkError::NotFound => not_found_problem().into(),

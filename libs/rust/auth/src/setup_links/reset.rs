@@ -1,17 +1,16 @@
-use std::collections::BTreeSet;
-
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    CallTarget, Caller, CallerError, FreshAction, FreshAsk, FreshNeed, RecordRef, Refs,
-    TenantError, TenantKind, TenantSlug, Write, WriteOperation, person_by_id, tenants_by_slug,
+    AccountCall, ActorChannel, CallTarget, Caller, CallerError, FreshAction, FreshAsk, FreshNeed,
+    RecordRef, Refs, TenantError, TenantKind, TenantSlug, Write, WriteOperation, person_by_id,
+    tenants_by_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
     Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RequestDigest, RouteCall, claim_write,
 };
-use lorebay_types::Secret;
+use lorebay_types::{Reference, Secret, is_id_shaped};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -19,7 +18,7 @@ use uuid::Uuid;
 
 use super::issue::{give_account_link, lock_offering_org};
 use super::{NewSetupLink, SetupLinkError};
-use crate::domain::access::{AccessError, AgentCaller, linked_person};
+use crate::domain::access::{AccessError, AgentCaller, PersonSignIn, linked_person};
 use crate::domain::account_change::read_personal_slug;
 use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::caller::VerifiedCaller;
@@ -30,13 +29,14 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::{AuthState, OrgRole, setup_link_address};
 
+const OPERATION: WriteOperation = WriteOperation::CreateSetupLink;
 const ACCOUNT_LINK_ROUTE: &str = "/v1/server/accounts/{account}/setup-links";
 
 /// An account whose sign-in a link reset.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug)]
 pub(crate) struct ResetAccount {
     pub id: Uuid,
+    pub person_id: Option<Uuid>,
     pub username: String,
     pub name: String,
     pub own: bool,
@@ -44,8 +44,7 @@ pub(crate) struct ResetAccount {
     pub link: Option<GivenAddress>,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug)]
 pub(crate) struct GivenAddress {
     pub url: Secret<String>,
     pub expires_at: DateTime<Utc>,
@@ -59,6 +58,8 @@ pub(crate) enum AccountLinkError {
     AdminOnly { name: String },
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("a browser session asked")]
+    CliOnly,
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -67,10 +68,17 @@ pub(crate) enum AccountLinkError {
     Internal(#[from] anyhow::Error),
     #[error(transparent)]
     Link(#[from] SetupLinkError),
+    #[error("the request requires an idempotency key")]
+    MissingKey,
     #[error("this server has no org")]
     NoServerOrg,
     #[error("no such account")]
     NotFound,
+    #[error("setup links are unavailable for this store")]
+    NotOffered {
+        org: String,
+        provider: Option<String>,
+    },
     #[error("an agent asked")]
     PersonOnly { sponsor: String },
     #[error(transparent)]
@@ -89,13 +97,12 @@ struct LinkRequest<'a> {
 }
 
 /// What the locks show the caller may act on.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug)]
 struct Authorized {
     target: account::Model,
+    username: String,
+    person_id: Option<Uuid>,
     own: bool,
-    /// Absent for an account never in the org, which can only reset itself.
-    actor_link: Option<account_person::Model>,
 }
 
 /// Resets an account's sign-in and gives the link that sets its new password.
@@ -103,11 +110,19 @@ pub(crate) async fn reset_account_by_link(
     state: &AuthState,
     caller: &VerifiedCaller,
     named: &str,
-    key: IdempotencyKey,
+    key: Option<IdempotencyKey>,
 ) -> Result<ResetAccount, AccountLinkError> {
     let person = match caller {
-        VerifiedCaller::Person(person) => person,
+        VerifiedCaller::Person(person) if matches!(person.sign_in, PersonSignIn::Cli(_)) => person,
+        VerifiedCaller::Person(_) => return Err(AccountLinkError::CliOnly),
         VerifiedCaller::Agent(agent) => return Err(refuse_agent(state, agent).await),
+    };
+    let key = match key {
+        Some(key) => key,
+        None if state.settings.fresh_sign_in_for.is_zero() => {
+            return Err(AccountLinkError::MissingKey);
+        }
+        None => IdempotencyKey::mint(),
     };
     let org = state
         .org_tenant
@@ -164,68 +179,123 @@ async fn write_reset(
     write: &mut Write<'_>,
     request: LinkRequest<'_>,
 ) -> Result<ResetAccount, AccountLinkError> {
-    // Read before the claim so the key, and a confirmed step, hold the account they were made for.
-    let target = named_account(write.transaction(), request.org, request.named).await?;
+    let actor_link = org_link(write.transaction(), request.actor, request.org).await?;
+    let scoped = ask_policy(state, write, request, actor_link.as_ref()).await?;
+    let reference = Reference::parse(request.named);
+    let target = named_account(write.transaction(), request.org, reference).await?;
     let keyed = keyed_write(state, request, target)?;
     let claim = claim_write(write.transaction(), &keyed).await?;
-    let authorized = authorize(state, write.transaction(), request, target).await?;
-    write
-        .begin_operation(
-            request.caller,
-            WriteOperation::CreateSetupLink,
-            CallTarget::None,
-        )
-        .await??;
+    let authorized = authorize(
+        state,
+        write.transaction(),
+        request,
+        target,
+        actor_link.as_ref(),
+    )
+    .await?;
+    if let Some(caller) = &scoped {
+        write
+            .begin_operation(caller, OPERATION, CallTarget::None)
+            .await??;
+    }
     let claimed = match claim {
         Claim::Recorded(_) => {
             write.finish_without_record();
-            return answer(write.transaction(), &authorized, None).await;
+            return Ok(answer(authorized, None));
         }
         Claim::Fresh(claimed) => claimed,
     };
     let transaction = write.transaction();
     require_fresh(state, transaction, request.caller, &keyed, &authorized).await?;
-    let link = give_link_and_reset(state, write.transaction(), request, &authorized).await?;
+    let issuer = actor_link.map(|link| link.person_id);
+    let (id, address) =
+        give_link_and_reset(state, transaction, request.org, &authorized, issuer).await?;
     let recorded = RecordedOutcome {
         status: 201,
         result_ids: vec![authorized.target.id],
         erasure_entry_id: None,
     };
     claimed.record(write.transaction(), &recorded).await?;
-    record_link(write, request, &authorized, link.0).await?;
-    answer(write.transaction(), &authorized, Some(link.1)).await
+    record_link(write, scoped.as_ref(), &authorized, id)?;
+    Ok(answer(authorized, Some(address)))
 }
 
-/// The account `named` means: an account ID, a person ID of the org or a username. Two mean none.
+async fn ask_policy(
+    state: &AuthState,
+    write: &mut Write<'_>,
+    request: LinkRequest<'_>,
+    membership: Option<&account_person::Model>,
+) -> Result<Option<Caller>, AccountLinkError> {
+    let Some(member) = membership else {
+        let call = AccountCall::builder()
+            .account_id(request.actor)
+            .operation(OPERATION)
+            .channel(request.caller.channel.unwrap_or(ActorChannel::Cli))
+            .build();
+        state
+            .library
+            .allow_account_call(write.transaction(), &call)
+            .await??;
+        return Ok(None);
+    };
+    let caller = Caller {
+        tenant_id: request.org.to_string(),
+        tenant_kind: TenantKind::Org,
+        person_id: member.person_id.to_string(),
+        org_role: member.role.as_deref().and_then(OrgRole::parse),
+        ..request.caller.clone()
+    };
+    write.ask_caller_policy(&caller, OPERATION).await??;
+    Ok(Some(caller))
+}
+
+async fn org_link(
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    org: Uuid,
+) -> Result<Option<account_person::Model>, DbErr> {
+    AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_account_and_tenant(account, org)
+        .await
+}
+
 async fn named_account(
     transaction: &DatabaseTransaction,
     org: Uuid,
-    named: &str,
+    reference: Reference<'_>,
 ) -> Result<Option<Uuid>, AccountLinkError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
-    let mut matches = BTreeSet::new();
-    let id = Uuid::parse_str(named).ok();
-    if let Some(id) = id {
-        matches.extend(accounts.by_id(id).await?.map(|account| account.id));
-        let link = AccountPersonRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_person(org, id)
-            .await?;
-        matches.extend(link.map(|link| link.account_id));
-    }
-    // An ID that finds nothing is never read as a username, and nor is a text no slug can be.
-    let may_be_username = id.is_none() || !matches.is_empty();
-    if may_be_username && TenantSlug::stored(named.to_owned()).is_ok() {
-        let mut tenants = tenants_by_slug(transaction, &[named.to_owned()]).await?;
-        // A former username still finds its namespace, but no longer names the account.
-        if let Some(personal) = tenants.remove(named).filter(|tenant| tenant.slug == named) {
-            let namespace = require_stored_id(&personal.id)?;
-            let account = accounts.by_namespace(namespace).await?;
-            matches.extend(account.map(|account| account.id));
+    let named = match reference {
+        Reference::Id(id) => {
+            let account = accounts.by_id(id).await?.map(|account| account.id);
+            let alias = AccountPersonRepository::builder()
+                .connection(transaction)
+                .build()
+                .by_person(org, id)
+                .await?
+                .map(|link| link.account_id);
+            if account.is_some() && alias.is_some() && account != alias {
+                return Ok(None);
+            }
+            account.or(alias)
         }
-    }
-    Ok(matches.pop_first().filter(|_| matches.is_empty()))
+        Reference::Name(name)
+            if !is_id_shaped(name) && TenantSlug::stored(name.to_owned()).is_ok() =>
+        {
+            let tenants = tenants_by_slug(transaction, &[name.to_owned()]).await?;
+            let Some(personal) = tenants.get(name).filter(|tenant| tenant.slug == name) else {
+                return Ok(None);
+            };
+            accounts
+                .by_namespace(require_stored_id(&personal.id)?)
+                .await?
+                .map(|account| account.id)
+        }
+        Reference::Name(_) => None,
+    };
+    Ok(named)
 }
 
 fn keyed_write(
@@ -239,7 +309,7 @@ fn keyed_write(
         .tenant_id(Some(request.org))
         .object_ids(target.into_iter().collect::<Vec<_>>())
         .build();
-    let digest = RequestDigest::of(&call, &request.named).map_err(anyhow::Error::from)?;
+    let digest = RequestDigest::route_only(&call).map_err(anyhow::Error::from)?;
     Ok(KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(request.actor))
         .key(request.key)
@@ -255,19 +325,30 @@ async fn authorize(
     transaction: &DatabaseTransaction,
     request: LinkRequest<'_>,
     target: Option<Uuid>,
+    membership: Option<&account_person::Model>,
 ) -> Result<Authorized, AccountLinkError> {
     lock_accounts(transaction, request.actor, target).await?;
     // Stopping an account leaves its CLI sign-ins, so the caller is read again under the lock.
     refuse_inactive_account(transaction, request.actor).await?;
-    lock_offering_org(state, transaction, request.org).await?;
-    let actor_link = AccountPersonRepository::builder()
+    let own = target == Some(request.actor);
+    if own && membership.is_none() {
+        state
+            .library
+            .allow_account_write(transaction, request.actor, OPERATION)
+            .await??;
+    }
+    check_offering_org(state, transaction, request.org).await?;
+    let current = AccountPersonRepository::builder()
         .connection(transaction)
         .build()
         .lock_share(request.actor, request.org)
         .await?;
-    let own = target == Some(request.actor);
+    // The policy decision belongs to the exact membership and role it saw.
+    if current.as_ref() != membership {
+        return Err(AccountLinkError::NotFound);
+    }
     if !own {
-        require_server_admin(transaction, request, actor_link.as_ref(), target).await?;
+        require_server_admin(transaction, request, membership, target).await?;
     }
     let target = target.ok_or(AccountLinkError::NotFound)?;
     match refuse_inactive_account(transaction, target).await {
@@ -284,28 +365,33 @@ async fn authorize(
         .by_id(target)
         .await?
         .ok_or(AccountLinkError::NotFound)?;
-    Ok(Authorized::builder()
-        .target(target)
-        .own(own)
-        .actor_link(actor_link)
-        .build())
+    let username = read_personal_slug(transaction, target.namespace_tenant_id).await?;
+    if matches!(Reference::parse(request.named), Reference::Name(name) if name != username) {
+        return Err(AccountLinkError::NotFound);
+    }
+    let person_id = org_link(transaction, target.id, request.org)
+        .await?
+        .map(|link| link.person_id);
+    Ok(Authorized {
+        target,
+        username,
+        person_id,
+        own,
+    })
 }
 
-/// Account rows lock first, by ascending ID, before the org, the links and any sign-in: every
-/// caller takes this order, so two admins giving each other links never deadlock.
+// After the claim, lock accounts by ascending ID to serialize cross-resets. Then lock the org,
+// actor membership, actor sign-in, target links and target credentials in that order.
 async fn lock_accounts(
     transaction: &DatabaseTransaction,
     actor: Uuid,
     target: Option<Uuid>,
 ) -> Result<(), DbErr> {
     let accounts = AccountRepository::builder().connection(transaction).build();
-    let ids: BTreeSet<Uuid> = [Some(actor), target].into_iter().flatten().collect();
-    for id in ids {
-        if Some(id) == target {
-            accounts.lock_for_no_key_update(id).await?;
-        } else {
-            accounts.lock_key_share(id).await?;
-        }
+    let target = target.unwrap_or(actor);
+    accounts.lock_for_no_key_update(actor.min(target)).await?;
+    if actor != target {
+        accounts.lock_for_no_key_update(actor.max(target)).await?;
     }
     Ok(())
 }
@@ -314,14 +400,13 @@ async fn lock_accounts(
 async fn require_server_admin(
     transaction: &DatabaseTransaction,
     request: LinkRequest<'_>,
-    actor_link: Option<&account_person::Model>,
+    membership: Option<&account_person::Model>,
     target: Option<Uuid>,
 ) -> Result<(), AccountLinkError> {
     let org = request.org.to_string();
     let actor = linked_person(transaction, request.actor, &org).await?;
-    if actor.is_some()
-        && actor_link.and_then(|link| link.role.as_deref()) == Some(OrgRole::Admin.as_str())
-    {
+    let role = membership.and_then(|link| link.role.as_deref());
+    if actor.is_some() && role == Some(OrgRole::Admin.as_str()) {
         return Ok(());
     }
     let named = match target {
@@ -367,13 +452,14 @@ async fn require_fresh(
 async fn give_link_and_reset(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    request: LinkRequest<'_>,
+    org: Uuid,
     authorized: &Authorized,
+    issuer: Option<Uuid>,
 ) -> Result<(Uuid, GivenAddress), AccountLinkError> {
     let link = NewSetupLink::builder()
-        .tenant_id(request.org)
+        .tenant_id(org)
         .role(OrgRole::Member)
-        .issued_by(authorized.actor_link.as_ref().map(|link| link.person_id))
+        .issued_by(issuer)
         .build();
     let given = give_account_link(state, transaction, link, authorized.target.id).await?;
     reset_sign_in(state, transaction, authorized.target.id).await?;
@@ -384,56 +470,55 @@ async fn give_link_and_reset(
     Ok((given.id, address))
 }
 
-async fn record_link(
+fn record_link(
     write: &mut Write<'_>,
-    request: LinkRequest<'_>,
+    actor: Option<&Caller>,
     authorized: &Authorized,
     link: Uuid,
 ) -> Result<(), AccountLinkError> {
-    let target_link = AccountPersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_account_and_tenant(authorized.target.id, request.org)
-        .await?;
-    let record = match target_link {
-        Some(target) => RecordRef::builder()
-            .kind("person")
-            .id(target.person_id)
-            .build(),
-        None => RecordRef::builder()
-            .kind("account")
-            .id(authorized.target.id)
-            .build(),
-    };
-    let refs = Refs::builder().record(Some(record)).build();
-    let org = request.org.to_string();
-    let Some(actor) = &authorized.actor_link else {
-        // The org has nobody to name for an account that was never in it, so no event.
-        write.record(WriteOperation::CreateSetupLink, &org, vec![refs]);
-        return Ok(());
-    };
-    let caller = Caller {
-        tenant_id: org.clone(),
-        tenant_kind: TenantKind::Org,
-        person_id: actor.person_id.to_string(),
-        org_role: actor.role.as_deref().and_then(OrgRole::parse),
-        ..request.caller.clone()
-    };
-    write.record_account_setup_link(&caller, &org, refs, link);
+    if let Some(actor) = actor {
+        let (kind, id) = authorized
+            .person_id
+            .map_or(("account", authorized.target.id), |id| ("person", id));
+        let refs = Refs::builder()
+            .record(Some(RecordRef::builder().kind(kind).id(id).build()))
+            .build();
+        write.record_account_setup_link(&actor.tenant_id, refs, link);
+    } else {
+        write.record_self_setup_link(authorized.target.id, link)?;
+    }
     Ok(())
 }
 
-async fn answer(
+fn answer(authorized: Authorized, link: Option<GivenAddress>) -> ResetAccount {
+    ResetAccount {
+        id: authorized.target.id,
+        person_id: authorized.person_id,
+        username: authorized.username,
+        name: authorized.target.name,
+        own: authorized.own,
+        link,
+    }
+}
+
+async fn check_offering_org(
+    state: &AuthState,
     transaction: &DatabaseTransaction,
-    authorized: &Authorized,
-    link: Option<GivenAddress>,
-) -> Result<ResetAccount, AccountLinkError> {
-    let username = read_personal_slug(transaction, authorized.target.namespace_tenant_id).await?;
-    Ok(ResetAccount::builder()
-        .id(authorized.target.id)
-        .username(username)
-        .name(authorized.target.name.clone())
-        .own(authorized.own)
-        .link(link)
-        .build())
+    org: Uuid,
+) -> Result<(), AccountLinkError> {
+    match lock_offering_org(state, transaction, org).await {
+        Err(SetupLinkError::NotOffered { org })
+            if state.people_source != crate::PeopleSource::UsersFile =>
+        {
+            let mut providers = state
+                .sign_in_methods
+                .iter()
+                .flat_map(|method| method.capabilities().providers)
+                .map(|provider| provider.name);
+            let first = providers.next();
+            let provider = first.filter(|_| providers.next().is_none());
+            Err(AccountLinkError::NotOffered { org, provider })
+        }
+        result => Ok(result?),
+    }
 }

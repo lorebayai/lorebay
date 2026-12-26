@@ -2675,14 +2675,8 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
-    /// Records a setup link a caller gives for an account, as `actor`, the caller's person in `tenant`.
-    pub fn record_account_setup_link(
-        &mut self,
-        actor: &Caller,
-        tenant: &str,
-        target: Refs,
-        link: Uuid,
-    ) {
+    /// Records an account setup link under the operation’s org caller.
+    pub fn record_account_setup_link(&mut self, tenant: &str, target: Refs, link: Uuid) {
         self.record_kind(
             WriteOperation::CreateSetupLink,
             crate::PERSON_SETUP_LINK_GIVEN,
@@ -2690,11 +2684,28 @@ impl<'a> Write<'a> {
             vec![target],
         );
         if let Some(record) = self.records.last_mut() {
-            record.caller = Some(actor.clone());
             record
                 .metadata
                 .insert("setup_link".into(), serde_json::json!(link));
         }
+    }
+
+    /// Records a self-reset by an account without a person in the server org.
+    pub fn record_self_setup_link(&mut self, account: Uuid, link: Uuid) -> InterfaceResult<()> {
+        let operation = WriteOperation::CreateSetupLink;
+        self.begin_server_operation_as(operation)?;
+        self.record_scoped(
+            operation,
+            WriteScope::Account(account.to_string()),
+            vec![object_refs("account", account, None)],
+        );
+        if let Some(record) = self.records.last_mut() {
+            record.event_kind = Some(crate::ACCOUNT_SETUP_LINK_GIVEN);
+            record
+                .metadata
+                .insert("setup_link".into(), serde_json::json!(link));
+        }
+        Ok(())
     }
 
     pub fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {

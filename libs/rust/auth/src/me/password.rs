@@ -180,7 +180,7 @@ async fn require_recovery_session(
     Err(feature_unsupported("sign_in_security").into())
 }
 
-pub(crate) fn require_key(headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
+fn require_key(headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
     let (Some(key), _) = check_idempotency_headers(headers)? else {
         return Err(field_problem(
             "Idempotency-Key",

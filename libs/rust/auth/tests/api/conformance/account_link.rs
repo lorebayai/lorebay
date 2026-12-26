@@ -1,19 +1,32 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use anyhow::{Context as _, Result};
 use axum::http::{Method, StatusCode};
-use lorebay_auth::{NewOrg, OrgPersonJoin, OrgRole, add_org_person, create_org};
-use lorebay_core::{ActorChannel, Caller, TenantDetails, TenantKind, TenantSlug};
+use chrono::{DateTime, TimeDelta, Utc};
+use futures_util::future::BoxFuture;
+use lorebay_auth::{AuthState, NewOrg, OrgPersonJoin, OrgRole, add_org_person, create_org};
+use lorebay_core::{
+    ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, Refusal,
+    RefusalKind, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+};
 use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
+use super::super::fresh_sign_in::{
+    assert_step_state, confirm_step, get_step, start_step, step_paths,
+};
 use super::super::helpers::{
-    auth_request, auth_request_with_headers, cli_sign_in, create_browser_session, response_json,
-    token,
+    auth_json, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
+    pending_device_code, response_json, token,
 };
 use super::driver::IdentityDriver;
 use super::make_database;
+use super::password_change::patch_by_code;
 
 const PASSWORD: &str = "test-password";
 
@@ -84,13 +97,13 @@ async fn account(driver: &IdentityDriver, username: &str) -> Result<Option<Uuid>
 }
 
 async fn ask(
-    driver: &IdentityDriver,
+    state: &AuthState,
     named: &str,
     bearer: &str,
     key: IdempotencyKey,
 ) -> Result<(StatusCode, Value)> {
     let response = auth_request_with_headers(
-        driver.state(),
+        state,
         (
             Method::POST,
             &format!("/server/accounts/{named}/setup-links"),
@@ -121,27 +134,80 @@ async fn profile_status(driver: &IdentityDriver, bearer: &str) -> Result<StatusC
     Ok(request.await?.status())
 }
 
-/// Asks, signs in again for the challenge and repeats the request.
-/// Returns the new sign-in's bearer, the key and the answer.
+fn positive_window(driver: &IdentityDriver) -> AuthState {
+    let mut state = driver.state().clone();
+    state.settings.fresh_sign_in_for = Duration::from_secs(600);
+    state
+}
+
+async fn personal_cli(state: &AuthState, username: &str) -> Result<Value> {
+    let browser = create_browser_session(state, username).await?;
+    let (path, device_code) = pending_device_code(state).await?;
+    auth_json(
+        state,
+        (Method::POST, &path),
+        json!({"decision":"confirm", "namespace":username}),
+        Some(token(&browser)?),
+        StatusCode::OK,
+    )
+    .await?;
+    auth_json(
+        state,
+        (Method::POST, "/oauth/token"),
+        json!({
+            "grant_type":"urn:ietf:params:oauth:grant-type:device_code",
+            "client_id":"lorebay-cli","device_code":device_code,
+        }),
+        None,
+        StatusCode::OK,
+    )
+    .await
+}
+
 async fn confirmed(
-    driver: &IdentityDriver,
+    state: &AuthState,
     username: &str,
     named: &str,
 ) -> Result<(String, IdempotencyKey, Value)> {
-    let session = create_browser_session(driver.state(), username).await?;
+    let cli = personal_cli(state, username).await?;
+    let bearer = token(&cli)?;
     let key = IdempotencyKey::mint();
-    let (status, refusal) = ask(driver, named, token(&session)?, key).await?;
+    let (status, refusal) = ask(state, named, bearer, key).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{refusal}");
     assert_eq!(refusal["code"], "session.fresh_sign_in_required");
-    let sign_in = json!({"method": "password", "login": username, "password": PASSWORD,
-        "fresh_challenge": refusal["challenge"]});
-    let response =
-        auth_request(driver.state(), Method::POST, "/me/sessions", sign_in, None).await?;
-    let session = response_json(response, StatusCode::CREATED).await?;
-    let bearer = token(&session)?.to_owned();
-    let (status, answer) = ask(driver, named, &bearer, key).await?;
+
+    let challenge = refusal["challenge"]
+        .as_str()
+        .context("missing setup link challenge")?;
+    let step = start_step(state, bearer, challenge, StatusCode::OK).await?;
+    let uri = Url::parse(
+        step["verification_uri"]
+            .as_str()
+            .context("missing confirmation page")?,
+    )?;
+    assert_eq!(uri.path(), "/sign-in/code");
+    let (poll, device) = step_paths(&step)?;
+    let browser = create_browser_session(state, username).await?;
+    let browser = token(&browser)?;
+    let details = get_step(state, &device, browser, StatusCode::OK).await?;
+    assert!(
+        details["step"]["label"]
+            .as_str()
+            .is_some_and(|label| label.starts_with("making a setup link for "))
+    );
+    confirm_step(state, &device, browser, StatusCode::OK).await?;
+    assert_step_state(state, &poll, bearer, "confirmed").await?;
+
+    let (status, answer) = ask(state, named, bearer, key).await?;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
-    Ok((bearer, key, answer))
+    Ok((bearer.to_owned(), key, answer))
+}
+
+async fn read_link(driver: &IdentityDriver, code: &str, expected: StatusCode) -> Result<Value> {
+    let state = driver.state_releasing(&["sign_in"])?;
+    let path = format!("/me/setup-links/by-code?code={code}");
+    let response = auth_request(&state, Method::GET, &path, Value::Null, None).await?;
+    response_json(response, expected).await
 }
 
 #[tokio::test]
@@ -150,14 +216,22 @@ async fn create_setup_link_changes_nothing_when_sign_in_is_not_fresh() -> Result
         let server = Server::new(driver).await?;
         let person = server.add_bob(driver).await?;
         let bob = create_browser_session(driver.state(), "bob").await?;
-        let alice = create_browser_session(driver.state(), "alice").await?;
+        let state = positive_window(driver);
+        let alice = personal_cli(&state, "alice").await?;
+        let bob_cli = cli_sign_in(&state, "bob").await?;
         driver.take_events();
         let (status, refusal) =
-            ask(driver, &person, token(&alice)?, IdempotencyKey::mint()).await?;
+            ask(&state, &person, token(&alice)?, IdempotencyKey::mint()).await?;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(refusal["code"], "session.fresh_sign_in_required");
         assert_eq!(account(driver, "bob").await?, Some(server.bob));
-        assert_eq!(profile_status(driver, token(&bob)?).await?, StatusCode::OK);
+        assert!(refusal["challenge"].is_string());
+        for sign_in in [&bob, &bob_cli] {
+            assert_eq!(
+                profile_status(driver, token(sign_in)?).await?,
+                StatusCode::OK
+            );
+        }
         assert!(driver.take_events().is_empty());
         Ok(())
     })
@@ -174,10 +248,20 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
         let (_, agent) = driver.credentials("bob").await?;
         driver.take_events();
 
-        let (_, _, answer) = confirmed(driver, "alice", &person).await?;
+        let (_, _, answer) = confirmed(&positive_window(driver), "alice", &person).await?;
 
+        assert_eq!(answer["account"]["id"], server.bob.to_string());
+        assert_eq!(answer["account"]["person_id"], person);
         assert_eq!(answer["account"]["username"], "bob");
         let code = link_code(&answer)?;
+        let opened = read_link(driver, &code, StatusCode::OK).await?;
+        let expires: DateTime<Utc> =
+            serde_json::from_value(answer["setup_link"]["expires_at"].clone())?;
+        assert_eq!(opened["expires_at"], answer["setup_link"]["expires_at"]);
+        assert_eq!(
+            expires - DateTime::<Utc>::from(driver.state().clock.now()),
+            TimeDelta::hours(72)
+        );
         assert_eq!(account(driver, "bob").await?, None);
         for ended in [token(&browser)?, token(&cli)?] {
             assert_eq!(
@@ -201,8 +285,25 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
         let actors = given.iter().map(|event| event.actor.as_ref());
         let actors: Vec<_> = actors.map(|actor| actor.map(|one| one.person_id)).collect();
         assert_eq!(actors, [Some(server.alice_person)]);
-        assert!(given[0].metadata["setup_link"].is_string());
+        assert_eq!(
+            given[0]
+                .refs
+                .record
+                .as_ref()
+                .context("audit target")?
+                .id
+                .to_string(),
+            person
+        );
+        assert_eq!(given[0].metadata["setup_link"], opened["id"]);
         assert!(!serde_json::to_string(&given)?.contains(&code));
+        response_json(
+            patch_by_code(driver, &code, "a newly chosen password").await?,
+            StatusCode::OK,
+        )
+        .await?;
+        let ended = read_link(driver, &code, StatusCode::CONFLICT).await?;
+        assert_eq!(ended["code"], "setup_link.ended");
         Ok(())
     })
     .await
@@ -213,13 +314,20 @@ async fn create_setup_link_omits_address_when_request_repeats() -> Result<()> {
     make_database(async |driver| {
         let server = Server::new(driver).await?;
         let person = server.add_bob(driver).await?;
-        let (bearer, key, _) = confirmed(driver, "alice", &person).await?;
+        let state = positive_window(driver);
+        let (bearer, key, first) = confirmed(&state, "alice", &person).await?;
+        driver.take_events();
 
-        let (status, repeated) = ask(driver, &person, &bearer, key).await?;
+        let (status, repeated) = ask(&state, &server.bob.to_string(), &bearer, key).await?;
 
         assert_eq!(status, StatusCode::CREATED, "{repeated}");
         assert!(repeated.get("setup_link").is_none());
         assert!(repeated["notice"].is_string());
+        assert_eq!(repeated["account"], first["account"]);
+        assert!(driver.take_events().is_empty());
+        let (status, mismatched) = ask(&state, "alice", &bearer, key).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(mismatched["code"], "idempotency.key_reused");
         Ok(())
     })
     .await
@@ -230,12 +338,14 @@ async fn create_setup_link_returns_admin_only_when_member_names_another() -> Res
     make_database(async |driver| {
         let server = Server::new(driver).await?;
         server.add_bob(driver).await?;
-        let bob = create_browser_session(driver.state(), "bob").await?;
+        let state = positive_window(driver);
+        let bob = personal_cli(&state, "bob").await?;
 
-        let (status, refusal) = ask(driver, "alice", token(&bob)?, IdempotencyKey::mint()).await?;
+        let (status, refusal) = ask(&state, "alice", token(&bob)?, IdempotencyKey::mint()).await?;
 
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(refusal["code"], "setup_link.admin_only");
+        assert!(refusal.get("challenge").is_none());
         assert_eq!(account(driver, "alice").await?, Some(server.alice));
         Ok(())
     })
@@ -246,9 +356,10 @@ async fn create_setup_link_returns_admin_only_when_member_names_another() -> Res
 async fn create_setup_link_returns_not_found_when_caller_is_outside_server_org() -> Result<()> {
     make_database(async |driver| {
         let server = Server::new(driver).await?;
-        let bob = create_browser_session(driver.state(), "bob").await?;
+        let state = positive_window(driver);
+        let bob = personal_cli(&state, "bob").await?;
 
-        let (status, refusal) = ask(driver, "alice", token(&bob)?, IdempotencyKey::mint()).await?;
+        let (status, refusal) = ask(&state, "alice", token(&bob)?, IdempotencyKey::mint()).await?;
 
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(refusal["code"], "not_found.generic");
@@ -264,7 +375,7 @@ async fn create_setup_link_gives_own_link_to_member_after_fresh_sign_in() -> Res
         let server = Server::new(driver).await?;
         server.add_bob(driver).await?;
 
-        let (_, _, answer) = confirmed(driver, "bob", "bob").await?;
+        let (_, _, answer) = confirmed(&positive_window(driver), "bob", "bob").await?;
 
         assert_eq!(answer["account"]["id"], server.bob.to_string());
         assert!(answer["setup_link"]["url"].is_string(), "{answer}");
@@ -281,9 +392,14 @@ async fn create_setup_link_returns_person_only_when_agent_calls() -> Result<()> 
         server.add_bob(driver).await?;
         let (_, agent) = driver.credentials("alice").await?;
 
-        let (status, refusal) = ask(driver, "bob", agent.expose(), IdempotencyKey::mint()).await?;
-
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        let refusal = auth_json(
+            driver.state(),
+            (Method::POST, "/server/accounts/bob/setup-links"),
+            Value::Null,
+            Some(agent.expose()),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
         assert_eq!(refusal["code"], "setup_link.person_only");
         assert_eq!(account(driver, "bob").await?, Some(server.bob));
         Ok(())
@@ -296,15 +412,109 @@ async fn create_setup_link_ends_earlier_link() -> Result<()> {
     make_database(async |driver| {
         let server = Server::new(driver).await?;
         let person = server.add_bob(driver).await?;
-        let (_, _, first) = confirmed(driver, "alice", &person).await?;
+        let state = positive_window(driver);
+        let (bearer, _, first) = confirmed(&state, "alice", &person).await?;
+        let code = link_code(&first)?;
+        let (status, refusal) = ask(&state, &person, &bearer, IdempotencyKey::mint()).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refusal["code"], "session.fresh_sign_in_required");
+        read_link(driver, &code, StatusCode::OK).await?;
 
-        confirmed(driver, "alice", &person).await?;
-
-        let state = driver.state_releasing(&["sign_in"])?;
-        let path = format!("/me/setup-links/by-code?code={}", link_code(&first)?);
-        let response = auth_request(&state, Method::GET, &path, Value::Null, None).await?;
-        let read = response_json(response, StatusCode::CONFLICT).await?;
+        let (_, _, second) = confirmed(&state, "alice", &person).await?;
+        let read = read_link(driver, &code, StatusCode::CONFLICT).await?;
         assert_eq!(read["code"], "setup_link.ended");
+        let expires: DateTime<Utc> =
+            serde_json::from_value(second["setup_link"]["expires_at"].clone())?;
+        driver.set_time(expires.into());
+        let read = read_link(driver, &link_code(&second)?, StatusCode::CONFLICT).await?;
+        assert_eq!(read["code"], "setup_link.ended");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_setup_link_refuses_browser_delivery() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        server.add_bob(driver).await?;
+        let state = positive_window(driver);
+        let browser = create_browser_session(&state, "alice").await?;
+        let (status, refusal) =
+            ask(&state, "bob", token(&browser)?, IdempotencyKey::mint()).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refusal["code"], "setup_link.person_only");
+        assert_eq!(account(driver, "bob").await?, Some(server.bob));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_own_setup_link_records_outside_org_self_reset() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        let (_, _, answer) = confirmed(&positive_window(driver), "bob", "bob").await?;
+        let link = read_link(driver, &link_code(&answer)?, StatusCode::OK).await?;
+        let events = driver.take_events();
+        let event = events
+            .iter()
+            .find(|event| event.kind == "account.setup_link_given")
+            .context("account event")?;
+        assert_eq!(event.account_id, Some(server.bob));
+        assert_eq!(event.tenant_id, None);
+        assert_eq!(event.metadata["setup_link"], link["id"]);
+        Ok(())
+    })
+    .await
+}
+
+struct DenyOrgReset(Uuid);
+
+impl CallerPolicy for DenyOrgReset {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let decision = if call.operation == CallOperation::Write(WriteOperation::CreateSetupLink)
+            && call.caller.tenant_id == self.0.to_string()
+        {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.setup_link_refused")
+                    .sentence("Account setup links are refused.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        Box::pin(async move { Ok(decision) })
+    }
+}
+
+#[tokio::test]
+async fn create_setup_link_applies_server_org_policy_to_replay() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        let person = server.add_bob(driver).await?;
+        let (bearer, key, _) = confirmed(&positive_window(driver), "alice", &person).await?;
+        let state = driver.state_with_policy(Arc::new(DenyOrgReset(server.org)))?;
+
+        let (status, refused) = ask(&state, &person, &bearer, key).await?;
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refused["code"], "test.setup_link_refused");
+        assert!(refused.get("setup_link").is_none());
         Ok(())
     })
     .await

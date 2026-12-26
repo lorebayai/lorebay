@@ -461,6 +461,10 @@ pub const ACCOUNT_DELETED: EventKind = EventKind {
     name: "account.deleted",
     version: 1,
 };
+pub const ACCOUNT_SETUP_LINK_GIVEN: EventKind = EventKind {
+    name: "account.setup_link_given",
+    version: 1,
+};
 pub const ACCOUNT_STOP_CHANGED: EventKind = EventKind {
     name: "account.stop_changed",
     version: 1,
@@ -585,6 +589,7 @@ const CORE_KINDS: &[EventKind] = &[
     ACCOUNT_CREATED,
     ACCOUNT_DELETION_STARTED,
     ACCOUNT_DELETED,
+    ACCOUNT_SETUP_LINK_GIVEN,
     ACCOUNT_STOP_CHANGED,
 ];
 const LEFT: &str = "left";
