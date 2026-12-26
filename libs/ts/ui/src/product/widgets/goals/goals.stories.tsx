@@ -32,6 +32,7 @@ function OverviewGoals({ phone = false }: { phone?: boolean }) {
           owner: goal.owner,
           passed: goal.passed,
           total: goal.total,
+          checks: "checks" in goal ? goal.checks : undefined,
           reason: "reason" in goal ? goal.reason : undefined,
         }))}
         onOpen={(title) => {

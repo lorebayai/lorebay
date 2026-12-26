@@ -497,7 +497,7 @@ export function useBoardWidgets(
           {...liveNow}
           {...frameProps}
           scopeIds={home ? item.scope : opsScope}
-          seeAll={{ href: `${prefix}/tasks?view=list` }}
+          seeAll={home ? undefined : { href: `${opsRoot}/tasks?view=list` }}
         />
       )),
       "agent-spend": definition(
