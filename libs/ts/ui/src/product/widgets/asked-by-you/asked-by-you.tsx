@@ -45,36 +45,36 @@ const orderValues = ["oldest-first", "person"] as const;
 function verbLabel(t: Translate, verb: Verb) {
   switch (verb) {
     case "answer":
-      return t("ui.widgets.askedByYou.toAnswer");
+      return t("ui.agentWidgets.askedByYou.toAnswer");
     case "approve":
-      return t("ui.widgets.askedByYou.toApprove");
+      return t("ui.agentWidgets.askedByYou.toApprove");
     case "review":
-      return t("ui.widgets.askedByYou.toReview");
+      return t("ui.agentWidgets.askedByYou.toReview");
     case "decide":
-      return t("ui.widgets.askedByYou.toDecide");
+      return t("ui.agentWidgets.askedByYou.toDecide");
   }
 }
 
 function requestKindLabel(t: Translate, kind: AskedByYouRecord["kind"]) {
   switch (kind) {
     case "Question":
-      return t("ui.widgets.askedByYou.kindQuestion");
+      return t("ui.agentWidgets.askedByYou.kindQuestion");
     case "Blocked goal":
-      return t("ui.widgets.askedByYou.kindBlockedGoal");
+      return t("ui.agentWidgets.askedByYou.kindBlockedGoal");
     case "Approval":
-      return t("ui.widgets.askedByYou.kindApproval");
+      return t("ui.agentWidgets.askedByYou.kindApproval");
     case "Review":
-      return t("ui.widgets.askedByYou.kindReview");
+      return t("ui.agentWidgets.askedByYou.kindReview");
     case "Result":
-      return t("ui.widgets.askedByYou.kindResult");
+      return t("ui.agentWidgets.askedByYou.kindResult");
     case "Proposal":
-      return t("ui.widgets.askedByYou.kindProposal");
+      return t("ui.agentWidgets.askedByYou.kindProposal");
     case "Goal decision":
-      return t("ui.widgets.askedByYou.kindGoalDecision");
+      return t("ui.agentWidgets.askedByYou.kindGoalDecision");
     case "Achievement":
-      return t("ui.widgets.askedByYou.kindAchievement");
+      return t("ui.agentWidgets.askedByYou.kindAchievement");
     case "Ownership":
-      return t("ui.widgets.askedByYou.kindOwnership");
+      return t("ui.agentWidgets.askedByYou.kindOwnership");
   }
 }
 
@@ -195,7 +195,7 @@ function RecipientCounts({ people }: { people: readonly Recipient[] }) {
     <ul
       className={styles.faces}
       role="list"
-      aria-label={t("ui.widgets.askedByYou.byRecipientLabel")}
+      aria-label={t("ui.agentWidgets.askedByYou.byRecipientLabel")}
     >
       {people.map(({ person, total }) => (
         <li key={person.id}>
@@ -228,9 +228,9 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
         <p className={styles.meta}>
           <span>
             {asker.kind === "person" ? (
-              <b>{t("ui.widgets.askedByYou.you")}</b>
+              <b>{t("ui.agentWidgets.askedByYou.you")}</b>
             ) : (
-              t.rich("ui.widgets.askedByYou.agentForYou", {
+              t.rich("ui.agentWidgets.askedByYou.agentForYou", {
                 name: asker.name,
                 b: (chunks) => (
                   <b>
@@ -284,12 +284,14 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
 
 function ByPersonFigure({ people }: { people: readonly Recipient[] }) {
   const t = useTranslations();
-  const name = t("ui.widgets.askedByYou.byPersonFigureName");
+  const name = t("ui.agentWidgets.askedByYou.byPersonFigureName");
   const rows: BarListRow[] = people.map(
     ({ person, counts, oldest, total }) => ({
       id: person.id,
       label: person.name,
-      sublabel: t("ui.widgets.askedByYou.oldestSublabel", { age: oldest.age }),
+      sublabel: t("ui.agentWidgets.askedByYou.oldestSublabel", {
+        age: oldest.age,
+      }),
       value: total,
       segments: (Object.entries(counts) as [Verb, number][])
         .filter(([, value]) => value > 0)
@@ -298,20 +300,20 @@ function ByPersonFigure({ people }: { people: readonly Recipient[] }) {
   );
   const table = barListTable(t, rows, {
     caption: name,
-    rowColumn: t("ui.widgets.askedByYou.personColumn"),
-    valueColumn: t("ui.widgets.askedByYou.requestsColumn"),
+    rowColumn: t("ui.agentWidgets.askedByYou.personColumn"),
+    valueColumn: t("ui.agentWidgets.askedByYou.requestsColumn"),
   });
 
   return (
     <Figure
       name={name}
-      takeaway={t("ui.widgets.askedByYou.waitingOnPeople", {
+      takeaway={t("ui.agentWidgets.askedByYou.waitingOnPeople", {
         count: people.length,
       })}
       table={table}
     >
       <BarList
-        name={t("ui.widgets.askedByYou.byPersonChartName")}
+        name={t("ui.agentWidgets.askedByYou.byPersonChartName")}
         rows={rows}
       />
     </Figure>
@@ -334,13 +336,16 @@ export function AskedByYou({
 }: AskedByYouProps) {
   const t = useTranslations();
   const format = useFormats();
-  const title = t("ui.widgets.askedByYou.title");
+  const title = t("ui.agentWidgets.askedByYou.title");
   const orders = [
     {
       value: orderValues[0],
-      label: t("ui.widgets.askedByYou.orderOldestFirst"),
+      label: t("ui.agentWidgets.askedByYou.orderOldestFirst"),
     },
-    { value: orderValues[1], label: t("ui.widgets.askedByYou.orderPerson") },
+    {
+      value: orderValues[1],
+      label: t("ui.agentWidgets.askedByYou.orderPerson"),
+    },
   ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
@@ -360,7 +365,7 @@ export function AskedByYou({
     ? [
         {
           id: "waiting",
-          label: t("ui.widgets.askedByYou.waitingOnOthersStrip"),
+          label: t("ui.agentWidgets.askedByYou.waitingOnOthersStrip"),
           count: total,
           segment: false,
         },
@@ -373,7 +378,7 @@ export function AskedByYou({
   if (oldest)
     items.push({
       id: "oldest",
-      label: t("ui.widgets.askedByYou.oldestLabel", { age: oldest.age }),
+      label: t("ui.agentWidgets.askedByYou.oldestLabel", { age: oldest.age }),
     });
 
   const rows = showRows
@@ -390,7 +395,7 @@ export function AskedByYou({
 
   const empty = {
     kind: "empty",
-    message: t("ui.widgets.askedByYou.empty"),
+    message: t("ui.agentWidgets.askedByYou.empty"),
   } as const;
   const frameState =
     state?.kind === "empty"
@@ -406,7 +411,7 @@ export function AskedByYou({
         <div className={styles.summary}>
           {!phone && (
             <p className={styles.lead} dir="auto">
-              {t("ui.widgets.askedByYou.leadWaiting", { count: total })}
+              {t("ui.agentWidgets.askedByYou.leadWaiting", { count: total })}
             </p>
           )}
           <CountStrip
@@ -420,7 +425,7 @@ export function AskedByYou({
         {showRows && (
           <ul
             className={styles.rows}
-            aria-label={t("ui.widgets.askedByYou.openRequestsLabel")}
+            aria-label={t("ui.agentWidgets.askedByYou.openRequestsLabel")}
             role="list"
           >
             {rows.map((record) => (
@@ -458,7 +463,7 @@ export function AskedByYou({
       }}
       seeAll={
         seeAll && total > 0
-          ? { ...seeAll, label: t("ui.widgets.askedByYou.seeAll") }
+          ? { ...seeAll, label: t("ui.agentWidgets.askedByYou.seeAll") }
           : undefined
       }
     >

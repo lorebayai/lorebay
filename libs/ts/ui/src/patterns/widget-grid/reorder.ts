@@ -264,12 +264,12 @@ export function useWidgetReorder({
     if (item)
       say(
         commit
-          ? t("ui.patterns.widgetGrid.dragMovedTo", {
+          ? t("ui.widgetPatterns.widgetGrid.dragMovedTo", {
               widget: title(item),
               position: number(index + 1, { useGrouping: false }),
               count: number(layout.length, { useGrouping: false }),
             })
-          : t("ui.patterns.widgetGrid.dragCanceledAt", {
+          : t("ui.widgetPatterns.widgetGrid.dragCanceledAt", {
               widget: title(item),
               position: number(index + 1, { useGrouping: false }),
               count: number(layout.length, { useGrouping: false }),
@@ -365,12 +365,12 @@ export function useWidgetReorder({
     if (item)
       say(
         commit
-          ? t("ui.patterns.widgetGrid.dragDroppedAt", {
+          ? t("ui.widgetPatterns.widgetGrid.dragDroppedAt", {
               widget: title(item),
               position: number(index + 1, { useGrouping: false }),
               count: number(layout.length, { useGrouping: false }),
             })
-          : t("ui.patterns.widgetGrid.dragCanceledAt", {
+          : t("ui.widgetPatterns.widgetGrid.dragCanceledAt", {
               widget: title(item),
               position: number(index + 1, { useGrouping: false }),
               count: number(layout.length, { useGrouping: false }),
@@ -398,7 +398,7 @@ export function useWidgetReorder({
       };
       setLifted(item.key);
       say(
-        t("ui.patterns.widgetGrid.dragLifted", {
+        t("ui.widgetPatterns.widgetGrid.dragLifted", {
           widget: title(item),
           position: number(index + 1, { useGrouping: false }),
           count: number(items.length, { useGrouping: false }),
@@ -427,7 +427,7 @@ export function useWidgetReorder({
     refocus.current = item.key;
     update(moveWidget(items, index, next));
     say(
-      t("ui.patterns.widgetGrid.dragMovedTo", {
+      t("ui.widgetPatterns.widgetGrid.dragMovedTo", {
         widget: title(item),
         position: number(next + 1, { useGrouping: false }),
         count: number(items.length, { useGrouping: false }),

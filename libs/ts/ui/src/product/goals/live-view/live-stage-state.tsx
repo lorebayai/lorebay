@@ -40,7 +40,9 @@ export function LoadingLiveStage({
         role="status"
         aria-busy="true"
       >
-        <VisuallyHidden>{t("ui.goals.liveStage.loadingTask")}</VisuallyHidden>
+        <VisuallyHidden>
+          {t("ui.goalLive.liveStage.loadingTask")}
+        </VisuallyHidden>
         <div className={css.taskLoadingRoad} aria-hidden="true" />
         <div className={css.loadingNow} aria-hidden="true">
           <Skeleton />
@@ -62,7 +64,7 @@ export function LoadingLiveStage({
       role="status"
       aria-busy="true"
     >
-      <VisuallyHidden>{t("ui.goals.liveStage.loading")}</VisuallyHidden>
+      <VisuallyHidden>{t("ui.goalLive.liveStage.loading")}</VisuallyHidden>
       <div className={css.loadingCanvas} aria-hidden="true">
         <svg
           className={css.loadingRoad}
@@ -178,7 +180,7 @@ export function UnassignedNotice({
     <section
       ref={stage}
       className={css.unassigned}
-      aria-label={t("ui.goals.liveStage.giveGoal")}
+      aria-label={t("ui.goalLive.liveStage.giveGoal")}
       data-live-stage=""
       data-phone={phone || undefined}
     >
@@ -190,15 +192,15 @@ export function UnassignedNotice({
         <h2>
           {t(
             prompt.connected
-              ? "ui.goals.liveStage.giveGoal"
-              : "ui.goals.liveStage.connectToTake",
+              ? "ui.goalLive.liveStage.giveGoal"
+              : "ui.goalLive.liveStage.connectToTake",
           )}
         </h2>
         <p>
           {t(
             prompt.connected
-              ? "ui.goals.liveStage.pastePrompt"
-              : "ui.goals.liveStage.teammate",
+              ? "ui.goalLive.liveStage.pastePrompt"
+              : "ui.goalLive.liveStage.teammate",
           )}
         </p>
         {prompt.connected ? (
@@ -209,7 +211,7 @@ export function UnassignedNotice({
               copy(words);
             }}
           >
-            {t("ui.goals.liveStage.copyPrompt")}
+            {t("ui.goalLive.liveStage.copyPrompt")}
           </Button>
         ) : (
           <div className={css.unassignedActions}>
@@ -220,7 +222,7 @@ export function UnassignedNotice({
                 if (prompt.connectHref) onNavigate(prompt.connectHref);
               }}
             >
-              {t("ui.goals.liveStage.connectTool")}
+              {t("ui.goalLive.liveStage.connectTool")}
             </Button>
             <Button
               variant="secondary"
@@ -229,7 +231,7 @@ export function UnassignedNotice({
                 copy(address);
               }}
             >
-              {t("ui.goals.liveStage.copyForTeammate")}
+              {t("ui.goalLive.liveStage.copyForTeammate")}
             </Button>
           </div>
         )}
@@ -239,7 +241,7 @@ export function UnassignedNotice({
           </p>
         )}
         <VisuallyHidden role="status">
-          {copied ? t("ui.goals.liveStage.copied") : ""}
+          {copied ? t("ui.goalLive.liveStage.copied") : ""}
         </VisuallyHidden>
       </div>
     </section>

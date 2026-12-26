@@ -79,20 +79,20 @@ export function ChapterStation({
       title={chapter.name}
       aria-label={
         task?.kind === "earlier"
-          ? t("ui.goals.roadParts.earlierLabel", { name: chapter.name })
+          ? t("ui.goalLive.roadParts.earlierLabel", { name: chapter.name })
           : task
             ? chapter.dates
               ? task.incoming
-                ? t("ui.goals.roadParts.taskNewLabel", {
+                ? t("ui.goalLive.roadParts.taskNewLabel", {
                     name: label,
                     dates: chapter.dates,
                   })
-                : t("ui.goals.roadParts.taskLabel", {
+                : t("ui.goalLive.roadParts.taskLabel", {
                     name: label,
                     dates: chapter.dates,
                   })
               : task.incoming
-                ? t("ui.goals.roadParts.taskNewNoDates", { name: label })
+                ? t("ui.goalLive.roadParts.taskNewNoDates", { name: label })
                 : label
             : active || hideCaption
               ? chapter.name
@@ -103,7 +103,7 @@ export function ChapterStation({
           ? label === chapter.name
             ? task.count
             : task.count
-              ? t("ui.goals.roadParts.nameAndCount", {
+              ? t("ui.goalLive.roadParts.nameAndCount", {
                   name: chapter.name,
                   count: task.count,
                 })
@@ -111,15 +111,15 @@ export function ChapterStation({
           : period
             ? active || hideCaption
               ? chapter.spend
-                ? t("ui.goals.roadParts.periodDescriptionSpend", {
+                ? t("ui.goalLive.roadParts.periodDescriptionSpend", {
                     count: chapter.tasksDone,
                     spend: chapter.spend,
                   })
-                : t("ui.goals.roadParts.periodDescriptionNoSpend", {
+                : t("ui.goalLive.roadParts.periodDescriptionNoSpend", {
                     count: chapter.tasksDone,
                   })
               : undefined
-            : t("ui.goals.roadParts.tasksDone", { count: chapter.tasksDone })
+            : t("ui.goalLive.roadParts.tasksDone", { count: chapter.tasksDone })
       }
       onClick={open}
     >
@@ -137,7 +137,7 @@ export function ChapterStation({
         )}
       </span>
       {task?.incoming && (
-        <span className={css.taskNew}>{t("ui.goals.roadParts.new")}</span>
+        <span className={css.taskNew}>{t("ui.goalLive.roadParts.new")}</span>
       )}
       {!active && (
         <>
@@ -150,11 +150,11 @@ export function ChapterStation({
             <span className={css.date}>{chapter.dates}</span>
             {period && (
               <span className={css.periodTally}>
-                {t("ui.goals.roadParts.tasksEnded", {
+                {t("ui.goalLive.roadParts.tasksEnded", {
                   count: chapter.tasksDone,
                 })}
                 <br />
-                {chapter.spend ?? t("ui.goals.roadParts.spendNotReported")}
+                {chapter.spend ?? t("ui.goalLive.roadParts.spendNotReported")}
               </span>
             )}
           </span>
@@ -187,14 +187,14 @@ function TaskFigure({ thing }: { thing: Thing }) {
   return (
     <span
       className={css.steps}
-      aria-label={t("ui.goals.roadParts.stepsDoneLabel", { done, total })}
+      aria-label={t("ui.goalLive.roadParts.stepsDoneLabel", { done, total })}
     >
       <span aria-hidden="true" className={css.bars}>
         {Array.from({ length: total }, (_, at) => (
           <i key={at} data-filled={at < done || undefined} />
         ))}
       </span>
-      <span>{t("ui.goals.roadParts.stepsTally", { done, total })}</span>
+      <span>{t("ui.goalLive.roadParts.stepsTally", { done, total })}</span>
     </span>
   );
 }
@@ -235,12 +235,12 @@ export function TaskRow({
       data-other-owner={approver ? "" : undefined}
       title={
         approver
-          ? t("ui.goals.roadParts.decides", { name: approver.name })
+          ? t("ui.goalLive.roadParts.decides", { name: approver.name })
           : undefined
       }
       aria-description={
         approver
-          ? t("ui.goals.roadParts.decides", { name: approver.name })
+          ? t("ui.goalLive.roadParts.decides", { name: approver.name })
           : undefined
       }
     >
@@ -262,7 +262,7 @@ export function TaskRow({
           </>
         ) : answeredDate ? (
           <span
-            aria-label={t("ui.goals.roadParts.answered", {
+            aria-label={t("ui.goalLive.roadParts.answered", {
               date: answeredDate,
             })}
           >
@@ -325,7 +325,7 @@ export function NextStation({
     >
       {first && (
         <strong aria-hidden="true" className={css.nextLabel}>
-          {t("ui.goals.roadParts.next")}
+          {t("ui.goalLive.roadParts.next")}
         </strong>
       )}
       <span className={css.nextDisc} data-proposed={step.proposed || undefined}>
@@ -445,13 +445,13 @@ export function Finish({
       >
         <span className={css.periodBoundary} aria-hidden="true" />
         <strong>
-          {t.rich("ui.goals.roadParts.periodEnds", {
+          {t.rich("ui.goalLive.roadParts.periodEnds", {
             date: scene.periodEnd,
             br: () => <br />,
             d: (chunks) => <span className={css.dueDate}>{chunks}</span>,
           })}
         </strong>
-        <span>{t("ui.goals.roadParts.nextWeekFollows")}</span>
+        <span>{t("ui.goalLive.roadParts.nextWeekFollows")}</span>
       </button>
     );
 
@@ -488,7 +488,7 @@ export function Finish({
       ref={pin}
       aria-description={scene.checks
         .map((check) =>
-          t("ui.goals.roadParts.checkDescription", {
+          t("ui.goalLive.roadParts.checkDescription", {
             name: check.name,
             words: check.words,
           }),
@@ -508,7 +508,7 @@ export function Finish({
       }
       <strong>
         {scene.ended ??
-          t.rich("ui.goals.roadParts.due", {
+          t.rich("ui.goalLive.roadParts.due", {
             date: scene.due,
             d: (chunks) => <span className={css.dueDate}>{chunks}</span>,
           })}
@@ -531,8 +531,12 @@ export function Finish({
             <span>
               {failedCount === 1
                 ? (scene.finishException ??
-                  t("ui.goals.roadParts.failedChecks", { count: failedCount }))
-                : t("ui.goals.roadParts.failedChecks", { count: failedCount })}
+                  t("ui.goalLive.roadParts.failedChecks", {
+                    count: failedCount,
+                  }))
+                : t("ui.goalLive.roadParts.failedChecks", {
+                    count: failedCount,
+                  })}
             </span>
           )}
           {yours && scene.finishDecision && <span>{scene.finishDecision}</span>}

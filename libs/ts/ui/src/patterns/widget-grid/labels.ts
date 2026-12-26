@@ -45,58 +45,65 @@ export function widgetGridLabels(
   spaceName?: string,
 ): WidgetGridLabels {
   return {
-    title: t("ui.patterns.widgetGrid.title", { context }),
-    edit: t("ui.patterns.widgetGrid.edit"),
-    editing: t("ui.patterns.widgetGrid.editing", { context }),
-    editHint: t("ui.patterns.widgetGrid.editHint"),
-    addWidget: t("ui.patterns.widgetGrid.addWidget"),
-    gallery: t("ui.patterns.widgetGrid.gallery"),
-    resetToTemplate: t("ui.patterns.widgetGrid.resetToTemplate"),
+    title: t("ui.widgetPatterns.widgetGrid.title", { context }),
+    edit: t("ui.widgetPatterns.widgetGrid.edit"),
+    editing: t("ui.widgetPatterns.widgetGrid.editing", { context }),
+    editHint: t("ui.widgetPatterns.widgetGrid.editHint"),
+    addWidget: t("ui.widgetPatterns.widgetGrid.addWidget"),
+    gallery: t("ui.widgetPatterns.widgetGrid.gallery"),
+    resetToTemplate: t("ui.widgetPatterns.widgetGrid.resetToTemplate"),
     resetTitle: (template) =>
-      t("ui.patterns.widgetGrid.resetTitle", { context, template }),
+      t("ui.widgetPatterns.widgetGrid.resetTitle", { context, template }),
     resetDescription: (changes) =>
-      t("ui.patterns.widgetGrid.resetDescription", { changes }),
-    reset: t("ui.patterns.widgetGrid.reset"),
-    cancel: t("ui.patterns.widgetGrid.cancel"),
-    save: t("ui.patterns.widgetGrid.save"),
-    saveMine: t("ui.patterns.widgetGrid.saveMine"),
-    saveFailed: t("ui.patterns.widgetGrid.saveFailed"),
+      t("ui.widgetPatterns.widgetGrid.resetDescription", { changes }),
+    reset: t("ui.widgetPatterns.widgetGrid.reset"),
+    cancel: t("ui.widgetPatterns.widgetGrid.cancel"),
+    save: t("ui.widgetPatterns.widgetGrid.save"),
+    saveMine: t("ui.widgetPatterns.widgetGrid.saveMine"),
+    saveFailed: t("ui.widgetPatterns.widgetGrid.saveFailed"),
     savedForEveryone:
       spaceName === undefined
-        ? t("ui.patterns.widgetGrid.savedForEveryoneHere")
-        : t("ui.patterns.widgetGrid.savedForEveryone", { space: spaceName }),
+        ? t("ui.widgetPatterns.widgetGrid.savedForEveryoneHere")
+        : t("ui.widgetPatterns.widgetGrid.savedForEveryone", {
+            space: spaceName,
+          }),
     showingLatest: (author) =>
-      t("ui.patterns.widgetGrid.showingLatest", {
+      t("ui.widgetPatterns.widgetGrid.showingLatest", {
         name: author.split(" ")[0] ?? author,
       }),
-    added: (widget) => t("ui.patterns.widgetGrid.added", { context, widget }),
+    added: (widget) =>
+      t("ui.widgetPatterns.widgetGrid.added", { context, widget }),
     removed: (widget, editing) =>
       editing
-        ? t("ui.patterns.widgetGrid.removed", { widget })
-        : t("ui.patterns.widgetGrid.removedFrom", { context, widget }),
-    undo: t("ui.patterns.widgetGrid.undo"),
-    removeFromBoard: t("ui.patterns.widgetGrid.removeFromBoard", { context }),
-    newWidget: t("ui.patterns.widgetGrid.newWidget"),
-    phonePreview: t("ui.patterns.widgetGrid.phonePreview"),
-    room: (size) => t("ui.patterns.widgetGrid.room", { size }),
-    move: (widget) => t("ui.patterns.widgetGrid.move", { widget }),
-    moveUp: (widget) => t("ui.patterns.widgetGrid.moveUp", { widget }),
-    moveDown: (widget) => t("ui.patterns.widgetGrid.moveDown", { widget }),
+        ? t("ui.widgetPatterns.widgetGrid.removed", { widget })
+        : t("ui.widgetPatterns.widgetGrid.removedFrom", { context, widget }),
+    undo: t("ui.widgetPatterns.widgetGrid.undo"),
+    removeFromBoard: t("ui.widgetPatterns.widgetGrid.removeFromBoard", {
+      context,
+    }),
+    newWidget: t("ui.widgetPatterns.widgetGrid.newWidget"),
+    phonePreview: t("ui.widgetPatterns.widgetGrid.phonePreview"),
+    room: (size) => t("ui.widgetPatterns.widgetGrid.room", { size }),
+    move: (widget) => t("ui.widgetPatterns.widgetGrid.move", { widget }),
+    moveUp: (widget) => t("ui.widgetPatterns.widgetGrid.moveUp", { widget }),
+    moveDown: (widget) =>
+      t("ui.widgetPatterns.widgetGrid.moveDown", { widget }),
     movedTo: (widget, position, count) =>
-      t("ui.patterns.widgetGrid.movedTo", {
+      t("ui.widgetPatterns.widgetGrid.movedTo", {
         widget,
         position: String(position),
         count: String(count),
       }),
-    sizeOf: (widget) => t("ui.patterns.widgetGrid.sizeOf", { widget }),
+    sizeOf: (widget) => t("ui.widgetPatterns.widgetGrid.sizeOf", { widget }),
     sizes: {
-      S: t("ui.patterns.widgetGrid.sizeSmall"),
-      M: t("ui.patterns.widgetGrid.sizeMedium"),
-      L: t("ui.patterns.widgetGrid.sizeLarge"),
+      S: t("ui.widgetPatterns.widgetGrid.sizeSmall"),
+      M: t("ui.widgetPatterns.widgetGrid.sizeMedium"),
+      L: t("ui.widgetPatterns.widgetGrid.sizeLarge"),
     },
-    allSpaces: t("ui.patterns.widgetGrid.allSpaces"),
-    otherSpaces: t("ui.patterns.widgetGrid.otherSpaces"),
-    spacesFor: (widget) => t("ui.patterns.widgetGrid.spacesFor", { widget }),
-    remove: (widget) => t("ui.patterns.widgetGrid.remove", { widget }),
+    allSpaces: t("ui.widgetPatterns.widgetGrid.allSpaces"),
+    otherSpaces: t("ui.widgetPatterns.widgetGrid.otherSpaces"),
+    spacesFor: (widget) =>
+      t("ui.widgetPatterns.widgetGrid.spacesFor", { widget }),
+    remove: (widget) => t("ui.widgetPatterns.widgetGrid.remove", { widget }),
   };
 }

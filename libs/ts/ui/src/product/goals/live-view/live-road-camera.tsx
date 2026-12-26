@@ -33,8 +33,8 @@ export function LiveRoadCamera({
       role="region"
       aria-label={t(
         kind === "goal"
-          ? "ui.goals.liveRoad.goalCanvasLabel"
-          : "ui.goals.liveRoad.taskCanvasLabel",
+          ? "ui.goalLive.liveRoad.goalCanvasLabel"
+          : "ui.goalLive.liveRoad.taskCanvasLabel",
         { shortcuts: shortcuts === false ? "no" : "yes" },
       )}
       onPointerDownCapture={

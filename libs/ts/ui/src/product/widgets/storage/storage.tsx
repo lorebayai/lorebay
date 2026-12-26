@@ -115,7 +115,7 @@ function PartsFigure({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const partsName = t("ui.widgets.storage.byPart");
+  const partsName = t("ui.fileWidgets.storage.byPart");
   const unit = (gb: number) => formatStorage(locale, gb, limitGb);
   const rows = parts.map(({ id, label, gb }) => ({ id, label, value: gb }));
   // BarList's default scale never drops below 1, which would shrink a small space's bars.
@@ -126,8 +126,8 @@ function PartsFigure({
       name={partsName}
       table={barListTable(t, rows, {
         caption: partsName,
-        rowColumn: t("ui.widgets.storage.partColumn"),
-        valueColumn: t("ui.widgets.storage.stored"),
+        rowColumn: t("ui.fileWidgets.storage.partColumn"),
+        valueColumn: t("ui.fileWidgets.storage.stored"),
         unit,
       })}
     >
@@ -168,13 +168,16 @@ function ProjectionFigure({
             {
               id: "stop",
               value: limitGb,
-              label: t("ui.widgets.storage.newFilesStopAt", {
+              label: t("ui.fileWidgets.storage.newFilesStopAt", {
                 amount: formatStorage(locale, limitGb),
               }),
             },
           ],
     formatValue: format,
-    end: { value: format(usedGb), label: t("ui.widgets.storage.storedNow") },
+    end: {
+      value: format(usedGb),
+      label: t("ui.fileWidgets.storage.storedNow"),
+    },
   };
 
   return (
@@ -182,20 +185,20 @@ function ProjectionFigure({
       className={styles.chart}
       name={
         hasProjection
-          ? t("ui.widgets.storage.projectionNameWithFuture", {
+          ? t("ui.fileWidgets.storage.projectionNameWithFuture", {
               name,
               weeks: recorded.length,
               projected: projected.length,
             })
-          : t("ui.widgets.storage.projectionName", {
+          : t("ui.fileWidgets.storage.projectionName", {
               name,
               weeks: recorded.length,
             })
       }
-      title={t("ui.widgets.storage.title")}
+      title={t("ui.fileWidgets.storage.title")}
       takeaway={
         hasProjection && limitGb !== undefined && atLimit
-          ? t("ui.widgets.storage.pastLimitAround", {
+          ? t("ui.fileWidgets.storage.pastLimitAround", {
               limit: formatStorage(locale, limitGb),
               date: atLimit,
             })
@@ -203,7 +206,7 @@ function ProjectionFigure({
       }
       continuation={
         hasProjection
-          ? t("ui.widgets.storage.projectedPerWeek", {
+          ? t("ui.fileWidgets.storage.projectedPerWeek", {
               amount: `${perWeekGb < 0 ? "-" : ""}${formatStorage(locale, Math.abs(perWeekGb))}`,
             })
           : undefined
@@ -212,19 +215,19 @@ function ProjectionFigure({
         <p className={styles.legend}>
           <span>
             <i aria-hidden="true" />
-            {t("ui.widgets.storage.stored")}
+            {t("ui.fileWidgets.storage.stored")}
           </span>
           {hasProjection && (
             <span className={styles.projected}>
               <i aria-hidden="true" />
-              {t("ui.widgets.storage.projected")}
+              {t("ui.fileWidgets.storage.projected")}
             </span>
           )}
         </p>
       }
       table={lineChartTable(t, chart, {
-        dateColumn: t("ui.widgets.storage.weekColumn"),
-        valueColumn: t("ui.widgets.storage.stored"),
+        dateColumn: t("ui.fileWidgets.storage.weekColumn"),
+        valueColumn: t("ui.fileWidgets.storage.stored"),
       })}
     >
       <LineChart {...chart} />
@@ -259,7 +262,7 @@ export function Storage({
           ...state,
           label:
             state.label ??
-            t("ui.widgets.storage.updatedAgo", { age: state.age }),
+            t("ui.fileWidgets.storage.updatedAgo", { age: state.age }),
         }
       : state;
   const selected = new Set(spaceId === undefined ? scopeIds : [spaceId]);
@@ -271,7 +274,7 @@ export function Storage({
 
   const { usage, parts } = shownStorage(given, breakdown);
   const { usedGb = 0, limitGb } = usage ?? {};
-  const name = t("ui.widgets.storage.inPlace", {
+  const name = t("ui.fileWidgets.storage.inPlace", {
     place: isolate(
       limitGb === undefined && breakdown ? breakdown.label : orgName,
     ),
@@ -286,14 +289,14 @@ export function Storage({
       {limitGb !== undefined && (
         <p className={styles.lead} dir="auto">
           {usedGb > 0 && usedGb >= limitGb
-            ? t("ui.widgets.storage.full")
-            : t("ui.widgets.storage.shareUsed", {
+            ? t("ui.fileWidgets.storage.full")
+            : t("ui.fileWidgets.storage.shareUsed", {
                 share: storageShare(t, usedGb, limitGb),
               })}
           {breakdown && (
             <span className={styles.continuation}>
               {" "}
-              {t.rich("ui.widgets.storage.placeHolds", {
+              {t.rich("ui.fileWidgets.storage.placeHolds", {
                 place: breakdown.label,
                 amount: formatStorage(locale, breakdown.totalGb, limitGb),
                 v: (chunks) => <bdi>{chunks}</bdi>,
@@ -323,7 +326,7 @@ export function Storage({
             disabled={trimDisabled}
             onClick={onTrimOlderVersions}
           >
-            {t("ui.widgets.storage.trimOlderVersions")}
+            {t("ui.fileWidgets.storage.trimOlderVersions")}
           </Button>
         </div>
       )}
@@ -333,11 +336,11 @@ export function Storage({
   return (
     <WidgetFrame
       {...frameProps}
-      title={t("ui.widgets.storage.title")}
+      title={t("ui.fileWidgets.storage.title")}
       icon={HardDrive}
       size={size}
       state={frameState}
-      seeAll={seeAll && { ...seeAll, label: t("ui.widgets.seeAllInFiles") }}
+      seeAll={seeAll && { ...seeAll, label: t("ui.fileWidgets.seeAllInFiles") }}
       className={cx(styles.frame, className)}
       cardClassName={cx(pending && styles.pending, cardClassName)}
     >

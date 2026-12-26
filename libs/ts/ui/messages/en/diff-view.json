@@ -1,0 +1,32 @@
+{
+  "diffView": {
+    "changed": "{count, plural, one {{formatted} changed} other {{formatted} changed}}",
+    "added": "{count, plural, one {{formatted} added} other {{formatted} added}}",
+    "removed": "{count, plural, one {{formatted} removed} other {{formatted} removed}}",
+    "becomes": "<before></before> <arrow>→</arrow><sr> becomes </sr> <after></after>",
+    "body": "Body",
+    "unchanged": "Unchanged",
+    "summary": "Summary",
+    "fieldChanged": "{label} changed",
+    "noChanges": "No changes",
+    "versionStep": "{before} to {after}",
+    "changeStep": "Change {position} of {total}",
+    "addedLabel": "Added",
+    "removedLabel": "Removed",
+    "versions": "Versions",
+    "earlierChange": "Earlier change",
+    "laterChange": "Later change",
+    "addedPrefix": "added:",
+    "removedPrefix": "removed:",
+    "codeBlock": "Code block",
+    "tableSource": "Table source",
+    "unchangedLinesShown": "{count, plural, one {{formatted} unchanged line shown} other {{formatted} unchanged lines shown}}",
+    "unchangedLines": "{count, plural, one {{formatted} unchanged line} other {{formatted} unchanged lines}}",
+    "beforeAndAfter": "Before and after",
+    "before": "Before",
+    "after": "After",
+    "notInEarlier": "Not in the earlier version",
+    "removedInThis": "Removed in this version",
+    "blankLine": "blank line"
+  }
+}

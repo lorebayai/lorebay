@@ -47,21 +47,21 @@ export function WaitingRequestBar({
   const pager = total > 1 && (
     <div
       className={css.pager}
-      aria-label={t("ui.goals.requestBar.waitingOnYou")}
+      aria-label={t("ui.goalLive.requestBar.waitingOnYou")}
     >
       <IconButton
         size={taskRequest ? "page-action" : "touch"}
         variant="ghost"
         icon={ChevronLeft}
-        label={t("ui.goals.requestBar.previous")}
+        label={t("ui.goalLive.requestBar.previous")}
         onClick={onPrevious}
       />
-      <span>{t("ui.goals.requestBar.position", { position, total })}</span>
+      <span>{t("ui.goalLive.requestBar.position", { position, total })}</span>
       <IconButton
         size={taskRequest ? "page-action" : "touch"}
         variant="ghost"
         icon={ChevronRight}
-        label={t("ui.goals.requestBar.next")}
+        label={t("ui.goalLive.requestBar.next")}
         onClick={onNext}
       />
     </div>

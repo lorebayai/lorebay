@@ -117,25 +117,25 @@ export interface TimelineChartLabels {
 export function timelineChartLabels(t: Translate): TimelineChartLabels {
   return {
     relative: (days) => {
-      if (days === 0) return t("ui.patterns.timelineChart.dueToday");
-      if (days === 1) return t("ui.patterns.timelineChart.dueTomorrow");
+      if (days === 0) return t("ui.charts.timelineChart.dueToday");
+      if (days === 1) return t("ui.charts.timelineChart.dueTomorrow");
       return days < 0
-        ? t("ui.patterns.timelineChart.pastDeadline", { days: String(-days) })
-        : t("ui.patterns.timelineChart.dueIn", { days: String(days) });
+        ? t("ui.charts.timelineChart.pastDeadline", { days: String(-days) })
+        : t("ui.charts.timelineChart.dueIn", { days: String(days) });
     },
-    today: t("ui.patterns.timelineChart.today"),
-    ongoing: t("ui.patterns.timelineChart.ongoing"),
+    today: t("ui.charts.timelineChart.today"),
+    ongoing: t("ui.charts.timelineChart.ongoing"),
     windows: {
-      week: t("ui.patterns.timelineChart.thisWeek"),
-      month: t("ui.patterns.timelineChart.thisMonth"),
-      later: t("ui.patterns.timelineChart.later"),
-      repeating: t("ui.patterns.timelineChart.repeating"),
+      week: t("ui.charts.timelineChart.thisWeek"),
+      month: t("ui.charts.timelineChart.thisMonth"),
+      later: t("ui.charts.timelineChart.later"),
+      repeating: t("ui.charts.timelineChart.repeating"),
     },
-    noOwner: t("ui.patterns.timelineChart.noOwner"),
-    everyWeek: t("ui.patterns.timelineChart.everyWeek"),
-    periodEnds: t("ui.patterns.timelineChart.periodEnds"),
+    noOwner: t("ui.charts.timelineChart.noOwner"),
+    everyWeek: t("ui.charts.timelineChart.everyWeek"),
+    periodEnds: t("ui.charts.timelineChart.periodEnds"),
     thenWeekly: (days) =>
-      t("ui.patterns.timelineChart.thenWeekly", {
+      t("ui.charts.timelineChart.thenWeekly", {
         due:
           days === 0
             ? "today"
@@ -147,30 +147,30 @@ export function timelineChartLabels(t: Translate): TimelineChartLabels {
         days: String(Math.abs(days)),
       }),
     nextPeriodEnds: (date) =>
-      t("ui.patterns.timelineChart.nextPeriodEnds", { date }),
+      t("ui.charts.timelineChart.nextPeriodEnds", { date }),
     lastPeriodEnded: (date) =>
-      t("ui.patterns.timelineChart.lastPeriodEnded", { date }),
-    ends: (dates) => t("ui.patterns.timelineChart.ends", { dates }),
-    by: (date, time) => t("ui.patterns.timelineChart.by", { date, time }),
-    todayBy: (time) => t("ui.patterns.timelineChart.todayBy", { time }),
-    empty: (name) => t("ui.patterns.timelineChart.empty", { name }),
+      t("ui.charts.timelineChart.lastPeriodEnded", { date }),
+    ends: (dates) => t("ui.charts.timelineChart.ends", { dates }),
+    by: (date, time) => t("ui.charts.timelineChart.by", { date, time }),
+    todayBy: (time) => t("ui.charts.timelineChart.todayBy", { time }),
+    empty: (name) => t("ui.charts.timelineChart.empty", { name }),
     outcomes: {
-      check: (period) => t("ui.patterns.timelineChart.held", { period }),
-      cross: (period) => t("ui.patterns.timelineChart.failed", { period }),
-      open: (period) => t("ui.patterns.timelineChart.open", { period }),
+      check: (period) => t("ui.charts.timelineChart.held", { period }),
+      cross: (period) => t("ui.charts.timelineChart.failed", { period }),
+      open: (period) => t("ui.charts.timelineChart.open", { period }),
       missing: (period) =>
-        t("ui.patterns.timelineChart.updateMissing", { period }),
-      positive: (period) => t("ui.patterns.timelineChart.onTrack", { period }),
-      caution: (period) => t("ui.patterns.timelineChart.atRisk", { period }),
-      negative: (period) => t("ui.patterns.timelineChart.offTrack", { period }),
-      empty: (period) => t("ui.patterns.timelineChart.notSet", { period }),
+        t("ui.charts.timelineChart.updateMissing", { period }),
+      positive: (period) => t("ui.charts.timelineChart.onTrack", { period }),
+      caution: (period) => t("ui.charts.timelineChart.atRisk", { period }),
+      negative: (period) => t("ui.charts.timelineChart.offTrack", { period }),
+      empty: (period) => t("ui.charts.timelineChart.notSet", { period }),
     },
-    caption: t("ui.patterns.timelineChart.caption"),
+    caption: t("ui.charts.timelineChart.caption"),
     columns: {
-      label: t("ui.patterns.timelineChart.deadlineColumn"),
-      due: t("ui.patterns.timelineChart.dueColumn"),
-      state: t("ui.patterns.timelineChart.stateColumn"),
-      owner: t("ui.patterns.timelineChart.ownerColumn"),
+      label: t("ui.charts.timelineChart.deadlineColumn"),
+      due: t("ui.charts.timelineChart.dueColumn"),
+      state: t("ui.charts.timelineChart.stateColumn"),
+      owner: t("ui.charts.timelineChart.ownerColumn"),
     },
   };
 }

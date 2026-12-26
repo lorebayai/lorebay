@@ -35,7 +35,7 @@ export function EntryPicker({
   onChoose: (entry: MarkdownEditorEntry) => void;
 }) {
   const t = useTranslations();
-  const findEntryLabel = t("ui.patterns.markdownEditor.findEntry");
+  const findEntryLabel = t("ui.markdownEditor.markdownEditor.findEntry");
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const [query, setQuery] = useState("");
   const results = entries
@@ -82,14 +82,14 @@ export function EntryPicker({
         />
         <ComboboxEmpty className={styles.noResults}>
           {query.trim()
-            ? t.rich("ui.patterns.markdownEditor.noEntryNamed", {
+            ? t.rich("ui.markdownEditor.markdownEditor.noEntryNamed", {
                 query: query.trim(),
                 v: (chunks) => <bdi>{chunks}</bdi>,
               })
-            : t("ui.patterns.markdownEditor.noEntries")}
+            : t("ui.markdownEditor.markdownEditor.noEntries")}
         </ComboboxEmpty>
         <ComboboxList
-          aria-label={t("ui.patterns.markdownEditor.entries")}
+          aria-label={t("ui.markdownEditor.markdownEditor.entries")}
           className={styles.results}
         >
           {results.map(({ slug, name, path }) => (

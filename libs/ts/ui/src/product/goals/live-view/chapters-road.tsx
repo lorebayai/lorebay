@@ -287,7 +287,7 @@ export function ChaptersRoad({
                 {(!detail || chapter?.id !== live.id) && (
                   <span className={css.liveStationCaption} data-live-caption="">
                     <strong>
-                      {scene.reported ?? t("ui.goals.chaptersRoad.now")}
+                      {scene.reported ?? t("ui.goalLive.chaptersRoad.now")}
                     </strong>
                     <span className={css.stationName}>{live.name}</span>
                   </span>
@@ -302,15 +302,15 @@ export function ChaptersRoad({
           <p className={css.nothingYet}>
             {t(
               scene.unassigned
-                ? "ui.goals.chaptersRoad.noAgent"
-                : "ui.goals.chaptersRoad.noChapters",
+                ? "ui.goalLive.chaptersRoad.noAgent"
+                : "ui.goalLive.chaptersRoad.noChapters",
             )}
           </p>
         )}
         {(live || scene.steps.length > 0) && (
           <section
             className={css.ahead}
-            aria-label={t("ui.goals.chaptersRoad.next")}
+            aria-label={t("ui.goalLive.chaptersRoad.next")}
           >
             <div className={css.nextStations}>
               {next.map(
@@ -355,13 +355,13 @@ export function ChaptersRoad({
                     onClick={() => {
                       open({ kind: "plan" });
                     }}
-                    aria-label={t("ui.goals.chaptersRoad.morePlannedLabel", {
+                    aria-label={t("ui.goalLive.chaptersRoad.morePlannedLabel", {
                       count: rest,
                     })}
                   >
                     {!next.length && (
                       <strong className={css.nextLabel} aria-hidden="true">
-                        {t("ui.goals.chaptersRoad.next")}
+                        {t("ui.goalLive.chaptersRoad.next")}
                       </strong>
                     )}
                     <span className={css.miniDiscs} aria-hidden="true">
@@ -369,7 +369,7 @@ export function ChaptersRoad({
                       <i />
                     </span>
                     <strong>
-                      {t("ui.goals.chaptersRoad.moreCount", { count: rest })}
+                      {t("ui.goalLive.chaptersRoad.moreCount", { count: rest })}
                     </strong>
                   </button>
                 )}

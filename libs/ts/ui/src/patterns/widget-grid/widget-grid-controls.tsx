@@ -50,9 +50,9 @@ export function WidgetGridControls({
   const t = useTranslations();
   const { number } = useFormats();
   const columnSizes = {
-    S: t("ui.patterns.widgetGrid.columnSizeSmall"),
-    M: t("ui.patterns.widgetGrid.columnSizeMedium"),
-    L: t("ui.patterns.widgetGrid.columnSizeLarge"),
+    S: t("ui.widgetPatterns.widgetGrid.columnSizeSmall"),
+    M: t("ui.widgetPatterns.widgetGrid.columnSizeMedium"),
+    L: t("ui.widgetPatterns.widgetGrid.columnSizeLarge"),
   };
   const scope = item.scope ?? [];
   // A space the reader left has no name here, so it is never shown by its ID.
@@ -65,7 +65,7 @@ export function WidgetGridControls({
       labels.allSpaces
     )
   ) : known.length > 1 ? (
-    t.rich("ui.patterns.widgetGrid.scopeMoreRich", {
+    t.rich("ui.widgetPatterns.widgetGrid.scopeMoreRich", {
       first,
       count: number(known.length - 1, { useGrouping: false }),
       v: (chunks) => <bdi>{chunks}</bdi>,
@@ -78,7 +78,7 @@ export function WidgetGridControls({
       ? labels.otherSpaces
       : labels.allSpaces
     : known.length > 1
-      ? t("ui.patterns.widgetGrid.scopeMore", {
+      ? t("ui.widgetPatterns.widgetGrid.scopeMore", {
           first: `\u2068${first}\u2069`,
           count: number(known.length - 1, { useGrouping: false }),
         })
@@ -128,11 +128,11 @@ export function WidgetGridControls({
                 variant="ghost"
                 size={phone ? "touch" : "sm"}
                 className={cx(styles.scope, phone && styles.phoneScope)}
-                aria-label={t("ui.patterns.widgetGrid.spacesForLabel", {
+                aria-label={t("ui.widgetPatterns.widgetGrid.spacesForLabel", {
                   label: labels.spacesFor(title),
                   scope:
                     variant === "columns" && scope.length
-                      ? t("ui.patterns.widgetGrid.spacesWithScope", {
+                      ? t("ui.widgetPatterns.widgetGrid.spacesWithScope", {
                           scope: accessibleScopeLabel,
                         })
                       : accessibleScopeLabel,
@@ -141,7 +141,7 @@ export function WidgetGridControls({
               >
                 <span>
                   {variant === "columns" && scope.length
-                    ? t("ui.patterns.widgetGrid.spaces")
+                    ? t("ui.widgetPatterns.widgetGrid.spaces")
                     : scopeLabel}
                 </span>
                 <Icon icon={ChevronDown} className={styles.previewIcon} />
@@ -193,7 +193,7 @@ export function WidgetGridControls({
                 key={id}
                 size={phone ? "touch" : "sm"}
                 trailingIcon={X}
-                aria-label={t("ui.patterns.widgetGrid.clearSpaceFilter", {
+                aria-label={t("ui.widgetPatterns.widgetGrid.clearSpaceFilter", {
                   space: `\u2068${name}\u2069`,
                   widget: title,
                 })}

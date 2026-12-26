@@ -52,8 +52,8 @@ export function WidgetGalleryCard({
           onClick={onAdd}
         >
           {added
-            ? t("ui.patterns.widgetGallery.added")
-            : t("ui.patterns.widgetGallery.add")}
+            ? t("ui.widgetPatterns.widgetGallery.added")
+            : t("ui.widgetPatterns.widgetGallery.add")}
         </Button>
       </div>
     </article>

@@ -26,9 +26,29 @@ const owners = [
     ),
     "dataExport",
   ],
+  [/^patterns\/widget-(grid|gallery)\//, "widgetPatterns"],
+  [/^patterns\/(period-grid|map-graph)\//, "goalCharts"],
+  [
+    /^patterns\/(timeline-chart|line-chart|age-histogram|bar-series)\//,
+    "charts",
+  ],
+  [/^patterns\/diff-view\//, "diffView"],
+  [/^patterns\/markdown-editor\//, "markdownEditor"],
   [/^(primitives|patterns|blocks|brand|marketing)\//],
   [/^product\/agents\/harness-logo\//, "shared"],
   [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
+  [/^product\/agents\/spend-figure\//, "agentWidgets"],
+  [/^product\/goals\/live-view\//, "goalLive"],
+  [/^product\/goals\/(check-row|target-readings)\//, "goalChecks"],
+  [
+    /^product\/goals\/(proposal-card|finding-form|span-strip|update-card|goal-history)\//,
+    "goalCards",
+  ],
+  [/^product\/widgets\/(agent-spend|asked-by-you)\//, "agentWidgets"],
+  [
+    /^product\/widgets\/(cant-open|evidence-for-checks|storage)\//,
+    "fileWidgets",
+  ],
   [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
   [
     /^product\/widgets\/(since-you-looked\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
@@ -153,7 +173,7 @@ for (const key of keys)
   if (!used.has(key) && !readWhole.some((prefix) => key.startsWith(prefix)))
     problems.push(`${key}: no source reads it`);
 
-/** The areas each page of the web app is sent: its own and those of the layouts above it. */
+/** The areas each page, loading, error or not-found view of the web app is sent: its own and those of the layouts above it. */
 function routeAreas() {
   const app = "apps/app/src/app";
   // Route folders hold brackets, which a glob pattern reads as character classes.
@@ -174,7 +194,9 @@ function routeAreas() {
     [...sourceOf(file).matchAll(/<Messages\s+areas=\{\s*\[([^\]]*)\]/g)].map(
       ([, given]) => listAreas(given),
     );
-  return globSync("**/page.tsx", { cwd: app }).flatMap((page) => {
+  return globSync("**/{page,loading,error,not-found}.tsx", {
+    cwd: app,
+  }).flatMap((page) => {
     const above = layouts.filter((layout) =>
       page.startsWith(layout.slice(0, -"layout.tsx".length)),
     );

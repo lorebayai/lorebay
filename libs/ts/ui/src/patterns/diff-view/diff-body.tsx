@@ -54,8 +54,8 @@ export function DiffMark({
       <VisuallyHidden dir="auto">
         {" "}
         {kind === "addition"
-          ? t("ui.patterns.diffView.addedPrefix")
-          : t("ui.patterns.diffView.removedPrefix")}{" "}
+          ? t("ui.diffView.diffView.addedPrefix")
+          : t("ui.diffView.diffView.removedPrefix")}{" "}
       </VisuallyHidden>
       {children}
     </Mark>
@@ -146,8 +146,8 @@ function RedlineBlock({
             role="region"
             aria-label={
               block.kind === "code"
-                ? t("ui.patterns.diffView.codeBlock")
-                : t("ui.patterns.diffView.tableSource")
+                ? t("ui.diffView.diffView.codeBlock")
+                : t("ui.diffView.diffView.tableSource")
             }
             tabIndex={0}
             dir="ltr"
@@ -270,7 +270,7 @@ function Fold({
           onClick={() => {
             setExpanded(true);
             onReveal(
-              t("ui.patterns.diffView.unchangedLinesShown", {
+              t("ui.diffView.diffView.unchangedLinesShown", {
                 count: lineCount,
                 formatted: lines,
               }),
@@ -279,7 +279,7 @@ function Fold({
         >
           <span className={styles.foldLabel}>
             <Icon icon={ChevronRight} className={styles.foldIcon} />
-            {t("ui.patterns.diffView.unchangedLines", {
+            {t("ui.diffView.diffView.unchangedLines", {
               count: lineCount,
               formatted: lines,
             })}
@@ -381,11 +381,11 @@ export function ComparedDiff({
     <div
       className={styles.comparison}
       role="table"
-      aria-label={t("ui.patterns.diffView.beforeAndAfter")}
+      aria-label={t("ui.diffView.diffView.beforeAndAfter")}
     >
       <div className={styles.comparisonHead} role="row">
-        <span role="columnheader">{t("ui.patterns.diffView.before")}</span>
-        <span role="columnheader">{t("ui.patterns.diffView.after")}</span>
+        <span role="columnheader">{t("ui.diffView.diffView.before")}</span>
+        <span role="columnheader">{t("ui.diffView.diffView.after")}</span>
       </div>
       {rows.map((row, index) => (
         <div className={styles.comparisonRow} role="row" key={index}>
@@ -409,8 +409,8 @@ export function ComparedDiff({
                 {gap ? (
                   <VisuallyHidden>
                     {side === "before"
-                      ? t("ui.patterns.diffView.notInEarlier")
-                      : t("ui.patterns.diffView.removedInThis")}
+                      ? t("ui.diffView.diffView.notInEarlier")
+                      : t("ui.diffView.diffView.removedInThis")}
                   </VisuallyHidden>
                 ) : row.kind === "unchanged" ? (
                   <MarkdownBody

@@ -92,7 +92,7 @@ export function RecordPanel({
                 <IconButton
                   size="touch"
                   icon={X}
-                  label={t("ui.goals.recordPanel.close")}
+                  label={t("ui.goalLive.recordPanel.close")}
                   data-testid="live-record-close"
                   onClick={close}
                 />
@@ -156,7 +156,7 @@ export function RecordPanel({
           icon={X}
           size="touch"
           variant="ghost"
-          label={t("ui.goals.recordPanel.close")}
+          label={t("ui.goalLive.recordPanel.close")}
           data-testid="live-record-close"
           onClick={close}
         />
@@ -166,7 +166,7 @@ export function RecordPanel({
           ref={bodyRef}
           className={css.body}
           role="region"
-          aria-label={t("ui.goals.recordPanel.details", { title })}
+          aria-label={t("ui.goalLive.recordPanel.details", { title })}
           tabIndex={0}
         >
           <div className={css.content}>{body}</div>

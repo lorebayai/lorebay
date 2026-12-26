@@ -172,7 +172,7 @@ export function WidgetPhoneEditor<
       closeAction={
         <IconButton
           icon={ArrowLeft}
-          label={t("ui.patterns.widgetGrid.back")}
+          label={t("ui.widgetPatterns.widgetGrid.back")}
           size="touch"
           disabled={saving}
           onClick={onCancel}
@@ -221,11 +221,13 @@ export function WidgetPhoneEditor<
         }}
       >
         {items.length === 0 ? (
-          <p className={css.empty}>{t("ui.patterns.widgetGrid.noWidgets")}</p>
+          <p className={css.empty}>
+            {t("ui.widgetPatterns.widgetGrid.noWidgets")}
+          </p>
         ) : (
           <div
             role="list"
-            aria-label={t("ui.patterns.widgetGrid.widgets")}
+            aria-label={t("ui.widgetPatterns.widgetGrid.widgets")}
             className={css.list}
           >
             {items.map((item, index) => {
@@ -360,7 +362,7 @@ export function WidgetPhoneEditor<
         />
       </div>
       <VisuallyHidden id={instructions}>
-        {t("ui.patterns.widgetGrid.phoneInstructions")}
+        {t("ui.widgetPatterns.widgetGrid.phoneInstructions")}
       </VisuallyHidden>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       {after && <div className={css.after}>{after}</div>}

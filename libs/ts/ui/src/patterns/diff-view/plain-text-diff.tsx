@@ -58,7 +58,7 @@ export function PlainTextDiff({
   className,
 }: PlainTextDiffProps) {
   const t = useTranslations();
-  const blankLineLabel = t("ui.patterns.diffView.blankLine");
+  const blankLineLabel = t("ui.diffView.diffView.blankLine");
   const rows = diffLines(before, after);
   const beforeSide = side === "before";
 

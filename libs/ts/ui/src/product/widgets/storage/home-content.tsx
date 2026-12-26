@@ -37,7 +37,7 @@ function largestParts(
     ...own,
     {
       id: "rest",
-      label: t("ui.widgets.storage.moreParts", { count: rest.length }),
+      label: t("ui.fileWidgets.storage.moreParts", { count: rest.length }),
       gb: rest.reduce((sum, { gb }) => sum + gb, 0),
     },
     ...other,
@@ -50,8 +50,8 @@ export function HomeStorage({ usage, parts, size, phone, preview }: Props) {
   if (!usage)
     return (
       <Empty
-        name={t("ui.widgets.storage.title")}
-        message={t("ui.widgets.storage.homeEmpty")}
+        name={t("ui.fileWidgets.storage.title")}
+        message={t("ui.fileWidgets.storage.homeEmpty")}
       />
     );
   const { usedGb, limitGb } = usage;
