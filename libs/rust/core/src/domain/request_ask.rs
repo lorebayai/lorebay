@@ -435,14 +435,14 @@ pub async fn ask_approval(
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
-/// Resolves a keyed member-change approval's space, person, and optional agent IDs after checking
-/// the agent's write access, the refreshed approver's role, and the Host policy.
+/// Resolves a keyed member or leave approval's space, subject IDs, and rewritten arguments after
+/// checking the agent's write access, the refreshed approver's role, and the Host policy.
 pub async fn resolve_control_member_ask(
     state: &LibraryState,
     caller: &Caller,
     space: &str,
     input: AskControlOperation,
-) -> Result<(Uuid, Uuid, Option<Uuid>), PersonRequestError> {
+) -> Result<(Uuid, Vec<Uuid>, serde_json::Map<String, Value>), PersonRequestError> {
     caller.agent()?;
     let control = control_operations::asked(&input.operation)?;
     state
@@ -475,7 +475,7 @@ pub async fn resolve_control_member_ask(
                     .space(named.as_ref())
                     .build();
                 state.allow_caller_policy(tx, &call).await??;
-                let (person_id, agent_id) = resolve_member_ids(
+                let (ids, arguments) = resolve_member_ids(
                     handle,
                     &approver,
                     authorized.space.id,
@@ -483,7 +483,7 @@ pub async fn resolve_control_member_ask(
                     input.arguments,
                 )
                 .await?;
-                Ok((authorized.space.id, person_id, agent_id))
+                Ok((authorized.space.id, ids, arguments))
             },
         )
         .await

@@ -999,6 +999,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn pending_leave_in_tenant(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
+        let Some(tenant) = stored_id(tenant) else {
+            return Ok(Vec::new());
+        };
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::Operation.eq("leave_space"))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn reminder_candidates(
         &self,
         after: Option<Uuid>,

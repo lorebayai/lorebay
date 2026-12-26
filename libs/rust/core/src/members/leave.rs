@@ -42,13 +42,113 @@ pub struct LeaveRecipients {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ResolvedRecipients {
+pub struct ResolvedRecipients {
     #[builder(default = BTreeMap::new())]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) goals: BTreeMap<Uuid, Uuid>,
+    pub goals: BTreeMap<Uuid, Uuid>,
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) requests: Option<Uuid>,
+    pub requests: Option<Uuid>,
+}
+
+/// Resolves a space and leave recipients by ID for keyed self-departure replays.
+pub async fn resolve_leave_call(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    recipients: &LeaveRecipients,
+) -> Result<(Uuid, ResolvedRecipients), SpaceMemberError> {
+    caller.person()?;
+    state
+        .run_read(
+            caller,
+            WriteOperation::LeaveSpace,
+            CallTarget::Space(space),
+            async |handle| {
+                let tx = handle.transaction();
+                let (found, _) = tenant_space(tx, caller, space).await?;
+                let row = MemberRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .any_by_space_and_account(&found.id.to_string(), caller.person_id())
+                    .await?;
+                let Some(member) = row.filter(|member| {
+                    member.state == "active"
+                        || (member.state == "removed" && member.removed_cause.is_none())
+                }) else {
+                    return Err(SpaceAccessError::NotFound.into());
+                };
+                let resolved = if member.state == "active" {
+                    resolve_leave_recipients(tx, caller, &member, recipients).await?
+                } else {
+                    resolve_departed_leave_recipients(tx, caller, &member, recipients).await?
+                };
+                Ok((found.id, resolved))
+            },
+        )
+        .await
+}
+
+async fn resolve_departed_leave_recipients(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: &member::Model,
+    recipients: &LeaveRecipients,
+) -> Result<ResolvedRecipients, SpaceMemberError> {
+    if recipients.goals.is_empty() && recipients.requests.is_none() {
+        return Ok(ResolvedRecipients::default());
+    }
+    let roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
+        .await?;
+    let eligible = eligible_recipients(transaction, &caller.tenant_id, &roster, target).await?;
+    let requests = recipients
+        .requests
+        .as_deref()
+        .map(|person| find_recipient(&eligible, person, "requests"))
+        .transpose()?;
+    let goal_repo = GoalRepository::builder().connection(transaction).build();
+    let mut goals = BTreeMap::new();
+    for (goal_ref, person_ref) in &recipients.goals {
+        let goal = find_space_goal(&goal_repo, target.space_id, goal_ref).await?;
+        let recipient = find_recipient(&eligible, person_ref, "goals")?;
+        if let Some(existing) = goals.insert(goal.id, recipient)
+            && existing != recipient
+        {
+            return Err(SpaceMemberError::InvalidInput {
+                field: "goals",
+                code: "conflict",
+                detail: message!(messages, "core-validation-failed-member-goal-conflict"),
+            });
+        }
+    }
+    Ok(ResolvedRecipients { goals, requests })
+}
+
+async fn find_space_goal(
+    goals: &GoalRepository<'_, DatabaseTransaction>,
+    space_id: Uuid,
+    reference: &str,
+) -> Result<space_goal::Model, SpaceMemberError> {
+    let invalid = || SpaceMemberError::InvalidInput {
+        field: "goals",
+        code: "invalid",
+        detail: message!(messages, "core-validation-failed-member-goal"),
+    };
+    let found = match Reference::parse(reference) {
+        Reference::Id(id) => goals
+            .by_id(&id.to_string())
+            .await?
+            .filter(|goal| goal.space_id == space_id),
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => {
+            parse_key(KeyKind::Goal, name).ok_or_else(invalid)?;
+            goals.by_space_and_number(space_id, name).await?
+        }
+    };
+    found.ok_or_else(invalid)
 }
 
 /// Resolves a space by ID or slug in the caller's tenant for keyed self-departure replays.

@@ -1037,7 +1037,8 @@ async fn load_lookups(
     let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
     let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
-    let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
+    let space_slugs =
+        load_space_slugs(tx, &context.allowed_agent_spaces, rows, (&requests, &tasks)).await?;
     let names = load_people_names(
         tx,
         &caller.tenant_id,
@@ -1541,15 +1542,19 @@ async fn load_pending_approvals(
 
 async fn load_space_slugs(
     tx: &DatabaseTransaction,
+    allowed: &HashSet<Uuid>,
     rows: &[agent_arrival::Model],
-    requests: &HashMap<Uuid, space_person_request::Model>,
-    tasks: &HashMap<Uuid, space_task::Model>,
+    (requests, tasks): (
+        &HashMap<Uuid, space_person_request::Model>,
+        &HashMap<Uuid, space_task::Model>,
+    ),
 ) -> Result<HashMap<Uuid, String>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter_map(|row| row.space_id)
         .chain(requests.values().filter_map(|req| req.space_id))
         .chain(tasks.values().map(|task| task.space_id))
+        .filter(|id| allowed.contains(id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();

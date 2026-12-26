@@ -34,7 +34,7 @@ use crate::entity::{member, space_goal, space_person, space_person_request};
 use crate::messages;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    PersonalContextRepository,
+    PersonalContextRepository, SpaceRepository,
 };
 use crate::{
     AgentMemberTarget, AgentMembershipEffect, CallTarget, Caller, LeaveRecipients,
@@ -169,6 +169,74 @@ fn collect_leave_ids(
 
 fn is_pending_leave(row: &&space_person_request::Model) -> bool {
     row.status == "pending" && row.operation.as_deref() == Some("leave_space")
+}
+
+/// Rebuilds stored values and search text for pending `leave_space` Approvals naming `person_id`.
+pub(super) async fn refresh_pending_leave_text(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person_id: Uuid,
+) -> Result<(), DbErr> {
+    let repo = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build();
+    let rows = repo.pending_leave_in_tenant(tenant).await?;
+    let matching: Vec<_> = rows
+        .into_iter()
+        .filter(|row| leave_mentions_person(row, person_id))
+        .collect();
+    if matching.is_empty() {
+        return Ok(());
+    }
+    let data = load_leave_projection(transaction, tenant, None, &matching)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    let space_ids: Vec<Uuid> = matching
+        .iter()
+        .filter_map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let spaces: HashMap<Uuid, String> = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .names_in(tenant, &space_ids)
+        .await?
+        .into_iter()
+        .collect();
+    for row in matching {
+        let Some(name) = row.space_id.and_then(|id| spaces.get(&id)) else {
+            continue;
+        };
+        let Some(words) = pending_leave_words(&row, name, &data)
+            .map_err(|error| DbErr::Custom(error.to_string()))?
+        else {
+            continue;
+        };
+        let values =
+            serde_json::to_value(words.values).map_err(|error| DbErr::Custom(error.to_string()))?;
+        let mut active = row.into_active_model();
+        active.values = Set(Some(values));
+        repo.update(active).await?;
+    }
+    Ok(())
+}
+
+fn leave_mentions_person(row: &space_person_request::Model, person_id: Uuid) -> bool {
+    if row.waits_on == Some(person_id) {
+        return true;
+    }
+    let Some(stored) = row
+        .arguments
+        .clone()
+        .and_then(|raw| serde_json::from_value::<StoredLeave>(raw).ok())
+    else {
+        return false;
+    };
+    stored.recipients.requests == Some(person_id)
+        || stored.recipients.goals.values().any(|id| *id == person_id)
+        || stored.snapshot.requests.contains_key(&person_id)
+        || stored.snapshot.goals.values().any(|id| *id == person_id)
 }
 
 /// Renders live `ApprovalWords` for a pending `leave_space` Approval from stored IDs.
@@ -917,8 +985,72 @@ pub(super) async fn resolve_member_ids(
     approver: &Caller,
     space: Uuid,
     operation: &str,
-    arguments: serde_json::Map<String, Value>,
-) -> Result<(Uuid, Option<Uuid>), PersonRequestError> {
+    mut arguments: serde_json::Map<String, Value>,
+) -> Result<(Vec<Uuid>, serde_json::Map<String, Value>), PersonRequestError> {
+    let space_str = space.to_string();
+    if operation == "add_member" {
+        let asked: AskedAdd = parse(arguments.clone())?;
+        let person = reference("person", &asked.person)?;
+        let addition =
+            eligible_addition(handle, approver, (&space_str, person), asked.role).await?;
+        arguments.insert("person".to_owned(), addition.person.id.to_string().into());
+        return Ok((vec![addition.person.id], arguments));
+    }
+    if operation == "leave_space" {
+        return resolve_leave_ask_ids(handle, approver, space, arguments).await;
+    }
+    resolve_change_or_remove_ids(handle, approver, space, operation, arguments).await
+}
+
+async fn resolve_leave_ask_ids(
+    handle: OperationHandle<'_>,
+    approver: &Caller,
+    space: Uuid,
+    mut arguments: serde_json::Map<String, Value>,
+) -> Result<(Vec<Uuid>, serde_json::Map<String, Value>), PersonRequestError> {
+    let space_str = space.to_string();
+    check_space_membership(
+        OperationAccess::Read(handle),
+        approver,
+        &space_str,
+        READ_ROLES,
+        false,
+    )
+    .await?;
+    let recipients: LeaveRecipients = parse(arguments.clone())?;
+    let tx = handle.transaction();
+    let person_id = require_stored_id(&approver.person_id)?;
+    let member = read_member(tx, space, person_id)
+        .await?
+        .ok_or(SpaceMemberError::NotFound)?;
+    let resolved = resolve_leave_recipients(tx, approver, &member, &recipients).await?;
+    let mut ids = Vec::new();
+    if arguments.contains_key("goals") {
+        let goals: serde_json::Map<String, Value> = resolved
+            .goals
+            .iter()
+            .map(|(goal, person)| {
+                ids.push(*goal);
+                ids.push(*person);
+                (goal.to_string(), person.to_string().into())
+            })
+            .collect();
+        arguments.insert("goals".to_owned(), Value::Object(goals));
+    }
+    if let Some(person) = resolved.requests {
+        ids.push(person);
+        arguments.insert("requests".to_owned(), person.to_string().into());
+    }
+    Ok((ids, arguments))
+}
+
+async fn resolve_change_or_remove_ids(
+    handle: OperationHandle<'_>,
+    approver: &Caller,
+    space: Uuid,
+    operation: &str,
+    mut arguments: serde_json::Map<String, Value>,
+) -> Result<(Vec<Uuid>, serde_json::Map<String, Value>), PersonRequestError> {
     let space_str = space.to_string();
     let found = check_space_membership(
         OperationAccess::Read(handle),
@@ -933,9 +1065,28 @@ pub(super) async fn resolve_member_ids(
     }
     let tx = handle.transaction();
     let tenant = &approver.tenant_id;
-    let stored = match operation {
+    let stored = resolve_stored_member(tx, (tenant, space), operation, &arguments).await?;
+    check_over(tx, &found, &stored).await?;
+    let mut ids = vec![stored.person];
+    if let Some(agent_id) = stored.agent {
+        arguments.insert("sponsor".to_owned(), stored.person.to_string().into());
+        arguments.insert("member".to_owned(), agent_id.to_string().into());
+        ids.push(agent_id);
+    } else {
+        arguments.insert("member".to_owned(), stored.person.to_string().into());
+    }
+    Ok((ids, arguments))
+}
+
+async fn resolve_stored_member(
+    tx: &DatabaseTransaction,
+    (tenant, space): (&str, Uuid),
+    operation: &str,
+    arguments: &serde_json::Map<String, Value>,
+) -> Result<StoredMember, PersonRequestError> {
+    match operation {
         "change_member" => {
-            let asked: AskedChange = parse(arguments)?;
+            let asked: AskedChange = parse(arguments.clone())?;
             let (person, agent) = match &asked.sponsor {
                 None => (
                     find_person(tx, tenant, reference("member", &asked.member)?)
@@ -953,26 +1104,24 @@ pub(super) async fn resolve_member_ids(
                     (sponsor.id, member.agent_id)
                 }
             };
-            StoredMember {
+            Ok(StoredMember {
                 person,
                 agent,
                 role: Some(asked.role),
-            }
+            })
         }
         "remove_member" => {
-            let asked: AskedRemoval = parse(arguments)?;
-            StoredMember {
+            let asked: AskedRemoval = parse(arguments.clone())?;
+            Ok(StoredMember {
                 person: find_person(tx, tenant, reference("member", &asked.member)?)
                     .await?
                     .id,
                 agent: None,
                 role: None,
-            }
+            })
         }
-        _ => return Err(anyhow::anyhow!("Not a member-change approval: {operation}").into()),
-    };
-    check_over(tx, &found, &stored).await?;
-    Ok((stored.person, stored.agent))
+        _ => Err(anyhow::anyhow!("Not a member-change approval: {operation}").into()),
+    }
 }
 
 async fn refer_role_change(

@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::{
-    agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
+    agent_names_by_space, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
 use super::agent_waiting_list::audience_refusal;
 use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
@@ -22,13 +22,14 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
+use super::knowledge_proposals::review_entry_links;
 use super::live::readable_live_tasks;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_outcome, live_database_now, option_label};
 use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
 use super::request_reads::conceals_request_details;
-use super::short_links::request_short_link;
+use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::space_hold::EffectivePick;
 use super::spaces::SpaceIdentity;
@@ -543,9 +544,6 @@ pub async fn list_person_requests(
 ) -> Result<Page<PersonRequestListItem>, PersonRequestError> {
     options.validate(state.settings().core.pages.largest)?;
     let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
-    let scope =
-        serde_json::to_string(&(space, filters.status, keyword)).map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(format!("requests:{}", sha256_hex(&scope)), 2, caller);
     state
         .run_read(
             caller,
@@ -554,10 +552,15 @@ pub async fn list_person_requests(
             async |handle| {
                 let space =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let space_id = space.space.id.to_string();
+                let scope = serde_json::to_string(&(&space_id, filters.status, keyword))
+                    .map_err(anyhow::Error::from)?;
+                // Version 3 binds to the space ID so a rename keeps cursors working.
+                let binding = cursor_binding(format!("requests:{}", sha256_hex(&scope)), 3, caller);
                 let (audience, after) = request_list_position(
                     (handle, state),
                     caller,
-                    (&space.space.id.to_string(), &filters),
+                    (&space_id, &filters),
                     &binding,
                     options.cursor.as_deref(),
                 )
@@ -707,6 +710,15 @@ pub(super) async fn project_requests_at(
     };
     let (mut children, assignments, approvals, versions, duplicates) =
         projection_history((handle, state), reader, rows, &ids).await?;
+    let linkable_entries = review_entry_links(
+        (handle.transaction(), state),
+        reader,
+        children
+            .iter()
+            .filter_map(|(_, entry)| entry.as_ref())
+            .chain(duplicates.iter()),
+    )
+    .await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
@@ -733,6 +745,7 @@ pub(super) async fn project_requests_at(
         children: &children,
         versions: &versions,
         duplicates: &duplicates,
+        linkable_entries: &linkable_entries,
         assignments: &assignments,
         names: &names,
         roles: &roles,
@@ -795,9 +808,29 @@ type RelayedRequests = (
     HashMap<super::DecisionTarget, super::NotMeRead>,
 );
 
+#[derive(Clone, Debug, Default)]
+struct RequestAgentNames {
+    by_space: HashMap<(Uuid, Uuid), String>,
+    any_space: HashMap<Uuid, String>,
+}
+
+impl RequestAgentNames {
+    fn get(&self, space: Option<Uuid>, agent: Uuid) -> Option<&String> {
+        space
+            .and_then(|space| self.by_space.get(&(space, agent)))
+            .or_else(|| self.any_space.get(&agent))
+    }
+
+    fn require(&self, space: Option<Uuid>, agent: Uuid) -> Result<String, DbErr> {
+        self.get(space, agent)
+            .cloned()
+            .ok_or_else(|| DbErr::Type("Missing agent membership display name".into()))
+    }
+}
+
 type RequestExtras = (
-    HashMap<Uuid, String>,
-    HashMap<Uuid, String>,
+    RequestAgentNames,
+    RequestAgentNames,
     HashMap<Uuid, AgentVendorMark>,
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
@@ -810,7 +843,7 @@ async fn load_request_extras(
     (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
 ) -> Result<RequestExtras, PersonRequestError> {
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
-    let agents = request_agents(handle, tenant, reader, rows).await?;
+    let agents = request_agents(handle, tenant, reader, (rows, relays)).await?;
     let bare_agents = bare_request_agents(handle, tenant, reader, (relays, rows, &agents)).await?;
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
@@ -951,11 +984,11 @@ async fn bare_request_agents(
     (relays, rows, agents): (
         &HashMap<Uuid, relay::Model>,
         &[space_person_request::Model],
-        &HashMap<Uuid, String>,
+        &RequestAgentNames,
     ),
-) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+) -> Result<RequestAgentNames, PersonRequestError> {
     if reader.is_some_and(qualifies_for_caller) && !relays.is_empty() {
-        request_agents(handle, tenant, None, rows).await
+        request_agents(handle, tenant, None, (rows, relays)).await
     } else {
         Ok(agents.clone())
     }
@@ -965,24 +998,37 @@ async fn request_agents(
     handle: OperationHandle<'_>,
     tenant: &str,
     reader: Option<&Caller>,
-    rows: &[space_person_request::Model],
-) -> Result<HashMap<Uuid, String>, PersonRequestError> {
-    let agent_spaces: Vec<Uuid> = if rows
+    (rows, relays): (&[space_person_request::Model], &HashMap<Uuid, relay::Model>),
+) -> Result<RequestAgentNames, PersonRequestError> {
+    let tx = handle.transaction();
+    let agent_spaces: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| row.space_id)
+        .chain(relays.values().map(|relay| relay.space_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let by_space = agent_names_by_space(tx, tenant, &agent_spaces, reader).await?;
+    let any_space = if rows
         .iter()
         .any(|row| row.space_id.is_none() && row.requester_agent_id.is_some())
     {
-        SpaceRepository::builder()
-            .connection(handle.transaction())
+        let spaces: Vec<Uuid> = SpaceRepository::builder()
+            .connection(tx)
             .build()
             .in_tenant(tenant)
             .await?
             .into_iter()
             .map(|space| space.id)
-            .collect()
+            .collect();
+        agent_names_for_reader(tx, &spaces, reader).await?
     } else {
-        rows.iter().filter_map(|row| row.space_id).collect()
+        HashMap::new()
     };
-    Ok(agent_names_for_reader(handle.transaction(), &agent_spaces, reader).await?)
+    Ok(RequestAgentNames {
+        by_space,
+        any_space,
+    })
 }
 
 fn projection_people(
@@ -1019,12 +1065,13 @@ struct RequestProjection<'a> {
     picks: &'a HashMap<Uuid, EffectivePick>,
     now: DateTime<Utc>,
     approvals: &'a [space_agent_approval::Model],
-    agents: &'a HashMap<Uuid, String>,
-    bare_agents: &'a HashMap<Uuid, String>,
+    agents: &'a RequestAgentNames,
+    bare_agents: &'a RequestAgentNames,
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
     duplicates: &'a [entry::Model],
+    linkable_entries: &'a HashSet<Uuid>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
@@ -1125,7 +1172,7 @@ impl RequestProjection<'_> {
             requester_agent_id: row.requester_agent_id.map(|id| id.to_string()),
             requester_agent_name: row
                 .requester_agent_id
-                .and_then(|id| self.agents.get(&id).cloned()),
+                .and_then(|id| self.agents.get(row.space_id, id).cloned()),
             waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
             target: self.target(row, &proposals),
             proposals,
@@ -1147,7 +1194,7 @@ impl RequestProjection<'_> {
     fn asker(&self, row: &space_person_request::Model) -> Result<RequestAsker, PersonRequestError> {
         Ok(match row.requester_agent_id {
             Some(id) => {
-                let name = self.agents.get(&id);
+                let name = self.agents.get(row.space_id, id);
                 RequestAsker::Agent {
                     id: id.to_string(),
                     name: name.cloned().unwrap_or_default(),
@@ -1408,7 +1455,11 @@ impl RequestProjection<'_> {
                 key: None,
                 short_link: None,
                 path: String::new(),
-                title: self.agents.get(&id).cloned().unwrap_or_default(),
+                title: self
+                    .agents
+                    .get(row.space_id, id)
+                    .cloned()
+                    .unwrap_or_default(),
                 version: Some(1),
             });
         }
@@ -1538,7 +1589,7 @@ impl RequestProjection<'_> {
                 .zip(resolution_relay.clone())
                 .map(|(row, built)| {
                     Ok::<_, PersonRequestError>(VerdictRelayContext {
-                        bare_name: agent_name(self.bare_agents, row.agent_id)?,
+                        bare_name: self.bare_agents.require(Some(row.space_id), row.agent_id)?,
                         row,
                         built,
                     })
@@ -1588,7 +1639,9 @@ impl RequestProjection<'_> {
         let Some(relay) = row.decision_id.and_then(|id| self.relays.get(&id)) else {
             return Ok(DecisionChannel::of_request(row));
         };
-        let agent = agent_name(self.bare_agents, relay.agent_id)?;
+        let agent = self
+            .bare_agents
+            .require(Some(relay.space_id), relay.agent_id)?;
         Ok(DecisionChannel::relayed(relay, &agent))
     }
 
@@ -1599,8 +1652,10 @@ impl RequestProjection<'_> {
         let Some(relay) = row.decision_id.and_then(|id| self.relays.get(&id)) else {
             return Ok(None);
         };
-        let name = agent_name(self.agents, relay.agent_id)?;
-        let bare = agent_name(self.bare_agents, relay.agent_id)?;
+        let name = self.agents.require(Some(relay.space_id), relay.agent_id)?;
+        let bare = self
+            .bare_agents
+            .require(Some(relay.space_id), relay.agent_id)?;
         let mapped_option = relay.mapped_option_id.and_then(|id| {
             let id = id.to_string();
             option_label(row, &id).map(|label| RelayOption { id, label })
@@ -1679,7 +1734,9 @@ impl RequestProjection<'_> {
         let Some(relay) = relay.filter(|_| hold.beaten_channel.as_deref() == Some("relay")) else {
             return Ok(DecisionChannel::of_request(row));
         };
-        let agent = agent_name(self.bare_agents, relay.agent_id)?;
+        let agent = self
+            .bare_agents
+            .require(Some(relay.space_id), relay.agent_id)?;
         Ok(DecisionChannel::relayed(relay, &agent))
     }
 
@@ -1928,17 +1985,7 @@ impl RequestProjection<'_> {
         result.decline_duplicate_of = duplicate.map(|entry| DuplicateEntryRef {
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
-            short_link: entry
-                .deleted_at
-                .is_none()
-                .then(|| {
-                    super::short_links::short_link(
-                        self.settings,
-                        super::short_links::LinkKind::Knowledge,
-                        &entry.link_token,
-                    )
-                })
-                .flatten(),
+            short_link: self.entry_short_link(entry),
             path: entry.path.clone(),
         });
         Ok(result)
@@ -1961,18 +2008,18 @@ impl RequestProjection<'_> {
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
             status: PersonRequestStatus::try_from(child.status.as_str())?,
-            target: proposal_target(entry, self.settings),
+            target: proposal_target(entry, self.settings, self.linkable_entries),
             revision: child.revision,
             hash: hash.to_owned(),
             requested_by: person_name(self.names, child.requested_by)?,
             requester_agent_id: child.requester_agent_id.map(|id| id.to_string()),
             requester_agent_name: child
                 .requester_agent_id
-                .and_then(|id| self.agents.get(&id).cloned()),
+                .and_then(|id| self.agents.get(Some(child.space_id), id).cloned()),
             reviser_agent_id: child.reviser_agent_id.map(|id| id.to_string()),
             reviser_agent_name: child
                 .reviser_agent_id
-                .and_then(|id| self.agents.get(&id).cloned()),
+                .and_then(|id| self.agents.get(Some(child.space_id), id).cloned()),
             revised_by: child
                 .revised_by
                 .map(|id| person_name(self.names, id))
@@ -2104,7 +2151,7 @@ impl RequestProjection<'_> {
     ) -> Result<RequestWords, PersonRequestError> {
         let agent_name = row
             .requester_agent_id
-            .and_then(|id| self.agents.get(&id).cloned())
+            .and_then(|id| self.agents.get(row.space_id, id).cloned())
             .unwrap_or_default();
         let space_name = row
             .space_id
@@ -2176,17 +2223,7 @@ impl RequestProjection<'_> {
                         kind: "entry".to_owned(),
                         id: entry.id.to_string(),
                         key: format_key(KeyKind::Knowledge, entry.number),
-                        short_link: entry
-                            .deleted_at
-                            .is_none()
-                            .then(|| {
-                                super::short_links::short_link(
-                                    self.settings,
-                                    super::short_links::LinkKind::Knowledge,
-                                    &entry.link_token,
-                                )
-                            })
-                            .flatten(),
+                        short_link: self.entry_short_link(entry),
                     },
                     difference: super::knowledge_diff::proposal_difference(
                         child,
@@ -2201,6 +2238,20 @@ impl RequestProjection<'_> {
             note: row.reverses_decision.and(row.prompt.clone()),
         }))
     }
+    fn entry_short_link(&self, entry: &entry::Model) -> Option<String> {
+        entry_short_link(entry, self.settings, self.linkable_entries)
+    }
+}
+
+fn entry_short_link(
+    entry: &entry::Model,
+    settings: &LibrarySettings,
+    linkable_entries: &HashSet<Uuid>,
+) -> Option<String> {
+    linkable_entries
+        .contains(&entry.id)
+        .then(|| short_link(settings, LinkKind::Knowledge, &entry.link_token))
+        .flatten()
 }
 
 pub(super) fn join_approval_action(agent_name: &str, space_name: &str) -> String {
@@ -2890,22 +2941,16 @@ fn proposal_approval_mark(
     }
 }
 
-fn proposal_target(entry: &entry::Model, settings: &crate::LibrarySettings) -> PersonRequestEntry {
+fn proposal_target(
+    entry: &entry::Model,
+    settings: &LibrarySettings,
+    linkable_entries: &HashSet<Uuid>,
+) -> PersonRequestEntry {
     PersonRequestEntry {
         kind: "entry".to_owned(),
         id: entry.id.to_string(),
         key: Some(format_key(KeyKind::Knowledge, entry.number)),
-        short_link: entry
-            .deleted_at
-            .is_none()
-            .then(|| {
-                super::short_links::short_link(
-                    settings,
-                    super::short_links::LinkKind::Knowledge,
-                    &entry.link_token,
-                )
-            })
-            .flatten(),
+        short_link: entry_short_link(entry, settings, linkable_entries),
         path: entry.path.clone(),
         title: super::knowledge::resolved_display_name(entry),
         version: entry.latest_version.or(Some(1)),

@@ -24,6 +24,7 @@ use crate::{
     PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, fold_letters, messages,
 };
 
+use super::control_members::refresh_pending_leave_text;
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
 use super::personal_context_erasure::{
     PersonalContextScope, erase_personal_context, has_owner_private_rows,
@@ -1029,10 +1030,12 @@ async fn change_person_in_tenant(
         model.username = Set(change.details.username);
         model.name_folded = Set(fold_letters(&change.details.name));
         model.name = Set(change.details.name);
-        repository
+        let model = repository
             .update(model)
             .await
-            .map_err(person_update_error)?
+            .map_err(person_update_error)?;
+        refresh_pending_leave_text(write.transaction(), tenant, model.id).await?;
+        model
     };
     record_person_change(write, &model, change.role);
     Ok(model.into())
