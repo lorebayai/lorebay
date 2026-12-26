@@ -609,9 +609,7 @@ function projectGoalFixture(
   const worker = goal.agentId
     ? world.agents.find(({ id }) => id === goal.agentId)
     : undefined;
-  const readerId =
-    currentReaderId ??
-    (currentReader === reader ? world.me.personal : undefined);
+  const readerId = currentReaderId;
   return {
     ...goal,
     id: goal.id,

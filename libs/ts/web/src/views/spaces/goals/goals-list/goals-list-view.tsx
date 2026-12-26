@@ -490,7 +490,9 @@ function ScopedGoalsList({
       allowedGoal(goal),
     );
     const request =
-      goal.request?.spaceId === spaceId && goal.request.goalKey === goal.key
+      goal.request?.spaceId === spaceId &&
+      goal.request.goalKey === goal.key &&
+      (!goal.request.goalId || goal.request.goalId === goal.id)
         ? goal.request
         : undefined;
     const proposal = request?.kind === "proposal" || request?.kind === "change";

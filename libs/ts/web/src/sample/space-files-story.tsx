@@ -1262,6 +1262,7 @@ function SpaceFilesStory({
         : undefined,
       goal: goalTitle
         ? {
+            id: recordGoal?.id,
             title: goalTitle,
             href: `${spaceHref}/goals/${recordGoal?.key ?? task.goal}`,
           }

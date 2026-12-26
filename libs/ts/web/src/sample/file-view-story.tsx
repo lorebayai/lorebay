@@ -561,16 +561,23 @@ function FileRecordStory({
           : [],
     };
     if (!view.goal) return view;
-    const storedById = view.goal.id
-      ? localGoalRecords()?.find((goal) => goal.id === view.goal?.id)
+    const boundId = view.goal.id;
+    const storedById = boundId
+      ? localGoalRecords()?.find((goal) => goal.id === boundId)
       : undefined;
+    if (boundId && !storedById) return view;
     const stored = storedById ?? storedGoalAtHref(view.goal.href);
     const base = stored ?? goalAtHref(view.goal.href);
     const saved = goals.read(base);
     if (!saved || (saved === base && !stored)) return view;
     return {
       ...view,
-      goal: { ...view.goal, id: saved.id, title: saved.title },
+      goal: {
+        ...view.goal,
+        id: saved.id,
+        href: saved.href,
+        title: saved.title,
+      },
       checks: view.checks?.map(
         (check) =>
           saved.checks.find(({ id }) => id === check.id) ?? {

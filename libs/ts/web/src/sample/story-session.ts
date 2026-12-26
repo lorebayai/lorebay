@@ -495,7 +495,7 @@ function useOwnedSpaceStorySession(
       personalSettings
         ? personalMemberState(personalSettings, personalHolder)
         : undefined,
-    personalOrgId(namespace),
+    personalOrgId(personalHolder.id),
   );
   function createPersonalSpace(
     draft: Pick<SpaceData, "name" | "slug" | "visibility">,

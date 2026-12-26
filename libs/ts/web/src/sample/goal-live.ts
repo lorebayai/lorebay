@@ -3371,7 +3371,8 @@ export function goalConfirmationRecord(goal: GoalListGoal) {
     goal.finished ||
     request?.kind !== "confirm" ||
     request.spaceId !== goal.spaceId ||
-    request.goalKey !== goal.key
+    request.goalKey !== goal.key ||
+    (request.goalId !== undefined && request.goalId !== goal.id)
   )
     return;
   const evidence = request.confirmation;

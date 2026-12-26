@@ -935,6 +935,7 @@ export function writeSpaceAnswer(
           request,
           inherited?.viewer.name ?? spaceStoryViewer(state).name,
           true,
+          inherited?.access.id,
         )
       : undefined;
   const basis = goal && goalConfirmationRecord(goal);
@@ -1076,7 +1077,7 @@ export function writeSpaceAnswer(
 
 function requestOutcomeKey(request: Request) {
   return (
-    (request.target.href ?? request.target.spaceId) +
+    (request.target.goalId ?? request.target.href ?? request.target.spaceId) +
     "#request-" +
     (request.targetRequestId ?? request.id)
   );
@@ -1087,6 +1088,7 @@ function currentConfirmationGoal(
   request: Request,
   reader: string,
   writable: boolean,
+  readerId?: string,
 ) {
   const { target } = request;
   if (target.section !== "goals" || !target.href || !target.objectKey) return;
@@ -1104,17 +1106,24 @@ function currentConfirmationGoal(
     writable,
     reader,
     session.populationScene === "goal-achieved" ? "goal-achieved" : undefined,
+    readerId,
   );
   const current = members.findings.readCurrent(
     source,
     target.spaceId,
     target.objectKey,
   );
-  if (current?.href === target.href)
+  if (
+    current &&
+    (target.goalId
+      ? current.id === target.goalId
+      : current.href === target.href)
+  )
     return goalAfterMemberChange(
       { ...current, mayCheck: writable },
       members.read(),
       reader,
+      readerId,
     );
 }
 
@@ -1993,6 +2002,7 @@ function confirmationInventoryRequest(
       spaceId: goal.spaceId,
       section: "goals",
       objectKey: goal.key,
+      goalId: goal.id,
       href: goal.href,
       title: goal.title,
     },
@@ -2037,7 +2047,13 @@ function currentRequest(
     savedSpaceRequest(session, request)
   )
     return request;
-  const goal = currentConfirmationGoal(session, request, world.me.name, false);
+  const goal = currentConfirmationGoal(
+    session,
+    request,
+    world.me.name,
+    false,
+    "elena",
+  );
   if (!goal || goal.finished) return;
   if (request.goalAction === "confirm") {
     const basis = goalConfirmationRecord(goal);
@@ -2089,6 +2105,7 @@ function sessionRequestInventory(session: StorySession) {
       template.request,
       world.me.name,
       false,
+      "elena",
     );
     if (researchGoal) addConfirmation(researchGoal);
     for (const space of rooms) {
@@ -3383,7 +3400,8 @@ function SpaceStoryRouteBody({
   const confirmationReceipt =
     settledConfirmId &&
     goal &&
-    session.requestOutcome(goal.href + "#request-" + settledConfirmId);
+    (session.requestOutcome(goal.id + "#request-" + settledConfirmId) ??
+      session.requestOutcome(goal.href + "#request-" + settledConfirmId));
   const acceptedGoal =
     confirmationReceipt &&
     (goal?.finished === "Achieved" ||

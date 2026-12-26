@@ -847,8 +847,9 @@ export function filesCheckEvidence(
     const { record } = stored;
     const copies = stored.versions.filter(({ deleted }) => !deleted);
     const latest = Math.max(...copies.map(({ number }) => number));
-    const owner = stored.details?.goal?.id
-      ? byId.get(stored.details.goal.id)
+    const boundGoalId = stored.details?.goal?.id ?? stored.checkGoalId;
+    const owner = boundGoalId
+      ? byId.get(boundGoalId)
       : byHref.get(stored.details?.goal?.href ?? stored.checkGoalHref ?? "");
     for (const copy of copies) {
       if (copy.restoredFrom !== undefined) continue;
