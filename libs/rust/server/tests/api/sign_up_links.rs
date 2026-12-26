@@ -1,5 +1,6 @@
 use std::future::pending;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::extract::FromRef;
 use lorebay_auth::{AuthState, NewSetupLink, OrgRole, SignUpMode, create_setup_link};
@@ -12,8 +13,8 @@ use sea_orm::{ConnectionTrait, SqliteTransactionMode, TransactionOptions, Transa
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
-use tokio::task::{JoinHandle, yield_now};
-use tokio::time::Instant;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout};
 use url::Url;
 use uuid::Uuid;
 
@@ -65,8 +66,15 @@ impl SignUpServer {
                 .as_ref()
                 .map(|listener| listener.local_addr().unwrap()),
         );
-        let serving = tokio::spawn(builder.serve(listeners, pending()));
-        initialized.notified().await;
+        let mut serving = tokio::spawn(builder.serve(listeners, pending()));
+        tokio::select! {
+            result = timeout(crate::STARTUP_TIMEOUT, initialized.notified()) => {
+                result.expect("timed out waiting for sign-up server initialization");
+            }
+            outcome = &mut serving => {
+                panic!("sign-up server exited before initialization: {outcome:?}");
+            }
+        }
         Self {
             fixture,
             serving,
@@ -98,13 +106,11 @@ impl SignUpServer {
     }
 
     async fn mail(&self, count: usize) -> RecordedMail {
-        loop {
-            let mails = self.mail.messages();
-            if mails.len() >= count {
-                return mails[count - 1].clone();
-            }
-            yield_now().await;
-        }
+        self.mail
+            .wait_for_messages(count, Duration::from_secs(60))
+            .await
+            .unwrap()[count - 1]
+            .clone()
     }
 
     async fn setup(&self, email: Option<&str>, username: &str) -> Value {
@@ -177,6 +183,20 @@ async fn answer(request: RequestBuilder, status: StatusCode) -> Value {
     body
 }
 
+async fn answer_no_store(request: RequestBuilder, status: StatusCode) -> Value {
+    let response = request.send().await.unwrap();
+    let actual = response.status();
+    let cache_control = response
+        .headers()
+        .get("cache-control")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(actual, status, "{body}");
+    assert_eq!(cache_control.as_deref(), Some("no-store"));
+    body
+}
+
 fn code(mail: &RecordedMail) -> String {
     assert_eq!(mail.domain, "sec.example.com");
     let url = mail
@@ -209,7 +229,7 @@ async fn missing(request: RequestBuilder) {
 #[tokio::test]
 async fn sign_up_sends_a_confirmation_link() {
     let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    let signup = answer(
+    let signup = answer_no_store(
         server.signup(EMAIL, "alice", json!({})),
         StatusCode::CREATED,
     )
@@ -364,7 +384,7 @@ async fn confirmation_link_is_sent_again_only_for_an_unconfirmed_sign_up() {
     let first = code(&server.mail(1).await);
     for email in ["unknown@example.com", EMAIL, "new@example.com"] {
         let began = Instant::now();
-        let result = answer(
+        let result = answer_no_store(
             server
                 .request(Method::POST, "/v1/me/account/confirmation-links")
                 .json(&json!({"email":email})),
