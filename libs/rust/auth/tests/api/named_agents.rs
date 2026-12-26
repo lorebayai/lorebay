@@ -3254,8 +3254,9 @@ async fn ok_agent_resolves_names_and_refuses_ambiguity_or_closed() -> Result<()>
         assert_eq!(
             host_pending["destination"],
             format!(
-                "{}/inbox?namespace=org-a",
-                auth.library.settings().web_base.trim_end_matches('/')
+                "{}/inbox?namespace={}",
+                auth.library.settings().web_base.trim_end_matches('/'),
+                owner.tenant_id
             )
         );
         Ok(())

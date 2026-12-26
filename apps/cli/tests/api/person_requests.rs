@@ -1641,7 +1641,11 @@ async fn request_approve_hands_off_agent_join_without_wait_and_refuses_non_lead(
             .await,
     );
     let (agent_id, key, req_id) = server.pending_agent_join(&space, "Join request").await;
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     for args in [
         vec!["request", "approve", &key, "--space", &space, "--no-wait"],
         vec!["request", "approve", &req_id, "--no-wait", "--json"],
@@ -1692,7 +1696,11 @@ async fn request_approve_agent_join_opens_inbox_and_polls_until_web_ok() {
             .await,
     );
     let (opener, marker) = server.browser_opener();
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     for (index, name) in ["Approve key", "Approve uuid"].into_iter().enumerate() {
         let _ = fs::remove_file(&marker);
         let (agent_id, key, req_id) = server.pending_agent_join(&space, name).await;

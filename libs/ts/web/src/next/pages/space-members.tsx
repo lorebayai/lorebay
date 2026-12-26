@@ -62,7 +62,7 @@ async function readOkRequests(
           join?.state === "pending" &&
           join.waiting_on.includes(reader)
         ) {
-          found.set(agent, inboxAddress(namespace.slug, item.id).href);
+          found.set(agent, inboxAddress(namespace.id, item.id).href);
         }
       }
       const next = page.next_cursor ?? undefined;

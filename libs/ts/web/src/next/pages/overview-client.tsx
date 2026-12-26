@@ -61,6 +61,7 @@ export type OverviewClientProps = {
   setupCardLine?: ReactNode;
   navigation: {
     namespace: string;
+    namespaceId?: string;
     released: readonly string[];
     permissions: readonly string[];
     restrictedTo?: readonly string[] | null;
@@ -289,7 +290,7 @@ export function OverviewClient(props: OverviewClientProps) {
       .flatMap((kind) => drawnWidget(kind, navigation.released)?.sources ?? [])
       .map((source) => [
         source,
-        `${readAt.href}?${new URLSearchParams({ namespace, space: space.id, source }).toString()}`,
+        `${readAt.href}?${new URLSearchParams({ namespace: props.namespaceId, space: space.id, source }).toString()}`,
       ]),
   );
   const { answers, unanswered, refresh } = useSources<OverviewAnswers>(

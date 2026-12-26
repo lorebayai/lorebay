@@ -194,7 +194,7 @@ export function SpaceMembersClient({
     setRefusal(undefined);
     try {
       const answer = await leaveSpaceAction({
-        namespace: namespace.slug,
+        namespace: namespace.id,
         space: space.id,
         idempotencyKey: newIdempotencyKey(),
       });
@@ -260,8 +260,8 @@ export function SpaceMembersClient({
     setRefusal(undefined);
     try {
       const answer = await removeMemberAction({
-        namespace: namespace.slug,
-        space: space.slug,
+        namespace: namespace.id,
+        space: space.id,
         member: person.username,
         idempotencyKey: newIdempotencyKey(),
       });
@@ -329,8 +329,8 @@ export function SpaceMembersClient({
     setRefusal(undefined);
     try {
       const answer = await changeMemberAction({
-        namespace: namespace.slug,
-        space: space.slug,
+        namespace: namespace.id,
+        space: space.id,
         ...member,
         role: "viewer",
         idempotencyKey: newIdempotencyKey(),
@@ -416,8 +416,8 @@ export function SpaceMembersClient({
     setRefusal(undefined);
     try {
       const answer = await addMemberAction({
-        namespace: namespace.slug,
-        space: space.slug,
+        namespace: namespace.id,
+        space: space.id,
         person: person.email,
         ...(role === undefined ? {} : { role: apiRole(role) }),
         idempotencyKey: newIdempotencyKey(),
@@ -507,8 +507,8 @@ export function SpaceMembersClient({
     setRefusal(undefined);
     try {
       const answer = await changeMemberAction({
-        namespace: namespace.slug,
-        space: space.slug,
+        namespace: namespace.id,
+        space: space.id,
         ...subject.member,
         role: apiRole(role),
         idempotencyKey: newIdempotencyKey(),
@@ -579,7 +579,7 @@ export function SpaceMembersClient({
       let redirecting = false;
       try {
         const answer = await leaveSpaceAction({
-          namespace: namespace.slug,
+          namespace: namespace.id,
           space: space.id,
           confirm: true,
           idempotencyKey,
@@ -649,8 +649,8 @@ export function SpaceMembersClient({
     try {
       if (change.kind === "viewer") {
         const answer = await changeMemberAction({
-          namespace: namespace.slug,
-          space: space.slug,
+          namespace: namespace.id,
+          space: space.id,
           ...subject.member,
           role: "viewer",
           confirm: true,
@@ -701,8 +701,8 @@ export function SpaceMembersClient({
       }
 
       const answer = await removeMemberAction({
-        namespace: namespace.slug,
-        space: space.slug,
+        namespace: namespace.id,
+        space: space.id,
         ...subject.member,
         confirm: true,
         idempotencyKey,
@@ -841,8 +841,8 @@ export function SpaceMembersClient({
   return (
     <>
       <Opening
-        namespace={namespace.slug}
-        space={space.slug}
+        namespace={namespace.id}
+        space={space.id}
         object={{ kind: "space", id: space.id }}
       />
       {view}

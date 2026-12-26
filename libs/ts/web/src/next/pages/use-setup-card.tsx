@@ -154,7 +154,7 @@ export function useSetupCard(
     );
   }
   const { join, joinFlow, open } = useJoinControl({
-    namespace: { slug: namespaceSlug, name: namespaceName },
+    namespace: { id: namespaceId, slug: namespaceSlug, name: namespaceName },
     memberSpaces: [
       { id: space.id, slug: space.slug, name: space.name, role: space.role },
     ],

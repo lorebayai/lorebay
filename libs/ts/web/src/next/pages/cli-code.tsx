@@ -4,6 +4,7 @@ import { getTranslations } from "next-intl/server";
 
 import { getDeviceRequest, getProfile } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
+import { routePath } from "../../routes";
 import { readDiscovery } from "../../server/discovery";
 import { call, WebApiError } from "../../server/caller";
 import { gate, withEndedNotice } from "../../server/gate";
@@ -71,6 +72,8 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   }
 
   const namespaces = "namespaces" in request ? request.namespaces : [];
+  const webBase = new URL(host.bases.web);
+  const webRoot = `${webBase.host}${webBase.pathname.replace(/\/+$/u, "")}`;
   const t = await getTranslations();
   return (
     <CliCodeClient
@@ -83,14 +86,15 @@ const Page = withAuthPageRetry(async function CliCodePage() {
       expires={request.expires_at}
       step={"step" in request ? request.step : undefined}
       namespaces={namespaces.map((org) => ({
-        id: org.slug,
+        id: org.id,
         name: namespaceName(t, org),
+        address: `${webRoot}${routePath("namespace", { namespace: org.slug })}`,
       }))}
       action={decideCliCodeAction.bind(
         null,
         input.data.user_code,
         path,
-        namespaces.map(({ slug }) => slug),
+        namespaces.map(({ id }) => id),
       )}
     />
   );
