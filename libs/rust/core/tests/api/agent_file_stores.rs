@@ -1691,6 +1691,35 @@ async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
 }
 
 #[tokio::test]
+async fn version_list_and_read_match_with_two_causes() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = &fixture.state;
+        let task = fixture.task("Two causes").await;
+        let first = store_supporting_file(fixture, &store.streams, &task, "two.txt", b"v1").await;
+        store_supporting_file(fixture, &store.streams, &task, "two.txt", b"v2").await;
+        let scope = version_scope(&first);
+        erase_with_cause(store, scope, ErasureCause::Removal).await;
+        erase_with_cause(store, scope, ErasureCause::Deletion).await;
+        let at = FileAt {
+            space: SPACE,
+            file: &first.file_id,
+        };
+        let latest =
+            read_space_file(state, &store.streams, &fixture.person, at.clone(), None).await;
+        let single = read_space_file(state, &store.streams, &fixture.person, at, Some(1)).await;
+        let (latest, single) = (
+            serde_json::json!(latest.unwrap()),
+            serde_json::json!(single.unwrap()),
+        );
+        assert_eq!(latest["versions"][1], single);
+        assert_eq!(single["tombstone_code"], "file_gone.deleted");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn version_purge_scrubs_payload_and_releases_quota_once() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
