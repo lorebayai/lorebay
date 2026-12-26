@@ -1,4 +1,3 @@
-use crate::request_reads::RequestReadExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -40,6 +39,7 @@ use super::super::helpers::{
 use super::super::task_claims::StepClock;
 use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
+use crate::request_reads::RequestReadExt;
 
 #[derive(Default)]
 pub(super) struct Counts {

@@ -1,4 +1,3 @@
-use crate::request_reads::RequestReadExt;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -31,6 +30,7 @@ use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
 
+use crate::request_reads::RequestReadExt;
 use events::harness::event;
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
