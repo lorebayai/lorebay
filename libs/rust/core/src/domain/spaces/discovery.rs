@@ -15,7 +15,7 @@ use crate::domain::{
 };
 use crate::members::{SpaceMemberCounts, may_join_open};
 use crate::operation::OperationAccess;
-use crate::repository::{MemberRepository, OutsideSpaceRow, SpaceRepository};
+use crate::repository::{MemberRepository, OutsideSpaceRow, OutsideSpaces, SpaceRepository};
 use crate::{
     CallTarget, Caller, LibraryState, MembershipPosition, OperationHandle, Page, PageOptions,
     SpaceAccessError, TenantKind,
@@ -137,10 +137,11 @@ pub async fn list_spaces_filtered(
                 }
             };
             if outside && page.next_cursor.is_none() {
+                let sees_open = state.sees_open_spaces(handle.transaction(), caller).await?;
                 let found = found_space_page(
                     handle,
                     caller,
-                    limit - page.items.len() as u64,
+                    (limit - page.items.len() as u64, sees_open),
                     (q, visibility),
                     (&found_binding, found_position),
                 )
@@ -206,7 +207,7 @@ pub(in crate::domain) async fn read_directory_space(
 async fn found_space_page(
     handle: OperationHandle<'_>,
     caller: &Caller,
-    limit: u64,
+    (limit, sees_open): (u64, bool),
     filters: (Option<&TaskKeyword>, Option<SpaceVisibility>),
     (binding, position): (&CursorBinding, Option<KeysetPosition>),
 ) -> Result<Page<ListedSpace>, SpaceError> {
@@ -221,12 +222,23 @@ async fn found_space_page(
         },
     };
     let person = person_for(handle, caller).await?;
+    if !sees_open && !person.reach {
+        return Ok(Page {
+            items: Vec::new(),
+            next_cursor: None,
+        });
+    }
     let tx = handle.transaction();
     let mut found = SpaceRepository::builder()
         .connection(tx)
         .build()
         .outside_page(
-            (&caller.tenant_id, person.id, person.reach),
+            OutsideSpaces {
+                tenant: &caller.tenant_id,
+                person: person.id,
+                reach: person.reach,
+                open: sees_open,
+            },
             after.as_ref().map(|(name, id)| MembershipPosition {
                 space_name: name,
                 space_id: id,

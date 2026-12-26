@@ -1,12 +1,14 @@
+use std::future::ready;
 use std::mem::take;
 use std::net::SocketAddr;
+use std::slice::from_ref;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, Refusal, RefusalKind,
-    SpaceRole, WriteOperation, read_role,
+    AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, Refusal,
+    RefusalKind, SpaceRole, WriteOperation, read_role,
 };
 use lorebay_database::DatabaseOptions;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -1069,4 +1071,182 @@ async fn check_verify_by_item_id((public, internal): (SocketAddr, SocketAddr), a
     )
     .await;
     assert_eq!(web["item"]["id"], item_id);
+}
+
+#[derive(Default)]
+struct HideOpenFrom {
+    hidden_person: Mutex<Option<String>>,
+    asks: Mutex<Vec<String>>,
+}
+
+impl CallerPolicy for HideOpenFrom {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        AllowAll.allow(transaction, call)
+    }
+
+    fn sees_open_spaces<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        let person = caller.person_id().to_owned();
+        self.asks.lock().unwrap().push(person.clone());
+        let hidden = self.hidden_person.lock().unwrap().as_deref() == Some(person.as_str());
+        Box::pin(ready(Ok(!hidden)))
+    }
+}
+
+#[tokio::test]
+async fn policy_keeps_open_spaces_from_one_person_and_default_keeps_them() {
+    check_open_space_visibility(Some(Arc::new(HideOpenFrom::default()))).await;
+    check_open_space_visibility(None).await;
+}
+
+async fn check_open_space_visibility(policy: Option<Arc<HideOpenFrom>>) {
+    let (serving, fixture, internal, alice, bob) = start_open_space_server(policy.clone()).await;
+    let alice_id = get(internal, "/v1/namespaces/team", &alice).await["person_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    if let Some(policy) = &policy {
+        *policy.hidden_person.lock().unwrap() = Some(alice_id.clone());
+        policy.asks.lock().unwrap().clear();
+    }
+    let first = get(internal, &format!("{SPACES}?limit=1"), &alice).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first["items"][0]["role"], "owner");
+    assert_eq!(first["items"][0]["counts"]["people"], 1);
+    assert_eq!(first["items"][0]["counts"]["agents"], 0);
+    if let Some(policy) = &policy {
+        assert_eq!(*policy.asks.lock().unwrap(), from_ref(&alice_id));
+        assert_eq!(first["items"][0]["name"], "Alice Home");
+        assert_eq!(first["next_cursor"], Value::Null, "{first}");
+    } else {
+        assert_ne!(first["next_cursor"], Value::Null, "{first}");
+        let all = three_space_pages(internal, &alice, first).await;
+        assert_eq!(
+            space_item_names(&all),
+            ["Alice Home", "Open Alpha", "Open Beta"]
+        );
+    }
+    assert_open_space_search(internal, (&alice, &bob), policy.as_deref()).await;
+    let bob_first = get(internal, &format!("{SPACES}?limit=1"), &bob).await;
+    let bob_pages = three_space_pages(internal, &bob, bob_first).await;
+    assert_eq!(
+        space_item_names(&bob_pages),
+        ["Open Alpha", "Open Beta", "Alice Home"]
+    );
+    let outside = &bob_pages[2];
+    assert!(outside.get("role").is_none(), "{outside}");
+    assert_eq!(outside["visibility"], "open");
+    assert_eq!(outside["counts"], json!({"agents": 0, "people": 1}));
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn assert_open_space_search(
+    internal: SocketAddr,
+    (alice, bob): (&str, &str),
+    policy: Option<&HideOpenFrom>,
+) {
+    let alice_search = get(internal, "/v1/namespaces/team/search?q=Open", alice).await;
+    if let Some(policy) = policy {
+        assert_eq!(policy.asks.lock().unwrap().len(), 2);
+        assert_eq!(alice_search["groups"], json!([]));
+        let typo = get(internal, "/v1/namespaces/team/search?q=Alcie", alice).await;
+        assert_eq!(policy.asks.lock().unwrap().len(), 3);
+        assert_eq!(space_search_names(&typo), ["Alice Home"]);
+    } else {
+        assert_eq!(
+            space_search_names(&alice_search),
+            ["Open Alpha", "Open Beta"]
+        );
+    }
+    let bob_search = get(internal, "/v1/namespaces/team/search?q=Home", bob).await;
+    assert_eq!(space_search_names(&bob_search), ["Alice Home"]);
+}
+
+async fn start_open_space_server(
+    policy: Option<Arc<HideOpenFrom>>,
+) -> (
+    JoinHandle<anyhow::Result<()>>,
+    Fixture,
+    SocketAddr,
+    String,
+    String,
+) {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.release.insert("search_by_name".into(), true);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    let mut builder = users_file_builder(fixture.config.clone());
+    if let Some(policy) = policy {
+        builder = builder.caller_policy(policy);
+    }
+    let (serving, (_, internal, _)) = serve(builder).await;
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    let home = json!({"name":"Alice Home","visibility":"open"});
+    json_call(internal, ("POST", SPACES), &alice, home, 201).await;
+    for name in ["Open Alpha", "Open Beta"] {
+        let open = json!({"name":name,"visibility":"open"});
+        json_call(internal, ("POST", SPACES), &bob, open, 201).await;
+    }
+    (serving, fixture, internal, alice, bob)
+}
+
+async fn three_space_pages(internal: SocketAddr, token: &str, first: Value) -> [Value; 3] {
+    let second_path = format!(
+        "{SPACES}?limit=1&cursor={}",
+        first["next_cursor"].as_str().unwrap()
+    );
+    let second = get(internal, &second_path, token).await;
+    let third_path = format!(
+        "{SPACES}?limit=1&cursor={}",
+        second["next_cursor"].as_str().unwrap()
+    );
+    let third = get(internal, &third_path, token).await;
+    assert_eq!(third["next_cursor"], Value::Null, "{third}");
+    for page in [&first, &second, &third] {
+        assert_eq!(page["items"].as_array().unwrap().len(), 1, "{page}");
+    }
+    [
+        first["items"][0].clone(),
+        second["items"][0].clone(),
+        third["items"][0].clone(),
+    ]
+}
+
+fn space_item_names(items: &[Value]) -> Vec<&str> {
+    items
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect()
+}
+
+fn space_search_names(answer: &Value) -> Vec<&str> {
+    let mut names: Vec<_> = answer["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|group| group["kind"] == "space")
+        .flat_map(|group| group["items"].as_array().unwrap())
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
 }
