@@ -1235,15 +1235,13 @@ async fn lock_ask_task_and_goal(
         .connection(tx)
         .build()
         .lock_by_id_with(&observed.id.to_string(), LockType::NoKeyUpdate)
-        .await?;
-    if locked
-        .as_ref()
-        .is_some_and(|row| row.goal_id != observed.goal_id)
-    {
+        .await?
+        .ok_or(TaskAccessError::NotFound)?;
+    if locked.goal_id != observed.goal_id {
         write.mark_stale_plan();
         return Err(PersonRequestError::StalePlan);
     }
-    Ok((goal, locked))
+    Ok((goal, Some(locked)))
 }
 
 async fn opening(

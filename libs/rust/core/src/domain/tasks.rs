@@ -25,7 +25,7 @@ use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, GoalSummary, list_goals};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
-use super::live::{can_read_live_task, readable_live_tasks};
+use super::live::{ReadRecord, can_read_live_task, readable_live_tasks, readable_records};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
@@ -34,7 +34,6 @@ use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token, short_link};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
-    read_operation_allowed,
 };
 use super::space_files::FileVisibility;
 use super::spaces::{SpaceIdentity, space_identity};
@@ -1293,9 +1292,6 @@ async fn apply_goal_change(
 ) -> Result<(), TaskError> {
     let tx = write.transaction();
     let current_id = task.goal_id;
-    if let Some(current) = current_id {
-        require_visible_goal(write, caller, current, task.space_id, &current.to_string()).await?;
-    }
     let target_id = match goal_change {
         TaskGoalChange::Unfiled => None,
         TaskGoalChange::Under(reference) => {
@@ -1303,12 +1299,18 @@ async fn apply_goal_change(
                 Some(row) => row,
                 None => return Err(missing_goal_error(tx, task.space_id, reference).await?),
             };
-            if Some(target.id) != current_id {
-                require_visible_goal(write, caller, target.id, task.space_id, reference).await?;
-            }
             Some(target.id)
         }
     };
+    let mut checks = Vec::new();
+    if let Some(current) = current_id {
+        checks.push((current, current.to_string()));
+    }
+    if let Some(target) = target_id.filter(|id| Some(*id) != current_id) {
+        let reference = goal_change.reference().unwrap_or_default().to_owned();
+        checks.push((target, reference));
+    }
+    require_visible_goals(write, caller, task, &checks).await?;
     if action == TaskAction::File && !caller.is_agent() {
         if !matches!(task.state.as_str(), "working" | "waiting" | "done") {
             return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
@@ -1333,24 +1335,36 @@ async fn apply_goal_change(
     Ok(())
 }
 
-async fn require_visible_goal(
+async fn require_visible_goals(
     write: &Write<'_>,
     caller: &Caller,
-    goal_id: Uuid,
-    space_id: Uuid,
-    reference: &str,
+    task: &task::Model,
+    checks: &[(Uuid, String)],
 ) -> Result<(), TaskError> {
-    let id = goal_id.to_string();
-    let visible = read_operation_allowed(
-        write.transaction(),
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let records = checks
+        .iter()
+        .map(|(id, _)| ReadRecord {
+            tenant_id: task.tenant_id,
+            space_id: task.space_id,
+            id: *id,
+            target_id: id.to_string(),
+        })
+        .collect();
+    let allowed = readable_records(
         write.state(),
-        caller,
-        CallTarget::Object(TargetKind::Goal, &id),
-        "get_goal",
+        write.transaction(),
+        Some(caller),
+        ("get_goal", TargetKind::Goal),
+        records,
     )
     .await?;
-    if !visible {
-        return Err(missing_goal_error(write.transaction(), space_id, reference).await?);
+    for (id, reference) in checks {
+        if !allowed.contains(id) {
+            return Err(missing_goal_error(write.transaction(), task.space_id, reference).await?);
+        }
     }
     Ok(())
 }
@@ -1394,6 +1408,7 @@ pub async fn goals_to_file_under(
         ..GoalQuery::default()
     };
     let mut visible = Vec::new();
+    let mut seen = HashSet::new();
     let mut cursor: Option<String> = None;
     loop {
         let page = PageOptions {
@@ -1409,7 +1424,13 @@ pub async fn goals_to_file_under(
         };
         if !listed.items.is_empty() {
             match visible_goal_items(state, caller, space_id, listed.items).await {
-                Ok(items) => visible.extend(items),
+                Ok(items) => {
+                    for item in items {
+                        if seen.insert(item.id) {
+                            visible.push(item);
+                        }
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(%error, space_id, "Could not check goal visibility for task start");
                     return (Vec::new(), false);
@@ -1432,32 +1453,39 @@ async fn visible_goal_items(
     space_id: &str,
     items: Vec<GoalSummary>,
 ) -> anyhow::Result<Vec<TaskGoal>> {
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
     state
         .run_read(
             caller,
             "list_goals",
             CallTarget::Space(space_id),
             async |handle| {
-                let mut visible = Vec::with_capacity(items.len());
-                for item in items {
-                    let id = item.id.to_string();
-                    if read_operation_allowed(
-                        handle.transaction(),
-                        state,
-                        caller,
-                        CallTarget::Object(TargetKind::Goal, &id),
-                        "get_goal",
-                    )
-                    .await?
-                    {
-                        visible.push(TaskGoal {
-                            id: item.id,
-                            key: item.key,
-                            title: item.title,
-                        });
-                    }
-                }
-                Ok(visible)
+                let records = items
+                    .iter()
+                    .map(|item| ReadRecord {
+                        tenant_id,
+                        space_id: item.space.id,
+                        id: item.id,
+                        target_id: item.id.to_string(),
+                    })
+                    .collect();
+                let allowed = readable_records(
+                    state,
+                    handle.transaction(),
+                    Some(caller),
+                    ("get_goal", TargetKind::Goal),
+                    records,
+                )
+                .await?;
+                Ok(items
+                    .into_iter()
+                    .filter(|item| allowed.contains(&item.id))
+                    .map(|item| TaskGoal {
+                        id: item.id,
+                        key: item.key,
+                        title: item.title,
+                    })
+                    .collect())
             },
         )
         .await

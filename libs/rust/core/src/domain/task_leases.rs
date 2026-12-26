@@ -1521,46 +1521,6 @@ pub(in crate::domain) async fn finish_canceled_task(
     (roots, rows): (&[task::Model], Vec<task::Model>),
     (now_ms, ended_at): (i64, DateTimeWithTimeZone),
 ) -> anyhow::Result<()> {
-    finish_canceled_with(
-        write,
-        (tenant, caller),
-        (roots, rows),
-        (now_ms, ended_at),
-        BlockerNotice::SkipToldChildren,
-    )
-    .await
-}
-
-pub(in crate::domain) async fn finish_canceled_goal_tasks(
-    write: &mut Write<'_>,
-    tenant: &str,
-    caller: Option<&Caller>,
-    (roots, rows): (&[task::Model], Vec<task::Model>),
-    (now_ms, ended_at): (i64, DateTimeWithTimeZone),
-) -> anyhow::Result<()> {
-    finish_canceled_with(
-        write,
-        (tenant, caller),
-        (roots, rows),
-        (now_ms, ended_at),
-        BlockerNotice::AlwaysNotify,
-    )
-    .await
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum BlockerNotice {
-    AlwaysNotify,
-    SkipToldChildren,
-}
-
-async fn finish_canceled_with(
-    write: &mut Write<'_>,
-    (tenant, caller): (&str, Option<&Caller>),
-    (roots, rows): (&[task::Model], Vec<task::Model>),
-    (now_ms, ended_at): (i64, DateTimeWithTimeZone),
-    blocker_notice: BlockerNotice,
-) -> anyhow::Result<()> {
     let (planned_ids, held_ids) = cascade_walk(roots, &rows);
     let (mut planned, mut held) = (Vec::new(), Vec::new());
     for row in rows {
@@ -1575,14 +1535,10 @@ async fn finish_canceled_with(
     ended.extend(planned.iter().cloned());
     let ended_ids: Vec<Uuid> = ended.iter().map(|t| t.id).collect();
     withdraw_tasks_requests(write, (tenant, caller.map(Caller::person_id)), &ended).await?;
-    let told: Vec<Uuid> = if blocker_notice == BlockerNotice::AlwaysNotify {
-        Vec::new()
-    } else {
-        held.iter()
-            .filter(|child| cancel_target(child).0.is_some())
-            .map(|child| child.id)
-            .collect()
-    };
+    let told: Vec<(Uuid, Uuid)> = held
+        .iter()
+        .filter_map(|child| Some((child.id, cancel_target(child).0?)))
+        .collect();
     queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
     let stored_tenant = require_stored_id(tenant)?;
     queue_pursuer_cancellations(write, stored_tenant, caller, (roots, &ended), ended_at).await?;

@@ -21,7 +21,7 @@ import {
   type TaskResultVersion,
   type VerifiedItemResponse,
 } from "../../api/tasks";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import type { Ask } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type {
@@ -824,15 +824,14 @@ export function useTaskFiling(
         onAnswer(result.value);
         return;
       }
-      const message = result.messageKey
-        ? t(result.messageKey)
-        : (result.detail ?? t("web.tasks.goalPicker.saveFailed"));
+      const message =
+        refusalText(t, result) ?? t("web.tasks.goalPicker.saveFailed");
       if (result.code === "unavailable") {
         setError(message);
         return;
       }
       attempt.current = undefined;
-      setError(result.detail ?? message);
+      setError(message);
       onAnswer();
     } catch (caught) {
       setError(t("web.tasks.goalPicker.saveFailed"));

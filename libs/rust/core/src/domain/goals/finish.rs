@@ -18,7 +18,7 @@ use crate::domain::people::people_names;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_leases::{
-    cascade_walk, finish_canceled_goal_tasks, open_descendant_ids, task_event,
+    cascade_walk, finish_canceled_task, open_descendant_ids, task_event,
 };
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
@@ -271,11 +271,13 @@ pub(super) async fn preview_open_with_descendants(
         return Ok(direct);
     }
     let desc_rows = repo.by_ids(&desc_ids).await?;
-    let (planned_desc, _) = cascade_walk(&planned_roots, &desc_rows);
+    let (planned_desc, held_desc) = cascade_walk(&planned_roots, &desc_rows);
     let mut out = direct;
     let seen: BTreeSet<Uuid> = out.iter().map(|task| task.id).collect();
     for row in desc_rows {
-        if planned_desc.contains(&row.id) && !seen.contains(&row.id) {
+        if (planned_desc.contains(&row.id) || held_desc.contains(&row.id))
+            && !seen.contains(&row.id)
+        {
             out.push(row);
         }
     }
@@ -365,7 +367,7 @@ async fn cancel_planned_tasks(
         )?;
     }
     let ended_at = planned[0].ended_at.unwrap_or(planned[0].state_changed_at);
-    finish_canceled_goal_tasks(
+    finish_canceled_task(
         write,
         &caller.tenant_id,
         Some(caller),

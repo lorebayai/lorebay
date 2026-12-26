@@ -27,7 +27,7 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState, RequestAudience,
-    ServerWordsInput, Write,
+    ServerWordsInput, TargetKind, Write,
 };
 
 use super::agent_names::{agent_names, agent_names_for_caller};
@@ -36,7 +36,7 @@ use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
 use super::goals::named_agents;
-use super::live::readable_live_tasks;
+use super::live::{ReadRecord, readable_live_tasks, readable_records};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
@@ -959,7 +959,7 @@ async fn load_lookups(
     let pursuits = load_pursuits(tx, rows).await?;
     let plans = load_plans(tx, rows).await?;
     let flips = load_flips((tx, state), caller, rows).await?;
-    let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips, &plans)).await?;
+    let goals = load_goals((tx, state), caller, rows, (&pursuits, &flips, &plans)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
@@ -1125,7 +1125,6 @@ fn is_goal_notice(kind: &str) -> bool {
 /// The goal a notice is about, through its task, or else its finding or pursuit.
 fn notice_goal_id(
     row: &agent_arrival::Model,
-    _tasks: &HashMap<Uuid, space_task::Model>,
     (pursuits, flips, _): GoalSources<'_>,
 ) -> Option<Uuid> {
     match row.task_id {
@@ -1136,25 +1135,47 @@ fn notice_goal_id(
 }
 
 async fn load_goals(
-    tx: &DatabaseTransaction,
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
     rows: &[agent_arrival::Model],
-    tasks: &HashMap<Uuid, space_task::Model>,
     (pursuits, flips, plans): GoalSources<'_>,
-) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
+) -> anyhow::Result<HashMap<Uuid, space_goal::Model>> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| is_goal_notice(&row.kind))
-        .filter_map(|row| notice_goal_id(row, tasks, (pursuits, flips, plans)))
+        .filter_map(|row| notice_goal_id(row, (pursuits, flips, plans)))
         .chain(plans.values().map(|plan| plan.goal_id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    Ok(GoalRepository::builder()
+    let loaded = GoalRepository::builder()
         .connection(tx)
         .build()
         .by_ids(&ids)
-        .await?
+        .await?;
+    if loaded.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let records = loaded
+        .iter()
+        .map(|row| ReadRecord {
+            tenant_id: row.tenant_id,
+            space_id: row.space_id,
+            id: row.id,
+            target_id: row.id.to_string(),
+        })
+        .collect();
+    let allowed = readable_records(
+        state,
+        tx,
+        Some(caller),
+        ("get_goal", TargetKind::Goal),
+        records,
+    )
+    .await?;
+    Ok(loaded
         .into_iter()
+        .filter(|row| allowed.contains(&row.id))
         .map(|row| (row.id, row))
         .collect())
 }
@@ -1588,12 +1609,10 @@ fn row_reaches_caller(
                     .is_some_and(|plan| lookups.goals.contains_key(&plan.goal_id))
         }
         "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
-        kind if is_goal_notice(kind) => notice_goal_id(
-            row,
-            &lookups.tasks,
-            (&lookups.pursuits, &lookups.flips, &lookups.plans),
-        )
-        .is_some_and(|id| lookups.goals.contains_key(&id)),
+        kind if is_goal_notice(kind) => {
+            notice_goal_id(row, (&lookups.pursuits, &lookups.flips, &lookups.plans))
+                .is_some_and(|id| lookups.goals.contains_key(&id))
+        }
         "return" => has_verdict(lookups, row) && task_reaches_agent(lookups, row),
         "decline" => has_verdict(lookups, row),
         _ => false,

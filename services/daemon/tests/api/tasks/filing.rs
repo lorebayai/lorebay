@@ -217,7 +217,7 @@ async fn agent_cannot_unfile_task_under_inactive_goal() {
 }
 
 #[tokio::test]
-async fn other_space_goal_is_refused_with_not_found() {
+async fn other_space_goal_is_refused_as_invalid() {
     let (server, person, agent) = setup().await;
     create_space(&server, &person, "Other").await;
     let other_goal_resp = request(
