@@ -288,10 +288,8 @@ export async function readRuleStepUp(
     }
 
     const channel =
-      requestResolved &&
-      latestDecidedId === item.id &&
-      request.resolution?.bound.proposal === item.id
-        ? request.resolution.channel
+      requestResolved && latestDecidedId === item.id
+        ? request.resolution?.channel
         : undefined;
     return {
       kind: "decided",

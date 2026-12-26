@@ -1376,7 +1376,7 @@ impl RequestProjection<'_> {
         let Some(decision) = row
             .resolution_decision
             .as_deref()
-            .or(knowledge.as_ref().map(|resolution| resolution.decision))
+            .or(knowledge.as_ref().map(|(decision, _)| *decision))
             .filter(|_| row.status == "resolved")
         else {
             return Ok(None);
@@ -1385,13 +1385,7 @@ impl RequestProjection<'_> {
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
         let resolution_relay = self.relay(row)?;
-        let outcome = self.resolution_outcome(
-            row,
-            knowledge
-                .as_ref()
-                .map(|resolution| resolution.outcome.as_str()),
-            &resolution_relay,
-        )?;
+        let outcome = self.resolution_outcome(row, knowledge.as_ref(), &resolution_relay)?;
         let channel = row
             .decided_by
             .map(|_| self.decided_channel(row))
@@ -1414,8 +1408,7 @@ impl RequestProjection<'_> {
             decision: decision.to_owned(),
             outcome,
             version: row.target_version,
-            bound: knowledge
-                .map_or_else(|| self.resolution_bound(row), |resolution| resolution.bound),
+            bound: self.resolution_bound(row),
             relay: resolution_relay,
             not_me: row
                 .decision_id
@@ -1435,7 +1428,7 @@ impl RequestProjection<'_> {
     fn resolution_outcome(
         &self,
         row: &space_person_request::Model,
-        knowledge_outcome: Option<&str>,
+        knowledge: Option<&(&'static str, String)>,
         resolution_relay: &Option<RequestRelay>,
     ) -> Result<String, PersonRequestError> {
         let verdict = row
@@ -1464,7 +1457,10 @@ impl RequestProjection<'_> {
             )?
             .words);
         }
-        Ok(knowledge_outcome.map_or_else(|| decision_outcome(row), str::to_owned))
+        Ok(match knowledge {
+            Some((_, outcome)) => outcome.clone(),
+            None => decision_outcome(row),
+        })
     }
 
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
@@ -2110,19 +2106,11 @@ fn format_vendor_mark(mark: &AgentVendorMark) -> String {
     }
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct KnowledgeResolution {
-    decision: &'static str,
-    outcome: String,
-    bound: DecisionBound,
-}
-
 fn knowledge_resolution(
     row: &space_person_request::Model,
     children: &[(proposal::Model, Option<entry::Model>)],
     proposals: &[KnowledgeProposal],
-) -> Option<KnowledgeResolution> {
+) -> Option<(&'static str, String)> {
     let decision = row
         .decision_id
         .filter(|_| row.kind == "knowledge" && row.status == "resolved")?;
@@ -2139,13 +2127,10 @@ fn knowledge_resolution(
                     | PersonRequestStatus::Dismissed
             )
     })?;
-    let (decision, outcome) =
-        knowledge_decision_outcome(closing.status.as_str(), closing.reject_reason.as_deref());
-    Some(KnowledgeResolution {
-        decision,
-        outcome,
-        bound: DecisionBound::ProposalId { proposal: id },
-    })
+    Some(knowledge_decision_outcome(
+        closing.status.as_str(),
+        closing.reject_reason.as_deref(),
+    ))
 }
 
 pub(super) fn knowledge_decision_outcome(
