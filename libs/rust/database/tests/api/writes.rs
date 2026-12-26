@@ -2,7 +2,7 @@ use std::error::Error as StdError;
 use std::time::Duration;
 
 use lorebay_database::{
-    DEFAULT_WRITE_TIME, Database, DatabaseOptions, WriteError, is_database_timeout,
+    DEFAULT_WRITE_TIME, Database, DatabaseOptions, DatabaseTimeout, WriteError, is_database_timeout,
 };
 use sea_orm::sea_query::error::Error as QueryBuildError;
 use sea_orm::sea_query::{
@@ -367,7 +367,7 @@ async fn write_refuses_row_naming_missing_parent() {
 }
 
 #[tokio::test]
-async fn write_exposes_operation_and_database_error_sources() {
+async fn write_preserves_operation_and_closed_connection_timeout_sources() {
     let test = test_database().await;
     let operation = test
         .database
@@ -390,8 +390,7 @@ async fn write_exposes_operation_and_database_error_sources() {
         .unwrap_err();
 
     assert!(
-        matches!(operation, WriteError::Operation(_))
-            && matches!(database, WriteError::Database(_)),
+        matches!(operation, WriteError::Operation(_)) && matches!(database, WriteError::Timeout(_)),
         "an operation violation and a failure before beginning retain their distinct variants"
     );
     assert_eq!(
@@ -399,7 +398,9 @@ async fn write_exposes_operation_and_database_error_sources() {
             operation
                 .source()
                 .is_some_and(|cause| cause.is::<QueryError>()),
-            database.source().is_some_and(|cause| cause.is::<DbErr>()),
+            database
+                .source()
+                .is_some_and(|cause| cause.is::<DatabaseTimeout>()),
         ),
         (true, true),
         "the error chain retains both operation and database causes"

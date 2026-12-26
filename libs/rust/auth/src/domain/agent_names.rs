@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::ops::RangeInclusive;
 
 use lorebay_core::{active_person_names, fold_search_text};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::is_id_shaped;
 use sea_orm::{ConnectionTrait, DbErr};
 use unicode_general_category::{GeneralCategory, get_general_category};
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 use super::authorization::validate_agent_name;
 use super::is_readable_name;
+use crate::messages;
 use crate::repository::agent::AgentRepository;
 
 /// The sentence refusing `name` for a sponsor's agent, or `None` if the agent can take it.
@@ -20,9 +22,9 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     (tenant, sponsor): (Uuid, Uuid),
     name: &str,
     vendor_name: &str,
-) -> Result<Option<String>, DbErr> {
+) -> Result<Option<Message>, DbErr> {
     if let Some(sentence) = refused_name_text(name) {
-        return Ok(Some(sentence.to_owned()));
+        return Ok(Some(sentence));
     }
     let key = compare_key(name);
     if key.is_empty() {
@@ -33,13 +35,14 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
         return Ok(None);
     }
     let taken = sponsor_name_keys(connection, tenant, sponsor).await?;
-    let choose = match free_tool_name(vendor_name, &reserved, &taken) {
-        Some(tool) => format!("Choose another name, such as \"{tool}\"."),
-        None => "Choose a name that says what this agent is for.".to_owned(),
-    };
-    Ok(Some(format!(
-        "An agent can't be named Lorebay or after a person. {choose}"
-    )))
+    Ok(Some(match free_tool_name(vendor_name, &reserved, &taken) {
+        Some(tool) => message!(
+            messages,
+            "auth-validation-failed-agent-name-reserved-tool",
+            tool = MessageValue::Text(tool.to_owned())
+        ),
+        None => message!(messages, "auth-validation-failed-agent-name-reserved"),
+    }))
 }
 
 /// Picks the sign-in's tool name when valid, unreserved, and not held by another tool,
@@ -102,19 +105,22 @@ fn usable_default_name(name: &str, reserved: &HashSet<String>) -> bool {
 }
 
 /// Why nobody's agent can take `name`, decided without reading anyone's name.
-pub(crate) fn refused_name_text(name: &str) -> Option<&'static str> {
+pub(crate) fn refused_name_text(name: &str) -> Option<Message> {
     if !is_readable_name(name) {
-        Some(HIDDEN_CHARACTERS)
+        Some(message!(
+            messages,
+            "auth-validation-failed-agent-name-hidden"
+        ))
     } else if is_id_shaped(name.trim()) {
-        Some(ID_SHAPE)
+        Some(message!(
+            messages,
+            "auth-validation-failed-agent-name-id-shape"
+        ))
     } else {
         None
     }
 }
 
-const HIDDEN_CHARACTERS: &str =
-    "An agent's name can't hold hidden characters or line breaks. Send it again without them.";
-const ID_SHAPE: &str = "An agent's name can't look like an ID. Choose another name.";
 const PRODUCT_KEY: &str = "lorebay";
 // Marks and fillers that show nothing, yet count as parts of a word.
 const UNSEEN: [RangeInclusive<char>; 5] = [

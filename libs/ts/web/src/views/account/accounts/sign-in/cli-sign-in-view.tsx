@@ -42,7 +42,7 @@ function namespaceDescription(address?: string) {
   ) : undefined;
 }
 
-export type CliStep = { label: string };
+export type CliStep = { question: string };
 
 export type CliSignInViewProps = {
   code: string;
@@ -94,7 +94,7 @@ export function CliSignInView({
     <AccountFocused
       title={
         step
-          ? `Confirm ${step.label} from the Lorebay CLI on ${computerWords(device)}? Code ${code}`
+          ? step.question
           : `Sign in the Lorebay CLI on ${computerWords(device)}? Code ${code}`
       }
       titleSize="section"

@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Locale, message};
 use lorebay_types::Secret;
 use sea_orm::Set;
 use serde::Serialize;
@@ -10,8 +11,8 @@ use uuid::Uuid;
 
 use super::access::lock_account_link;
 use super::device_sign_in::{
-    DeviceDecision, DeviceError, DeviceStatus, DeviceVerification, check_device_code_limit,
-    mint_device_codes,
+    CLI_DEVICE_NAME, DeviceDecision, DeviceError, DeviceStatus, DeviceVerification,
+    check_device_code_limit, mint_device_codes,
 };
 use super::person_sign_in::cli_sign_in_is_live;
 use super::primary_key;
@@ -22,7 +23,7 @@ use crate::entity::person_sign_in;
 use crate::fresh_sign_in::{FreshCaller, FreshChallenge, Freshness};
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
-use crate::{AuthState, PersonAccount};
+use crate::{AuthState, PersonAccount, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -159,11 +160,34 @@ pub(crate) async fn poll_step(
     Ok(step)
 }
 
-pub(super) fn step_label(
+/// The question the code page asks about a step, worded in `locale`.
+pub(super) fn step_question(
     state: &AuthState,
     row: &Model,
     account: Uuid,
+    user_code: &Secret<String>,
+    locale: Locale,
 ) -> Result<String, DeviceError> {
+    let challenge = step_challenge(state, row, account)?;
+    let catalogs = &state.library.settings().catalogs;
+    // The stored name is matched on, so only the question words it.
+    let device = if row.device_name == CLI_DEVICE_NAME {
+        message!(messages, "step-unnamed-computer").render(&locale)
+    } else {
+        Some(row.device_name.clone())
+    };
+    let question = device.and_then(|device| {
+        let question = challenge.question(catalogs, &device, user_code.expose())?;
+        question.render(&locale)
+    });
+    Ok(question.ok_or_else(|| anyhow::anyhow!("the CLI step's question has no words"))?)
+}
+
+fn step_challenge(
+    state: &AuthState,
+    row: &Model,
+    account: Uuid,
+) -> Result<FreshChallenge, DeviceError> {
     let now = DateTime::<Utc>::from(state.clock.now());
     if row.account_id != Some(account) || row.expires_at <= now {
         return Err(DeviceError::InvalidUserCode);
@@ -171,7 +195,6 @@ pub(super) fn step_label(
     row.fresh_challenge
         .as_deref()
         .and_then(|text| FreshChallenge::open(text, &state.identity.hash_key))
-        .map(|challenge| challenge.label().to_owned())
         .ok_or(DeviceError::InvalidUserCode)
 }
 
@@ -182,7 +205,7 @@ pub(super) async fn decide_step(
     decision: DeviceDecision,
     row: Model,
 ) -> Result<(), DeviceError> {
-    step_label(state, &row, caller.account_id)?;
+    step_challenge(state, &row, caller.account_id)?;
     if input.namespace_supplied {
         return Err(DeviceError::NamespaceUnexpected);
     }
@@ -202,7 +225,7 @@ pub(super) async fn decide_step(
         .await?
         .filter(|row| row.status == DeviceStatus::Pending.as_str())
         .ok_or(DeviceError::InvalidUserCode)?;
-    step_label(state, &row, caller.account_id)?;
+    step_challenge(state, &row, caller.account_id)?;
     if let Freshness::Stale(error) = proof {
         return Err(DeviceError::Caller(error));
     }

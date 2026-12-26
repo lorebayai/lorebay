@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_auth::AgentSignInTimers;
+use lorebay_audit::AuditRetention;
 use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{Database, RetentionRule};
 use lorebay_jobs::{Job, RetentionJob};
@@ -19,18 +19,21 @@ use crate::preview_grants::PreviewGrantRetentionJob;
 const CREDENTIAL_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
 
 pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<dyn Job>>> {
-    let agent_timers = parts
-        .get::<AgentSignInTimers>()
-        .context("missing AgentSignInTimers")?;
     let identity = parts
         .get::<lorebay_auth::Settings>()
         .context("missing auth Settings")?;
+    let core = parts
+        .get::<lorebay_core::Settings>()
+        .context("missing core Settings")?;
+    let audit = parts
+        .get::<AuditRetention>()
+        .context("missing AuditRetention")?;
     Ok([
         lorebay_core::jobs(),
         vec![
             Arc::new(
-                RetentionJob::new(oss_retention_rules(agent_timers.retention), clock.clone())
-                    .with_precise_rules(lorebay_core::retention_rules()),
+                RetentionJob::new(oss_retention_rules(&identity, audit), clock.clone())
+                    .with_precise_rules(lorebay_core::retention_rules(&core)),
             ),
             Arc::new(PreviewGrantRetentionJob::new(clock)),
         ],
@@ -84,12 +87,15 @@ pub(crate) fn notification_jobs(
     Ok(build_notification_jobs(registry, settings, bus.clone()))
 }
 
-fn oss_retention_rules(sign_in_retention: Duration) -> Vec<RetentionRule> {
+fn oss_retention_rules(
+    identity: &lorebay_auth::Settings,
+    audit: AuditRetention,
+) -> Vec<RetentionRule> {
     [
         lorebay_http::retention_rules(),
-        lorebay_auth::retention_rules(sign_in_retention),
+        lorebay_auth::retention_rules(identity),
         lorebay_notifications::retention_rules(),
-        lorebay_audit::retention_rules(),
+        lorebay_audit::retention_rules(audit),
         lorebay_storage::retention_rules(),
     ]
     .concat()

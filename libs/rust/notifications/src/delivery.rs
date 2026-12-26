@@ -1,4 +1,5 @@
 use std::fmt::{self, Debug, Formatter};
+use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::{ActiveEnum, ConnectionTrait, DbErr, DeriveActiveEnum, EnumIter, Set};
@@ -88,7 +89,6 @@ pub(crate) const NOTICE_PURPOSE: &str = "notice";
 pub(crate) const REMINDER_PURPOSE: &str = "reminder";
 pub(crate) const RELAY_PURPOSE: &str = "relay_copy";
 pub(crate) const REQUEST_PURPOSE: &str = "request";
-const EVENT_KEEP: TimeDelta = TimeDelta::days(90);
 // A digest or relay copy is deleted this long after its slot, so it can't be tried longer.
 pub(crate) const SLOT_KEEP: TimeDelta = TimeDelta::days(7);
 
@@ -110,14 +110,19 @@ impl PendingIntent<'_> {
         (event_id, event_kind, schema_version): (Uuid, &str, i16),
         fields: Value,
         emails: &EmailSettings,
-        now: DateTime<Utc>,
+        (now, records_kept): (DateTime<Utc>, Duration),
     ) -> ActiveModel {
         ActiveModel {
             event_id: Set(Some(event_id)),
             event_kind: Set(Some(event_kind.to_owned())),
             event_schema_version: Set(Some(schema_version)),
             fields: Set(fields),
-            ..self.pending(event_key(event_id), None, emails.give_up_after(), now)
+            ..self.pending(
+                event_key(event_id),
+                None,
+                (self.due_at + records_kept, emails.give_up_after()),
+                now,
+            )
         }
     }
 
@@ -128,14 +133,19 @@ impl PendingIntent<'_> {
         emails: &EmailSettings,
         now: DateTime<Utc>,
     ) -> ActiveModel {
-        self.pending(source_key, Some(slot_at), emails.slot_give_up_after(), now)
+        self.pending(
+            source_key,
+            Some(slot_at),
+            (slot_at + SLOT_KEEP, emails.slot_give_up_after()),
+            now,
+        )
     }
 
     fn pending(
         &self,
         source_key: String,
         slot_at: Option<DateTime<Utc>>,
-        give_up_after: TimeDelta,
+        (kept_until, give_up_after): (DateTime<Utc>, TimeDelta),
         now: DateTime<Utc>,
     ) -> ActiveModel {
         let lane = match self.class {
@@ -143,7 +153,6 @@ impl PendingIntent<'_> {
             EmailClass::Activity => STANDARD_LANE,
         };
         let due = self.due_at.fixed_offset();
-        let kept_until = slot_at.map_or(self.due_at + EVENT_KEEP, |slot| slot + SLOT_KEEP);
         // A summary is due after its slot, and no email is tried past its deletion.
         let deadline = (self.due_at + give_up_after).min(kept_until);
         let now = now.fixed_offset();

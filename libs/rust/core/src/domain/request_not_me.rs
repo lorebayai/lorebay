@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
+use super::person_requests::unknown_request;
 use super::request_arrivals::{queue_taken_back, queue_withdrawal};
 use super::request_decide::{
     HoldAction, HoldKind, insert_hold, lock_decision_target, named_request,
@@ -80,6 +81,8 @@ pub struct NotMeEntry {
     pub key: String,
     pub short_link: Option<String>,
 }
+
+const APPROVE_KNOWLEDGE: &str = "approve_knowledge";
 
 /// The tasks and agent memberships that decide whether a request's asker is still there.
 struct Askers {
@@ -401,7 +404,7 @@ impl NotMeReadContext {
             }
         };
         if relay.person_id != self.reader.id
-            || (relay.operation != "approve_knowledge"
+            || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()
                 && (!matches!(request.status.as_str(), "pending" | "resolved")
                     || self.askers.gone(request)))
@@ -445,7 +448,7 @@ fn not_me_state(
     entry: Option<&entry::Model>,
     (reader, settings): (&space_person::Model, &LibrarySettings),
 ) -> Result<NotMe, PersonRequestError> {
-    let approval = relay.operation == "approve_knowledge";
+    let approval = relay.operation == APPROVE_KNOWLEDGE;
     let mut state = NotMe {
         state: if relay.voided_at.is_some() {
             "voided"
@@ -675,6 +678,19 @@ async fn not_me_proposal(
         return judge_undo(write, caller, &locked.parent, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, locked.parent.id, recorded).await?;
+    if relay.operation == APPROVE_KNOWLEDGE {
+        relay_gate(
+            write,
+            caller,
+            RelayTarget::Entry(&locked.parent, &locked.entry),
+            (quote.is_some(), RelayAct::TakeBack),
+        )
+        .await?;
+        return Err(super::request_ask::invalid(
+            "decision",
+            message!(messages, "core-validation-failed-not-me-knowledge"),
+        ));
+    }
     if locked.proposal.status != "rejected"
         || locked.proposal.decision_id != Some(relay.id)
         || !matches!(locked.parent.status.as_str(), "pending" | "resolved")
@@ -1190,10 +1206,11 @@ async fn latest_relay_for_void(
     observed: &request::Model,
 ) -> Result<relay::Model, PersonRequestError> {
     let person = stored_id(caller.person_id()).ok_or(PersonRequestError::NotFound)?;
+    let fallback = (observed.kind == "knowledge").then_some(APPROVE_KNOWLEDGE);
     if let Some(relay) = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_for_person(observed.id, person)
+        .latest_for_person((observed.tenant_id, observed.id), person, fallback)
         .await?
     {
         return Ok(relay);
@@ -1285,7 +1302,12 @@ async fn not_me_parent(
             super::key::ItemRef::parse(KeyKind::Request, request),
         ),
     };
-    let space = not_me_space(write, caller, &space).await?;
+    let space = match target {
+        super::PersonRequestTarget::Id(_) => not_me_space(write, caller, &space)
+            .await
+            .map_err(unknown_request)?,
+        super::PersonRequestTarget::Space { .. } => not_me_space(write, caller, &space).await?,
+    };
     repository
         .read(&space.space.id.to_string(), item)
         .await?

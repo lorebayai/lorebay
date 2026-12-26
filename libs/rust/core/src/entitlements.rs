@@ -405,7 +405,7 @@ pub fn default_entitlements(audit: AuditLog) -> Arc<dyn Entitlements> {
 
 /// The values to store beside a Host's reason `code` to word it again, or `None` where the
 /// reason can't be stored.
-pub(crate) fn host_reason_values(
+pub fn host_reason_values(
     catalogs: &Catalogs,
     code: &str,
     line: &Message,
@@ -573,6 +573,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
         | WriteOperation::ChangeViewChoice
+        | WriteOperation::ChangeConnectTool
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout

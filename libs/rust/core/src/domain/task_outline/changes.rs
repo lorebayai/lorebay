@@ -15,10 +15,10 @@ use super::{
 use crate::domain::stored::stored_id;
 use crate::entity::space_person_request;
 use crate::events::{
-    EVENT_RETENTION, Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED,
-    KNOWLEDGE_EDITED, KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED,
-    KNOWLEDGE_TAKEN_BACK, Position, REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK,
-    TASK_PLANNED, backfill_position, outline_event_id, read_events,
+    Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED, KNOWLEDGE_EDITED,
+    KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED, KNOWLEDGE_TAKEN_BACK, Position,
+    REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED,
+    backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
@@ -119,7 +119,7 @@ impl Changes {
         let tx = read.handle.transaction();
         let age = read.state.now_millis()?.saturating_sub(base.issued_at);
         if age < 0
-            || age as u128 >= EVENT_RETENTION.as_millis()
+            || age as u128 >= read.state.settings().core.changes_kept.as_millis()
             || (!continuation && base.parent_id != read.task.parent_id)
             || base.position > through
             || (base.position != Position::START

@@ -3,10 +3,12 @@ use std::fmt;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{FreshAction, FreshAsk, FreshNeed};
+use lorebay_core::{FreshAsk, FreshNeed};
 use lorebay_http::RequestDigest;
+use lorebay_messages::{Catalogs, Message, message_id};
 use lorebay_types::{HashKey, Secret};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 pub(crate) const MAX_CHALLENGE_BYTES: usize = 2_048;
@@ -28,7 +30,8 @@ pub(crate) struct FreshChallenge {
     sign_in: Uuid,
     via: ChallengeVia,
     operation: String,
-    label: String,
+    step: String,
+    target: String,
     key: Option<Uuid>,
     digest: String,
     nonce: Uuid,
@@ -44,25 +47,34 @@ impl fmt::Debug for FreshChallenge {
 
 impl FreshChallenge {
     pub(super) fn issue(
+        catalogs: &Catalogs,
         account: Uuid,
         (sign_in, via): (Uuid, ChallengeVia),
         ask: &FreshAsk<'_>,
         refused_at: i64,
-    ) -> Result<Self, serde_json::Error> {
+    ) -> anyhow::Result<Self> {
         let (key, digest) = request_binding(ask.need)?;
-        Ok(Self {
+        let challenge = Self {
             account,
             sign_in,
             via,
             operation: ask.action.operation.to_owned(),
-            label: render_label(ask.action),
+            step: ask.action.step.to_owned(),
+            target: short_target(ask.action.target),
             key,
             digest,
             // Refusals in the same second must still bind independently.
             nonce: Uuid::now_v7(),
             refused_at,
             until: refused_at + LIFETIME_SECONDS,
-        })
+        };
+        // A person is never asked to confirm a step that has no question.
+        anyhow::ensure!(
+            challenge.question(catalogs, "", "").is_some(),
+            "no registered catalog words the step {}",
+            challenge.step
+        );
+        Ok(challenge)
     }
 
     pub(super) fn seal(&self, hash_key: &HashKey) -> anyhow::Result<Secret<String>> {
@@ -100,8 +112,23 @@ impl FreshChallenge {
         matches!(self.via, ChallengeVia::Browser)
     }
 
-    pub(crate) fn label(&self) -> &str {
-        &self.label
+    /// The step's whole question, or `None` where no registered catalog words it.
+    pub(crate) fn question(
+        &self,
+        catalogs: &Catalogs,
+        device: &str,
+        code: &str,
+    ) -> Option<Message> {
+        let values = [
+            ("target", self.target.as_str()),
+            ("device", device),
+            ("code", code),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), Value::from(value)))
+        .collect();
+        let question = catalogs.stored(&self.step, &values);
+        (question.id() == Some(message_id(&self.step).as_str())).then_some(question)
     }
 
     pub(crate) fn until(&self) -> i64 {
@@ -120,7 +147,8 @@ impl FreshChallenge {
     ) -> Result<bool, serde_json::Error> {
         if !self.names_account(account, now)
             || self.operation != ask.action.operation
-            || self.label != render_label(ask.action)
+            || self.step != ask.action.step
+            || self.target != short_target(ask.action.target)
         {
             return Ok(false);
         }
@@ -149,17 +177,11 @@ fn request_binding(need: FreshNeed<'_>) -> Result<(Option<Uuid>, String), serde_
     Ok((key, hex))
 }
 
-fn render_label(action: FreshAction<'_>) -> String {
-    action
-        .label
-        .replace("{target}", &short_target(action.target))
-}
-
 fn short_target(target: &str) -> String {
     let mut chars = target.chars();
-    let mut label: String = chars.by_ref().take(MAX_TARGET_CHARS - 1).collect();
+    let mut short: String = chars.by_ref().take(MAX_TARGET_CHARS - 1).collect();
     if let Some(last) = chars.next() {
-        label.push(if chars.next().is_some() { '…' } else { last });
+        short.push(if chars.next().is_some() { '…' } else { last });
     }
-    label
+    short
 }

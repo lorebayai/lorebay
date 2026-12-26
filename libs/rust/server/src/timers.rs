@@ -13,9 +13,6 @@ pub struct Timers {
     /// Disconnected sign-in lifetime; `90d` by default.
     #[builder(default = None)]
     pub sign_in_disconnect: Option<DurationText>,
-    /// Ended agent sign-in retention window; `30d` by default.
-    #[builder(default = None)]
-    pub sign_in_retention: Option<DurationText>,
     /// Unused OAuth client lifetime; `7d` by default.
     #[builder(default = None)]
     pub oauth_client_unused: Option<DurationText>,
@@ -27,7 +24,6 @@ impl Timers {
         lorebay_auth::TimersConfig::builder()
             .sign_in_unused(self.sign_in_unused.clone())
             .sign_in_disconnect(self.sign_in_disconnect.clone())
-            .sign_in_retention(self.sign_in_retention.clone())
             .oauth_client_unused(self.oauth_client_unused.clone())
             .build()
     }

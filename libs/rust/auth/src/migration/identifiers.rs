@@ -359,7 +359,7 @@ pub(super) enum Agent {
     Name,
     NameKey,
     RefusalCode,
-    RefusalDetail,
+    RefusalValues,
     SponsorPersonId,
     Table,
     TenantId,

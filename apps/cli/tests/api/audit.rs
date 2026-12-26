@@ -154,6 +154,13 @@ async fn assert_audit_pages(server: &Server, first: &Output) {
     assert_success(&human);
     let text = String::from_utf8_lossy(&human.stdout);
     assert!(text.starts_with("Time\tActor\tKind\tTarget\tSpace\n"));
+    let time_cell = text.lines().nth(1).unwrap().split('\t').next().unwrap();
+    assert!(
+        !time_cell.ends_with('Z')
+            && !time_cell.contains('T')
+            && (time_cell.ends_with(" AM") || time_cell.ends_with(" PM")),
+        "{time_cell}"
+    );
     assert!(text.ends_with("3 events in 2 private spaces\n"));
     assert!(!text.contains('@'));
     assert!(text.contains(&server.username));

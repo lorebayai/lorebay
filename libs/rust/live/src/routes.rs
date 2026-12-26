@@ -30,7 +30,7 @@ use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::scope_check::LiveScopeCheck;
-use crate::{LiveState, LiveViewScope, SWITCHER_LIMIT, StreamPresence, StreamScopes};
+use crate::{LiveState, LiveViewScope, StreamPresence, StreamScopes};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -226,7 +226,10 @@ async fn watch(
         .tenant_id(Some(parse_id(&person.tenant_id)?))
         .space_id(open.space_id)
         .live_view(view)
-        .switcher(switcher_ids(query.switcher.as_deref()))
+        .switcher(switcher_ids(
+            query.switcher.as_deref(),
+            live.hub.spaces_followed(),
+        ))
         // Resolving the page took time that the browser's number leaves out.
         .read_age(
             query
@@ -341,10 +344,10 @@ fn viewer_ids(uri: &Uri) -> Option<String> {
     })
 }
 
-fn switcher_ids(list: Option<&str>) -> Vec<Uuid> {
+fn switcher_ids(list: Option<&str>, spaces_followed: usize) -> Vec<Uuid> {
     list.into_iter()
         .flat_map(|list| list.split(','))
-        .take(SWITCHER_LIMIT)
+        .take(spaces_followed)
         .map(|id| Uuid::parse_str(id).unwrap_or_else(|_| Uuid::nil()))
         .collect()
 }

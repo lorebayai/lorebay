@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
@@ -290,6 +290,7 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
             TaskGroupQuery {
                 filters: filters(None),
                 group: None,
+                without_prompt: false,
             },
         )
         .await
@@ -667,6 +668,7 @@ async fn assert_keyword_finds(fixture: &helpers::Fixture, keyword: &str, expecte
         TaskGroupQuery {
             filters: filters(Some(keyword)),
             group: None,
+            without_prompt: false,
         },
     )
     .await
@@ -850,6 +852,7 @@ async fn assert_task_list_policy(fixture: &helpers::Fixture, space: &str) {
                     TaskGroupQuery {
                         filters: filters(None),
                         group: None,
+                        without_prompt: false
                     },
                 )
                 .await
@@ -1728,10 +1731,12 @@ async fn assert_outline_revision_expires(fixture: &helpers::Fixture, task: &Crea
     use agent_file_stores::support::FixedClock;
     let key = lorebay_types::HashKey::random().unwrap();
     let start = SystemTime::now();
+    let day = Duration::from_secs(86_400);
     let state = |now| {
         fixture.state_with(Gates {
             clock: Some(Arc::new(FixedClock(now))),
             hash_key: Some(key.clone()),
+            changes_kept: Some(30 * day),
             ..Gates::default()
         })
     };
@@ -1747,7 +1752,15 @@ async fn assert_outline_revision_expires(fixture: &helpers::Fixture, task: &Crea
         })),
         ..Gates::default()
     });
-    for changed in [restricted, state(start + lorebay_core::EVENT_RETENTION)] {
+    saved_outline(
+        fixture,
+        &state(start + 29 * day),
+        task,
+        Some(&issued.revision),
+    )
+    .await
+    .unwrap();
+    for changed in [restricted, state(start + 30 * day)] {
         let error = saved_outline(fixture, &changed, task, Some(&issued.revision))
             .await
             .unwrap_err();
@@ -3196,6 +3209,7 @@ async fn assert_to_review_survives_done_window(
         TaskGroupQuery {
             filters: filters(None),
             group: None,
+            without_prompt: false,
         },
     )
     .await
@@ -3637,6 +3651,7 @@ async fn assert_returned_survives_done_window(
     let q = TaskGroupQuery {
         filters: filters(None),
         group: None,
+        without_prompt: false,
     };
     let listed = list_task_groups(state, &fixture.person, SPACE, page(), q)
         .await

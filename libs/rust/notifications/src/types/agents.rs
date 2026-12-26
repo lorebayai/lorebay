@@ -619,11 +619,10 @@ fn named(
     Some(context.name_or(Some(fields.uuid(key)?), missing))
 }
 
-// TODO(#1413): word the fallback from the catalog.
 fn namespace_name(context: &RenderContext, tenant: Option<Uuid>) -> MessageValue {
-    context
-        .name_value(tenant)
-        .unwrap_or_else(|| MessageValue::Text("your namespace".into()))
+    context.name_value(tenant).unwrap_or_else(|| {
+        MessageValue::Message(message!(messages, "notifications-your-organization"))
+    })
 }
 
 fn parse_uuid_array(value: &Value) -> Option<Vec<Uuid>> {

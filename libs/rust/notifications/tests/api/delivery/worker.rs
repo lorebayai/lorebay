@@ -167,7 +167,7 @@ async fn one_place(db: &TestDatabase, waiting: u128) -> Result<OnePlace> {
     let (event, one) = account_mail(waiting + 1, due)?;
     let mut pipeline = email_pipeline(
         one,
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         clock.clone(),
         vec![EmailClass::Security],
     );
@@ -318,7 +318,7 @@ async fn retry_waits_and_gives_up_by_keep_trying_for() -> Result<()> {
         let emails = hour_of_trying()?;
         let mut pipeline = email_pipeline(
             directory.clone(),
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             clock.clone(),
             vec![EmailClass::Security],
         );
