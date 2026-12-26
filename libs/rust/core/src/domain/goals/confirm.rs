@@ -1004,7 +1004,10 @@ async fn preview(
         ("revision".to_owned(), json!(request.target_version)),
         ("checks".to_owned(), json!(checks)),
         ("effects".to_owned(), json!(effect_words)),
-        ("spend".to_owned(), json!([])),
+        (
+            "spend".to_owned(),
+            json!(super::spend_words::preview(write, caller, goal).await?),
+        ),
     ]);
     Ok((record, effects))
 }

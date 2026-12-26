@@ -42,6 +42,8 @@ pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use rounds::{add_round, read_round};
+pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
+pub(in crate::domain) use spend::{SpendSource, record_task_spend};
 pub use verifying::join_goal;
 pub(super) use words::{goal_achieved_reason, goal_dropped_reason};
 pub use write::set_goal;
@@ -67,6 +69,8 @@ mod plan_input;
 mod pursuit;
 mod read;
 mod rounds;
+mod spend;
+mod spend_words;
 mod verifying;
 mod words;
 mod write;
@@ -333,6 +337,10 @@ pub struct RecordedFinding {
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRound {
+    /// Optional cumulative spending on this goal.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub spend: Option<SpendInput>,
     /// One line on what this round did, at most 200 characters.
     pub headline: String,
     /// Optional one-line read-back of the goal's plan after a handover.
@@ -806,6 +814,8 @@ pub struct GoalMode {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalSpend {
+    /// Reported total and budget in words.
+    pub words: String,
     /// The allowed amount with its unit and attributed words, or null.
     #[schema(required = true)]
     pub budget: Option<GoalBudget>,
@@ -852,7 +862,9 @@ pub struct GoalSpendWords {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalSpendFigure {
-    /// The person who supplied or recorded these words or figures.
+    /// The amount, basis and age in words.
+    pub words: String,
+    /// The agent reporting its own cumulative spend.
     pub by: PersonRef,
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
@@ -894,6 +906,9 @@ pub struct GoalLastSpend {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalSpendBounds {
+    /// A prompt for the sponsor to use in the agent's own chat, null for others.
+    #[schema(required = true)]
+    pub stop_prompt: Option<String>,
     /// The human-readable statement accompanying this record.
     pub words: String,
     /// The route through which the spending can be stopped.

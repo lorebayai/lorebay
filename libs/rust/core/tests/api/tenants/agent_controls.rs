@@ -1554,6 +1554,7 @@ pub(super) async fn returned_assignment(fixture: &Fixture) -> Result<CreatedTask
                 &fixture.agent,
                 target(&parent),
                 TaskFinishInput {
+                    spend: None,
                     title: None,
                     result: Some(TaskResultInput::try_new(
                         TaskResultDraft::builder()

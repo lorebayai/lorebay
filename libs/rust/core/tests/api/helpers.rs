@@ -321,32 +321,28 @@ pub async fn wait_for_database_lock_waiters(
     count: usize,
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
-    timeout(TIMEOUT, async {
-        loop {
-            let waiting = database
-                .query_all(
-                    Query::select()
-                        .column(Alias::new("query"))
-                        .from(Alias::new("pg_stat_activity"))
-                        .and_where(
-                            Expr::col(Alias::new("datname"))
-                                .eq(Func::cust(Alias::new("current_database"))),
-                        )
-                        .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
-                )
-                .await?;
-            let queries = waiting
-                .into_iter()
-                .map(|row| row.try_get_by_index(0))
-                .collect::<Result<Vec<String>, DbErr>>()?;
-            if queries.len() == count && matches(&queries) {
-                return Ok(());
-            }
-            yield_now().await;
+    loop {
+        let waiting = database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("query"))
+                    .from(Alias::new("pg_stat_activity"))
+                    .and_where(
+                        Expr::col(Alias::new("datname"))
+                            .eq(Func::cust(Alias::new("current_database"))),
+                    )
+                    .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
+            )
+            .await?;
+        let queries = waiting
+            .into_iter()
+            .map(|row| row.try_get_by_index(0))
+            .collect::<Result<Vec<String>, DbErr>>()?;
+        if queries.len() == count && matches(&queries) {
+            return Ok(());
         }
-    })
-    .await
-    .context("timed out waiting for database lock waiters")?
+        yield_now().await;
+    }
 }
 
 // Each fixture can open seven connections against a shared 100-connection service.
@@ -1357,6 +1353,7 @@ pub async fn append(
     content: &str,
 ) -> CheckpointAdded {
     let content = NewCheckpoint {
+        spend: None,
         headline: content.to_owned().try_into().unwrap(),
         body: None,
         steps: None,

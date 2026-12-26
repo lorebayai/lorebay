@@ -67,6 +67,7 @@ async fn check_cut_checkpoint(fixture: &Fixture) {
     // A line break takes two places in JSON, so the room can't be counted in characters.
     let body = "é\n".repeat(10_000);
     let newest = NewCheckpoint {
+        spend: None,
         headline: "Newest".to_owned().try_into().unwrap(),
         body: Some(body.clone().try_into().unwrap()),
         steps: None,
@@ -164,6 +165,7 @@ async fn add_earlier_checkpoint(
                 &fixture.agent,
                 target(task),
                 NewCheckpoint {
+                    spend: None,
                     headline: "Earlier transaction".to_owned().try_into().unwrap(),
                     body: None,
                     steps: None,
@@ -652,6 +654,7 @@ pub(super) async fn checkpoint(
                 &fixture.agent,
                 target(task),
                 NewCheckpoint {
+                    spend: None,
                     headline: "First checkpoint".to_owned().try_into().unwrap(),
                     body: Some("Checkpoint body".to_owned().try_into().unwrap()),
                     steps: None,

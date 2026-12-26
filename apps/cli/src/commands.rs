@@ -37,6 +37,7 @@ mod search;
 mod space_members;
 mod space_use;
 mod spaces;
+mod spend;
 mod status;
 mod tasks;
 mod users;

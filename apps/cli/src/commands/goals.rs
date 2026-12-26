@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalReference, GoalRound,
-    GoalSet, OutputMode, Page,
+    GoalSet, GoalSpendOptions, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, VALIDATION_FAILED,
@@ -56,10 +56,7 @@ pub(super) async fn run(
             target,
             reason,
             quote,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            not_yet((&space, &goal), None, (&reason, quote.as_deref())).await
-        }
+        } => not_yet_named(store, &target, (&reason, quote.as_deref())).await,
         GoalCommand::Drop {
             target,
             reason,
@@ -79,6 +76,7 @@ pub(super) async fn run(
         }
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
+        GoalCommand::Spend(options) => spend(store, options).await,
         GoalCommand::List {
             space,
             filters,
@@ -91,6 +89,15 @@ pub(super) async fn run(
             version,
         } => show(store, space.as_deref(), &goal, version).await,
     }
+}
+
+async fn not_yet_named(
+    store: &Store,
+    target: &GoalReference,
+    choice: (&str, Option<&str>),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    not_yet((&space, &goal), None, choice).await
 }
 
 async fn confirm_named(
@@ -798,16 +805,18 @@ async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
         None => serde_json::Map::new(),
     };
     request.insert("headline".to_owned(), json!(options.headline));
+    if let Some(spend) = super::spend::report(options.spend) {
+        request.insert("spend".to_owned(), spend);
+    }
     let (space, goal) = goal_named(store, &options.target).await?;
     let path = space.path(&[GOALS, &goal, "rounds"])?;
-    let body = Http::new()?
-        .authorized(
-            &space.session,
-            Method::POST,
-            &path,
-            Some(&Value::Object(request)),
-        )
-        .await?;
+    let body = super::spend::send(
+        &space.session,
+        (Method::POST, &path),
+        Value::Object(request),
+        None,
+    )
+    .await?;
     let mut lines = vec![format!("Round {}", display_value(&body["number"]))];
     for item in body["findings"].as_array().into_iter().flatten() {
         lines.push(display_value(&item["say"]));
@@ -1303,6 +1312,9 @@ fn goal_lines(body: &Value) -> Vec<String> {
         lines.push(format!("Due {due}"));
     }
     lines.push(format!("Cadence {}", display_value(&terms["cadence"])));
+    if let Some(spend) = body["spend"]["words"].as_str() {
+        lines.push(spend.to_owned());
+    }
     if !terms["budget"].is_null() {
         lines.push(attributed_text(&terms["budget"]["words"]));
     }
@@ -1438,4 +1450,24 @@ async fn context_read(
 async fn bind_mode(store: &Store, target: &GoalReference, mode: &str) -> Result<Outcome> {
     let body = json!({"goal_mode":mode});
     pursuit_write(store, target, "bind", Some(&body)).await
+}
+
+async fn spend(store: &Store, options: GoalSpendOptions) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let path = space.path(&[GOALS, &goal, "spend-reports"])?;
+    let mut request = json!({"amount": options.amount, "unit":options.unit, "basis":options.basis});
+    if let Some(as_of) = options.as_of {
+        request["as_of"] = json!(as_of);
+    }
+    let body = super::spend::send(&space.session, (Method::POST, &path), request, None).await?;
+    let lines = vec![format!(
+        "Spend {} {} · {}",
+        display_value(&body["amount"]),
+        display_value(&body["unit"]),
+        display_value(&body["basis"])
+    )];
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
 }

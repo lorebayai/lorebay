@@ -141,6 +141,19 @@ pub(super) async fn check_task(
     Ok(boxed(|| checked_task(access, caller, check, None)).await?.0)
 }
 
+pub(super) async fn check_task_spend(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+    spend: Option<&crate::SpendInput>,
+) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
+    if spend.is_some() {
+        check_task_with_goal(access, caller, check, &[]).await
+    } else {
+        Ok((check_task(access, caller, check).await?, None))
+    }
+}
+
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
 pub(super) async fn check_task_with_goal(
     access: OperationAccess<'_>,
@@ -237,7 +250,7 @@ async fn check_task_party_with_goal(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
-    let goal = share_task_goal(connection, access, &task, planned_child.is_some()).await?;
+    let goal = lock_task_goal(connection, access, &task, planned_child.is_some()).await?;
     let also_lock = planned_child.unwrap_or_default();
     let (task, descendants) = lock_task(handle, task, (check.action, also_lock)).await?;
     let role = role_in_space(handle, caller, &task.space_id.to_string())
@@ -250,23 +263,20 @@ async fn check_task_party_with_goal(
     Ok((task, role, goal, descendants))
 }
 
-async fn share_task_goal(
+async fn lock_task_goal(
     connection: &DatabaseTransaction,
     access: OperationAccess<'_>,
     task: &Model,
-    share_goal: bool,
+    with_goal: bool,
 ) -> Result<Option<space_goal::Model>, TaskAccessError> {
-    if !share_goal || !matches!(access, OperationAccess::Write(_)) {
+    if !with_goal || !matches!(access, OperationAccess::Write(_)) {
         return Ok(None);
     }
     let Some(goal_id) = task.goal_id else {
         return Ok(None);
     };
-    Ok(GoalRepository::builder()
-        .connection(connection)
-        .build()
-        .share_by_id(goal_id)
-        .await?)
+    let repository = GoalRepository::builder().connection(connection).build();
+    Ok(repository.lock_by_ids(&[goal_id]).await?.into_iter().next())
 }
 
 async fn check_named_party(

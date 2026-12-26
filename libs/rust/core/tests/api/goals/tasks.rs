@@ -165,7 +165,7 @@ async fn drop_g(
         .await
 }
 
-async fn ask(
+pub(super) async fn ask(
     state: &LibraryState,
     (caller, to): (&Caller, &Caller),
     task: &CreatedTask,

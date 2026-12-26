@@ -1,6 +1,6 @@
 use lorebay_core::{TASK_REASON_MAX_CHARACTERS, TaskSettings};
 use rmcp::model::Tool;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{ToolName, paged, tool};
 
@@ -35,6 +35,7 @@ pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
         ),
         add_finding(),
         add_round(),
+        add_spend_report(),
         revise_plan(limits),
         confirm_goal(),
         not_yet_goal(),
@@ -122,6 +123,7 @@ pub(super) fn add_round() -> (ToolName, Tool) {
         "Record one round of pursuit on a goal you pursue, by goal_id, with a headline and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
         json!({
             "goal_id":{"type":"string"},
+            "spend": spend_schema(),
             "headline":{"type":"string","minLength":1,"maxLength":200},
             "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string"},"reason":{"type":"string"},"alternatives_ruled_out":{"type":"string"},"dead_ends":{"type":"string"}},"required":["choice"],"additionalProperties":false}},
             "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string"},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
@@ -214,5 +216,24 @@ fn goal_context(name: ToolName, description: &str) -> (ToolName, Tool) {
         json!({"goal_id":{"type":"string"}}),
         &["goal_id"],
         true,
+    )
+}
+
+pub(super) fn spend_schema() -> Value {
+    json!({"type":"object","properties":{
+        "amount":{"type":"number","minimum":0},"unit":{"type":"string","maxLength":32},
+        "basis":{"type":"string","enum":["metered","estimated","subscription_share"]},
+        "as_of":{"type":"string"}}, "additionalProperties":false})
+}
+
+fn add_spend_report() -> (ToolName, Tool) {
+    let mut properties = spend_schema()["properties"].clone();
+    properties["goal_id"] = json!({"type":"string"});
+    tool(
+        ToolName::AddSpendReport,
+        "Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units.",
+        properties,
+        &["goal_id"],
+        false,
     )
 }

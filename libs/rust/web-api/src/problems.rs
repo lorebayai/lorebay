@@ -615,6 +615,7 @@ impl From<TaskGroupError> for ApiProblem {
 impl From<TaskError> for ApiProblem {
     fn from(error: TaskError) -> Self {
         match error {
+            TaskError::Goal(error) => error.into(),
             TaskError::Access(error) => error.into(),
             TaskError::Caller(error) => error.into(),
             TaskError::NotAbandoned(_) => Self::new(TASK_NOT_ABANDONED, error.message()),

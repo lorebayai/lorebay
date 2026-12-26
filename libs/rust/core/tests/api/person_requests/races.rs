@@ -422,6 +422,7 @@ fn qa_write(
                             task_id: &task,
                         },
                         lorebay_core::TaskFinishInput {
+        spend: None,
                             title: None,
                             result: Some(lorebay_core::TaskResultInput::try_new(
                                 lorebay_core::TaskResultDraft::builder()

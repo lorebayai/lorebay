@@ -403,6 +403,7 @@ async fn checkpoint(state: &LibraryState, agent: &Caller, task_id: &str) -> anyh
         task_id,
     };
     let checkpoint = NewCheckpoint {
+        spend: None,
         headline: "Still here".to_owned().try_into()?,
         body: None,
         steps: None,

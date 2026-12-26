@@ -29,6 +29,7 @@ pub(crate) enum ToolName {
     AddCheckpoint,
     AddFinding,
     AddRound,
+    AddSpendReport,
     AnswerRequest,
     ApproveKnowledge,
     AskApproval,
@@ -98,6 +99,7 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
+            Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
@@ -190,6 +192,7 @@ pub(crate) fn tool_target(
     match name {
         ToolName::AddFinding
         | ToolName::AddRound
+        | ToolName::AddSpendReport
         | ToolName::ConfirmGoal
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
@@ -513,7 +516,7 @@ fn add_checkpoint() -> (ToolName, Tool) {
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
             "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "result": task_result_schema()}),
+            "spend": goals::spend_schema(), "result": task_result_schema()}),
         &["task_id", "headline"],
         false,
     )
@@ -859,6 +862,7 @@ fn finish_task() -> (ToolName, Tool) {
         "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
+            "spend": goals::spend_schema(),
             "state":{"type":"string", "enum":["done", "failed"]},
             "result": task_result_schema(),
             "review":{"type":"boolean"},

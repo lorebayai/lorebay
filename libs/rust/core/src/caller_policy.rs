@@ -300,6 +300,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
             | WriteOperation::AddRound
+            | WriteOperation::AddSpendReport
             | WriteOperation::RevisePlan
             | WriteOperation::JoinGoal
             | WriteOperation::PursueGoal

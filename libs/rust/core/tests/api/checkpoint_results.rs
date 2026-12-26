@@ -405,6 +405,7 @@ async fn checkpoint_with(
     result: TaskResultInput,
 ) -> CheckpointAdded {
     let input = NewCheckpoint {
+        spend: None,
         headline: headline.to_owned().try_into().unwrap(),
         body: None,
         steps: None,

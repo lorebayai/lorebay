@@ -1561,3 +1561,101 @@ fn done_condition_checks(evidence: &str, wording: &str) -> Value {
         {"wording": "Blank requirement", "evidence_needed": " \n "}
     ])
 }
+
+#[tokio::test]
+async fn spend_reports_answer_on_both_channels_and_set_health() {
+    let (server, person, agent) = setup().await;
+    let mut new_goal = input();
+    new_goal["budget"] = json!({"amount":400,"unit":"usd","words":"$400"});
+    let response = request(&server, &person, Method::POST, GOALS, new_goal).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let path = format!("{GOALS}/G-1/spend-reports");
+    let spend = json!({"amount":410,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"});
+    let key = Uuid::now_v7().to_string();
+    let response = send(&server, &agent, (Method::POST, &path, &key), spend.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let recorded: Value = response.json().await.unwrap();
+    let again = send(&server, &agent, (Method::POST, &path, &key), spend.clone()).await;
+    assert_eq!(again.json::<Value>().await.unwrap(), recorded);
+    let mut arguments = spend;
+    arguments["goal_id"] = goal["id"].clone();
+    let mcp = call(&server, &agent, "add_spend_report", arguments).await;
+    for field in ["amount", "unit", "basis", "as_of", "outcome"] {
+        assert_eq!(mcp[field], recorded[field]);
+    }
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["spend"]["total"]["amount"], 410.0);
+    assert_eq!(read["health"]["health"], "off_track");
+    assert_eq!(read["health"]["reason"], "Spend 103% of budget");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn task_spend_records_once_and_requires_a_goal() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input()).await;
+    let task: Value = request(
+        &server,
+        &agent,
+        Method::POST,
+        "/v1/namespaces/team/spaces/team/tasks",
+        json!({"title":"Draft launch", "goal":"G-1"}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let path = format!(
+        "/v1/namespaces/team/spaces/team/tasks/{}",
+        task["task_id"].as_str().unwrap()
+    );
+    for (suffix, payload) in [
+        (
+            "checkpoints",
+            json!({"headline":"Draft ready", "spend":{"amount":10,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"}}),
+        ),
+        (
+            "finish",
+            json!({"state":"done", "result":{"headline":"Launch shipped"},"spend":{"amount":25,"unit":"usd","basis":"metered","as_of":"2026-01-02T00:00:00Z"}}),
+        ),
+    ] {
+        let key = Uuid::now_v7().to_string();
+        let route = format!("{path}/{suffix}");
+        let first = send(
+            &server,
+            &agent,
+            (Method::POST, &route, &key),
+            payload.clone(),
+        )
+        .await;
+        assert!(first.status().is_success());
+        let first: Value = first.json().await.unwrap();
+        let again = send(&server, &agent, (Method::POST, &route, &key), payload).await;
+        let again: Value = again.json().await.unwrap();
+        assert_eq!(again["task_id"], first["task_id"]);
+        assert_eq!(again["checkpoint"], first["checkpoint"]);
+        assert_eq!(again["result_version"], first["result_version"]);
+    }
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["spend"]["other_units"][0]["amount"], 25.0);
+    assert_eq!(read["spend"]["figures"].as_array().unwrap().len(), 1);
+    let unfiled = create(&server, &agent, "team", "Unfiled work").await;
+    let checkpoint = format!(
+        "/v1/namespaces/team/spaces/team/tasks/{}/checkpoints",
+        unfiled["task_id"].as_str().unwrap()
+    );
+    let refused = request(&server, &agent, Method::POST, &checkpoint,
+        json!({"headline":"No goal", "spend":{"amount":1,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"}})).await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let refused: Value = refused.json().await.unwrap();
+    assert_eq!(refused["errors"][0]["field"], "spend");
+    server.stop().await;
+}

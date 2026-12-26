@@ -346,6 +346,7 @@ async fn task_reads_omit_files_and_passages_refused_by_host() {
         let file = upload_markdown(f, &task).await;
         let result = quote_result(&file.key, &["b".into()], Some(2));
         let checkpoint = NewCheckpoint {
+            spend: None,
             headline: "Evidence".to_owned().try_into().unwrap(),
             body: None,
             steps: None,

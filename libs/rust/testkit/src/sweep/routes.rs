@@ -75,6 +75,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/rounds",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -837,6 +841,10 @@ pub(super) fn finding_body() -> Value {
     json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
 }
 
+pub(super) fn spend_body() -> Value {
+    json!({"amount":1,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"})
+}
+
 pub(super) fn round_body() -> Value {
     json!({"headline":"foreign round"})
 }
@@ -917,6 +925,8 @@ fn namespace_payload(
         request.json(&finding_body())
     } else if template.ends_with("/plan/revisions") {
         request.json(&plan_body())
+    } else if template.ends_with("/spend-reports") {
+        request.json(&spend_body())
     } else if template.ends_with("/rounds") {
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals") {

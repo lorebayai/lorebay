@@ -5,6 +5,7 @@ use std::mem::take;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::task::yield_now;
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
@@ -30,8 +31,8 @@ use lorebay_core::{
     ActorChannel, AgentVendorMark, CallerResolver, CreateStepUpInput, DecisionPages, FeedLine,
     Goal, GoalCheckKind, GoalConfirm, GoalDirection, GoalVerdict, NewFinding, NewGoal,
     NewGoalCheck, NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision, NewRound,
-    PursuitTarget, StepUpTarget, TaskTarget, add_finding, add_round, claim_task, confirm_goal,
-    create_step_up, get_goal, join_goal, pursue_goal, revise_plan, set_goal,
+    NewRoundFinding, PursuitTarget, StepUpTarget, TaskTarget, add_finding, add_round, claim_task,
+    confirm_goal, create_step_up, get_goal, join_goal, pursue_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -4009,4 +4010,163 @@ fn feed_target_check() -> NewGoalCheck {
             target: 120.0,
         }),
     }
+}
+
+#[tokio::test]
+async fn spend_passing_budget_adds_one_feed_line_and_later_reports_add_none() {
+    with_postgres(check_spend_feed).await;
+    with_sqlite(async |f, _| check_spend_feed(f).await).await;
+}
+
+async fn check_spend_feed(f: &Fixture) {
+    f.space().await;
+    let state = f.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(Utc::now().into()))),
+        ..Gates::default()
+    });
+    for failed in [false, true] {
+        let goal = spend_feed_goal(f, &state, failed).await;
+        let report = feed_spend(f, &state, &goal.key, 410.0).await;
+        index_spend_feed(f, report).await;
+        let expected = (1, usize::from(failed));
+        assert_eq!(spend_feed_counts(f, &state, &goal.key).await, expected);
+        let report = feed_spend(f, &state, &goal.key, 420.0).await;
+        index_spend_feed(f, report).await;
+        assert_eq!(spend_feed_counts(f, &state, &goal.key).await, expected);
+    }
+    let goal = spend_feed_goal(f, &state, false).await;
+    let round = feed_round_spend(f, &state, &goal.key).await;
+    let read = get_goal(&state, &f.person, SPACE, &goal.key, None)
+        .await
+        .unwrap();
+    assert_eq!(read.checks[0].state, "failed");
+    index_spend_feed(f, round).await;
+    assert_eq!(spend_feed_counts(f, &state, &goal.key).await, (1, 0));
+}
+
+async fn spend_feed_goal(f: &Fixture, state: &LibraryState, failed: bool) -> Goal {
+    let mut terms = super::goals::input();
+    terms.budget = Some(lorebay_core::NewGoalBudget {
+        amount: 400.0,
+        unit: "usd".into(),
+        words: None,
+    });
+    let goal = state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, terms).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| pursue_goal(w, &f.agent, feed_goal_at(&goal.key)).await)
+        .await
+        .unwrap();
+    if failed {
+        state
+            .run_write(async |w| {
+                add_finding(
+                    w,
+                    &f.person,
+                    feed_goal_at(&goal.key),
+                    "C-1",
+                    NewFinding {
+                        verdict: Some(GoalVerdict::Fail),
+                        note: Some("The release is broken".into()),
+                        wording_version: Some(1),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+    goal
+}
+
+async fn spend_feed_counts(f: &Fixture, state: &LibraryState, goal: &str) -> (usize, usize) {
+    let page = list_feed(
+        state,
+        &f.person,
+        "team",
+        goal_filter(goal),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let lines = flat_lines(&page.items[0].lines);
+    let count = |subkind| {
+        lines
+            .iter()
+            .filter_map(|line| line.counts.get(subkind))
+            .sum()
+    };
+    (count("goal_health_changed"), count("spend_passed_budget"))
+}
+
+fn feed_spend_input(amount: f64) -> lorebay_core::SpendInput {
+    lorebay_core::SpendInput::builder()
+        .amount(Some(amount))
+        .unit(Some("usd".to_owned()))
+        .basis(Some("metered".to_owned()))
+        .as_of(Some("2026-01-01T00:00:00Z".to_owned()))
+        .build()
+}
+
+async fn feed_round_spend(f: &Fixture, state: &LibraryState, goal: &str) -> Uuid {
+    state
+        .run_write(async |w| {
+            add_round(
+                w,
+                &f.agent,
+                feed_goal_at(goal),
+                NewRound {
+                    headline: "Release check failed".into(),
+                    spend: Some(feed_spend_input(410.0)),
+                    findings: vec![NewRoundFinding {
+                        check: "C-1".into(),
+                        finding: NewFinding {
+                            verdict: Some(GoalVerdict::Fail),
+                            note: Some("The release is broken".into()),
+                            wording_version: Some(1),
+                            ..Default::default()
+                        },
+                    }],
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .id
+}
+
+async fn feed_spend(f: &Fixture, state: &LibraryState, goal: &str, amount: f64) -> Uuid {
+    let input = feed_spend_input(amount);
+    state
+        .run_write(async |w| {
+            lorebay_core::add_spend_report(w, &f.agent, feed_goal_at(goal), input).await
+        })
+        .await
+        .unwrap()
+        .id
+}
+
+async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
+    let events = loop {
+        let events = read_events(&f.database, Position::START, 1_000)
+            .await
+            .unwrap();
+        if events.iter().any(|event| {
+            ["report_id", "round_id"]
+                .iter()
+                .any(|key| event.metadata.get(*key) == Some(&json!(record_id)))
+        }) {
+            break events;
+        }
+        yield_now().await;
+    };
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    apply_batch(&f.runtime, consumer.after_commit().unwrap(), &events)
+        .await
+        .unwrap();
 }

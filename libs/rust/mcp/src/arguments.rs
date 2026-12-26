@@ -232,6 +232,22 @@ impl Arguments {
         }
     }
 
+    fn optional_spend(&self) -> Result<Option<lorebay_core::SpendInput>, ToolError> {
+        self.values
+            .get("spend")
+            .filter(|v| !v.is_null())
+            .map(|value| {
+                serde_json::from_value(value.clone()).map_err(|_| {
+                    ToolError::validation_field(
+                        "spend",
+                        "invalid",
+                        "Send a spending report object.",
+                    )
+                })
+            })
+            .transpose()
+    }
+
     pub fn checkpoint(&self) -> Result<NewCheckpoint, ToolError> {
         let headline = CheckpointHeadline::try_from(self.string("headline")?)
             .map_err(|error| ToolError::task_text("headline", error))?;
@@ -256,6 +272,7 @@ impl Arguments {
             body,
             steps,
             result,
+            spend: self.optional_spend()?,
         })
     }
 
@@ -304,6 +321,7 @@ impl Arguments {
             ));
         }
         Ok(TaskFinishInput::builder()
+            .spend(self.optional_spend()?)
             .result(self.optional_task_result()?)
             .review(review)
             .reviewer(reviewer)
@@ -453,6 +471,7 @@ impl Arguments {
             .next(self.optional_task_note("next")?)
             .build();
         Ok(TaskFinishInput::builder()
+            .spend(self.optional_spend()?)
             .result(self.optional_task_result()?)
             .ending(TaskEnding::Failed(failure))
             .build())

@@ -2141,6 +2141,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal

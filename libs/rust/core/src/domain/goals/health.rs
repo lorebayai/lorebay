@@ -1,11 +1,13 @@
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
-use sea_orm::Set;
+use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::check_state::FAILED;
 use super::{GoalError, GoalHealthValue};
@@ -14,7 +16,9 @@ use crate::domain::notification_reads::format_month_day;
 use crate::domain::stored::stored_time;
 use crate::entity::{space_goal, space_goal_pursuit, space_goal_terms};
 use crate::operation::object_refs;
-use crate::repository::CheckStanding;
+use crate::repository::{
+    CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermsRepository,
+};
 use crate::{GOAL_HEALTH_CHANGED, Write, WriteOperation};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -24,6 +28,7 @@ pub(super) struct HealthFacts<'a> {
     pub deadline: Option<NaiveDate>,
     /// Since when nobody has pursued the goal, or none while an agent does.
     pub unpursued_since: Option<DateTime<Utc>>,
+    pub spend: Option<(f64, f64)>,
     /// The goal's checks that a finding has set, in check order.
     pub standings: &'a [CheckStanding],
 }
@@ -40,6 +45,7 @@ pub(super) struct Derived {
 pub(super) enum HealthRule {
     CheckFailed { number: i64, at: DateTime<Utc> },
     NoPursuer,
+    OverBudget,
     PastDeadline,
 }
 
@@ -47,7 +53,9 @@ impl HealthRule {
     pub(super) const fn health(self) -> GoalHealthValue {
         match self {
             Self::NoPursuer => GoalHealthValue::AtRisk,
-            Self::CheckFailed { .. } | Self::PastDeadline => GoalHealthValue::OffTrack,
+            Self::CheckFailed { .. } | Self::OverBudget | Self::PastDeadline => {
+                GoalHealthValue::OffTrack
+            }
         }
     }
 
@@ -59,6 +67,7 @@ impl HealthRule {
                 format_month_day(at.fixed_offset())
             ),
             Self::NoPursuer => format!("No agent is working on {key}"),
+            Self::OverBudget => String::new(),
             Self::PastDeadline => format!(
                 "{} d past deadline",
                 deadline.map_or(0, |date| (today - date).num_days())
@@ -85,6 +94,12 @@ pub(super) fn derive(
                     at: check.at.with_timezone(&Utc),
                 }),
         );
+        if facts
+            .spend
+            .is_some_and(|(total, budget)| super::spend::over_budget(total, budget))
+        {
+            rules.push(HealthRule::OverBudget);
+        }
         if let Some(deadline) = facts.deadline {
             if today > deadline {
                 rules.push(HealthRule::PastDeadline);
@@ -115,7 +130,7 @@ pub(super) fn for_goal(
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
     (latest, waiting): (Option<&space_goal_pursuit::Model>, bool),
-    standings: &[CheckStanding],
+    (standings, spend): (&[CheckStanding], Option<(f64, f64)>),
     (now, stalled_after): (DateTime<Utc>, Duration),
 ) -> Derived {
     let active_since = row.active_since.with_timezone(&Utc);
@@ -135,6 +150,7 @@ pub(super) fn for_goal(
             // A goal that waits for its owner needs no agent.
             unpursued_since: unpursued_since.filter(|_| !waiting),
             standings,
+            spend,
         },
         now.date_naive(),
         (now, stalled_after),
@@ -146,7 +162,9 @@ impl Derived {
         self.rules.first().map(|rule| {
             match rule {
                 HealthRule::NoPursuer => "at_risk",
-                HealthRule::CheckFailed { .. } | HealthRule::PastDeadline => "off_track",
+                HealthRule::CheckFailed { .. }
+                | HealthRule::OverBudget
+                | HealthRule::PastDeadline => "off_track",
             }
             .into()
         })
@@ -205,4 +223,90 @@ pub(super) fn record_change(
 
 pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {
     Ok(stored_time(write.now_millis()?)?.with_timezone(&Utc))
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct LoadedFacts {
+    terms: HashMap<Uuid, space_goal_terms::Model>,
+    standings: HashMap<Uuid, Vec<CheckStanding>>,
+    waiting: BTreeSet<Uuid>,
+    totals: HashMap<Uuid, HashMap<String, f64>>,
+}
+
+impl LoadedFacts {
+    pub(super) fn derive(
+        &self,
+        row: &space_goal::Model,
+        latest: Option<&space_goal_pursuit::Model>,
+        at: (DateTime<Utc>, Duration),
+    ) -> Result<Derived, DbErr> {
+        let terms = self
+            .terms
+            .get(&row.id)
+            .ok_or_else(|| DbErr::RecordNotFound("Missing goal terms".into()))?;
+        let spend = terms
+            .budget_amount
+            .zip(terms.budget_unit.as_ref())
+            .and_then(|(budget, unit)| {
+                self.totals
+                    .get(&row.id)?
+                    .get(&unit.to_lowercase())
+                    .map(|total| (*total, budget))
+            });
+        Ok(for_goal(
+            row,
+            terms,
+            (latest, self.waiting.contains(&row.id)),
+            (
+                self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
+                spend,
+            ),
+            at,
+        ))
+    }
+}
+
+pub(super) async fn load_facts(
+    write: &Write<'_>,
+    goals: &[space_goal::Model],
+) -> Result<LoadedFacts, DbErr> {
+    let tx = write.transaction();
+    let pairs: Vec<_> = goals
+        .iter()
+        .map(|row| (row.id, row.terms_version))
+        .collect();
+    let ids: Vec<_> = goals.iter().map(|row| row.id).collect();
+    let terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .current_for(&pairs)
+        .await?
+        .into_iter()
+        .map(|row| (row.goal_id, row))
+        .collect();
+    let mut standings = HashMap::<_, Vec<_>>::new();
+    for check in GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .states_at(&pairs)
+        .await?
+    {
+        standings.entry(check.goal_id).or_default().push(check);
+    }
+    let mut totals = HashMap::<_, HashMap<_, _>>::new();
+    for (goal, unit, amount) in GoalSpendReportRepository::builder()
+        .connection(tx)
+        .build()
+        .totals(&ids)
+        .await?
+    {
+        totals.entry(goal).or_default().insert(unit, amount);
+    }
+    Ok(LoadedFacts {
+        terms,
+        standings,
+        totals,
+        waiting: super::confirmation::waiting_goals(write, &ids).await?,
+    })
 }

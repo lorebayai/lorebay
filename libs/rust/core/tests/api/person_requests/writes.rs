@@ -3413,6 +3413,7 @@ async fn assert_holder_writes_move_session(
     (req_1, req_2): (&str, &str),
 ) -> anyhow::Result<CreatedTask> {
     let checkpoint = NewCheckpoint {
+        spend: None,
         headline: "Moved to sess-1".to_owned().try_into()?,
         body: None,
         steps: None,
@@ -3562,6 +3563,7 @@ async fn end_session_tasks(
     (task_1, task_2): (&CreatedTask, &CreatedTask),
 ) -> anyhow::Result<()> {
     let done = TaskFinishInput {
+        spend: None,
         title: None,
         result: Some(TaskResultInput::try_new(
             TaskResultDraft::builder()

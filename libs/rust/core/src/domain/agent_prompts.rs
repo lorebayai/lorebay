@@ -238,13 +238,7 @@ async fn build_stop_prompt(
         .build()
         .latest_live_for_agent(tenant, reader, input.agent_id)
         .await?;
-    let first = match latest {
-        Some((task, _)) => format!(
-            "Finish {}, then stop.",
-            format_key(KeyKind::Task, task.number)
-        ),
-        None => "Finish your current work, then stop.".to_owned(),
-    };
+    let first = stop_prompt_line(latest.map(|(task, _)| task.number));
     Ok(format!(
         "{first}\nStopping happens in {}'s own chat.",
         input.agent_name
@@ -543,4 +537,16 @@ fn split_label(line: &str) -> Option<(String, &str)> {
     let (label, rest) = unbulleted.split_once(':')?;
     let clean = label.trim();
     (!clean.is_empty() && clean.len() <= 32).then(|| (clean.to_owned(), rest.trim()))
+}
+
+pub(super) fn stop_prompt_line(task: Option<i64>) -> String {
+    match task {
+        Some(number) => message!(
+            messages,
+            "goal-spend-stop-task",
+            task = Value::Text(format_key(KeyKind::Task, number))
+        )
+        .english(),
+        None => message!(messages, "goal-spend-stop-current").english(),
+    }
 }

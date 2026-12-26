@@ -150,6 +150,9 @@ pub(crate) struct TaskKnowledgeResponse {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddCheckpointRequest {
+    /// Optional cumulative spending on this task's goal.
+    #[builder(default = None)]
+    spend: Option<lorebay_core::SpendInput>,
     #[serde(default, deserialize_with = "present")]
     #[schema(required = true, nullable = false)]
     headline: Option<String>,
@@ -385,6 +388,9 @@ pub(crate) struct ChangeTaskRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FinishTaskRequest {
+    /// Optional cumulative spending on this task's goal.
+    #[builder(default = None)]
+    spend: Option<lorebay_core::SpendInput>,
     state: String,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
@@ -1528,6 +1534,7 @@ impl TryFrom<AddCheckpointRequest> for NewCheckpoint {
                 .transpose()
                 .map_err(ApiProblem::from)?,
             result: request.result.map(TryInto::try_into).transpose()?,
+            spend: request.spend,
         })
     }
 }
@@ -3233,7 +3240,7 @@ async fn optional_claim_body(mut request: Request) -> Result<Option<ClaimTaskReq
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; goal.not_joined; goal.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),
@@ -3460,7 +3467,7 @@ fn outline_form(query: &[(String, String)]) -> Result<bool, &'static str> {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; goal.not_joined; goal.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4266,6 +4273,7 @@ fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiPr
     }
     let result = request.result.map(TaskResultInput::try_from).transpose()?;
     Ok(TaskFinishInput::builder()
+        .spend(request.spend)
         .result(result)
         .review(request.review)
         .reviewer(request.reviewer.map(ReviewerRef::IdOrUsername))
@@ -4293,6 +4301,7 @@ fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, Ap
         .next(next)
         .build();
     Ok(TaskFinishInput::builder()
+        .spend(request.spend)
         .result(result)
         .review(request.review)
         .reviewer(request.reviewer.map(ReviewerRef::IdOrUsername))
