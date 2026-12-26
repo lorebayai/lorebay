@@ -19,9 +19,11 @@ use crate::{Caller, CallerError, LibraryState, Refs, TenantError, Write, WriteOp
 
 use super::id::primary_key;
 use super::knowledge::SpaceWriteLock;
+use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{
     HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
+    withdraw_offer_rows,
 };
 use super::request_not_me::apply_due_void;
 use super::space_access::{
@@ -33,6 +35,8 @@ use super::{
     PersonRequestError, lock_tenant_for_person_change, lock_tenant_for_space_state,
     lock_tenant_for_write,
 };
+use crate::messages;
+use lorebay_messages::{Value as MessageValue, message};
 
 pub(super) async fn lock_request_space(
     write: &Write<'_>,
@@ -227,9 +231,8 @@ pub(crate) async fn pass_ineligible_requests(
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
-    let mut handoffs = Vec::new();
-    let mut arrivals = Vec::new();
-    let (mut changes, mut assignments) = (Vec::new(), Vec::new());
+    let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
+    let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
     // Holds end before the handoffs below, whose task reconciles would settle a sibling still
@@ -267,8 +270,15 @@ pub(crate) async fn pass_ineligible_requests(
         if let Some(hold) = holds.remove(&row.id).filter(|hold| hold.kind == "pick") {
             settle_or_take_back_hold(write, &mut row, now, HoldAction::TakeBack, hold).await?;
         }
-        // A task can be shared by several requests and reconciliation sees prior settlements.
-        super::task_leases::reconcile_request(write, &row).await?;
+        if row.take_option_id.is_some() {
+            if row.status == "pending" && waiter == Some(row.requested_by) {
+                returned_offers.push(row);
+                continue;
+            }
+        } else {
+            // A task can be shared by several requests and reconciliation sees prior settlements.
+            super::task_leases::reconcile_request(write, &row).await?;
+        }
         if row.status != "pending" {
             continue;
         }
@@ -278,7 +288,42 @@ pub(crate) async fn pass_ineligible_requests(
         changes.push((row.id, waiter));
         handoffs.push(handoff_record(&row, waiter, cause));
     }
+    withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await
+}
+
+async fn withdraw_returned_offers(
+    write: &mut Write<'_>,
+    tenant: &str,
+    rows: Vec<space_person_request::Model>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let offerer_ids: Vec<String> = rows
+        .iter()
+        .map(|row| row.requested_by.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let names = people_names(write.transaction(), tenant, &offerer_ids).await?;
+    let mut pairs = Vec::with_capacity(rows.len());
+    for row in rows {
+        let key = row.requested_by.to_string();
+        let name = names
+            .get(&key)
+            .ok_or_else(|| anyhow::anyhow!("Offerer name is missing"))?;
+        let reason = message!(
+            messages,
+            "core-offer-reason-offerer-next",
+            name = MessageValue::Text(name.clone())
+        )
+        .english();
+        pairs.push((row, reason));
+    }
+    withdraw_offer_rows(write, tenant, pairs, "offerer_is_next_owner", now).await?;
+    Ok(())
 }
 
 pub(super) async fn pass_rule_requests(
@@ -479,12 +524,11 @@ fn planned_pass(
             return Some(Some(preferred));
         }
     }
-    Some(
-        roster
-            .iter()
-            .find(|member| member.role == "owner")
-            .map(|member| member.account_id),
-    )
+    let next = roster
+        .iter()
+        .find(|member| member.role == "owner")
+        .map(|member| member.account_id);
+    Some(next)
 }
 
 pub(crate) enum PlannedRoster<'a> {
@@ -565,13 +609,18 @@ impl PreviewRouting {
         roster: &[member::Model],
         departing: (Uuid, Option<Uuid>),
     ) -> Option<Option<Uuid>> {
-        planned_pass(
+        let pass = planned_pass(
             row,
             roster,
             departing,
             self.approvals.get(&row.id).map_or(&[], Vec::as_slice),
             self.rule_requests.contains(&row.id),
-        )
+        )?;
+        // An offer that would pass back to its maker is withdrawn instead of handed over.
+        if row.take_option_id.is_some() && pass == Some(row.requested_by) {
+            return None;
+        }
+        Some(pass)
     }
 }
 
@@ -849,7 +898,9 @@ pub(crate) async fn previewed_requests(
             apply_due_void(row, departing);
         }
     }
-    rows.retain(|row| waiting.contains(&row.id) || row.waits_on == Some(departing));
+    rows.retain(|row| {
+        row.status == "pending" && (waiting.contains(&row.id) || row.waits_on == Some(departing))
+    });
     Ok(rows)
 }
 

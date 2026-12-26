@@ -332,8 +332,10 @@ async fn read_resource_returns_listed_request_card() {
     assert_request_card_metadata(&contents[0]);
     let html = contents[0]["text"].as_str().unwrap();
     assert!(html.starts_with("<!doctype html>"));
-    assert!(html.contains("<body data-product-name=\"Lorebay\">"));
+    assert!(html.contains("<body data-product-name=\"Lorebay\""));
     assert!(html.contains("font-src https://assets.claude.ai"));
+    assert!(html.contains("const targetTitle = text(target?.title);"));
+    assert!(html.contains("targetTitle !== taskKey"));
     server.stop().await;
 }
 
@@ -705,6 +707,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("list_people", true),
     ("ask_approval", false),
     ("ask_question", false),
+    ("offer_task", false),
     ("start_task", false),
     ("create_task", false),
     ("change_task", false),
@@ -818,6 +821,7 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         name,
         "ask_approval"
             | "ask_question"
+            | "offer_task"
             | "propose_knowledge"
             | "get_request"
             | "revise_request"

@@ -4731,7 +4731,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 shells.chmod(0o755)
                 ans = subprocess.run(json.loads(text)["command"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env={"PATH": env["PATH"], "HOME": str(home), "CODEX_HOME": str(Path(tmp) / "other")}, timeout=5.0, check=True)
                 self.assertEqual(ans.stderr, "")
-                self.assertEqual(json.loads(ans.stdout), {"access_token": "tok-codex-secret", "agent_id": "a-1", "session": session_id, "space": "annual-plans"})
+                self.assertEqual(json.loads(ans.stdout), {"access_token": "tok-codex-secret", "agent_id": "a-1", "session": session_id, "space": "sp-1"})
 
     def test_session_start_writes_codex_pointer_when_another_folder_cannot_be_made(self):
         with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
@@ -4781,7 +4781,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             other_data.mkdir()
             ans = subprocess.run(pointer["command"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env={"PATH": env["PATH"], "HOME": tmp, "CLAUDE_CONFIG_DIR": str(other_cfg), "CLAUDE_PLUGIN_DATA": str(other_data)}, timeout=5.0, check=True)
             self.assertEqual(ans.stderr, "")
-            self.assertEqual(json.loads(ans.stdout), {"access_token": "tok-secret-val", "agent_id": "a-1", "session": "s1", "space": "annual-plans"})
+            self.assertEqual(json.loads(ans.stdout), {"access_token": "tok-secret-val", "agent_id": "a-1", "session": "s1", "space": "sp-1"})
 
     def test_agent_sign_in_requires_matching_server_url_and_session_server(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4829,7 +4829,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         assert_adds(env, "s-new", "list_spaces", {"session_id": "s-new"})
                         ans = subprocess.run([str(RUN_SH), "agent-sign-in", harness, mcp_url, "s-new"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
                         # A saved agent that no hook could check or pass on stays with the session.
-                        kept = ("agent-old", "ops") if harness == "codex" and not token else (None, None)
+                        kept = ("agent-old", None) if harness == "codex" and not token else (None, None)
                         self.assertEqual((json.loads(ans.stdout)["agent_id"], json.loads(ans.stdout)["space"]), kept)
                         _seed_session(harness, state_dir, "s-open", mcp_url, agent_id="agent-old", space_slug="ops")
                         assert_adds(env, "s-open", "get_session_start", {"session_id": "s-open", "agent_id": "agent-old"})
@@ -5230,7 +5230,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
             self.assertNotIn("tok-agy-secret", written)
-            self.assertEqual(signed_in, {"access_token": "tok-agy-secret", "agent_id": "a-1", "session": sid, "space": "annual-plans"})
+            self.assertEqual(signed_in, {"access_token": "tok-agy-secret", "agent_id": "a-1", "session": sid, "space": "sp-1"})
             self.assertIsNone(after_move["access_token"])
 
     def test_antigravity_turn_start_writes_pointer_after_connecting_mid_conversation(self):

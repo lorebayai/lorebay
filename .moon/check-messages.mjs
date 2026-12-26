@@ -20,6 +20,8 @@ const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
   [/^(primitives|patterns|blocks|brand|marketing)\//],
+  [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
+  [/^product\/widgets\/(waiting-on-people|deadlines)\//, "spaceOverview"],
   [/^product\/([a-z]+)\//],
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
   [/^views\/people\/audit-log\//, "audit"],

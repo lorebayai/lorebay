@@ -800,23 +800,11 @@ fn expected_field(record: &Value, field: &str) -> String {
 }
 
 fn expected_decisions(decisions: &[Value]) -> String {
-    let rule_approval = |decision: &Value| {
-        decision["operation"] == "approve_knowledge" && decision["requires_step_up"] == true
-    };
-    let line = decisions
+    decisions
         .iter()
-        .filter(|decision| !rule_approval(decision))
         .map(expected_decision)
         .collect::<Vec<_>>()
-        .join(", ");
-    if decisions.iter().any(rule_approval) {
-        let note = "Rule changes can't be approved here yet. You can still decline this one.";
-        format!("{line}. {note}")
-            .trim_start_matches(". ")
-            .to_owned()
-    } else {
-        line
-    }
+        .join(", ")
 }
 
 fn expected_decision(decision: &Value) -> String {
@@ -1233,10 +1221,16 @@ pub async fn assert_json_request_decline(server: &Server, space: &str) {
     );
 }
 
-/// A server that shows the step-up page, and an agent's Rule changes in one request.
+pub async fn server_without_step_up() -> Server {
+    Server::signed_in_with(json!({"release": {"step_up": false}})).await
+}
+
+/// A default server, and an agent's Rule changes in one request.
 pub async fn rule_request(names: &[&str]) -> (Server, String, Value) {
-    let settings = json!({"release": {"step_up": true, "short_links": true}});
-    let server = Server::signed_in_with(settings).await;
+    rule_request_on(Server::signed_in().await, names).await
+}
+
+pub async fn rule_request_on(server: Server, names: &[&str]) -> (Server, String, Value) {
     let space = create(&server, "Team").await;
     let agent = server.agent("Juno").await;
     let task = create_task(&server, &space, &agent, "Set rules").await;
