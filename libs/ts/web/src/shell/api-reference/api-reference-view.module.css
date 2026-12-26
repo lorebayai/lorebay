@@ -92,11 +92,13 @@
 
 .nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
 }
 
 .navGroup {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2xs);
 }
 
@@ -116,6 +118,7 @@
 
 .navList {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3xs);
   margin: 0;
   padding: 0;
@@ -146,12 +149,23 @@
 
 .navPath {
   min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-mono-xs);
+}
+
+.navRoutePath {
+  min-inline-size: 0;
   overflow-wrap: anywhere;
   font: var(--type-mono-xs);
 }
 
 .pathSegment {
-  white-space: nowrap;
+  display: inline-block;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .navMethod {

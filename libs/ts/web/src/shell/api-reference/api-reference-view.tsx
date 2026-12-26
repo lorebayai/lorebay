@@ -723,7 +723,10 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                                   <span className={styles.navMethod} dir="ltr">
                                     {operation.method}
                                   </span>
-                                  <span className={styles.navPath} dir="ltr">
+                                  <span
+                                    className={styles.navRoutePath}
+                                    dir="ltr"
+                                  >
                                     {prefix && (
                                       <VisuallyHidden>{prefix}</VisuallyHidden>
                                     )}

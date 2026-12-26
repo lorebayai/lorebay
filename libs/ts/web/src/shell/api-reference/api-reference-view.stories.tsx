@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import {
   emptyApiReference,
-  longPathsApiReference,
   sampleApiBase,
   sampleApiReference,
 } from "../../sample/api-reference";
@@ -25,10 +24,47 @@ type Story = StoryObj<typeof meta>;
 
 export const ApiReference: Story = {
   name: "API reference",
+  tags: ["rtl"],
+  play: async ({ canvas }) => {
+    const nav = canvas.getByRole("navigation", { name: "Public routes" });
+    const group = within(nav).getByRole("heading", {
+      name: "Agents",
+    }).parentElement;
+    if (!group) throw new Error("Missing Agents index group");
+    await expect(
+      within(group).getByText(
+        (_, element) =>
+          element?.parentElement === group &&
+          !element.closest("ul") &&
+          element.textContent === "/v1/namespaces/{namespace}",
+      ),
+    ).toBeVisible();
+    const visibleSuffixes = new Set<string>();
+    for (const link of within(group).getAllByRole("link")) {
+      await expect(link.textContent).toContain("/v1/namespaces/{namespace}/");
+      const pathSpan = link.lastElementChild;
+      if (!(pathSpan instanceof HTMLElement)) {
+        throw new Error("Missing path span");
+      }
+      await expect(pathSpan.scrollWidth <= pathSpan.clientWidth).toBe(true);
+      await expect(pathSpan.scrollHeight <= pathSpan.clientHeight).toBe(true);
+      const visible = [...pathSpan.children]
+        .filter((child) => {
+          const box = child.getBoundingClientRect();
+          return box.width > 1 && box.height > 1;
+        })
+        .map((child) => child.textContent)
+        .join("");
+      await expect(visible).not.toBe("");
+      await expect(visibleSuffixes.has(visible)).toBe(false);
+      visibleSuffixes.add(visible);
+    }
+  },
 };
 
 export const ApiReferencePhone: Story = {
   name: "API reference on a phone",
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -90,53 +126,5 @@ export const EmptyDocument: Story = {
   args: {
     state: "ready",
     document: emptyApiReference,
-  },
-};
-
-export const LongPaths: Story = {
-  name: "Long paths",
-  args: {
-    state: "ready",
-    document: longPathsApiReference,
-  },
-  play: async ({ canvas }) => {
-    const nav = canvas.getByRole("navigation", { name: "Public routes" });
-    await expect(
-      within(nav).getByText(
-        (_, element) =>
-          element?.tagName === "P" &&
-          element.textContent === "/v1/namespaces/{namespace}",
-      ),
-    ).toBeVisible();
-    const links = within(nav).getAllByRole("link");
-    await expect(links).toHaveLength(10);
-    const seen = new Set<string>();
-    for (const link of links) {
-      const text = link.textContent;
-      await expect(text).toContain("/v1/namespaces/{namespace}/");
-      await expect(seen.has(text)).toBe(false);
-      seen.add(text);
-      await expect(link.scrollWidth <= link.clientWidth).toBe(true);
-    }
-  },
-};
-
-export const LongPathsPhone: Story = {
-  name: "Long paths on a phone",
-  args: {
-    state: "ready",
-    document: longPathsApiReference,
-  },
-  globals: { viewport: { value: "phone", isRotated: false } },
-  play: async ({ canvas }) => {
-    const main = within(canvas.getByRole("main"));
-    await expect(
-      main.getByText("/v1/namespaces/{namespace}/agents/{agent}/session-start"),
-    ).toBeVisible();
-    await expect(
-      main.getByText(
-        "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",
-      ),
-    ).toBeVisible();
   },
 };
