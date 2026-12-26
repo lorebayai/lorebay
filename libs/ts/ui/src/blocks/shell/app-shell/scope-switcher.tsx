@@ -10,7 +10,8 @@ import {
   Plus,
   type LucideIcon,
 } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { createMenuController } from "@ui-sdk/react/menu";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Badge } from "../../../primitives/badge";
 import {
@@ -23,6 +24,7 @@ import {
   MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
+  type MenuProps,
 } from "../../../primitives/menu";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import styles from "./app-shell.module.css";
@@ -52,8 +54,9 @@ export interface AppShellScopeSwitcherProps {
   compact?: boolean;
   defaultOpen?: boolean;
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange?: MenuProps["onOpenChange"];
   anchor?: HTMLElement;
+  focusOnOpen?: "first" | "last" | "popup" | "none";
   finalFocus?: HTMLElement;
   /** Drawn above the space list in the phone sheet only. */
   currentSpaceMenu?: ReactNode;
@@ -80,6 +83,7 @@ export function AppShellScopeSwitcher({
   open,
   onOpenChange,
   anchor,
+  focusOnOpen,
   finalFocus,
   currentSpaceMenu,
   currentSpaceFoot,
@@ -87,6 +91,26 @@ export function AppShellScopeSwitcher({
 }: AppShellScopeSwitcherProps) {
   const t = useTranslations();
   const title = useId();
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [controller] = useState(() => createMenuController());
+  const [anchoredOpen, setAnchoredOpen] = useState(false);
+  const controlledOpen = anchor ? anchoredOpen : open;
+  useEffect(() => {
+    if (!anchor || !open) return;
+    const focus = focusOnOpen ?? "first";
+    void controller.open({ anchor, focus });
+    if (focus !== "first") return;
+    const tick = requestAnimationFrame(() => {
+      const checked = contentRef.current?.querySelector<HTMLElement>(
+        '[role="menuitemradio"][aria-checked="true"]',
+      );
+      if (checked && checked.getClientRects().length > 0)
+        checked.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(tick);
+    };
+  }, [anchor, controller, focusOnOpen, open]);
   const ordered = [
     ...scopes.filter(({ pinned }) => pinned),
     ...scopes.filter(({ pinned }) => !pinned),
@@ -94,10 +118,14 @@ export function AppShellScopeSwitcher({
 
   return (
     <Menu
+      controller={anchor ? controller : undefined}
       presentation={compact ? "sheet" : "popover"}
       defaultOpen={defaultOpen}
-      open={open}
-      onOpenChange={onOpenChange}
+      open={controlledOpen}
+      onOpenChange={(next, details) => {
+        if (anchor) setAnchoredOpen(next);
+        onOpenChange?.(next, details);
+      }}
     >
       {!anchor && (
         <MenuTrigger
@@ -132,6 +160,7 @@ export function AppShellScopeSwitcher({
         </MenuTrigger>
       )}
       <MenuContent
+        ref={contentRef}
         aria-labelledby={title}
         className={styles.scopeMenu}
         anchor={anchor}

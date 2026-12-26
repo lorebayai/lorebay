@@ -47,7 +47,7 @@ import {
 import { OwnerJoin, SpaceRecord } from "./space-record";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import { FrameSingleKeys, FrameWebBase } from "../../../../shell/app-frame";
 import { motionReduced } from "../../../../shell/list-motion";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
@@ -225,6 +225,7 @@ export function OrgSpacesView({
 }: OrgSpacesViewProps) {
   const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
+  const singleKeys = useContext(FrameSingleKeys);
   const base = webBase ?? inheritedBase;
   const titleId = useId();
   const moreId = useId();
@@ -665,7 +666,7 @@ export function OrgSpacesView({
             onQuery(value);
             narrow();
           }}
-          shortcutScope={directory}
+          showShortcutHint={singleKeys}
         />
         {showVisibility && (
           <Select
@@ -714,6 +715,8 @@ export function OrgSpacesView({
     <section
       className={css.page}
       data-phone={phone || undefined}
+      data-list-keys="li h3"
+      data-list-opener="a[href], button"
       aria-labelledby={titleId}
       ref={directory}
     >

@@ -100,6 +100,12 @@ import {
   isPlainLinkClick,
   routeIsVisible,
 } from "./route-navigation";
+import {
+  canReceiveFocus,
+  findPageSearch,
+  focusPageSearch,
+  moveListFocus,
+} from "./list-keys";
 import { shortcuts } from "./shortcuts";
 
 export type Area = "home" | "search" | "inbox" | "feed" | "spaces" | "agents";
@@ -131,6 +137,7 @@ export interface FrameSpace {
 
 export const FrameSpaceScope = createContext<FrameSpace | undefined>(undefined);
 export const FrameWebBase = createContext("");
+export const FrameSingleKeys = createContext(false);
 
 const FrameNamespaceMenuButton = createContext<
   (() => HTMLElement | null) | null
@@ -576,6 +583,7 @@ export function AppFrame({
   const [scopeMenu, setScopeMenu] = useState<{
     anchor: HTMLElement;
     origin: HTMLElement;
+    focus?: "first" | "popup";
   }>();
   const [arranging, setArranging] = useState(false);
   const [orderOutcome, setOrderOutcome] = useState<"saved" | "canceled">();
@@ -589,19 +597,9 @@ export function AppFrame({
   const [localSearch, setLocalSearch] =
     useState<AppFrameProps["sectionSearch"]>();
   useEffect(() => {
-    if (!searchOpen || sectionSearch) return;
+    if (sectionSearch) return;
     const tick = requestAnimationFrame(() => {
-      const controls = frameRoot.current?.querySelectorAll<HTMLElement>(
-        'main [data-section-search] input[type="search"][aria-label], main button[data-section-search]',
-      );
-      const visible = [...(controls ?? [])].filter(
-        (node) =>
-          node.getClientRects().length &&
-          !node.matches(":disabled") &&
-          !node.closest('[role="dialog"],dialog'),
-      );
-      const control =
-        visible.find((node) => node instanceof HTMLInputElement) ?? visible[0];
+      const control = findPageSearch(frameRoot.current);
       const label = control?.getAttribute("aria-label");
       setLocalSearch(
         control && label
@@ -618,7 +616,7 @@ export function AppFrame({
     return () => {
       cancelAnimationFrame(tick);
     };
-  }, [searchOpen, sectionSearch]);
+  }, [searchOpen, helpOpen, sectionSearch, pageKey]);
   const fallbackSearch = sectionSearch ?? localSearch;
   const helpOrigin = useRef<HTMLElement>(null);
   const chord = useRef<{ key: string; time: number }>(undefined);
@@ -738,7 +736,8 @@ export function AppFrame({
     if (route)
       return allowedRoute(route) && visibleRail.some((area) => area === id);
     if (id === "spaces") return canSwitchSpaces;
-    if (id === "search" || id === "page-search") return canSearch;
+    if (id === "search") return canSearch;
+    if (id === "page-search") return canSearch || Boolean(fallbackSearch);
     if (sparseAccountLinks && area === "inbox") {
       if (id === "files" || id === "compare" || id === "answer") return false;
       if (id === "list-focus" || id === "open-item")
@@ -751,7 +750,13 @@ export function AppFrame({
   const pageSearchKeys =
     availableShortcuts.find(({ id }) => id === "page-search")?.keys ?? [];
   const helpKeyAvailable = availableShortcuts.some(({ id }) => id === "help");
-  const searchKeyHint = [...searchKeys, ...pageSearchKeys]
+  const allPageSearchKeys = singleKeyShortcuts
+    ? (shortcuts(t).find(({ id }) => id === "page-search")?.keys ?? [])
+    : [];
+  const searchKeyHint = [
+    ...searchKeys,
+    ...(fallbackSearch ? [] : pageSearchKeys),
+  ]
     .map((key) => key.replace("⌘", "Meta+").replace("Ctrl+", "Control+"))
     .join(" ");
   const openInbox = personalLinks ? undefined : onInboxNavigate;
@@ -846,7 +851,7 @@ export function AppFrame({
         ) ?? []),
       ].find((node) => node.getClientRects().length > 0);
       if (anchor) {
-        setScopeMenu({ anchor, origin: anchor });
+        setScopeMenu({ anchor, origin: anchor, focus: "first" });
       }
     });
     return () => {
@@ -954,6 +959,7 @@ export function AppFrame({
               setScopeMenu({
                 anchor: event.currentTarget,
                 origin: event.currentTarget,
+                focus: "popup",
               });
             }
           : undefined,
@@ -1043,7 +1049,11 @@ export function AppFrame({
   function scopeSwitcher(
     current: AppShellScope,
     compact: boolean,
-    menu?: { anchor: HTMLElement; origin: HTMLElement },
+    menu?: {
+      anchor: HTMLElement;
+      origin: HTMLElement;
+      focus?: "first" | "popup";
+    },
   ) {
     const label = t("web.shell.frame.switchSpace", { name: current.label });
     const count = current.count;
@@ -1072,10 +1082,26 @@ export function AppFrame({
             : undefined
         }
         open={menu ? true : undefined}
+        focusOnOpen={menu?.focus}
         onOpenChange={
           menu
-            ? (open) => {
-                if (!open) setScopeMenu(undefined);
+            ? (open, details) => {
+                if (open) return;
+                const { origin, anchor } = menu;
+                setScopeMenu(undefined);
+                if (details.reason !== "escape-key") return;
+                requestAnimationFrame(() => {
+                  const active = document.activeElement;
+                  if (active && active !== document.body) return;
+                  const railAnchor =
+                    frameRoot.current?.querySelector<HTMLElement>(
+                      'nav[data-shell-nav="areas"] [data-area="spaces"]',
+                    );
+                  const fallback = [origin, anchor, railAnchor].find(
+                    (node) => node !== document.body && canReceiveFocus(node),
+                  );
+                  fallback?.focus({ preventScroll: true });
+                });
               }
             : undefined
         }
@@ -1333,14 +1359,18 @@ export function AppFrame({
       target instanceof HTMLElement &&
       (target.isContentEditable ||
         target.closest(
-          "input, textarea, select, [role=textbox], [role=menu], [role=dialog], [role=listbox]",
+          "input, textarea, select, [role=textbox], [role=searchbox], [role=menu], [role=dialog], [role=alertdialog], dialog, [role=listbox]",
         ))
     )
       return;
 
-    if (pageSearchKeys.includes(key)) {
-      event.preventDefault();
-      changeSearchOpen(true);
+    if (allPageSearchKeys.includes(key)) {
+      if (focusPageSearch(frameRoot.current)) {
+        event.preventDefault();
+      } else if (canSearch) {
+        event.preventDefault();
+        changeSearchOpen(true);
+      }
       return;
     }
 
@@ -1369,6 +1399,7 @@ export function AppFrame({
           setScopeMenu({
             anchor,
             origin: target instanceof HTMLElement ? target : anchor,
+            focus: "first",
           });
         }
         return;
@@ -1401,6 +1432,8 @@ export function AppFrame({
           ))) &&
       onInboxKey?.(key)
     ) {
+      event.preventDefault();
+    } else if (matches("list-focus") && moveListFocus(frameRoot.current, key)) {
       event.preventDefault();
     }
   });
@@ -1594,20 +1627,22 @@ export function AppFrame({
                 />
               )}
               <FrameCompact.Provider value={compact}>
-                {spacePageLayout && inSpace ? (
-                  <div
-                    className={css.spacePage}
-                    data-compact={compact || undefined}
-                  >
+                <FrameSingleKeys.Provider value={singleKeyShortcuts}>
+                  {spacePageLayout && inSpace ? (
+                    <div
+                      className={css.spacePage}
+                      data-compact={compact || undefined}
+                    >
+                      <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                        {page}
+                      </FramePhoneFooter.Provider>
+                    </div>
+                  ) : (
                     <FramePhoneFooter.Provider value={phoneFooterSlot}>
                       {page}
                     </FramePhoneFooter.Provider>
-                  </div>
-                ) : (
-                  <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                    {page}
-                  </FramePhoneFooter.Provider>
-                )}
+                  )}
+                </FrameSingleKeys.Provider>
               </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces
