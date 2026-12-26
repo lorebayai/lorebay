@@ -904,26 +904,44 @@ function KnowledgeWorkspace({
       removed,
       requestKey,
     }: { removed: readonly string[]; requestKey: string | null },
-    backHref?: string,
-    backLabel?: WebMessageKey,
-    creating = false,
-  ) {
-    showReceipt(currentUrlPath, {
-      tone: removed.length > 0 ? "warning" : "success",
-      title: {
-        key: creating
-          ? "web.library.client.sentForApprovalNew"
-          : "web.library.client.sentForApproval",
-      },
-      detail: removed.join(" ") || undefined,
+    {
       backHref,
-      backLabel,
-      seeHref: requestKey
-        ? `${knowledgeBase}?view=review&request=${encodeURIComponent(requestKey)}`
-        : undefined,
-      keeps: true,
-    });
-    router.refresh();
+      creating = false,
+      destination,
+    }: {
+      backHref?: string;
+      creating?: boolean;
+      destination?: { href: string; entryId: string };
+    },
+  ) {
+    const href = destination?.href ?? currentUrlPath;
+    showReceipt(
+      href,
+      {
+        tone: removed.length > 0 ? "warning" : "success",
+        title: {
+          key: creating
+            ? "web.library.client.sentForApprovalNew"
+            : "web.library.client.sentForApproval",
+        },
+        detail: removed.join(" ") || undefined,
+        backHref,
+        backLabel: creating
+          ? "web.library.client.backToFolder"
+          : "web.library.client.backToEntry",
+        seeHref: requestKey
+          ? `${knowledgeBase}?view=review&request=${encodeURIComponent(requestKey)}`
+          : undefined,
+        keeps: true,
+      },
+      destination?.entryId,
+    );
+    if (receiptPathKey(href) === receiptPathKey(currentUrlPath)) {
+      router.refresh();
+    } else {
+      setLeaving("away");
+      navigate(href);
+    }
   }
 
   function writeFailure(
@@ -1064,11 +1082,7 @@ function KnowledgeWorkspace({
             attemptRef.current = undefined;
             setDialog(undefined);
             if (result.value.kind === "proposed") {
-              applyProposedReceipt(
-                result.value,
-                entryHref,
-                "web.library.client.backToEntry",
-              );
+              applyProposedReceipt(result.value, { backHref: entryHref });
               return undefined;
             }
             if ("path" in result.value && entryHref) {
@@ -1112,11 +1126,7 @@ function KnowledgeWorkspace({
             attemptRef.current = undefined;
             setDialog(undefined);
             if (result.value.kind === "proposed") {
-              applyProposedReceipt(
-                result.value,
-                entryHref,
-                "web.library.client.backToEntry",
-              );
+              applyProposedReceipt(result.value, { backHref: entryHref });
               return undefined;
             }
             if (result.value.kind === "entry") {
@@ -1305,22 +1315,26 @@ function KnowledgeWorkspace({
           }
 
           if (result.value.kind === "proposed") {
-            if (isUnchangedDraft(latestEditorRef.current, submitted)) {
+            const closesEditor = isUnchangedDraft(
+              latestEditorRef.current,
+              submitted,
+            );
+            if (closesEditor) {
               await leaveBackStep();
               setEditor(undefined);
               setDialog(undefined);
             }
-            applyProposedReceipt(
-              result.value,
-              // The old address may hold another entry by now.
-              submitted.creating
-                ? folderHref
-                : entryRouteHref(submitted.base.path),
-              submitted.creating
-                ? "web.library.client.backToFolder"
-                : "web.library.client.backToEntry",
-              submitted.creating,
-            );
+            const backHref = submitted.creating
+              ? folderHref
+              : entryRouteHref(submitted.base.path);
+            applyProposedReceipt(result.value, {
+              backHref,
+              creating: submitted.creating,
+              destination:
+                closesEditor && !submitted.creating && submitted.base.path
+                  ? { href: backHref, entryId: submitted.recordId }
+                  : undefined,
+            });
             return undefined;
           }
 
