@@ -14,7 +14,7 @@ use super::space_state::{SpaceEntry, open_space};
 use super::task_access::{TaskAction, check_task, check_task_party, claim_state_error};
 use super::task_leases::{
     current_claim, current_flags, flag_event, reconcile_wait, renew, renew_lease_only,
-    require_live_claim,
+    require_live_claim, settle_task_voids,
 };
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
@@ -145,10 +145,13 @@ async fn claim_locked(
     write: &mut Write<'_>,
     caller: &Caller,
     agent: Uuid,
-    task: space_task::Model,
+    mut task: space_task::Model,
 ) -> Result<TaskRead, TaskError> {
+    if task.state == "planned" {
+        // Settle due Not me holds while the task is still Planned with no holder.
+        settle_task_voids(write, &mut task).await?;
+    }
     let original = task.clone();
-    let mut task = task;
     match task.state.as_str() {
         "planned" => claim_planned_task(write, caller, agent, &mut task).await?,
         "done" => claim_returned_task(write, caller, &mut task).await?,

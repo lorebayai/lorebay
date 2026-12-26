@@ -642,15 +642,11 @@ pub(super) enum DueVoids {
     Settle,
 }
 
-pub(super) async fn reconcile_wait(
+/// Settles a task's due Not me holds and reloads the row when any hold moved.
+pub(super) async fn settle_task_voids(
     write: &mut Write<'_>,
     row: &mut task::Model,
-    at: i64,
 ) -> anyhow::Result<()> {
-    if !matches!(row.state.as_str(), "working" | "waiting") {
-        return Ok(());
-    }
-    // A due Not me moves the task as it settles: as its holder, at its deadline.
     // Boxed: inlined, it overflows a debug build's stack under a task write.
     if Box::pin(super::request_decide::settle_due_voids(write, row.id)).await?
         && let Some(settled) = TaskRepository::builder()
@@ -661,6 +657,19 @@ pub(super) async fn reconcile_wait(
     {
         *row = settled;
     }
+    Ok(())
+}
+
+pub(super) async fn reconcile_wait(
+    write: &mut Write<'_>,
+    row: &mut task::Model,
+    at: i64,
+) -> anyhow::Result<()> {
+    if !matches!(row.state.as_str(), "working" | "waiting") {
+        return Ok(());
+    }
+    // A due Not me moves the task as it settles: as its holder, at its deadline.
+    settle_task_voids(write, row).await?;
     Box::pin(apply_wait(write, row, at)).await
 }
 

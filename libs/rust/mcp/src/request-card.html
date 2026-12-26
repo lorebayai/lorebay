@@ -564,6 +564,12 @@
           );
         const task = object(data.task);
         const taskKey = text(task?.key) ?? "";
+        const target = object(data.target);
+        const targetTitle = text(target?.title);
+        const entry =
+          taskKey && targetTitle && targetTitle !== taskKey
+            ? `${taskKey} · ${targetTitle}`
+            : taskKey;
         const resolution = object(data.resolution);
         const heldText = text(data.held_space_detail) ?? "";
         const withdrawn = base.status === "withdrawn";
@@ -575,7 +581,7 @@
           spaceName: base.spaceName,
           requester: base.requester,
           pending: base.pending,
-          entry: taskKey,
+          entry,
           more: "",
           summary: question,
           changes: canAnswer

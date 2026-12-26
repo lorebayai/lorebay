@@ -334,6 +334,8 @@ async fn read_resource_returns_listed_request_card() {
     assert!(html.starts_with("<!doctype html>"));
     assert!(html.contains("<body data-product-name=\"Lorebay\""));
     assert!(html.contains("font-src https://assets.claude.ai"));
+    assert!(html.contains("const targetTitle = text(target?.title);"));
+    assert!(html.contains("targetTitle !== taskKey"));
     server.stop().await;
 }
 
