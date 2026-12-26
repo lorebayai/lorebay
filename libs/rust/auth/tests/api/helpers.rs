@@ -51,7 +51,8 @@ use lorebay_http::{
     ProblemSettings, RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
-    InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
+    InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
+    RunnerSettings, RunningJobs,
 };
 use lorebay_messages::Catalogs;
 use lorebay_problem::ExitCodes;
@@ -68,7 +69,7 @@ use sea_orm::sea_query::{
 use sea_orm::{
     AccessMode, ConnectOptions, ConnectionTrait, Database as SeaOrmDatabase, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, IsolationLevel, RuntimeErr, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait, Value as SeaValue,
+    Statement, TransactionOptions, TransactionTrait, Value as SeaValue,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use serde_json::{Value, json};
@@ -114,6 +115,8 @@ pub(super) struct JournalingBlobStore {
     fail_journal: Arc<AtomicBool>,
     #[builder(default = Arc::new(Mutex::new(Vec::new())))]
     entries: Arc<Mutex<Vec<JournalEntry>>>,
+    #[builder(default = Arc::new(Mutex::new(Vec::new())))]
+    attempts: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -277,6 +280,13 @@ impl JournalingBlobStore {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    pub fn journal_attempts(&self) -> Vec<String> {
+        self.attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl BlobStore for JournalingBlobStore {
@@ -297,6 +307,10 @@ impl BlobStore for JournalingBlobStore {
         entry: Bytes,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         Box::pin(async move {
+            self.attempts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(name.to_owned());
             if self.fail_journal.load(Ordering::Acquire) {
                 return Err(StorageError::Other(anyhow::anyhow!(
                     "simulated journal failure"
@@ -723,11 +737,7 @@ impl AuthHarness {
         let key_file = key_source.file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
-        let storage = StorageConfig::builder()
-            .path(dir.path().join("blobs"))
-            .build();
-        let blobs = default_blob_store(&storage).await?;
-        let blobs = Arc::new(JournalingBlobStore::new(blobs));
+        let blobs = test_journal(dir.path()).await?;
         let key = Secret::from("0".repeat(64));
         let config = Config::builder().hash_key(key).build();
         let org_tenant = OrgTenant::default();
@@ -743,10 +753,7 @@ impl AuthHarness {
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
-        parts.insert(account_erasure_registry(EventLog::new(
-            Vec::new(),
-            EventWake::default(),
-        ))?);
+        parts.insert(account_erasure_registry()?);
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         let clock = Arc::new(SettableClock::default());
         parts.insert(clock.clone() as Arc<dyn Clock>);
@@ -780,6 +787,19 @@ impl AuthHarness {
             .map(Arc::new(InMemoryAccountMap::default()))
             .files_written(Arc::new(AtomicUsize::new(0)))
             .build())
+    }
+
+    pub async fn bind_database_accounts(&mut self, store: &DatabaseAccounts) -> Result<()> {
+        let state = &self.state;
+        store
+            .bind(state.database.clone(), &state.config, state.clock.clone())
+            .await?;
+        let library = Arc::new(state.library.clone());
+        store.bind_library(&library)?;
+        Arc::get_mut(&mut self.parts)
+            .context("harness parts already shared")?
+            .insert(library);
+        Ok(())
     }
 
     fn with_overrides(
@@ -1099,10 +1119,7 @@ impl AuthHarness {
     }
 
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
-        let job = jobs(Duration::from_secs(60), Duration::from_secs(60))
-            .into_iter()
-            .find(|job| job.key() == "account_changes")
-            .context("missing account_changes job")?;
+        let job = account_changes_job()?;
         Ok(JobRunner::start(db.runner_settings(self.parts.clone()), vec![job]).await?)
     }
 
@@ -1361,6 +1378,29 @@ impl TestDatabase {
             .roles(vec![ProcessRole::Work])
             .build()
     }
+
+    pub async fn wait_for_account_changes_lease(&self, wait: Duration) -> Result<()> {
+        let RunMode::Leased(key) = account_changes_job()?.mode() else {
+            bail!("account_changes needs a lease");
+        };
+        let mut lease = self.leases.open().await?;
+        let acquired = timeout(wait, async {
+            while lease.try_take(&[key]).await?.is_empty() {
+                yield_now().await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await;
+        lease.close().await?;
+        acquired.context("timed out waiting for the account_changes lease")?
+    }
+}
+
+fn account_changes_job() -> Result<Arc<dyn Job>> {
+    jobs(Duration::from_secs(60), Duration::from_secs(60))
+        .into_iter()
+        .find(|job| job.key() == "account_changes")
+        .context("missing account_changes job")
 }
 
 pub(super) async fn with_database(
@@ -1401,7 +1441,6 @@ pub(super) async fn with_database_source(
     }
 }
 
-#[expect(clippy::disallowed_methods, reason = "create atomic SQLite snapshot")]
 pub(super) async fn with_database_snapshot(
     source: &TestDatabase,
     postgres: Option<&PostgresDatabase>,
@@ -1425,12 +1464,7 @@ pub(super) async fn with_database_snapshot(
     } else {
         let guard = sqlite()?;
         let path = guard.path().display().to_string();
-        let sql = format!("VACUUM INTO '{}'", path.replace('\'', "''"));
-        source
-            .database
-            .connection()
-            .execute_unprepared(&sql)
-            .await?;
+        sqlite_snapshot(source.database.connection(), &path).await?;
         let url = Secret::from(format!("sqlite://{path}"));
         let db = open_database(
             url,
@@ -1440,6 +1474,33 @@ pub(super) async fn with_database_snapshot(
         .await?;
         scenario(&db).await
     }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery cannot express SQLite VACUUM INTO"
+)]
+async fn sqlite_snapshot(db: &DatabaseConnection, path: &str) -> Result<()> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "VACUUM INTO ?",
+        [path.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn create_password_account(
+    store: &dyn AccountStore,
+    name: &str,
+    password: &str,
+) -> Result<Uuid> {
+    let account = NewAccount::builder()
+        .username(name)
+        .email(None)
+        .password(Some(Secret::from(password.to_owned())))
+        .build();
+    Ok(Uuid::parse_str(&store.create(None, account).await?)?)
 }
 
 pub(super) async fn with_observed_sqlite(
@@ -2664,7 +2725,15 @@ fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContex
     }))
 }
 
-fn account_erasure_registry(events: EventLog) -> Result<ErasureRegistry> {
+async fn test_journal(path: &Path) -> Result<Arc<JournalingBlobStore>> {
+    let storage = StorageConfig::builder().path(path.join("blobs")).build();
+    Ok(Arc::new(JournalingBlobStore::new(
+        default_blob_store(&storage).await?,
+    )))
+}
+
+fn account_erasure_registry() -> Result<ErasureRegistry> {
+    let events = EventLog::new(Vec::new(), EventWake::default());
     let scoped = [
         lorebay_auth::space_purge_functions(),
         lorebay_core::comment_purge_functions(),

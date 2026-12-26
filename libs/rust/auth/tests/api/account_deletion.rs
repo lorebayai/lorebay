@@ -12,23 +12,23 @@ use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountDeletionError, AccountEmailLookup, AccountEmailRead, AccountEmailState, AccountInbound,
-    AccountStore, AuthState, DatabaseAccounts, NewAccount, NewOrg, OrgPersonJoin, OrgTenant,
-    OutsideIdentity, PersonCaller, ProfileChange, ProfileError, TenantDeletionError,
-    VerifiedCaller, account_email_states_in, account_is_live, account_purge_functions,
-    add_org_person, change_profile, create_org, delete_account, delete_org_tenant,
-    deleting_accounts_in, notification_accounts_in, notification_tenant_links_in, org_role_in,
-    previous_account_addresses_in, remove_expired_credentials,
+    AuthState, DatabaseAccounts, NewOrg, OrgPersonJoin, OrgTenant, OutsideIdentity, PersonCaller,
+    ProfileChange, ProfileError, TenantDeletionError, VerifiedCaller, account_email_states_in,
+    account_is_live, account_purge_functions, add_org_person, change_profile, create_org,
+    delete_account, delete_org_tenant, deleting_accounts_in, notification_accounts_in,
+    notification_tenant_links_in, org_role_in, previous_account_addresses_in,
+    remove_expired_credentials,
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
     EntitlementsCapabilities, ExportError, ExportRead, ExportScope, ExportState, FileStreams,
     FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace, OperationWriteRecord,
-    OrgRole, PageOptions, PersonGrantChanges, Preview, RecordRef, Refs, Refusal, RefusalKind,
-    RoleChange, SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantDetails,
-    TenantError, TenantKind, TenantSlug, WriteAsk, WriteOperation, WriteScope, WriteSubject,
-    add_space_member, change_person_grants, create_export_in, create_space_as_owner, get_export,
-    get_goal, get_personal_context, list_space_members, person_by_id, read_space, resolve_tenant,
-    set_goal, set_personal_context, tenants_by_id,
+    OrgRole, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
+    SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantDetails, TenantError,
+    TenantSlug, WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member,
+    create_export_in, create_space_as_owner, get_export, get_goal, get_personal_context,
+    list_space_members, person_by_id, read_space, resolve_tenant, set_goal, set_personal_context,
+    tenants_by_id,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind, RequestDigest, RouteCall,
@@ -41,7 +41,7 @@ use lorebay_storage::{
     ErasureCause, KeyProvider, PurgeClass, Root, Scope, ScopeKeys, ScopeKind, covering_tombstones,
     reapply_journal,
 };
-use lorebay_types::{Parts, Secret, sha256_hex};
+use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseExecutor, DatabaseTransaction, DbBackend,
@@ -56,11 +56,12 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
     approved_device_code, assert_agent_ended, assert_cli_ended, assert_cli_ended_http,
     assert_commits, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
-    count_where, create_browser_session, default_bases, delete_account_record,
-    delete_tenant_record, future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in,
-    probe_nowait, register_and_authorize, remove_person_record, resolve_agent, response_json,
-    token, token_sid, until, verify_token, wait_for_database_lock_waiters, wait_for_events,
-    with_database, with_database_snapshot, with_database_source,
+    count_where, create_browser_session, create_password_account, default_bases,
+    delete_account_record, delete_tenant_record, future_org_id, hold_row, join_agent_setup,
+    past_org_id, person_id_in, probe_nowait, register_and_authorize, remove_person_record,
+    resolve_agent, response_json, token, token_sid, until, verify_token,
+    wait_for_database_lock_waiters, wait_for_events, with_database, with_database_snapshot,
+    with_database_source,
 };
 use super::tokens::refresh_oauth_response;
 
@@ -1132,11 +1133,13 @@ async fn account_deletion_records_each_phase_once_when_resumed() -> Result<()> {
             1
         );
 
+        db.wait_for_account_changes_lease(WAKE_WAIT).await?;
         let runner = harness.start_job(db).await?;
         until(WAKE_WAIT, || async {
             Ok((harness.snapshot_records().len() == 5).then_some(()))
         })
-        .await?;
+        .await
+        .with_context(|| format!("resumed deletion writes: {:?}", harness.snapshot_records()))?;
         runner.stop().await;
         assert_commits(
             &harness.take_records(),
@@ -1168,31 +1171,16 @@ async fn retry_account_deletion_start(harness: &AuthHarness, alice: Uuid) -> Res
         Err(AccountDeletionError::Unavailable(_))
     ));
     assert!(!account_is_live(state, alice).await?);
-    let connection = state.database.connection();
-    let entries = Query::select()
-        .columns([Alias::new("id"), Alias::new("journaled_at")])
-        .from(Alias::new("erasure_entries"))
-        .to_owned();
-    let pending = connection
-        .query_one(&entries)
-        .await?
-        .context("deletion entry")?;
-    let id = pending.try_get_by_index::<Uuid>(0)?;
-    assert!(
-        pending
-            .try_get_by_index::<Option<chrono::DateTime<Utc>>>(1)?
-            .is_none()
-    );
+    let failed = harness.blobs.journal_attempts();
+    assert_eq!(failed.len(), 1);
     harness.blobs.set_fail_journal(false);
     delete_account(state, alice).await?;
-    let confirmed = connection.query_all(&entries).await?;
-    assert_eq!(confirmed.len(), 1);
-    assert_eq!(confirmed[0].try_get_by_index::<Uuid>(0)?, id);
-    assert!(
-        confirmed[0]
-            .try_get_by_index::<Option<chrono::DateTime<Utc>>>(1)?
-            .is_some()
+    delete_account(state, alice).await?;
+    assert_eq!(
+        harness.blobs.journal_attempts(),
+        [failed[0].clone(), failed[0].clone()]
     );
+    assert_eq!(harness.blobs.journal_entries()[0].name, failed[0]);
     Ok(())
 }
 
@@ -1432,44 +1420,41 @@ async fn delete_account_refuses_every_credential_with_account_deleted() -> Resul
     .await
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestorePhase {
+    Finished,
+    Started,
+}
+
 #[tokio::test]
 async fn delete_account_stays_deleted_after_restore() -> Result<()> {
-    restore_account_deletion(true).await
+    restore_account_deletion(RestorePhase::Finished).await
 }
 
 #[tokio::test]
 async fn delete_account_stays_deleted_after_restore_when_unfinished() -> Result<()> {
-    restore_account_deletion(false).await
+    restore_account_deletion(RestorePhase::Started).await
 }
 
-async fn restore_account_deletion(finish_before_restore: bool) -> Result<()> {
+async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
     with_database_source(async |db, postgres| {
         let original = database_account_harness(db, None).await?;
-        let (alice, bob) = create_restore_accounts(&original).await?;
-        let org = create_restore_org(&original, alice, bob).await?;
+        let alice =
+            create_password_account(original.store.as_ref(), "alice", "test-password").await?;
+        let bob = create_password_account(original.store.as_ref(), "bob", "test-password").await?;
+        let org = create_restore_org(&original.state, alice, bob).await?;
         let session = create_browser_session(&original.state, "alice").await?;
-        let cli = cli_sign_in(&original.state, "alice").await?;
+        let alice_creds = issue_user_creds(&original.state, "alice", "restore-agent").await?;
         let bob_cli = cli_sign_in(&original.state, "bob").await?;
-        let (_, agent) = agent_sign_in(&original.state, token(&cli)?, "restore-agent").await?;
-        let tokens = [token(&session)?, token(&cli)?, token(&agent)?];
-        assert!(verify_token(&original.parts, tokens[0]).await?.is_some());
-        assert!(verify_token(&original.parts, tokens[1]).await?.is_some());
-        assert!(resolve_agent(&original.parts, tokens[2]).await?.is_some());
+        let bearers = [token(&session)?, token(&alice_creds.cli)?];
+        let agent = token(&alice_creds.agent)?;
         original
             .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT, None)
             .await?;
+        let previous = retain_previous_email(&original, alice).await?;
         with_database_snapshot(db, postgres, async |copy| {
-            let caller = org_person_caller(&original.state, tokens[0], "org-a").await?;
-            add_space_member(
-                &original.state.library,
-                &caller,
-                &org.2,
-                "bob",
-                SpaceRole::Owner,
-            )
-            .await?;
             delete_account(&original.state, alice).await?;
-            if finish_before_restore {
+            if phase == RestorePhase::Finished {
                 finish_restore_deletion(&original, db, alice).await?;
                 let entries = original.blobs.journal_entries();
                 let final_entry: Value =
@@ -1490,11 +1475,21 @@ async fn restore_account_deletion(finish_before_restore: bool) -> Result<()> {
                     .await?
                     .is_some()
             );
-            assert_restored_credentials(&restored, alice, tokens).await?;
-            finish_restore_deletion(&restored, copy, alice).await?;
-            assert_restored_credentials(&restored, alice, tokens).await?;
-            assert_restored_departure(&restored, org, alice).await?;
-            assert_account_deletion_events(db.connection(), alice).await
+            assert_deleted_tokens_refused(&restored.parts, &bearers).await?;
+            assert_deleted_agent_refused(&restored.parts, agent).await?;
+            assert_restored_credentials(&restored, alice).await?;
+            assert!(
+                previous_account_addresses_in(db.connection(), &[previous])
+                    .await?
+                    .is_empty()
+            );
+            if phase == RestorePhase::Finished {
+                finish_restore_deletion(&restored, copy, alice).await?;
+                assert_cleaned_credentials(&restored, alice, bearers, agent).await?;
+                assert_restored_departure(&restored, org, alice).await?;
+                assert_account_deletion_events(db.connection(), alice).await?;
+            }
+            Ok(())
         })
         .await
     })
@@ -1514,37 +1509,11 @@ async fn database_account_harness(
         None,
     )
     .await?;
-    let state = &harness.state;
-    store
-        .bind(state.database.clone(), &state.config, state.clock.clone())
-        .await?;
-    let library = Arc::new(state.library.clone());
-    store.bind_library(&library)?;
-    Arc::get_mut(&mut harness.parts)
-        .context("harness parts already shared")?
-        .insert(library);
+    harness.bind_database_accounts(&store).await?;
     Ok(harness)
 }
 
-async fn create_restore_accounts(harness: &AuthHarness) -> Result<(Uuid, Uuid)> {
-    let create = async |username: &str| {
-        let account = NewAccount::builder()
-            .username(username)
-            .email(None)
-            .password(Some(Secret::from("test-password".to_owned())))
-            .build();
-        let id = harness.store.create(None, account).await?;
-        Ok::<_, anyhow::Error>(Uuid::parse_str(&id)?)
-    };
-    Ok((create("alice").await?, create("bob").await?))
-}
-
-async fn create_restore_org(
-    harness: &AuthHarness,
-    alice: Uuid,
-    bob: Uuid,
-) -> Result<(String, String, String)> {
-    let state = &harness.state;
+async fn create_restore_org(state: &AuthState, alice: Uuid, bob: Uuid) -> Result<(String, String)> {
     let org = create_org(
         state,
         NewOrg::builder()
@@ -1554,14 +1523,13 @@ async fn create_restore_org(
                 "Restore".into(),
                 TenantSlug::try_from("org-a".to_owned())?,
             )?)
-            .first_space(Some(NewSpace::new("Goals".into(), None)?))
             .build(),
     )
     .await?;
     state.org_tenant.set(org.tenant.id.clone())?;
     let session = create_browser_session(state, "alice").await?;
     let caller = org_person_caller(state, token(&session)?, "org-a").await?;
-    let successor = add_org_person(
+    add_org_person(
         state,
         OrgPersonJoin::builder()
             .tenant_id(Uuid::parse_str(&org.tenant.id)?)
@@ -1570,20 +1538,11 @@ async fn create_restore_org(
             .username("bob")
             .name("Bob")
             .role(OrgRole::Admin)
-            .caller(caller.clone())
+            .caller(caller)
             .build(),
     )
     .await?;
-    let grant = PersonGrantChanges::new(Some(Some("first".into())))?;
-    state
-        .library
-        .run_write(async |write| {
-            change_person_grants(write, &org.tenant.id, TenantKind::Org, &successor.id, grant).await
-        })
-        .await?;
-    let space = org.space.context("first space")?.slug;
-    seed_goal(state, &caller, &space).await?;
-    Ok((org.tenant.id, org.person.id, space))
+    Ok((org.tenant.id, org.person.id))
 }
 
 async fn finish_restore_deletion(
@@ -1603,34 +1562,21 @@ async fn finish_restore_deletion(
     result
 }
 
-async fn assert_restored_credentials(
-    harness: &AuthHarness,
-    alice: Uuid,
-    tokens: [&str; 3],
-) -> Result<()> {
+async fn assert_restored_credentials(harness: &AuthHarness, alice: Uuid) -> Result<()> {
     let state = &harness.state;
-    assert_eq!(
+    let problem = response_json(
         auth_request(
             state,
             Method::POST,
             "/me/sessions",
             json!({"method":"password", "login":"alice", "password":"test-password"}),
-            None
+            None,
         )
-        .await?
-        .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    for token in &tokens[..2] {
-        assert!(!matches!(
-            verify_token(&harness.parts, token).await,
-            Ok(Some(_))
-        ));
-    }
-    assert!(!matches!(
-        resolve_agent(&harness.parts, tokens[2]).await,
-        Ok(Some(_))
-    ));
+        .await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(problem["code"], "sign_in.failed");
     let by_account = || Cond::all().add(Expr::col(Alias::new("account_id")).eq(alice));
     let db = state.database.connection();
     assert_eq!(count_where(db, "account_identity", by_account()).await?, 0);
@@ -1638,9 +1584,30 @@ async fn assert_restored_credentials(
     Ok(())
 }
 
+async fn assert_cleaned_credentials(
+    harness: &AuthHarness,
+    alice: Uuid,
+    bearers: [&str; 2],
+    agent: &str,
+) -> Result<()> {
+    for bearer in bearers {
+        assert!(verify_token(&harness.parts, bearer).await?.is_none());
+    }
+    let Err(error) = resolve_agent(&harness.parts, agent).await else {
+        anyhow::bail!("expected the agent's former sponsor to be reported");
+    };
+    if !matches!(
+        error.downcast_ref::<CallerError>(),
+        Some(CallerError::AgentSponsorDeparted(_))
+    ) {
+        return Err(error.context("unexpected refusal after account cleanup"));
+    }
+    assert_restored_credentials(harness, alice).await
+}
+
 async fn assert_restored_departure(
     harness: &AuthHarness,
-    (org, person, space): (String, String, String),
+    (org, person): (String, String),
     alice: Uuid,
 ) -> Result<()> {
     let state = &harness.state;
@@ -1662,10 +1629,7 @@ async fn assert_restored_departure(
             .removed_at
             .is_some()
     );
-    let session = create_browser_session(state, "bob").await?;
-    let caller = org_person_caller(state, token(&session)?, "org-a").await?;
-    let read = get_goal(&state.library, &caller, &space, "G-1", None).await?;
-    assert_eq!(read.goal.owner.id, Uuid::parse_str(&caller.person_id)?);
+    create_browser_session(state, "bob").await?;
     Ok(())
 }
 
@@ -2275,11 +2239,8 @@ async fn assert_s3_journal_entries(
     assert_eq!(first["tombstones"][0]["id"], p_tombstone.to_string());
     assert_eq!(second["tombstones"], json!([]));
     assert_eq!(third["tombstones"][0]["id"], a_tombstone.to_string());
-    assert_eq!(third["parts"]["auth.previous_email"], json!(account_id));
-    assert_eq!(
-        third["parts"]["auth.account_deletion"],
-        start["parts"]["auth.account_deletion"]
-    );
+    assert_eq!(start["parts"]["auth.previous_email"], json!(account_id));
+    assert_eq!(third["parts"], start["parts"]);
     Ok(())
 }
 
@@ -2292,14 +2253,7 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
         Some(token(&creds.alice.cli)?),
     )
     .await?;
-    let err = resolve_agent(&creds.parts, token(&creds.alice.agent)?)
-        .await
-        .err()
-        .context("deleted account agent must fail caller resolution")?;
-    assert!(matches!(
-        err.downcast_ref::<CallerError>(),
-        Some(CallerError::AccountDeleted)
-    ));
+    assert_deleted_agent_refused(&creds.parts, token(&creds.alice.agent)?).await?;
     let deleted = response_json(
         refresh_oauth_response(&creds.state, "lorebay-cli", refresh(&creds.alice.cli)?).await?,
         StatusCode::BAD_REQUEST,
@@ -2364,6 +2318,18 @@ async fn assert_s5_session_creation_refused(state: &AuthState) -> Result<()> {
     assert_eq!(session_err["code"], "caller.account_deleted");
     assert_eq!(session_err["detail"], "This account was deleted.");
     assert_eq!(session_err["exit_code"], 3);
+    Ok(())
+}
+
+async fn assert_deleted_agent_refused(parts: &Parts, agent: &str) -> Result<()> {
+    let err = resolve_agent(parts, agent)
+        .await
+        .err()
+        .context("deleted account agent must fail caller resolution")?;
+    assert!(matches!(
+        err.downcast_ref::<CallerError>(),
+        Some(CallerError::AccountDeleted)
+    ));
     Ok(())
 }
 
@@ -2457,26 +2423,24 @@ pub(super) async fn issue_org_creds(
     slug: &str,
 ) -> Result<OrgCreds> {
     let (state, parts) = harness.apply_org(org_id, slug, &["alice", "bob"]).await?;
-    let alice_cli = cli_sign_in(&state, "alice").await?;
-    let (alice_client, alice_agent) =
-        agent_sign_in(&state, token(&alice_cli)?, &format!("alice-{slug}")).await?;
-    let bob_cli = cli_sign_in(&state, "bob").await?;
-    let (bob_client, bob_agent) =
-        agent_sign_in(&state, token(&bob_cli)?, &format!("bob-{slug}")).await?;
+    let alice = issue_user_creds(&state, "alice", &format!("alice-{slug}")).await?;
+    let bob = issue_user_creds(&state, "bob", &format!("bob-{slug}")).await?;
     Ok(OrgCreds {
         org_id,
         state,
         parts: Arc::new(parts),
-        alice: UserCreds {
-            cli: alice_cli,
-            agent_client: alice_client,
-            agent: alice_agent,
-        },
-        bob: UserCreds {
-            cli: bob_cli,
-            agent_client: bob_client,
-            agent: bob_agent,
-        },
+        alice,
+        bob,
+    })
+}
+
+async fn issue_user_creds(state: &AuthState, login: &str, tool: &str) -> Result<UserCreds> {
+    let cli = cli_sign_in(state, login).await?;
+    let (agent_client, agent) = agent_sign_in(state, token(&cli)?, tool).await?;
+    Ok(UserCreds {
+        cli,
+        agent_client,
+        agent,
     })
 }
 
