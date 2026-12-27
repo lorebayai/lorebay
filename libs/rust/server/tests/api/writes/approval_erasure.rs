@@ -8,6 +8,7 @@ use lorebay_storage::{ErasureRecord, ErasureRegistry};
 use sea_orm::DatabaseTransaction;
 
 use super::*;
+use crate::helpers::test_interfaces;
 
 struct FailingJournal {
     registry: ErasureRegistry,
@@ -234,7 +235,7 @@ async fn journal_state(
     alice: &Caller,
 ) -> (LibraryState, Arc<FailingJournal>) {
     let resolver = Arc::new(BrowserCaller(alice.clone()));
-    let mut interfaces = crate::helpers::test_interfaces(
+    let mut interfaces = test_interfaces(
         fixture,
         database,
         Records::default(),
@@ -282,7 +283,7 @@ async fn journal_streams(fixture: &Fixture, database: &Database) -> FileStreams 
     let keys = Arc::new(LocalKeyFile::new(Some(
         fixture.config.data_directory.join("master.key"),
     )));
-    let streams = FileStreams::new(
+    FileStreams::new(
         blobs,
         ScopeKeys::new(
             database.clone(),
@@ -291,6 +292,5 @@ async fn journal_streams(fixture: &Fixture, database: &Database) -> FileStreams 
             &StorageSettings::default(),
         ),
         Root::new(&storage.root).unwrap(),
-    );
-    streams
+    )
 }
