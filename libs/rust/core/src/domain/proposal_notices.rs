@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::display_name_or_derived;
@@ -37,8 +38,11 @@ struct Entry {
     title: String,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct ProposalWords {
     pub(super) title: (Uuid, String),
+    #[builder(default = None)]
     pub(super) facts: Option<ProposalFacts>,
 }
 
@@ -121,24 +125,29 @@ impl ProposalSource {
         match *self {
             Self::Approved { entry, .. } => {
                 let found = entries.get(&entry)?;
-                Some(ProposalWords {
-                    title: (entry, found.title.clone()),
-                    facts: (!found.removed).then(|| ProposalFacts::Approved {
-                        path: found.path.clone(),
-                    }),
-                })
+                Some(
+                    ProposalWords::builder()
+                        .title((entry, found.title.clone()))
+                        .facts((!found.removed).then(|| ProposalFacts::Approved {
+                            path: found.path.clone(),
+                        }))
+                        .build(),
+                )
             }
-            Self::OutOfDate { entry, .. } => Some(ProposalWords {
-                title: (entry, entries.get(&entry)?.title.clone()),
-                facts: None,
-            }),
+            Self::OutOfDate { entry, .. } => Some(
+                ProposalWords::builder()
+                    .title((entry, entries.get(&entry)?.title.clone()))
+                    .build(),
+            ),
             Self::Declined { decision, .. } => {
                 let row = row?;
                 let title = entries.get(&row.knowledge_id)?.title.clone();
-                Some(ProposalWords {
-                    title: (decision, title),
-                    facts: why(row, entries).map(|why| ProposalFacts::Declined { why }),
-                })
+                Some(
+                    ProposalWords::builder()
+                        .title((decision, title))
+                        .facts(why(row, entries).map(|why| ProposalFacts::Declined { why }))
+                        .build(),
+                )
             }
         }
     }

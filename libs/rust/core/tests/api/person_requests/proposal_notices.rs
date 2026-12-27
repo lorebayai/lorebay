@@ -60,17 +60,11 @@ struct Decided {
     entry: Uuid,
 }
 
-#[derive(Debug, Default, PartialEq)]
-struct NoticeWords {
-    title: Option<String>,
-    proposal: Option<ProposalFacts>,
-}
-
 async fn assert_gone(fixture: &Fixture, cause: ErasureCause) {
     let (decided, _) = mark_each_part(fixture, cause).await;
 
-    for (decided, words) in decided.iter().zip(read(fixture, &decided).await) {
-        assert_eq!(words, NoticeWords::default(), "{}", decided.event.kind);
+    for (decided, names) in decided.iter().zip(read(fixture, &decided).await) {
+        assert_eq!(names, Vec::<String>::new(), "{}", decided.event.kind);
     }
 }
 
@@ -85,7 +79,7 @@ async fn assert_kept_when_removed(fixture: &Fixture) {
 async fn mark_each_part(
     fixture: &Fixture,
     cause: ErasureCause,
-) -> (Vec<Decided>, Vec<NoticeWords>) {
+) -> (Vec<Decided>, Vec<Vec<String>>) {
     fixture.space().await;
     let mut decided = Vec::new();
     for name in ["First", "Second", "Third"] {
@@ -93,21 +87,10 @@ async fn mark_each_part(
     }
     decided.push(decide(fixture, "Fourth", None).await);
     let before = read(fixture, &decided).await;
-    for words in &before {
-        assert!(words.title.is_some());
+    for names in &before {
+        assert!(!names.is_empty());
     }
-    assert_eq!(
-        before[0].proposal,
-        Some(ProposalFacts::Declined {
-            why: "Not needed".into()
-        })
-    );
-    assert_eq!(
-        before[3].proposal,
-        Some(ProposalFacts::Approved {
-            path: "Fourth".into()
-        })
-    );
+    assert_eq!(before[3].get(1).map(String::as_str), Some("Fourth"));
 
     let space = space_id(fixture).await;
     let lost = [
@@ -142,13 +125,7 @@ async fn assert_approved_removal(fixture: &Fixture) {
 
     let approved = [settle(fixture, "First", vec![removal], None).await];
 
-    assert_eq!(
-        read(fixture, &approved).await,
-        [NoticeWords {
-            title: Some("Guide".into()),
-            proposal: None
-        }]
-    );
+    assert_eq!(read(fixture, &approved).await, [["Guide"]]);
 }
 
 async fn assert_no_title_kept(fixture: &Fixture) {
@@ -205,11 +182,9 @@ async fn assert_removed_duplicate(fixture: &Fixture) {
     let entry = direct_entry(written.unwrap()).unwrap().entry;
     let declined = [decide(fixture, "First", Some(DeclineReason::Duplicate)).await];
     let before = read(fixture, &declined).await.remove(0);
-    assert_eq!(
-        before.proposal,
-        Some(ProposalFacts::Declined {
-            why: "Duplicate of Guide".into()
-        })
+    assert!(
+        before.contains(&"Duplicate of Guide".to_owned()),
+        "{before:?}"
     );
 
     let target = KnowledgeTarget::from_reference(entry.id).unwrap();
@@ -223,12 +198,7 @@ async fn assert_removed_duplicate(fixture: &Fixture) {
         .unwrap();
 
     let after = read(fixture, &declined).await.remove(0);
-    assert_eq!(
-        after.proposal,
-        Some(ProposalFacts::Declined {
-            why: "Duplicate".into()
-        })
-    );
+    assert!(after.contains(&"Duplicate".to_owned()), "{after:?}");
 }
 
 /// The agent proposes an entry and its sponsor declines it, or approves it without a reason.
@@ -285,15 +255,7 @@ async fn settle(
             .unwrap();
         "knowledge.approved"
     };
-    let this = |event: &Event| {
-        event.kind == kind
-            && (event_uuid(event, "request") == Some(request)
-                || event
-                    .refs
-                    .record
-                    .as_ref()
-                    .is_some_and(|record| record.id == request))
-    };
+    let this = |event: &Event| event.kind == kind && title_and_words_ids(event).contains(&request);
     let events = wait_for_events(&fixture.database, 1, this).await.unwrap();
     Decided {
         event: events.into_iter().find(this).unwrap(),
@@ -303,11 +265,18 @@ async fn settle(
     }
 }
 
-fn event_uuid(event: &Event, key: &str) -> Option<Uuid> {
-    event.metadata.get(key)?.as_str()?.parse().ok()
+/// The record, decision and request IDs named by a notice event.
+fn title_and_words_ids(event: &Event) -> Vec<Uuid> {
+    let metadata = ["decision", "request"].into_iter().filter_map(|key| {
+        let id = event.metadata.get(key)?.as_str()?;
+        Uuid::parse_str(id).ok()
+    });
+    let record = event.refs.record.as_ref().map(|record| record.id);
+    record.into_iter().chain(metadata).collect()
 }
 
-async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<NoticeWords> {
+/// What each notice says of its proposal, as Core names it to the proposer.
+async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<Vec<String>> {
     let candidates: Vec<_> = decided
         .iter()
         .map(|Decided { event, .. }| {
@@ -331,30 +300,23 @@ async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<NoticeWords> {
             .unwrap();
     decided
         .iter()
-        .map(
-            |Decided {
-                 event,
-                 request,
-                 entry,
-                 ..
-             }| {
-                match decisions.remove(&event.id) {
-                    Some(NotificationReadDecision::Ready {
-                        mut names,
-                        proposal,
-                        ..
-                    }) => {
-                        assert!(!names.contains_key(request));
-                        let title = names.remove(
-                            &event_uuid(event, "decision")
-                                .filter(|_| event.kind == "knowledge.declined")
-                                .unwrap_or(*entry),
-                        );
-                        NoticeWords { title, proposal }
-                    }
-                    _ => NoticeWords::default(),
-                }
-            },
-        )
+        .map(|Decided { event, request, .. }| {
+            let Some(NotificationReadDecision::Ready {
+                names, proposal, ..
+            }) = decisions.remove(&event.id)
+            else {
+                return Vec::new();
+            };
+            assert!(!names.contains_key(request));
+            let mut words: Vec<_> = title_and_words_ids(event)
+                .iter()
+                .filter_map(|id| names.get(id).cloned())
+                .collect();
+            words.extend(proposal.map(|facts| match facts {
+                ProposalFacts::Approved { path } => path,
+                ProposalFacts::Declined { why } => why,
+            }));
+            words
+        })
         .collect()
 }

@@ -20,6 +20,8 @@ use lorebay_notifications::{
     RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
     list_deliveries, retry_at,
 };
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::task::{spawn_blocking, yield_now};
@@ -999,6 +1001,7 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
                 row.reason.as_deref() == Some("provider_retry")
             })
             .await?;
+            assert_eq!(queued_fields(db, retry.id).await?["role"], "invited");
             assert!(
                 (start + TimeDelta::seconds(24)..=start + TimeDelta::seconds(36))
                     .contains(&retry.next_attempt_at)
@@ -1014,6 +1017,21 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn queued_fields(db: &TestDatabase, id: Uuid) -> Result<Value> {
+    let query = Query::select()
+        .column(Alias::new("fields"))
+        .from(Alias::new("notification_delivery"))
+        .and_where(Expr::col(Alias::new("id")).eq(id))
+        .to_owned();
+    let row = db
+        .database
+        .connection()
+        .query_one(&query)
+        .await?
+        .context("missing queued delivery")?;
+    Ok(row.try_get_by_index(0)?)
 }
 
 #[tokio::test]
@@ -1067,7 +1085,7 @@ fn assert_record_mail(emails: &[RenderedEmail]) {
     assert_eq!(emails.len(), 2);
     for (index, mail) in emails.iter().enumerate() {
         let token = format!("authority-{}", index + 1);
-        let role = if index == 0 { "viewer" } else { "invited" };
+        let role = if index == 0 { "viewer" } else { "contributor" };
         assert_eq!(mail.to, CONFIRM_ADDRESS);
         assert_eq!(mail.subject, format!("Your access: {role}"));
         assert!(mail.text.contains(&token) && mail.html.contains(&token));
@@ -1147,12 +1165,13 @@ impl AddressRead for RecordAuthority {
                 .context("missing web base")?
                 .join("confirm")?;
             url.set_query(Some(&format!("authority-{attempt}")));
-            let mut fields = Fields::default();
-            if attempt == 1 {
-                fields.0.insert("role".into(), json!("viewer"));
-            }
+            let role = if attempt == 1 {
+                "viewer"
+            } else {
+                "contributor"
+            };
             Ok(AddressedSend::Owed {
-                fields,
+                fields: Fields(BTreeMap::from([("role".into(), json!(role))])),
                 names: BTreeMap::from([(self.sender, named("Sam Ortiz"))]),
                 language: AccountLanguage::default(),
                 action: Some(

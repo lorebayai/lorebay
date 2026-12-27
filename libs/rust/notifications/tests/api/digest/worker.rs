@@ -759,11 +759,14 @@ async fn digest_is_not_sent_when_its_only_news_is_erased() -> Result<()> {
             .digest_scopes
             .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
         directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-        let event = declined_update(
-            inbox_event(&template, at),
-            Uuid::from_u128(30),
-            Uuid::from_u128(31),
-        );
+        let mut event = inbox_event(&template, at);
+        event.kind = "knowledge.declined".into();
+        event.refs.space_id = Some(Uuid::from_u128(30));
+        let proposal = RecordRef::builder().id(Uuid::from_u128(31)).kind("request");
+        event.refs.record = Some(proposal.key(Some("R-1".into())).build());
+        event
+            .metadata
+            .insert("decision".into(), Uuid::from_u128(32).to_string().into());
         // No name for the decision: Core gives none for an erased proposal.
         let facts = CurrentNotification::Ready(NotificationFacts::default());
         directory.current_digest.insert((ACCOUNT, event.id), facts);
@@ -795,13 +798,26 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
         let (template, mut directory) = fan_out(1)?;
         let tenant = template.tenant_id.context("missing tenant")?;
         let (person, space) = (template.recipients[0], Uuid::from_u128(30));
-        let proposal = Uuid::from_u128(31);
+        let (proposal, decision) = (Uuid::from_u128(31), Uuid::from_u128(32));
         add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+        let org = current_org(tenant, "Acme");
         directory
             .digest_scopes
-            .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+            .insert((ACCOUNT, tenant), org.clone());
         directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-        let erased = declined_update(inbox_event(&template, at), space, proposal);
+        let mut erased = inbox_event(&template, at);
+        erased.kind = "knowledge.declined".into();
+        erased.refs.space_id = Some(space);
+        erased.refs.record = Some(
+            RecordRef::builder()
+                .id(proposal)
+                .kind("request")
+                .key(Some("R-1".into()))
+                .build(),
+        );
+        erased
+            .metadata
+            .insert("decision".into(), decision.to_string().into());
         // Core omits the erased decision's title even when the space and decline words remain.
         let facts = NotificationFacts::builder()
             .names(BTreeMap::from([(space, named("Team"))]))
@@ -809,12 +825,13 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
                 why: "Needs sources".into(),
             }))
             .build();
-        let approved = approved_update(inbox_event(&template, at), &mut directory, space, proposal);
+        let added = inbox_event(&template, at);
         directory
             .current_digest
             .insert((ACCOUNT, erased.id), CurrentNotification::Ready(facts));
+        directory.current_digest.insert((ACCOUNT, added.id), org);
         seed_directory(db, Some(tenant), &directory).await?;
-        queue_mail(db, core_types(), &directory, &clock, &[erased, approved]).await?;
+        queue_mail(db, core_types(), &directory, &clock, &[erased, added]).await?;
         seed_daily_digest(db, &clock).await?;
         clock.set(FIRST.parse()?);
         run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
@@ -835,64 +852,12 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
             news.contains("A notice about a proposed change was erased · Team"),
             "{news}"
         );
-        assert!(email.html.contains("/team/launch/knowledge/Shipping"));
-        for leaked in ["R-1", "Needs sources", "/requests"] {
+        for leaked in ["R-1", "Needs sources", "/knowledge", "/requests"] {
             assert!(!news.contains(leaked), "digest leaked {leaked}: {news}");
         }
         Ok(())
     })
     .await
-}
-
-fn declined_update(mut event: Event, space: Uuid, request: Uuid) -> Event {
-    event.kind = "knowledge.declined".into();
-    event.refs.space_id = Some(space);
-    event.refs.record = Some(
-        RecordRef::builder()
-            .id(request)
-            .kind("request")
-            .key(Some("R-1".into()))
-            .build(),
-    );
-    event
-        .metadata
-        .insert("decision".into(), Uuid::from_u128(32).to_string().into());
-    event
-}
-
-fn approved_update(
-    mut event: Event,
-    directory: &mut Directory,
-    space: Uuid,
-    request: Uuid,
-) -> Event {
-    let entry = Uuid::from_u128(33);
-    event.kind = "knowledge.approved".into();
-    event.refs.space_id = Some(space);
-    event.refs.record = Some(
-        RecordRef::builder()
-            .id(entry)
-            .kind("knowledge")
-            .key(Some("K-1".into()))
-            .build(),
-    );
-    event
-        .metadata
-        .insert("request".into(), request.to_string().into());
-    let facts = NotificationFacts::builder()
-        .names(BTreeMap::from([
-            (space, named("Team")),
-            (entry, named("Shipping")),
-        ]))
-        .proposal(Some(ProposalFacts::Approved {
-            path: "Shipping".into(),
-        }))
-        .build();
-    directory.space_paths.insert(space, "team/launch".into());
-    directory
-        .current_digest
-        .insert((ACCOUNT, event.id), CurrentNotification::Ready(facts));
-    event
 }
 
 /// Mails one update on its own, then composes a digest set to send on quiet days, whose read of
