@@ -662,9 +662,12 @@ export default function FrameRoute({
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug || slug === namespaceId);
       // Next.js also intercepts a push from another space's page, and draws the record as missing.
+      // A short link may redirect to such a page, in any space or organization.
       const opensAlone =
-        (destination?.id === "task" || destination?.id === "file") &&
-        destination.params.space !== openSpace;
+        (destination != null &&
+          pageRoute(destination.id, pages)?.surface === "short_links") ||
+        ((destination?.id === "task" || destination?.id === "file") &&
+          destination.params.space !== openSpace);
       // Held from the click, so a field emptied for this navigation can't set off a reload first.
       setFollowing((count) => count + 1);
       const letGo = () => {
