@@ -276,7 +276,7 @@ type PhoneCheck = {
   said?: string;
 };
 
-const pricingChecks: PhoneCheck[] = [
+const phoneChecks: PhoneCheck[] = [
   {
     number: "C-1",
     state: "passed",
@@ -422,12 +422,12 @@ const phoneStory = {
 
 export const Phone: Story = {
   ...phoneStory,
-  render: () => <PhoneChecks checks={pricingChecks} />,
+  render: () => <PhoneChecks checks={phoneChecks} />,
 };
 
 export const PhoneCheckPage: Story = {
   ...phoneStory,
-  render: () => <PhoneChecks checks={pricingChecks} initial="C-2" />,
+  render: () => <PhoneChecks checks={phoneChecks} initial="C-2" />,
 };
 
 export const PhoneLong: Story = {
@@ -445,7 +445,7 @@ export const PhoneLargeText: Story = {
   ...phoneStory,
   render: () => (
     <EnlargedText>
-      <PhoneChecks checks={pricingChecks} />
+      <PhoneChecks checks={phoneChecks} />
     </EnlargedText>
   ),
 };
