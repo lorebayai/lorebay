@@ -1706,7 +1706,7 @@ here.
   readings, and the one that sets the state when it is older; when it is
   given a count of older ones left out, end with a muted line, such as
   "and 12 earlier readings". A visually hidden list carries the page's
-  text twin. On a phone, the figure runs across the row below its words.
+  text twin. On a phone, the figure runs the full width below the check's words.
 - **FindingForm.** Open the form below the check, in an editable dialog from
   a request, or in a phone sheet. Show the proof to look for and the latest
   finding above the two result choices. Require a pass or fail and a link or
