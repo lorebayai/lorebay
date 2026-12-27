@@ -1318,6 +1318,7 @@ async fn dispatch_entry<S: WebApiState>(
             caller,
             (path, EntryAction::UpToDate),
             (prepared, key),
+            language,
         )
         .await;
     }
