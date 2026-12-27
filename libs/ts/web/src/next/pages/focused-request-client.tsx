@@ -581,7 +581,11 @@ export function FocusedRequestClient({
     ((!closed && currentModel.status === "pending") ||
       (closed && failedDecline)) ? (
       <FocusedRequestRecovery
-        detail={showClientError(t, failedWrite.error) ?? requestUnavailable(t)}
+        detail={
+          closed
+            ? undefined
+            : (showClientError(t, failedWrite.error) ?? requestUnavailable(t))
+        }
         unsentLabel={
           failedWrite.intent.kind === "text"
             ? t("web.requestPages.focused.unsentAnswer")

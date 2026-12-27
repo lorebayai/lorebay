@@ -74,7 +74,7 @@ export function FocusedRequestRecovery({
   phone = false,
   onRetry,
 }: {
-  detail: string;
+  detail?: string;
   unsentLabel?: string;
   unsentText?: string;
   busy?: boolean;
@@ -83,10 +83,14 @@ export function FocusedRequestRecovery({
 }) {
   const t = useTranslations();
   return (
-    <Notice tone="danger" variant="boxed" role="alert">
+    <Notice
+      tone={onRetry ? "danger" : undefined}
+      variant="boxed"
+      role={onRetry ? "alert" : undefined}
+    >
       <div className={css.recovery} data-phone={phone || undefined}>
         <div className={css.recoveryCopy}>
-          <span>{detail}</span>
+          {detail && <span>{detail}</span>}
           {unsentText && (
             <span className={css.unsentText}>
               {t.rich("web.requestPages.focused.unsent", {

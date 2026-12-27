@@ -179,6 +179,7 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
   await expect(
     failed.getByRole("button", { name: "Try again", exact: true }),
   ).toHaveCount(0);
+  await expect(failed.getByText(/Reconnect and try again/u)).toHaveCount(0);
 });
 
 test("web/spaces/knowledge: Keep a decline reason when archive withdraws the change", async ({
