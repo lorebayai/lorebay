@@ -277,6 +277,7 @@ goal-change-step-up-wait = This change rewords a check. Review it in Lorebay bef
 goal-change-version-changed = Nothing was recorded. The proposal is at version { $version }. Read it before deciding.
 
 goal-terms-taken-back = Version { $version } taken back by { $person } (Not me)
+goal-drop-taken-back = Drop taken back by { $person } (Not me)
 goal-take-back-change-current = Restores the prior terms of { $goal } as a new version and reopens this proposal.
 goal-take-back-change-drop = Reopens { $goal } as Active. Its canceled tasks stay Canceled.
 goal-take-back-change-later = Keeps the later terms of { $goal } and opens a reversing change if anything remains to restore.

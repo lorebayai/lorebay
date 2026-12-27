@@ -199,6 +199,10 @@ async fn not_me_restores_terms_while_version_is_current() {
         assert_eq!(restored.title, "Launch plan");
         assert_eq!(restored.terms.checks.len(), 1);
         assert!(restored.terms.made.taken_back.is_some());
+        assert_eq!(
+            restored.terms.made.taken_back.as_ref().unwrap().words,
+            "Version 2 taken back by sam (Not me)"
+        );
         approve(&r.state, &r.sam, &key, 2, None).await.unwrap();
         assert_eq!(read(&r.state, &r.sam).await.terms.checks.len(), 2);
     }).await;
@@ -409,7 +413,9 @@ async fn not_me_on_a_drop_reopens_goal_and_lists_canceled_tasks() {
         super::confirming::confirm_not_me(&r, &key, decision).await;
         let goal = read(&r.state, &r.sam).await;
         assert_eq!(goal.state, GoalState::Active);
-        let tasks = goal.terms.made.taken_back.unwrap().canceled_tasks;
+        let taken_back = goal.terms.made.taken_back.unwrap();
+        assert_eq!(taken_back.words, "Drop taken back by sam (Not me)");
+        let tasks = taken_back.canceled_tasks;
         assert!(tasks.iter().any(|task| task.key == planned.key));
         assert!(tasks.iter().any(|task| task.key == child.key));
         for task in [planned, child] {

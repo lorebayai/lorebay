@@ -1115,14 +1115,32 @@ async fn taken_back(
         .and_then(|id| names.get(&id.to_string()))
         .cloned()
         .unwrap_or_default();
-    let canceled_tasks = canceled_tasks(tx, row.id, &relay).await?;
-    let words = lorebay_messages::message!(
-        messages,
-        "goal-terms-taken-back",
-        version = lorebay_messages::Value::Count(terms.version),
-        person = lorebay_messages::Value::Text(who)
-    )
-    .english();
+    let (words, canceled_tasks) = match crate::repository::GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .by_decision(row.id, decision)
+        .await?
+    {
+        Some(undone) => (
+            lorebay_messages::message!(
+                messages,
+                "goal-terms-taken-back",
+                version = lorebay_messages::Value::Count(undone.version),
+                person = lorebay_messages::Value::Text(who)
+            )
+            .english(),
+            Vec::new(),
+        ),
+        None => (
+            lorebay_messages::message!(
+                messages,
+                "goal-drop-taken-back",
+                person = lorebay_messages::Value::Text(who)
+            )
+            .english(),
+            canceled_tasks(tx, row.id, &relay).await?,
+        ),
+    };
     Ok(Some(super::GoalTakenBack {
         words,
         canceled_tasks,
