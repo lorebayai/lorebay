@@ -1038,6 +1038,7 @@ function KnowledgeWorkspace({
               1)
         }
         dialog={dialog}
+        disabled={!canWrite && dialog !== "discard"}
         spaceName={spaceName}
         creating={editor?.creating}
         entryLinks={entryLinks}
@@ -1627,6 +1628,16 @@ function KnowledgeWorkspace({
   const keep = leaving !== undefined || Boolean(receipt?.keeps) || keepDraft;
   if (gone && !keep) notFound();
 
+  const reviewNavigation = closed
+    ? {
+        ...scene.navigation,
+        permissions: new Set(
+          [...(scene.navigation.permissions ?? [])].filter(
+            (permission) => permission !== "write_content",
+          ),
+        ),
+      }
+    : scene.navigation;
   function buildReviewContext(proposal: ReviewProposal): ReviewContext {
     return {
       space: {
@@ -1641,7 +1652,7 @@ function KnowledgeWorkspace({
       entries: availableEntries,
       baseHref: knowledgeBase,
       webBase,
-      navigation: scene.navigation,
+      navigation: reviewNavigation,
       folders: knowledgeFolderOptions(resolved.root, format.compare),
       entryHref: (id) => entryUrlById.get(id),
       preview: (changing, decisions) =>
@@ -1654,6 +1665,7 @@ function KnowledgeWorkspace({
     proposal: ReviewProposal,
     results: Decisions,
   ): Promise<GoalDecisionResult> {
+    if (!canWrite) return undefined;
     const entries = Object.entries(results).filter(
       (entry): entry is [string, Decision] => entry[1] !== undefined,
     );
@@ -1761,6 +1773,7 @@ function KnowledgeWorkspace({
     return (
       <ReviewView
         {...scene}
+        navigation={reviewNavigation}
         webBase={webBase}
         proposals={mergedProposals}
         decisions={mergedDecisions}
@@ -1800,7 +1813,13 @@ function KnowledgeWorkspace({
   const focusNode = focusedProposal && (
     <FocusedReview
       key={focusedProposal.id}
-      proposal={focusedProposal}
+      proposal={
+        closed &&
+        !focusedProposal.erasure &&
+        focusedProposal.condition !== "decided"
+          ? { ...focusedProposal, condition: "viewer" }
+          : focusedProposal
+      }
       decisions={mergedDecisions}
       opening={{ viewed: [] }}
       context={buildReviewContext(focusedProposal)}

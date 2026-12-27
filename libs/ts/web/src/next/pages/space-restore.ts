@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
@@ -12,21 +12,18 @@ import { networkResult } from "./network-result";
 export function useRestoreSpace(namespace: string) {
   const t = useTranslations();
   const refresh = useAppRefresh();
-  const keys = useRef(new Map<string, string>());
   const pending = useRef(new Set<string>());
   const [outcomes, setOutcomes] = useState<
-    Partial<Record<string, WriteOutcome>>
+    Partial<Record<string, WriteOutcome & { key?: string }>>
   >({});
-  const clear = useCallback((id: string) => {
-    keys.current.delete(id);
+  function clear(id: string) {
     setOutcomes((current) => ({ ...current, [id]: undefined }));
-  }, []);
+  }
 
   async function run(id: string) {
     if (pending.current.has(id) || outcomes[id]?.kind === "pending") return;
     pending.current.add(id);
-    const key = keys.current.get(id) ?? newIdempotencyKey();
-    keys.current.set(id, key);
+    const key = outcomes[id]?.key ?? newIdempotencyKey();
     setOutcomes((current) => ({ ...current, [id]: { kind: "pending" } }));
     const unavailable = () =>
       t("web.spaces.namespace.unavailable", { brand: t("brand") });
@@ -41,11 +38,11 @@ export function useRestoreSpace(namespace: string) {
       const unanswered =
         result.code === "unavailable" ||
         result.code === "idempotency.in_progress";
-      if (!unanswered) keys.current.delete(id);
       setOutcomes((current) => ({
         ...current,
         [id]: {
           kind: unanswered ? "unknown" : "refused",
+          key: unanswered ? key : undefined,
           message: refusalText(t, result) ?? unavailable(),
         },
       }));
@@ -53,7 +50,7 @@ export function useRestoreSpace(namespace: string) {
     } catch {
       setOutcomes((current) => ({
         ...current,
-        [id]: { kind: "unknown", message: unavailable() },
+        [id]: { kind: "unknown", message: unavailable(), key },
       }));
     } finally {
       pending.current.delete(id);

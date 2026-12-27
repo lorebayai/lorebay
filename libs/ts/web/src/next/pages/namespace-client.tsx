@@ -132,20 +132,16 @@ export function NamespaceClient({
       (restore.outcomes[id]?.kind === "pending" ||
         restore.outcomes[id]?.kind === "unknown"),
   );
-  useEffect(() => {
-    if (!restored) return;
+  if (restored) {
     restore.clear(restored.id);
-    setDialog((current) =>
-      current?.kind === "space" && current.id === restored.id
-        ? undefined
-        : current,
-    );
+    if (dialog?.kind === "space" && dialog.id === restored.id)
+      setDialog(undefined);
     setReceipt(
       t("web.spaces.namespace.restored", {
         name: `\u2068${restored.name}\u2069`,
       }),
     );
-  }, [restored, restore.clear, t]);
+  }
 
   const takenSlugs = useMemo(
     () =>

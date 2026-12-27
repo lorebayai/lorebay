@@ -638,7 +638,7 @@ export function useTask(
   const chosenMode = props.mode ?? draftMode;
   const allowed =
     chosenMode === "cancel"
-      ? canCancelTask
+      ? canCancelTask || props.readOnly
       : chosenMode === "changes"
         ? canDecideResult && canRequestChanges
         : chosenMode === "decline"

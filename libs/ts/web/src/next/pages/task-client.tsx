@@ -368,10 +368,15 @@ export function TaskClient({
     }
     return items;
   }, [t, task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
-  const cancel = useTaskCancel(source, canCancel, (canceled) => {
-    if (canceled) setAnswered(canceled);
-    refresh();
-  });
+  const cancel = useTaskCancel(
+    source,
+    canCancel,
+    Boolean(space.closed),
+    (canceled) => {
+      if (canceled) setAnswered(canceled);
+      refresh();
+    },
+  );
   const filing = useTaskFiling(source, canFile, (updated) => {
     if (updated) {
       setGoalOverride({

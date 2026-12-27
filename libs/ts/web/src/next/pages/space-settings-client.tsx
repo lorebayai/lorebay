@@ -1,7 +1,7 @@
 "use client";
 
 import { writesClosed } from "../../api/space-settings";
-import { useLocale, useTranslations } from "#translator";
+import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Banner } from "@lorebay/ui/banner";
@@ -304,7 +304,6 @@ export function SpaceSettingsClient({
   spaceAdvancedSettings,
 }: SpaceSettingsClientProps) {
   const t = useTranslations();
-  const locale = useLocale();
   const router = useRouter();
   const startMove = useContext(StartMove);
   const phone = useMedia(settingsCompactViewport);
