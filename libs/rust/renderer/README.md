@@ -77,6 +77,7 @@ unknown key and wrong value. Startup logs the numbers set.
 | `limits.largest_output`, `request_body` | `100MB`, `2MiB` | `10MB` to `100MB`; `64KiB` to `16MiB` | Lowers a larger request bound; request body |
 | `limits.hidden_runs`, `chunks_at_once` | `10000`, `4` | 1 to 10,000; 1 to 64 | Hidden runs a request can give; chunks held for a slow caller |
 | `limits.tool_poll` | `20ms` | `1ms` to `1s` | How often the sandbox checks its converter |
+| `limits.optional_text_margin` | `2s` | `100ms` to `15s` | Time reserved before the conversion or request deadline to send PDF images without optional text |
 | `output.table_rows`, `table_size` | `200`, `1MB` | 1 to 10,000; `10KB` to `1500KB` | Each sheet's rows; all cell text shown |
 | `output.text_lines`, `text_size` | `5000`, `1MB` | 1 to 50,000; `10KB` to `2MB` | A document's or deck's text |
 | `output.listing_entries`, `listing_paths` | `5000`, `1MB` | 1 to 50,000; `10KB` to `2500KB` | An archive's entries and path bytes |
