@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import {
+  knowledgeSearchCharacters,
   knowledgeSearchPage,
   type KnowledgeSearchPage,
 } from "../../api/knowledge-search";
@@ -100,8 +101,7 @@ export function useKnowledgeSearch({
   }, [base, q, asked, where, page, attempt, revision, refresh, delayMs]);
 
   function onQuery(typed: string) {
-    // The server counts 200 characters as code points.
-    const next = Array.from(typed).slice(0, 200).join("");
+    const next = Array.from(typed).slice(0, knowledgeSearchCharacters).join("");
     setQuery(next);
     const address = new URL(window.location.href);
     if (next.trim()) address.searchParams.set("q", next);

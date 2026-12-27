@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// Core refuses a longer keyword, counted in code points.
+export const knowledgeSearchCharacters = 200;
+
 /** One page of a space's Knowledge search, as the page's own route answers it. */
 export const knowledgeSearchPage = z.object({
   hits: z.array(

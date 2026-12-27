@@ -1,16 +1,19 @@
 import { z } from "zod";
 
 import { listKnowledge } from "../../api/knowledge";
-import type { KnowledgeSearchPage } from "../../api/knowledge-search";
+import {
+  knowledgeSearchCharacters,
+  type KnowledgeSearchPage,
+} from "../../api/knowledge-search";
 import { call, WebApiError } from "../../server/caller";
 import { busyResponse } from "./response";
 
-// Core counts a search's characters as code points, not as the UTF-16 units `max` counts.
+// `max` counts UTF-16 units, so it can't apply Core's cap.
 const words = z
   .string()
   .trim()
   .min(1)
-  .refine((value) => Array.from(value).length <= 200);
+  .refine((value) => Array.from(value).length <= knowledgeSearchCharacters);
 
 export const knowledgeSearchQuery = z.object({
   namespace: z.uuid(),
