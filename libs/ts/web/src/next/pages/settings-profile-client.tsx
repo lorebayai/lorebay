@@ -43,6 +43,7 @@ import {
 } from "../../shell/deleted-account-notice";
 import { useAppRefresh } from "../../shell/navigation";
 import {
+  clearResumesWhere,
   dropResume,
   freshSignInUrl,
   pruneResumes,
@@ -310,16 +311,16 @@ export function SettingsProfileClient({
     recordOfferedZone(deviceZoneOffer);
   }, [deviceZoneOffer, recordOfferedZone]);
 
-  const clearHeldDeletion = useCallback(
-    (key?: string) => {
-      const target = key ?? pendingDeleteRetry.current?.key ?? resumeParam;
-      if (target) dropResume(target);
-      pendingDeleteRetry.current = null;
-      resumedKeyRef.current = null;
-      stripResumeParam();
-    },
-    [resumeParam],
-  );
+  const clearHeldDeletion = useCallback(() => {
+    clearResumesWhere((raw) => {
+      if (typeof raw !== "object" || raw === null) return false;
+      const entry = raw as Partial<DeleteAccountResume>;
+      return entry.action === "delete-account" && entry.viewerId === viewerId;
+    });
+    pendingDeleteRetry.current = null;
+    resumedKeyRef.current = null;
+    stripResumeParam();
+  }, [viewerId]);
 
   const sendDeletion = useCallback(
     (
@@ -351,13 +352,13 @@ export function SettingsProfileClient({
       )
         .then((result) => {
           if (result.ok) {
-            clearHeldDeletion(idempotencyKey);
+            clearHeldDeletion();
             return;
           }
           consumeDeletedAccountOrgs(viewerId);
           if (result.code === "session.fresh_sign_in_required") {
             if (resumed) {
-              clearHeldDeletion(idempotencyKey);
+              clearHeldDeletion();
               setPanel("delete");
               setDeleteError(
                 result.detail ??
@@ -374,11 +375,6 @@ export function SettingsProfileClient({
             };
             clearHeldDeletion();
             if (saveResume(entry)) {
-              pendingDeleteRetry.current = {
-                confirm,
-                key: idempotencyKey,
-                resumed: false,
-              };
               window.location.assign(
                 freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
               );
@@ -401,7 +397,7 @@ export function SettingsProfileClient({
             setDeleteError(t("web.account.profile.delete.unknownOutcome"));
             return;
           }
-          clearHeldDeletion(idempotencyKey);
+          clearHeldDeletion();
           setPanel("delete");
           setDeleteError(
             refusalText(t, result) ??
@@ -410,7 +406,7 @@ export function SettingsProfileClient({
         })
         .catch((error: unknown) => {
           if (isRedirectError(error)) {
-            clearHeldDeletion(idempotencyKey);
+            clearHeldDeletion();
             const base = basePathRef.current.replace(/\/+$/u, "");
             if (isAccountDeletedRedirect(error, base)) {
               window.location.replace(`${base}${routePath("account_deleted")}`);
