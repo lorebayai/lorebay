@@ -763,6 +763,16 @@ pub(super) async fn project_requests_at(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    project_nonempty_requests((handle, state), tenant, caller, rows, (mode, now)).await
+}
+
+async fn project_nonempty_requests(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    tenant: &str,
+    caller: Option<&Caller>,
+    rows: &[space_person_request::Model],
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(rows, &holds, &picks);
