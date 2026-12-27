@@ -59,12 +59,15 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     let item = &first["items"][0];
     let taken_back = &first["items"][1];
     assert_eq!(taken_back["kind"], "not_me");
+    let key = pending["key"].as_str().unwrap();
+    let address = taken_back["address"].as_str().unwrap();
+    assert!(
+        address.ends_with(&format!("/requests/{key}")),
+        "{taken_back}"
+    );
     assert_eq!(
         taken_back["words"],
-        format!(
-            "{}'s decline was taken back by alice (Not me).",
-            pending["key"].as_str().unwrap()
-        )
+        format!("{key}'s decline was taken back by alice (Not me) · open in Lorebay: {address}")
     );
     let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
@@ -78,7 +81,23 @@ async fn asking_agent_hears_original_decline_after_not_me() {
             pending["key"].as_str().unwrap()
         )
     );
-    reject(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let current = read(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let path = format!(
+        "{}/decline",
+        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    body(
+        web_post(
+            &server,
+            &web,
+            &path,
+            json!({"text":"Superseded","hash":current["proposals"][0]["hash"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
     let second = call(
         &server,
         &harbor,
@@ -132,12 +151,13 @@ async fn asking_agent_hears_once_that_a_relayed_decision_was_taken_back() {
         let key = decided["key"].as_str().unwrap();
         let item = &arrived[1];
         assert_eq!(item["kind"], "not_me");
-        let words = format!("{key}'s {noun} was taken back by alice (Not me).");
+        let address = item["address"].as_str().unwrap();
+        assert!(address.ends_with(&format!("/requests/{key}")), "{item}");
+        let words =
+            format!("{key}'s {noun} was taken back by alice (Not me) · open in Lorebay: {address}");
         assert_eq!(item["words"], words);
         assert_eq!(item["request_id"], decided["id"]);
         assert_eq!(item["key"], key);
-        let address = item["address"].as_str().unwrap();
-        assert!(address.ends_with(&format!("/requests/{key}")), "{item}");
         if tool == "offer_task" {
             assert_eq!(arrived[2]["kind"], "withdrawal");
         }
@@ -220,7 +240,23 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
     let server = Server::configured(|s| s["release"]["activity"] = json!(true)).await;
     let sam = server.tokens().await;
     let (_, pending) = historical_decline_subject(&server, &sam).await;
-    approve(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let current = read(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let path = format!(
+        "{}/approve",
+        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    body(
+        web_post(
+            &server,
+            &web,
+            &path,
+            json!({"hash":current["proposals"][0]["hash"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
     let lines = answer_lines(&server, &sam, &pending["id"], 2).await;
     assert_eq!(
         lines,
@@ -772,8 +808,24 @@ async fn not_me_request_reopens_request_waiting_on_sam() {
         entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await["state"],
         "proposed"
     );
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let current = read(&server, &sam, pending["id"].as_str().unwrap()).await;
+    let path = format!(
+        "{}/approve",
+        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
     assert_eq!(
-        approve(&server, &sam, pending["id"].as_str().unwrap()).await["state"],
+        body(
+            web_post(
+                &server,
+                &web,
+                &path,
+                json!({"hash":current["proposals"][0]["hash"]})
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await["state"],
         "resolved"
     );
 }
@@ -1191,8 +1243,15 @@ async fn not_me_request_reopens_answered_question_and_task_waits_again() {
     assert!(reopened["resolution"].is_null());
     assert_eq!(tasks::read(&server, &sam, key).await["state"], "waiting");
     let path = format!("{}/answer", by_key(question["id"].as_str().unwrap()));
+    let web = create_password_session_ok(&server, DEVICE_A).await;
     let direct = body(
-        request(&server, &sam, Method::POST, &path, json!({"text":"Hills"})).await,
+        send(
+            &server,
+            &web,
+            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+            json!({"text":"Hills"}),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;

@@ -127,6 +127,11 @@ pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
     list_page(server, caller, &by_key(key), &[]).await
 }
 
+pub async fn web_post(server: &Server, web: &Value, path: &str, payload: Value) -> Response {
+    let key = uuid::Uuid::now_v7().to_string();
+    crate::idempotency::send(server, web, (Method::POST, path, &key), payload).await
+}
+
 pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
     let current = read(server, caller, key).await;
     let proposal = current["proposals"][0]["id"].as_str().unwrap().to_owned();

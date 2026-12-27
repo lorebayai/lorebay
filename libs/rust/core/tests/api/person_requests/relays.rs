@@ -269,7 +269,16 @@ async fn exact_states(fixture: &Fixture) {
     assert!(matches!(states[&targets[3]], NotMeRead::NotFound));
     assert!(matches!(states[&targets[4]], NotMeRead::NotFound));
     assert_own_decline_refused(&state, &fixture.person, &own, own_decision).await;
-    decline(&state, &agent, SPACE, &second.details.id).await;
+    let bob = super::writes::person(fixture, "bob-relay").await.unwrap();
+    super::writes::member(fixture, "bob-relay", SpaceRole::Owner)
+        .await
+        .unwrap();
+    let bob_agent = Caller {
+        agent_sign_in_id: agent.agent_sign_in_id.clone(),
+        channel: Some(ActorChannel::Mcp),
+        ..fixture.agent_named(&bob, "Bob relay").await
+    };
+    decline(&state, &bob_agent, SPACE, &second.details.id).await;
     let latest = decision_nth(fixture, &second.details.id, 2).await;
     let targets = [target(&second, voided), target(&second, latest)];
     let states = read_not_me_states(&fixture.database, tenant, reader, &targets, settings)
@@ -280,7 +289,11 @@ async fn exact_states(fixture: &Fixture) {
         "voided",
         Some(fixture.person.person_id()),
     );
-    assert_state(&states[&targets[1]], "available", None);
+    let bob_reader = Uuid::parse_str(bob.person_id()).unwrap();
+    let bob_states = read_not_me_states(&fixture.database, tenant, bob_reader, &targets, settings)
+        .await
+        .unwrap();
+    assert_state(&bob_states[&targets[1]], "available", None);
     assert_other_reader(fixture, &first, available).await;
     assert_withdrawn(fixture, &state, &agent).await;
 }
@@ -1082,7 +1095,11 @@ async fn take_back_restored_entry(fixture: &Fixture) {
     .unwrap();
     assert_eq!(current.kind, Some(KnowledgeVersionKind::Deletion));
     assert_eq!(current.version, Some(4));
-    let reopened = relay_approval(&state, &fixture.person, &taken_back.request, 0).await;
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let reopened = relay_approval(&state, &web, &taken_back.request, 0).await;
     assert_eq!(reopened.details.status.as_str(), "resolved");
 }
 
