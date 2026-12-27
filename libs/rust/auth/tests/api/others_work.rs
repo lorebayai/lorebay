@@ -492,6 +492,7 @@ async fn list_arrivals_tells_checkpoint_saved_after_later_read_began() -> Result
 async fn finish(auth: &AuthState, caller: &Caller, task: &str, result: Option<&str>) -> Result<()> {
     let result = result.map(result_input).transpose()?;
     let input = TaskFinishInput {
+        spend: None,
         title: None,
         result,
         review: None,

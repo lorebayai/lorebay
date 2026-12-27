@@ -83,6 +83,7 @@ async fn save_checkpoint_draft(fixture: &Fixture, state: &LibraryState, task: &C
     )
     .unwrap();
     let checkpoint = NewCheckpoint {
+        spend: None,
         headline: CheckpointHeadline::try_from("With draft".to_owned()).unwrap(),
         body: None,
         steps: None,

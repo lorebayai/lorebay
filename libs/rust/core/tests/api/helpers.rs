@@ -330,7 +330,8 @@ pub async fn wait_for_database_lock_waiters(
     count: usize,
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
-    timeout(TIMEOUT, async {
+    let mut last_queries = Vec::new();
+    match timeout(super::events::WAIT, async {
         loop {
             let waiting = database
                 .query_all(
@@ -351,11 +352,17 @@ pub async fn wait_for_database_lock_waiters(
             if queries.len() == count && matches(&queries) {
                 return Ok(());
             }
+            last_queries = queries;
             yield_now().await;
         }
     })
     .await
-    .context("timed out waiting for database lock waiters")?
+    {
+        Ok(result) => result,
+        Err(_) => anyhow::bail!(
+            "timed out waiting for {count} PostgreSQL lock waiter(s); last observed queries: {last_queries:?}"
+        ),
+    }
 }
 
 // Each fixture can open seven connections against a shared 100-connection service.
@@ -1391,6 +1398,7 @@ pub async fn append(
     content: &str,
 ) -> CheckpointAdded {
     let content = NewCheckpoint {
+        spend: None,
         headline: content.to_owned().try_into().unwrap(),
         body: None,
         steps: None,

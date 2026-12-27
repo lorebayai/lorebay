@@ -4,6 +4,44 @@ use crate::requests::person_requests::helpers::body;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
 #[tokio::test]
+async fn round_spend_keeps_goal_confirmation_wait() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let mut terms = input();
+    terms["budget"] = json!({"amount":1.0,"unit":"USD"});
+    let goal = body(
+        request(&server, &person, Method::POST, GOALS, terms).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let round = call(
+        &server,
+        &agent,
+        "add_round",
+        json!({
+            "goal_id":goal["id"], "headline":"Launch evidence and spend",
+            "findings":[{"check_id":goal["terms"]["checks"][0]["id"],
+                "verdict":"pass", "evidence":"https://ci.example.com/runs/1"}],
+            "spend":{"amount":2,"unit":"USD","basis":"metered",
+                "as_of":chrono::Utc::now().to_rfc3339()}
+        }),
+    )
+    .await;
+    assert_eq!(round["outcome"], "done", "{round}");
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert!(goal["confirmation"]["label"].is_string(), "{goal}");
+    assert_eq!(goal["spend"]["total"]["amount"], 2.0);
+    assert_eq!(goal["health"]["health"], "off_track");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn unread_not_yet_keeps_reason_after_another_agents_answer() {
     let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;

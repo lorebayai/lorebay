@@ -137,19 +137,11 @@ async fn insert_goal(
             next_check_number: Set(i64::try_from(input.checks.len())
                 .map_err(anyhow::Error::from)?
                 + 1),
-            confirmation_state: Set(None),
-            confirmation_head: Set(None),
-            confirmation_claimed: Set(None),
-            confirmation_checks: Set(None),
-            confirmation_version: Set(None),
-            confirmation_independent: Set(false),
-            not_yet_reason: Set(None),
-            not_yet_at: Set(None),
-            not_yet_by: Set(None),
             health: Set(None),
             health_rules: Set(None),
             health_due_at: Set(super::health::derive(
                 super::health::HealthFacts {
+                    spend: None,
                     state: "active",
                     deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
                     unpursued_since: Some(now.with_timezone(&Utc)),
@@ -169,6 +161,7 @@ async fn insert_goal(
             passed_at: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
+            ..Default::default()
         })
         .await?)
 }

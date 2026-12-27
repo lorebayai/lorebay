@@ -87,21 +87,32 @@ pub async fn add_round(
     let now = health::now(write)?;
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
-    let (findings, synced) = record_findings(
-        write,
-        (caller, &space),
-        (&row, &pursuit.row),
-        round.id,
-        input.findings,
-    )
-    .await?;
+    let goal = (&row, &pursuit.row);
+    let (findings, synced) =
+        record_findings(write, (caller, &space), goal, round.id, input.findings).await?;
     mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
-    let updated = if let Some(columns) = synced.columns {
-        let (facts, active) = columns.apply(&row);
-        super::pursuit::apply_health(write, (&row, active, &facts), Some(&pursuit.row), now).await?
-    } else {
-        update_goal(write, &row, Some(&pursuit.row), now).await?
+    // Refresh once after both inputs so one round emits only one crossing line.
+    let updated = match input.spend {
+        Some(spend) => {
+            super::spend::record(
+                write,
+                caller,
+                (&row, synced.columns),
+                spend,
+                super::spend::SpendSource::Round(round.id),
+            )
+            .await?
+            .1
+        }
+        None => match synced.columns {
+            Some(columns) => {
+                let (facts, active) = columns.apply(&row);
+                super::pursuit::apply_health(write, (&row, active, &facts), Some(&pursuit.row), now)
+                    .await?
+            }
+            None => update_goal(write, &row, Some(&pursuit.row), now).await?,
+        },
     };
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
     let at = (write.transaction(), write.state());

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::slice::from_ref;
 
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
@@ -27,8 +28,8 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::entity::{space_goal, space_goal_check, space_goal_term_check, space_goal_terms};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
-    GoalTermsRepository, PersonRepository, TaskRepository,
+    GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
+    PersonRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
@@ -752,18 +753,14 @@ async fn save_version(
         .lock_open_under_goal(row.id)
         .await?;
     let synced = sync_confirmation(write, (caller, space), (&row, &draft)).await?;
-    let standings = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&[(row.id, draft.terms.version)])
-        .await?;
-    let pursuit = (latest.as_ref(), synced.waiting);
-    let at = (now, write.task_settings().stalled_after);
-    let derived = health::for_goal(&row, &draft.terms, pursuit, &standings, at);
-    let mut active = synced.columns.map_or_else(
-        || row.clone().into_active_model(),
-        |columns| columns.apply(&row).1,
+    let (mut facts, mut active) = synced.columns.map_or_else(
+        || (row.clone(), row.clone().into_active_model()),
+        |columns| columns.apply(&row),
     );
+    facts.terms_version = draft.terms.version;
+    let loaded = health::load_facts(write, from_ref(&facts)).await?;
+    let at = (now, write.task_settings().stalled_after);
+    let derived = loaded.derive(&facts, latest.as_ref(), at)?;
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);
     active.next_check_number = Set(draft.next_number);

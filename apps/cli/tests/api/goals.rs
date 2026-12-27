@@ -1702,3 +1702,173 @@ async fn goal_decisions_without_requests_print_the_link_and_exit_five() {
         );
     }
 }
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario command must complete successfully"
+)]
+async fn spend_shell(server: &Server, env: &[(String, String)], args: &[&str]) -> Output {
+    let mut command = server.cli(args);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.output().await.unwrap()
+}
+
+#[tokio::test]
+async fn goal_spend_from_the_terminal_records_the_report() {
+    let (server, space, token) = task_context().await;
+    assert_success(
+        &set(
+            &server,
+            &space,
+            &["--check", "The launch opens", "--budget", "$400"],
+        )
+        .await,
+    );
+    let id = find_agent_id(&server, "Task agent").await;
+    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "spend").await;
+    assert_success(&spend_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let output = spend_shell(
+        &server,
+        &env,
+        &[
+            "goal", "spend", "G-1", "--amount", "410", "--unit", "usd", "--basis", "metered",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&output);
+    assert_eq!(body(&output)["amount"], 410.0);
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(goal["spend"]["words"], "Spend $410 of $400");
+    assert_eq!(goal["health"]["health"], "off_track");
+    let shown = spend_shell(&server, &env, &["goal", "show", "G-1"]).await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Spend $410 of $400"));
+}
+
+#[tokio::test]
+async fn task_finish_from_the_terminal_reports_spend_and_requires_a_headline() {
+    let (server, space, token) = task_context().await;
+    assert_success(
+        &set(
+            &server,
+            &space,
+            &["--check", "The launch opens", "--budget", "$400"],
+        )
+        .await,
+    );
+    let task = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks", space_path(&space)),
+            json!({"title":"Draft launch", "goal":"G-1"}),
+            token["access_token"].as_str(),
+        )
+        .await;
+    let task = task["task_id"].as_str().unwrap();
+    let id = find_agent_id(&server, "Task agent").await;
+    let env = agent_shell(
+        &server,
+        Some(&token),
+        (Some(&id), Some(&space)),
+        "finish-spend",
+    )
+    .await;
+    let output = spend_shell(
+        &server,
+        &env,
+        &["task", "finish", task, "--state", "done", "--json"],
+    )
+    .await;
+    assert_json_error(&output, 2, "validation.failed");
+    let output = spend_shell(
+        &server,
+        &env,
+        &[
+            "task",
+            "finish",
+            task,
+            "--state",
+            "done",
+            "--headline",
+            "Launch shipped",
+            "--spend-amount",
+            "25",
+            "--spend-unit",
+            "usd",
+            "--spend-basis",
+            "metered",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&output);
+    assert_eq!(body(&output)["state"], "done");
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(goal["spend"]["total"]["amount"], 25.0);
+}
+
+#[tokio::test]
+async fn task_finish_ignores_null_spend_and_refuses_non_object_spend() {
+    let (server, space, token) = task_context().await;
+    let task = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks", space_path(&space)),
+            json!({"title":"Draft launch"}),
+            token["access_token"].as_str(),
+        )
+        .await;
+    let task = task["task_id"].as_str().unwrap();
+    let id = find_agent_id(&server, "Task agent").await;
+    let env = agent_shell(
+        &server,
+        Some(&token),
+        (Some(&id), Some(&space)),
+        "null-spend",
+    )
+    .await;
+    let bad_file = server.directory.path().join("finish-bad-spend.json");
+    fs::write(&bad_file, json!({"spend": "bad"}).to_string()).unwrap();
+    let bad = spend_shell(
+        &server,
+        &env,
+        &[
+            "task",
+            "finish",
+            task,
+            "--state",
+            "done",
+            "--headline",
+            "Launch shipped",
+            "--body-file",
+            bad_file.to_str().unwrap(),
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(bad.status.code(), Some(2));
+    let null_file = server.directory.path().join("finish-null-spend.json");
+    fs::write(&null_file, json!({"spend": null}).to_string()).unwrap();
+    let output = spend_shell(
+        &server,
+        &env,
+        &[
+            "task",
+            "finish",
+            task,
+            "--state",
+            "done",
+            "--headline",
+            "Launch shipped",
+            "--body-file",
+            null_file.to_str().unwrap(),
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&output);
+    assert_eq!(body(&output)["state"], "done");
+}
