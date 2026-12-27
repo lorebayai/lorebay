@@ -13,7 +13,7 @@ use lorebay_core::{
     decide_agent_join_in, decline_request_in_namespace, delete_tenant, list_arrivals,
     list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
     read_person_request_by_id, read_space, record_request_opening_if_needed, remove_agent,
-    request_notifications_in, withdraw_host_request, withdraw_person_request,
+    withdraw_host_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
@@ -33,8 +33,8 @@ use crate::events::{WAIT, eventually};
 use crate::space_hold::hold_for_review;
 
 use super::super::helpers::{
-    Fixture, Gate, Gates, Pause, SPACE, messages, next_pid, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gate, Gates, Pause, SPACE, messages, next_pid, notification_reads, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::reminders::{run_reminders_cursor, stored_openings};
@@ -2132,10 +2132,7 @@ async fn lead_told_of_join(fixture: &Fixture) -> anyhow::Result<()> {
         .await?
         .remove(0);
     let id = Uuid::parse_str(&admission.request.context("join request")?)?;
-    let tenant = Uuid::parse_str(&lead.tenant_id)?;
-    let reader = Uuid::parse_str(&lead.person_id)?;
-    let base = "https://lorebay.example";
-    let read = request_notifications_in(&fixture.database, base, tenant, reader, &[id]).await?;
+    let read = notification_reads(fixture, (&AllowAll, lead), &[id]).await?;
     let Some(RequestNotificationRead::Open(facts)) = read.get(&id) else {
         anyhow::bail!("{read:?}");
     };

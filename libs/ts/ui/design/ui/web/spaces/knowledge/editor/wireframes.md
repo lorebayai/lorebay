@@ -29,6 +29,13 @@ difference from the latest version to the draft for those parts alone. Where
 they didn't, it reads "Keeping your draft keeps Dana Brooks’s changes too."
 Nothing merges two texts.
 
+If the entry was removed while open in the editor, sending says who removed it
+and when (where known), keeps everything typed, disables Publish or Ask for
+approval until the person chooses, and offers Keep as a new entry. Choosing
+Keep as a new entry switches the draft to a new ordinary entry with the typed
+text kept, using a free path (such as adding `-2`) when the removed entry still
+holds that path so the title can stay unchanged.
+
 Stories in Storybook
 
 - Editor
@@ -47,9 +54,10 @@ Stories in Storybook
 
 The editor fills the screen with Back and the entry's title in the header.
 Folder shows its folder or "Choose a folder", and Summary sits above a
-labeled field. The body keeps its visible label and Markdown hint with the
-same Write and Preview tools. Publish, or Ask for approval, sits above Cancel
-at the foot. Confirmations open over the editor.
+labeled field. The body keeps its visible label and Markdown hint with the same Write and
+Preview tools. Cancel and Publish (or Ask for approval) sit side by side in a
+single row at the foot, and contributor, rule, and restriction notes sit in the
+scrolling body above it. Confirmations open over the editor.
 
 Stories in Storybook
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { CopyButton } from "@lorebay/ui/copy-button";
@@ -23,7 +24,6 @@ import { useId, useRef, useState, type ReactNode } from "react";
 
 import { PageListState } from "../../../shell/state-view";
 import { CopyValue } from "../join-prompt/copy-value";
-import { messageWords } from "../join-prompt/connect-message";
 import {
   JoinPromptPreview,
   OfferedPlugin,
@@ -58,6 +58,7 @@ export function ConnectAiCard({
   /** A server's own line under the card. */
   line?: ReactNode;
 }) {
+  const t = useTranslations();
   const heading = useId();
   return (
     <div className={styles.wrap}>
@@ -67,25 +68,21 @@ export function ConnectAiCard({
         aria-labelledby={heading}
       >
         <h2 className={styles.title} id={heading}>
-          Connect your AI
-          {organization !== undefined && (
-            <>
-              {" to "}
-              <bdi>{organization}</bdi>
-            </>
-          )}
+          {t.rich("web.connectAi.card.title", {
+            hasOrg: organization !== undefined ? "yes" : "no",
+            organization: organization ?? "",
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </h2>
-        <p>
-          It keeps your tasks and notes here, and asks you when it needs a
-          decision.
-        </p>
+        <p>{t("web.connectAi.card.body")}</p>
         {phone && (
           <>
-            <p className={styles.hint}>
-              Easiest on the computer where you use your AI. Open this address
-              there. Come back here when it&rsquo;s connected.
-            </p>
-            <CopyValue value={address} label="Copy address" phone />
+            <p className={styles.hint}>{t("web.connectAi.card.phoneHint")}</p>
+            <CopyValue
+              value={address}
+              label={t("web.connectAi.join.copyAddress")}
+              phone
+            />
           </>
         )}
         <ToolList
@@ -128,6 +125,7 @@ export function ConnectedNextStep({
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
 }) {
+  const t = useTranslations();
   const field = useRef<HTMLQuoteElement>(null);
   const connectedLine = useRef<HTMLParagraphElement>(null);
   const line = useId();
@@ -135,10 +133,13 @@ export function ConnectedNextStep({
   const size = phone ? "touch" : "lg";
   const words =
     tool === "claude-code" || tool === "antigravity"
-      ? `${label} is connected. Go back to it and say what you want to work on.`
+      ? t("web.connectAi.card.connectedReturn", { label })
       : tool === "codex"
-        ? messageWords.codex.connected
-        : `${tool === "other" ? "Your tool" : label} is connected. Paste this into it.`;
+        ? t("web.connectAi.join.codexConnected")
+        : t("web.connectAi.card.connectedPaste", {
+            isOther: tool === "other" ? "yes" : "no",
+            label,
+          });
   const text =
     tool === "codex"
       ? message
@@ -174,13 +175,20 @@ export function ConnectedNextStep({
             onResult={(result) => {
               setRefused(result === "failed");
             }}
-            label={tool === "codex" ? "Copy the message again" : "Copy"}
+            label={
+              tool === "codex"
+                ? t("web.connectAi.join.copyMessageAgain")
+                : t("web.connectAi.card.copy")
+            }
             variant={secondary ? "secondary" : "primary"}
             size={size}
             disabled={offline}
           />
           {tool === "codex" && refused && (
-            <ManualCopy value={text} label="Message to copy by hand" />
+            <ManualCopy
+              value={text}
+              label={t("web.connectAi.card.messageToCopyByHand")}
+            />
           )}
         </>
       )}
@@ -189,7 +197,7 @@ export function ConnectedNextStep({
           <CopyButton
             className={styles.again}
             text={again}
-            label="Copy the message again"
+            label={t("web.connectAi.join.copyMessageAgain")}
             variant="ghost"
             persistFailure
             failureAnnouncement=""
@@ -200,11 +208,14 @@ export function ConnectedNextStep({
           />
         )}
         <DisclosureTrigger variant="inline" className={styles.another}>
-          Connect another tool
+          {t("web.connectAi.join.connectAnotherTool")}
         </DisclosureTrigger>
         {again !== undefined && refused && (
           <div className={styles.below}>
-            <ManualCopy value={again} label="Message to copy by hand" />
+            <ManualCopy
+              value={again}
+              label={t("web.connectAi.card.messageToCopyByHand")}
+            />
           </div>
         )}
         <DisclosurePanel className={styles.choice}>
@@ -247,6 +258,7 @@ export function ConnectAiSteps({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <Dialog
       open={open}
@@ -258,8 +270,14 @@ export function ConnectAiSteps({
       <DialogBackdrop />
       <DialogContent layout="divided" initialFocus="content">
         <DialogHeader>
-          <DialogTitle>Connect {label}</DialogTitle>
-          <IconButton label="Close" icon={X} onClick={onClose} />
+          <DialogTitle>
+            {t("web.connectAi.card.stepsTitle", { label })}
+          </DialogTitle>
+          <IconButton
+            label={t("web.connectAi.card.close")}
+            icon={X}
+            onClick={onClose}
+          />
         </DialogHeader>
         <DialogBody className={styles.body}>{children}</DialogBody>
       </DialogContent>
@@ -275,13 +293,14 @@ export function ConnectAiFailed({
   phone: boolean;
   onRetry: () => void;
 }) {
+  const t = useTranslations();
   return (
     <div className={styles.next}>
       <p role="alert">
-        Lorebay couldn&rsquo;t check that tool right now. Try again.
+        {t("web.connectAi.control.readError", { brand: t("brand") })}
       </p>
       <Button size={phone ? "touch" : "lg"} onClick={onRetry}>
-        Try again
+        {t("web.connectAi.status.tryAgain")}
       </Button>
     </div>
   );
@@ -310,22 +329,32 @@ export function AgentsAtWork({
   /** Absent where the page it would open isn't released. */
   href?: string;
 }) {
+  const t = useTranslations();
   const one = agent !== undefined && space !== undefined;
   return (
     <PageListState
-      title="Nothing is waiting on you"
+      title={t("web.connectAi.card.nothingWaiting")}
       line={
-        one ? (
-          <>
-            <bdi>{agent}</bdi> works in <bdi>{space}</bdi>. Its questions and
-            approvals will show here.
-          </>
-        ) : (
-          "Your agents’ questions and approvals will show here."
-        )
+        one
+          ? t.rich("web.connectAi.card.agentWorksIn", {
+              agent,
+              space,
+              aName: (chunks) => <bdi>{chunks}</bdi>,
+              sName: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.connectAi.card.agentsQuestions")
       }
       action={
-        href ? { label: one ? `Open ${space}` : "My agents", href } : undefined
+        href
+          ? {
+              label: one
+                ? t("web.connectAi.card.openSpace", {
+                    space: `\u2068${space}\u2069`,
+                  })
+                : t("web.connectAi.card.myAgents"),
+              href,
+            }
+          : undefined
       }
     />
   );

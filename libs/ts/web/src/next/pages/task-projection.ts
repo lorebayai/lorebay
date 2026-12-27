@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
@@ -7,7 +8,6 @@ import type {
   TaskRequestDetail,
   TaskResult,
   TaskResultVersion,
-  TaskSummary,
 } from "../../api/tasks";
 import {
   fileNameKind,
@@ -25,15 +25,16 @@ import type {
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
-import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import {
-  latestAgent,
   mergeEarlierVerdicts,
   projectCompletedReview,
-  RETURN_TAG_LABELS,
+  returnTagLabel,
 } from "./task-review";
-import { quietWords } from "./tasks-data";
+import { quietWords, taskAgent } from "./tasks-data";
+
+export { taskAgent } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
@@ -95,22 +96,20 @@ export function canFileTask(
   );
 }
 
-/** A returned plan keeps the agent that let it go, which may act for someone else. */
-export function taskAgent(task: TaskSummary) {
-  return task.state === "planned" && task.planner_agent_name !== null
-    ? {
-        id: task.planner_agent_id,
-        name: task.planner_agent_name,
-        harness: task.planner_agent_vendor?.name,
-      }
-    : latestAgent(task);
-}
-
-function stateActor(task: TaskDetail) {
+function stateActor(
+  t: Translate,
+  task: TaskDetail,
+  reader: string | undefined,
+) {
   return task.state_changed_agent_name === null
     ? { name: task.state_changed_by, harness: undefined }
     : {
-        name: task.state_changed_agent_name,
+        name: agentName(
+          t,
+          task.state_changed_agent_name,
+          task.state_changed_agent_sponsor,
+          reader,
+        ),
         harness: task.state_changed_agent_vendor?.name,
       };
 }
@@ -132,12 +131,12 @@ function lapsedSince(at: string, { locale, now, timeZone }: TaskClock) {
     : `${format.date(at, now)}, ${time}`;
 }
 
-function requestKind(kind: string) {
-  const words = kind.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+function requestKind(t: Translate, kind: string) {
+  return t("web.tasks.taskPage.requestKind", { kind });
 }
 
 function waitingLabel(
+  t: Translate,
   request: WaitingRequest,
   reader: string | undefined,
   clock: TaskClock,
@@ -147,10 +146,12 @@ function waitingLabel(
   const firstName = person?.split(" ")[0] ?? person;
   return {
     waitsOnYou,
-    recipient: waitsOnYou ? "you" : (firstName ?? "Not assigned yet"),
+    recipient: waitsOnYou
+      ? t("web.tasks.taskPage.you")
+      : (firstName ?? t("web.tasks.taskPage.notAssignedYet")),
     who: person,
     key: request.key,
-    kind: requestKind(request.kind),
+    kind: requestKind(t, request.kind),
     age: age(request.asked_at, clock),
   };
 }
@@ -163,9 +164,9 @@ function waitFact(
   href?: string,
   taskFinished?: boolean,
 ): Fact {
-  const hold = waitingLabel(request, reader, clock);
+  const hold = waitingLabel(t, request, reader, clock);
   const label = request.blocking
-    ? "Waiting on"
+    ? t("web.tasks.taskPage.waitingOnLabel")
     : request.kind === "question"
       ? t("web.tasks.openQuestion")
       : t("web.tasks.openRequest");
@@ -174,11 +175,15 @@ function waitFact(
     : request.blocking
       ? hold.kind
       : t("web.tasks.doesNotBlockTask");
+  const refParts = [hold.key, detail];
+  const subParts = [t("web.tasks.taskPage.askedAgo", { age: hold.age })];
   return {
     id: `wait-${request.id}`,
     label,
     value: hold.recipient,
-    sub: [hold.key, detail, `Asked ${hold.age} ago`].join(" · "),
+    refParts,
+    subParts,
+    sub: formats(clock.locale).list([...refParts, ...subParts], "dot"),
     keepSub: true,
     who: hold.who,
     ...(href ? { href } : {}),
@@ -230,17 +235,30 @@ function taskFacts(
   clock: TaskClock,
   requestHref?: (key: string) => string | undefined,
   primaryRequestId?: string,
+  offerFact?: Fact,
 ): Fact[] {
-  const { name: agent, harness } = taskAgent(task);
+  const { name, harness, sponsor } = taskAgent(task);
+  const agent = name && agentName(t, name, sponsor, reader);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...goalFacts(t, task),
     ...(agent
-      ? [{ id: "agent", label: "Agent", value: agent, who: agent, harness }]
+      ? [
+          {
+            id: "agent",
+            label: t("web.tasks.taskPage.agentLabel"),
+            value: agent,
+            who: agent,
+            harness,
+          },
+        ]
       : []),
-    ...extraWaits.map((request) =>
-      waitFact(t, request, reader, clock, requestHref?.(request.key)),
-    ),
+    ...(offerFact ? [offerFact] : []),
+    ...extraWaits
+      .filter(({ id }) => !offerFact || id !== task.offer?.request_id)
+      .map((request) =>
+        waitFact(t, request, reader, clock, requestHref?.(request.key)),
+      ),
   ];
 }
 
@@ -251,14 +269,13 @@ type Status = Pick<
 
 /** A state with the person who set it when applicable, and the day. */
 function settledStatus(
+  t: Translate,
   task: TaskDetail,
   clock: TaskClock,
   kind: Scene["kind"],
   tone: Scene["tone"],
-  verb: string,
-  label: string,
 ): Status {
-  const { word } = stylesFor[task.state];
+  const word = taskStatusLabel(t, task.state);
   const person = task.state_changed_agent_name
     ? undefined
     : (task.state_changed_by ?? undefined);
@@ -267,12 +284,19 @@ function settledStatus(
     kind,
     tone,
     word,
-    why: person ? `${person} ${verb} it on ${on}` : `${label} on ${on}`,
+    why: person
+      ? t("web.tasks.taskPage.settledByOn", {
+          person,
+          state: task.state,
+          date: on,
+        })
+      : t("web.tasks.taskPage.settledOn", { state: task.state, date: on }),
     statusBy: person,
   };
 }
 
 function waitingStatus(
+  t: Translate,
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
@@ -282,37 +306,42 @@ function waitingStatus(
   const status = {
     kind: "now",
     tone: "wait",
-    word: stylesFor.waiting.word,
+    word: taskStatusLabel(t, "waiting"),
   } as const;
   if (!selected)
     return {
       ...status,
-      why: `Updated ${age(task.last_activity_at, clock)} ago`,
+      why: t("web.tasks.taskPage.updatedAgo", {
+        age: age(task.last_activity_at, clock),
+      }),
     };
-  const hold = waitingLabel(selected, reader, clock);
+  const hold = waitingLabel(t, selected, reader, clock);
   const more = extraWaitingRequests(task, selected.id).filter(
     ({ blocking }) => blocking,
   ).length;
-  const why = [
-    hold.key,
-    hold.kind,
-    !hold.who && hold.recipient,
-    `Asked ${hold.age} ago`,
-    more > 0 &&
-      `${String(more)} more ${more === 1 ? "request" : "requests"} waiting`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const why = formats(clock.locale).list(
+    [
+      hold.key,
+      hold.kind,
+      !hold.who && hold.recipient,
+      t("web.tasks.taskPage.askedAgo", { age: hold.age }),
+      more > 0 && t("web.tasks.taskPage.moreRequestsWaiting", { count: more }),
+    ].filter((part): part is string => Boolean(part)),
+    "dot",
+  );
   if (!hold.who) return { ...status, why };
   return {
     ...status,
-    word: `Waiting on ${hold.recipient}`,
+    word: t("web.tasks.taskPage.waitingOnRecipient", {
+      recipient: hold.recipient,
+    }),
     face: hold.waitsOnYou ? undefined : hold.who,
     why,
   };
 }
 
 function taskStatus(
+  t: Translate,
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
@@ -320,14 +349,16 @@ function taskStatus(
 ): Status {
   switch (task.state) {
     case "planned": {
-      const { word } = stylesFor[task.state];
+      const word = taskStatusLabel(t, task.state);
       const on = day(task.state_changed_at, clock);
       const reason = task.state_reason;
       return {
         kind: "planned",
         tone: "quiet",
         word,
-        why: reason ? `Returned to Planned on ${on}: ${reason}` : `Since ${on}`,
+        why: reason
+          ? t("web.tasks.taskPage.returnedToPlanned", { date: on, reason })
+          : t("web.tasks.taskPage.sinceDate", { date: on }),
       };
     }
     case "working": {
@@ -335,32 +366,22 @@ function taskStatus(
       return {
         kind: "now",
         tone: quiet ? "quiet" : "live",
-        word: stylesFor.working.word,
-        why: quiet ?? `Updated ${age(task.last_activity_at, clock)} ago`,
+        word: taskStatusLabel(t, "working"),
+        why:
+          quiet ??
+          t("web.tasks.taskPage.updatedAgo", {
+            age: age(task.last_activity_at, clock),
+          }),
       };
     }
     case "waiting":
-      return waitingStatus(task, reader, clock, primaryRequestId);
+      return waitingStatus(t, task, reader, clock, primaryRequestId);
     case "done":
-      return settledStatus(
-        task,
-        clock,
-        "delivered",
-        "ok",
-        "finished",
-        "Finished",
-      );
+      return settledStatus(t, task, clock, "delivered", "ok");
     case "failed":
-      return settledStatus(task, clock, "failed", "off", "reported", "Ended");
+      return settledStatus(t, task, clock, "failed", "off");
     case "canceled":
-      return settledStatus(
-        task,
-        clock,
-        "canceled",
-        "quiet",
-        "canceled",
-        "Ended",
-      );
+      return settledStatus(t, task, clock, "canceled", "quiet");
   }
 }
 
@@ -427,6 +448,8 @@ export function taskFile(
 }
 
 function taskChapter(
+  t: Translate,
+  reader: string | undefined,
   checkpoint: TaskCheckpoint,
   { locale, timeZone, now }: TaskClock,
 ): HistoryChapter {
@@ -436,7 +459,12 @@ function taskChapter(
     headline: checkpoint.headline,
     when: `${format.date(checkpoint.at, now)}, ${format.time(checkpoint.at)}`,
     dateTime: checkpoint.at,
-    author: checkpoint.agent.name,
+    author: agentName(
+      t,
+      checkpoint.agent.name,
+      checkpoint.agent_sponsor,
+      reader,
+    ),
     harness: checkpoint.agent_vendor?.name,
     body: checkpoint.body ?? undefined,
     steps: checkpoint.steps ?? undefined,
@@ -445,6 +473,8 @@ function taskChapter(
 
 /** The server's latest checkpoint has no agent or steps; only a loaded checkpoint does. */
 function latestCheckpoint(
+  t: Translate,
+  reader: string | undefined,
   { latest_checkpoint: latest }: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
 ): Pick<NowContent, "headline" | "headlineBy" | "headlineByHarness" | "steps"> {
@@ -452,7 +482,9 @@ function latestCheckpoint(
   const loaded = checkpoints.find(({ at }) => at === latest.at);
   return {
     headline: latest.headline,
-    headlineBy: loaded?.agent.name ?? null,
+    headlineBy: loaded
+      ? agentName(t, loaded.agent.name, loaded.agent_sponsor, reader)
+      : null,
     headlineByHarness: loaded?.agent_vendor?.name,
     steps: loaded?.steps
       ? { current: loaded.steps.done, total: loaded.steps.of }
@@ -460,70 +492,115 @@ function latestCheckpoint(
   };
 }
 
-function formatDeliverable(item: TaskResult["deliverables"][number]): string {
-  if ("tombstone" in item) return `- ${item.key} — ${item.tombstone}`;
-  if (item.link) return `- ${item.key} ${item.title} (${item.link.address})`;
-  return `- ${item.key} ${item.title}`;
+function formatDeliverable(
+  t: Translate,
+  item: TaskResult["deliverables"][number],
+): string {
+  if ("tombstone" in item)
+    return t("web.tasks.taskPage.deliverableTombstone", {
+      key: item.key,
+      tombstone: item.tombstone,
+    });
+  if (item.link)
+    return t("web.tasks.taskPage.deliverableLink", {
+      key: item.key,
+      title: item.title,
+      address: item.link.address,
+    });
+  return t("web.tasks.taskPage.deliverableFile", {
+    key: item.key,
+    title: item.title,
+  });
 }
 
-function formatDecision(item: TaskResult["decisions"][number]): string {
+function formatDecision(
+  t: Translate,
+  item: TaskResult["decisions"][number],
+): string {
   const details = [
     item.reason,
     item.alternatives_ruled_out &&
-      `alternatives ruled out: ${item.alternatives_ruled_out}`,
-    item.dead_ends && `dead ends: ${item.dead_ends}`,
+      t("web.tasks.taskPage.alternativesRuledOut", {
+        value: item.alternatives_ruled_out,
+      }),
+    item.dead_ends &&
+      t("web.tasks.taskPage.deadEnds", { value: item.dead_ends }),
   ].filter(Boolean);
   return details.length > 0
-    ? `- ${item.choice} — ${details.join("; ")}`
+    ? `- ${t("web.tasks.taskPage.decisionWithReason", {
+        choice: item.choice,
+        reason: details.join("; "),
+      })}`
     : `- ${item.choice}`;
 }
 
-function formatVerified(item: TaskResult["verified"][number]): string {
-  const base = `- ${item.key} ${item.what} (${item.state_line})`;
-  return item.evidence ? `${base} — ${item.evidence}` : base;
+function formatVerified(
+  t: Translate,
+  item: TaskResult["verified"][number],
+): string {
+  return item.evidence
+    ? t("web.tasks.taskPage.verifiedItemEvidence", {
+        key: item.key,
+        what: item.what,
+        stateLine: item.state_line,
+        evidence: item.evidence,
+      })
+    : t("web.tasks.taskPage.verifiedItem", {
+        key: item.key,
+        what: item.what,
+        stateLine: item.state_line,
+      });
 }
 
 /** A note in the agent's words, then what to do if it comes to pass, as two sentences. */
-function openNoteText({
-  text,
-  if_happens,
-}: TaskResult["open"][number]): string {
+function openNoteText(
+  t: Translate,
+  { text, if_happens }: TaskResult["open"][number],
+): string {
   if (!if_happens) return text;
   const words = text.trimEnd();
   const stop = /[.!?…。！？]["'”’)\]]*$/u.test(words) ? "" : ".";
-  return `${words}${stop} If that happens: ${if_happens}`;
+  return t("web.tasks.taskPage.ifThatHappens", {
+    words,
+    stop,
+    next: if_happens,
+  });
 }
 
 /** The structured result rendered as Markdown, or its headline when only that is present. */
-function resultText(result: TaskResult | null) {
+function resultText(t: Translate, result: TaskResult | null) {
   if (!result) return undefined;
   const sections: string[] = [];
   if (result.deliverables.length > 0) {
     sections.push(
-      `## Deliverables\n\n${result.deliverables.map(formatDeliverable).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${result.deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
     sections.push(
-      `## Decisions\n\n${result.decisions.map(formatDecision).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionDecisions")}\n\n${result.decisions.map((item) => formatDecision(t, item)).join("\n")}`,
     );
   }
   if (result.verified.length > 0) {
     const count = result.verified_count ? `${result.verified_count}\n\n` : "";
     sections.push(
-      `## Verified\n\n${count}${result.verified.map(formatVerified).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${result.verified.map((item) => formatVerified(t, item)).join("\n")}`,
     );
   }
   if (result.open.length > 0) {
-    const notes = result.open.map((note) => `- ${openNoteText(note)}`);
-    sections.push(`## Open\n\n${notes.join("\n")}`);
+    const notes = result.open.map((note) => `- ${openNoteText(t, note)}`);
+    sections.push(
+      `## ${t("web.tasks.taskPage.sectionOpen")}\n\n${notes.join("\n")}`,
+    );
   }
   if (result.next?.trim()) {
-    sections.push(`## Next\n\n${result.next.trim()}`);
+    sections.push(
+      `## ${t("web.tasks.taskPage.sectionNext")}\n\n${result.next.trim()}`,
+    );
   }
   if (result.confidence) {
     sections.push(
-      `## Confidence\n\n${result.confidence.level} — ${result.confidence.reason}`,
+      `## ${t("web.tasks.taskPage.sectionConfidence")}\n\n${t("web.tasks.taskPage.decisionWithReason", { choice: t("web.tasks.taskPage.confidenceShortLabel", { level: result.confidence.level }), reason: result.confidence.reason })}`,
     );
   }
   if (sections.length > 0) return sections.join("\n\n");
@@ -532,11 +609,12 @@ function resultText(result: TaskResult | null) {
 
 /** A finished result's words, without what its page shows elsewhere. */
 function deliveredText(
+  t: Translate,
   result: TaskResult,
   tabs: ReadonlySet<string>,
   placedNotes?: ReadonlySet<number>,
 ) {
-  return resultText({
+  return resultText(t, {
     ...result,
     headline: null,
     confidence: null,
@@ -555,62 +633,134 @@ export interface TaskLinkHrefs {
   knowledge: (path: string) => string | undefined;
 }
 
-function blockedStatus({ flags }: TaskDetail) {
+function blockedStatus(t: Translate, { flags }: TaskDetail) {
   const [first, ...rest] = flags.filter(
     ({ kind }) => kind === "blocked" || kind === "upstream_canceled",
   );
   if (!first) return undefined;
   return rest.length > 0
-    ? `${first.words} and ${String(rest.length)} more`
+    ? t("web.tasks.taskPage.blockedMore", {
+        first: first.words,
+        count: rest.length,
+      })
     : first.words;
 }
 
 function taskReference(
+  t: Translate,
   link: TaskDetail["blocked_by"][number],
   hrefs: TaskLinkHrefs | undefined,
+  reader: string | undefined,
 ) {
   return {
     label: link.title,
     href: hrefs?.task(link.key) ?? "",
-    agent: link.agent_name ?? undefined,
+    agent: link.agent_name
+      ? agentName(t, link.agent_name, link.agent_sponsor, reader)
+      : undefined,
     harness: link.agent_vendor?.name,
-    state: stylesFor[link.state].word,
+    state: taskStatusLabel(t, link.state),
   };
 }
 
 /** The page's Sub-tasks section, absent while the task has none. */
-function subtaskContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
+function subtaskContent(
+  t: Translate,
+  task: TaskDetail,
+  hrefs: TaskLinkHrefs | undefined,
+  reader: string | undefined,
+) {
   if (!task.subtasks) return undefined;
   return {
-    items: task.subtasks.map((link) => taskReference(link, hrefs)),
+    items: task.subtasks.map((link) => taskReference(t, link, hrefs, reader)),
     more: task.more_subtasks,
   };
 }
 
-function subtaskAgents(task: TaskDetail) {
-  return task.subtasks?.map(({ agent_name }) => agent_name) ?? [];
+function agentMarks(
+  t: Translate,
+  reader: string | undefined,
+  task: TaskDetail,
+  checkpoints: readonly TaskCheckpoint[],
+  selected?: TaskResultVersion,
+  result?: TaskResult | null,
+): Record<string, TaskActor> {
+  const agent = taskAgent(task);
+  const names = [
+    selected
+      ? { name: selected.agent_name, sponsor: selected.agent_sponsor }
+      : agent,
+    ...(!selected
+      ? [
+          {
+            name: task.planner_agent_name,
+            sponsor: task.planner_agent_sponsor,
+          },
+          {
+            name: task.state_changed_agent_name,
+            sponsor: task.state_changed_agent_sponsor,
+          },
+        ]
+      : []),
+    ...checkpoints.map(({ agent, agent_sponsor }) => ({
+      name: agent.name,
+      sponsor: agent_sponsor,
+    })),
+    ...[...task.blocked_by, ...task.blocks, ...(task.subtasks ?? [])].map(
+      ({ agent_name, agent_sponsor }) => ({
+        name: agent_name,
+        sponsor: agent_sponsor,
+      }),
+    ),
+    ...(result?.verified.flatMap(({ outcomes }) =>
+      outcomes.flatMap(({ by }) => (by.kind === "agent" ? [by] : [])),
+    ) ?? []),
+  ];
+  return Object.fromEntries(
+    names.flatMap(({ name, sponsor }) =>
+      name
+        ? [
+            [
+              agentName(t, name, sponsor, reader),
+              { agent: true, initials: name },
+            ],
+          ]
+        : [],
+    ),
+  );
 }
 
 function parentFacts(
+  t: Translate,
   task: TaskDetail,
   hrefs: TaskLinkHrefs | undefined,
 ): Fact[] {
   if (!task.parent) return [];
   const { key } = task.parent;
   return [
-    { id: "parent", label: "Part of", value: key, href: hrefs?.task(key) },
+    {
+      id: "parent",
+      label: t("web.tasks.taskPage.partOfLabel"),
+      value: key,
+      href: hrefs?.task(key),
+    },
   ];
 }
 
-function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
+function plannedContent(
+  t: Translate,
+  task: TaskDetail,
+  hrefs: TaskLinkHrefs | undefined,
+  reader: string | undefined,
+) {
   const references = (links: TaskDetail["blocked_by"]) =>
-    links.map((link) => ({
-      ...taskReference(link, hrefs),
-      agent: link.agent_name ?? "Agent",
-    }));
+    links.map((link) => {
+      const row = taskReference(t, link, hrefs, reader);
+      return { ...row, agent: row.agent ?? t("web.tasks.taskPage.agentLabel") };
+    });
   return {
     brief: task.brief ?? undefined,
-    status: blockedStatus(task),
+    status: blockedStatus(t, task),
     blockedBy: references(task.blocked_by),
     blocks: references(task.blocks),
     knowledge: task.knowledge.map(({ path, removed }) => ({
@@ -622,24 +772,29 @@ function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
 }
 
 function taskContent(
+  t: Translate,
   task: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
-  { result, hrefs }: { result?: string; hrefs?: TaskLinkHrefs },
+  {
+    result,
+    hrefs,
+    reader,
+  }: { result?: string; hrefs?: TaskLinkHrefs; reader?: string },
 ): TaskPageViewProps["content"] {
-  const actor = stateActor(task);
+  const actor = stateActor(t, task, reader);
   switch (task.state) {
     case "planned":
-      return { planned: plannedContent(task, hrefs) };
+      return { planned: plannedContent(t, task, hrefs, reader) };
     case "working":
     case "waiting":
       return {
         now: {
-          ...latestCheckpoint(task, checkpoints),
+          ...latestCheckpoint(t, reader, task, checkpoints),
           result,
           drafts: task.files.map((file) => {
             const record = taskFile(file, task);
             const { id, title, kind, size, host, url } = record;
-            const unscanned = Boolean(fileWarning(record));
+            const unscanned = Boolean(fileWarning(t, record));
             return { id, label: title, kind, size, unscanned, host, url };
           }),
         },
@@ -683,17 +838,27 @@ function decisionVersion(
 }
 
 export function requester(
+  t: Translate,
+  reader: string | undefined,
   {
     asker,
     requester_agent_name: name,
   }: Pick<TaskRequestDetail, "asker" | "requester_agent_name">,
-  agent: { name: string; harness?: string },
-): { name: string; harness?: string } {
-  if (asker?.kind === "person") return { name: asker.name ?? "Former member" };
-  return name ? { name, harness: asker?.vendor?.name } : agent;
+  agent: { name: string; bareName?: string; harness?: string },
+  formerMember: string,
+): { name: string; bareName?: string; harness?: string } {
+  if (asker?.kind === "person") return { name: asker.name ?? formerMember };
+  return name
+    ? {
+        name: agentName(t, name, asker?.sponsor, reader),
+        bareName: name,
+        harness: asker?.vendor?.name,
+      }
+    : agent;
 }
 
 function waitingAsk(
+  t: Translate,
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
@@ -706,10 +871,23 @@ function waitingAsk(
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
   const agent = taskAgent(task);
-  const { name: who, harness } = requester(request, {
-    name: agent.name ?? task.person,
-    harness: agent.harness,
-  });
+  const {
+    name: who,
+    bareName,
+    harness,
+  } = requester(
+    t,
+    reader,
+    request,
+    {
+      name: agent.name
+        ? agentName(t, agent.name, agent.sponsor, reader)
+        : task.person,
+      bareName: agent.name ?? undefined,
+      harness: agent.harness,
+    },
+    t("web.tasks.taskPage.formerMember"),
+  );
   const askedAge = age(waitingItem.asked_at, clock);
   const answerer = request.waits_on?.name ?? undefined;
   const requestLink =
@@ -733,14 +911,17 @@ function waitingAsk(
       canDecide: isReader && version !== undefined,
       blocking: waitingItem.blocking,
       who,
+      bareName,
       harness,
-      verb: "asked",
+      verb: t("web.tasks.taskPage.askedVerb"),
       age: askedAge,
       ...requestLink,
       title: words.question,
       short: words.question,
-      act: "Answer",
+      act: t("web.tasks.taskPage.answerAct"),
       options: words.options,
+      optionOnly: Boolean(words.take_option_id),
+      note: words.take_option_id ? (words.why ?? undefined) : undefined,
       answerer,
       meanwhile: words.meanwhile,
       fallback: words.if_no_answer?.text,
@@ -760,13 +941,14 @@ function waitingAsk(
       canDecide: isReader && version !== undefined,
       blocking: waitingItem.blocking,
       who,
+      bareName,
       harness,
-      verb: "asked for approval",
+      verb: t("web.tasks.taskPage.askedForApprovalVerb"),
       age: askedAge,
       ...requestLink,
       title: words.action,
       short: words.action,
-      act: "Approve",
+      act: t("web.tasks.taskPage.approveAct"),
       answerer,
       meanwhile: words.meanwhile,
       approval: {
@@ -785,23 +967,25 @@ function waitingAsk(
 }
 
 function failedRetryAsk(
+  t: Translate,
   task: TaskDetail,
   isSponsor: boolean,
   clock: TaskClock,
   taskHref?: string,
 ): Ask | undefined {
   if (task.state !== "failed" || !isSponsor) return undefined;
-  const { name: agent, harness } = taskAgent(task);
+  const { name, harness, sponsor } = taskAgent(task);
+  const agent = name && agentName(t, name, sponsor, task.person_id);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const nextStep = task.failure?.next?.trim();
   const needs = task.failure?.needs?.trim();
-  const prompt = [
-    `Start a new task linked to ${target}.`,
-    nextStep && `Last next step: ${nextStep}.`,
-    needs && `It needs: ${needs}.`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const prompt = t("web.tasks.taskPage.retryPrompt", {
+    target,
+    hasNext: nextStep ? "yes" : "no",
+    next: nextStep ?? "",
+    hasNeeds: needs ? "yes" : "no",
+    needs: needs ?? "",
+  });
   return {
     taskId: task.task_id,
     spaceId: task.space.id,
@@ -809,17 +993,19 @@ function failedRetryAsk(
     kind: "prompt",
     who: agent ?? task.person,
     harness,
-    verb: "stopped",
+    verb: t("web.tasks.taskPage.stoppedVerb"),
     age: age(task.ended_at ?? task.state_changed_at, clock),
     title: agent
-      ? `Start a new task with ${agent}`
-      : "Start a new task to retry",
-    short: agent ? `Retry with ${agent}` : "Retry task",
-    act: "Retry",
+      ? t("web.tasks.taskPage.retryTitleWithAgent", { agent })
+      : t("web.tasks.taskPage.retryTitle"),
+    short: agent
+      ? t("web.tasks.taskPage.retryShortWithAgent", { agent })
+      : t("web.tasks.taskPage.retryShort"),
+    act: t("web.tasks.retry"),
     prompt: {
-      button: "Copy a prompt to retry",
+      button: t("web.tasks.taskPage.retryButton"),
       text: prompt,
-      hint: "Paste it in your agent chat.",
+      hint: t("web.tasks.taskPage.pasteInAgentChat"),
     },
   };
 }
@@ -831,11 +1017,12 @@ export interface InitialHold {
 }
 
 export function waitingHoldEntry(
+  t: Translate,
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
   clock: TaskClock,
 ): InitialHold | null {
-  const answer = waitingHoldAnswer(task, request, clock);
+  const answer = waitingHoldAnswer(t, task, request, clock);
   if (!answer || !request?.hold || request.hold.kind !== "pick") return null;
   if (request.hold.state !== "held") return null;
   const remainingMs = Math.max(
@@ -850,6 +1037,7 @@ export function waitingHoldEntry(
 }
 
 export function waitingHoldAnswer(
+  t: Translate,
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
   clock: TaskClock,
@@ -869,7 +1057,7 @@ export function waitingHoldAnswer(
     words: request.hold.option.label,
     date: day(request.hold.server_time, clock),
     due: clock.now + remaining,
-    channel: "on the web",
+    channel: t("web.tasks.taskPage.onTheWeb"),
   };
 }
 
@@ -889,6 +1077,7 @@ export function projectTask(
     fileHref,
     fileThumbnail,
     waitingRequest,
+    offerFact,
     taskHref,
     requestHref,
     linkHrefs,
@@ -910,6 +1099,7 @@ export function projectTask(
     selectedRow?: TaskResultVersion;
     historyRows?: readonly TaskResultVersion[];
     waitingRequest?: TaskRequestDetail;
+    offerFact?: Fact;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
     linkHrefs?: TaskLinkHrefs;
@@ -936,7 +1126,7 @@ export function projectTask(
   };
 
   if (completed) {
-    const review = projectCompletedReview(task, {
+    const review = projectCompletedReview(t, task, {
       selected: selectedRow,
       reader,
       space,
@@ -947,34 +1137,26 @@ export function projectTask(
     });
     const completedResult = result;
     const earlierVerdicts = mergeEarlierVerdicts(
+      t,
       task,
       selectedRow,
       historyRows,
       review.standing?.id,
       clock,
     );
-    const verifiedAgents =
-      completedResult?.verified.flatMap((item) =>
-        item.outcomes
-          .filter((outcome) => outcome.by.kind === "agent")
-          .map((outcome) => outcome.by.name),
-      ) ?? [];
-    const agents = [
-      review.maker,
-      selectedRow ? null : task.planner_agent_name,
-      selectedRow ? null : task.state_changed_agent_name,
-      ...checkpoints.map(({ agent }) => agent.name),
-      ...verifiedAgents,
-      ...subtaskAgents(task),
-    ].filter((name) => name !== null);
-    const actors: Record<string, TaskActor> = Object.fromEntries(
-      agents.map((name) => [name, { agent: true }]),
+    const actors = agentMarks(
+      t,
+      reader,
+      task,
+      checkpoints,
+      selectedRow,
+      completedResult,
     );
     const facts: Fact[] = [
       ...goalFacts(t, task),
       {
         id: "agent",
-        label: "Agent",
+        label: t("web.tasks.taskPage.agentLabel"),
         value: review.maker,
         who: review.maker,
         harness: review.makerHarness,
@@ -994,7 +1176,7 @@ export function projectTask(
             task.state === "done",
           ),
         ),
-      ...parentFacts(task, linkHrefs),
+      ...parentFacts(t, task, linkHrefs),
     ];
     const scene: Scene = {
       id: task.task_id,
@@ -1005,17 +1187,10 @@ export function projectTask(
       viewer: isSponsor ? task.person : "",
       sponsor: task.person,
       agent: review.maker,
+      personIsAgentSponsor:
+        !selectedRow && taskAgent(task).sponsor?.id === task.person_id,
       harness: review.makerHarness,
-      status:
-        review.status.word === "Accepted"
-          ? "accepted"
-          : review.status.word === "Returned"
-            ? "returned"
-            : review.status.word === "Declined"
-              ? "declined"
-              : review.status.word === "To review"
-                ? "to review"
-                : "delivered",
+      status: review.sceneStatus,
       ...review.status,
       facts,
       headline: completedResult?.headline?.trim() || undefined,
@@ -1055,20 +1230,23 @@ export function projectTask(
           completedResult && !opensOnFile
             ? {
                 markdown: deliveredText(
+                  t,
                   completedResult,
                   new Set(documents.map(({ id }) => id)),
                   placedNotes,
                 ),
               }
             : {},
-        subtasks: subtaskContent(task, linkHrefs),
+        subtasks: subtaskContent(t, task, linkHrefs, reader),
         history: checkpoints.map((checkpoint) =>
-          taskChapter(checkpoint, clock),
+          taskChapter(t, reader, checkpoint, clock),
         ),
       },
       files: resultFiles,
       tested: completedResult
         ? projectTested(
+            t,
+            reader,
             completedResult.verified,
             review.maker,
             clock,
@@ -1078,11 +1256,13 @@ export function projectTask(
       verifiedCount: completedResult?.verified_count,
       confidence: completedResult?.confidence
         ? {
-            level: confidenceLabel(completedResult.confidence.level),
+            level: t("web.tasks.taskPage.confidenceLabel", {
+              level: completedResult.confidence.level,
+            }),
             words: completedResult.confidence.reason,
           }
         : undefined,
-      details: projectDetails(completedResult, placedNotes),
+      details: projectDetails(t, completedResult, placedNotes),
       historyLocations,
       taskRecord: selectedRow
         ? {
@@ -1098,11 +1278,11 @@ export function projectTask(
     };
   }
 
-  const { name, harness } = taskAgent(task);
-  const agent = name ?? task.person;
+  const { name, harness, sponsor } = taskAgent(task);
+  const agent = name ? agentName(t, name, sponsor, reader) : task.person;
   const ask =
-    waitingAsk(task, reader, clock, waitingRequest, requestHref) ??
-    failedRetryAsk(task, isSponsor, clock, taskHref);
+    waitingAsk(t, task, reader, clock, waitingRequest, requestHref) ??
+    failedRetryAsk(t, task, isSponsor, clock, taskHref);
   const claimLapsed = task.flags.some(({ kind }) => kind === "claim_lapsed");
   const scene: Scene = {
     id: task.task_id,
@@ -1115,11 +1295,20 @@ export function projectTask(
     sponsor: task.person,
     agent,
     harness,
+    personIsAgentSponsor: sponsor?.id === task.person_id,
     status: task.state,
-    ...taskStatus(task, reader, clock, waitingRequest?.id),
+    ...taskStatus(t, task, reader, clock, waitingRequest?.id),
     facts: [
-      ...taskFacts(t, task, reader, clock, requestHref, waitingRequest?.id),
-      ...parentFacts(task, linkHrefs),
+      ...taskFacts(
+        t,
+        task,
+        reader,
+        clock,
+        requestHref,
+        waitingRequest?.id,
+        offerFact,
+      ),
+      ...parentFacts(t, task, linkHrefs),
     ],
     headline: result?.headline ?? undefined,
     ask,
@@ -1130,16 +1319,7 @@ export function projectTask(
         : undefined,
     comments: 0,
   };
-  const agents = [
-    task.agent_name,
-    task.planner_agent_name,
-    task.state_changed_agent_name,
-    ...checkpoints.map(({ agent }) => agent.name),
-    ...subtaskAgents(task),
-  ].filter((name) => name !== null);
-  const actors: Record<string, TaskActor> = Object.fromEntries(
-    agents.map((name) => [name, { agent: true }]),
-  );
+  const actors = agentMarks(t, reader, task, checkpoints);
   const activeRework = task.state === "working" || task.state === "waiting";
   return {
     scene,
@@ -1154,6 +1334,7 @@ export function projectTask(
     actors,
     verdictReason: undefined,
     earlierVerdicts: mergeEarlierVerdicts(
+      t,
       task,
       undefined,
       historyRows,
@@ -1163,15 +1344,18 @@ export function projectTask(
     returnReason: activeRework ? (task.return_reason ?? undefined) : undefined,
     returnTag:
       activeRework && task.return_tag
-        ? RETURN_TAG_LABELS[task.return_tag]
+        ? returnTagLabel(t, task.return_tag)
         : undefined,
     content: {
-      ...taskContent(task, checkpoints, {
-        result: resultText(result),
+      ...taskContent(t, task, checkpoints, {
+        result: resultText(t, result),
         hrefs: linkHrefs,
+        reader,
       }),
-      subtasks: subtaskContent(task, linkHrefs),
-      history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
+      subtasks: subtaskContent(t, task, linkHrefs, reader),
+      history: checkpoints.map((checkpoint) =>
+        taskChapter(t, reader, checkpoint, clock),
+      ),
     },
     files: files.map((file) => taskFile(file, task, fileOptions)),
     tested: [] as readonly Tested[],
@@ -1188,17 +1372,8 @@ export function projectTask(
   };
 }
 
-const CONFIDENCE_LABELS = {
-  high: "High confidence",
-  medium: "Medium confidence",
-  low: "Low confidence",
-} as const;
-
-function confidenceLabel(level: "high" | "medium" | "low") {
-  return CONFIDENCE_LABELS[level];
-}
-
 function projectDetails(
+  t: Translate,
   result: TaskResult | null,
   placedNotes?: ReadonlySet<number>,
 ) {
@@ -1207,23 +1382,34 @@ function projectDetails(
   }
   return {
     next: result.next?.trim() ?? "",
-    decisions: result.decisions.map(formatDecisionDetail),
+    decisions: result.decisions.map((decision) =>
+      formatDecisionDetail(t, decision),
+    ),
     deadEnds: result.decisions
       .map((decision) => decision.dead_ends?.trim() ?? "")
       .filter(Boolean),
     notes: result.open
       .filter((_, index) => !placedNotes?.has(index))
-      .map(openNoteText),
+      .map((note) => openNoteText(t, note)),
   };
 }
 
 function formatDecisionDetail(
+  t: Translate,
   decision: TaskResult["decisions"][number],
 ): string {
   const parts = [decision.choice];
-  if (decision.reason) parts[0] = `${decision.choice} — ${decision.reason}`;
+  if (decision.reason)
+    parts[0] = t("web.tasks.taskPage.decisionWithReason", {
+      choice: decision.choice,
+      reason: decision.reason,
+    });
   if (decision.alternatives_ruled_out) {
-    parts.push(`ruled out: ${decision.alternatives_ruled_out}`);
+    parts.push(
+      t("web.tasks.taskPage.ruledOut", {
+        value: decision.alternatives_ruled_out,
+      }),
+    );
   }
   return parts.join("; ");
 }
@@ -1344,11 +1530,17 @@ function decidingOutcome(item: TaskResult["verified"][number]) {
 }
 
 export function projectTested(
+  t: Translate,
+  reader: string | undefined,
   verified: TaskResult["verified"],
   fallbackAgent: string,
   clock: TaskClock,
   fallbackHarness?: string,
 ): Tested[] {
+  const verifier = (
+    by: TaskResult["verified"][number]["outcomes"][number]["by"],
+  ) =>
+    by.kind === "agent" ? agentName(t, by.name, by.sponsor, reader) : by.name;
   return verified.map((item) => {
     const outcome = decidingOutcome(item);
     const state =
@@ -1363,14 +1555,24 @@ export function projectTested(
       id: item.key,
       title: item.what,
       state,
-      stateLine: item.state_line,
+      stateLine:
+        item.state === "not_run" || outcome?.by.kind === "person"
+          ? item.state_line
+          : t("web.tasks.taskReview.testedMetaFallback", {
+              state,
+              first: outcome ? verifier(outcome.by) : fallbackAgent,
+            }),
       claimedOutcome: item.outcome,
       claimedBy: item.outcome === "not_run" ? undefined : fallbackAgent,
       claimHarness: fallbackHarness,
       evidence: item.evidence ?? undefined,
-      who:
-        outcome?.by.name ??
-        (item.state === "not_run" ? undefined : fallbackAgent),
+      who: outcome
+        ? verifier(outcome.by)
+        : item.state === "not_run"
+          ? undefined
+          : fallbackAgent,
+      whoKind:
+        outcome?.by.kind ?? (item.state === "not_run" ? undefined : "agent"),
       harness: outcome ? outcome.by.vendor?.name : fallbackHarness,
       words: outcome?.note ?? undefined,
       outcomeEvidence: outcome?.evidence ?? undefined,
@@ -1378,7 +1580,11 @@ export function projectTested(
       outcomes: item.outcomes.map((entry) => ({
         id: entry.id,
         pass: entry.pass,
-        by: { ...entry.by, harness: entry.by.vendor?.name },
+        by: {
+          ...entry.by,
+          name: verifier(entry.by),
+          harness: entry.by.vendor?.name,
+        },
         at: day(entry.at, clock),
         evidence: entry.evidence ?? undefined,
         note: entry.note ?? undefined,

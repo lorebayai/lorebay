@@ -39,12 +39,14 @@ const owners = [
   [/^product\/agents\/harness-logo\//, "shared"],
   [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
   [/^product\/agents\/spend-figure\//, "agentWidgets"],
+  [/^product\/goals\/check-pips\//, ["goals", "shared"]],
   [/^product\/goals\/live-view\//, "goalLive"],
   [/^product\/goals\/(check-row|target-readings)\//, "goalChecks"],
   [
     /^product\/goals\/(proposal-card|finding-form|span-strip|update-card|goal-history)\//,
     "goalCards",
   ],
+  [/^product\/widgets\/connected-tools\//, "agents"],
   [/^product\/widgets\/(agent-spend|asked-by-you)\//, "agentWidgets"],
   [
     /^product\/widgets\/(cant-open|evidence-for-checks|storage)\//,
@@ -52,21 +54,28 @@ const owners = [
   ],
   [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
   [
-    /^product\/widgets\/(since-you-looked\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
+    /^product\/widgets\/((since-you-looked|live-now)\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
     "homeOnlyWidgets",
   ],
   [
-    /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked)\//,
+    /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked|knowledge-health|live-now)\//,
     "spaceOverview",
   ],
   [/^product\/([a-z]+)\//],
-  [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
+  [/^views\/agents\/(agent-view|disconnect)\//, "agentPages"],
+  [/^views\/agents\/joining\/connector-view\./, ["agentPages", "connectAi"]],
+  [/^views\/agents\/my-agents\/failed-recovery\./, ["agents", "agentPages"]],
+  [/^views\/agents\/joining\/(consent-view|org-pick)/, "accountAccess"],
+  [/^views\/account\/accounts\/sign-in\/cli-sign-in-view\./, "accountAccess"],
+  [/^views\/agents\/(connect-ai\/|join-prompt\/)/, ["agents", "connectAi"]],
   [/^views\/people\/audit-log\//, "audit"],
   [/^shell\/api-reference\//, "apiReference"],
   [/^views\/(home|agents|people|account)\//],
   [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
     "library",
@@ -86,33 +95,53 @@ const owners = [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",
   ],
-  [/^views\/spaces\/requests\/step-up\//, "requestStepUp"],
+  [/^views\/spaces\/tasks\/tasks-board\//, ["tasks", "taskBoard"]],
+  [
+    /^views\/spaces\/requests\/(waiting-on-people|hand-off|focused-request)\//,
+    ["requests", "requestPages"],
+  ],
+  [
+    /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|step-up-shell)/,
+    ["stepUp", "goalStepUp", "requestStepUp", "requests"],
+  ],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
   [/^next\/auth\//, "account"],
   [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
-  [byName("join-tools|connect-ai"), "connectAi"],
+  [byName("join-tools|connect-ai|use-join-control"), "connectAi"],
   [/^next\/pages\/agent-panel-error\./, "shell"],
-  [byName("agent|my-agents|connector|use-agent|use-join"), "agents"],
+  [/^tables\/connector\./, "agentPages"],
+  [
+    byName("agent|my-agents|connector|use-agent|use-join"),
+    ["agents", "agentPages"],
+  ],
   [byName("space-(settings|members)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],
   [byName("member|people"), "people"],
-  [/^next\/pages\/file-panel-error\./, "spaces"],
+  [/^next\/pages\/(file|task)-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
+  [byName("task-offer"), "taskOffer"],
   [byName("task|use-task"), "tasks"],
-  [byName("request-step-up"), "requestStepUp"],
-  [byName("request|focused-request|review-decision|answer-action"), "requests"],
+  [
+    byName("request-step-up"),
+    ["stepUp", "goalStepUp", "requestStepUp", "requests"],
+  ],
+  [
+    byName("request|focused-request|review-decision|answer-action"),
+    ["requests", "requestPages"],
+  ],
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],
+  [byName("cli-code|consent"), "accountAccess"],
   [
     byName(
-      "account|auth|cli-code|consent|forgot-password|new-password|second-step|" +
+      "account|auth|forgot-password|new-password|second-step|" +
         "settings|personal|sign-|setup-link|unsubscribe|link-notice|" +
         "use-second-step|notice-change",
     ),
@@ -163,10 +192,12 @@ for (const root of ["libs/ts/ui/src", "libs/ts/web/src"]) {
     for (const [, key] of literals) {
       const [from, area] = key.split(".");
       used.add(key);
+      const owner = areaOf(name);
+      const areas = Array.isArray(owner) ? owner : [owner];
       if (!keys.has(key)) problems.push(`${root}/${name}: no message ${key}`);
-      else if (from !== pkg || area !== areaOf(name))
+      else if (from !== pkg || !areas.includes(area))
         problems.push(
-          `${root}/${name}: ${key} is not one of ${pkg}.${areaOf(name)}'s keys`,
+          `${root}/${name}: ${key} is not one of ${areas.map((name) => `${pkg}.${name}`).join(" or ")}'s keys`,
         );
     }
   }

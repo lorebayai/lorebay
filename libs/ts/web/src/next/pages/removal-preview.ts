@@ -25,11 +25,73 @@ function itemOrderKey(item: RemovalItem): string {
   }
 }
 
+function projectedItem(item: RemovalItem) {
+  switch (item.kind) {
+    case "agent":
+      return {
+        kind: item.kind,
+        agent_id: item.agent_id,
+        agent_name: item.agent_name,
+        tasks_canceled: item.tasks_canceled,
+        planned_tasks_returned: item.planned_tasks_returned,
+        requests_withdrawn: item.requests_withdrawn,
+        goals_released: item.goals_released,
+      };
+    case "private_tasks":
+      return {
+        kind: item.kind,
+        tasks_canceled: item.tasks_canceled,
+        planned_tasks_returned: item.planned_tasks_returned,
+        requests_withdrawn: item.requests_withdrawn,
+        goals_released: item.goals_released,
+        spaces: item.spaces,
+      };
+    case "withdrawn_requests":
+      return {
+        kind: item.kind,
+        space_id: item.space_id,
+        space_name: item.space_name,
+        count: item.count,
+      };
+    case "requests":
+      return {
+        kind: item.kind,
+        space_id: item.space_id,
+        space_name: item.space_name,
+        count: item.count,
+        recipient: item.recipient
+          ? { id: item.recipient.id, name: item.recipient.name }
+          : null,
+      };
+    case "private_requests":
+      return {
+        kind: item.kind,
+        count: item.count,
+        unassigned: item.unassigned,
+        spaces: item.spaces,
+      };
+    case "credentials":
+      return {
+        kind: item.kind,
+        cli_sign_ins: item.cli_sign_ins,
+        ...(item.tokens !== undefined && { tokens: item.tokens }),
+        ...(item.webhooks !== undefined && { webhooks: item.webhooks }),
+      };
+    case "refusal":
+      return {
+        kind: item.kind,
+        code: item.code,
+        status: item.status,
+        sentence: item.sentence,
+      };
+  }
+}
+
 /** Order-independent signature of the parsed removal effects. */
 export function removalPreviewSignature(preview: PersonRemovalPreview): string {
-  const items = [...preview.items].sort((a, b) =>
-    compareStrings(itemOrderKey(a), itemOrderKey(b)),
-  );
+  const items = [...preview.items]
+    .sort((a, b) => compareStrings(itemOrderKey(a), itemOrderKey(b)))
+    .map(projectedItem);
   return JSON.stringify({
     access: preview.access,
     items,

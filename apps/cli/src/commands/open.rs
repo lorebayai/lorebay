@@ -47,7 +47,7 @@ async fn open_reference(store: &Store, supplied: Option<&str>, reference: &str) 
     let (space, key) = Space::item(store, supplied, reference, OPEN_COMMAND).await?;
     match letter {
         'G' => goal_record(&space, &key, None).await,
-        'F' => agent_files::read(&space, &key).await,
+        'F' => agent_files::read(&space, &key, None).await,
         'K' => knowledge::read(&space, &key, None).await,
         'R' => request_and_target(&space, &key).await,
         'T' => tasks::read(&space, &key).await,
@@ -59,7 +59,10 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     let parts: Vec<&str> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = address_parts(&parts)?;
     let target = target(rest)?;
-    let version = if matches!(target, Target::Goal(_)) {
+    let version = if matches!(
+        target,
+        Target::File(_) | Target::Goal(_) | Target::TaskFile { .. }
+    ) {
         version_query(&address.query)
     } else {
         refuse_versions(&address.query).map(|()| None)
@@ -81,7 +84,7 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     let revision = revision(&address.query)?;
     let request = request_key(&address.query)?;
     let object = match target {
-        Target::File(file) => agent_files::read(&space, &file).await?,
+        Target::File(file) => file_record(&space, &file, version).await?,
         Target::Goal(goal) => goal_record(&space, &goal, version).await?,
         Target::GoalHistory => return Err(unsupported(&[GOAL_HISTORY.to_owned()])),
         Target::CheckFile => return Err(unsupported(&[CHECK_FILES.to_owned()])),
@@ -92,7 +95,7 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
             None => spaces::read(&space, false).await?,
         },
         Target::Task(task) => tasks::read(&space, &task).await?,
-        Target::TaskFile { task, name } => agent_files::read_on_task(&space, &task, &name).await?,
+        Target::TaskFile { task, name } => task_file_record(&space, &task, &name, version).await?,
     };
     match request {
         Some(key) => Ok(person_requests::show(&space, &key)
@@ -129,14 +132,10 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
         return person_requests::show_request(store, None, id).await;
     }
     let mut address = canonical_address(store, &link, api)?;
-    if kind == "space" || kind == "knowledge" {
+    if matches!(kind, "space" | "knowledge" | "file") {
         address.query.extend(short.query.iter().cloned());
     }
-    let outcome = open_address(store, &address, api).await?;
-    Ok(match link["notice"].as_str() {
-        Some(notice) if kind != "knowledge" => outcome.with_notice(notice),
-        _ => outcome,
-    })
+    open_address(store, &address, api).await
 }
 
 async fn knowledge_entry(space: &Space, path: &str, revision: Option<i64>) -> Result<Outcome> {
@@ -144,12 +143,43 @@ async fn knowledge_entry(space: &Space, path: &str, revision: Option<i64>) -> Re
     let Some(revision) = revision else {
         return Ok(entry);
     };
+    if entry.body["removed"].is_object() {
+        return Ok(entry);
+    }
     let current = entry_only(knowledge::read(space, path, None).await)?;
     Ok(later_version(
         entry,
         current.body["version"].as_i64(),
         revision,
     ))
+}
+
+async fn file_record(space: &Space, file: &str, version: Option<i64>) -> Result<Outcome> {
+    let outcome = agent_files::read(space, file, version).await?;
+    Ok(file_later_version(outcome, version))
+}
+
+async fn task_file_record(
+    space: &Space,
+    task: &str,
+    name: &str,
+    version: Option<i64>,
+) -> Result<Outcome> {
+    let outcome = agent_files::read_on_task(space, task, name, version).await?;
+    Ok(file_later_version(outcome, version))
+}
+
+fn file_later_version(outcome: Outcome, version: Option<i64>) -> Outcome {
+    let Some(version) = version else {
+        return outcome;
+    };
+    let latest = outcome.body["versions"].as_array().and_then(|versions| {
+        versions
+            .iter()
+            .filter_map(|entry| entry["number"].as_i64())
+            .max()
+    });
+    later_version(outcome, latest, version)
 }
 
 async fn goal_record(space: &Space, goal: &str, version: Option<i64>) -> Result<Outcome> {

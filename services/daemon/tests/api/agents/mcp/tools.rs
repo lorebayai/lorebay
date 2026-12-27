@@ -464,6 +464,9 @@ async fn call_create_space_names_new_agent_that_starts_task_at_once() {
             "Spring campaign is ready in {org}: {link}. alice owns it, and anyone in {org} can find and join it."
         )
     );
+    let binding = &created["session_start"]["binding"];
+    assert!(binding["connection"].is_string());
+    assert!(binding.get("session").is_none());
     let opening = created["session_start"]["text"].as_str().unwrap();
     assert!(opening.contains("No goals yet. Ask alice what to work on."));
     let task = json!({"space_id":space["id"],"title":"Draft the plan"});
@@ -659,7 +662,7 @@ async fn call_create_task_returns_task_id_and_key() {
             json!({"task_id":created["task_id"]})
         )
         .await,
-        without_marks(tasks::without_next_chat_hint(task))
+        without_marks(tasks::without_reader_hints(task))
     );
     assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;
@@ -2187,6 +2190,8 @@ async fn assert_session_space_delivery(server: &Server, agent: &Value, annual: &
         json!({"space_id": annual["id"], "session_id": "s1"}),
     )
     .await;
+    assert_eq!(selected["binding"]["session"], "s1");
+    assert!(selected.get("next_calls").is_none());
     assert_eq!(selected["space"]["id"], annual["id"]);
     assert_eq!(selected["space_id"], annual["id"]);
     assert_eq!(
@@ -2635,6 +2640,10 @@ async fn assert_post_ok_and_readmit_part5(
         "session_start",
         ("Gated", "gated/rule", "Gated rule body."),
     );
+    assert_eq!(
+        first_after_ok["structuredContent"]["session_start"]["binding"]["session"],
+        "s-post-ok"
+    );
     let opening = &first_after_ok["structuredContent"]["session_start"]["text"];
     assert!(opening.as_str().unwrap().contains("No goals yet. Ask "));
     assert_no_part5(&call(server, agent, "list_tasks", gated_s1).await);
@@ -2692,6 +2701,14 @@ async fn assert_join_session_part5(server: &Server, person: &Value, agent: &Valu
     )
     .await;
     assert_eq!(joined["join"], "joined");
+    assert_eq!(joined["binding"]["session"], "s-join");
+    assert_eq!(
+        joined["next_calls"],
+        format!(
+            "Pass agent_id {} and session_id s-join on every Lorebay call.",
+            joined["binding"]["agent"].as_str().unwrap()
+        )
+    );
     assert_eq!(joined["rules"].as_array().unwrap().len(), 1);
     assert_no_part5(
         &call(
@@ -2985,27 +3002,110 @@ async fn join_space_says_which_ids_to_pass_when_session_id_is_missing() {
     let agent = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
     let join = json!({"name":"Echo","code":prompt["join_code"]});
     let joined = call(&server, &agent, "join_space", join).await;
+    let id = joined["agent"]["id"].as_str().unwrap();
     let words = joined["next_calls"].as_str().unwrap();
-    for id in [&joined["agent"]["id"], &joined["binding"]["connection"]] {
-        assert!(words.contains(id.as_str().unwrap()), "{words}");
+    assert_eq!(
+        words,
+        format!(
+            "Pass agent_id {id} on every Lorebay call. If this chat's start showed a Lorebay session_id, pass that as session_id too; if not, leave session_id out."
+        )
+    );
+    let connection = joined["binding"]["connection"].as_str().unwrap();
+    assert!(!words.contains(connection));
+    assert!(joined["binding"].get("session").is_none());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn opening_tools_say_which_ids_to_pass_when_session_id_is_missing() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let other = authorize_for(&server, &bob, "Other").await;
+    let to = call(&server, &other, "list_spaces", json!({})).await["items"][0]["caller_person_id"]
+        .clone();
+    let agent = authorize_for(&server, &person, "Echo").await;
+    let id = named_agent_id(&server, &agent).await;
+    let mut task = Value::Null;
+    for (tool, mut args) in [
+        ("get_session_start", json!({})),
+        ("start_task", json!({"title":"Draft summary"})),
+        ("claim_task", json!({})),
+        ("ask_question", json!({"question":"Which summary?"})),
+        ("ask_approval", json!({"action":"Publish summary"})),
+        ("offer_task", json!({"to":to})),
+    ] {
+        if tool != "claim_task" {
+            args["space_id"] = json!(server.space_id());
+        }
+        if matches!(tool, "claim_task" | "ask_question" | "offer_task") {
+            args["task_id"] = task.clone();
+        }
+        let answer = call(&server, &agent, tool, args).await;
+        assert_eq!(
+            answer["next_calls"],
+            format!(
+                "Pass agent_id {id} on every Lorebay call. If this chat's start showed a Lorebay session_id, pass that as session_id too; if not, leave session_id out."
+            ),
+            "{tool}"
+        );
+        if tool == "get_session_start" {
+            assert!(answer["binding"]["connection"].is_string());
+            assert!(answer["binding"].get("session").is_none());
+        } else if tool == "start_task" {
+            task = answer["task_id"].clone();
+        }
     }
     server.stop().await;
 }
 
 #[tokio::test]
-async fn start_task_says_which_ids_to_pass_when_session_id_is_missing() {
+async fn attached_session_start_leaves_out_session_when_session_id_is_missing() {
     let server = Server::start().await;
     let person = server.tokens().await;
     create_space(&server, &person, "Team").await;
-    let agent = authorize_for(&server, &person, "Echo").await;
-    let arguments = json!({"space_id":server.space_id(),"title":"Draft summary"});
-    let started = call(&server, &agent, "start_task", arguments).await;
-    let words = started["next_calls"].as_str().unwrap();
+    let agent = authorize_for(&server, &person, "Harbor").await;
+    let space = create_space_with_slug(&server, &person, "Gated", "gated").await;
+    let changed = request(
+        &server,
+        &person,
+        Method::PATCH,
+        &namespace_space_path("gated"),
+        json!({"agent_ok":true}),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let prompt = list_page(
+        &server,
+        &person,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("gated")),
+        &[],
+    )
+    .await;
+    let joined = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
     let id = named_agent_id(&server, &agent).await;
-    assert!(
-        words.contains(&id) && words.contains("session_id"),
-        "{words}"
-    );
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    approve_pending_space(&server, &web, &id, &space["id"]).await;
+    let first = invoke(
+        &server,
+        &agent,
+        "list_tasks",
+        json!({"space_id":space["id"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    let binding = &first["structuredContent"]["session_start"]["binding"];
+    assert!(binding["connection"].is_string(), "{first}");
+    assert!(binding.get("session").is_none(), "{first}");
     server.stop().await;
 }
 
@@ -3088,5 +3188,26 @@ async fn join_space_restores_disconnected_agent_when_keyed_join_repeats_its_name
     assert_eq!(waiting["outcome"], "waiting", "{waiting}");
     confirm_agent_join(&server, &person, &waiting).await;
     assert_eq!(named_agent_id(&server, &second).await, id);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn join_space_renames_self_without_code_and_reports_both_names() {
+    let (server, _person, agent) = tasks::setup().await;
+    let id = named_agent_id(&server, &agent).await;
+    let renamed = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"rename_of": id, "name": "Comet"}),
+    )
+    .await;
+    assert_eq!(renamed["outcome"], "done");
+    assert_eq!(renamed["join"], "joined");
+    assert_eq!(renamed["agent"]["id"], id);
+    assert_eq!(renamed["agent"]["name"], "Comet");
+    assert_eq!(renamed["previous_name"], "Research agent");
+    let started = call(&server, &agent, "get_session_start", json!({})).await;
+    assert_eq!(started["agent"]["name"], "Comet");
     server.stop().await;
 }

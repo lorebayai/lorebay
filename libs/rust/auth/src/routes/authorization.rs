@@ -6,10 +6,10 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, KnowledgeProposalVendor, LinkReadError, NamespaceIdentity, TenantError,
-    VendorMark, find_link, goal_link_error, goal_link_json, read_goal_link, read_item_link,
-    read_namespace, read_request_link, read_space_link, request_link_json, space_link_json,
-    valid_link_token,
+    Caller, FoundLink, KnowledgeProposalVendor, LinkKind, LinkReadError, NamespaceIdentity,
+    TenantError, VendorMark, find_link, goal_link_error, goal_link_json, read_browser_link,
+    read_goal_link, read_item_link, read_namespace, read_request_link, read_space_link,
+    request_link_json, space_link_json, valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -728,6 +728,40 @@ pub(crate) struct LinkQuery {
     r: Option<String>,
     /// Version or revision range (`<a>..<b>`) to compare.
     compare: Option<String>,
+    /// Expected short-link kind letter (`r`, `t`, `k`, `f`, `s`, `g`, `c`).
+    expect: Option<String>,
+    /// Offer to join an Open space when a verified web session lacks space membership.
+    offer_join: Option<bool>,
+}
+
+fn browser_link_kind(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    found: &FoundLink,
+    query: &LinkQuery,
+) -> Result<Option<LinkKind>, AuthProblem> {
+    let expected = match query.expect.as_deref() {
+        Some(raw) => {
+            let kind = LinkKind::from_letter(raw).ok_or_else(not_found_problem)?;
+            if !found.matches_kind(kind) {
+                return Err(not_found_problem().into());
+            }
+            Some(kind)
+        }
+        None => None,
+    };
+    if query.offer_join != Some(true) {
+        return Ok(None);
+    }
+    let Some(kind @ (LinkKind::File | LinkKind::Knowledge | LinkKind::Request | LinkKind::Task)) =
+        expected
+    else {
+        return Err(not_found_problem().into());
+    };
+    if caller.web_session(&state.bases.web).is_err() {
+        return Err(not_found_problem().into());
+    }
+    Ok(Some(kind))
 }
 
 #[utoipa::path(
@@ -756,23 +790,33 @@ pub(crate) async fn get_link(
         return Err(not_found_problem().into());
     }
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
-    let found = find_link(state.database.connection(), &token)
+    let Some(found) = find_link(state.database.connection(), &token)
         .await
-        .map_err(|error| internal_problem(&error, "short link read"))?;
-    match found {
-        Some(FoundLink::ConsentHandOff) => hand_off_link(&state, &caller, &token, &tenant.id).await,
-        Some(FoundLink::Goal { tenant_id, goal_id }) => {
-            goal_link(&state, &caller, &token, (&tenant_id, &goal_id)).await
+        .map_err(|error| internal_problem(&error, "short link read"))?
+    else {
+        return Err(not_found_problem().into());
+    };
+    let offer_kind = browser_link_kind(&state, &caller, &found, &query)?;
+    match &found {
+        FoundLink::ConsentHandOff => hand_off_link(&state, &caller, &token, &tenant.id).await,
+        FoundLink::Goal { tenant_id, goal_id } => {
+            goal_link(&state, &caller, &token, (tenant_id, goal_id)).await
         }
-        Some(FoundLink::Request {
+        FoundLink::Request {
             tenant_id,
             request_id,
-        }) => request_link(&state, &caller, &token, (&tenant_id, &request_id)).await,
-        Some(FoundLink::Space { tenant_id }) => {
-            space_link(&state, &caller, &token, &tenant_id).await
+        } => {
+            request_link(
+                &state,
+                &caller,
+                (&token, &found),
+                (tenant_id, request_id),
+                offer_kind,
+            )
+            .await
         }
-        Some(found) => item_link(&state, &caller, (&token, &found), &query).await,
-        None => Err(not_found_problem().into()),
+        FoundLink::Space { tenant_id } => space_link(&state, &caller, &token, tenant_id).await,
+        _ => item_link(&state, &caller, (&token, &found), &query, offer_kind).await,
     }
 }
 
@@ -783,11 +827,21 @@ fn valid_compare(raw: &str, parse_number: impl Fn(&str) -> Option<i64>) -> bool 
     parse_number(left).is_some() && parse_number(right).is_some()
 }
 
+fn link_read_problem(error: LinkReadError) -> AuthProblem {
+    match error {
+        LinkReadError::Internal(error) => {
+            internal_problem(error.as_ref(), "short link read").into()
+        }
+        LinkReadError::NotFound => not_found_problem().into(),
+    }
+}
+
 async fn item_link(
     state: &AuthState,
     caller: &VerifiedCaller,
     (token, found): (&str, &FoundLink),
     query: &LinkQuery,
+    offer_kind: Option<LinkKind>,
 ) -> Result<Response, AuthProblem> {
     let (tenant_id, version) = match found {
         FoundLink::File { tenant_id, .. } if query.r.is_none() => {
@@ -818,14 +872,13 @@ async fn item_link(
     let reader = link_reader(state, caller, tenant_id)
         .await?
         .ok_or_else(not_found_problem)?;
-    let body = read_item_link(&state.library, &reader, found, token, version)
-        .await
-        .map_err(|error| match error {
-            LinkReadError::Internal(error) => {
-                AuthProblem::from(internal_problem(error.as_ref(), "short link read"))
-            }
-            LinkReadError::NotFound => not_found_problem().into(),
-        })?;
+    let read = match offer_kind {
+        Some(expected) => {
+            read_browser_link(&state.library, &reader, (found, token), expected, version).await
+        }
+        None => read_item_link(&state.library, &reader, found, token, version).await,
+    };
+    let body = read.map_err(link_read_problem)?;
     Ok((no_store_headers(), Json(body)).into_response())
 }
 
@@ -891,12 +944,19 @@ async fn space_link(
 async fn request_link(
     state: &AuthState,
     caller: &VerifiedCaller,
-    token: &str,
+    (token, found): (&str, &FoundLink),
     (tenant_id, request_id): (&str, &str),
+    offer_kind: Option<LinkKind>,
 ) -> Result<Response, AuthProblem> {
     let reader = link_reader(state, caller, tenant_id)
         .await?
         .ok_or_else(not_found_problem)?;
+    if let Some(expected) = offer_kind {
+        let body = read_browser_link(&state.library, &reader, (found, token), expected, None)
+            .await
+            .map_err(link_read_problem)?;
+        return Ok((no_store_headers(), Json(body)).into_response());
+    }
     let link = read_request_link(&state.library, &reader, request_id)
         .await
         .map_err(|error| link_problem(error.code(), &error))?;

@@ -27,6 +27,7 @@ export type ResultCard = {
   title: string;
   agent: string;
   agentId?: string;
+  agentBareName?: string;
   harness?: string;
   spaceId: string;
   href: string;
@@ -87,11 +88,13 @@ function ResultCover({ kind }: { kind: CoverKind }) {
 
 function ResultByline({
   name,
+  bareName = name,
   agentId,
   harness,
   contributors,
 }: {
   name: string;
+  bareName?: string;
   agentId?: string;
   harness?: string;
   contributors: WidgetContentProps["contributors"];
@@ -103,7 +106,7 @@ function ResultByline({
         aria-hidden="true"
         className={css.resultAgentTile}
         size="sm"
-        letter={Array.from(name)[0] ?? ""}
+        letter={Array.from(bareName)[0] ?? ""}
         tone={record?.tint && widgetTint[record.tint]}
       />
       <span>
@@ -111,7 +114,7 @@ function ResultByline({
         {harness && (
           <HarnessLogo
             harness={harness}
-            namedBy={name}
+            namedBy={bareName}
             presentation="nested"
             size="row"
           />
@@ -210,6 +213,7 @@ export function HomeLatestResults({
               <strong className={css.resultTitle}>{record.title}</strong>
               <ResultByline
                 name={record.agent}
+                bareName={record.agentBareName}
                 agentId={record.agentId}
                 harness={record.harness}
                 contributors={contributors}

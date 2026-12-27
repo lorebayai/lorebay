@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -13,7 +14,6 @@ import type {
   TaskLiveScene,
 } from "../../views/spaces/outlines/task-live-view/model";
 import { initials } from "../../views/people/members/model";
-import { verbForRequest } from "./inbox-projection";
 import {
   age,
   projectTested,
@@ -70,24 +70,38 @@ export function waitingItem(request: OutlineRequest) {
   };
 }
 
-export function decided({ kind, resolution, decided_by }: OutlineRequest) {
-  const mark =
-    (resolution && verbForRequest({ kind }, resolution.decision)) ?? "Resolved";
+export function decided(
+  { kind, resolution, decided_by }: OutlineRequest,
+  t: Translate,
+) {
+  const decision = resolution?.decision;
+  const decisionKey =
+    kind === "question" && decision === "decline_request"
+      ? "decline_request_question"
+      : (decision ?? "");
+  const mark = decision
+    ? t("web.tasks.taskPage.liveDecisionMark", { decision: decisionKey })
+    : t("web.tasks.taskPage.liveResolved");
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
-    // An approval's outcome only repeats its verb, so the action names it.
-    answer: resolution?.outcome === mark ? undefined : resolution?.outcome,
+    answer: resolution?.outcome_bare ? undefined : resolution?.outcome,
   };
 }
 
-function elapsed(from: string, to: number) {
+function elapsed(from: string, to: number, locale: string) {
+  const fmt = readerFormats(locale);
   // Rounded up to a minute, as the card's age is.
   const minutes = Math.max(1, Math.floor((to - Date.parse(from)) / 60_000));
   const hours = Math.floor(minutes / 60);
-  if (hours >= 24) return `${String(Math.floor(hours / 24))} d`;
-  if (hours > 0) return `${String(hours)} h ${String(minutes % 60)} min`;
-  return `${String(minutes)} min`;
+  if (hours >= 24) return fmt.age(minutes);
+  if (hours > 0) {
+    const remainder = minutes % 60;
+    return remainder > 0
+      ? `${fmt.age(hours * 60)} ${fmt.age(remainder)}`
+      : fmt.age(hours * 60);
+  }
+  return fmt.age(minutes);
 }
 
 function moment(at: string, { locale, timeZone, now }: TaskClock) {
@@ -194,11 +208,14 @@ function shelfFiles(
     );
 }
 
-export function requestWording({ words, verb }: OutlineRequest) {
+export function requestWording({ words, verb }: OutlineRequest, t: Translate) {
   if (words && "question" in words) return words.question;
   if (words && "action" in words) return words.action;
-  if (words && "version" in words)
-    return `Review version ${String(words.version)}`;
+  if (words && "version" in words) {
+    return t("web.tasks.taskPage.liveReviewVersion", {
+      version: words.version,
+    });
+  }
   return verb;
 }
 
@@ -208,12 +225,16 @@ interface Named {
   harness?: string;
 }
 
-function liveAgent(task: TaskSummary): Named {
-  const { name, harness } = taskAgent(task);
-  return name ? { name, harness } : { name: task.person };
+function liveAgent(t: Translate, task: TaskSummary, reader: string): Named {
+  const { name, harness, sponsor } = taskAgent(task);
+  return name
+    ? { name: agentName(t, name, sponsor, reader), harness }
+    : { name: task.person };
 }
 
 function record(
+  t: Translate,
+  reader: string,
   row: OutlineObject,
   agent: Named,
   clock: TaskClock,
@@ -221,6 +242,7 @@ function record(
   testedVersion: number | undefined,
   requestHref: (key: string) => string | undefined,
 ): TaskLiveRecord | undefined {
+  const fmt = readerFormats(clock.locale, clock.timeZone);
   const base = {
     id: recordKey(row),
     revision: row.result_version ?? 1,
@@ -235,31 +257,45 @@ function record(
         kind: "event",
         key: row.record.key ?? undefined,
         keyHref: row.record.key ? requestHref(row.record.key) : undefined,
-        ...actorOf(requester(row.record, agent)),
-        title: requestWording(row.record),
-        mark: isReview(row.record)
-          ? "Review asked"
-          : row.record.words && "action" in row.record.words
-            ? "Approval asked"
-            : "Question asked",
+        ...actorOf(
+          requester(
+            t,
+            reader,
+            row.record,
+            agent,
+            t("web.tasks.taskPage.formerMember"),
+          ),
+        ),
+        title: requestWording(row.record, t),
+        mark: t("web.tasks.taskPage.liveRequestMark", {
+          kind: isReview(row.record)
+            ? "review"
+            : row.record.words && "action" in row.record.words
+              ? "approval"
+              : row.record.kind === "knowledge" ||
+                  (row.record.words && "proposals" in row.record.words)
+                ? "knowledge"
+                : "question",
+        }),
       };
     case "outcome": {
       // A withdrawn request closes with nothing decided and no one to name.
       if (!row.record.resolution) return undefined;
-      const asked = requestWording(row.record);
-      const { mark, by, answer } = decided(row.record);
+      const asked = requestWording(row.record, t);
+      const { mark, by, answer } = decided(row.record, t);
+      const detailParts = [
+        answer && `“${asked}”`,
+        row.record.resolution.channel,
+      ].filter((part): part is string => Boolean(part));
       return {
         ...base,
         kind: "answer",
         key: row.record.key ?? undefined,
         keyHref: row.record.key ? requestHref(row.record.key) : undefined,
-        ...actorOf({ name: by ?? "Former member" }),
+        ...actorOf({ name: by ?? t("web.tasks.taskPage.formerMember") }),
         title: answer ?? asked,
         mark,
-        detail:
-          [answer && `“${asked}”`, row.record.resolution.channel]
-            .filter(Boolean)
-            .join(" · ") || undefined,
+        detail: detailParts.length ? fmt.list(detailParts, "dot") : undefined,
       };
     }
     case "request_link":
@@ -268,23 +304,24 @@ function record(
         kind: "event",
         key: row.record,
         keyHref: requestHref(row.record),
-        title: `Sign-in asked in ${row.record}`,
+        title: t("web.tasks.taskPage.liveSignInAsked", { key: row.record }),
       };
-    case "decision":
+    case "decision": {
+      const detailParts = [
+        row.record.reason,
+        row.record.alternatives_ruled_out &&
+          t("web.tasks.taskPage.liveRuledOut", {
+            value: row.record.alternatives_ruled_out,
+          }),
+      ].filter((part): part is string => Boolean(part));
       return {
         ...base,
         kind: "decision",
         title: row.record.choice,
-        detail:
-          [
-            row.record.reason,
-            row.record.alternatives_ruled_out &&
-              `Ruled out: ${row.record.alternatives_ruled_out}`,
-          ]
-            .filter(Boolean)
-            .join(" · ") || undefined,
+        detail: detailParts.length ? fmt.list(detailParts, "dot") : undefined,
         deadEnd: row.record.dead_ends ?? undefined,
       };
+    }
     case "verification":
       return {
         ...base,
@@ -301,15 +338,26 @@ function record(
     case "verification_outcome": {
       const { note, pass, evidence, by } = row.record;
       const check = checks.get(checkKey(row.result_version, row.item_key));
+      const mark = t("web.tasks.taskPage.liveCheckMark", {
+        pass: pass ? "yes" : "no",
+      });
+      const detailParts = [check && note, evidence].filter(
+        (part): part is string => Boolean(part),
+      );
       return {
         ...base,
         kind: "check",
         key: row.item_key,
-        ...actorOf({ name: by.name, harness: by.vendor?.name }),
-        title: check ?? note ?? (pass ? "Passed" : "Failed"),
-        mark: pass ? "Passed" : "Failed",
-        detail:
-          [check && note, evidence].filter(Boolean).join(" · ") || undefined,
+        ...actorOf({
+          name:
+            by.kind === "agent"
+              ? agentName(t, by.name, by.sponsor, reader)
+              : by.name,
+          harness: by.vendor?.name,
+        }),
+        title: check ?? note ?? mark,
+        mark,
+        detail: detailParts.length ? fmt.list(detailParts, "dot") : undefined,
       };
     }
     case "result":
@@ -317,13 +365,22 @@ function record(
         ...base,
         kind: "event",
         ...actorOf({
-          name: row.record.agent_name,
+          name: agentName(
+            t,
+            row.record.agent_name,
+            row.record.agent_sponsor,
+            reader,
+          ),
           harness: row.record.agent_vendor?.name,
         }),
         title:
           row.record.result.headline ??
-          `Version ${String(row.record.version)} of the result`,
-        mark: `Version ${String(row.record.version)}`,
+          t("web.tasks.taskPage.liveResultVersion", {
+            version: row.record.version,
+          }),
+        mark: t("web.tasks.taskPage.versionLabel", {
+          version: row.record.version,
+        }),
       };
     case "verdict":
       return {
@@ -342,7 +399,12 @@ function record(
         // A file record opens the version it saved, not the result's.
         revision: row.record.version ?? 1,
         ...actorOf({
-          name: row.record.agent_name,
+          name: agentName(
+            t,
+            row.record.agent_name,
+            row.record.agent_sponsor,
+            reader,
+          ),
           harness: row.record.agent_vendor?.name,
         }),
         title: row.record.title,
@@ -351,7 +413,9 @@ function record(
           row.kind === "link_status"
             ? row.record.link?.status
             : row.record.version && row.record.version > 1
-              ? `Version ${String(row.record.version)}`
+              ? t("web.tasks.taskPage.versionLabel", {
+                  version: row.record.version,
+                })
               : undefined,
         detail: row.record.summary,
       };
@@ -400,6 +464,8 @@ export interface OpenChapter {
 }
 
 function sceneChapters(
+  t: Translate,
+  reader: string,
   index: Outline | null,
   open: OpenChapter,
   agent: Named,
@@ -444,7 +510,16 @@ function sceneChapters(
             : undefined,
         records: own.flatMap(
           (row) =>
-            record(row, agent, clock, checks, testedVersion, requestHref) ?? [],
+            record(
+              t,
+              reader,
+              row,
+              agent,
+              clock,
+              checks,
+              testedVersion,
+              requestHref,
+            ) ?? [],
         ),
         notes: own.flatMap((row) =>
           row.kind === "open_note" ? [row.record.text] : [],
@@ -460,7 +535,7 @@ function sceneChapters(
     ...chapters,
     {
       id: String(latest),
-      title: headline ?? "Starting",
+      title: headline ?? t("web.tasks.taskPage.liveStarting"),
       time: at ? moment(at, clock) : "",
       href: chapterHref(latest),
       records: [],
@@ -471,6 +546,8 @@ function sceneChapters(
 }
 
 function questions(
+  t: Translate,
+  reader: string,
   task: TaskDetail,
   requests: readonly OutlineRequest[],
   agent: Named,
@@ -478,9 +555,15 @@ function questions(
   taskHref: string,
 ): TaskLiveQuestion[] {
   return requests.map((request) => {
-    const asker = requester(request, agent);
+    const asker = requester(
+      t,
+      reader,
+      request,
+      agent,
+      t("web.tasks.taskPage.formerMember"),
+    );
     const words = request.words;
-    const title = requestWording(request);
+    const title = requestWording(request, t);
     return {
       id: request.id,
       version: boundVersion(request),
@@ -490,7 +573,8 @@ function questions(
       short: title,
       asker: asker.name,
       askerHarness: asker.harness,
-      answerer: request.waits_on?.name ?? "Not assigned yet",
+      answerer:
+        request.waits_on?.name ?? t("web.tasks.taskPage.notAssignedYet"),
       answererId: request.waits_on?.id,
       age: age(request.created_at, clock),
       why: (words && "why" in words ? words.why : undefined) ?? "",
@@ -506,19 +590,46 @@ function questions(
 
 /** The agents the page names; the view draws each as a tile, anyone else as a person. */
 export function namedAgents(
+  t: Translate,
+  reader: string,
   task: TaskDetail,
   index: Outline | null,
   body: Outline | null,
 ) {
   const tasks = [task, ...(index?.header?.children ?? [])];
   const rows = [index, body].flatMap((outline) => outline?.objects ?? []);
-  return [
-    ...tasks.map((each) => taskAgent(each).name),
-    ...(index?.header?.waits ?? []).map((wait) => wait.requester_agent_name),
-    ...rows.map((row) =>
-      row.kind === "request" ? row.record.requester_agent_name : null,
-    ),
-  ].flatMap((name) => name ?? []);
+  const asks = [
+    ...(index?.header?.waits ?? []),
+    ...rows.flatMap((row) => (row.kind === "request" ? [row.record] : [])),
+  ];
+  type Agent = ReturnType<typeof taskAgent>;
+  const agents = [
+    ...tasks.map(taskAgent),
+    ...asks.flatMap(({ asker }) => (asker?.kind === "agent" ? [asker] : [])),
+    ...rows.flatMap<Pick<Agent, "name" | "sponsor">>((row) => {
+      switch (row.kind) {
+        case "result":
+        case "file":
+        case "link_status":
+          return [
+            { name: row.record.agent_name, sponsor: row.record.agent_sponsor },
+          ];
+        case "verification_outcome": {
+          const { kind, name, sponsor } = row.record.by;
+          return kind === "agent" ? [{ name, sponsor }] : [];
+        }
+        default:
+          return [];
+      }
+    }),
+  ];
+  return Object.fromEntries(
+    agents.flatMap(({ name, sponsor }) => {
+      if (!name) return [];
+      const label = agentName(t, name, sponsor, reader);
+      return [[label, { name: label, bareName: name, tint: 1 as const }]];
+    }),
+  );
 }
 
 /** A result's review is decided on the task, not in the live view. */
@@ -532,6 +643,8 @@ export function boundVersion({ decisions }: OutlineRequest) {
 }
 
 function children(
+  t: Translate,
+  reader: string,
   task: TaskDetail,
   index: Outline | null,
   open: OpenChapter,
@@ -559,13 +672,14 @@ function children(
                 ? "Done"
                 : "Working",
     chapter: String(planned.get(child.task_id) ?? ""),
-    ...actorOf(liveAgent(child)),
+    ...actorOf(liveAgent(t, child, reader)),
     waitingOn: child.waiting_request?.waits_on?.name,
     href: taskHref(child.key),
   }));
 }
 
 function proposal(
+  t: Translate,
   task: TaskDetail,
   index: Outline | null,
   href: string,
@@ -579,10 +693,10 @@ function proposal(
     id: request.id,
     taskId: task.task_id,
     spaceId: task.space.id,
-    title: "Knowledge change",
+    title: t("web.tasks.taskPage.liveProposalTitle"),
     target: first.target.key,
     effect: first.difference.join(" "),
-    approver: request.waits_on?.name ?? "Not assigned yet",
+    approver: request.waits_on?.name ?? t("web.tasks.taskPage.notAssignedYet"),
     chapter: "",
     targetHref: href,
     handoffHref: request.key ? requestHref(request.key) : undefined,
@@ -598,7 +712,9 @@ function faces(
   const rank = ({ id, role }: Person) =>
     addressed.has(id) ? 0 : role === "viewer" ? 2 : 1;
   return [...people]
-    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
     .map((person) => ({
       id: person.id,
       name: person.name,
@@ -658,8 +774,10 @@ export function projectLiveScene({
         detail.state === task.state &&
         index?.header?.draft === null));
   const testedVersion = confirmedPublished ? detail.result_version : undefined;
-  const agent = liveAgent(task);
+  const agent = liveAgent(t, task, reader);
   const chapters = sceneChapters(
+    t,
+    reader,
     index,
     open,
     agent,
@@ -698,6 +816,7 @@ export function projectLiveScene({
     agent: agent.name,
     harness: agent.harness,
     sponsor: task.person,
+    personIsAgentSponsor: taskAgent(task).sponsor?.id === task.person_id,
     viewer: task.person_id === reader ? task.person : "",
     goal: task.goal
       ? `${task.goal.key} · ${task.goal.title}`
@@ -705,16 +824,25 @@ export function projectLiveScene({
     goalHref: "",
     elapsed:
       task.started_at && task.state !== "planned"
-        ? elapsed(task.started_at, end)
+        ? elapsed(task.started_at, end, clock.locale)
         : "",
     started: task.started_at ? moment(task.started_at, clock) : "",
-    updated: `${age(task.last_activity_at, clock)} ago`,
+    updated: t("web.tasks.taskReview.ageAgo", {
+      age: age(task.last_activity_at, clock),
+    }),
     liveAge: age(latestAt ?? task.last_activity_at, clock),
     attempt: task.attempt,
     version: task.result_version || undefined,
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
     tested: task.result
-      ? projectTested(task.result.verified, agent.name, clock, agent.harness)
+      ? projectTested(
+          t,
+          reader,
+          task.result.verified,
+          agent.name,
+          clock,
+          agent.harness,
+        )
       : [],
     chapters,
     files: shelfFiles(
@@ -722,11 +850,11 @@ export function projectLiveScene({
       [...(index?.objects ?? []), ...(open.body?.objects ?? [])],
       { task, clock, download, fileHref },
     ),
-    requests: questions(task, waits, agent, clock, taskHref),
-    children: children(task, index, open, childHref),
+    requests: questions(t, reader, task, waits, agent, clock, taskHref),
+    children: children(t, reader, task, index, open, childHref),
     canSuggest: false,
     canReview: false,
-    proposal: proposal(task, index, knowledgeHref, requestHref),
+    proposal: proposal(t, task, index, knowledgeHref, requestHref),
     terminal,
     reason:
       task.failure?.reason ??

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { setupLinkSpace } from "./accounts";
 import { endpoint } from "./endpoint";
 import { spaceRole } from "./space-members";
 
@@ -42,6 +43,7 @@ export const acceptSetupLink = endpoint({
     message: z.string(),
     message_code: z.string().optional(),
     message_values: z.record(z.string(), z.unknown()).optional(),
+    spaces: z.array(setupLinkSpace).optional(),
   }),
   surface: "sign_in",
   caller: "web_session",
@@ -96,6 +98,7 @@ export const removePerson = endpoint({
     namespace: z.string(),
     person: z.string(),
     confirm: z.boolean(),
+    added_at: timestamp.optional(),
   }),
   answer: z.object({
     outcome: z.literal("done"),

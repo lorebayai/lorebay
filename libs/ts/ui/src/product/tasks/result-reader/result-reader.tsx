@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ArrowUp } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
@@ -24,6 +25,7 @@ export interface ReadingNote {
   author: string;
   /** The author's tool, drawn after their name where the label starts with it. */
   harness?: string;
+  kind?: "asks";
   label?: string;
   shortLabel?: string;
   quote?: string;
@@ -113,12 +115,11 @@ function Note({
   );
 }
 
-function byline(label: string, author: string, harness?: string) {
-  if (!harness || !label.startsWith(author)) return label;
+function authorTag(author: string, harness?: string) {
   return (
-    <>
-      <bdi>
-        {author}
+    <bdi>
+      {author}
+      {harness && (
         <span className={css.tool}>
           {/* A word joiner keeps the logo off a line of its own. */}
           {"\u2060"}
@@ -128,7 +129,16 @@ function byline(label: string, author: string, harness?: string) {
             presentation="nested"
           />
         </span>
-      </bdi>
+      )}
+    </bdi>
+  );
+}
+
+function byline(label: string, author: string, harness?: string) {
+  if (!harness || !label.startsWith(author)) return label;
+  return (
+    <>
+      {authorTag(author, harness)}
       {label.slice(author.length)}
     </>
   );
@@ -140,13 +150,16 @@ export function PassageNotes({
   number,
   tools,
   renderAuthor,
+  useReviewLine,
 }: {
   renderAuthor?: ResultReaderProps["renderAuthor"];
   notes: readonly ReadingNote[];
   version: number;
   number?: number;
   tools?: ReactNode;
+  useReviewLine?: boolean;
 }) {
+  const t = useTranslations();
   const items = notes.filter(
     ({ sinceVersion }) => !sinceVersion || sinceVersion <= version,
   );
@@ -157,48 +170,65 @@ export function PassageNotes({
           {
             author,
             harness,
+            kind,
             label,
             shortLabel,
             quote,
             quotePre,
             words,
+            reviewLine,
             date,
             age,
           },
           index,
-        ) => (
-          <Note
-            key={index}
-            author={author}
-            renderAuthor={renderAuthor}
-            age={age}
-            number={index === 0 ? number : undefined}
-            title={
-              label &&
-              (shortLabel ? (
-                <>
-                  <span className={css.fullLabel}>
-                    {byline(label, author, harness)}
-                  </span>
-                  <span className={css.shortLabel}>
-                    {byline(shortLabel, author, harness)}
-                  </span>
-                </>
-              ) : (
-                byline(label, author, harness)
-              ))
-            }
-            date={date}
-          >
-            {quote && (
-              <span className={css.quote} data-pre={quotePre || undefined}>
-                {quote}
-              </span>
-            )}
-            {words && <q>{words}</q>}
-            {index === 0 && tools}
-          </Note>
-        ),
+        ) => {
+          const asked = Boolean(useReviewLine && reviewLine);
+          const displayWords = asked ? reviewLine : words;
+          const displayDate = asked ? undefined : date;
+          const displayAge = asked ? undefined : age;
+          const title = asked
+            ? t.rich("ui.tasks.resultReader.asksYou", {
+                author,
+                v: () => authorTag(author, harness),
+              })
+            : kind === "asks"
+              ? t.rich("ui.tasks.resultReader.asks", {
+                  author,
+                  v: () => authorTag(author, harness),
+                })
+              : label &&
+                (shortLabel ? (
+                  <>
+                    <span className={css.fullLabel}>
+                      {byline(label, author, harness)}
+                    </span>
+                    <span className={css.shortLabel}>
+                      {byline(shortLabel, author, harness)}
+                    </span>
+                  </>
+                ) : (
+                  byline(label, author, harness)
+                ));
+          return (
+            <Note
+              key={index}
+              author={author}
+              renderAuthor={renderAuthor}
+              age={displayAge}
+              number={index === 0 ? number : undefined}
+              title={title}
+              date={displayDate}
+            >
+              {quote && (
+                <span className={css.quote} data-pre={quotePre || undefined}>
+                  {quote}
+                </span>
+              )}
+              {displayWords && <q>{displayWords}</q>}
+              {index === 0 && tools}
+            </Note>
+          );
+        },
       )}
     </div>
   );
@@ -220,6 +250,7 @@ export function ResultReader({
   onModeChange,
   onWhenAppeared,
 }: ResultReaderProps) {
+  const t = useTranslations();
   const [pickedMode, setPickedMode] = useState<{
     version: number;
     mode: ReadingMode;
@@ -271,25 +302,6 @@ export function ResultReader({
     return index === undefined || index < 0 ? undefined : index + 1;
   }
 
-  function focusPlace(blockId: string) {
-    const place = places[asked(blockId)];
-    if (!place || lineInBar) return place;
-    return {
-      ...place,
-      notes: place.notes.map((note) =>
-        note.reviewLine
-          ? {
-              ...note,
-              label: `${note.author} asks you:`,
-              words: note.reviewLine,
-              date: undefined,
-              age: undefined,
-            }
-          : note,
-      ),
-    };
-  }
-
   useLayoutEffect(() => {
     if (!revealEarlier.current) return;
     revealEarlier.current = false;
@@ -327,8 +339,17 @@ export function ResultReader({
 
   if (!doc) {
     return (
-      <section className={css.empty} aria-label="Result">
-        <h2>{fileId === undefined ? "No files" : "File unavailable"}</h2>
+      <section
+        className={css.empty}
+        aria-label={t("ui.tasks.resultReader.regionLabel")}
+      >
+        <h2>
+          {t(
+            fileId === undefined
+              ? "ui.tasks.resultReader.noFiles"
+              : "ui.tasks.resultReader.fileUnavailable",
+          )}
+        </h2>
         {footer}
       </section>
     );
@@ -348,24 +369,26 @@ export function ResultReader({
         <div className={css.bar}>
           <SegmentedControl
             className={css.modes}
-            aria-label="Reading mode"
+            aria-label={t("ui.tasks.resultReader.readingMode")}
             value={mode}
             onValueChange={(value) => {
               if (value === "changes" || value === "whole") changeMode(value);
             }}
           >
             <SegmentedControlItem className={css.modeItem} value="changes">
-              Changes
+              {t("ui.tasks.resultReader.changes")}
             </SegmentedControlItem>
             <SegmentedControlItem className={css.modeItem} value="whole">
-              Whole file
+              {t("ui.tasks.resultReader.wholeFile")}
             </SegmentedControlItem>
           </SegmentedControl>
         </div>
       )}
       {fileWarning && <div className={css.fileWarning}>{fileWarning}</div>}
       {unchanged && (
-        <p className={css.same}>Nothing changed from version {version - 1}</p>
+        <p className={css.same}>
+          {t("ui.tasks.resultReader.unchanged", { version: version - 1 })}
+        </p>
       )}
       {start && (
         <div className={css.documentActions}>
@@ -378,7 +401,7 @@ export function ResultReader({
               setBeginning({ token: request?.token, fileId: doc.id, mode });
             }}
           >
-            Read from the start
+            {t("ui.tasks.resultReader.readFromStart")}
           </Button>
         </div>
       )}
@@ -397,7 +420,7 @@ export function ResultReader({
         aside={
           places.length
             ? (block) => {
-                const place = focusPlace(block.id);
+                const place = places[asked(block.id)];
                 if (!place) return null;
                 return (
                   <PassageNotes
@@ -405,6 +428,7 @@ export function ResultReader({
                     notes={place.notes}
                     version={version}
                     number={numberOf(block.id)}
+                    useReviewLine={!lineInBar}
                     tools={
                       onWhenAppeared &&
                       block.kind === "answer" && (
@@ -416,7 +440,7 @@ export function ResultReader({
                             onWhenAppeared(block.id);
                           }}
                         >
-                          When did this appear?
+                          {t("ui.tasks.resultReader.whenAppeared")}
                         </Button>
                       )
                     }

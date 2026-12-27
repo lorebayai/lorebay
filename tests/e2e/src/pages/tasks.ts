@@ -312,7 +312,7 @@ export class TaskPage {
     { questionKey, approvalKey }: { questionKey: string; approvalKey: string },
     container: Page | Locator = this.page,
   ): Promise<void> {
-    const status = `Waiting on you.*${questionKey} · Question · Asked .* · 1 more request waiting`;
+    const status = `Waiting on \u2068you\u2069.*${questionKey} · Question · Asked .* · 1 more request waiting`;
     await expect(container.locator("[data-task-status]").first()).toContainText(
       new RegExp(status),
     );
@@ -377,8 +377,31 @@ export class TaskPage {
 
   private async openMenu(title: string): Promise<void> {
     await this.page
-      .getByRole("button", { name: `More for ${title}`, exact: true })
+      .getByRole("button", {
+        name: `More for \u2068${title}\u2069`,
+        exact: true,
+      })
       .click();
+  }
+
+  async sendOffer(
+    title: string,
+    username: string,
+    note: string,
+  ): Promise<void> {
+    await this.openMenu(title);
+    await this.page.getByRole("menuitem", { name: "Give to someone…" }).click();
+    await this.page
+      .getByRole("button", { name: "Choose a person", exact: true })
+      .click();
+    await this.page
+      .getByRole("option")
+      .filter({ hasText: `@${username}` })
+      .click();
+    await this.page
+      .getByRole("textbox", { name: "Note (optional)" })
+      .fill(note);
+    await this.page.getByRole("button", { name: "Send offer" }).click();
   }
 
   private cancelItem(): Locator {

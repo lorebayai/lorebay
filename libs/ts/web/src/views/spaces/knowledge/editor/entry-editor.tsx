@@ -276,6 +276,44 @@ function ConflictSection({
   );
 }
 
+function RemovedSection({
+  removed: { who, date },
+  phone,
+  onKeepAsNew,
+}: {
+  removed: { who?: string; date?: string };
+  phone: boolean;
+  onKeepAsNew: () => void;
+}) {
+  const t = useTranslations();
+  const heading = t("web.library.editor.removedHeading");
+  const size = phone ? "page-action" : "lg";
+  return (
+    <section className={css.conflict} aria-label={heading} role="alert">
+      <h2>{heading}</h2>
+      <p>
+        {t.rich("web.library.editor.removedBody", {
+          hasWho: who ? "yes" : "no",
+          hasDate: date ? "yes" : "no",
+          who: who ?? "",
+          date: date ?? "",
+          person: (chunks) => (
+            <span className={css.inlinePerson}>
+              {who && <Face name={who} />}
+              <bdi>{chunks}</bdi>
+            </span>
+          ),
+        })}
+      </p>
+      <div className={css.decisionActions} data-phone={phone || undefined}>
+        <Button size={size} variant="primary" onClick={onKeepAsNew}>
+          {t("web.library.editor.keepAsNewEntry")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function EntryEditor({
   draft,
   spaceName,
@@ -288,6 +326,8 @@ export function EntryEditor({
   removedSecrets = 0,
   conflict,
   onResolveConflict,
+  removed,
+  onKeepAsNew,
   availableFolders,
   today,
   entryHref,
@@ -311,6 +351,8 @@ export function EntryEditor({
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  removed?: { who?: string; date?: string };
+  onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
@@ -547,6 +589,10 @@ export function EntryEditor({
           return;
         }
         if (impact.restriction) return;
+        if (removed) {
+          refuse(t("web.library.editor.resolveRemovedFirst"));
+          return;
+        }
         if (conflict) {
           refuse(t("web.library.editor.resolveConflictFirst"));
           return;
@@ -802,6 +848,16 @@ export function EntryEditor({
           })}
         </small>
       </div>
+      {removed && onKeepAsNew && (
+        <RemovedSection
+          removed={removed}
+          phone={phone}
+          onKeepAsNew={() => {
+            setRefusal(undefined);
+            onKeepAsNew();
+          }}
+        />
+      )}
       {conflict && (
         <ConflictSection
           conflict={conflict}

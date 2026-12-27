@@ -243,6 +243,7 @@ pub(super) enum SpacePersonalContextProposal {
 pub(super) enum SpaceKnowledge {
     CreatedAt,
     DeletedAt,
+    DerivedDisplayName,
     DisplayName,
     Id,
     LatestVersion,
@@ -991,6 +992,7 @@ pub(super) enum SpaceGoalFinding {
     AgentId,
     CheckId,
     CreatedAt,
+    EvidenceAgentId,
     EvidenceLink,
     EvidenceNote,
     FailingSince,

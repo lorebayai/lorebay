@@ -691,6 +691,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeleteAccount => "DeleteAccount",
         WriteOperation::DeleteAgentFile => "DeleteAgentFile",
         WriteOperation::DeleteComment => "DeleteComment",
+        WriteOperation::DeleteExpiredAccountLinks => "DeleteExpiredAccountLinks",
         WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
         WriteOperation::DeleteExpiredConsentHandOffs => "DeleteExpiredConsentHandOffs",
         WriteOperation::DeleteExpiredDeviceSignInRequests => "DeleteExpiredDeviceSignInRequests",
@@ -836,6 +837,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeleteAccount => None,
         WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
         WriteOperation::DeleteComment => Some(COMMENT_DELETED),
+        WriteOperation::DeleteExpiredAccountLinks => None,
         WriteOperation::DeleteExpiredAuthorizationCodes => None,
         WriteOperation::DeleteExpiredConsentHandOffs => None,
         WriteOperation::DeleteExpiredDeviceSignInRequests => None,
@@ -1093,6 +1095,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteAgentFile
         | WriteOperation::DeleteComment
+        | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredConsentHandOffs
         | WriteOperation::DeleteExpiredDeviceSignInRequests
@@ -1760,26 +1763,47 @@ async fn load_names(
     let columns = [File::Id, File::FileName, File::LinkTitle, File::LinkAddress];
     let files: Vec<FileRow> =
         find_rows::<space_agent_file::Entity, _, 4>(transaction, ids.get("file"), columns).await?;
-    use space_knowledge::Column as Entry;
-    let columns = [Entry::Id, Entry::Path, Entry::DisplayName];
-    let entries: Vec<(Uuid, String, Option<String>)> =
-        find_rows::<space_knowledge::Entity, _, 3>(transaction, ids.get("knowledge"), columns)
-            .await?;
     let files = files
         .into_iter()
         .filter_map(|(id, file_name, title, address)| Some((id, file_name.or(title).or(address)?)));
-    let entries = entries.into_iter().map(|(id, path, display_name)| {
-        (id, display_name_or_derived(&path, display_name.as_deref()))
-    });
+    let entries = load_knowledge_names(transaction, ids.get("knowledge")).await?;
     let tasks = tasks.values().map(|task| (task.0, task.5.clone()));
     Ok(BTreeMap::from([
         ("file", files.collect()),
-        ("knowledge", entries.collect()),
+        ("knowledge", entries),
         ("person", people.into_iter().collect()),
         ("space", spaces.into_iter().collect()),
         ("task", tasks.collect()),
         ("tenant", tenants.into_iter().collect()),
     ]))
+}
+
+async fn load_knowledge_names(
+    transaction: &DatabaseTransaction,
+    ids: Option<&BTreeSet<Uuid>>,
+) -> Result<BTreeMap<Uuid, String>> {
+    use space_knowledge::Column as Entry;
+    let columns = [
+        Entry::Id,
+        Entry::Path,
+        Entry::DisplayName,
+        Entry::DerivedDisplayName,
+    ];
+    let entries: Vec<(Uuid, String, Option<String>, Option<String>)> =
+        find_rows::<space_knowledge::Entity, _, 4>(transaction, ids, columns).await?;
+    Ok(entries
+        .into_iter()
+        .map(|(id, path, display_name, derived_display_name)| {
+            (
+                id,
+                display_name_or_derived(
+                    &path,
+                    display_name.as_deref(),
+                    derived_display_name.as_deref(),
+                ),
+            )
+        })
+        .collect())
 }
 
 /// The members of the agents the events name, in the spaces they name.

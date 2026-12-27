@@ -1,6 +1,8 @@
 use std::iter::once;
 
+use chrono::DateTime;
 use lorebay_http::SERVER_INTERNAL;
+use lorebay_messages::{TimeStyle, Value as MessageValue, message};
 use lorebay_types::encoded_record_url;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde_json::{Value, json};
@@ -8,23 +10,32 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::agent_file_stores::FileAt;
+use super::agent_files::AgentFileError;
 use super::goals::{Goal, GoalError, get_goal_by_id};
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, encode_task_id, random_link_token};
-use super::knowledge::{KnowledgeEntry, KnowledgeEntryState, read_knowledge_entry_by_id};
+use super::knowledge::{KnowledgeEntry, read_knowledge_entry_by_id};
+use super::knowledge_error::KnowledgeError;
 use super::person_requests::read_request_in_tenant;
+use super::space_access::{READ_ROLES, check_space};
 use super::space_files::{FileDetailBody, FileVersion, read_space_file_detail};
 use super::spaces::{
     SpaceIdentity, read_directory_space, read_space, space_address, space_namespace,
 };
 use super::stored::stored_id;
-use super::tasks::{TaskRead, read_task_by_id};
+use super::task_access::TaskAccessError;
+use super::tasks::{TaskError, TaskRead, read_task_by_id};
+use crate::caller_policy::space_of_target;
+use crate::members::person_join_target;
+use crate::messages;
+use crate::operation::OperationAccess;
 use crate::repository::{
     AgentFileRepository, GoalRepository, KnowledgeRepository, PersonRequestRepository,
     ShortLinkRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState, ListedSpace, PersonRequestError,
-    SHORT_LINKS_SURFACE, Space, SpaceAccessError, SpaceError, SpaceNamespace, TargetKind,
+    CallContext, CallOperation, CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState,
+    ListedSpace, OperationHandle, PersonRequestError, SHORT_LINKS_SURFACE, Space, SpaceAccessError,
+    SpaceError, SpaceNamespace, TargetKind, TenantKind, WriteOperation,
 };
 
 /// Detail string returned for every unknown, foreign, hand-off or unreadable link.
@@ -148,6 +159,33 @@ pub async fn find_link<C: ConnectionTrait>(
         Some(kind) => find_record_link(connection, kind, token).await,
         None => Ok(None),
     }
+}
+
+/// Resolves a file or Knowledge entry short link inside one tenant and space.
+pub(crate) async fn find_space_item_link<C: ConnectionTrait>(
+    connection: &C,
+    (tenant_id, space_id): (&str, &str),
+    expected_kind: &str,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    if !valid_link_token(token) {
+        return Ok(None);
+    }
+    Ok(find_link(connection, token)
+        .await?
+        .filter(|link| match link {
+            FoundLink::File {
+                tenant_id: tenant,
+                space_id: space,
+                ..
+            } => expected_kind == "f" && tenant == tenant_id && space == space_id,
+            FoundLink::Knowledge {
+                tenant_id: tenant,
+                space_id: space,
+                ..
+            } => expected_kind == "k" && tenant == tenant_id && space == space_id,
+            _ => false,
+        }))
 }
 
 async fn find_record_link<C: ConnectionTrait>(
@@ -345,9 +383,6 @@ pub async fn read_item_link(
             let entry = read_knowledge_entry_by_id(state, reader, id)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
-            if entry.state == KnowledgeEntryState::Removed {
-                return Err(LinkReadError::NotFound);
-            }
             if let Some(requested) = version
                 && entry.version.is_none_or(|latest| requested > latest)
             {
@@ -457,9 +492,26 @@ pub fn knowledge_link_value(
     if let (Some(requested), Some(latest)) = (revision, entry.version) {
         body["version"] = json!(requested);
         body["latest_version"] = json!(latest);
-        if latest > requested {
+        if entry.removed.is_none() && latest > requested {
             body["notice"] = json!(format!("A later version exists: version {latest}."));
         }
+    }
+    if let Some(removal) = &entry.removed {
+        let at = DateTime::from_timestamp_millis(removal.at)
+            .ok_or_else(|| anyhow::anyhow!("Invalid removal timestamp"))?;
+        body["notice"] = json!(
+            message!(
+                messages,
+                "knowledge-removed-by",
+                by = MessageValue::Text(removal.by.name.clone()),
+                at = MessageValue::Time {
+                    at,
+                    zone: None,
+                    style: TimeStyle::ShortDate,
+                },
+            )
+            .english()
+        );
     }
     Ok(body)
 }
@@ -518,6 +570,15 @@ pub async fn read_request_link(
             async |handle| {
                 let (request, space) =
                     read_request_in_tenant((handle, state), caller, request_id).await?;
+                if let Some(identity) = &space {
+                    check_space(
+                        OperationAccess::Read(handle),
+                        caller,
+                        &identity.id,
+                        READ_ROLES,
+                    )
+                    .await?;
+                }
                 Ok(RequestLink {
                     id: request.details.id,
                     key: request.details.key,
@@ -784,7 +845,355 @@ fn link_read_error(code: &str, error: anyhow::Error) -> LinkReadError {
     }
 }
 
+enum ReadOutcome {
+    Found(Value),
+    NotFound,
+    /// Missing space membership from an authorized read, carrying the space ID.
+    NotMember(String),
+}
+
+/// Reads a record short link for a verified browser navigation expecting `expected`.
+/// When a non-agent org member lacks membership in the record's Open space and may join it,
+/// answers a `space` join offer carrying `expected`'s link address and `join_offer: true`.
+pub async fn read_browser_link(
+    state: &LibraryState,
+    reader: &Caller,
+    (found, token): (&FoundLink, &str),
+    expected: LinkKind,
+    version: Option<i64>,
+) -> Result<Value, LinkReadError> {
+    if !found.matches_kind(expected) || found.tenant_id() != Some(reader.tenant_id.as_str()) {
+        return Err(LinkReadError::NotFound);
+    }
+    let outcome = match (expected, found) {
+        (LinkKind::Request, FoundLink::Request { request_id, .. }) => {
+            read_request_or_miss(state, reader, (request_id, token)).await?
+        }
+        (LinkKind::Task, FoundLink::Task { space_id, id, .. }) => {
+            read_task_or_miss(state, reader, (space_id, id), token).await?
+        }
+        (LinkKind::File, FoundLink::File { space_id, id, .. }) => {
+            read_file_or_miss(state, reader, (space_id, id), (token, version)).await?
+        }
+        (LinkKind::Knowledge, FoundLink::Knowledge { space_id, id, .. }) => {
+            read_knowledge_or_miss(state, reader, (space_id, id), (token, version)).await?
+        }
+        _ => return Err(LinkReadError::NotFound),
+    };
+    match outcome {
+        ReadOutcome::Found(value) => Ok(value),
+        ReadOutcome::NotFound => Err(LinkReadError::NotFound),
+        ReadOutcome::NotMember(space_id) => {
+            read_link_join_offer(state, reader, (expected, token), &space_id)
+                .await?
+                .ok_or(LinkReadError::NotFound)
+        }
+    }
+}
+
+async fn read_task_or_miss(
+    state: &LibraryState,
+    reader: &Caller,
+    (space_id, id): (&str, &str),
+    token: &str,
+) -> Result<ReadOutcome, LinkReadError> {
+    let read = match read_task_by_id(state, reader, id, None).await {
+        Ok(read) => read,
+        Err(TaskError::NotFound)
+        | Err(TaskError::Access(
+            TaskAccessError::NotFound | TaskAccessError::Space(SpaceAccessError::NotFound),
+        )) => {
+            return Ok(ReadOutcome::NotMember(space_id.to_owned()));
+        }
+        Err(error) if error.code() == SERVER_INTERNAL.code => {
+            return Err(LinkReadError::Internal(error.into()));
+        }
+        Err(_) => return Ok(ReadOutcome::NotFound),
+    };
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::Task, token);
+    Ok(ReadOutcome::Found(task_link_value(
+        &state.settings().web_base,
+        &space.namespace,
+        &read,
+        link.as_deref(),
+    )))
+}
+
+async fn read_file_or_miss(
+    state: &LibraryState,
+    reader: &Caller,
+    (space_id, id): (&str, &str),
+    (token, version): (&str, Option<i64>),
+) -> Result<ReadOutcome, LinkReadError> {
+    let at = FileAt::builder().space(space_id).file(id).build();
+    let detail = match read_space_file_detail(state, reader, at, version).await {
+        Ok(FileDetailBody::Live(detail)) => detail,
+        Ok(_) => return Ok(ReadOutcome::NotFound),
+        Err(AgentFileError::NotFound)
+        | Err(AgentFileError::Access(
+            TaskAccessError::NotFound | TaskAccessError::Space(SpaceAccessError::NotFound),
+        )) => {
+            return Ok(ReadOutcome::NotMember(space_id.to_owned()));
+        }
+        Err(error) if error.code() == SERVER_INTERNAL.code => {
+            return Err(LinkReadError::Internal(error.into()));
+        }
+        Err(_) => return Ok(ReadOutcome::NotFound),
+    };
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::File, token);
+    let task_key = detail.task.as_ref().map(|task| task.key.as_str());
+    let value = file_link_value(
+        &state.settings().web_base,
+        (&space.namespace, &detail.space),
+        (&detail.file.file, task_key),
+        (&detail.versions, version),
+        link.as_deref(),
+    )?;
+    Ok(ReadOutcome::Found(value))
+}
+
+async fn read_knowledge_or_miss(
+    state: &LibraryState,
+    reader: &Caller,
+    (space_id, id): (&str, &str),
+    (token, version): (&str, Option<i64>),
+) -> Result<ReadOutcome, LinkReadError> {
+    let entry = match read_knowledge_entry_by_id(state, reader, id).await {
+        Ok(entry) => entry,
+        Err(KnowledgeError::NotFound) | Err(KnowledgeError::Access(SpaceAccessError::NotFound)) => {
+            return Ok(ReadOutcome::NotMember(space_id.to_owned()));
+        }
+        Err(error) if error.code() == SERVER_INTERNAL.code => {
+            return Err(LinkReadError::Internal(error.into()));
+        }
+        Err(_) => return Ok(ReadOutcome::NotFound),
+    };
+    if let Some(requested) = version
+        && entry.version.is_none_or(|latest| requested > latest)
+    {
+        return Ok(ReadOutcome::NotFound);
+    }
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::Knowledge, token);
+    let value = knowledge_link_value(
+        &state.settings().web_base,
+        &space.namespace,
+        &entry,
+        version,
+        link.as_deref(),
+    )?;
+    Ok(ReadOutcome::Found(value))
+}
+
+async fn request_space_or_not_found(
+    handle: OperationHandle<'_>,
+    tenant_id: &str,
+    request_id: &str,
+) -> Result<ReadOutcome, PersonRequestError> {
+    let space = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .space_of(tenant_id, request_id)
+        .await?;
+    Ok(match space {
+        Some(id) => ReadOutcome::NotMember(id.to_string()),
+        None => ReadOutcome::NotFound,
+    })
+}
+
+async fn read_request_or_miss(
+    state: &LibraryState,
+    reader: &Caller,
+    (request_id, token): (&str, &str),
+) -> Result<ReadOutcome, LinkReadError> {
+    let target = CallTarget::Object(TargetKind::Request, request_id);
+    let result: Result<ReadOutcome, PersonRequestError> = state
+        .run_read(reader, "get_link", target, async |handle| {
+            let (request, space) = match read_request_in_tenant((handle, state), reader, request_id)
+                .await
+            {
+                Ok(pair) => pair,
+                Err(PersonRequestError::Access(SpaceAccessError::NotFound)) => {
+                    return request_space_or_not_found(handle, &reader.tenant_id, request_id).await;
+                }
+                Err(PersonRequestError::NotFound | PersonRequestError::Caller(_)) => {
+                    return Ok(ReadOutcome::NotFound);
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(identity) = &space {
+                match check_space(
+                    OperationAccess::Read(handle),
+                    reader,
+                    &identity.id,
+                    READ_ROLES,
+                )
+                .await
+                {
+                    Ok(_) => {}
+                    Err(SpaceAccessError::NotFound) => {
+                        return Ok(ReadOutcome::NotMember(identity.id.clone()));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            let namespace = space_namespace(handle.transaction(), &reader.tenant_id)
+                .await
+                .map_err(anyhow::Error::new)?;
+            let link = RequestLink {
+                id: request.details.id,
+                key: request.details.key,
+                namespace,
+                space,
+            };
+            Ok(ReadOutcome::Found(request_link_json(
+                &state.settings().web_base,
+                token,
+                link,
+            )))
+        })
+        .await;
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(error) if error.code() == SERVER_INTERNAL.code => {
+            Err(LinkReadError::Internal(error.into()))
+        }
+        Err(_) => Ok(ReadOutcome::NotFound),
+    }
+}
+
+async fn read_link_join_offer(
+    state: &LibraryState,
+    reader: &Caller,
+    (expected, token): (LinkKind, &str),
+    space_id: &str,
+) -> Result<Option<Value>, LinkReadError> {
+    if reader.is_agent() || reader.tenant_kind != TenantKind::Org {
+        return Ok(None);
+    }
+    let link = match read_joinable_space(state, reader, token, space_id).await {
+        Ok(Some(link)) => link,
+        Ok(None) => return Ok(None),
+        Err(error) => return optional_link_error(error.code(), error.into()),
+    };
+    let web = &state.settings().web_base;
+    let short_link = short_link_address(web, expected, token);
+    let mut body = space_link_value(web, Some(&short_link), &link.namespace, link.space);
+    body["join_offer"] = json!(true);
+    Ok(Some(body))
+}
+
+async fn read_joinable_space(
+    state: &LibraryState,
+    reader: &Caller,
+    token: &str,
+    space_id: &str,
+) -> Result<Option<SpaceLink>, SpaceError> {
+    let target = CallTarget::Space(space_id);
+    state
+        .run_read(reader, "get_space", target, async |handle| {
+            let link_call = CallContext {
+                caller: reader,
+                operation: CallOperation::Read("get_link"),
+                target: CallTarget::ShortLink(token),
+                space: None,
+                person_add: None,
+                new_agent: false,
+                host_kind: None,
+            };
+            if state
+                .allow_call(handle.transaction(), &link_call)
+                .await?
+                .is_err()
+            {
+                return Ok(None);
+            }
+            let ListedSpace::Open(open) =
+                read_directory_space(state, handle, reader, space_id, true).await?
+            else {
+                return Ok(None);
+            };
+            if !state.sees_open_spaces(handle.transaction(), reader).await? {
+                return Ok(None);
+            }
+            person_join_target(handle, reader, space_id).await?;
+            let join_space = space_of_target(handle.transaction(), reader, target).await?;
+            let join_call = CallContext {
+                caller: reader,
+                operation: CallOperation::Write(WriteOperation::JoinSpace),
+                target,
+                space: join_space.as_ref(),
+                person_add: None,
+                new_agent: false,
+                host_kind: None,
+            };
+            if state
+                .allow_call(handle.transaction(), &join_call)
+                .await?
+                .is_err()
+            {
+                return Ok(None);
+            }
+            let namespace = space_namespace(handle.transaction(), &reader.tenant_id).await?;
+            Ok(Some(SpaceLink {
+                namespace,
+                space: LinkedSpace::Found(open.identity),
+            }))
+        })
+        .await
+}
+
+fn optional_link_error<T>(code: &str, error: anyhow::Error) -> Result<Option<T>, LinkReadError> {
+    if code == SERVER_INTERNAL.code {
+        Err(LinkReadError::Internal(error))
+    } else {
+        Ok(None)
+    }
+}
+
+impl FoundLink {
+    pub fn matches_kind(&self, kind: LinkKind) -> bool {
+        matches!(
+            (self, kind),
+            (Self::ConsentHandOff, LinkKind::ConsentHandOff)
+                | (Self::File { .. }, LinkKind::File)
+                | (Self::Goal { .. }, LinkKind::Goal)
+                | (Self::Knowledge { .. }, LinkKind::Knowledge)
+                | (Self::Request { .. }, LinkKind::Request)
+                | (Self::Space { .. }, LinkKind::Space)
+                | (Self::Task { .. }, LinkKind::Task)
+        )
+    }
+
+    fn tenant_id(&self) -> Option<&str> {
+        match self {
+            Self::ConsentHandOff => None,
+            Self::File { tenant_id, .. }
+            | Self::Goal { tenant_id, .. }
+            | Self::Knowledge { tenant_id, .. }
+            | Self::Request { tenant_id, .. }
+            | Self::Space { tenant_id }
+            | Self::Task { tenant_id, .. } => Some(tenant_id.as_str()),
+        }
+    }
+}
+
 impl LinkKind {
+    pub fn from_letter(letter: &str) -> Option<Self> {
+        match letter {
+            "c" => Some(Self::ConsentHandOff),
+            "f" => Some(Self::File),
+            "g" => Some(Self::Goal),
+            "k" => Some(Self::Knowledge),
+            "r" => Some(Self::Request),
+            "s" => Some(Self::Space),
+            "t" => Some(Self::Task),
+            _ => None,
+        }
+    }
+
     const fn letter(self) -> &'static str {
         match self {
             Self::ConsentHandOff => "c",

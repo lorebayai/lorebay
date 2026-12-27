@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   Popover,
   PopoverContent,
@@ -19,40 +20,55 @@ export function QuestionDetails({
   children: ReactNode;
   answer?: string;
 }) {
+  const t = useTranslations();
   return (
     <Popover>
       <PopoverTrigger className={css.requestDisclosure}>
         {children}
       </PopoverTrigger>
       <PopoverContent>
-        <PopoverTitle>Question details</PopoverTitle>
+        <PopoverTitle>{t("web.tasks.taskPage.questionDetails")}</PopoverTitle>
         <div className={css.requestDetails}>
           {ask.answerer && (
             <span className={css.requestPerson}>
-              <Mark name={ask.answerer} /> Waiting on {ask.answerer}
+              <Mark name={ask.answerer} />{" "}
+              {t.rich("web.tasks.taskPage.waitingOnPersonRich", {
+                name: ask.answerer,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </span>
           )}
           {answer ? (
-            <span>Answered {answer}</span>
+            <span>{t("web.tasks.taskPage.answeredValue", { answer })}</span>
           ) : ask.options?.length ? (
             <ul>
               {ask.options.map(({ id, label, recommended }) => (
                 <li key={id}>
                   {label}
-                  {recommended && ` · recommended by ${ask.who}`}
+                  {recommended &&
+                    t("web.tasks.taskPage.recommendedBySuffix", {
+                      who: ask.who,
+                    })}
                 </li>
               ))}
-              <li>Write an answer</li>
+              {!ask.optionOnly && (
+                <li>{t("web.tasks.taskPage.writeAnAnswer")}</li>
+              )}
             </ul>
           ) : null}
+          {ask.note && <span dir="auto">{ask.note}</span>}
           {ask.meanwhile && (
             <span>
-              Meanwhile · <q>{ask.meanwhile}</q>
+              {t.rich("web.tasks.taskPage.meanwhileQuote", {
+                q: () => <q>{ask.meanwhile}</q>,
+              })}
             </span>
           )}
           {ask.fallback && (
             <span>
-              If no answer · <q>{ask.fallback}</q>
+              {t.rich("web.tasks.taskPage.ifNoAnswerQuote", {
+                q: () => <q>{ask.fallback}</q>,
+              })}
             </span>
           )}
         </div>
@@ -70,12 +86,16 @@ export function VerdictName({
   label?: string;
   channel: string;
 }) {
-  if (!channel) return <>{label}</>;
+  if (!channel) return <bdi>{label}</bdi>;
   return (
     <Popover>
-      <PopoverTrigger className={css.requestDisclosure}>{label}</PopoverTrigger>
+      <PopoverTrigger className={css.requestDisclosure}>
+        <bdi>{label}</bdi>
+      </PopoverTrigger>
       <PopoverContent>
-        <PopoverTitle>{name}</PopoverTitle>
+        <PopoverTitle>
+          <bdi>{name}</bdi>
+        </PopoverTitle>
         <PopoverDescription>{channel}</PopoverDescription>
       </PopoverContent>
     </Popover>

@@ -183,7 +183,7 @@ pub async fn get_goal_done_condition(
                             )
                     })
                     .collect::<Vec<_>>();
-                let instruction = Some("Done when each check holds:");
+                let instruction = Some("Done when, by your own check, every check below holds and you have recorded that on the goal with its evidence: a pass, or a reading that meets the target. For a check someone else decides, your recorded pass is enough. Confirmation by others comes later and is not part of this:");
                 let mut text = fit_checks(&goal, &header, &with_needs, usize::MAX, instruction);
                 if text.chars().count() > CONTEXT_CAP {
                     text = fit_checks(&goal, &header, &checks, CONTEXT_CAP, instruction);
@@ -413,14 +413,11 @@ fn plain(text: &GoalText) -> String {
 }
 
 fn bearing_check(check: &GoalCheck, day: Option<String>) -> String {
-    let mut line = format!(
-        "{} {} · {}",
-        check.key,
-        plain(&check.wording),
-        one_line(&check.state_line)
-    );
+    let state = one_line(&check.state_line);
+    let mut line = format!("{} {} · {state}", check.key, plain(&check.wording));
     if let Some(day) = day
-        && !line.ends_with(&day)
+        && !state.ends_with(&format!(" · {day}"))
+        && !state.contains(&format!(" · {day} · "))
     {
         line.push_str(&format!(" · {day}"));
     }

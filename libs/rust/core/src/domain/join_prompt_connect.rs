@@ -205,25 +205,11 @@ pub(crate) fn connect_step(
     tool: &str,
     namespace_slug: &str,
     address: &str,
-) -> String {
-    match tool {
-        "claude-app" => {
-            let words = state.settings().server_words.render(
-                ServerWordPlace::JoinPromptConnectLine,
-                &ServerWordsInput::builder()
-                    .tool(tool_name(tool))
-                    .host(&state.settings().public_url)
-                    .build(),
-            );
-            let tail = if words.is_empty() {
-                String::new()
-            } else {
-                format!("\n\n{words}")
-            };
-            format!(
-                "Open Claude's connectors. Add a connector, paste the name and MCP address below, add it, then connect.\n\nName: Lorebay · {namespace_slug}\nMCP address: {address}{tail}"
-            )
-        }
+) -> (String, Option<String>) {
+    if tool == "claude-app" {
+        return claude_app_step(state, tool, namespace_slug, address);
+    }
+    let step = match tool {
         "claude-code" => {
             let connection = claude_code_connection(namespace_slug);
             let command = add_claude_code(&connection, address);
@@ -252,5 +238,31 @@ pub(crate) fn connect_step(
                 tool_name(tool)
             )
         }
-    }
+    };
+    (step, None)
+}
+
+fn claude_app_step(
+    state: &LibraryState,
+    tool: &str,
+    namespace_slug: &str,
+    address: &str,
+) -> (String, Option<String>) {
+    let words = state.settings().server_words.render(
+        ServerWordPlace::JoinPromptConnectLine,
+        &ServerWordsInput::builder()
+            .tool(tool_name(tool))
+            .host(&state.settings().public_url)
+            .build(),
+    );
+    let tail = if words.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{words}")
+    };
+    let step = format!(
+        "Open Claude's connectors. Add a connector, paste the name and MCP address below, add it, then connect.\n\nName: Lorebay · {namespace_slug}\nMCP address: {address}{tail}"
+    );
+    let note = words.trim();
+    (step, (!note.is_empty()).then(|| note.to_owned()))
 }

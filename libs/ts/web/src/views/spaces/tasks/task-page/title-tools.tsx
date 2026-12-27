@@ -11,6 +11,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Ellipsis, History, Info, MessageSquare } from "lucide-react";
 import { useRef, useState } from "react";
 import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
+import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
 import { hasDetails, isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
 import { VersionSwitcher, resultChoices } from "./version-switcher";
@@ -35,7 +36,9 @@ export function TitleTools({
   const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
   const canCancelTask = !verdictOnly && view.canCancelTask;
-  const choices = resultChoices(view);
+  const offer = view.offer;
+  const canOffer = !verdictOnly && view.canAct ? offer?.mode : undefined;
+  const choices = resultChoices(view, t);
   const resultPage = hasDetails(view);
   const history = view.content.history;
   const lastCheckpoint = history?.at(-1);
@@ -51,6 +54,7 @@ export function TitleTools({
       phoneHistory ||
       link ||
       canCancelTask ||
+      canOffer ||
       view.supplementVerdicts,
     );
   const stop =
@@ -66,7 +70,10 @@ export function TitleTools({
           sponsor: scene.sponsor,
           sponsorName,
           isSponsor: view.isSponsor,
-          text: `Finish ${scene.key}, then stop: ${link}`,
+          text: t("web.tasks.taskPage.finishThenStopPrompt", {
+            key: scene.key,
+            link,
+          }),
         }
       : undefined;
   if (action && !stop) setAction(undefined);
@@ -109,7 +116,7 @@ export function TitleTools({
           {view.phone ? (
             <IconButton
               icon={Info}
-              label="Details"
+              label={t("web.tasks.taskPage.detailsTab")}
               size="touch"
               onClick={() => {
                 view.setDetailsOpen(true);
@@ -123,7 +130,7 @@ export function TitleTools({
                 view.setDetailsOpen(true);
               }}
             >
-              Details
+              {t("web.tasks.taskPage.detailsTab")}
             </Button>
           )}
           {!view.phone && lastCheckpoint && (
@@ -134,7 +141,7 @@ export function TitleTools({
                 view.openHistory(lastCheckpoint.number);
               }}
             >
-              History
+              {t("web.tasks.taskPage.historyLabel")}
               <Badge variant="total" size="sm" className={css.count}>
                 {view.historyPage?.total ?? history?.length}
               </Badge>
@@ -143,6 +150,7 @@ export function TitleTools({
         </>
       )}
       {(link ||
+        canOffer ||
         canCancelTask ||
         view.supplementVerdicts ||
         phoneHistory ||
@@ -153,14 +161,16 @@ export function TitleTools({
               <IconButton
                 ref={menu}
                 icon={Ellipsis}
-                label={`More for ${scene.title}`}
+                label={t("web.tasks.taskPage.moreForTask", {
+                  title: scene.title,
+                })}
                 size={view.phone ? "touch" : "md"}
                 data-task-menu=""
                 data-cancel-task={canCancelTask || undefined}
               />
             }
           />
-          <MenuContent aria-label="Task actions">
+          <MenuContent aria-label={t("web.tasks.taskPage.taskActionsLabel")}>
             {view.phone && view.resultComments && (
               <MenuItem
                 onSelect={() => {
@@ -176,7 +186,7 @@ export function TitleTools({
                   view.openHistory(phoneHistory.number);
                 }}
               >
-                History
+                {t("web.tasks.taskPage.historyLabel")}
               </MenuItem>
             )}
             {view.phone && view.canDecideResult && !view.supplementVerdicts && (
@@ -185,7 +195,7 @@ export function TitleTools({
                   view.openReview();
                 }}
               >
-                Review
+                {t("web.tasks.taskReview.reviewAct")}
               </MenuItem>
             )}
             {view.supplementVerdicts && (
@@ -195,32 +205,32 @@ export function TitleTools({
                     view.openReview();
                   }}
                 >
-                  Review
+                  {t("web.tasks.taskReview.reviewAct")}
                 </MenuItem>
                 {view.canAccept &&
-                  view.scene.word !== "Accepted" &&
-                  (view.scene.word === "Returned" ||
+                  scene.status !== "accepted" &&
+                  (scene.status === "returned" ||
                     (!view.decisionAsk &&
                       (view.scene.kind === "result" ||
                         (view.scene.kind === "delivered" &&
-                          (view.scene.word === "To review" ||
-                            view.scene.word === "No reviewer yet" ||
-                            view.scene.word === "Waiting on you"))))) && (
+                          (scene.status === "to review" ||
+                            Boolean(scene.noReviewerReason) ||
+                            scene.status === "waiting"))))) && (
                     <MenuItem
                       onSelect={() => {
                         view.showVerdictDialog("accepted");
                       }}
                     >
-                      Accept result…
+                      {t("web.tasks.taskReview.acceptResultEllipsis")}
                     </MenuItem>
                   )}
-                {view.scene.word !== "Returned" && (
+                {scene.status !== "returned" && (
                   <MenuItem
                     onSelect={() => {
                       view.showVerdictDialog("changes");
                     }}
                   >
-                    Request changes…
+                    {t("web.tasks.taskReview.requestChangesEllipsis")}
                   </MenuItem>
                 )}
                 <MenuItem
@@ -228,7 +238,7 @@ export function TitleTools({
                     view.showVerdictDialog("declined");
                   }}
                 >
-                  Decline…
+                  {t("web.tasks.taskReview.declineEllipsis")}
                 </MenuItem>
               </>
             )}
@@ -243,17 +253,29 @@ export function TitleTools({
                   }}
                 >
                   {view.isSponsor
-                    ? `Stop prompt for ${scene.agent}…`
-                    : `Ask ${sponsorName} to stop ${scene.agent}…`}
+                    ? t("web.tasks.taskPage.stopPromptMenu", {
+                        agent: scene.agent,
+                      })
+                    : t("web.tasks.taskPage.askSponsorToStopMenu", {
+                        sponsor: sponsorName,
+                        agent: scene.agent,
+                      })}
                 </MenuItem>
               )}
+            {canOffer && offer && (
+              <OfferMenuItem
+                onSelect={() => {
+                  offer.open(canOffer);
+                }}
+              />
+            )}
             {canCancelTask && (
               <MenuItem
                 onSelect={() => {
                   view.setMode("cancel");
                 }}
               >
-                Cancel task…
+                {t("web.tasks.taskPage.cancelTaskEllipsis")}
               </MenuItem>
             )}
             {link && (
@@ -273,7 +295,7 @@ export function TitleTools({
                   );
                 }}
               >
-                Copy task link
+                {t("web.tasks.taskPage.copyTaskLink")}
               </MenuItem>
             )}
           </MenuContent>
@@ -281,9 +303,9 @@ export function TitleTools({
       )}
       <VisuallyHidden role="status">
         {sent
-          ? `Question sent to ${scene.sponsor}`
+          ? t("web.tasks.taskPage.questionSentTo", { sponsor: scene.sponsor })
           : copied
-            ? "Task link copied"
+            ? t("web.tasks.taskPage.taskLinkCopied")
             : ""}
       </VisuallyHidden>
     </span>
@@ -291,11 +313,33 @@ export function TitleTools({
   return (
     <>
       {tools}
+      {offer && !verdictOnly && (
+        <>
+          <OfferAnnouncement name={offer.sentTo} />
+          <OverlayPresence selection={offer.draft}>
+            {(draft, lifecycle) => (
+              <OfferDialog
+                draft={draft}
+                lifecycle={lifecycle}
+                controls={offer}
+                phone={view.phone}
+                task={{
+                  key: scene.key,
+                  id: scene.id,
+                  space: scene.spaceId,
+                  agent: scene.agent,
+                }}
+                finalFocus={() => menu.current}
+              />
+            )}
+          </OverlayPresence>
+        </>
+      )}
       {manual && manual.link === link && (
         <ManualCopy
           key={manualAttempt}
           value={manual.value}
-          label="Task link to copy by hand"
+          label={t("web.tasks.taskPage.taskLinkCopyFallback")}
         />
       )}
       <OverlayPresence selection={stop}>
@@ -314,7 +358,10 @@ export function TitleTools({
               lifecycle={lifecycle}
               phone={shown.phone}
               sponsor={shown.sponsor}
-              subject={`Ask ${shown.sponsorName} to stop ${shown.agent}`}
+              subject={t("web.tasks.taskPage.askSponsorToStopTitle", {
+                sponsor: shown.sponsorName,
+                agent: shown.agent,
+              })}
               onClose={closeAction}
               finalFocus={() => menu.current}
               onSend={(words) => {

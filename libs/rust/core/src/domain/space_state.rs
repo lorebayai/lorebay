@@ -257,6 +257,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CreateConfirmLink
         | CreateTenant
         | DeleteAccount
+        | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredConsentHandOffs
         | DeleteExpiredDeviceSignInRequests
@@ -430,6 +431,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | CreateSetupLink
         | CreateTenant
         | DeleteAccount
+        | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredConsentHandOffs
         | DeleteExpiredDeviceSignInRequests

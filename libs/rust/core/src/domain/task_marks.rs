@@ -204,6 +204,10 @@ fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {
         &task.state_changed_agent_name,
         &mut task.state_changed_agent_mark,
     );
+    let consumer = task
+        .used_by
+        .as_ref()
+        .map(|agent| (agent.id.as_str(), &mut task.used_by_mark));
     let checks = task
         .result
         .iter_mut()
@@ -213,7 +217,7 @@ fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {
         .iter_mut()
         .chain(&mut task.blocks)
         .chain(&mut task.subtasks);
-    [agent, planner, changer]
+    [agent, planner, changer, consumer]
         .into_iter()
         .flatten()
         .chain(verified_slots(checks))

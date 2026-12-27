@@ -25,6 +25,7 @@ export type Activity = {
   id: string;
   actor?: string;
   actorType?: KindActor["type"];
+  actorInitial?: string;
   /** True when the update belongs to the viewer's account rather than an org. */
   account?: boolean;
   /** True when the viewer themselves performed this action. */
@@ -156,7 +157,7 @@ export function requestActivity(
             verb: outcome.verb,
             text: outcome.answer,
             channel: outcome.channel ?? "On the web",
-            channelCode: outcome.channel ? undefined : "web",
+            channelCode: outcome.channel === undefined ? "web" : undefined,
           }
         : undefined,
   };

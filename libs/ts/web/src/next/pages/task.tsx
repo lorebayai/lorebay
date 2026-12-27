@@ -16,9 +16,9 @@ import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { viewStateKey } from "../../shell/route-navigation";
+import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
-import { withAreas } from "../messages";
+import { Messages, withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
@@ -35,8 +35,10 @@ import {
 } from "./space-page";
 import { TaskClient } from "./task-client";
 import { TaskPanelFailure } from "./task-panel-error";
-import { canFileTask } from "./task-projection";
+import { canActInSpace, canFileTask } from "./task-projection";
 import { readTaskWaitingRequests } from "./task-request";
+import { readOfferPeople, readOfferTaker } from "./task-offer-data";
+import { TaskOfferConnect } from "./task-offer-client";
 
 export const generateMetadata = pageTitleMetadata("task");
 
@@ -77,6 +79,7 @@ async function readActiveGoals(namespace: string, space: string) {
 async function readTaskPage(
   { namespace, space, key }: TaskParams,
   focusedParam: string | undefined,
+  address: string,
 ) {
   const [page, task, timeZone] = await Promise.all([
     readSpacePage({ namespace, space }),
@@ -100,44 +103,68 @@ async function readTaskPage(
   ) {
     notFound();
   }
-  const [{ waitingRequest, waitingRequests }, focusedRaw, filingGoals] =
-    await Promise.all([
-      readTaskWaitingRequests(
-        {
+  const reader = page.namespace.person_id;
+  const canOffer =
+    reader &&
+    task.offering &&
+    canActInSpace(page.space) &&
+    page.navigation.permissions?.has("write_content");
+  const taking =
+    canOffer &&
+    task.state === "planned" &&
+    task.offer?.taken &&
+    task.offer.to.id === reader;
+  const [
+    { waitingRequest, waitingRequests },
+    focusedRaw,
+    filingGoals,
+    offerPeople,
+    offerTaker,
+  ] = await Promise.all([
+    readTaskWaitingRequests(
+      {
+        namespace: page.namespace.slug,
+        space: task.space.slug,
+        task,
+        reader: page.namespace.person_id,
+        focused: focusedKey,
+      },
+      (input) => call(getTaskRequest, input).catch(() => undefined),
+    ),
+    focusedKey
+      ? call(getPersonRequest, {
           namespace: page.namespace.slug,
           space: task.space.slug,
-          task,
-          reader: page.namespace.person_id,
-          focused: focusedKey,
-        },
-        (input) => call(getTaskRequest, input).catch(() => undefined),
-      ),
-      focusedKey
-        ? call(getPersonRequest, {
-            namespace: page.namespace.slug,
-            space: task.space.slug,
-            request: focusedKey,
-          }).catch((error: unknown) => {
-            if (
-              error instanceof WebApiError &&
-              error.kind === "problem" &&
-              (error.code === "not_found.generic" ||
-                error.status === 404 ||
-                error.status === 403)
-            ) {
-              return call(getNamespacePersonRequest, {
-                namespace: page.namespace.slug,
-                request: focusedKey,
-              }).catch(() => null);
-            }
-            throw error;
-          })
-        : undefined,
-      (page.navigation.permissions?.has("write_content") ?? false) &&
-      canFileTask(task, page.namespace.person_id, { role: page.space.role })
-        ? readActiveGoals(page.namespace.id, task.space.id)
-        : Promise.resolve([]),
-    ]);
+          request: focusedKey,
+        }).catch((error: unknown) => {
+          if (
+            error instanceof WebApiError &&
+            error.kind === "problem" &&
+            (error.code === "not_found.generic" ||
+              error.status === 404 ||
+              error.status === 403)
+          ) {
+            return call(getNamespacePersonRequest, {
+              namespace: page.namespace.slug,
+              request: focusedKey,
+            }).catch(() => null);
+          }
+          throw error;
+        })
+      : undefined,
+    (page.navigation.permissions?.has("write_content") ?? false) &&
+    canFileTask(task, page.namespace.person_id, { role: page.space.role })
+      ? readActiveGoals(page.namespace.id, task.space.id)
+      : Promise.resolve([]),
+    canOffer
+      ? readOfferPeople(
+          address,
+          { namespace: page.namespace.id, space: task.space.id },
+          reader,
+        )
+      : undefined,
+    taking ? readOfferTaker(address, page.namespace, task.space) : undefined,
+  ]);
   if (focusedKey && !focusedRaw) notFound();
   if (
     focusedRaw &&
@@ -152,6 +179,7 @@ async function readTaskPage(
   }
   const knowledgeProposal =
     focusedRaw != null && isKnowledgeProposal(focusedRaw);
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const knowledge =
     focusedRaw && knowledgeProposal && focusedRaw.status === "pending"
       ? await readKnowledgeBatch(
@@ -173,7 +201,9 @@ async function readTaskPage(
               return {
                 detail:
                   error.detail ??
-                  "Lorebay couldn’t load the decision’s review. Try again.",
+                  t("web.tasks.taskPage.loadDecisionReviewFailed", {
+                    brand: t("brand"),
+                  }),
               };
             throw error;
           })
@@ -187,7 +217,6 @@ async function readTaskPage(
     notFound();
   }
   const now = Date.now();
-  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const focusedRequest =
     focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
       ? projectFocusedRequest(t, focusedRaw, {
@@ -222,6 +251,8 @@ async function readTaskPage(
     focusedRequest,
     verdictNotMe,
     filingGoals,
+    offerPeople,
+    offerTaker,
     clock: { locale, now, timeZone },
   } as const;
 }
@@ -255,7 +286,11 @@ export async function TaskRoute({
       params,
       searchParams,
     ]);
-    return readTaskPage(resolvedParams, words(resolvedSearch?.request));
+    return readTaskPage(
+      resolvedParams,
+      words(resolvedSearch?.request),
+      address,
+    );
   });
   if (result.kind === "failed")
     return layout === "panel" ? (
@@ -280,6 +315,8 @@ export async function TaskRoute({
     focusedRequest,
     verdictNotMe,
     filingGoals,
+    offerPeople,
+    offerTaker,
     clock,
   } = result.value;
   redirectToCurrentSpace(address, "task", await params, space);
@@ -315,6 +352,25 @@ export async function TaskRoute({
         focusedRequest={focusedRequest}
         verdictNotMe={verdictNotMe}
         filingGoals={filingGoals}
+        offerPeople={offerPeople}
+        offerTaker={offerTaker?.kind}
+        offerConnect={
+          offerTaker?.kind === "connect" && (
+            <Messages areas={["web.connectAi"]}>
+              <TaskOfferConnect
+                data={offerTaker.data}
+                webBase={host.bases.web}
+                computerAddress={basedRouteHref(host.bases.web, "task", {
+                  namespace: namespace.slug,
+                  space: space.slug,
+                  key: task.key,
+                })}
+                released={navigation.released}
+                restrictedTo={navigation.restrictedTo}
+              />
+            </Messages>
+          )
+        }
         clock={clock}
       />
     </>
@@ -323,14 +379,16 @@ export async function TaskRoute({
 
 export default withAreas(
   [
-    "web.comments",
+    "comments",
     "ui.diffView",
     "ui.files",
-    "goals",
+    "ui.goals",
     "knowledge",
+    "web.requestPages",
     "requests",
-    "spaces",
-    "web.tasks",
+    "web.spaces",
+    "tasks",
+    "web.taskOffer",
   ],
   TaskPage,
 );

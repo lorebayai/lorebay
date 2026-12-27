@@ -226,6 +226,8 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long, help = "Confirm without a prompt")]
         yes: bool,
+        #[arg(long, help = "Print the step-up link without waiting")]
+        no_wait: bool,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
@@ -376,7 +378,7 @@ pub(crate) struct GoalPlan {
 pub(crate) struct GoalRound {
     #[command(flatten)]
     pub target: GoalReference,
-    #[arg(long, help = "One-line summary of what this round did")]
+    #[arg(long, help = "One-line summary of what you do now")]
     pub headline: String,
     #[arg(
         long,
@@ -1094,6 +1096,8 @@ pub(crate) enum PersonRequestCommand {
         person_request: String,
         #[arg(long, help = "Confirm without a prompt")]
         yes: bool,
+        #[arg(long, help = "Print the step-up link without waiting")]
+        no_wait: bool,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },

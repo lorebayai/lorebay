@@ -308,7 +308,7 @@ async fn agent_namespace_boundary(
 }
 
 async fn require_agent_work_space(state: &AuthState, caller: &Caller) -> Result<(), AuthProblem> {
-    if let Some(notice) = lorebay_core::consume_departure_notice(&state.library, caller)
+    if let Some(notice) = lorebay_core::read_departure_notice(&state.library, caller)
         .await
         .map_err(|error| internal_problem(error.as_ref(), "departure notice"))?
     {

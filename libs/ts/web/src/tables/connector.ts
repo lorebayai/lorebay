@@ -1,4 +1,5 @@
 import type { ConnectorDiagramCopy } from "@lorebay/ui/connector-diagrams";
+import type { Translate } from "@lorebay/ui/messages";
 
 export const connectorTools = ["claude-app"] as const;
 export type ConnectorTool = (typeof connectorTools)[number];
@@ -41,12 +42,45 @@ const connectorAliases: Readonly<Record<string, ConnectorTool>> = {
   claude: "claude-app",
 };
 
-export function readConnectorCopy(tool: string): ConnectorCopy | undefined {
+function localizedConnectorCopy(
+  tool: ConnectorTool,
+  t: Translate,
+): ConnectorCopy {
+  const brand = t("brand");
+  return {
+    title: t("web.agentPages.connector.claudeTitle", { brand }),
+    name: brand,
+    settings: connectorCopy[tool].settings,
+    diagrams: {
+      app: t("web.agentPages.connector.claudeApp"),
+      settings: t("web.agentPages.connector.claudeSettings"),
+      connectors: t("web.agentPages.connector.claudeConnectors"),
+      open: t("web.agentPages.connector.claudeOpen"),
+      dialog: t("web.agentPages.connector.claudeDialog"),
+      nameLabel: t("web.agentPages.connector.claudeNameLabel"),
+      addressLabel: t("web.agentPages.connector.claudeAddressLabel"),
+      add: t("web.agentPages.connector.claudeAdd"),
+      openCaption: t("web.agentPages.connector.claudeOpenCaption"),
+      addCaption: t("web.agentPages.connector.claudeAddCaption"),
+      openAlt: t("web.agentPages.connector.claudeOpenAlt"),
+      addAlt: t("web.agentPages.connector.claudeAddAlt", { brand }),
+      addWithoutAddressAlt: t(
+        "web.agentPages.connector.claudeAddWithoutAddressAlt",
+        { brand },
+      ),
+    },
+  };
+}
+
+export function readConnectorCopy(
+  tool: string,
+  t?: Translate,
+): ConnectorCopy | undefined {
   const key = Object.hasOwn(connectorAliases, tool)
     ? connectorAliases[tool]
     : tool;
   if (!key) return undefined;
-  return Object.hasOwn(connectorCopy, key)
-    ? connectorCopy[key as ConnectorTool]
-    : undefined;
+  if (!Object.hasOwn(connectorCopy, key)) return undefined;
+  const matched = key as ConnectorTool;
+  return t ? localizedConnectorCopy(matched, t) : connectorCopy[matched];
 }

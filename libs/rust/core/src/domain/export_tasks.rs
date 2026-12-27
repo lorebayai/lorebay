@@ -41,6 +41,7 @@ use crate::{
 pub(super) struct ExportTask {
     pub db_id: Uuid,
     pub id: Uuid,
+    pub link_token: String,
     pub result_ids: Vec<Uuid>,
     pub deliverable_scopes: Vec<(ScopeKind, Uuid)>,
     pub task: Task,
@@ -305,7 +306,8 @@ impl TaskResults {
             .find(|row| row.review_state == "accepted")
             .map(|row| row.version);
         let id = row.random_id;
-        let mut task = named_task(
+        let link_token = row.link_token.clone();
+        let (mut task, _) = named_task(
             row.clone(),
             &context.names,
             (
@@ -345,6 +347,7 @@ impl TaskResults {
         Ok(ExportTask {
             db_id: row.id,
             id,
+            link_token,
             result_ids,
             deliverable_scopes,
             task,

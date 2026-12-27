@@ -164,6 +164,7 @@ export interface TestedOutcome {
 }
 
 export interface Tested {
+  whoKind?: "agent" | "person";
   id: string;
   title: string;
   state: CheckState;
@@ -187,6 +188,8 @@ export interface Fact {
   label: string;
   value: string;
   sub?: string;
+  refParts?: readonly string[];
+  subParts?: readonly string[];
   /** Keeps `sub` on the page's narrow side, where others are hidden. */
   keepSub?: boolean;
   href?: string;
@@ -218,6 +221,7 @@ export interface Ask {
   /** False for an open question or request that does not block its task. */
   blocking?: boolean;
   who: string;
+  bareName?: string;
   harness?: string;
   /** Shown instead of `who`, whose mark it keeps. */
   name?: string;
@@ -232,6 +236,8 @@ export interface Ask {
   short: string;
   act: string;
   options?: { id: string; label: string; recommended?: boolean }[];
+  optionOnly?: boolean;
+  note?: string;
   answerer?: string;
   chatHint?: string;
   meanwhile?: string;
@@ -263,6 +269,7 @@ export interface Scene {
   agent: string;
   harness?: string;
   sponsor: string;
+  personIsAgentSponsor?: boolean;
   role?: "owner" | "admin" | "contributor" | "viewer";
   abandonable?: boolean;
   claimLapsed?: boolean;
@@ -284,6 +291,14 @@ export interface Scene {
   verdictRelayAttribution?: string;
   /** Standing verdict words formatted server-side (not quoted as free text). */
   verdictWords?: boolean;
+  verdictState?: "accepted" | "changes_requested" | "declined";
+  verdictVersion?: number;
+  verdictOwnParty?: boolean;
+  verdictDate?: string;
+  verdictTag?: string;
+  verdictDeclineCode?: "duplicate" | "not_needed" | "wrong_approach";
+  verdictDeclineReason?: string;
+  verdictDeclineOfKey?: string;
   facts: readonly Fact[];
   ask?: Ask;
   comments: number;
@@ -292,7 +307,9 @@ export interface Scene {
 /** The accept button's words; with one version there is none to tell apart. */
 export function acceptWords(t: Translate, version: number, named: boolean) {
   if (version <= 1) return t("web.tasks.looksGood");
-  return named ? `Accept version ${String(version)}` : "Accept result";
+  return named
+    ? t("web.tasks.taskReview.acceptVersion", { version })
+    : t("web.tasks.taskReview.acceptResult");
 }
 
 /** Heads a prompt the page offers, which nobody is waiting for. */
@@ -301,12 +318,11 @@ export function offerWords(t: Translate, kind: Scene["kind"]) {
 }
 
 export function isUnrequestedDelivery(
-  scene: Pick<Scene, "kind" | "word" | "status" | "noReviewerReason">,
+  scene: Pick<Scene, "kind" | "status" | "noReviewerReason">,
 ) {
   return (
     scene.kind === "delivered" &&
-    scene.word === "Done" &&
-    (!scene.status || scene.status === "delivered") &&
+    scene.status === "delivered" &&
     !scene.noReviewerReason
   );
 }

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use lorebay_core::{
     SetupLinkSpace, SetupLinkSpaceOffer, SpaceMemberError, SpaceRole, are_tenant_spaces,
-    held_setup_link_spaces,
+    held_setup_link_spaces, stored_setup_link_offers,
 };
 use sea_orm::DatabaseTransaction;
 use sea_orm::entity::prelude::Json;
@@ -31,6 +31,22 @@ pub async fn accepted_spaces_in(
     held_setup_link_spaces(transaction, tenant, &offers(&link)?, person)
         .await
         .map_err(|error| anyhow::Error::from(error).into())
+}
+
+/// Reads a live tenant's stored offers in order, even after the link ends. Archived spaces remain
+/// visible. Deleted spaces and offers with a giver outside the tenant are omitted. The Host
+/// authorizes disclosure. Returns `NotFound` if the link is absent from the tenant.
+/// A read snapshot keeps link, space and giver state consistent across the bulk reads.
+pub async fn setup_link_offers_in(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    link: Uuid,
+) -> Result<Vec<SetupLinkSpaceOffer>, SetupLinkError> {
+    let link = SetupLinkRepository { connection: tx }
+        .by_id_in_live_tenant(tenant, link)
+        .await?
+        .ok_or(SetupLinkError::NotFound)?;
+    Ok(stored_setup_link_offers(tx, tenant, &offers(&link)?).await?)
 }
 
 /// The offers of Open spaces a person may choose. None names a giver, so Core gives each the
@@ -69,7 +85,12 @@ pub(super) async fn check_offers(
         return Err(SetupLinkError::TooManySpaces { limit });
     }
     let named: HashSet<_> = offers.iter().map(|offer| offer.space_id).collect();
-    if named.len() != offers.len() || !are_tenant_spaces(transaction, tenant, offers).await? {
+    if named.len() != offers.len()
+        || offers
+            .iter()
+            .any(|offer| offer.given_by.is_some() && offer.ceiling.is_some())
+        || !are_tenant_spaces(transaction, tenant, offers).await?
+    {
         return Err(SetupLinkError::InvalidSpaces);
     }
     Ok(())

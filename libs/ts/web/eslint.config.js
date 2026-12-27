@@ -6,32 +6,26 @@ import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 
 // TODO(#1423): each screen conversion deletes its lines; remove this list when empty.
 const unconverted = [
-  "src/views/spaces/comments/**",
-  //
-  "src/views/spaces/tasks/{task-page,tasks-board}/**",
-  //
-  "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
   //
   //
-  "src/views/spaces/requests/*.{ts,tsx}",
-  "src/views/spaces/requests/{focused-request,hand-off,own-agent-approval,step-up,waiting-on-people}/**",
+  //
+  //
+  //
+  //
+  //
+  "src/views/spaces/requests/step-up/**",
   "src/views/spaces/requests/waiting-on-you/review-evidence.tsx",
   //
-  "src/next/pages/focused-request*",
   //
   //
   //
   //
   //
   //
-  "src/views/account/accounts/sign-in/cli-sign-in-view.tsx",
-  //
-  "src/next/pages/{cli-code,consent,settings}*",
   //
   //
-  "src/views/agents/{connect-ai,join-prompt}/**",
   //
-  "src/views/agents/joining/connector-view.tsx",
+  //
 ];
 
 const serverReadMessage = "Views take plain props; pages read on the server.";

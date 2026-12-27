@@ -48,6 +48,8 @@ pub(crate) struct ProposalRequester {
     pub requester_agent_id: Option<Uuid>,
     pub base_version: Option<i64>,
     pub status: String,
+    pub decided_channel: Option<String>,
+    pub decided_tool: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -159,6 +161,8 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
                         proposal::Column::RequesterAgentId,
                         proposal::Column::BaseVersion,
                         proposal::Column::Status,
+                        proposal::Column::DecidedChannel,
+                        proposal::Column::DecidedTool,
                     ])
                     .filter(proposal::Column::RequestId.is_in(chunk.iter().copied()))
                     .into_model()

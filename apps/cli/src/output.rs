@@ -120,6 +120,18 @@ impl Outcome {
         self
     }
 
+    pub fn with_human_notice(self) -> Self {
+        let Some(notice) = self
+            .body
+            .get("notice")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return self;
+        };
+        self.with_human_header(notice)
+    }
+
     /// A record whose human form is its own lines.
     pub fn text(body: Value, text: String) -> Self {
         Self::new(body, PlainText(text))

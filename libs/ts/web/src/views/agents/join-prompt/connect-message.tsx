@@ -1,11 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
   Disclosure,
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import type { Translate } from "@lorebay/ui/messages";
 import { Spinner } from "@lorebay/ui/spinner";
 import {
   useId,
@@ -19,48 +21,72 @@ import styles from "./join-view.module.css";
 
 export type MessageToolId = "claude-code" | "codex" | "antigravity";
 
-export const messageWords = {
-  "claude-code": {
-    sentence:
-      "Copy this message into Claude Code. It connects Claude Code to Lorebay",
-    steps: [
-      "Paste it into Claude Code.",
-      "When it asks, type /reload-plugins and then “go on”.",
-      "Open the link it gives you, sign in and press Connect.",
-    ],
-    connected:
-      "Claude Code is connected. Go back and tell it you're signed in.",
-    showMessage: "Not connected on this computer? Show the message",
-    done: "When Claude Code says it joined, you're done.",
-  },
-  codex: {
-    sentence: "Copy this message into Codex. It connects Codex to Lorebay",
-    steps: [
-      "Paste it into Codex.",
-      "Sign in when your browser opens, and press Connect.",
-      "Start a new chat in Codex and paste the message again.",
-    ],
-    connected:
-      "Codex is connected. Start a new chat in Codex and paste the message again.",
-    showMessage:
-      "Not connected here, or using another organization? Show the message",
-    done: "When Codex says it joined, you're done.",
-  },
-  antigravity: {
-    sentence:
-      "Copy this message into agy, Antigravity's CLI. It connects agy to Lorebay",
-    steps: [
-      "Paste it into a new conversation in agy.",
-      "When it asks, type /mcp, choose lorebay, then Authenticate. Sign in, press Connect and paste the code back into agy.",
-      "Press Esc and tell it you're signed in.",
-    ],
-    connected:
-      "Antigravity is connected. Go back to agy, press Esc and tell it you're signed in.",
-    showMessage:
-      "Not connected here, or using another organization? Show the message",
-    done: "When Antigravity says it joined, you're done.",
-  },
-} as const;
+export function showMessageLabel(t: Translate, tool: MessageToolId): string {
+  switch (tool) {
+    case "claude-code":
+      return t("web.connectAi.join.claudeCodeShowMessage");
+    case "codex":
+      return t("web.connectAi.join.codexShowMessage");
+    case "antigravity":
+      return t("web.connectAi.join.antigravityShowMessage");
+  }
+}
+
+function messageSentence(
+  t: Translate,
+  tool: MessageToolId,
+  space?: string,
+): ReactNode {
+  const brand = t("brand");
+  const values = {
+    brand,
+    hasSpace: space !== undefined ? "yes" : "no",
+    space: space ?? "",
+    v: (chunks: ReactNode) => <bdi>{chunks}</bdi>,
+  };
+  switch (tool) {
+    case "claude-code":
+      return t.rich("web.connectAi.join.claudeCodeSentence", values);
+    case "codex":
+      return t.rich("web.connectAi.join.codexSentence", values);
+    case "antigravity":
+      return t.rich("web.connectAi.join.antigravitySentence", values);
+  }
+}
+
+function messageSteps(t: Translate, tool: MessageToolId): readonly string[] {
+  switch (tool) {
+    case "claude-code":
+      return [
+        t("web.connectAi.join.claudeCodeStep1"),
+        t("web.connectAi.join.claudeCodeStep2"),
+        t("web.connectAi.join.claudeCodeStep3"),
+      ];
+    case "codex":
+      return [
+        t("web.connectAi.join.codexStep1"),
+        t("web.connectAi.join.codexStep2"),
+        t("web.connectAi.join.codexStep3"),
+      ];
+    case "antigravity":
+      return [
+        t("web.connectAi.join.antigravityStep1"),
+        t("web.connectAi.join.antigravityStep2"),
+        t("web.connectAi.join.antigravityStep3"),
+      ];
+  }
+}
+
+function messageDone(t: Translate, tool: MessageToolId): string {
+  switch (tool) {
+    case "claude-code":
+      return t("web.connectAi.join.claudeCodeDone");
+    case "codex":
+      return t("web.connectAi.join.codexDone");
+    case "antigravity":
+      return t("web.connectAi.join.antigravityDone");
+  }
+}
 
 /** The one message for Claude Code, Codex or Antigravity, with its steps and the way by hand. */
 export function ConnectMessage({
@@ -88,7 +114,7 @@ export function ConnectMessage({
   offline: boolean;
   onCopied?: () => void;
 }) {
-  const words = messageWords[tool];
+  const t = useTranslations();
   const label = useId();
   const box = useRef<HTMLQuoteElement>(null);
   const quote = useId();
@@ -101,16 +127,7 @@ export function ConnectMessage({
   }, [refused]);
   return (
     <section className={styles.stack}>
-      <p id={label}>
-        {words.sentence}
-        {space !== undefined && (
-          <>
-            {" and joins "}
-            <bdi>{space}</bdi>
-          </>
-        )}
-        .
-      </p>
+      <p id={label}>{messageSentence(t, tool, space)}</p>
       {message ? (
         <>
           <div className={styles.message}>
@@ -119,7 +136,7 @@ export function ConnectMessage({
             </blockquote>
             <Disclosure open={whole} onOpenChange={setWhole}>
               <DisclosureTrigger aria-controls={quote} variant="inline">
-                Show the whole message
+                {t("web.connectAi.join.showWholeMessage")}
               </DisclosureTrigger>
             </Disclosure>
           </div>
@@ -128,7 +145,11 @@ export function ConnectMessage({
             text={message}
             selectionRef={box}
             persistFailure
-            label={connected ? "Copy the message again" : "Copy the message"}
+            label={
+              connected
+                ? t("web.connectAi.join.copyMessageAgain")
+                : t("web.connectAi.join.copyMessage")
+            }
             variant="primary"
             size={phone ? "touch" : "lg"}
             disabled={offline}
@@ -139,15 +160,17 @@ export function ConnectMessage({
             }}
           />
           {refused && (
-            <p className={styles.hint}>Copy the selected message by hand.</p>
+            <p className={styles.hint}>
+              {t("web.connectAi.join.copySelectedMessage")}
+            </p>
           )}
         </>
       ) : (
-        <Spinner size="md" label="Getting the message…" />
+        <Spinner size="md" label={t("web.connectAi.status.gettingMessage")} />
       )}
       {!connected && (
         <ol className={styles.instructions}>
-          {words.steps.map((step) => (
+          {messageSteps(t, tool).map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>
@@ -155,13 +178,15 @@ export function ConnectMessage({
       {status}
       {byHand && (
         <Disclosure>
-          <DisclosureTrigger variant="line">Do it by hand</DisclosureTrigger>
+          <DisclosureTrigger variant="line">
+            {t("web.connectAi.join.doItByHand")}
+          </DisclosureTrigger>
           <DisclosurePanel>
             <ConnectSteps step={byHand} onCopy={onCopied} />
           </DisclosurePanel>
         </Disclosure>
       )}
-      {shown && <p className={styles.hint}>{words.done}</p>}
+      {shown && <p className={styles.hint}>{messageDone(t, tool)}</p>}
     </section>
   );
 }

@@ -9,6 +9,14 @@ import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { browserRead } from "./browser-read";
 
+const joinSurfaces = [
+  "space_settings",
+  "my_agents",
+  "home",
+  "inbox",
+  "overview",
+] as const;
+
 const joinPromptQuery = z.object({
   namespace: liveSlug,
   space: liveSlug.optional(),
@@ -33,6 +41,6 @@ export async function GET(request: Request): Promise<Response> {
         ? call(getJoinPrompt, { ...input, space })
         : call(getAccountJoinPrompt, input);
     },
-    ["space_settings", "my_agents", "home", "inbox", "overview"],
+    ({ space }) => (space ? [...joinSurfaces, "space_pages"] : joinSurfaces),
   );
 }

@@ -48,3 +48,20 @@
   max-inline-size: 100%;
   text-align: start;
 }
+
+.meta,
+.standaloneBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--space-sm);
+}
+
+.standaloneBody {
+  margin-block-start: var(--space-xs);
+}
+
+.buttonPhone {
+  inline-size: 100%;
+  margin-block-start: var(--space-xs);
+}

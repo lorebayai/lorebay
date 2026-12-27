@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   ConnectorDiagrams,
   type ConnectorDiagramCopy,
@@ -23,10 +24,11 @@ export type ConnectorViewProps =
     };
 
 export function ConnectorView(props: ConnectorViewProps) {
+  const t = useTranslations();
   if (props.state === "loading")
     return (
       <FocusedPageLoading
-        label="Loading the connector page…"
+        label={t("web.agentPages.connector.loading")}
         shape="connector"
       />
     );
@@ -42,7 +44,7 @@ export function ConnectorView(props: ConnectorViewProps) {
       <dl className={styles.values}>
         <dt>{diagrams.nameLabel}</dt>
         <dd>
-          <CopyValue value={name} label="Copy name" />
+          <CopyValue value={name} label={t("web.connectAi.join.copyName")} />
         </dd>
         {address !== undefined && (
           <>
@@ -50,7 +52,7 @@ export function ConnectorView(props: ConnectorViewProps) {
             <dd>
               <CopyValue
                 value={address}
-                label="Copy address"
+                label={t("web.connectAi.join.copyAddress")}
                 defaultState={addressCopied ? "copied" : "idle"}
               />
             </dd>
@@ -59,11 +61,18 @@ export function ConnectorView(props: ConnectorViewProps) {
       </dl>
       {address !== undefined && (
         <p>
-          Add this address at{" "}
-          <Link href={`https://${settings}`} target="_blank" rel="noreferrer">
-            {settings}
-          </Link>
-          .
+          {t.rich("web.agentPages.connector.addAddressAt", {
+            settings,
+            link: (chunks) => (
+              <Link
+                href={`https://${settings}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {chunks}
+              </Link>
+            ),
+          })}
         </p>
       )}
       <ConnectorDiagrams

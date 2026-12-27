@@ -3,6 +3,10 @@
 import { useTranslations } from "#translator";
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import {
+  isRedirectError,
+  type RedirectError,
+} from "next/dist/client/components/redirect-error";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -16,6 +20,7 @@ import {
 import {
   mergeEmailChange,
   toEmailChange,
+  type DeleteAccount,
   type DownloadRefusal,
   type EmailChange,
   type ProfileAccount,
@@ -25,19 +30,38 @@ import {
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
+import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
 import {
-  connectionMissing,
+  connectionMissingKey,
   newIdempotencyKey,
   refusalText,
 } from "../../shell/action-result";
+import {
+  consumeDeletedAccountOrgs,
+  saveDeletedAccountOrgs,
+} from "../../shell/deleted-account-notice";
 import { useAppRefresh } from "../../shell/navigation";
 import {
+  clearResumesWhere,
+  dropResume,
+  freshSignInUrl,
+  pruneResumes,
+  readResume,
+  saveResume,
+  stripResumeParam,
+  type ResumeEntryBase,
+} from "../../shell/resume";
+import { signOutTarget } from "../../shell/sign-out-signal";
+import {
+  deleteAccountAction,
   recordOfferedTimeZoneAction,
   updateProfileAction,
+  type ProfileActionResult,
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 
 function emptySubscribe() {
   return () => {};
@@ -77,14 +101,88 @@ function savedMessage(
   }
 }
 
+type ProfileSaveState =
+  | { field: ProfileField; state: "saving" }
+  | { field: ProfileField; state: "saved"; linksSentCount: number }
+  | ({
+      field: ProfileField;
+      state: "error";
+      scope?: LocaleScope;
+    } & Pick<
+      Extract<ProfileActionResult, { ok: false }>,
+      "messageKey" | "detail"
+    > & {
+        suggestion?: string;
+      });
+
+function profileSaveText(
+  t: Translate,
+  save?: ProfileSaveState,
+): ProfileSave | undefined {
+  if (!save || save.state === "saving") return save;
+  if (save.state === "saved") {
+    return {
+      field: save.field,
+      state: save.state,
+      message: savedMessage(t, save.field, save.linksSentCount),
+    };
+  }
+  return {
+    field: save.field,
+    state: save.state,
+    message: refusalText(t, save) ?? t("web.account.profile.saved.failed"),
+    suggestion: save.suggestion,
+  };
+}
+
 const downloadNotices = new Map<string, DownloadRefusal>([
   ["export.expired", "expired"],
   ["export.refused", "refused"],
   ["export.voided", "voided"],
 ]);
 
+type DeleteAccountResume = ResumeEntryBase & {
+  readonly action: "delete-account";
+  readonly viewerId: string;
+  readonly confirm: string;
+};
+
+function isAccountDeletedRedirect(
+  error: RedirectError,
+  basePath: string,
+): boolean {
+  const rawUrl = error.digest.split(";").slice(2, -2).join(";");
+  if (!rawUrl) return false;
+  try {
+    const target = new URL(rawUrl, window.location.origin);
+    const expectedPath = `${basePath.replace(/\/+$/u, "")}${routePath("account_deleted")}`;
+    return (
+      target.origin === window.location.origin &&
+      target.pathname === expectedPath
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isDeleteAccountResume(
+  raw: unknown,
+  expectedKey: string,
+): raw is DeleteAccountResume {
+  if (!raw || typeof raw !== "object") return false;
+  const entry = raw as Record<string, unknown>;
+  return (
+    entry.action === "delete-account" &&
+    entry.key === expectedKey &&
+    typeof entry.viewerId === "string" &&
+    typeof entry.confirm === "string" &&
+    typeof entry.made === "number"
+  );
+}
+
 export function SettingsProfileClient({
   viewerId,
+  title,
   returnPath,
   initialAccount,
   initialEmailChange,
@@ -93,8 +191,11 @@ export function SettingsProfileClient({
   emailChangeEnabled,
   confirmBoth,
   exportHref,
+  initialDeletion,
+  initialDeletionRefusal,
 }: {
   viewerId: string;
+  title: string;
   returnPath: "/settings" | "/settings/profile";
   initialAccount: ProfileAccount;
   initialEmailChange?: EmailChange;
@@ -103,10 +204,15 @@ export function SettingsProfileClient({
   emailChangeEnabled: boolean;
   confirmBoth?: boolean;
   exportHref?: string;
+  initialDeletion?: DeleteAccount;
+  initialDeletionRefusal?: string;
 }) {
   const t = useTranslations();
+  const scope = useLocaleScope();
   const router = useRouter();
-  const notice = useSearchParams().get("notice") ?? "";
+  const searchParams = useSearchParams();
+  const notice = searchParams.get("notice") ?? "";
+  const resumeParam = searchParams.get("resume");
   const downloadRefusal = downloadNotices.get(notice);
   const refresh = useAppRefresh();
   const [account, setAccount] = useState(initialAccount);
@@ -132,7 +238,10 @@ export function SettingsProfileClient({
     );
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
-  const [save, setSave] = useState<ProfileSave>();
+  const [save, setSave] = useState<ProfileSaveState>();
+  if (save?.state === "error" && save.scope && save.scope !== scope) {
+    setSave({ field: save.field, state: "error", messageKey: save.messageKey });
+  }
   const [answeredOverride, setAnsweredOverride] = useState<{
     viewerId: string;
     zone: string;
@@ -146,7 +255,16 @@ export function SettingsProfileClient({
   }
   const recordedOffersRef = useRef(new Set<string>());
   const pendingRetry = useRef<{ signature: string; key: string } | null>(null);
+  const pendingDeleteRetry = useRef<{
+    confirm: string;
+    key: string;
+    resumed: boolean;
+  } | null>(null);
+  const resumedKeyRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
+  const [deleteError, setDeleteError] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
+  const basePathRef = useRef("");
 
   const deviceZone = useSyncExternalStore(
     emptySubscribe,
@@ -193,6 +311,153 @@ export function SettingsProfileClient({
     recordOfferedZone(deviceZoneOffer);
   }, [deviceZoneOffer, recordOfferedZone]);
 
+  const clearHeldDeletion = useCallback(() => {
+    clearResumesWhere((raw) => {
+      if (typeof raw !== "object" || raw === null) return false;
+      const entry = raw as Partial<DeleteAccountResume>;
+      return entry.action === "delete-account" && entry.viewerId === viewerId;
+    });
+    pendingDeleteRetry.current = null;
+    resumedKeyRef.current = null;
+    stripResumeParam();
+  }, [viewerId]);
+
+  const sendDeletion = useCallback(
+    (
+      confirm: string,
+      idempotencyKey: string,
+      resumed: boolean,
+      webBase: string,
+      deletion: DeleteAccount | undefined,
+    ) => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      setDeleting(true);
+      setDeleteError(undefined);
+      // Stage the org display list before the Server Action redirects away from Profile.
+      saveDeletedAccountOrgs({
+        accountId: viewerId,
+        organizations: (deletion?.organizations ?? []).map(({ id, name }) => ({
+          id,
+          name,
+        })),
+      });
+      void networkResult(() =>
+        deleteAccountAction({
+          viewerId,
+          idempotencyKey,
+          returnPath,
+          confirm,
+        }),
+      )
+        .then((result) => {
+          if (result.ok) {
+            clearHeldDeletion();
+            return;
+          }
+          consumeDeletedAccountOrgs(viewerId);
+          if (result.code === "session.fresh_sign_in_required") {
+            if (resumed) {
+              clearHeldDeletion();
+              setPanel("delete");
+              setDeleteError(
+                result.detail ??
+                  t("web.account.profile.delete.freshSignInInterrupted"),
+              );
+              return;
+            }
+            const entry: DeleteAccountResume = {
+              action: "delete-account",
+              key: idempotencyKey,
+              viewerId,
+              confirm,
+              made: Date.now(),
+            };
+            clearHeldDeletion();
+            if (saveResume(entry)) {
+              window.location.assign(
+                freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
+              );
+              return;
+            }
+            setPanel("delete");
+            setDeleteError(t("web.account.profile.delete.storageUnavailable"));
+            return;
+          }
+          if (
+            result.code === "unavailable" ||
+            result.code === "server.internal"
+          ) {
+            pendingDeleteRetry.current = {
+              confirm,
+              key: idempotencyKey,
+              resumed,
+            };
+            setPanel("delete");
+            setDeleteError(t("web.account.profile.delete.unknownOutcome"));
+            return;
+          }
+          clearHeldDeletion();
+          setPanel("delete");
+          setDeleteError(
+            refusalText(t, result) ??
+              t("web.account.profile.delete.unknownOutcome"),
+          );
+        })
+        .catch((error: unknown) => {
+          if (isRedirectError(error)) {
+            clearHeldDeletion();
+            const base = basePathRef.current.replace(/\/+$/u, "");
+            if (isAccountDeletedRedirect(error, base)) {
+              window.location.replace(`${base}${routePath("account_deleted")}`);
+              return;
+            }
+            consumeDeletedAccountOrgs(viewerId);
+            throw error;
+          }
+          consumeDeletedAccountOrgs(viewerId);
+          pendingDeleteRetry.current = {
+            confirm,
+            key: idempotencyKey,
+            resumed,
+          };
+          setPanel("delete");
+          setDeleteError(t("web.account.profile.delete.unknownOutcome"));
+        })
+        .finally(() => {
+          submittingRef.current = false;
+          setDeleting(false);
+        });
+    },
+    [clearHeldDeletion, returnPath, t, viewerId],
+  );
+
+  useEffect(() => {
+    pruneResumes();
+    if (!resumeParam || resumedKeyRef.current === resumeParam) return;
+    resumedKeyRef.current = resumeParam;
+    const entry = readResume(resumeParam, isDeleteAccountResume);
+    if (!entry) {
+      stripResumeParam();
+      return;
+    }
+    if (entry.viewerId !== viewerId) {
+      dropResume(entry.key);
+      stripResumeParam();
+      return;
+    }
+    queueMicrotask(() => {
+      setPanel("delete");
+      sendDeletion(
+        entry.confirm,
+        entry.key,
+        true,
+        basePathRef.current,
+        initialDeletion,
+      );
+    });
+  }, [initialDeletion, resumeParam, sendDeletion, viewerId]);
+
   const editableFields = useMemo<readonly ProfileField[]>(
     () => [
       "name",
@@ -205,14 +470,23 @@ export function SettingsProfileClient({
   const timeZones = useMemo(() => supportedTimeZones(), []);
 
   return (
-    <PersonalSection title="Profile">
+    <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange, webBase }) => {
+        basePathRef.current = signOutTarget(webBase).basePath;
         const handlePanelChange = (next: ProfilePanel | null) => {
           if (offline && next !== null) {
             guardChange(() => {})();
             return;
           }
-          if (next !== panel) pendingRetry.current = null;
+          if (next !== panel) {
+            pendingRetry.current = null;
+            if (panel === "delete" && next !== "delete") {
+              clearHeldDeletion();
+              setDeleteError(undefined);
+            } else if (next !== "delete") {
+              setDeleteError(undefined);
+            }
+          }
           setPanel(next);
           if (save?.state === "error" && next !== save.field) {
             setSave(undefined);
@@ -278,11 +552,8 @@ export function SettingsProfileClient({
                   setSave({
                     field,
                     state: "saved",
-                    message: savedMessage(
-                      t,
-                      field,
+                    linksSentCount:
                       result.value.email_change?.links_sent?.length ?? 0,
-                    ),
                   });
                   if (field === "zone") {
                     const answered = deviceZone || result.value.time_zone;
@@ -317,9 +588,9 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message:
-                    refusalText(t, result) ??
-                    t("web.account.profile.saved.failed"),
+                  messageKey: result.messageKey,
+                  detail: result.messageKey ? undefined : result.detail,
+                  scope,
                   suggestion:
                     "suggestion" in result ? result.suggestion : undefined,
                 });
@@ -329,7 +600,7 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message: t("web.account.profile.saved.failed"),
+                  messageKey: "web.account.profile.saved.failed",
                 });
               })
               .finally(() => {
@@ -348,7 +619,7 @@ export function SettingsProfileClient({
             emailChange={emailChange}
             confirmBoth={confirmBoth}
             editableFields={editableFields}
-            save={save}
+            save={profileSaveText(t, save)}
             panel={panel}
             onPanelChange={handlePanelChange}
             timeZones={timeZones}
@@ -361,10 +632,28 @@ export function SettingsProfileClient({
             onSaveField={(field, value) => {
               if (!offline) handleSaveField(field, value);
               else
-                setSave({ field, state: "error", message: connectionMissing });
+                setSave({
+                  field,
+                  state: "error",
+                  messageKey: connectionMissingKey,
+                });
             }}
             exportHref={exportHref}
             downloadRefusal={downloadRefusal}
+            deletion={initialDeletion}
+            deletionRefusal={initialDeletionRefusal}
+            deleteError={deleteError}
+            deleting={deleting}
+            onDelete={guardChange((deletion: DeleteAccount, typed: string) => {
+              const previous = pendingDeleteRetry.current;
+              const sameKey = previous?.confirm === typed;
+              if (!sameKey) clearHeldDeletion();
+              const idempotencyKey = sameKey
+                ? previous.key
+                : newIdempotencyKey();
+              const resumed = sameKey ? previous.resumed : false;
+              sendDeletion(typed, idempotencyKey, resumed, webBase, deletion);
+            })}
             onRetry={refresh}
           />
         );

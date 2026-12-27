@@ -1845,7 +1845,10 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 "/me/identities",
                 list_identities_route().merge(add_identity_route()),
             )
-            .route("/me/account", lorebay_auth::create_account_route())
+            .route(
+                "/me/account",
+                lorebay_auth::create_account_route().merge(lorebay_auth::delete_account_route()),
+            )
             .route("/me/password", password_route())
             .route("/me/identities/{identity}", remove_identity_route())
             .route(
@@ -2725,6 +2728,7 @@ fn build_library_state_with(
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,
+        Surface("account_deletion"),
         Surface("appearance"),
         Surface("profile"),
         Surface("recovery"),

@@ -29,7 +29,7 @@ use crate::helpers::messages as host_messages;
 
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
-    rm_person, wait_for_events, with_postgres, with_sqlite,
+    notification_reads, rm_person, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::space_hold::hold_for_review;
 use super::writes::{member, person};
@@ -628,12 +628,7 @@ async fn control_approval_notice_offers_no_answer_in_chat() {
 async fn offers_no_chat(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let id = Uuid::parse_str(&ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?)?;
-    let tenant = Uuid::parse_str(&fixture.person.tenant_id)?;
-    let person = Uuid::parse_str(fixture.person.person_id())?;
-    let base = "https://lorebay.example";
-    let read =
-        lorebay_core::request_notifications_in(&fixture.database, base, tenant, person, &[id])
-            .await?;
+    let read = notification_reads(fixture, (&AllowAll, &fixture.person), &[id]).await?;
     let Some(RequestNotificationRead::Open(facts)) = read.get(&id) else {
         panic!("{read:?}");
     };
