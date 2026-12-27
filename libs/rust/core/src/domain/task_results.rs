@@ -279,6 +279,16 @@ pub(super) async fn promote_draft_to_done(
             .await?
             .id
     };
+    promote_done_files(transaction, task, result_id, created_at).await?;
+    Ok(result_id)
+}
+
+async fn promote_done_files(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+    result_id: Uuid,
+    created_at: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
     let (versions, file_numbers) =
         snapshot_deliverables(transaction, task, result_id, created_at).await?;
     bind_verified_evidence(transaction, task.tenant_id, result_id, &file_numbers).await?;
@@ -291,7 +301,7 @@ pub(super) async fn promote_draft_to_done(
     files
         .promote_person_task_drafts((task.tenant_id, task.space_id, task.id))
         .await?;
-    Ok(result_id)
+    Ok(())
 }
 
 pub(super) async fn delete_results_for_task(
