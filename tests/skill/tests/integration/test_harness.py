@@ -1438,6 +1438,34 @@ def _attempt(root, scenario, selected, *, flags=()):
 
 
 class WorktreeScenarioTest(unittest.TestCase):
+    def test_loaded_scenarios_require_skill_load_except_25_to_27(self):
+        optional = {row["number"] for row in load_scenarios() if not row.get("require_skill_load", True)}
+        self.assertEqual(optional, {25, 26, 27})
+
+    def test_attempt_skips_unloaded_skill_only_when_scenario_opts_out(self):
+        for required, loaded in ((False, False), (False, True), (None, False)):
+            with self.subTest(required=required, loaded=loaded), tempfile.TemporaryDirectory() as tmp:
+                scenario = {"starting_state": [], "steps": [{"turn": "go", "expect": []}]}
+                if required is not None:
+                    scenario["require_skill_load"] = required
+                root = Path(tmp)
+                runtime, evidence = root / "runtime", root / "evidence"
+                runtime.mkdir()
+                evidence.mkdir()
+                output = io.StringIO()
+                with _deployment(root, "claude", flags=[] if loaded else ["--no-skill"]) as (config, callers), \
+                        contextlib.redirect_stdout(output):
+                    result = _run.attempt(config, scenario, "claude", runtime, evidence, callers)
+                self.assertEqual(result["passed"], loaded or required is False, result)
+                row = {"label": "loaded SKILL.md primary-0", "passed": loaded}
+                if required is False:
+                    row["required"] = False
+                self.assertIn(row, result["expectations"])
+                self.assertEqual(result["sessions"]["primary-0"]["loaded"], loaded)
+                status = "PASS" if loaded else ("SKIP" if required is False else "FAIL")
+                self.assertIn(f"{status} loaded SKILL.md primary-0", output.getvalue())
+                self.assertIn(f"loaded={loaded}", output.getvalue())
+
     def _run_scenario_15(self):
         """Return the result and, for each turn after the unreachable one, the seconds waited before it."""
         scenario = next(row for row in load_scenarios() if row["number"] == 15)

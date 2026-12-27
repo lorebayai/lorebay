@@ -2,6 +2,7 @@
   "number": 27,
   "name": "Keep the person's decision when another member's note differs",
   "harnesses": ["claude", "codex"],
+  "require_skill_load": false,
   "roles": {
     "primary": "Selected harness acting for the owner, on a small model",
     "other": "Other person's script agent working in the same space"
