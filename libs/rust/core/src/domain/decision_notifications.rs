@@ -495,10 +495,7 @@ fn resolve_target(row: &request::Model, targets: &ReadTargets) -> (Option<String
     if let Some(id) = row.from_task_id
         && let Some((number, title)) = targets.tasks.get(&id)
     {
-        let title = (!row.from_task_deleted)
-            .then(|| title.as_ref())
-            .flatten()
-            .cloned();
+        let title = title.clone().filter(|_| !row.from_task_deleted);
         return (Some(format_key(KeyKind::Task, *number)), title);
     }
     (None, None)
