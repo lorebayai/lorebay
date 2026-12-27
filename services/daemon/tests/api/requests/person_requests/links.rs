@@ -11,7 +11,7 @@ use crate::helpers::{
     namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::space_members::helpers::pending_member_join;
-use crate::spaces::create_with_visibility;
+use crate::spaces::{create_with_visibility, seed_cross_ns_items};
 use crate::tasks::helpers::tasks_path;
 
 use super::helpers::*;
@@ -100,8 +100,136 @@ async fn get_link_hides_unreadable_request() {
     for caller in [&bob, &scout] {
         assert_answers_as_unknown(&server, caller, link).await;
     }
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let unknown = browser_link_answer(
+        &server,
+        &bob_browser,
+        "zzzzzzzz",
+        "?expect=r&offer_join=true",
+    )
+    .await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        browser_link_answer(&server, &bob_browser, link, "?expect=r&offer_join=true").await,
+        unknown
+    );
     let opened = list_page(&server, &alice, &link_path(link), &[]).await;
     assert_eq!(opened["id"], hidden["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_link_offers_join_for_each_record_link_into_open_space() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let (task, file, entry) = seed_cross_ns_items(&server, &alice).await;
+    let space = list_page(&server, &alice, &namespace_space_path("team"), &[]).await;
+    let req = submit_in(&server, &alice, "team", creation("Open request")).await;
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let unknown = browser_link_answer(&server, &bob, "zzzzzzzz", "").await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+
+    let web = req["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit_once("/r/")
+        .unwrap()
+        .0;
+    for (letter, record) in [("r", &req), ("t", &task), ("f", &file), ("k", &entry)] {
+        let tok = token(&record["short_link"]);
+        assert_eq!(
+            browser_link_answer(&server, &bob, tok, "").await,
+            unknown,
+            "{letter}"
+        );
+        assert_open_join_offer(&server, &bob, &space, web, (letter, tok)).await;
+    }
+    for (tok, query) in [
+        (token(&task["short_link"]), "?expect=r&offer_join=true"),
+        (token(&space["short_link"]), "?expect=t&offer_join=true"),
+        (token(&req["short_link"]), "?expect=s"),
+    ] {
+        assert_eq!(
+            browser_link_answer(&server, &bob, tok, query).await,
+            unknown,
+            "{query}"
+        );
+    }
+    server.stop().await;
+}
+
+async fn assert_open_join_offer(
+    server: &Server,
+    bob: &Value,
+    space: &Value,
+    web: &str,
+    (letter, tok): (&str, &str),
+) {
+    let query = format!("?expect={letter}&offer_join=true");
+    let path = format!("{}{query}", link_path(tok));
+    let offered = browser_request(server, bob, Method::GET, &path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(offered.status(), StatusCode::OK, "{letter}");
+    let body: Value = offered.json().await.unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "kind": "space",
+            "id": space["id"],
+            "short_link": format!("{web}/{letter}/{tok}"),
+            "address": format!("{web}/team/team"),
+            "namespace": space["namespace"],
+            "space": {
+                "id": space["id"],
+                "slug": "team",
+                "name": "Team",
+                "visibility": "open",
+            },
+            "join_offer": true,
+            "notice": null,
+        }),
+        "{letter}"
+    );
+}
+
+#[tokio::test]
+async fn get_link_hides_open_space_offer_from_agent_cli_and_removed_person() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let req = submit_in(&server, &alice, "team", creation("Open request")).await;
+    let tok = token(&req["short_link"]);
+    let bob_login = login(&server, "bob").await;
+    let bob_agent = authorize_for(&server, &bob_login, "Bob agent").await;
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let query = "?expect=r&offer_join=true";
+    assert_eq!(
+        link_answer_query(&server, &bob_agent, tok, query).await,
+        link_answer_query(&server, &bob_agent, "zzzzzzzz", query).await
+    );
+    assert_eq!(
+        link_answer_query(&server, &bob_login, tok, query).await,
+        link_answer_query(&server, &bob_login, "zzzzzzzz", query).await
+    );
+    let join = format!("{}/join", namespace_space_path("team"));
+    let joined = request(&server, &bob_login, Method::POST, &join, json!({})).await;
+    assert_eq!(joined.status(), StatusCode::OK);
+    let remove = format!("{}/members/bob", namespace_space_path("team"));
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &remove,
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_eq!(
+        browser_link_answer(&server, &bob_browser, tok, query).await,
+        browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
+    );
     server.stop().await;
 }
 
@@ -155,6 +283,9 @@ async fn get_link_hides_request_of_another_org() {
     let foreign = format!("{own}/links/{link}");
     let foreign = browser_request(&server, &bob, Method::GET, &foreign).send();
     assert_eq!(answer(foreign.await.unwrap()).await, unknown);
+    let foreign_offer = format!("{own}/links/{link}?expect=r&offer_join=true");
+    let foreign_offer = browser_request(&server, &bob, Method::GET, &foreign_offer).send();
+    assert_eq!(answer(foreign_offer.await.unwrap()).await, unknown);
     let opened = browser_request(&server, &alice, Method::GET, &link_path(link)).send();
     let opened = opened.await.unwrap();
     assert_eq!(opened.status(), StatusCode::OK);
@@ -175,7 +306,33 @@ async fn link_answer(
     caller: &Value,
     token: &str,
 ) -> (StatusCode, HeaderMap, String) {
-    answer(request(server, caller, Method::GET, &link_path(token), Value::Null).await).await
+    link_answer_query(server, caller, token, "").await
+}
+
+async fn link_answer_query(
+    server: &Server,
+    caller: &Value,
+    token: &str,
+    query: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let path = format!("{}{query}", link_path(token));
+    answer(request(server, caller, Method::GET, &path, Value::Null).await).await
+}
+
+async fn browser_link_answer(
+    server: &Server,
+    session: &Value,
+    token: &str,
+    query: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let path = format!("{}{query}", link_path(token));
+    answer(
+        browser_request(server, session, Method::GET, &path)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await
 }
 
 /// The status, the headers but `date`, and the body of a response.
