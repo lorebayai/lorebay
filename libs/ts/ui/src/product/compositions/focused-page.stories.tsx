@@ -18,6 +18,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "../../primitives/disclosure";
+import { DialogFooter } from "../../primitives/dialog";
 import { Link, type LinkProps } from "../../primitives/link";
 import {
   Select,
@@ -29,6 +30,8 @@ import {
 import { cx } from "../../styles/cx";
 import { Tile } from "../../primitives/tile";
 import { HarnessLogo } from "../agents/harness-logo";
+import { FactList } from "../shared/fact-list";
+import { SheetBand } from "../shared/sheet-band";
 
 const titles = {
   consent: "Claude Code wants to act for Elena Ortiz in Rowanfield",
@@ -228,6 +231,55 @@ function FocusedPagePreview({ initialPage, expanded }: PreviewProps) {
   );
 }
 
+function SheetPreview({ long }: { long?: boolean }) {
+  const asker = world.agents[0]?.name ?? "Quill";
+  const name = long ? world.worstCase.spaceName : "Refund caps";
+  return (
+    <FocusedPage
+      fullScreen
+      appearance="sheet"
+      brand={<Logo />}
+      back={
+        <Button variant="ghost" size="page-action">
+          Back to Inbox
+        </Button>
+      }
+      trust={<p className={styles.copy}>{asker} asks · Crew launch · 20 h</p>}
+      title={<h1>Change the {name} Rule</h1>}
+      footer={`${asker} hears what you decide.`}
+    >
+      <SheetBand>
+        <p>Agents read this Rule at session start.</p>
+        <p>
+          {long
+            ? `Send every refund above the cap to ${world.worstCase.long.email} with the order number and the carrier’s confirmation.`
+            : "Refunds above $200 need a lead’s approval."}
+        </p>
+      </SheetBand>
+      <FactList
+        variant="sheet"
+        facts={[
+          { label: "Goes in", value: "Policies" },
+          {
+            label: "Decides",
+            value: long ? world.worstCase.long.name : world.me.name,
+          },
+        ]}
+      />
+      <Disclosure>
+        <DisclosureTrigger variant="row">Details</DisclosureTrigger>
+        <DisclosurePanel>Opened from the command line</DisclosurePanel>
+      </Disclosure>
+      <DialogFooter data-ends-as-dialog="">
+        <Button size="page-action">Decline…</Button>
+        <Button variant="primary" size="page-action">
+          Continue to approval
+        </Button>
+      </DialogFooter>
+    </FocusedPage>
+  );
+}
+
 const meta = {
   title: "Product/Compositions/FocusedPage",
   component: FocusedPagePreview,
@@ -245,4 +297,22 @@ export const CliSignIn: Story = { args: { initialPage: "cli" } };
 export const SignedIn: Story = { args: { initialPage: "signed" } };
 export const Phone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const Sheet: Story = {
+  tags: ["rtl"],
+  render: () => <SheetPreview />,
+};
+export const SheetPhone: Story = {
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <SheetPreview />,
+};
+export const SheetLongText: Story = {
+  tags: ["rtl"],
+  render: () => <SheetPreview long />,
+};
+export const SheetLongTextPhone: Story = {
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <SheetPreview long />,
 };

@@ -218,3 +218,20 @@ export const EnlargedDetailOnPhone: Story = {
     ],
   },
 };
+
+export const Sheet: Story = {
+  args: {
+    variant: "sheet",
+    facts: [
+      { label: "Task", value: task.title },
+      { label: "Agent", value: task.agent },
+      { label: longWord, value: longName },
+    ],
+  },
+};
+
+export const SheetPhoneEnlarged: Story = {
+  ...Sheet,
+  globals: phoneViewport,
+  decorators: [enlargedFrame],
+};

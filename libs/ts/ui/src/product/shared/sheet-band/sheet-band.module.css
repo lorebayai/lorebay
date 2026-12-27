@@ -1,0 +1,31 @@
+.band {
+  --color-on-surface: var(--color-on-primary-subtle);
+  --color-on-surface-muted: var(--color-on-primary-subtle);
+  --link-text-color: var(--color-on-primary-subtle);
+  --link-decoration: underline;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  margin-inline: calc(-1 * var(--sheet-pad, 0px));
+  padding: var(--sheet-band-padding) var(--sheet-pad, 0px);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  overflow-wrap: anywhere;
+}
+
+.band:empty {
+  display: none;
+}
+
+/* A sheet never scrolls sideways, so code and tables wrap inside the band. */
+.band.band :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.band.band :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
