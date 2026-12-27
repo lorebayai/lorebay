@@ -8,7 +8,7 @@ export function relayProvenance(
   const role = attribution.match(
     /^relayed by .+, ((?:which made|which raised|working on) [GRT]-\d+)$/su,
   )?.[1];
-  return role && /^(?:in chat, )?relayed by /u.test(channel)
+  return role && /^\u2068?(?:in chat, )?relayed by /u.test(channel)
     ? `${channel}, ${role}`
     : `${channel} · ${attribution}`;
 }

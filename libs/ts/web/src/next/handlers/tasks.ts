@@ -3,6 +3,7 @@ import { z } from "zod";
 import { listTasks, taskGroupNames, taskStates } from "../../api/tasks";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { apiInput, tasksQuery } from "../pages/tasks-data";
 import { browserRead } from "./browser-read";
 
@@ -26,7 +27,7 @@ export function GET(request: Request): Promise<Response> {
       space,
       group,
       cursor,
-      ...apiInput(tasksQuery(query)),
+      ...apiInput(tasksQuery(query), getConfig().lists.rows),
     });
   });
 }

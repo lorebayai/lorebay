@@ -3,6 +3,7 @@
 import { BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   Fragment,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
 import type { MarkdownEntryLink } from "../markdown-view";
 import { diffMarkdown, type DiffRow } from "./diff";
+import { DiffCells } from "./diff-context";
 import { ComparedDiff, DiffMark, InlineDiff } from "./diff-body";
 import styles from "./diff-view.module.css";
 
@@ -152,6 +154,7 @@ export function DiffView({
 }: DiffViewProps) {
   const t = useTranslations();
   const { number } = useFormats();
+  const diffCells = useContext(DiffCells);
   const [distanceFromLatest, setDistance] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const earlier = useRef<HTMLButtonElement>(null);
@@ -165,9 +168,9 @@ export function DiffView({
   const rows = useMemo(
     () =>
       before !== undefined && after !== undefined
-        ? diffMarkdown(before, after)
+        ? diffMarkdown(before, after, diffCells)
         : [],
-    [before, after],
+    [before, after, diffCells],
   );
   const canStepEarlier = index > 0;
   const canStepLater = index + 1 < changes.length;

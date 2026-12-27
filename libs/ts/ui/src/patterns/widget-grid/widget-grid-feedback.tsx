@@ -1,8 +1,9 @@
 import { useTranslations } from "#translator";
 import { Undo2 } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useContext, useEffect, useRef } from "react";
 import { Icon } from "../../icon";
 import {
+  LongToastDuration,
   Toast,
   ToastAction,
   ToastTitle,
@@ -13,15 +14,12 @@ import styles from "./widget-grid.module.css";
 const feedbackDuration = 10_000;
 const feedbackKind = "widget-grid-feedback";
 
-function feedbackDeadline() {
-  return performance.now() + feedbackDuration;
-}
-
 export function useWidgetGridFeedback(
   toaster: NonNullable<ToastRegionProps["toaster"]>,
   undoLabel?: string,
 ) {
   const t = useTranslations();
+  const longToastDuration = useContext(LongToastDuration);
   const label = undoLabel ?? t("ui.widgetPatterns.widgetGrid.undo");
   const toast = useRef<{ id: string; timer: number } | undefined>(undefined);
   const dismiss = useCallback(() => {
@@ -32,7 +30,9 @@ export function useWidgetGridFeedback(
 
   function notify(message: string, undo?: () => void) {
     toaster.dismiss();
-    const deadline = feedbackDeadline();
+    // Undo windows stay fixed at 10 s; ordinary feedback follows the setting.
+    const duration = undo ? feedbackDuration : longToastDuration;
+    const deadline = performance.now() + duration;
     const id = toaster(message, {
       // The Board's deadline keeps running while Undo has keyboard focus.
       duration: Infinity,
@@ -54,7 +54,7 @@ export function useWidgetGridFeedback(
       id,
       timer: window.setTimeout(() => {
         toaster.dismiss(id);
-      }, feedbackDuration),
+      }, duration),
     };
   }
 

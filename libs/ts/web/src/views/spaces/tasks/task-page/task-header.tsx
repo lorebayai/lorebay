@@ -88,8 +88,12 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       ? view.takeBackVerdict
       : undefined;
   const verdictChannel = scene.verdictChannel;
+  const provenance = relayProvenance(
+    verdictChannel,
+    scene.verdictRelayAttribution,
+  );
   const verdict =
-    verdictChannel && statusName ? (
+    statusName && verdictChannel !== undefined ? (
       <>
         {scene.verdictState ? (
           <>
@@ -136,8 +140,12 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             )}
           </>
         )}
-        {" · "}
-        {relayProvenance(verdictChannel, scene.verdictRelayAttribution)}
+        {provenance && (
+          <>
+            {" · "}
+            {provenance}
+          </>
+        )}
         {scene.verdictRelayQuote && relayBy && (
           <>
             {" · "}

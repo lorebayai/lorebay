@@ -1,10 +1,27 @@
 import { isUnansweredStatus } from "../shell/action-result";
+import { defaultWebSettings } from "../web-settings";
 import { latestNavigation } from "./navigation-start";
 
-export const firstRetryMs = 1000;
+function readRetryMs(
+  key: "retryFirst" | "retryLongest",
+  fallback: number,
+): number {
+  if (typeof document === "undefined") return fallback;
+  const raw = document.documentElement.dataset[key];
+  const parsed = raw === undefined ? NaN : Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function firstRetryMs(): number {
+  return readRetryMs("retryFirst", defaultWebSettings.live.reconnectFirstMs);
+}
 
 export function nextRetryMs(delay: number): number {
-  return Math.min(delay * 2, 30_000);
+  const longest = readRetryMs(
+    "retryLongest",
+    defaultWebSettings.live.reconnectLongestMs,
+  );
+  return Math.min(delay * 2, Math.max(longest, firstRetryMs()));
 }
 
 /** Waits, or less where the browser says the network is back. */
@@ -64,7 +81,7 @@ export function holdPageReads(): void {
     const url = input instanceof Request ? input.url : input;
     const { pathname } = new URL(url, window.location.href);
     let redirectedBefore = false;
-    for (let delay = firstRetryMs; ; delay = nextRetryMs(delay)) {
+    for (let delay = firstRetryMs(); ; delay = nextRetryMs(delay)) {
       let response: Response | undefined;
       try {
         response = await send(input, init);

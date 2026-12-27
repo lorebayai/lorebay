@@ -14,7 +14,8 @@ import type {
   VerdictTaskResult,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import type { Translate } from "@lorebay/ui/messages";
 import { notMeRequestAction } from "../actions/request";
 import { markTaskOpenedAction } from "../actions/task";
 import {
@@ -183,8 +184,18 @@ export function TaskClient({
     useState<string>();
   const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
   const [notMePending, setNotMePending] = useState(false);
-  const [notMeError, setNotMeError] = useState<string>();
-  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<WriteOutcome>();
+  const [notMeError, setNotMeError] = useState<{
+    messageKey?: Parameters<Translate>[0];
+    detail?: string;
+  }>();
+  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<
+    | { kind: "refused" }
+    | {
+        kind: "failed";
+        messageKey?: Parameters<Translate>[0];
+        detail?: string;
+      }
+  >();
   const baseTask = useMemo(
     () => newestTask(first, answered),
     [first, answered],
@@ -593,7 +604,10 @@ export function TaskClient({
       idempotencyKey: newIdempotencyKey(),
     });
     if (!result.ok) {
-      setNotMeError(result.detail ?? notMeMessages.unavailable);
+      setNotMeError({
+        messageKey: result.messageKey,
+        detail: result.detail,
+      });
       if (refreshErrorCodes.has(result.code)) refresh();
       return;
     }
@@ -610,7 +624,7 @@ export function TaskClient({
     try {
       await fetchVerdictPreview(activeVerdictNotMe);
     } catch {
-      setNotMeError(notMeMessages.unavailable);
+      setNotMeError({});
     } finally {
       setNotMePending(false);
     }
@@ -631,23 +645,26 @@ export function TaskClient({
         idempotencyKey: newIdempotencyKey(),
       });
       if (!result.ok) {
-        const message = result.detail ?? notMeMessages.unavailable;
         if (refreshErrorCodes.has(result.code)) {
           setNotMePreview(undefined);
-          setNotMeError(message);
+          setNotMeError({
+            messageKey: result.messageKey,
+            detail: result.detail,
+          });
           refresh();
           return;
         }
-        setNotMeDialogOutcome({ kind: "failed", message });
+        setNotMeDialogOutcome({
+          kind: "failed",
+          messageKey: result.messageKey,
+          detail: result.detail,
+        });
         return;
       }
       if (result.value.kind === "preview-changed") {
         if (result.value.items) {
           setNotMePreview({ items: result.value.items });
-          setNotMeDialogOutcome({
-            kind: "refused",
-            message: notMeMessages.previewChanged,
-          });
+          setNotMeDialogOutcome({ kind: "refused" });
         } else {
           setNotMePreview(undefined);
           await fetchVerdictPreview(activeVerdictNotMe);
@@ -663,20 +680,31 @@ export function TaskClient({
         refresh();
       }
     } catch {
-      setNotMeDialogOutcome({
-        kind: "failed",
-        message: notMeMessages.unavailable,
-      });
+      setNotMeDialogOutcome({ kind: "failed" });
     } finally {
       setNotMePending(false);
     }
   }
 
+  const notMeErrorText = notMeError
+    ? (refusalText(t, notMeError) ?? notMeMessages.unavailable)
+    : undefined;
+  const renderedNotMeDialogOutcome: WriteOutcome | undefined =
+    notMeDialogOutcome
+      ? notMeDialogOutcome.kind === "refused"
+        ? { kind: "refused", message: notMeMessages.previewChanged }
+        : {
+            kind: "failed",
+            message:
+              refusalText(t, notMeDialogOutcome) ?? notMeMessages.unavailable,
+          }
+      : undefined;
+
   return (
     <>
-      {notMeError && (
+      {notMeErrorText && (
         <Notice tone="danger" role="alert">
-          {notMeError}
+          {notMeErrorText}
         </Notice>
       )}
       {(layout === "page" || panelOpen) && (
@@ -888,7 +916,7 @@ export function TaskClient({
           )}
           phone={phone}
           pending={notMePending}
-          outcome={notMeDialogOutcome}
+          outcome={renderedNotMeDialogOutcome}
           onConfirm={() => {
             void confirmVerdictNotMe();
           }}

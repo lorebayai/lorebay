@@ -75,6 +75,7 @@ export function PriorVerdict({
               who: record.who,
               version: record.version,
               when: record.when,
+              hasChannel: provenance ? "yes" : "no",
               channel: provenance ?? "",
             })
           ) : record.review && !declined ? (
