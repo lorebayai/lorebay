@@ -3703,6 +3703,7 @@ async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     check_person_join_refusal(fixture, &person, &space.slug).await?;
+    check_direct_join_policy(fixture, &person, &space.id).await?;
     let records = Records::default();
     let recording = fixture.recording_state(&records);
     let joined = person_join(&recording, &person, &space.slug).await?;
@@ -3753,6 +3754,36 @@ async fn check_person_join_refusal(
         Err(SpaceError::Access(lorebay_core::SpaceAccessError::NotFound))
     ));
     assert_eq!(persisted_event_count(&fixture.database).await?, before);
+    Ok(())
+}
+
+async fn check_direct_join_policy(
+    fixture: &Fixture,
+    person: &Caller,
+    open: &str,
+) -> anyhow::Result<()> {
+    let refused = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(PersonWritePolicy {
+            armed: AtomicBool::new(true),
+            ..Default::default()
+        })),
+        ..Gates::default()
+    });
+    for id in [Uuid::parse_str(open)?, Uuid::now_v7()] {
+        let reference = id.to_string();
+        let pinned = refused
+            .run_write(async |write| {
+                lorebay_core::join_space_at_in(write, person, &reference, id).await
+            })
+            .await;
+        for result in [person_join(&refused, person, &reference).await, pinned] {
+            let error = result
+                .err()
+                .context("expected the caller policy to refuse the join")?;
+            assert_eq!(error.code(), "test.policy_refused");
+            assert_eq!(error.to_string(), "Refused by test policy.");
+        }
+    }
     Ok(())
 }
 
@@ -3974,7 +4005,7 @@ async fn check_active_space_limit(fixture: &Fixture) -> anyhow::Result<()> {
         "archived"
     );
     assert_eq!(persisted_event_count(db).await?, events);
-    check_restore_previews(fixture, &bounded, &primary.id, &archived.id).await
+    check_restore_previews(fixture, &primary.id, &archived.id).await
 }
 
 async fn check_space_counts(fixture: &Fixture, expected: u64) -> anyhow::Result<()> {
@@ -3991,10 +4022,13 @@ async fn check_space_counts(fixture: &Fixture, expected: u64) -> anyhow::Result<
 
 async fn check_restore_previews(
     fixture: &Fixture,
-    state: &LibraryState,
     active: &str,
     archived: &str,
 ) -> anyhow::Result<()> {
+    let state = fixture.state_with(Gates {
+        entitlements: Some(Arc::new(SpaceAllowance::RestorePreview)),
+        ..Gates::default()
+    });
     let foreign = Caller {
         tenant_id: SECOND_TENANT_ID.to_owned(),
         person_id: Uuid::now_v7().to_string(),
@@ -4040,7 +4074,7 @@ async fn check_restore_previews(
             .code,
         "space.limit_reached"
     );
-    check_closed_restore_previews(fixture, state, &tx, &predicted(Some(archived))).await?;
+    check_closed_restore_previews(fixture, &state, &tx, &predicted(Some(archived))).await?;
     tx.rollback().await?;
     Ok(())
 }
@@ -4294,6 +4328,7 @@ enum SpaceAllowance {
     Private {
         existing: String,
     },
+    RestorePreview,
 }
 
 impl lorebay_core::Entitlements for SpaceAllowance {
@@ -4333,6 +4368,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                 }
                 Self::Private { existing } => return private_allowance(tx, ask, existing).await,
                 Self::Member { recorder, .. } => return recorder.allow(tx, ask).await,
+                Self::RestorePreview => return Ok(Allowance::Allowed),
             };
             if ask.operation == WriteOperation::RestoreSpace {
                 return Ok(Allowance::Refused(Refusal {
@@ -4363,7 +4399,8 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                 } => &[WriteOperation::AddMember],
                 Self::Member {
                     registered: false, ..
-                } => &[],
+                }
+                | Self::RestorePreview => &[],
             },
             ..lorebay_core::AllowAll.capabilities()
         }
@@ -4393,6 +4430,19 @@ impl lorebay_core::Entitlements for SpaceAllowance {
     ) -> BoxFuture<'a, anyhow::Result<lorebay_core::Preview>> {
         if let Self::Member { recorder, .. } = self {
             recorder.record(ask, true);
+        }
+        if matches!(self, Self::RestorePreview) && ask.operation == WriteOperation::RestoreSpace {
+            return ready(Ok(Preview {
+                refusal: Some(
+                    Refusal::builder()
+                        .kind(RefusalKind::Limit)
+                        .code("space.limit_reached")
+                        .sentence(Message::default())
+                        .build(),
+                ),
+                ..Preview::default()
+            }))
+            .boxed();
         }
         lorebay_core::AllowAll.preview(db, ask)
     }
