@@ -153,7 +153,7 @@ async function readTaskPage(
   const canOffer =
     reader &&
     task.offering &&
-    canActInSpace(page.space) &&
+    canActInSpace({ role: page.space.role, closed: page.closed }) &&
     page.navigation.permissions?.has("write_content");
   const taking =
     canOffer &&
@@ -180,6 +180,7 @@ async function readTaskPage(
     focusedKey
       ? readTaskFocusedRequest(page.namespace.slug, task.space.slug, focusedKey)
       : undefined,
+    !page.closed &&
     (page.navigation.permissions?.has("write_content") ?? false) &&
     canFileTask(task, page.namespace.person_id, { role: page.space.role })
       ? readActiveGoals(page.namespace.id, task.space.id)
@@ -340,6 +341,7 @@ export async function TaskRoute({
   const {
     namespace,
     space,
+    closed,
     navigation,
     task,
     waitingRequest,
@@ -370,7 +372,7 @@ export async function TaskRoute({
         }}
         webBase={host.bases.web}
         reader={namespace.person_id}
-        space={{ role: space.role }}
+        space={{ role: space.role, closed }}
         first={{
           ...task,
           files: [],
@@ -417,7 +419,6 @@ export default withAreas(
     "web.fileAttribution",
     "ui.diffView",
     "ui.files",
-    "ui.goals",
     "knowledge",
     "web.requestPages",
     "web.requestReview",

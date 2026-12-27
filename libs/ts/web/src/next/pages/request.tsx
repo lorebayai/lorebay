@@ -169,6 +169,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         variant="page"
         model={model}
         viewer={page.namespace.person_id}
+        closed={page.closed}
         navigation={page.navigation}
         back={{
           href: backHref,

@@ -240,6 +240,7 @@ export default withAreas(
     "ui.goals",
     "web.knowledge",
     "web.requestPages",
+    "web.requestProjection",
     "web.requestReview",
     "requests",
   ],

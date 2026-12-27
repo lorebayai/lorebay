@@ -1474,7 +1474,7 @@ pub async fn delete_task(
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
     }
-    let deleted_reason = message!(messages, "core-offer-reason-deleted").english();
+    let deleted_reason = super::request_decide::deleted_offer_reason();
     let offers = end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
         .await
         .map_err(anyhow::Error::from)?;

@@ -103,7 +103,8 @@ export interface OrgSpacesViewProps {
   dialog?: DirectoryDialogState;
   canJoin: boolean;
   canJoinAsOwner: boolean;
-  canRestore: boolean;
+  restorable?: ReadonlySet<string>;
+  restores?: Readonly<Partial<Record<string, WriteOutcome>>>;
   showVisibility?: boolean;
   showArchivedFilter?: boolean;
   create?: Omit<
@@ -209,7 +210,8 @@ export function OrgSpacesView({
   dialog,
   canJoin,
   canJoinAsOwner,
-  canRestore,
+  restorable,
+  restores = {},
   showVisibility = true,
   showArchivedFilter = true,
   create,
@@ -448,14 +450,17 @@ export function OrgSpacesView({
             showGoals={routeIsVisible(navigation, "goals")}
             canJoin={mayJoin(shown.space)}
             canRestore={
-              canRestore &&
+              restorable?.has(shown.space.id) === true &&
               Boolean(shown.space.archived) &&
-              Boolean(href) &&
               state === "ready"
             }
             onClose={close}
             joining={joinPending(shown.space)}
-            outcome={dialogOutcome(shown.space)}
+            outcome={
+              shown.space.archived
+                ? restores[shown.space.id]
+                : dialogOutcome(shown.space)
+            }
             onJoin={(space) => {
               if (lifecycle.open && canChangeMembership && mayJoin(space))
                 join(space);
@@ -578,7 +583,7 @@ export function OrgSpacesView({
                 </button>
               )}
             </h3>
-            {href && space.archived ? (
+            {space.joined && space.archived ? (
               <ArchiveCredit space={space} />
             ) : privateSpace ? (
               <p className={css.visibility}>
@@ -671,7 +676,7 @@ export function OrgSpacesView({
           }}
           showShortcutHint={singleKeys}
         />
-        {showVisibility && (
+        {(showVisibility || showArchivedFilter) && (
           <Select
             value={filter}
             onValueChange={(value) => {
@@ -693,7 +698,11 @@ export function OrgSpacesView({
             >
               <SelectList>
                 {(Object.keys(filterKeys) as SpaceFilter[])
-                  .filter((key) => showArchivedFilter || key !== "archived")
+                  .filter((key) =>
+                    key === "archived"
+                      ? showArchivedFilter
+                      : key === "all" || showVisibility,
+                  )
                   .map((key) => (
                     <SelectItem key={key} value={key}>
                       {t(filterKeys[key])}

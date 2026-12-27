@@ -390,20 +390,27 @@ export function outlineClient(
       if (error.field === "since") reset();
     }
 
-    const fresh = await walk(order, {}, signal, pages);
-    if (follow) selected = fresh.header?.latest_chapter ?? selected;
-    const opened = await chapter(selected, order, signal);
-    if (!opened) return { index: fresh, body: null, selected, changes };
-    // Separate reads issue separate revision tokens. An incremental read aligns both to one snapshot.
-    const aligned = await walk(order, { since: fresh.revision }, signal).catch(
-      (error: unknown) => {
-        if (error instanceof OutlineFailure && error.field === "since") reset();
+    async function readSnapshot() {
+      const fresh = await walk(order, {}, signal, pages);
+      if (follow) selected = fresh.header?.latest_chapter ?? selected;
+      const opened = await chapter(selected, order, signal);
+      if (!opened) return { index: fresh, body: null, selected, changes };
+      // Separate reads issue separate revision tokens. An incremental read aligns both to one snapshot.
+      const aligned = await walk(order, { since: fresh.revision }, signal);
+      const next = applyChanges(fresh, opened, aligned, order);
+      if (!complete(next.body)) throw new OutlineFailure("chapter");
+      return { ...next, selected, changes };
+    }
+
+    try {
+      return await readSnapshot();
+    } catch (error) {
+      if (!(error instanceof OutlineFailure) || error.field !== "since")
         throw error;
-      },
-    );
-    const next = applyChanges(fresh, opened, aligned, order);
-    if (!complete(next.body)) throw new OutlineFailure("chapter");
-    return { ...next, selected, changes };
+      // Archiving can invalidate the revision between two authorized reads.
+      reset();
+      return readSnapshot();
+    }
   }
 
   return {

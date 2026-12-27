@@ -272,23 +272,23 @@ export function closedRequestNotice(
 ): Receipt {
   if (req.status === "withdrawn") {
     return {
-      words: t("web.requests.notice.withdrawn"),
+      words: t("web.requestProjection.notice.withdrawn"),
       detail:
         req.reason ??
         req.cause ??
         (req.decided_by === null && req.key
-          ? t("web.requests.notice.keyWithdrawn", { key: req.key })
-          : t("web.requests.notice.askerWithdrew")),
+          ? t("web.requestProjection.notice.keyWithdrawn", { key: req.key })
+          : t("web.requestProjection.notice.askerWithdrew")),
       when,
     };
   }
   return {
-    words: t("web.requests.notice.noLongerApplies"),
+    words: t("web.requestProjection.notice.noLongerApplies"),
     detail:
       req.reason ??
       (req.task
-        ? t("web.requests.notice.changed", { key: req.task.key })
-        : t("web.requests.notice.targetChanged")),
+        ? t("web.requestProjection.notice.changed", { key: req.task.key })
+        : t("web.requestProjection.notice.targetChanged")),
     when,
   };
 }
@@ -325,8 +325,8 @@ export function staleDecisionText(
     if (req.kind === "question" && res.decision !== "decline_request") {
       const answered = { ...values, outcome: isolate(res.outcome) };
       return who.actor === "you"
-        ? t("web.requests.stale.answeredByYou", answered)
-        : t("web.requests.stale.answeredBy", answered);
+        ? t("web.requestProjection.stale.answeredByYou", answered)
+        : t("web.requestProjection.stale.answeredBy", answered);
     }
     const verb = verbForRequest(req, res.decision) ?? "Resolved";
     const decided = {
@@ -336,11 +336,11 @@ export function staleDecisionText(
       reason: reason ? isolate(reason) : "",
     };
     return who.actor === "you"
-      ? t("web.requests.stale.decidedByYou", decided)
-      : t("web.requests.stale.decidedBy", decided);
+      ? t("web.requestProjection.stale.decidedByYou", decided)
+      : t("web.requestProjection.stale.decidedBy", decided);
   }
   const verb = verbForRequest(req, res.decision) ?? "Resolved";
-  return t("web.requests.stale.decidedWithoutActor", {
+  return t("web.requestProjection.stale.decidedWithoutActor", {
     ...base,
     decision: decisionCodes[verb],
     reasoned: reason ? "yes" : "no",
@@ -698,8 +698,8 @@ export function projectFocusedRequest(
       const beatenWhere = decisionChannel(req.hold.beaten_by);
       notice = {
         words: beatenByReader
-          ? t("web.requests.notice.answeredByYou")
-          : t("web.requests.notice.answeredBy", {
+          ? t("web.requestProjection.notice.answeredByYou")
+          : t("web.requestProjection.notice.answeredBy", {
               name: isolate(req.hold.beaten_by.by.name),
             }),
         detail:
@@ -757,8 +757,12 @@ export function projectFocusedRequest(
     req.waits_on &&
     (!ctx.reader || req.waits_on.id !== ctx.reader)
       ? req.kind === "question"
-        ? t("web.requests.onlyCanAnswer.answer", { name: req.waits_on.name })
-        : t("web.requests.onlyCanAnswer.decide", { name: req.waits_on.name })
+        ? t("web.requestProjection.onlyCanAnswer.answer", {
+            name: req.waits_on.name,
+          })
+        : t("web.requestProjection.onlyCanAnswer.decide", {
+            name: req.waits_on.name,
+          })
       : undefined;
 
   return {

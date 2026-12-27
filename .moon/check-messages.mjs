@@ -138,10 +138,12 @@ const owners = [
     byName("request-step-up"),
     ["stepUp", "goalStepUp", "requestStepUp", "requests"],
   ],
+  [/^next\/pages\/request-projection\./, ["requests", "requestProjection"]],
   [
     byName("request|focused-request|review-decision|answer-action"),
     ["requests", "requestPages"],
   ],
+  [/^server\/knowledge(-review)?\./, ["knowledge", "knowledgeServer"]],
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],

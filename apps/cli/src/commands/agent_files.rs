@@ -197,16 +197,6 @@ pub(super) async fn read(space: &Space, file: &str, version: Option<i64>) -> Res
     Ok(file_output(body))
 }
 
-pub(super) async fn read_on_task(
-    space: &Space,
-    task: &str,
-    name: &str,
-    version: Option<i64>,
-) -> Result<Outcome> {
-    let id = file_id_on_task(space, task, name).await?;
-    read(space, &id, version).await
-}
-
 pub(super) async fn file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {
     let page = files_named_on_task(space, task, name).await?;
     task_file_groups(&page, task)

@@ -48,7 +48,10 @@ import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header, PhoneHeaderRow } from "./task-header";
-import { TaskRequestPager } from "./task-request-controls";
+import {
+  ReadOnlyRequestDrafts,
+  TaskRequestPager,
+} from "./task-request-controls";
 import {
   AcceptanceAuthorityNotice,
   AskSponsor,
@@ -424,6 +427,7 @@ function TaskPage({
           pending={view.cancelPending}
           error={view.cancelError}
           refused={view.cancelRefused}
+          readOnly={view.readOnly}
           onCancel={() => {
             view.setMode("ask");
           }}
@@ -736,6 +740,7 @@ function TaskPage({
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
+        <ReadOnlyRequestDrafts view={view} />
         {!view.historyRequest &&
           view.stale &&
           !view.verdictDialog &&
@@ -780,6 +785,7 @@ function TaskPage({
       <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
+      <ReadOnlyRequestDrafts view={view} />
       {view.stale &&
         !view.verdictDialog &&
         !view.reviewOpen &&

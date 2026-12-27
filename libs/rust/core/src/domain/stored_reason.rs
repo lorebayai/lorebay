@@ -79,6 +79,10 @@ impl StoredReason {
         )
     }
 
+    pub(crate) fn set_request(reason: &Self, row: &mut space_person_request::Model) {
+        (row.reason, row.reason_code, row.reason_values) = reason.columns();
+    }
+
     pub(crate) fn set_task(reason: Option<&Self>, row: &mut space_task::Model) {
         (
             row.state_reason,

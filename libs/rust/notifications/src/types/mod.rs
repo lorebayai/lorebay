@@ -19,6 +19,8 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, RequestFacts, messages};
 
+pub use decisions::DECISIONS_RECORDED_TYPE_KEY;
+pub(crate) use decisions::decision_target;
 pub use exports::*;
 pub use kind::*;
 pub(crate) use knowledge::{
@@ -247,7 +249,7 @@ pub struct RenderContext {
     /// The current authorized facts for a comment mention.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
-    /// The current authorized facts for a Reply update.
+    /// The current authorized facts for a Reply or Relayed update.
     #[builder(default = None)]
     pub decision: Option<Box<DecisionFacts>>,
     #[builder(default = TaskNames::default())]
@@ -613,6 +615,7 @@ pub fn core_types() -> Vec<NotificationType> {
     types.extend(agents::types());
     types.extend(tokens::types());
     types.extend(requests::types());
+    types.extend(decisions::types());
     types
 }
 
@@ -636,6 +639,7 @@ pub fn with_moment_facts(
 mod account;
 mod agents;
 mod comments;
+mod decisions;
 mod exports;
 mod goals;
 pub(crate) use comments::COMMENT_MENTIONED;

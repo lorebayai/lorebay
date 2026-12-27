@@ -1534,14 +1534,15 @@ pub(super) fn apply_offer_void_meta(
     {
         row.decided_at = Some(at.fixed_offset());
         if let Some(name) = holder_name {
-            row.reason = Some(
+            let reason = crate::StoredReason::coded(
+                "request_withdrawn.not_me",
                 message!(
                     messages,
-                    "core-offer-reason-not-me",
-                    name = Value::Text(name.to_owned())
-                )
-                .english(),
+                    "request-withdrawn-not-me",
+                    name = Value::Text(name.into())
+                ),
             );
+            crate::StoredReason::set_request(&reason, row);
         }
     }
 }
