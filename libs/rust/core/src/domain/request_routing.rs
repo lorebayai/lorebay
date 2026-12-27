@@ -447,9 +447,10 @@ fn handoff_record(
             ("before".to_owned(), json!({"waits_on": row.waits_on})),
             ("after".to_owned(), json!({"waits_on": waiter})),
             ("cause".to_owned(), json!(cause)),
-            ("goal_id".to_owned(), json!(row.goal_id)),
         ]
-        .into(),
+        .into_iter()
+        .chain(row.goal_id.map(|id| ("goal_id".into(), json!(id))))
+        .collect(),
     )
 }
 

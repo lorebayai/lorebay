@@ -34,14 +34,13 @@ pub(super) fn request_event_metadata(
     } else {
         ("pending", "resolved")
     };
-    BTreeMap::from([
+    [
         (
             "kind".into(),
             json!(super::person_request_list::request_wire_kind(parent)),
         ),
         ("blocking".into(), json!(blocking)),
         ("task_id".into(), json!(parent.from_task_id)),
-        ("goal_id".into(), json!(parent.goal_id)),
         (
             REQUEST_ASKER.into(),
             json!(
@@ -60,5 +59,8 @@ pub(super) fn request_event_metadata(
         (REQUEST_WAITS_ON_AFTER.into(), json!(after)),
         ("before".into(), json!(before_state)),
         ("after".into(), json!(after_state)),
-    ])
+    ]
+    .into_iter()
+    .chain(parent.goal_id.map(|id| ("goal_id".into(), json!(id))))
+    .collect()
 }
