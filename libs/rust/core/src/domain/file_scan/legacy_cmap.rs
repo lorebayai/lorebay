@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::ptr;
 use std::slice;
 
@@ -7,10 +8,8 @@ use encoding_rs::{BIG5, EUC_JP, EUC_KR, Encoding as Charset, GB18030, SHIFT_JIS,
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream};
 use lorebay_types::{TextHiddenKind, TextHiddenRun, character_hidden_runs};
-use resvg::tiny_skia::Transform;
 use typed_builder::TypedBuilder;
 
-use super::pdf_layout::{Graphics, PageBounds, changes_line, matrix, numbers};
 use super::{
     Gap, PdfPage, TEXT_UNREADABLE, Verdict, has_non_whitespace, has_text_bytes, strip_hidden,
 };
@@ -28,7 +27,6 @@ pub(super) fn read_page(
     document: &Document,
     page_id: ObjectId,
     limit: usize,
-    min_font_pt: usize,
 ) -> Result<Option<Reading>, Verdict> {
     let resources = page_resources(document, page_id).ok_or(TEXT_UNREADABLE)?;
     let Some(fonts) = resources
@@ -77,8 +75,7 @@ pub(super) fn read_page(
         })
         .collect::<Option<BTreeMap<_, _>>>()
         .ok_or(TEXT_UNREADABLE)?;
-    let bounds = PageBounds::new(document, page_id, min_font_pt);
-    read_operations(&content.operations, &fonts, bounds, limit)
+    read_operations(&content.operations, &fonts, limit)
         .map(Some)
         .ok_or(TEXT_UNREADABLE)
 }
@@ -335,7 +332,6 @@ fn font_name(op: &Operation) -> Option<&[u8]> {
 struct CMap<'a> {
     stem: &'a [u8],
     charset: &'static Charset,
-    vertical: bool,
 }
 
 impl<'a> CMap<'a> {
@@ -355,11 +351,69 @@ impl<'a> CMap<'a> {
             b"KSC-EUC" | b"KSCms-UHC" | b"KSCms-UHC-HW" | b"KSCpc-EUC" => EUC_KR,
             _ => return None,
         };
-        Some(Self {
-            stem,
-            charset,
-            vertical: name.ends_with(b"-V"),
-        })
+        Some(Self { stem, charset })
+    }
+
+    fn decode(self, bytes: &[u8]) -> Option<Cow<'_, str>> {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let (code, next) = rest.split_at(self.code_length(rest).min(rest.len()));
+            if self.reassigns(code) {
+                return None;
+            }
+            rest = next;
+        }
+        let text = self
+            .charset
+            .decode_without_bom_handling_and_without_replacement(bytes)?;
+        let broken = |ch: char| {
+            ch.is_control() || matches!(ch, '\u{E000}'..='\u{F8FF}' | '\u{FFFD}'..='\u{FFFF}')
+        };
+        (!text.chars().any(broken)).then_some(text)
+    }
+
+    fn code_length(self, bytes: &[u8]) -> usize {
+        match bytes {
+            [0x00..=0x80, ..] => 1,
+            [0xA1..=0xDF, ..] if self.charset == SHIFT_JIS => 1,
+            [0x8F, ..] if self.charset == EUC_JP => 3,
+            [_, b'0'..=b'9', ..] if self.charset == GB18030 => 4,
+            _ => 2,
+        }
+    }
+
+    /// Whether Adobe's CMap gives the code another character than the charset does.
+    /// Old and new forms of one kanji count as the same character.
+    fn reassigns(self, code: &[u8]) -> bool {
+        match *code {
+            // The Japanese CMaps read the backslash byte as a yen sign.
+            [0x5C] => self.charset == SHIFT_JIS || self.charset == EUC_JP,
+            // These read the tilde byte as an overline.
+            [0x7E] => matches!(
+                self.stem,
+                b"Ext-RKSJ" | b"Add-RKSJ" | b"EUC" | b"KSC-EUC" | b"KSCms-UHC-HW"
+            ),
+            // ü here, the euro sign in the charset.
+            [0x80] => self.stem == b"GBpc-EUC",
+            [lead, trail] => self.reassigns_pair(u16::from_be_bytes([lead, trail])),
+            _ => false,
+        }
+    }
+
+    fn reassigns_pair(self, code: u16) -> bool {
+        let [lead, trail] = code.to_be_bytes();
+        match self.stem {
+            b"HKscs-B5" => matches!(code, 0x8FA8 | 0x91B5 | 0x9D73),
+            // An en dash and a ratio sign.
+            b"KSC-EUC" | b"KSCms-UHC" | b"KSCms-UHC-HW" => matches!(code, 0xA1A9 | 0xA2B0),
+            // Apple's symbols sit under EUC's trail bytes, where the charset reads Hangul.
+            b"KSCpc-EUC" => trail < 0xA1 || matches!(code, 0xA1A9 | 0xA2B0 | 0xA2E6 | 0xA2E7),
+            // Apple and Fujitsu fill these vendor codes differently from Windows.
+            b"90pv-RKSJ" => lead == 0xED || matches!(code, 0x8740..=0x8758 | 0x8791..=0x879C),
+            b"83pv-RKSJ" => matches!(lead, 0xED | 0xEE),
+            b"Add-RKSJ" => lead == 0xED,
+            _ => false,
+        }
     }
 
     fn check_collection(self, document: &Document, font: &Dictionary) -> Option<()> {
@@ -401,95 +455,6 @@ impl<'a> CMap<'a> {
             .ok()?;
         (registry == b"Adobe" && ordering == expected).then_some(())
     }
-
-    fn code(self, bytes: &[u8]) -> Option<(usize, Cow<'_, str>)> {
-        let len = match bytes {
-            [b' '..=b'~', ..] => 1,
-            [0xA1..=0xDF, ..] if self.charset == SHIFT_JIS => 1,
-            [0x82, b'0'..=b'4', 0x81..=0xFE, b'0'..=b'9', ..] if self.stem == b"GBK2K" => 4,
-            [lead, trail, ..] if self.accepts_pair(*lead, *trail) => 2,
-            _ => return None,
-        };
-        let code = &bytes[..len];
-        let text = match code {
-            b"$" if matches!(self.stem, b"GB-EUC" | b"GBK-EUC") => "¥",
-            b"\\" | b"|" | b"~" if self.charset == SHIFT_JIS || self.charset == EUC_JP => {
-                return None;
-            }
-            _ => {
-                // One legacy character can expand to several Unicode characters.
-                let text = self
-                    .charset
-                    .decode_without_bom_handling_and_without_replacement(code)?;
-                return valid_legacy(&text).then_some((len, text));
-            }
-        };
-        Some((len, Cow::Borrowed(text)))
-    }
-
-    fn accepts_pair(self, lead: u8, trail: u8) -> bool {
-        let code = u16::from_be_bytes([lead, trail]);
-        let euc = matches!(trail, 0xA1..=0xFE);
-        // These are the shared mappings, verified against the predefined CMaps in Table 118.
-        match self.stem {
-            b"GB-EUC" | b"GBpc-EUC" => {
-                euc && matches!(lead, 0xA1..=0xA9 | 0xB0..=0xF7)
-                    && !matches!(code, 0xA1AC | 0xA2A1..=0xA2AA | 0xA2E3 | 0xA8E7)
-            }
-            b"GBK-EUC" | b"GBKp-EUC" | b"GBK2K" => {
-                let vertical_variants = matches!(lead, 0xA4 | 0xA5) && euc || code == 0xA960;
-                matches!(lead, 0x81..=0xFE)
-                    && matches!(trail, 0x40..=0x7E | 0x80..=0xFE)
-                    && !matches!(code, 0xA1AC | 0xA2E3 | 0xA3A0 | 0xA8E7)
-                    && !(self.stem == b"GBK2K" && vertical_variants)
-            }
-            b"B5pc" | b"ETen-B5" | b"ETenms-B5" | b"HKscs-B5" => {
-                let base = matches!(lead, 0xA1 | 0xA4..=0xC5 | 0xC9..=0xF8);
-                let hkscs = self.stem == b"HKscs-B5"
-                    && matches!(lead, 0x87..=0xA0 | 0xF9..=0xFE)
-                    && !matches!(
-                        code,
-                        0x8862 | 0x8864 | 0x88A3 | 0x88A5 | 0x8BC0 | 0x90C4 | 0xF9FA
-                            ..=0xF9FD | 0xFBF4 | 0xFBFD | 0xFCD3 | 0xFEC1
-                    );
-                (base || hkscs)
-                    && matches!(trail, 0x40..=0x7E | 0xA1..=0xFE)
-                    && !matches!(code, 0xA156 | 0xA15A | 0xA1E3 | 0xA1FE)
-            }
-            b"Ext-RKSJ" | b"Add-RKSJ" => {
-                // These CMaps change glyph assignments within the ordinary Shift JIS kanji rows.
-                matches!(code, 0x8140..=0x8160 | 0x824F..=0x8396 | 0x93F5..=0x93FC | 0x966B..=0x9689)
-            }
-            b"90ms-RKSJ" | b"90msp-RKSJ" | b"90pv-RKSJ" | b"83pv-RKSJ" => {
-                matches!(lead, 0x81..=0x84 | 0x88..=0x9F | 0xE0..=0xEA)
-                    && !matches!(code, 0x8161 | 0x8165..=0x8168 | 0x81AC)
-            }
-            b"EUC" => {
-                (euc && matches!(lead, 0xA1..=0xAC | 0xAE..=0xF4)
-                    && !matches!(code, 0xA1C2 | 0xA1C6..=0xA1C9))
-                    || matches!(code, 0x8EA1..=0x8EDF)
-            }
-            _ => {
-                let excluded = matches!(code, 0xA1A6 | 0xA1A9..=0xA1AB | 0xA1AD | 0xA1EC..=0xA1ED
-                    | 0xA2A6 | 0xA2B0 | 0xA2C1 | 0xA2E6..=0xA2E7 | 0xA4D4);
-                let uhc = matches!(self.stem, b"KSCms-UHC" | b"KSCms-UHC-HW");
-                !excluded
-                    && ((euc
-                        && matches!(lead, 0xA1..=0xFD)
-                        && !(self.stem == b"KSCpc-EUC" && matches!(code, 0xA1A2 | 0xA1A3)))
-                        || (uhc
-                            && matches!(lead, 0x81..=0xFE)
-                            && matches!(trail, 0x41..=0x5A | 0x61..=0x7A | 0x81..=0xFE)))
-            }
-        }
-    }
-}
-
-fn valid_legacy(text: &str) -> bool {
-    !text.is_empty()
-        && text.chars().all(|ch| {
-            !ch.is_control() && !matches!(ch, '\u{E000}'..='\u{F8FF}' | '\u{FFFD}'..='\u{FFFF}')
-        })
 }
 
 #[derive(Debug)]
@@ -516,6 +481,10 @@ impl<'a> Font<'a> {
 
     fn decode(&self, mut bytes: &[u8], output: &mut String, limit: usize) -> Option<()> {
         output.clear();
+        if let Self::Legacy(cmap) = self {
+            let text = cmap.decode(bytes)?;
+            return (text.len() <= limit).then(|| output.push_str(&text));
+        }
         // A one-byte glyph expands to at most three UTF-8 bytes.
         if let Self::Pdf(encoding @ Encoding::OneByteEncoding(_)) | Self::Unmapped(encoding) = self
             && bytes.len() <= limit / 3
@@ -536,12 +505,8 @@ impl<'a> Font<'a> {
     fn code(&self, bytes: &[u8], scratch: &mut String, remaining: usize) -> Option<usize> {
         scratch.clear();
         match self {
-            Self::Legacy(cmap) => {
-                let (len, text) = cmap.code(bytes)?;
-                (text.len() <= remaining).then_some(())?;
-                scratch.push_str(&text);
-                Some(len)
-            }
+            // Legacy strings are decoded whole.
+            Self::Legacy(_) => None,
             Self::Utf16 => {
                 let [first, second, ..] = bytes else {
                     return None;
@@ -607,41 +572,25 @@ fn bounded_unicode(
 fn read_operations(
     ops: &[Operation],
     fonts: &BTreeMap<&[u8], Font<'_>>,
-    bounds: PageBounds,
     limit: usize,
 ) -> Option<Reading> {
     let mut reader = Reader::new(limit);
-    let mut graphics = Graphics::default();
     let mut font: Option<&Font<'_>> = None;
-    let mut line = Transform::identity();
+    let mut invisible = false;
     let mut stack = Vec::new();
     for op in ops {
-        let vertical = matches!(font, Some(Font::Legacy(cmap)) if cmap.vertical);
-        if let Some(next) = next_line(op, &mut graphics, line)? {
-            if !reader.raw.is_empty()
-                && (matches!(op.operator.as_str(), "T*" | "'" | "\"")
-                    || changes_line(line, next, vertical))
-            {
-                reader.line_break()?;
-            }
-            line = next;
-        }
-        let hidden = bounds.hidden_kind(graphics, line);
+        let hidden = invisible.then_some(TextHiddenKind::HiddenStyle);
         match (op.operator.as_str(), op.operands.as_slice()) {
-            ("q", _) => stack.push((graphics, font)),
-            ("Q", _) => (graphics, font) = stack.pop()?,
-            ("cm", args) => graphics.matrix = graphics.matrix.pre_concat(matrix(args)?),
-            ("BT", _) => line = Transform::identity(),
-            ("ET", _) => reader.line_break()?,
-            ("Tf", [Object::Name(name), size]) => {
-                graphics.font_size = numbers::<1>(slice::from_ref(size))?[0];
-                font = fonts.get(name.as_slice());
-            }
-            ("Tr", [Object::Integer(mode @ 0..=7)]) => graphics.invisible = matches!(mode, 3 | 7),
-            ("Ts", args) => graphics.rise = numbers::<1>(args)?[0],
-            ("TL", args) => graphics.leading = numbers::<1>(args)?[0],
-            ("Tj" | "'", [Object::String(bytes, _)]) | ("\"", [_, _, Object::String(bytes, _)]) => {
-                reader.show(bytes, font, hidden)?
+            ("q", _) => stack.push((invisible, font)),
+            ("Q", _) => (invisible, font) = stack.pop()?,
+            ("Td" | "TD" | "Tm", _) => reader.end_array(hidden)?,
+            ("T*" | "ET", _) => reader.line_break()?,
+            ("Tf", [Object::Name(name), _]) => font = fonts.get(name.as_slice()),
+            ("Tr", [Object::Integer(mode @ 0..=7)]) => invisible = matches!(mode, 3 | 7),
+            ("Tj", [Object::String(bytes, _)]) => reader.show(bytes, font, hidden)?,
+            ("'", [Object::String(bytes, _)]) | ("\"", [_, _, Object::String(bytes, _)]) => {
+                reader.line_break()?;
+                reader.show(bytes, font, hidden)?;
             }
             ("TJ", [Object::Array(items)]) => reader.show_array(items, font, hidden)?,
             ("Tj" | "TJ" | "'" | "\"" | "Tf" | "Tr", _) => return None,
@@ -649,22 +598,6 @@ fn read_operations(
         }
     }
     Some(reader.finish())
-}
-
-fn next_line(op: &Operation, state: &mut Graphics, line: Transform) -> Option<Option<Transform>> {
-    let next = match op.operator.as_str() {
-        "Td" | "TD" => {
-            let [x, y] = numbers(&op.operands)?;
-            if op.operator == "TD" {
-                state.leading = -y;
-            }
-            line.pre_translate(x, y)
-        }
-        "Tm" => matrix(&op.operands)?,
-        "T*" | "'" | "\"" => line.pre_translate(0.0, -state.leading),
-        _ => return Some(None),
-    };
-    Some(Some(next))
 }
 
 #[derive(Debug)]
@@ -746,6 +679,14 @@ impl Reader {
             }
         }
         self.array_end = true;
+        Some(())
+    }
+
+    /// A move may leave the word, so the array's space stays in both secret scans.
+    fn end_array(&mut self, hidden: Option<TextHiddenKind>) -> Option<()> {
+        if mem::take(&mut self.array_end) {
+            self.separator(' ', hidden)?;
+        }
         Some(())
     }
 

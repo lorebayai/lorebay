@@ -17,7 +17,6 @@ use crate::text_safety::find_first_secret;
 use crate::{FileSettings, messages};
 
 mod legacy_cmap;
-mod pdf_layout;
 
 pub(crate) const RUNS_LEN_BYTES: usize = 8;
 
@@ -578,25 +577,21 @@ fn extract_raw_pages(
             .scanned_pdf_size
             .checked_sub(used)
             .ok_or(TEXT_UNREADABLE)?;
-        let (text, decoded, projection_has_secret) = match legacy_cmap::read_page(
-            document,
-            page_id,
-            remaining,
-            files.scanned_pdf_min_visible_font_pt,
-        )? {
-            Some(reading) => (
-                reading.raw,
-                Some(reading.page),
-                reading.projection_has_secret,
-            ),
-            None => (
-                document
-                    .extract_text_with_limit(&[page_num], remaining)
-                    .map_err(|_| TEXT_UNREADABLE)?,
-                None,
-                false,
-            ),
-        };
+        let (text, decoded, projection_has_secret) =
+            match legacy_cmap::read_page(document, page_id, remaining)? {
+                Some(reading) => (
+                    reading.raw,
+                    Some(reading.page),
+                    reading.projection_has_secret,
+                ),
+                None => (
+                    document
+                        .extract_text_with_limit(&[page_num], remaining)
+                        .map_err(|_| TEXT_UNREADABLE)?,
+                    None,
+                    false,
+                ),
+            };
         if text.len() > remaining {
             return Err(TEXT_UNREADABLE);
         }
@@ -1155,13 +1150,8 @@ mod tests {
         ),
         (
             "GBK-EUC-H",
-            &["[<D6D0CEC4> ( password=REDACTED)] TJ 0 -18 Td (Notes) Tj"],
-            LegacyScan::Text("中文 password=REDACTED\nNotes\n"),
-        ),
-        (
-            "GBK-EUC-H",
-            &["72 720 Td <D6D0> Tj 0 -18 TD <CEC4> Tj 1 0 0 1 72 680 Tm /F2 12 Tf (Notes) Tj"],
-            LegacyScan::Text("中\n文\nNotes\n"),
+            &["[<D6D0CEC4> ( password=REDACTED)] TJ 200 0 Td (Notes) Tj"],
+            LegacyScan::Text("中文 password=REDACTED Notes\n"),
         ),
         (
             "GBK-EUC-H",
@@ -1174,8 +1164,19 @@ mod tests {
         ("GBK-EUC-H", &["() Tj"], LegacyScan::Refused),
         ("GBK-EUC-H", &["[() 200 ()] TJ"], LegacyScan::Refused),
         ("GBK-EUC-H", &["<D6> Tj"], LegacyScan::Refused),
-        ("GB-EUC-H", &["<90308130> Tj"], LegacyScan::Refused),
-        ("GB-EUC-H", &["<8140> Tj"], LegacyScan::Refused),
+        (
+            "Ext-RKSJ-H",
+            &["<93FA967B8CEA938C8B9E> Tj"],
+            LegacyScan::Text("日本語東京\n"),
+        ),
+        (
+            "90ms-RKSJ-H",
+            &["<816781688740955C7E> Tj"],
+            LegacyScan::Text("“”①表~\n"),
+        ),
+        ("ETen-B5-H", &["<A2AF> Tj"], LegacyScan::Text("０\n")),
+        ("90ms-RKSJ-H", &["<5C> Tj"], LegacyScan::Refused),
+        ("KSCpc-EUC-H", &["<A141> Tj"], LegacyScan::Refused),
         ("CNS-EUC-H", &["<A1A1> Tj"], LegacyScan::Refused),
         (
             "GBK-EUC-H",
@@ -1213,7 +1214,7 @@ mod tests {
             "GBK-EUC-H",
             &[
                 "/F2 12 Tf (Latin) Tj",
-                "72 720 Td <D6D0CEC4> Tj 0 -1000 Td (password=secret12) Tj",
+                "<D6D0CEC4> Tj (pass) Tj 24 0.01 Td (word=secret12) Tj",
             ],
             LegacyScan::Secret,
         ),
@@ -1253,34 +1254,23 @@ mod tests {
     }
 
     #[test]
-    fn scan_hides_legacy_text_according_to_page_layout() {
+    fn scan_hides_invisible_legacy_text() {
         use lorebay_types::TextHiddenKind;
 
         let pdf = legacy_pdf(
             "GBK-EUC-H",
-            &[
-                "BT /F1 12 Tf 72 720 Td <D6D0> Tj 0 -1000 TD <CEC4> Tj ET BT /F1 2 Tf 1 0 0 1 72 700 Tm <CEC4> Tj /F1 12 Tf q 3 Tr <CEC4> Tj Q <D6D0> Tj ET",
-            ],
+            &["BT /F1 12 Tf <D6D0> Tj q 3 Tr <CEC4> Tj Q <D6D0> Tj ET"],
         );
         let files = FileSettings::default();
-        let scan = scan_and_extract("file.pdf", &pdf, &files);
-        let extracted = scan.extracted.unwrap();
-        assert_eq!(extracted.text, "中\n文\n文文中\n");
-        assert_eq!(
-            extracted
-                .hidden_runs
-                .iter()
-                .map(|run| run.kind)
-                .collect::<Vec<_>>(),
-            [
-                TextHiddenKind::OffPage,
-                TextHiddenKind::TinyFont,
-                TextHiddenKind::HiddenStyle
-            ]
-        );
+        let extracted = scan_and_extract("file.pdf", &pdf, &files)
+            .extracted
+            .unwrap();
+        assert_eq!(extracted.text, "中文中\n");
+        assert_eq!(extracted.hidden_runs.len(), 1);
+        assert_eq!(extracted.hidden_runs[0].kind, TextHiddenKind::HiddenStyle);
         let visible =
             render_agent_text(&extracted.text, &extracted.hidden_runs, files.scanned_text);
-        assert_eq!(visible.unwrap().text, "中\n\n中\n");
+        assert_eq!(visible.unwrap().text, "中中\n");
     }
 
     fn legacy_pdf(cmap: &str, pages: &[&str]) -> Vec<u8> {
