@@ -850,6 +850,7 @@ export default async function LinkNoticePage() {
           space={join.space}
           linked
           frame={frame}
+          reload={frame === "shell"}
         />
       </Messages>
     );
