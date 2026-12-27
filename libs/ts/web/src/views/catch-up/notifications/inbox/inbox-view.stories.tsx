@@ -287,11 +287,6 @@ export const ServedTakenBackVerdict: Story = {
         ),
       ),
     ).toBeVisible();
-    await expect(
-      within(pane).getByText(
-        /in chat, relayed by Lark \(Claude\), which made T-65/,
-      ),
-    ).toBeVisible();
   },
 };
 

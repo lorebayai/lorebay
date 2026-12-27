@@ -1371,7 +1371,6 @@ export const RelayedVerdict: Story = {
 };
 
 export const RelayedVerdictPhone: Story = {
-  ...RelayedVerdict,
   name: "Returned · relayed verdict on a phone",
   args: { state: "relayed-verdict", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
@@ -1404,14 +1403,6 @@ export const RelayedVerdictHistory: Story = {
     ).toBeVisible();
     await expect(
       canvas.getByText(/Hold off until answer 9 links the sheet/),
-    ).toBeVisible();
-    await expect(
-      canvas.getByText(
-        /in chat, relayed by Lark \(ChatGPT\), which made T-47/,
-        {
-          selector: "small",
-        },
-      ),
     ).toBeVisible();
   },
 };

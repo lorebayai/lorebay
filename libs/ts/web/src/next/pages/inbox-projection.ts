@@ -1,4 +1,5 @@
 import { agentName } from "../../agent-name";
+import { relayProvenance } from "../../relay-provenance";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { formats } from "@lorebay/ui/format";
@@ -417,6 +418,7 @@ export function resolutionOutcome(
       you: Boolean(reader) && by?.id === reader,
       name: by?.name,
       reason: outcome,
+      showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
   const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
   const answer = resolution.outcome_bare
@@ -534,6 +536,11 @@ export function requestRowActivity(
     return item;
   }
   const target = row.resolution.not_me;
+  const attribution = row.resolution.relay?.attribution ?? undefined;
+  const goalProvenance =
+    row.kind === "achievement" &&
+    attribution &&
+    relayProvenance(item.receipt.channel, attribution);
   const taken =
     target?.state === "voided" && !row.resolution.outcome_names_take_back
       ? t("web.catchUp.inbox.takenBackBy", {
@@ -545,14 +552,15 @@ export function requestRowActivity(
     actor: row.resolution.by?.name,
     actorIsYou: undefined,
     noteKind: undefined,
-    note: row.resolution.relay?.attribution ?? row.resolution.by?.name ?? "",
+    note: goalProvenance ? "" : (attribution ?? row.resolution.by?.name ?? ""),
+    state: goalProvenance ? [item.state, " · ", goalProvenance] : item.state,
     after: taken,
     minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,
     receipt: {
       ...item.receipt,
       reply: row.resolution.relay?.quote ?? undefined,
       replyBy: row.resolution.relay?.sponsor.name ?? row.resolution.by?.name,
-      attribution: row.resolution.relay?.attribution ?? undefined,
+      attribution,
       ...(canReverse ? receiptReversal(target) : {}),
     },
   };

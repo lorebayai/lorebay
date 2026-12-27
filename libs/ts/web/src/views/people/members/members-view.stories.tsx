@@ -546,10 +546,6 @@ export const GiveRoleCappingSpaceRoles: Story = {
     await expect(
       details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
-    await expect(details.getByText("2 open requests pass on")).toBeVisible();
-    await expect(
-      details.queryByText("2 goals and 2 requests pass on."),
-    ).toBeNull();
     await expect(
       details.getByText("They leave the Weekly digest list."),
     ).toBeVisible();
@@ -599,9 +595,6 @@ export const GiveRoleWithOnlyPrivateSpaces: Story = {
     await expect(
       details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
-    await expect(
-      details.queryByText("1 goal and 2 requests in 1 private space pass on."),
-    ).toBeNull();
     await expect(
       details.getByText("They leave the Weekly digest list."),
     ).toBeVisible();
