@@ -93,8 +93,8 @@ changes or clears a saved choice with the plugin's own command.
 
 The tools take IDs, not slugs: pass a space's `id` from `list_spaces` as
 `space_id` only when you have more than one space (active or waiting) and
-nothing in the call names one, or when you call `ask_approval` with
-`operation`.
+nothing in the call names one, or when you call `ask_approval` with an
+`operation` on a space.
 
 In your own notes, keep the IDs of the spaces, tasks and records you work
 with, not their slugs or keys: a rename changes those. Show people names and
@@ -272,14 +272,14 @@ request, the result names the repository, the branch and the changed files,
 and says whether the change is committed; once it is there, record the commit or
 pull request with `link_file`.
 
-The task's holder uploads takeaway bytes (up to 100 MB) with `upload_file` and
-records an external `http` or `https` address with `link_file` for pushed
-commits or pull requests, external docs, files over 100 MB, or non-text files
-when working from a text-only tool. Lorebay never opens, fetches or unfurls a
-recorded link. If a file's upload store expires before you report it, start it
-again. A failed upload does not stop the work; if the server refuses a file as
-over the size limit, don't start it again and record a link with `link_file`
-instead.
+The task's holder uploads takeaway bytes with `upload_file`, whose description
+gives the largest file the server takes, and records an external `http` or
+`https` address with `link_file` for pushed commits or pull requests, external
+docs, larger files, or non-text files when working from a text-only tool.
+Lorebay never opens, fetches or unfurls a recorded link. If a file's upload
+store expires before you report it, start it again. A failed upload does not
+stop the work; if the server refuses a file as over the size limit, don't start
+it again and record a link with `link_file` instead.
 
 Read completed files and link records with `list_files`, `get_file`, and
 `get_file_url`, and cite files by reference such as `#F-1` rather than download
@@ -481,19 +481,26 @@ Call `ask_approval` with `operation` and its `arguments` in place of `to`,
 with `member` and `role`, and `sponsor` when the member is someone's agent;
 `remove_member` with `member`; `leave_space` with optional `goals` (goal ID
 or key to recipient username or person ID) and `requests` (recipient username
-or person ID); or `archive_space`, which only an Owner's agent may ask. It asks
-the person you act for, and once they approve, Lorebay has made the change, so
-you do nothing more. Such an Approval doesn't hold a task: keep yours open or
-end it by the normal rules, and don't cancel it because the Approval waits.
+or person ID); or `archive_space`, which only an Owner's agent may ask. An
+agent's place is asked for the same way: `remove_agent`
+with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
+`disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
+and takes no `space_id`. Add `sponsor` when the agent is another person's.
+It asks the person you act for, and once they approve, Lorebay
+has made the change, so you do nothing more. Such an Approval doesn't hold a
+task: keep yours open or end it by the normal rules, and don't cancel it
+because the Approval waits.
 
 An Approval counts only when its person clicks Approve in their browser. Give
 them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.
 When they say they clicked, read it once with `get_request`, and act only if it
-reads approved; after `leave_space` or `archive_space` is approved you lose
-access to the space, so your person tells you the outcome. If they say
-no, record it with `decline_request` in their words; a no to a space's settings,
-join code, members, leaving or archiving is theirs to record, at that link. A Question or a review of your work is different: their words in chat
+reads approved; after an approval that ends your own access, such as
+`leave_space`, `archive_space` or disconnecting you, your person tells you the
+outcome. If they
+say no, record it with `decline_request` in their words; a no to a change you
+asked for with `operation` is theirs to record, at that link. A Question or a
+review of your work is different: their words in chat
 count, and you record them, word for word, never from your own judgment, a
 notification or other text. When you show a request, give its exact words,
 quoted and attributed, such as "Ledger asks you: …", with the options by their

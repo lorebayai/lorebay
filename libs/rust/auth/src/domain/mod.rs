@@ -56,3 +56,6 @@ pub(crate) mod agent_notices;
 pub(crate) mod agent_session_start;
 
 pub(crate) mod agent_lifecycle;
+
+mod control_operations;
+pub use control_operations::agent_control_operations;

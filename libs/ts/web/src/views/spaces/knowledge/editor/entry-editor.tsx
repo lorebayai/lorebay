@@ -44,7 +44,11 @@ import {
 } from "./entry-draft";
 import { knowledgeRootName } from "../review/review-model";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
-import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
+import {
+  markdownLinks,
+  resolveMarkdownEntryLink,
+  type MarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
@@ -54,14 +58,19 @@ function normalizeTitle(value: string) {
 }
 
 /** The link targets a reader can't follow: neither a web address nor a live linked entry. */
-function deadLinks(body: string, linkedIds: ReadonlySet<string>) {
-  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, "");
-  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]+)\)/g)]
-    .map(([, target = ""]) => target)
+function deadLinks(
+  body: string,
+  entries: Readonly<Record<string, MarkdownEntryLink>>,
+) {
+  return [...markdownLinks(body)]
+    .map(({ target }) => target)
     .filter((target) => {
       if (/^https?:\/\//i.test(target)) return false;
       if (target.startsWith("entry:"))
-        return !linkedIds.has(target.slice("entry:".length));
+        return !resolveMarkdownEntryLink(
+          entries,
+          target.slice("entry:".length),
+        );
       return true;
     });
 }
@@ -490,10 +499,7 @@ export function EntryEditor({
       ]),
     );
 
-  const unfollowable = deadLinks(
-    draft.body,
-    new Set([...linked.map(({ slug }) => slug), ...Object.keys(markdownLinks)]),
-  );
+  const unfollowable = deadLinks(draft.body, markdownLinks);
 
   return (
     <form

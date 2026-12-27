@@ -33,6 +33,7 @@ import {
 import { RequestTarget } from "../../requests/request-target";
 import { needsStepUp } from "../../requests/request";
 import { ProofCheck } from "../../requests/step-up/evidence";
+import { usePressHold } from "../../requests/use-press-hold";
 import {
   canDecideResult,
   claimedChecks,
@@ -445,6 +446,8 @@ export function RequestPanel({
   const [notYet, setNotYet] = useState(false);
   const [restore, setRestore] = useState<QuestionPick>();
   const { request } = ask;
+  // The panel shows the next request where the decided one stood.
+  const tooSoon = usePressHold(request.id);
   const question = request.kind === "Question";
   const subject =
     question &&
@@ -761,7 +764,8 @@ export function RequestPanel({
         canAccept={permitsResult("accept_task")}
         canRequestChanges={permitsResult("return_task")}
         canDecline={permitsResult("decline_task")}
-        onDecide={(decision, reason, _pointer, details) => {
+        onDecide={(decision, reason, pointer, details) => {
+          if (tooSoon(pointer)) return;
           const operation = {
             accepted: "accept_task",
             changes: "return_task",

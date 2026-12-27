@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, StreamExt, TryStream, TryStreamExt, future::BoxFuture, stream};
 use lorebay_core::{
     AgentFileCompleted, AgentFileDetail, ByteRange, CreatedTask, Event, EventLog, EventWake,
-    FILE_UPLOADED, FileAt, FileDetailBody, comment_purge_functions, consumers,
+    FILE_UPLOADED, FileAt, FileDetailBody, FileSettings, comment_purge_functions, consumers,
     file_location_owners, file_purge_functions, render_job_location_owners,
     render_job_purge_functions,
 };
@@ -517,7 +517,8 @@ pub async fn make_render_jobs_for(
         .into_iter()
         .find(uploaded)
         .unwrap();
-    let consumers = consumers(kinds);
+    let largest = FileSettings::default().largest_preview;
+    let consumers = consumers(kinds, largest);
     let previews = consumers
         .iter()
         .find(|consumer| consumer.name() == "previews")

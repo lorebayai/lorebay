@@ -1,4 +1,4 @@
-use lorebay_core::{Caller, TenantError, resolve_tenant};
+use lorebay_core::{Caller, TaskPluginOfferHint, TenantError, resolve_tenant};
 use lorebay_http::TargetNamespace;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
@@ -11,6 +11,7 @@ use super::access::{
     linked_caller_person, linked_person, missing_sign_in_error, tenant_kind,
 };
 use super::person_sign_in::cli_host;
+use super::plugin_offer::codex_offer_is_pending;
 use super::stored::stored_id;
 use crate::OrgTenant;
 use crate::caller_resolver::CallerAccess;
@@ -118,6 +119,7 @@ pub(crate) async fn load_verified_caller(
     access: &CallerAccess<'_>,
     target: Option<&TargetNamespace>,
     verified: Verified,
+    offer_hint: Option<&TaskPluginOfferHint>,
 ) -> Result<VerifiedCaller, AccessError> {
     let account_id = stored_id(&verified.account).ok_or(AccessError::Unauthorized)?;
     let session_id = stored_id(&verified.session).ok_or(AccessError::Unauthorized)?;
@@ -131,7 +133,7 @@ pub(crate) async fn load_verified_caller(
     check_agent_connection(
         access,
         &transaction,
-        &verified.method,
+        (&verified.method, offer_hint),
         (account_id, session_id),
         &tenant_id,
     )
@@ -219,7 +221,7 @@ async fn browser_tenant(
 async fn check_agent_connection(
     access: &CallerAccess<'_>,
     transaction: &DatabaseTransaction,
-    method: &str,
+    (method, offer_hint): (&str, Option<&TaskPluginOfferHint>),
     (account_id, session_id): (Uuid, Uuid),
     tenant_id: &str,
 ) -> Result<(), AccessError> {
@@ -244,6 +246,11 @@ async fn check_agent_connection(
             return Err(
                 ended_sign_in_error(transaction, &sign_in, timers, words, access.clock).await?,
             );
+        }
+        if let Some(hint) = offer_hint
+            && codex_offer_is_pending(&sign_in)
+        {
+            hint.mark_pending();
         }
     }
     Ok(())

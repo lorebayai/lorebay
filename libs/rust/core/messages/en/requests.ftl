@@ -115,6 +115,11 @@ request-already-decided-at = Nothing new was recorded. { $request } was already 
     [dismiss_question] dismissed
    *[declined] declined
 } by { $decider } { $channel } at { $time }: '{ $words }'.
+request-already-decided-proposal = Nothing new was recorded. This change was already { $decision ->
+    [approved] approved
+    [dismissed] dismissed
+   *[rejected] declined
+} by { $decider }.
 request-already-decided-closed = Nothing new was recorded. { $request } is already closed.
 request-already-decided-taken-back = Nothing new was recorded. { $person } took back { $request }'s { $noun } (Not me) on the web at { $time }.
 request-already-stale =
@@ -240,6 +245,8 @@ core-validation-failed-kind-goal-proposal = Use goal approve or goal decline wit
 
 work-end-space-archived = { $space } was archived
 work-end-target-gone = The member is no longer in this space.
+work-end-agent-gone = The agent no longer exists.
+work-end-control-target-gone = The target no longer exists.
 
 request-stale-goal-dropped = { $goal } was dropped
 request-stale-goal-returned-to-proposed = { $goal } returned to Proposed

@@ -4,7 +4,7 @@ import { host } from "@host";
 import { z } from "zod";
 
 import { isReleased } from "../../capabilities";
-import { routePath } from "../../routes";
+import { requestAddress } from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
@@ -52,7 +52,6 @@ export async function secondStepSettingsAction(
       code: "validation.failed",
       messageKey: "web.account.security.twoStep.enterCode",
     };
-  const returnPath = routePath("settings_security");
   let ran = false;
   let refusalKey:
     | "web.account.profile.saved.viewerChanged"
@@ -60,7 +59,10 @@ export async function secondStepSettingsAction(
     | undefined;
   const result = await answerAction(
     async () => {
-      if ((await requireViewer(returnPath)).userId !== parsed.data.viewerId) {
+      if (
+        (await requireViewer(await requestAddress())).userId !==
+        parsed.data.viewerId
+      ) {
         refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(409, "viewer.changed", "problem");
       }

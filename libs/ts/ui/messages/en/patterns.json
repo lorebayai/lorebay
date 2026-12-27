@@ -193,5 +193,9 @@
   },
   "steps": {
     "done": "Done"
+  },
+  "unsentWords": {
+    "notSent": "Not sent from this page",
+    "dismiss": "Dismiss"
   }
 }

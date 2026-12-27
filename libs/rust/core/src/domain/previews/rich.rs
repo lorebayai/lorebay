@@ -23,7 +23,7 @@ pub(super) async fn convert(
     source_base: &Url,
     (attempt, grant): (Uuid, &Secret<String>),
     (name, size): (&str, u64),
-    (file_kind, rendition): (PreviewFileKind, RenditionKind),
+    (file_kind, rendition, bound): (PreviewFileKind, RenditionKind, u64),
 ) -> Result<RenditionStream, AttemptFailure> {
     let (kind, file_kind) =
         renderer_kind(file_kind).ok_or_else(|| failed("no converter for this job"))?;
@@ -35,7 +35,7 @@ pub(super) async fn convert(
         .file_kind(file_kind)
         .size(size)
         .rendition_kind(rendition)
-        .bound(rendition.bound_limit())
+        .bound(bound)
         .extension(Some(extension(name)))
         .source(source)
         .grant(grant.clone())

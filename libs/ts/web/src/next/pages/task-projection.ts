@@ -28,7 +28,6 @@ import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-
 import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
-import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import {
   mergeEarlierVerdicts,
   projectCompletedReview,
@@ -388,11 +387,8 @@ function taskStatus(
   }
 }
 
-const emptyDuplicates: ReadonlySet<string> = new Set();
-
 export interface TaskFileOptions {
-  duplicateNames?: ReadonlySet<string>;
-  fileHref?: (name: string, version?: number) => string | undefined;
+  fileHref?: (fileId: string, version?: number) => string | undefined;
   fileThumbnail?: (file: {
     id: string;
     key: string;
@@ -411,12 +407,7 @@ function isPersonFile(file: TaskFile) {
 export function taskFile(
   file: TaskFile,
   task: TaskDetail,
-  {
-    duplicateNames,
-    fileHref,
-    fileThumbnail,
-    downloadUrl,
-  }: TaskFileOptions = {},
+  { fileHref, fileThumbnail, downloadUrl }: TaskFileOptions = {},
 ): FileRecord {
   const record = {
     id: file.id,
@@ -435,16 +426,12 @@ export function taskFile(
       url: address,
     };
   }
-  const targetPath = spaceFileTargetPath(
-    { key: file.key, name: `${task.key}/${file.file_name}` },
-    duplicateNames ?? emptyDuplicates,
-  );
   const kind = fileNameKind(file.file_name);
   return {
     ...record,
     title: file.file_name,
     filename: file.file_name,
-    href: fileHref?.(targetPath, file.version),
+    href: fileHref?.(file.id, file.version),
     thumbnail: kind === "image" ? fileThumbnail?.(file) : undefined,
     kind,
     group: file.role === "requested" ? "review" : "support",
@@ -1224,15 +1211,7 @@ export function projectTask(
 ) {
   const isSponsor = isTaskSponsor(task, reader);
   const completed = selectedRow !== undefined || task.state === "done";
-  const duplicateNames = duplicateStoredFileNames(
-    files.map((file) =>
-      "link" in file
-        ? { name: "", link: file.link }
-        : { name: `${task.key}/${file.file_name}` },
-    ),
-  );
   const fileOptions: TaskFileOptions = {
-    duplicateNames,
     fileHref,
     fileThumbnail,
     downloadUrl,
@@ -1623,10 +1602,6 @@ export function deliverableFiles(
       };
     }
     const kind = fileNameKind(item.title);
-    const targetPath = spaceFileTargetPath(
-      item,
-      options.duplicateNames ?? emptyDuplicates,
-    );
     return {
       id: item.id,
       spaceId: task.space.id,
@@ -1636,7 +1611,7 @@ export function deliverableFiles(
       href:
         item.version === undefined
           ? undefined
-          : options.fileHref?.(targetPath, item.version),
+          : options.fileHref?.(item.id, item.version),
       thumbnail:
         kind === "image" && item.version !== undefined
           ? options.fileThumbnail?.({

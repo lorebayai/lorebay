@@ -504,7 +504,8 @@ export function TaskClient({
           path,
         }),
     },
-    fileHref: (name, version) => spaceFileHref(webBase, scene, name, version),
+    fileHref: (fileId, version) =>
+      spaceFileHref(webBase, scene, fileId, version),
     fileThumbnail: (file) => downloadUrl(file.id, file.version)?.url,
     downloadUrl,
     placedNotes: read?.placed,

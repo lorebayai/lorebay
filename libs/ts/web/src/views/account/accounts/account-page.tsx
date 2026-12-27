@@ -32,14 +32,19 @@ export type AccountPageProps = {
 };
 
 export function useAccountDestination(
-  navigation: Pick<SettingsFrameData, "released" | "restrictedTo">,
+  frame: Pick<SettingsFrameData, "released" | "restrictedTo" | "namespace">,
   route: RouteId,
   href?: string,
 ): string | undefined {
   const base = useContext(FrameWebBase);
   return allowedRouteHref(
     base,
-    { released: navigation.released, restrictedTo: navigation.restrictedTo },
+    {
+      released: frame.released,
+      restrictedTo: frame.restrictedTo,
+      namespace: frame.namespace.slug,
+      namespaceId: frame.namespace.id,
+    },
     href ?? basedRouteHref(base, route),
     route,
   );
