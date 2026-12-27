@@ -291,7 +291,6 @@ pub(super) async fn load_facts(
         .iter()
         .map(|row| (row.id, row.terms_version))
         .collect();
-    let ids: Vec<_> = goals.iter().map(|row| row.id).collect();
     let terms = GoalTermsRepository::builder()
         .connection(tx)
         .build()
@@ -324,6 +323,6 @@ pub(super) async fn load_facts(
         terms,
         standings,
         totals,
-        waiting: super::confirmation::waiting_goals(write, &ids).await?,
+        waiting: super::confirmation::waiting_goals(write, goals).await?,
     })
 }
