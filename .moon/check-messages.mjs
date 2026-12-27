@@ -73,6 +73,7 @@ const owners = [
   [/^views\/(home|agents|people|account)\//],
   [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
+  [/^views\/spaces\/files\/file-attribution\./, "fileAttribution"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
@@ -99,6 +100,14 @@ const owners = [
   [
     /^views\/spaces\/requests\/(waiting-on-people|hand-off|focused-request)\//,
     ["requests", "requestPages"],
+  ],
+  [
+    /^views\/spaces\/requests\/waiting-on-you\/review-evidence\./,
+    ["requests", "requestReview"],
+  ],
+  [
+    /^views\/spaces\/requests\/step-up\/(step-up-view|evidence)\./,
+    ["requests", "requestPages", "requestReview"],
   ],
   [
     /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|step-up-shell)/,

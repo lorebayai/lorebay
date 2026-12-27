@@ -73,6 +73,7 @@ pub struct PreviewLink {
 }
 
 /// What the Web API and the server built from `files`, past what sits in Core's settings.
+#[derive(Debug)]
 pub(crate) struct BuiltFiles {
     upload_slots: Arc<UploadSlots>,
     grant_times: GrantTimes,

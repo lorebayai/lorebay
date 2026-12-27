@@ -5,9 +5,7 @@ use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_auth::live_sessions_in;
 use lorebay_database::Database;
-use lorebay_jobs::{
-    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RunMode, batch_error, every,
-};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, batch_error, every};
 use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::{ColumnTrait, ExprTrait};
@@ -66,6 +64,7 @@ async fn sweep(
     (browser_idle, kept): (Duration, Duration),
 ) -> Result<()> {
     let now = clock.now();
+    let batch = context.clean_up_batch();
     let cutoff = DateTimeUtc::from(
         now.checked_sub(kept)
             .context("preview grant retention cutoff is outside the timestamp range")?,
@@ -74,9 +73,9 @@ async fn sweep(
     let database = context.database();
     while !context.is_stopping()
         && context
-            .step(delete_expired_other_grants(database, cutoff))
+            .step(delete_expired_other_grants(database, cutoff, batch))
             .await?
-            >= RETENTION_BATCH
+            >= batch
     {}
     let mut after = None;
     while !context.is_stopping() {
@@ -105,9 +104,9 @@ async fn sweep(
         if !dead.is_empty() {
             while !context.is_stopping()
                 && context
-                    .step(delete_dead_tab_grants(database, &dead))
+                    .step(delete_dead_tab_grants(database, &dead, batch))
                     .await?
-                    >= RETENTION_BATCH
+                    >= batch
             {}
         }
         if !full {
@@ -124,6 +123,7 @@ async fn sweep(
 async fn delete_expired_other_grants(
     database: &Database,
     cutoff: DateTimeWithTimeZone,
+    limit: u64,
 ) -> Result<u64> {
     database
         .write(async move |tx| {
@@ -133,14 +133,18 @@ async fn delete_expired_other_grants(
             PreviewGrantRepository::builder()
                 .connection(tx)
                 .build()
-                .delete_limited(filter, RETENTION_BATCH)
+                .delete_limited(filter, limit)
                 .await
         })
         .await
         .map_err(batch_error)
 }
 
-async fn delete_dead_tab_grants(database: &Database, session_ids: &[Uuid]) -> Result<u64> {
+async fn delete_dead_tab_grants(
+    database: &Database,
+    session_ids: &[Uuid],
+    limit: u64,
+) -> Result<u64> {
     database
         .write(async move |tx| {
             let filter = Column::Purpose
@@ -149,7 +153,7 @@ async fn delete_dead_tab_grants(database: &Database, session_ids: &[Uuid]) -> Re
             PreviewGrantRepository::builder()
                 .connection(tx)
                 .build()
-                .delete_limited(filter, RETENTION_BATCH)
+                .delete_limited(filter, limit)
                 .await
         })
         .await

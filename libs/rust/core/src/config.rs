@@ -84,6 +84,8 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    pub paces: Paces,
+    pub event_tries: u32,
     /// From `agents`: `AgentsConfig::check` sets it.
     pub agents: AgentSettings,
     pub agent_activity_saved_every: Duration,
@@ -298,6 +300,8 @@ impl Config {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            paces: Paces::default(),
+            event_tries: 3,
             agents: AgentSettings::default(),
             agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,

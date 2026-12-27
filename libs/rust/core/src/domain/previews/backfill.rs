@@ -22,7 +22,6 @@ const PASS_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const PAGE: u64 = 100;
 // One fewer than dispatch runs at once, so an upload's job finds a free place.
 const PENDING_LIMIT: u64 = 3;
-const WAIT: Duration = Duration::from_secs(1);
 
 /// Makes the preview jobs that retained versions lack, at start and once a day.
 pub(crate) struct PreviewBackfillJob;
@@ -156,7 +155,7 @@ async fn wait_for_room(context: &JobContext, state: &LibraryState) -> Result<boo
         }
         tokio::select! {
             () = context.stopped() => {}
-            () = sleep(WAIT) => {}
+            () = sleep(state.settings().core.paces.preview_retry) => {}
         }
     }
     Ok(false)

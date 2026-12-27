@@ -1,7 +1,25 @@
 import { useEffect, useEffectEvent, useRef } from "react";
+import { z } from "zod";
 
 import type { SeenMark } from "../../api/catch-up";
+import { useWebSettings } from "../../shell/web-settings";
 import type { RetainedRead } from "./feed-data";
+
+const uuidValue = z.uuid();
+
+function hasIdScope(followup: Followup | undefined): boolean {
+  if (!followup) return true;
+  return followup.queries.every((raw) => {
+    const params = new URLSearchParams(raw);
+    const namespace = params.get("namespace");
+    const space = params.get("space");
+    return (
+      namespace !== null &&
+      uuidValue.safeParse(namespace).success &&
+      (space === null || uuidValue.safeParse(space).success)
+    );
+  });
+}
 
 type Mark = {
   space?: string;
@@ -70,7 +88,12 @@ function positionKey({ mark }: Mark) {
   return JSON.stringify([mark.as_of, mark.kind === "card" ? mark.card : null]);
 }
 
-function outbox(base: string, namespace: string, storageKey: string) {
+function outbox(
+  base: string,
+  namespace: string,
+  storageKey: string,
+  getSeenDelayMs: () => number,
+) {
   const pending = new Map<string, Delivery>();
   const active = new Set<Delivery>();
   const sentOnExit = new Set<string>();
@@ -94,8 +117,10 @@ function outbox(base: string, namespace: string, storageKey: string) {
       string,
       Mark,
       Followup?,
-    ][])
-      void add(key, input, followup ?? undefined);
+    ][]) {
+      const safeFollowup = hasIdScope(followup) ? followup : undefined;
+      void add(key, input, safeFollowup);
+    }
   } catch {
     // The in-memory queue is still available when browser storage is blocked.
   }
@@ -264,7 +289,7 @@ function outbox(base: string, namespace: string, storageKey: string) {
       const result = add(identity, input, followup);
       save();
       if (leaving) drain();
-      else timer ??= setTimeout(drain, 55);
+      else timer ??= setTimeout(drain, getSeenDelayMs());
       return result;
     },
     hide: () => {
@@ -289,12 +314,18 @@ export function useFeedMarks(
   enabled: boolean,
   refreshed: () => void,
 ) {
+  const seenDelayMs = useWebSettings().forms.seenDelayMs;
+  const delayRef = useRef(seenDelayMs);
+  useEffect(() => {
+    delayRef.current = seenDelayMs;
+  }, [seenDelayMs]);
   const sender = useRef<ReturnType<typeof outbox>>(undefined);
   const refresh = useEffectEvent(refreshed);
   useEffect(() => {
     if (!enabled) return;
     const key = JSON.stringify(["feed-marks", base, viewerId, namespace]);
-    const queue = outboxes.get(key) ?? outbox(base, namespace, key);
+    const queue =
+      outboxes.get(key) ?? outbox(base, namespace, key, () => delayRef.current);
     outboxes.set(key, queue);
     sender.current = queue;
     const outstanding = queue.outstanding();

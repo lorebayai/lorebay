@@ -12,7 +12,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
   taskOutlinePage,
@@ -24,6 +24,7 @@ import {
   type VerifiedItemResponse,
 } from "../../api/tasks";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import { channelWords } from "../../views/spaces/requests/goal-outcome";
 import type { Ask } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type {
@@ -135,7 +136,7 @@ export function useTaskOutline(
         const page: OutlineRead["first"] = await readPage(
           source,
           "task-outline",
-          taskOutlinePage,
+          taskOutlinePage.extend({ task_id: z.string().optional() }),
           cursor,
           t("web.tasks.taskPage.readRecordFailed"),
         );
@@ -405,7 +406,7 @@ export function useResultVersions(
     const page = await readPage(
       source,
       "task-results",
-      taskResultPage,
+      taskResultPage.extend({ task_id: z.string().optional() }),
       cursor,
       t("web.tasks.taskPage.readRecordFailed"),
     );
@@ -899,17 +900,14 @@ function formatBeatenBy(
     by: { id?: string; name: string };
     channel: string;
     channel_code?: string | null;
+    channel_values?: Record<string, unknown>;
     at: string;
   },
   timeZone: string,
   reader?: string,
 ) {
   const at = formatClockTime(beatenBy.at, locale, timeZone);
-  const rawChannel = beatenBy.channel.trim();
-  const channel =
-    beatenBy.channel_code === "web"
-      ? t("web.tasks.taskPage.onTheWeb")
-      : rawChannel;
+  const channel = channelWords(t, beatenBy);
   const who =
     reader && beatenBy.by.id && beatenBy.by.id === reader
       ? t("web.tasks.taskPage.you")

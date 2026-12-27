@@ -56,7 +56,7 @@ visibility before charging for a transition to Private.
 with records and reservation, or empty records and `None` without Core changes.
 Reservations release on drop unless committed. Register
 `record_deletion_purge_functions(entitlements)` to replay file and task
-deletions, including quota release and byte cleanup. Agent uploads scan UTF-8
+deletions, including quota release and byte cleanup. Task file uploads scan UTF-8
 and PDF text in memory, seal extracted text and hidden runs under the version
 scope, and purge both on delete/erase; `read_agent_file` returns stripped text
 (`files.advanced.scanned_text` at most) or metadata.

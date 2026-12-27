@@ -15,6 +15,7 @@ import {
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { hasReview } from "../../tables/review-decision";
 import { isReleased } from "../../capabilities";
+import { relayProvenance } from "../../relay-provenance";
 import { routePath } from "../../routes";
 import {
   basedRouteHref,
@@ -318,13 +319,15 @@ function buildResolvedState(
   const detail =
     formats(ctx.locale).list(
       [
-        where.channel !== "none" && t("web.requests.channel.words", where),
+        relayProvenance(
+          t("web.requests.channel.words", where),
+          res.relay?.attribution ?? undefined,
+        ),
         target?.state === "voided" &&
           !res.outcome_names_take_back &&
           t("web.requests.notMe.takenBackBy", {
             name: `\u2068${target.voided_by.name}\u2069`,
           }),
-        res.relay?.attribution,
         res.relay?.quote &&
           t("web.requests.notMe.said", {
             name: `\u2068${res.relay.sponsor.name}\u2069`,

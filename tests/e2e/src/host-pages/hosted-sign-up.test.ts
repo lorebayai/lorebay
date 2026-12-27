@@ -41,6 +41,7 @@ test("web/account/accounts: Sign up through the account store, send the link aga
     mode: "hosted",
     email: limited,
     next: expect.any(String) as unknown,
+    languages: { languageDetected: "en" },
   });
   await page.getByRole("button", { name: "Send it again" }).click();
   await expect(
@@ -132,6 +133,7 @@ test("web/account/accounts: Confirm a hosted sign-up with a name and password", 
     email: address,
     name: "Elena Ortiz",
     password: "eight888",
+    languages: { languageDetected: "en" },
   });
 });
 
@@ -251,7 +253,12 @@ test("web/account/accounts: Keep sign-up as it is where the server runs it", asy
   const web = discovery.bases.web;
   const sent = () =>
     (hostRun.backend.calls.at(-1) as { form: object } | undefined)?.form;
-  const plain = { step: "confirm_link", code: "good", kind: "sign_up" };
+  const plain = {
+    step: "confirm_link",
+    code: "good",
+    kind: "sign_up",
+    languages: { languageDetected: "en" },
+  };
   hostRun.backend.set({ signUpMode: "run" });
   await page.goto(web + "/sign-up");
   for (const label of ["Name", "Email", "Password", "Username"])

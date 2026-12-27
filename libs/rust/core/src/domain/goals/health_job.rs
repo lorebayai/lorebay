@@ -1,11 +1,10 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use sea_orm::{IntoActiveModel, Set};
-use serde_json::json;
 use uuid::Uuid;
 
 use super::confirmation::waiting_goals;
@@ -14,14 +13,11 @@ use super::pursuit::latest_row;
 use crate::domain::space_state::open_job_space;
 use crate::domain::tenants::lock_live_job_tenant;
 use crate::entity::space_goal;
-use crate::operation::object_refs;
 use crate::repository::{GoalFindingRepository, GoalRepository, GoalTermsRepository};
 use crate::{LibraryState, Write, WriteOperation};
 
 /// Lease for the periodic goal-health job.
 pub const CHANGE_GOAL_HEALTH_LEASE: LeaseKey = LeaseKey::new(21);
-const TICK: Duration = Duration::from_secs(15);
-const STEP_BUDGET: Duration = Duration::from_secs(20);
 
 /// Re-derives time-dependent health for goals in open spaces.
 pub struct ChangeGoalHealthJob;
@@ -39,9 +35,18 @@ impl Job for ChangeGoalHealthJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
         let mut after = None;
-        Box::pin(every(context, TICK, async move || {
-            run_tick(&tick, &mut after).await
-        }))
+        Box::pin(async move {
+            let library = context
+                .parts()
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.goal_health,
+                async move || run_tick(&tick, &mut after).await,
+            )
+            .await
+        })
     }
 }
 
@@ -136,16 +141,7 @@ async fn refresh_health(
         .update(active)
         .await?;
     if row.health != derived.health() {
-        write.record_metadata(
-            WriteOperation::ChangeGoalHealth,
-            &row.tenant_id.to_string(),
-            vec![object_refs("goal", row.id, Some(row.space_id))],
-            [
-                ("from".into(), json!(row.health)),
-                ("to".into(), json!(derived.health())),
-            ]
-            .into(),
-        );
+        health::record_change(write, WriteOperation::ChangeGoalHealth, &row, &derived);
     } else {
         write.finish_without_record();
     }
@@ -161,7 +157,7 @@ async fn run_tick(
         .get::<LibraryState>()
         .context("Core state is missing")?;
     let started = Instant::now();
-    while !tick.is_stopping() && started.elapsed() < STEP_BUDGET {
+    while !tick.is_stopping() && started.elapsed() < state.settings().core.paces.run_budget {
         *after = tick
             .step(state.run_write(async |write| change_goal_health(write, *after).await))
             .await?;

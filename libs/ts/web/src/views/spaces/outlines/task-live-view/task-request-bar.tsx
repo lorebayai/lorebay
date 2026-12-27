@@ -6,9 +6,26 @@ import { useState } from "react";
 import {
   isolateText,
   verdictPermissions,
+  type TaskLiveQuestion,
   type TaskLiveViewProps,
 } from "./model";
 import type { OpenTaskRecord } from "./task-now";
+
+function barActionKey(kind: TaskLiveQuestion["kind"], viewOnly: boolean) {
+  if (kind === "approval") {
+    return viewOnly
+      ? "web.outlines.bar.viewApproval"
+      : "web.outlines.bar.openApproval";
+  }
+  if (kind === "question") {
+    return viewOnly
+      ? "web.outlines.bar.viewQuestion"
+      : "web.outlines.bar.openQuestion";
+  }
+  return viewOnly
+    ? "web.outlines.bar.viewRequest"
+    : "web.outlines.bar.openRequest";
+}
 
 export function TaskRequestBar({
   scene,
@@ -88,14 +105,14 @@ export function TaskRequestBar({
       amount={question?.amount}
       action={t(
         theirs && !theirs.reviewHref
-          ? "web.outlines.bar.viewQuestion"
+          ? barActionKey(theirs.kind, true)
           : held
             ? "web.outlines.task.undo"
             : result
               ? "web.outlines.bar.review"
               : selectedQuestion?.reviewHref
                 ? "web.outlines.bar.reviewOnTask"
-                : "web.outlines.bar.openQuestion",
+                : barActionKey(selectedQuestion?.kind, false),
       )}
       position={position + 1}
       total={total}

@@ -10,6 +10,7 @@ import { useId } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { initials } from "../../../people/members/model";
+import { channelWords } from "../goal-outcome";
 import {
   declineKnowledge,
   ReasonForm,
@@ -25,6 +26,7 @@ import {
 } from "./rule-step-up-model";
 import { Receipt } from "./step-up-view";
 import {
+  resolveDeclineError,
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
@@ -146,7 +148,6 @@ export function RuleStepUpView({
                   {isolateValues(change.title)}
                 </h2>
                 <Receipt
-                  words={{ by: (name) => t("web.stepUp.by", { name }) }}
                   live
                   tone={
                     change.status === "approved" || change.status === "resolved"
@@ -156,7 +157,12 @@ export function RuleStepUpView({
                   receipt={{
                     title: receiptTitle(change.status),
                     actor,
-                    channel: actor ? change.channel : undefined,
+                    channel:
+                      actor &&
+                      (change.channel !== undefined ||
+                        change.channel_code !== undefined)
+                        ? channelWords(t, change)
+                        : undefined,
                     time: change.time,
                     dateTime: change.decidedAt ?? undefined,
                   }}
@@ -269,7 +275,7 @@ export function RuleStepUpView({
                   actionSize={actionSize}
                   focused={{ disabled }}
                   disabled={disabled}
-                  error={card.declineError}
+                  error={resolveDeclineError(t, card.declineError)}
                   onClearError={() => {
                     onClearDeclineError(change.id);
                   }}

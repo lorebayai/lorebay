@@ -394,7 +394,9 @@ async function readResponse<In extends z.ZodType, Out extends z.ZodType>(
   options: CallOptions,
   proxy?: ProxyCall,
 ): Promise<{ status: number; answer: z.output<Out> }> {
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
+  const timeout = AbortSignal.timeout(
+    options.timeoutMs ?? getConfig().api.timeoutMs,
+  );
   const signal = options.signal
     ? AbortSignal.any([options.signal, timeout])
     : timeout;

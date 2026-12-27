@@ -70,9 +70,15 @@ impl Job for PreviewDispatchJob {
             let attempts = Arc::new(Mutex::new(JoinSet::new()));
             let outage = Arc::new(Mutex::new(Outage::default()));
             let (tick_context, tick_attempts) = (context.clone(), attempts.clone());
-            let result = every(context, TICK, async move || {
-                tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await
-            })
+            let library = context
+                .parts()
+                .get::<LibraryState>()
+                .context("Core state is missing")?;
+            let result = every(
+                context,
+                library.settings().core.paces.preview_claim,
+                async move || tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await,
+            )
             .await;
             attempts.lock().await.shutdown().await;
             result
@@ -99,9 +105,7 @@ impl From<StorageError> for AttemptFailure {
     }
 }
 
-const TICK: Duration = Duration::from_secs(1);
 const CLAIM: Duration = Duration::from_secs(60);
-const BUSY_WAIT: Duration = Duration::from_secs(1);
 const DOWN_WAIT: Duration = Duration::from_secs(60);
 
 enum Claimed {
@@ -324,7 +328,11 @@ impl Attempt {
 
     async fn settle(&self, failure: AttemptFailure) -> Result<()> {
         let (over_bound, reason) = match failure {
-            AttemptFailure::Busy => return self.hand_back(BUSY_WAIT).await,
+            AttemptFailure::Busy => {
+                return self
+                    .hand_back(self.state.settings().core.paces.preview_retry)
+                    .await;
+            }
             AttemptFailure::Failed(error) => {
                 tracing::warn!(%error, job = %self.job.id, "preview attempt failed");
                 (false, Reason::Failed)

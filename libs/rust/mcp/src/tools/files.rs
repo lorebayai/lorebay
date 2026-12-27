@@ -1,11 +1,11 @@
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
-    AgentFileCompleted, CallTarget, Caller, FileAt, FileStreams, LibraryState, SpaceFileFilters,
-    StartedAgentFile, StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
-    get_agent_file_download, link_agent_file, list_space_files, list_task_files,
-    prepare_agent_file_report, put_agent_file_part, read_agent_file, read_agent_file_store_size,
-    read_linked_agent_file, read_started_agent_file, report_agent_file, start_agent_file_store,
-    store_start_upload_refusal,
+    AgentFileCompleted, AgentFileError, CallTarget, Caller, FileAt, FileStreams, LibraryState,
+    SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, WriteOperation,
+    complete_agent_file, get_agent_file_download, link_agent_file, list_space_files,
+    list_task_files, prepare_agent_file_report, put_agent_file_part, read_agent_file,
+    read_agent_file_store_size, read_linked_agent_file, read_started_agent_file, report_agent_file,
+    start_agent_file_store, store_start_upload_refusal,
 };
 use lorebay_http::WriteResult;
 use serde_json::Value;
@@ -92,6 +92,7 @@ pub(super) async fn upload(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
+    caller.agent().map_err(AgentFileError::from)?;
     if let Some(store) = arguments.store_report()? {
         return value(complete(state, streams, caller, arguments, &store).await?);
     }

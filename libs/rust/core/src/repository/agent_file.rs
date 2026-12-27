@@ -220,6 +220,22 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn task_file_names(
+        &self,
+        (tenant, space, task): (Uuid, Uuid, Uuid),
+    ) -> Result<Vec<String>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::FileName)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.eq(task))
+            .filter(Column::FileName.is_not_null())
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn completed_for_task_shared(
         &self,
         space_id: Uuid,

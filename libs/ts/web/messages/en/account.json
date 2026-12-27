@@ -683,7 +683,7 @@
       "orgTokens": "{count, plural, one {# token} other {# tokens}}",
       "tasksCanceled": "{count, plural, one {# task canceled} other {# tasks canceled}}",
       "plannedTasksReturned": "{count, plural, one {# planned task returned} other {# planned tasks returned}}",
-      "goalsReleased": "{count, plural, one {# goal released} other {# goals released}}",
+      "goalsReleased": "{count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
       "requestsWithdrawn": "{count, plural, one {# request withdrawn} other {# requests withdrawn}}",
       "inPrivateSpaces": "{count, plural, one {In # other space} other {In # other spaces}}",
       "noOpenWork": "No open work",

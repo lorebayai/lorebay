@@ -34,14 +34,14 @@ mod retention;
 mod token;
 
 /// The checked `files.advanced.preview_link.lasts` and `.kept`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct GrantTimes {
     pub(crate) lasts: Duration,
     pub(crate) kept: Duration,
 }
 
 /// The checked `files.advanced.preview_link.renewed_every`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct TabRenewedEvery(pub(crate) Duration);
 
 #[derive(Clone)]

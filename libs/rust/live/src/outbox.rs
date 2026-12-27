@@ -25,14 +25,24 @@ use crate::entity::live_outbox::{ActiveModel, Column, Entity, Model};
 /// The minimum age of rows recovered by the outbox job.
 pub const OUTBOX_AGE: Duration = Duration::from_secs(1);
 
-/// Drains outbox rows a stopped writer left, once a second, on every work process.
+/// Drains outbox rows a stopped writer left, at the configured cadence, on every work process.
 pub struct LiveOutboxJob {
     bus: Arc<dyn LiveBus>,
+    check: Duration,
 }
 
 impl LiveOutboxJob {
+    /// Sets how often the job checks for abandoned outbox rows.
+    pub fn with_check(mut self, check: Duration) -> Self {
+        self.check = check;
+        self
+    }
+
     pub fn new(bus: Arc<dyn LiveBus>) -> Self {
-        Self { bus }
+        Self {
+            bus,
+            check: crate::Settings::default().outbox_check,
+        }
     }
 }
 
@@ -60,7 +70,7 @@ impl Job for LiveOutboxJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let bus = self.bus.clone();
-        Box::pin(every(context, Duration::from_secs(1), async move || {
+        Box::pin(every(context, self.check, async move || {
             drain_tick(&bus, &tick_context).await
         }))
     }

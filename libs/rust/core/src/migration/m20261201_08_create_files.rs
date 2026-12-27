@@ -288,9 +288,13 @@ fn latest_version_check(table: &mut TableCreateStatement) {
         "space_agent_file_latest_version_check",
         Expr::col(File::LinkAddress).is_not_null().or(live
             .clone()
-            .eq(Expr::col(File::AgentId).is_not_null())
-            .and(live.clone().eq(Expr::col(File::Role).is_not_null()))
-            .and(live.clone().eq(Expr::col(File::Summary).is_not_null()))
+            .eq(Expr::col(File::Role).is_not_null())
+            .and(live.clone().or(Expr::col(File::Summary).is_null()))
+            .and(
+                Expr::col(File::AgentId)
+                    .is_null()
+                    .or(live.clone().and(Expr::col(File::Summary).is_not_null())),
+            )
             .and(live.not().or(Expr::col(File::LatestVersion).is_not_null()))
             .and(
                 Expr::col(File::LatestVersion)
@@ -315,6 +319,7 @@ fn agent_file_version() -> TableCreateStatement {
         .col(text_null(Version::TombstoneCode))
         .col(uuid_null(Version::AgentId))
         .col(uuid_null(Version::PersonId))
+        .col(uuid_null(Version::PersonSignInId))
         .col(text_null(Version::Summary))
         .col(text_null(Version::Role))
         .col(text_null(Version::Text))
@@ -427,9 +432,7 @@ fn version_checks(table: &mut TableCreateStatement) {
 fn erased_version_check() -> Condition {
     use Version::*;
     let required = [
-        AgentId,
         PersonId,
-        Summary,
         Role,
         StorageKey,
         DeclaredSize,
@@ -439,6 +442,9 @@ fn erased_version_check() -> Condition {
         CreatedAt,
     ];
     let optional = [
+        AgentId,
+        PersonSignInId,
+        Summary,
         Text,
         Size,
         ContentHash,
@@ -453,10 +459,19 @@ fn erased_version_check() -> Condition {
         EndCode,
         EndValues,
     ];
+    let author = Expr::col(AgentId)
+        .is_not_null()
+        .eq(Expr::col(PersonSignInId).is_null())
+        .and(
+            Expr::col(AgentId)
+                .is_null()
+                .or(Expr::col(Summary).is_not_null()),
+        );
     let live = required.iter().fold(
         Condition::all()
             .add(Expr::col(ErasedAt).is_null())
-            .add(Expr::col(TombstoneCode).is_null()),
+            .add(Expr::col(TombstoneCode).is_null())
+            .add(author),
         |condition, column| condition.add(Expr::col(*column).is_not_null()),
     );
     let erased = required.iter().chain(&optional).fold(
