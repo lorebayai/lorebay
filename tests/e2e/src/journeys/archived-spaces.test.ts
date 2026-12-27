@@ -42,6 +42,7 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   await owner.page
     .getByRole("option", { name: "Archived", exact: true })
     .click();
+  await expect(owner.page).toHaveURL(/visibility=archived/u);
   await owner.page.reload();
   await expect(select("Archived visibility")).toBeVisible();
   await owner.page.getByRole("searchbox", { name: "Search spaces" }).fill(name);

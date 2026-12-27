@@ -212,7 +212,6 @@ export default withAreas(
     "ui.files",
     "ui.goalLive",
     "ui.goals",
-    "web.goals",
     "web.knowledge",
     "web.outlines",
     "web.requestReview",

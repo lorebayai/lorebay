@@ -386,7 +386,6 @@ export default withAreas(
     "web.fileAttribution",
     "ui.diffView",
     "ui.files",
-    "ui.goals",
     "knowledge",
     "web.requestPages",
     "web.requestReview",
