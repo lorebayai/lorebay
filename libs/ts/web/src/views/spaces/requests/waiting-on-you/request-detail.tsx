@@ -588,7 +588,7 @@ export function RequestDetail({
           request={request}
           navigation={navigation}
           why={why}
-          showHeading={request.removedKnowledge.length > 1}
+          showHeading={!request.target.objectKey}
         />
       ) : changes ? (
         <>
@@ -753,18 +753,7 @@ function RemovedKnowledgeEvidence({
                 <LtrValue>{item.key}</LtrValue>{" "}
               </>
             )}
-            {href ? (
-              <Link
-                href={href}
-                onClick={(event) => {
-                  followRouteLink(event, href, navigation.onNavigate);
-                }}
-              >
-                <bdi>{item.title}</bdi>
-              </Link>
-            ) : (
-              <bdi>{item.title}</bdi>
-            )}
+            <bdi>{item.title}</bdi>
           </p>
         );
         return (
