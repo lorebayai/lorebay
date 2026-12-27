@@ -731,6 +731,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("get_file_url", true),
     ("list_knowledge", true),
     ("propose_goal", false),
+    ("propose_goal_change", false),
     ("approve_goal", false),
     ("decline_goal", false),
     ("get_goal", true),
