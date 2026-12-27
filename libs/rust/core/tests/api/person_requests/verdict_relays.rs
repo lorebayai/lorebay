@@ -1,23 +1,79 @@
 use crate::request_reads::RequestReadExt;
 use lorebay_core::{
-    AcceptTaskInput, ActorChannel, Caller, DecisionTarget, NotMeRead, NotMeRequestInput,
-    PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole, TaskEnding,
-    TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget,
-    TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task, not_me_request,
-    read_not_me_states, read_person_request, read_task, return_task,
+    AcceptTaskInput, ActorChannel, Caller, DecisionTarget, NamedSpace, NotMeRead,
+    NotMeRequestInput, PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole,
+    TaskEnding, TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTarget, TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task,
+    not_me_request, read_not_me_states, read_person_request, read_returned_failed, read_task,
+    return_task,
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
+    Fixture, SPACE, new_task, page, wait_for_events, with_postgres, with_sqlite,
 };
 use super::relays::setup;
 use super::writes::{member, person};
 
 const ACCEPT_WORDS: &str = "Accept the result, it covers everything.";
 const RETURN_WORDS: &str = "Please send this back for another pass.";
+
+#[tokio::test]
+async fn returned_failed_keeps_superseded_returns_and_excludes_voided_returns() {
+    with_sqlite(async |fixture, _| returned_history(fixture).await).await;
+    with_postgres(returned_history).await;
+}
+
+async fn returned_history(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let moss = moss(fixture, &agent).await;
+    let accepted = finish_reviewed(&state, &agent, "Accepted after revision", true).await;
+    let accepted_task = accepted.read.task.task_id.expose();
+    relay_return(&state, &moss, accepted_task, 0, Some(RETURN_WORDS)).await;
+    let input = AcceptTaskInput::builder()
+        .version(1)
+        .review_revision(1)
+        .build();
+    state
+        .run_write(async |write| {
+            accept_task(write, &fixture.person, task_target(accepted_task), input).await
+        })
+        .await
+        .unwrap();
+
+    let taken_back = finish_reviewed(&state, &agent, "Returned by mistake", true).await;
+    let decision = relay_return(
+        &state,
+        &moss,
+        taken_back.read.task.task_id.expose(),
+        0,
+        Some(RETURN_WORDS),
+    )
+    .await;
+    void_decision(
+        &state,
+        &fixture.person,
+        review_request_id(&taken_back),
+        &decision.verdict.id,
+    )
+    .await;
+
+    let space = NamedSpace {
+        slug_or_id: Some(SPACE),
+        id: None,
+    };
+    let figure = read_returned_failed(&state, &fixture.person, space, (Some("UTC"), page()))
+        .await
+        .unwrap();
+    let [unfiled] = figure.page.items.as_slice() else {
+        panic!("expected Unfiled")
+    };
+    assert!(unfiled.goal.is_none());
+    assert_eq!(unfiled.periods[1].results_returned, 1);
+    assert_eq!(unfiled.periods[0].results_returned, 0);
+}
 
 fn finish_input(headline: &str, review: bool) -> TaskFinishInput {
     TaskFinishInput::builder()

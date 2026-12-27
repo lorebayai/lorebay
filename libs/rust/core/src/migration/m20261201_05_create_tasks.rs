@@ -87,6 +87,16 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             SpaceTaskVerdict::Table,
             [SpaceTaskVerdict::DeclineOfTaskId, SpaceTaskVerdict::SpaceId],
         ),
+        index(
+            "space_task_verdict_tenant_id_space_id_verdict_created_at_idx",
+            SpaceTaskVerdict::Table,
+            [
+                SpaceTaskVerdict::TenantId,
+                SpaceTaskVerdict::SpaceId,
+                SpaceTaskVerdict::Verdict,
+                SpaceTaskVerdict::CreatedAt,
+            ],
+        ),
     ] {
         manager.create_index(definition).await?;
     }

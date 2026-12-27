@@ -6,10 +6,10 @@ use lorebay_core::{
     DoneLatelySeries, FileAt, FileVersionState, LinkAddress, NamedSpace, NewAgentFileLink,
     NewSpace, NewTask, ResultDeliverable, ReturnTaskInput, ReviewerRef, SpaceFileFilters,
     SpaceVisibility, TaskCancelCode, TaskCancelReason, TaskDeclineReason, TaskEnding,
-    TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
-    accept_task, archive_space, cancel_task, claim_task, create_space, create_task, decline_task,
-    finish_task, link_agent_file, list_latest_results, list_space_files, read_done_lately,
-    read_space, read_space_file, return_task, set_goal,
+    TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget,
+    TaskTitle, accept_task, archive_space, cancel_task, claim_task, create_space, create_task,
+    decline_task, finish_task, link_agent_file, list_latest_results, list_space_files,
+    read_done_lately, read_returned_failed, read_space, read_space_file, return_task, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
@@ -87,6 +87,116 @@ async fn list_latest_results_returns_not_found_for_space_of_another_organization
         .await;
 
         assert_eq!(results.unwrap_err().code(), "space.not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returned_failed_refuses_a_space_in_another_organization() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let outsider = other_tenant(fixture).await;
+        let theirs = read_space(&fixture.state, &outsider, SPACE)
+            .await
+            .unwrap()
+            .id;
+        let figure = read_returned_failed(
+            &fixture.state,
+            &fixture.person,
+            named(None, Some(&theirs)),
+            (None, page()),
+        )
+        .await;
+        assert_eq!(figure.err().unwrap().code(), "space.not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returned_failed_excludes_outcomes_on_a_goal_the_reader_cannot_open() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let goal = fixture
+            .state
+            .run_write(async |write| set_goal(write, &fixture.person, SPACE, goal_input()).await)
+            .await
+            .unwrap();
+        let task = NewTask::builder()
+            .title(TaskTitle::try_from("Reconcile refunds".to_owned()).unwrap())
+            .goal(goal.key)
+            .build();
+        let id = finished_by(fixture, &fixture.agent, SPACE, (task, None)).await;
+        let input = ReturnTaskInput::builder()
+            .version(1)
+            .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
+            .build();
+        fixture
+            .state
+            .run_write(async |write| {
+                return_task(
+                    write,
+                    &fixture.person,
+                    TaskTarget {
+                        path_space: None,
+                        task_id: &id,
+                    },
+                    input,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let figure = read_returned_failed(
+            &state,
+            &fixture.person,
+            named(Some(SPACE), None),
+            (None, page()),
+        )
+        .await
+        .unwrap();
+        assert!(figure.page.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returned_failed_counts_an_agent_failure_under_unfiled() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let task = fixture.task("Verify the release manifest").await;
+        let failure = TaskFailureInput::builder()
+            .reason(TaskReason::try_from("Missing installer checksum".to_owned()).unwrap())
+            .build();
+        let input = TaskFinishInput::builder()
+            .ending(TaskEnding::Failed(failure))
+            .build();
+        fixture
+            .state
+            .run_write(async |write| finish_task(write, &fixture.agent, target(&task), input).await)
+            .await
+            .unwrap();
+
+        let figure = read_returned_failed(
+            &fixture.state,
+            &fixture.person,
+            named(Some(SPACE), None),
+            (None, page()),
+        )
+        .await
+        .unwrap();
+        let [unfiled] = figure.page.items.as_slice() else {
+            panic!("expected Unfiled")
+        };
+        assert!(unfiled.goal.is_none());
+        assert_eq!(unfiled.periods[1].tasks_failed, 1);
+        assert_eq!(unfiled.periods[1].reasons["failed_by_agent"], 1);
     })
     .await;
 }
