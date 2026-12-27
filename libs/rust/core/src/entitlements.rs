@@ -478,8 +478,10 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RemoveAgent
         | WriteOperation::ArchiveSpace
         | WriteOperation::ChangeSpaceHold
+        | WriteOperation::ReviewDateKnowledge
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
+        | WriteOperation::UpToDateKnowledge
         | WriteOperation::WithdrawPersonRequest
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddMember
@@ -511,6 +513,9 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::ApproveGoal
+        | WriteOperation::DeclineGoal
+        | WriteOperation::ProposeGoal
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding

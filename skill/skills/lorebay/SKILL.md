@@ -343,6 +343,12 @@ mode. Before goal mode ends with "met", record your own passes or target
 readings on the goal, each with its evidence and that done condition's terms
 version. It never means the goal is achieved.
 
+## When your person asks for a goal
+
+Call `propose_goal` only when your person asks for a goal: quote their words,
+mark what you inferred, and add no budget they didn't state. When it is
+approved, ask them whether to work on it.
+
 ## When stopping and ending
 
 ### 10. Write the result

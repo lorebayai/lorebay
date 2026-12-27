@@ -39,9 +39,16 @@ one.
 
 Story: Phone, the Files page.
 
-For a space lead, Edit layout sits beside All files.
+The count sits under the title at full width. Actions are All files and one
+"…" sheet menu holding Edit layout (for a space lead), each widget's order
+choices, and Add to my Home actions. Result cards show their title, agent and
+review mark; To review shows the total waiting count in its heading and oldest
+first rows with who and how long each waits, with no row button. Pinned file
+tiles combine kind, version and any newer-version note into one text line on
+the link.
 
 - Pinned link at its card on a phone
+- Results shelf large text on a phone
 
 ## Edit layout, the gallery
 

@@ -38,6 +38,23 @@ const rank = {
   verified: 5,
 } as const;
 
+export function evidenceOrderOptions(t: Translate) {
+  return [
+    {
+      value: orderValues[0],
+      label: t("ui.fileWidgets.evidenceForChecks.orderLackingFirst"),
+    },
+    {
+      value: orderValues[1],
+      label: t("ui.fileWidgets.evidenceForChecks.orderByGoal"),
+    },
+    {
+      value: orderValues[2],
+      label: t("ui.fileWidgets.evidenceForChecks.orderNearestDeadline"),
+    },
+  ] as const;
+}
+
 export type EvidenceForChecksOrder = (typeof orderValues)[number];
 
 export type EvidenceCheck = Omit<CheckPipItem, "by"> & {
@@ -89,6 +106,7 @@ export type EvidenceForChecksProps = Omit<
   order?: EvidenceForChecksOrder;
   defaultOrder?: EvidenceForChecksOrder;
   onOrderChange?: (order: EvidenceForChecksOrder) => void;
+  hideMenu?: boolean;
   seeAll?:
     | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
     | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
@@ -332,6 +350,7 @@ export function EvidenceForChecks({
   order,
   defaultOrder = "lacking-evidence-first",
   onOrderChange,
+  hideMenu,
   seeAll,
   size = "M",
   state,
@@ -341,20 +360,7 @@ export function EvidenceForChecks({
   ...frameProps
 }: EvidenceForChecksProps) {
   const t = useTranslations();
-  const orders = [
-    {
-      value: orderValues[0],
-      label: t("ui.fileWidgets.evidenceForChecks.orderLackingFirst"),
-    },
-    {
-      value: orderValues[1],
-      label: t("ui.fileWidgets.evidenceForChecks.orderByGoal"),
-    },
-    {
-      value: orderValues[2],
-      label: t("ui.fileWidgets.evidenceForChecks.orderNearestDeadline"),
-    },
-  ] as const;
+  const orders = evidenceOrderOptions(t);
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -441,20 +447,26 @@ export function EvidenceForChecks({
             }
           : undefined
       }
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: orders,
-          onChange(value) {
-            const next = orders.find((option) => option.value === value)?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: orders,
+                onChange(value) {
+                  const next = orders.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {staleCovered && empty.content}
       {showRows && (

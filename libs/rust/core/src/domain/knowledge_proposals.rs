@@ -627,7 +627,7 @@ fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
     }
 }
 
-fn build_waits(rows: &[OpenProposalMeta], now: DateTime<Utc>) -> KnowledgeProposalWaits {
+pub(super) fn build_waits(rows: &[OpenProposalMeta], now: DateTime<Utc>) -> KnowledgeProposalWaits {
     let total = rows.len() as u64;
     let oldest = rows.iter().map(|row| row.created_at).min();
     let Some(oldest_dt) = oldest else {

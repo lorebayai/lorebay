@@ -5,6 +5,7 @@ import { Button } from "../../../primitives/button";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { isolateValues } from "../../../primitives/ltr-value";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { Icon } from "../../../icon";
 import {
   mergeProps,
@@ -102,13 +103,18 @@ export function QueueRow({
       <>
         <KindMark actor={actor} kind={kind} className={css.mark} />
         <span className={css.indexInside}>
-          <span className={css.indexMeta}>
-            {t(activityKindKeys[kind])}
-            <span>
-              <bdi>{when}</bdi>
+          {!phone && (
+            <span className={css.indexMeta}>
+              {t(activityKindKeys[kind])}
+              <span>
+                <bdi>{when}</bdi>
+              </span>
             </span>
-          </span>
+          )}
           <strong className={css.indexWords} dir="auto">
+            {phone && (
+              <VisuallyHidden>{t(activityKindKeys[kind])} · </VisuallyHidden>
+            )}
             {isolateValues(words)}
           </strong>
           <span
@@ -122,6 +128,12 @@ export function QueueRow({
             <span>{detail}</span>
             {detailSuffix && (
               <span className={css.quietSuffix}> · {detailSuffix}</span>
+            )}
+            {phone && (
+              <span className={css.inlineAge}>
+                {" · "}
+                <bdi>{when}</bdi>
+              </span>
             )}
           </span>
         </span>

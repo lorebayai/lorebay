@@ -416,6 +416,7 @@ async fn preview_change(
                         to,
                         new_owners: &promotions,
                     },
+                    &[],
                 ),
             )
             .await?

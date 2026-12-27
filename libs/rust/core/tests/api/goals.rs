@@ -7,6 +7,7 @@ mod departure;
 mod findings;
 mod health;
 mod plans;
+mod proposing;
 mod pursuit;
 mod rounds;
 mod spend;
