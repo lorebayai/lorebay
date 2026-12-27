@@ -4,6 +4,7 @@ use reqwest::header::HeaderMap;
 use reqwest::{Method, Response, StatusCode, header};
 use serde_json::{Value, json};
 
+use crate::accounts::database_accounts::{restart_on_database_accounts_with, sign_up_outsider};
 use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, authorize_for, call, create_password_session_for, create_password_session_ok,
@@ -225,7 +226,9 @@ async fn get_link_hides_open_space_offer_from_agent_cli_and_removed_person() {
         json!({"confirm": true}),
     )
     .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    let status = removed.status();
+    let text = removed.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(
         browser_link_answer(&server, &bob_browser, tok, query).await,
         browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
@@ -260,32 +263,112 @@ async fn get_link_hides_request_of_archived_space_from_its_agent() {
 }
 
 #[tokio::test]
+async fn get_link_hides_approved_agent_join_from_removed_lead() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let gate = request(
+        &server,
+        &alice,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"agent_ok":true}),
+    )
+    .await;
+    assert_eq!(gate.status(), StatusCode::OK);
+    let bob_login = login(&server, "bob").await;
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let add_bob = format!("{}/members", namespace_space_path("team"));
+    let added = request(
+        &server,
+        &alice,
+        Method::POST,
+        &add_bob,
+        json!({"person":"bob","role":"admin"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    pending_member_join(&server, &alice, "Newcomer").await;
+    let rows = list(&server, &alice, &requests_path()).await;
+    let join = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["agent_join"].is_object())
+        .unwrap();
+    let req_id = join["id"].as_str().unwrap();
+    let tok = token(&join["short_link"]);
+    let approve = format!("{}/requests/{req_id}/approve", namespace_space_path("team"));
+    let approved = browser_request(&server, &bob_browser, Method::POST, &approve)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status(), StatusCode::OK);
+    let remove = format!("{}/members/bob", namespace_space_path("team"));
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &remove,
+        json!({"confirm":true}),
+    )
+    .await;
+    let status = removed.status();
+    let text = removed.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let renamed = request(
+        &server,
+        &alice,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"name":"Renamed","slug":"renamed"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_answers_as_unknown(&server, &bob_login, tok).await;
+    let query = "?expect=r&offer_join=true";
+    assert_eq!(
+        browser_link_answer(&server, &bob_browser, tok, query).await,
+        browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn get_link_hides_request_of_another_org() {
     let server = two_people_with_personal_spaces().await;
     let alice = create_password_session_ok(&server, DEVICE_A).await;
-    let spaces = "/v1/namespaces/alice/spaces";
+    let directory = server.stop_gracefully().await;
+    let server = restart_on_database_accounts_with(directory, &["alice"], |config| {
+        config["release"]["personal_spaces"] = json!(true);
+    })
+    .await;
+    let spaces = "/v1/namespaces/team/spaces";
     let created =
-        browser_request(&server, &alice, Method::POST, spaces).json(&json!({"name":"Own"}));
+        browser_request(&server, &alice, Method::POST, spaces).json(&json!({"name":"OpenOrg"}));
     body(created.send().await.unwrap(), StatusCode::CREATED).await;
-    let propose = format!("{spaces}/own/knowledge/propose");
+    let propose = format!("{spaces}/openorg/knowledge/propose");
     let proposed =
         browser_request(&server, &alice, Method::POST, &propose).json(&batch(creation("Hidden")));
     let hidden = body(proposed.send().await.unwrap(), StatusCode::CREATED).await;
     let link = token(&hidden["short_link"]);
-    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
-    let own = "/v1/namespaces/bob";
-    let namespace = browser_request(&server, &bob, Method::GET, own).send();
+    let ren = sign_up_outsider(&server).await;
+    let own = "/v1/namespaces/ren";
+    let namespace = browser_request(&server, &ren, Method::GET, own).send();
     assert_eq!(namespace.await.unwrap().status(), StatusCode::OK);
-    let unknown = format!("{own}/links/zzzzzzzz");
-    let unknown = browser_request(&server, &bob, Method::GET, &unknown).send();
-    let unknown = answer(unknown.await.unwrap()).await;
+    let unknown = format!("{own}/links/zzzzzzzz?expect=r&offer_join=true");
+    let unknown = answer(
+        browser_request(&server, &ren, Method::GET, &unknown)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(unknown.0, StatusCode::NOT_FOUND);
-    let foreign = format!("{own}/links/{link}");
-    let foreign = browser_request(&server, &bob, Method::GET, &foreign).send();
+    let foreign = format!("{own}/links/{link}?expect=r&offer_join=true");
+    let foreign = browser_request(&server, &ren, Method::GET, &foreign).send();
     assert_eq!(answer(foreign.await.unwrap()).await, unknown);
-    let foreign_offer = format!("{own}/links/{link}?expect=r&offer_join=true");
-    let foreign_offer = browser_request(&server, &bob, Method::GET, &foreign_offer).send();
-    assert_eq!(answer(foreign_offer.await.unwrap()).await, unknown);
     let opened = browser_request(&server, &alice, Method::GET, &link_path(link)).send();
     let opened = opened.await.unwrap();
     assert_eq!(opened.status(), StatusCode::OK);
