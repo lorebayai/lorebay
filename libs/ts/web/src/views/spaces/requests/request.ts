@@ -15,6 +15,8 @@ export type Target = {
   href?: string;
   objectKey?: string;
   objectId?: string;
+  /** True when `href` opens a record's history directly rather than its focused request view. */
+  history?: boolean;
   /** Set for a Question or an Approval asked with no task or goal; `title` is then its asker's line. */
   spaceOnly?: true;
 };
@@ -130,6 +132,14 @@ export type Request = {
   alreadyHolds?: string;
   review?: DecisionReview;
   reviewError?: string;
+  removedKnowledge?: readonly {
+    id: string;
+    key?: string;
+    title: string;
+    href?: string;
+    rule?: boolean;
+    body?: string;
+  }[];
   achievement?: {
     checks: readonly {
       key: string;

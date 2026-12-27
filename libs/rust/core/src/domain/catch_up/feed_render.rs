@@ -979,6 +979,7 @@ impl Records {
                 kind: "agent",
                 id,
                 name: self.agent_name(row.tenant_id, row.space_id, id)?,
+                former: false,
                 sponsor: row.actor_person_id.and_then(|id| self.person(id)),
                 vendor: self
                     .vendor_marks
@@ -991,6 +992,7 @@ impl Records {
             kind: "person",
             id: person.id,
             name: person.name,
+            former: person.former,
             sponsor: None,
             vendor: None,
         })
@@ -1024,6 +1026,7 @@ impl Records {
                 FeedPerson {
                     id,
                     name: row.name.clone(),
+                    former: row.removed_at.is_some(),
                 }
             })
     }
@@ -1239,16 +1242,17 @@ impl Records {
         record.version = row.version_number;
         let tombstoned = removed;
         let removed = removed || entry.deleted_at.is_some() || version.kind == "deletion";
-        record.path = (!removed).then(|| entry.path.clone());
+        let names_removal = removed
+            && !tombstoned
+            && row.subkind == "knowledge_removed"
+            && self.reader_kind != ReaderKind::SharedAgent;
+        record.path = (!removed || (names_removal && self.reader_kind == ReaderKind::Person))
+            .then(|| entry.path.clone());
         record.short_link = (!removed)
             .then_some(self.settings.as_ref())
             .flatten()
             .and_then(|settings| short_link(settings, LinkKind::Knowledge, &entry.link_token));
-        if removed
-            && self.reader_kind == ReaderKind::DirectAgent
-            && !tombstoned
-            && row.subkind == "knowledge_removed"
-        {
+        if names_removal {
             return Some(format!("Removed {}", resolved_display_name(entry)));
         }
         if removed {

@@ -12,6 +12,7 @@ import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge } from "../../api/objects";
 import {
+  approvedRemovals,
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
   getInboxRequest,
@@ -30,7 +31,12 @@ import { readSpace } from "../../server/space";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { fileVersionHref } from "./files-data";
-import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
+import {
+  entryLinkPattern,
+  readKnowledgeBatch,
+  readKnowledgeEntryLinks,
+  withKnowledgeEntryLinks,
+} from "./knowledge-batch";
 import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
 
@@ -453,6 +459,86 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
       title: record.name,
     };
   }
+}
+
+export type RemovedKnowledgeFocus = {
+  targets: Readonly<Record<string, { path: string; title: string }>>;
+  entries?: Readonly<
+    Record<string, { readonly href: string; readonly title: string }>
+  >;
+};
+
+export async function readRemovedKnowledge(
+  namespace: { id: string; slug: string },
+  row: InboxRequest,
+  navigation: RouteNavigation,
+): Promise<RemovedKnowledgeFocus | undefined> {
+  const removals = approvedRemovals(row);
+  if (!row.space || !removals.length) return;
+  const space = row.space;
+  const scope = { namespace: namespace.id, space: space.id };
+  const resolved = await Promise.all(
+    removals.map(async (proposal) => {
+      try {
+        const record = await call(getKnowledge, {
+          ...scope,
+          entry: proposal.target.id,
+        });
+        if (
+          record.id !== proposal.target.id ||
+          (record.space && record.space.id !== space.id)
+        )
+          invalidProjection();
+        return [
+          proposal.id,
+          { path: record.path, title: record.name },
+        ] as const;
+      } catch (error) {
+        if (error instanceof WebApiError && error.code === "not_found.generic")
+          return undefined;
+        throw error;
+      }
+    }),
+  );
+  const words = row.words;
+  const hasLink = Boolean(
+    words &&
+    "proposals" in words &&
+    removals.some((proposal) => {
+      const item = words.proposals.find((entry) => entry.id === proposal.id);
+      return (
+        item &&
+        "difference" in item &&
+        Array.isArray(item.difference) &&
+        item.difference.some((line) => entryLinkPattern.test(line))
+      );
+    }),
+  );
+  const entries = hasLink
+    ? await readKnowledgeEntryLinks(namespace, space, navigation)
+    : undefined;
+  return {
+    targets: Object.fromEntries(resolved.filter((item) => item !== undefined)),
+    ...(entries ? { entries } : {}),
+  };
+}
+
+export function singleRemovalTarget(
+  row: InboxRequest,
+  removed: RemovedKnowledgeFocus | undefined,
+) {
+  if (!removed || row.proposals.length !== 1 || row.target?.kind !== "entry")
+    return;
+  const [only] = approvedRemovals(row);
+  const live = only ? removed.targets[only.id] : undefined;
+  return live
+    ? {
+        kind: "knowledge" as const,
+        path: live.path,
+        title: live.title,
+        history: true,
+      }
+    : undefined;
 }
 
 function reviewEvidenceFromText(

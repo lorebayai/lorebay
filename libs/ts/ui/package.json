@@ -177,6 +177,7 @@
     "./agent-mark": "./src/product/shared/agent-mark/index.ts",
     "./actor-mark": "./src/product/shared/actor-mark/index.ts",
     "./person-initials": "./src/product/shared/person-initials.ts",
+    "./person-label": "./src/product/shared/person-label.ts",
     "./object-ref": "./src/product/shared/object-ref/index.ts",
     "./provenance-line": "./src/product/shared/provenance-line/index.ts",
     "./sample-rows": "./src/product/shared/sample-rows/index.ts",

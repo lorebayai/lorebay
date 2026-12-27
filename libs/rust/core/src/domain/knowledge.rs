@@ -1151,7 +1151,7 @@ async fn delete_direct_entry(
         write,
         caller,
         WriteOperation::DeleteKnowledgeEntry,
-        entry.id,
+        &entry,
         None,
     )
     .await?;

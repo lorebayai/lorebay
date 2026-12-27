@@ -1271,7 +1271,7 @@ async fn apply_bound_proposal(
             write,
             caller,
             WriteOperation::ApprovePersonRequest,
-            entry.id,
+            &entry,
             Some((model.id, parent.id)),
         )
         .await?;

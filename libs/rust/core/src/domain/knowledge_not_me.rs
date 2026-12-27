@@ -489,7 +489,7 @@ async fn restore_in_force(
             write,
             caller,
             WriteOperation::NotMeKnowledge,
-            entry.id,
+            &entry,
             Some((locked.proposal.id, locked.parent.id)),
         )
         .await?;

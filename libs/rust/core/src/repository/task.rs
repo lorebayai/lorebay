@@ -174,6 +174,8 @@ pub(crate) struct TaskListFilter<'a> {
     pub keyword: Option<&'a str>,
     #[builder(default = None)]
     pub goal: Option<GoalFilter>,
+    #[builder(default = None)]
+    pub excluded: Option<&'a SelectStatement>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -236,6 +238,9 @@ impl TaskListFilter<'_> {
                 GoalFilter::Unfiled => Column::GoalId.is_null(),
                 GoalFilter::None => Expr::val(false),
             });
+        }
+        if let Some(excluded) = self.excluded {
+            condition = condition.add(Column::Id.not_in_subquery(excluded.clone()));
         }
         condition
     }
@@ -1747,6 +1752,7 @@ mod tests {
             own_agent_id: None,
             keyword: Some("needle"),
             goal: None,
+            excluded: None,
         };
         for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
             let statement = Entity::find()

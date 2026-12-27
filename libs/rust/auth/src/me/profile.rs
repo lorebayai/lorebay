@@ -132,18 +132,20 @@ pub(crate) struct ChangeProfileRequest {
 
 #[utoipa::path(
     patch, path = "/v1/me/profile", operation_id = "change_profile",
+    description = "An email change on database accounts requires a browser session, a fresh sign-in and an Idempotency-Key. The current confirmed address changes nothing.",
     request_body = ChangeProfileRequest,
     responses(
         (status = 200, body = WriteResult<AccountRecord>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; caller.browser_only; session.provider_sign_in_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; caller.browser_only; session.fresh_sign_in_required; session.provider_sign_in_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "profile.email_unavailable; profile.username_fixed; tenant.slug_limit; tenant.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.locked", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
@@ -213,9 +215,15 @@ async fn change_email(
     }) else {
         return Err(feature_unsupported("email_change").into());
     };
-    if mode == FlowMode::Hosted && caller.cli_tenant_id.is_some() {
+    let local = state.identity.database_accounts.is_some();
+    if (mode == FlowMode::Hosted || local) && caller.cli_tenant_id.is_some() {
         return Err(AuthProblem::browser_only(state));
     }
+    let key = if local {
+        Some(super::password::require_key(state, headers)?)
+    } else {
+        key
+    };
     let address = parse_email_address(body)?;
     let payload = json!({"email": address});
     let keyed = key
