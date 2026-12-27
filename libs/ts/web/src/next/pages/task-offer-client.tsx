@@ -1,8 +1,9 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import { HoldMove } from "../../shell/hold-move";
 import type {
   OfferControls,
   OfferDraft,
@@ -27,7 +28,10 @@ export function useTaskOffer(
   const [sentTo, setSentTo] = useState<string>();
   const busy = useRef(false);
   const attempt = useRef<{ to: string; note: string; key: string }>(undefined);
-  useReadOnReturn(draft !== undefined, refresh);
+  const holdMove = useContext(HoldMove);
+  const draftOpen = draft !== undefined;
+  useEffect(() => (draftOpen ? holdMove() : undefined), [draftOpen, holdMove]);
+  useReadOnReturn(draftOpen, refresh);
 
   function close() {
     attempt.current = undefined;
