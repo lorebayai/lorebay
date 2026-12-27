@@ -1190,6 +1190,7 @@ pub(super) enum SpaceGoalTerms {
     Constraints,
     CreatedAt,
     Deadline,
+    DecisionId,
     Gates,
     GoalId,
     Id,

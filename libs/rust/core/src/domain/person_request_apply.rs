@@ -982,7 +982,6 @@ pub(super) fn keep_channel(
     model.decided_device = Set(decision.and_then(|child| child.decided_device.clone()));
     model.decided_tool = Set(decision.and_then(|child| child.decided_tool.clone()));
 }
-
 pub(super) async fn resolution_channel_and_tool(
     transaction: &DatabaseTransaction,
     caller: &Caller,

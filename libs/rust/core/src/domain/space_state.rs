@@ -379,6 +379,9 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ApproveGoal
+        | DeclineGoal
+        | ProposeGoal
         | ConfirmGoal
         | NotYetGoal
         | AddFinding
@@ -561,6 +564,9 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ApproveGoal
+        | DeclineGoal
+        | ProposeGoal
         | ConfirmGoal
         | NotYetGoal
         | AddFinding
