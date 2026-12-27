@@ -13,7 +13,6 @@ use lorebay_core::{
     not_me_request, offer_task, plan_task, read_person_request, read_task_by_id, remove_agent,
     submit_person_request, take_over_task,
 };
-use lorebay_messages::Message;
 use lorebay_types::Secret;
 use uuid::Uuid;
 
@@ -618,12 +617,18 @@ async fn call_not_me(
 }
 
 fn preview_text(result: Result<DecidedRequest, PersonRequestError>) -> Vec<String> {
-    match result {
-        Err(PersonRequestError::ConfirmRequired { preview, .. }) => {
-            preview.iter().map(Message::english).collect()
-        }
-        other => panic!("expected confirmation preview, got {other:?}"),
-    }
+    let error = result.unwrap_err();
+    let note = format!("expected confirmation preview, got {error:?}");
+    let preview = match error {
+        PersonRequestError::ConfirmRequired { preview, .. } => Some(preview),
+        _ => None,
+    };
+    assert!(preview.is_some(), "{note}");
+    preview
+        .into_iter()
+        .flatten()
+        .map(|line| line.english())
+        .collect()
 }
 
 #[tokio::test]
@@ -711,13 +716,14 @@ async fn not_me_offer_previews_release_and_refuses_hold() {
 
         let mut sam_web = sam.clone();
         sam_web.channel = Some(ActorChannel::Web);
-        match call_not_me(&state, &sam_web, id, (Some(true), None)).await {
-            Err(PersonRequestError::Validation { field, detail }) => {
-                assert_eq!(field, "hold");
-                assert!(detail.english().contains("task offer"), "{detail:?}");
-            }
-            other => panic!("expected preview-only refusal, got {other:?}"),
-        }
+        let held = call_not_me(&state, &sam_web, id, (Some(true), None))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(held, PersonRequestError::Validation { field: "hold", .. }),
+            "expected preview-only refusal, got {held:?}"
+        );
+        assert!(held.to_string().contains("task offer"), "{held:?}");
 
         let rendered = preview_text(call_not_me(&state, &sam, id, (None, None)).await);
         let req_key = asked.request.details.key.as_deref().unwrap();
