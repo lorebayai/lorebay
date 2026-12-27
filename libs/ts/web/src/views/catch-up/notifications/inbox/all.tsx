@@ -482,20 +482,20 @@ export function ActivityRow({
         item.updateId &&
         !isOpenRequest(item) &&
         !(phone && choose && !href) && (
-        <IconButton
-          icon={unread ? MailOpen : BellRing}
-          label={
-            unread
-              ? t("web.catchUp.inbox.markAsRead")
-              : t("web.catchUp.inbox.markAsUnread")
-          }
-          className={css.activityRead}
-          disabled={readPending.has(`read:${item.updateId}`)}
-          onClick={() => {
-            mark(item, unread);
-          }}
-        />
-      )}
+          <IconButton
+            icon={unread ? MailOpen : BellRing}
+            label={
+              unread
+                ? t("web.catchUp.inbox.markAsRead")
+                : t("web.catchUp.inbox.markAsUnread")
+            }
+            className={css.activityRead}
+            disabled={readPending.has(`read:${item.updateId}`)}
+            onClick={() => {
+              mark(item, unread);
+            }}
+          />
+        )}
     </li>
   );
 }

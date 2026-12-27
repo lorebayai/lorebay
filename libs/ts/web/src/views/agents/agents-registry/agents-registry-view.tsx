@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   AgentDepartureDialog,
   RegistryAgentFacts,
@@ -452,30 +453,16 @@ function RegistrySpaces({
 
 function registryStatusWords({
   agent,
-  viewerId,
-  date,
+  disconnectedText,
   placed,
   t,
 }: {
   agent: RegistryAgentRecord;
-  viewerId: string;
-  date: string | undefined;
+  disconnectedText: string | undefined;
   placed: boolean;
-  t: ReturnType<typeof useTranslations>;
+  t: Translate;
 }) {
-  const { disconnected } = agent;
-  if (disconnected) {
-    return t("web.agents.registry.disconnected", {
-      actor: disconnected.by === viewerId ? "you" : disconnected.actor.kind,
-      name:
-        disconnected.actor.kind === "person"
-          ? `\u2068${disconnected.actor.name}\u2069`
-          : "",
-      brand: t("brand"),
-      hasDate: date ? "yes" : "no",
-      date: date ?? "",
-    });
-  }
+  if (disconnectedText !== undefined) return disconnectedText;
   if (agent.status === "idle" && !placed)
     return t("web.agents.registry.idleNoSpace");
   return t("web.agents.registry.statusLabel", { status: agent.status });
@@ -510,7 +497,7 @@ function useRegistryFactsModel({
               ? registryDate(lastSeen.day, format)
               : format.ago(lastSeen.minutes),
         });
-  const date = disconnected && registryDate(disconnected.at, format);
+  const date = disconnected ? registryDate(disconnected.at, format) : undefined;
   const { object, state } = agentRegistryStatus(agent.status);
   const placed = spaces.length > 0 || private_spaces > 0;
   const since =
@@ -528,7 +515,7 @@ function useRegistryFactsModel({
                 : format.age(minutes);
             })()
           : undefined;
-  const plainStatus = disconnected
+  const disconnectedText = disconnected
     ? t("web.agents.registry.disconnected", {
         actor: disconnected.by === viewerId ? "you" : disconnected.actor.kind,
         name:
@@ -539,18 +526,35 @@ function useRegistryFactsModel({
         hasDate: date ? "yes" : "no",
         date: date ?? "",
       })
-    : agent.status === "idle" && !placed
-      ? t("web.agents.registry.idleNoSpace")
-      : (
-          <StatusLabel
-            object={object}
-            state={state}
-            who={detail?.who}
-            since={since}
-          />
-        );
-  const statusText = registryStatusWords({ agent, viewerId, date, placed, t });
-  return { seen, placed, spaces, private_spaces, blocked, plainStatus, statusText };
+    : undefined;
+  const plainStatus =
+    disconnectedText !== undefined ? (
+      disconnectedText
+    ) : agent.status === "idle" && !placed ? (
+      t("web.agents.registry.idleNoSpace")
+    ) : (
+      <StatusLabel
+        object={object}
+        state={state}
+        who={detail?.who}
+        since={since}
+      />
+    );
+  const statusText = registryStatusWords({
+    agent,
+    disconnectedText,
+    placed,
+    t,
+  });
+  return {
+    seen,
+    placed,
+    spaces,
+    private_spaces,
+    blocked,
+    plainStatus,
+    statusText,
+  };
 }
 
 function RegistryAgentSheet({
@@ -648,8 +652,15 @@ function RegistryRow({
   phone: boolean;
 }) {
   const t = useTranslations();
-  const { seen, placed, spaces, private_spaces, blocked, plainStatus, statusText } =
-    useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
+  const {
+    seen,
+    placed,
+    spaces,
+    private_spaces,
+    blocked,
+    plainStatus,
+    statusText,
+  } = useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
   const { disconnected } = agent;
   const facts = (
     <RegistryAgentFacts
@@ -660,7 +671,9 @@ function RegistryRow({
       status={
         <RegistryAgentStatus
           state={registryStatus(agent)}
-          status={phone && onOpenDetails ? plainStatus : (blocked ?? plainStatus)}
+          status={
+            phone && onOpenDetails ? plainStatus : (blocked ?? plainStatus)
+          }
         />
       }
       seen={seen}
@@ -884,12 +897,20 @@ function RegistryScope({
     phone && detailAgentId
       ? visible.find(({ id }) => id === detailAgentId)
       : undefined;
+  if (detailAgentId && !detailAgent) setDetailAgentId(undefined);
+  const lastDetailId = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (detailAgentId && !detailAgent) {
-      setDetailAgentId(undefined);
-      focusFilters();
+    const previous = lastDetailId.current;
+    lastDetailId.current = detailAgent?.id;
+    if (
+      previous &&
+      !detailAgent &&
+      !visible.some(({ id }) => id === previous)
+    ) {
+      if (phone) filterButton.current?.focus();
+      else search.current?.focus();
     }
-  }, [detailAgentId, detailAgent]);
+  }, [detailAgent, visible, phone]);
   const counts = page ? page.counts : registryCounts(agents, statusDetails);
   const stale = availability === "stale";
   const narrowed =

@@ -436,7 +436,8 @@ function FilesPage(
   const waitMinutesByFile = props.reviewQueue?.waitMinutesByFile;
   const orderedReviewCards = waitMinutesByFile
     ? nonDeniedReviewCards.toSorted(
-        (a, b) => (waitMinutesByFile[b.id] ?? 0) - (waitMinutesByFile[a.id] ?? 0),
+        (a, b) =>
+          (waitMinutesByFile[b.id] ?? 0) - (waitMinutesByFile[a.id] ?? 0),
       )
     : nonDeniedReviewCards;
   const reviewIdentity = (fileId: string) => {
@@ -515,53 +516,62 @@ function FilesPage(
       return Boolean(props.reviewQueue && reviewCards);
     return Boolean(props.widgets[entry.kind]);
   });
-  const phoneOrderGroups = phoneVisibleItems.flatMap((entry) => {
-    const widget = props.widgets[entry.kind];
-    if (entry.kind === "latest") {
+  type PhoneOrderGroup = {
+    id: string;
+    label: string;
+    value: string;
+    options: readonly { readonly value: string; readonly label: string }[];
+    onChange: (value: string) => void;
+  };
+  const phoneOrderGroups: readonly PhoneOrderGroup[] =
+    phoneVisibleItems.flatMap((entry): PhoneOrderGroup[] => {
+      const widget = props.widgets[entry.kind];
+      if (entry.kind === "latest") {
+        const options = latestResultOrderOptions(t);
+        return [
+          {
+            id: entry.id,
+            label: t("web.files.filesPage.orderWidget", {
+              name: widget?.name ?? entry.kind,
+            }),
+            value: latestOrder,
+            options,
+            onChange: (value: string) => {
+              const next = options.find((item) => item.value === value)?.value;
+              if (next) setLatestOrder(next);
+            },
+          },
+        ];
+      }
+      const config =
+        entry.kind === "evidence"
+          ? {
+              defaultValue: "lacking-evidence-first",
+              options: evidenceOrderOptions(t),
+            }
+          : furtherWidgetOrderConfig(entry.kind, t);
+      if (!config) return [];
+      const current = widgetOrders[entry.id] ?? config.defaultValue;
+      const options: readonly {
+        readonly value: string;
+        readonly label: string;
+      }[] = config.options;
       return [
         {
           id: entry.id,
           label: t("web.files.filesPage.orderWidget", {
             name: widget?.name ?? entry.kind,
           }),
-          value: latestOrder,
-          options: latestResultOrderOptions(t),
+          value: current,
+          options,
           onChange: (value: string) => {
-            const next = latestResultOrderOptions(t).find(
-              (item) => item.value === value,
-            )?.value;
-            if (next) setLatestOrder(next);
+            const next = options.find((item) => item.value === value)?.value;
+            if (next)
+              setWidgetOrders((prev) => ({ ...prev, [entry.id]: next }));
           },
         },
       ];
-    }
-    const config =
-      entry.kind === "evidence"
-        ? {
-            defaultValue: "lacking-evidence-first",
-            options: evidenceOrderOptions(t),
-          }
-        : furtherWidgetOrderConfig(entry.kind, t);
-    if (!config) return [];
-    const current = widgetOrders[entry.id] ?? config.defaultValue;
-    return [
-      {
-        id: entry.id,
-        label: t("web.files.filesPage.orderWidget", {
-          name: widget?.name ?? entry.kind,
-        }),
-        value: current,
-        options: config.options,
-        onChange: (value: string) => {
-          const next = config.options.find(
-            (item) => item.value === value,
-          )?.value;
-          if (next)
-            setWidgetOrders((prev) => ({ ...prev, [entry.id]: next }));
-        },
-      },
-    ];
-  });
+    });
   const phoneAddToHome = isReleased("home", released)
     ? phoneVisibleItems.flatMap((entry) => {
         const widget = props.widgets[entry.kind];
@@ -578,7 +588,10 @@ function FilesPage(
       })
     : [];
   const phoneCanEdit = Boolean(
-    props.phone && layout.onEdit && !layout.edit && library?.display !== "search",
+    props.phone &&
+    layout.onEdit &&
+    !layout.edit &&
+    library?.display !== "search",
   );
   const phoneHasMenu =
     props.phone &&
@@ -751,67 +764,65 @@ function FilesPage(
                       {t("web.files.filesPage.allFiles")}
                     </Button>
                   )}
-                  {props.phone ? (
-                    phoneHasMenu && (
-                      <Menu presentation="sheet">
-                        <MenuTrigger
-                          render={
-                            <IconButton
-                              ref={editTrigger}
-                              icon={Ellipsis}
-                              label={t("web.files.filesPage.moreActions")}
-                            />
-                          }
-                        />
-                        <MenuContent align="end">
-                          {phoneCanEdit && (
-                            <MenuItem onSelect={layout.onEdit}>
-                              {t("web.files.filesPage.editLayout")}
-                            </MenuItem>
-                          )}
-                          {phoneOrderGroups.map((group, index) => (
-                            <MenuGroup key={group.id}>
-                              {(phoneCanEdit || index > 0) && (
-                                <MenuSeparator />
-                              )}
-                              <MenuGroupLabel>{group.label}</MenuGroupLabel>
-                              <MenuRadioGroup
-                                value={group.value}
-                                onValueChange={group.onChange}
-                              >
-                                {group.options.map((option) => (
-                                  <MenuRadioItem
-                                    key={option.value}
-                                    value={option.value}
-                                  >
-                                    {option.label}
-                                  </MenuRadioItem>
-                                ))}
-                              </MenuRadioGroup>
-                            </MenuGroup>
-                          ))}
-                          {phoneAddToHome.length > 0 && (
-                            <>
-                              {(phoneCanEdit ||
-                                phoneOrderGroups.length > 0) && (
-                                <MenuSeparator />
-                              )}
-                              {phoneAddToHome.map((item) => (
-                                <MenuItem
-                                  key={item.id}
-                                  onSelect={item.onSelect}
+                  {props.phone
+                    ? phoneHasMenu && (
+                        <Menu presentation="sheet">
+                          <MenuTrigger
+                            render={
+                              <IconButton
+                                ref={editTrigger}
+                                icon={Ellipsis}
+                                label={t("web.files.filesPage.moreActions")}
+                              />
+                            }
+                          />
+                          <MenuContent align="end">
+                            {phoneCanEdit && (
+                              <MenuItem onSelect={layout.onEdit}>
+                                {t("web.files.filesPage.editLayout")}
+                              </MenuItem>
+                            )}
+                            {phoneOrderGroups.map((group, index) => (
+                              <MenuGroup key={group.id}>
+                                {(phoneCanEdit || index > 0) && (
+                                  <MenuSeparator />
+                                )}
+                                <MenuGroupLabel>{group.label}</MenuGroupLabel>
+                                <MenuRadioGroup
+                                  value={group.value}
+                                  onValueChange={group.onChange}
                                 >
-                                  {item.label}
-                                </MenuItem>
-                              ))}
-                            </>
-                          )}
-                        </MenuContent>
-                      </Menu>
-                    )
-                  ) : (
-                    edit
-                  )}
+                                  {group.options.map((option) => (
+                                    <MenuRadioItem
+                                      key={option.value}
+                                      value={option.value}
+                                    >
+                                      {option.label}
+                                    </MenuRadioItem>
+                                  ))}
+                                </MenuRadioGroup>
+                              </MenuGroup>
+                            ))}
+                            {phoneAddToHome.length > 0 && (
+                              <>
+                                {(phoneCanEdit ||
+                                  phoneOrderGroups.length > 0) && (
+                                  <MenuSeparator />
+                                )}
+                                {phoneAddToHome.map((item) => (
+                                  <MenuItem
+                                    key={item.id}
+                                    onSelect={item.onSelect}
+                                  >
+                                    {item.label}
+                                  </MenuItem>
+                                ))}
+                              </>
+                            )}
+                          </MenuContent>
+                        </Menu>
+                      )
+                    : edit}
                 </>
               }
             />

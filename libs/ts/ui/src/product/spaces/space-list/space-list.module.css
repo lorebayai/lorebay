@@ -658,8 +658,10 @@
       [data-keep-end]
     )
     .rowButton {
-    grid-template-columns:
-      minmax(0, 1fr) var(--row-arrow-width, var(--space-icon-sm));
+    grid-template-columns: minmax(0, 1fr) var(
+        --row-arrow-width,
+        var(--space-icon-sm)
+      );
     grid-template-rows: auto auto auto;
   }
   .row[data-no-leading][data-wrap-reason]:not([data-has-figure]):not(

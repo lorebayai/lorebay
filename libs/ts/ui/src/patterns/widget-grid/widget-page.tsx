@@ -309,9 +309,13 @@ export function WidgetPage({
   useEffect(() => {
     if (saving.current && !isEditing) {
       saving.current = false;
-      returnFocus();
+      requestAnimationFrame(() =>
+        (editTrigger?.current ?? trigger.current)?.focus({
+          preventScroll: true,
+        }),
+      );
     }
-  }, [isEditing]);
+  }, [isEditing, editTrigger]);
   function returnFocus() {
     requestAnimationFrame(() =>
       (editTrigger?.current ?? trigger.current)?.focus({ preventScroll: true }),

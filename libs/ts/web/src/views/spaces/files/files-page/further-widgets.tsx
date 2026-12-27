@@ -103,8 +103,7 @@ const furtherOrderConfigs = {
 
 export function furtherWidgetOrderConfig(kind: string, t: Translate) {
   if (!Object.hasOwn(furtherOrderConfigs, kind)) return undefined;
-  const config =
-    furtherOrderConfigs[kind as keyof typeof furtherOrderConfigs];
+  const config = furtherOrderConfigs[kind as keyof typeof furtherOrderConfigs];
   return {
     defaultValue: config.defaultValue,
     options: translatedOptions(config.options, t),
