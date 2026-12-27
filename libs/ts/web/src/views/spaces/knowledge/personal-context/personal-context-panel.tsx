@@ -311,6 +311,7 @@ function ReadStep({
 function EditStep({
   session,
   source,
+  access,
   start,
   agents,
   onDone,
@@ -318,6 +319,7 @@ function EditStep({
 }: {
   session: PersonalContextSession;
   source: PersonalContextSource;
+  access: PersonalContextAccess;
   start: PersonalContextDocument;
   agents: LinkToAgents;
   onDone: (removed: readonly PersonalContextRemoval[]) => void;
@@ -342,10 +344,12 @@ function EditStep({
     : excess > 0
       ? t("web.library.personalContext.cutCharacters", { count: excess })
       : t("web.library.personalContext.save");
+  const writable = access.kind === "write";
   const busy = Boolean(pending);
   const saving = pending === "save";
 
   function save() {
+    if (!writable) return;
     if (unavailable) {
       field.current?.focus();
       return;
@@ -386,7 +390,8 @@ function EditStep({
       {changed && (
         <StepOutcome
           session={session}
-          onRetry={save}
+          canRetry={writable}
+          onRetry={writable ? save : undefined}
           onReadAgain={readLatestAgain}
         />
       )}
@@ -432,10 +437,14 @@ function EditStep({
         {problem && <FieldError match>{problem}</FieldError>}
       </Field>
       <SaveDisclosure agents={agents} />
+      {!writable && (
+        <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
+      )}
       {!changed && (
         <StepOutcome
           session={session}
-          onRetry={save}
+          canRetry={writable}
+          onRetry={writable ? save : undefined}
           onReadAgain={readLatestAgain}
         />
       )}
@@ -449,9 +458,10 @@ function EditStep({
           <Button
             size="page-action"
             variant="primary"
-            disabled={busy && !saving}
-            aria-disabled={unavailable || undefined}
-            data-disabled={unavailable || undefined}
+            disabled={!writable || (busy && !saving)}
+            focusableWhenDisabled={!writable}
+            aria-disabled={(writable && unavailable) || undefined}
+            data-disabled={!writable || unavailable || undefined}
             loading={saving}
             onClick={save}
           >
@@ -620,6 +630,7 @@ export function PersonalContextPanel({
           key={moves}
           session={session}
           source={source}
+          access={access}
           start={step.start}
           agents={agents}
           onDone={showSaved}
@@ -633,6 +644,7 @@ export function PersonalContextPanel({
           key={moves}
           session={session}
           source={source}
+          access={access}
           start={step.start}
           initial={step.draft}
           moved={moves > 0}
@@ -649,6 +661,7 @@ export function PersonalContextPanel({
           key={moves}
           session={session}
           source={source}
+          access={access}
           start={step.start}
           share={step.share}
           preview={step.preview}

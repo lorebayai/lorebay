@@ -139,12 +139,14 @@ export function StepOutcome({
   onReadAgain,
   onReload,
   hideOutcome,
+  canRetry = true,
 }: {
   session: PersonalContextSession;
   onRetry?: () => void;
   onReadAgain?: () => void;
   onReload?: () => void;
   hideOutcome?: boolean;
+  canRetry?: boolean;
 }) {
   const t = useTranslations();
   const line = useRef<HTMLDivElement>(null);
@@ -157,7 +159,11 @@ export function StepOutcome({
     <div ref={line} className={css.outcome}>
       <OutcomeLine
         outcome={visibleOutcome}
-        onRetry={visibleOutcome?.retry && (onRetry ?? visibleOutcome.retry)}
+        onRetry={
+          canRetry && visibleOutcome?.retry
+            ? (onRetry ?? visibleOutcome.retry)
+            : undefined
+        }
         action={
           visibleOutcome?.readAgain
             ? {

@@ -337,6 +337,7 @@ export function EntryEditor({
   entryHref,
   entryLinks,
   impact,
+  blocked,
   onConfirm,
   formId,
   creating,
@@ -362,6 +363,7 @@ export function EntryEditor({
   entryHref: (id: string) => string | undefined;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   impact: ReturnType<typeof ruleImpact>;
+  blocked?: string;
   onConfirm: (draft: Draft) => void;
   formId: string;
   creating: boolean;
@@ -550,7 +552,7 @@ export function EntryEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!hasDraftChanges(draft, initial)) return;
+        if (!hasDraftChanges(draft, initial) || blocked) return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
           refuse(t("web.library.editor.missingFields"));
           return;

@@ -47,7 +47,13 @@ import {
 import { usePhone } from "../pages/use-phone";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
-import { HoldMove, MoveHeld, StartMove } from "./moved-address";
+import {
+  HoldMove,
+  MoveHeld,
+  RegisterLeaveGuard,
+  StartMove,
+} from "./moved-address";
+import type { LeaveGuard } from "../../shell/hold-move";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -524,6 +530,13 @@ export default function FrameRoute({
   const [following, setFollowing] = useState(0);
   const [moving, startMove] = useTransition();
   const [heldMoves, setHeldMoves] = useState(0);
+  const leaveGuards = useRef(new Set<LeaveGuard>());
+  const registerLeaveGuard = useCallback((guard: LeaveGuard) => {
+    leaveGuards.current.add(guard);
+    return () => {
+      leaveGuards.current.delete(guard);
+    };
+  }, []);
   const holdMove = useCallback(() => {
     setHeldMoves((count) => count + 1);
     let active = true;
@@ -595,7 +608,7 @@ export default function FrameRoute({
     [currentTenantAddress, namespaceId, refresh],
   );
 
-  const follow = useCallback(
+  const performFollow = useCallback(
     (href: string) => {
       const target = navigationTarget(base, href, window.location.href);
       if (!target) return;
@@ -683,6 +696,21 @@ export default function FrameRoute({
     ],
   );
 
+  const follow = useCallback(
+    (href: string) => {
+      const target = navigationTarget(base, href, window.location.href);
+      if (!target) return;
+      const proceed = () => {
+        void performFollow(href);
+      };
+      for (const guard of [...leaveGuards.current]) {
+        if (guard(href, proceed)) return;
+      }
+      return performFollow(href);
+    },
+    [base, performFollow],
+  );
+
   const countsScope = useRef<CountsScope | null>(null);
   const navigate = useCallback(
     (href: string) => {
@@ -763,9 +791,12 @@ export default function FrameRoute({
     onRefused: onLiveRefused,
   });
 
+  const liveSpaceId =
+    spaceId ??
+    (spaceAddress && kept?.href === spaceAddress ? kept.id : undefined);
   const liveScope = {
     namespace: live ? namespaceId : "",
-    space: currentSpace ? spaceId : undefined,
+    space: liveSpaceId,
     liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
     switcher,
   };
@@ -1305,19 +1336,23 @@ export default function FrameRoute({
           <AppNavigateScope.Provider value={navigate}>
             <AppRefreshScope.Provider value={refresh}>
               <StartMove value={startMove}>
-                <HoldMove value={holdMove}>
-                  <MoveHeld
-                    value={
-                      offline !== false ||
-                      following > 0 ||
-                      moving ||
-                      heldMoves > 0
-                    }
-                  >
-                    <DropMovedNotice />
-                    <ServerAway value={offline === "away"}>{shell}</ServerAway>
-                  </MoveHeld>
-                </HoldMove>
+                <RegisterLeaveGuard value={registerLeaveGuard}>
+                  <HoldMove value={holdMove}>
+                    <MoveHeld
+                      value={
+                        offline !== false ||
+                        following > 0 ||
+                        moving ||
+                        heldMoves > 0
+                      }
+                    >
+                      <DropMovedNotice />
+                      <ServerAway value={offline === "away"}>
+                        {shell}
+                      </ServerAway>
+                    </MoveHeld>
+                  </HoldMove>
+                </RegisterLeaveGuard>
               </StartMove>
             </AppRefreshScope.Provider>
           </AppNavigateScope.Provider>

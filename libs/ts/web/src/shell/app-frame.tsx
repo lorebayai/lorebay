@@ -1666,7 +1666,8 @@ export function AppFrame({
               <FrameCompact.Provider value={compact}>
                 <FrameSingleKeys.Provider value={singleKeyShortcuts}>
                   <FrameInboxKey.Provider value={registerInboxKey}>
-                    {spacePageLayout && inSpace ? (
+                    {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
+                    {spacePageLayout ? (
                       <div
                         className={css.spacePage}
                         data-compact={compact || undefined}

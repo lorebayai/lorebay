@@ -56,6 +56,7 @@ export function useCommentDraft(
   viewer: string,
   reply?: string,
 ) {
+  const hasViewer = viewer.length > 0;
   const key = [
     "lorebay.comment-draft",
     viewer,
@@ -67,18 +68,22 @@ export function useCommentDraft(
     .join(":");
   const subscribe = useCallback(
     (listener: () => void) => {
+      if (!hasViewer) return () => {};
       changes.addEventListener(key, listener);
       return () => {
         changes.removeEventListener(key, listener);
       };
     },
-    [key],
+    [hasViewer, key],
   );
-  const snapshot = useCallback(() => readDraft(key), [key]);
+  const snapshot = useCallback(
+    () => (hasViewer ? readDraft(key) : emptyDraft),
+    [hasViewer, key],
+  );
   const draft = useSyncExternalStore(subscribe, snapshot, () => emptyDraft);
   const postSnapshot = useCallback(
-    () => posts.get(key)?.get(readDraft(key)),
-    [key],
+    () => (hasViewer ? posts.get(key)?.get(readDraft(key)) : undefined),
+    [hasViewer, key],
   );
   const pendingSend = useSyncExternalStore(
     subscribe,
@@ -87,6 +92,7 @@ export function useCommentDraft(
   );
 
   function submit(send: () => void | Promise<void>) {
+    if (!hasViewer) return Promise.resolve().then(send);
     const revision = readDraft(key);
     const attempts =
       posts.get(key) ?? new Map<CommentComposerDraft, Promise<void>>();
@@ -113,6 +119,7 @@ export function useCommentDraft(
     pendingSend,
     submit,
     update: (next: CommentComposerDraft) => {
+      if (!hasViewer) return;
       if (next.text || readDraft(key) === draft) saveDraft(key, next);
     },
   };
