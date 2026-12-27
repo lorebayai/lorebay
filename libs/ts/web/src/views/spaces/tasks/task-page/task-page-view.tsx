@@ -351,6 +351,33 @@ function TaskPage({
       />
     );
   }
+  const cancel = (
+    <ConfirmDialogPresence
+      selection={view.mode === "cancel" ? scene : undefined}
+      presentation={phone ? "sheet" : "dialog"}
+    >
+      {(scene, presence) => (
+        <CancelTaskDialog
+          presence={presence}
+          focusRoot={page}
+          phone={phone}
+          agent={scene.agent}
+          harness={scene.harness}
+          sponsor={scene.sponsor}
+          personIsAgentSponsor={scene.personIsAgentSponsor}
+          sponsorIsViewer={view.isSponsor}
+          pending={view.cancelPending}
+          error={view.cancelError}
+          refused={view.cancelRefused}
+          readOnly={view.readOnly || !view.canCancelTask}
+          onCancel={() => {
+            view.setMode("ask");
+          }}
+          onConfirm={view.cancel}
+        />
+      )}
+    </ConfirmDialogPresence>
+  );
   if (view.availability === "loading")
     return (
       <>
@@ -361,6 +388,7 @@ function TaskPage({
           pageRef={page}
         />
         <ReviewSheet view={view} />
+        {cancel}
       </>
     );
   if (view.availability === "not-found" || view.availability === "no-access")
@@ -418,33 +446,6 @@ function TaskPage({
       {!resultPage && <Facts view={view} />}
       {offerFollowup}
     </div>
-  );
-  const cancel = (
-    <ConfirmDialogPresence
-      selection={view.mode === "cancel" ? scene : undefined}
-      presentation={phone ? "sheet" : "dialog"}
-    >
-      {(scene, presence) => (
-        <CancelTaskDialog
-          presence={presence}
-          focusRoot={page}
-          phone={phone}
-          agent={scene.agent}
-          harness={scene.harness}
-          sponsor={scene.sponsor}
-          personIsAgentSponsor={scene.personIsAgentSponsor}
-          sponsorIsViewer={view.isSponsor}
-          pending={view.cancelPending}
-          error={view.cancelError}
-          refused={view.cancelRefused}
-          readOnly={view.readOnly || !view.canCancelTask}
-          onCancel={() => {
-            view.setMode("ask");
-          }}
-          onConfirm={view.cancel}
-        />
-      )}
-    </ConfirmDialogPresence>
   );
   if (props.embedded) {
     const chip = scene.status && stylesFor[scene.status];
@@ -777,10 +778,10 @@ function TaskPage({
             </>
           )}
           {pinnedActions && <SidePanelActions main={pinnedActions} />}
-          {cancel}
           {detailed && <DetailsDrawer view={view} />}
         </article>
         <ReviewSheet view={view} />
+        {cancel}
       </>
     );
   }
@@ -924,10 +925,10 @@ function TaskPage({
             {additionalActions}
           </>
         )}
-        {cancel}
         {detailed && <DetailsDrawer view={view} />}
       </article>
       <ReviewSheet view={view} />
+      {cancel}
     </>
   );
 }

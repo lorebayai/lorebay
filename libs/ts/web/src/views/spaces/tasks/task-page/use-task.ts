@@ -977,10 +977,14 @@ export function useTask(
   if (reviewFromLink && !reviewOpen) setReviewOpen(true);
   const reviewRequested = reviewOpen || verdictDialog !== null;
   const [reviewKept, setReviewKept] = useState(false);
+  const [reviewConflict, setReviewConflict] = useState<string>();
   if (reviewRequested && canDecideResult && !reviewKept) setReviewKept(true);
   if (!reviewRequested && reviewKept) setReviewKept(false);
+  if (!reviewRequested && reviewConflict) setReviewConflict(undefined);
   const reviewReadOnly =
-    Boolean(props.readOnly) || (reviewKept && !canDecideResult);
+    Boolean(props.readOnly) ||
+    Boolean(reviewConflict) ||
+    (reviewKept && !canDecideResult);
   const liveRevision =
     props.liveResult &&
     matchesLiveTaskResult(
@@ -1075,6 +1079,7 @@ export function useTask(
 
   function rebindReview() {
     setReviewBinding(undefined);
+    setReviewConflict(undefined);
     setReviewKey((key) => key + 1);
   }
 
@@ -1214,6 +1219,7 @@ export function useTask(
       props.pendingVerdict ||
       !canDecideResult ||
       stale ||
+      reviewConflict ||
       reviewChanged ||
       (reviewRequested && !reviewBinding) ||
       version !== latestVersion ||
@@ -1260,16 +1266,16 @@ export function useTask(
           setMode("ask");
           return;
         }
-        if (answer.conflict === "already_decided") {
+        if (
+          answer.conflict === "already_decided" ||
+          answer.conflict === "version_changed"
+        ) {
           setMode("ask");
-          openDecision(false);
-          props.onDialogChange(null);
-          setReviewOpen(false);
-          return;
-        }
-        if (answer.conflict === "version_changed") {
-          setMode("ask");
-          props.onDialogChange(null);
+          setReviewConflict(answer.error);
+          setDecisionErrorState({
+            key: resultEditorKey,
+            message: answer.error,
+          });
           return;
         }
         setDecisionErrorState({
@@ -1391,7 +1397,7 @@ export function useTask(
     ...props,
     result,
     resultEditorKey,
-    decisionError: decisionError ?? props.decisionError,
+    decisionError: decisionError ?? reviewConflict ?? props.decisionError,
     clearDecisionError: clearVerdictError,
     requestError: requestFailure,
     requestOutcomeKind: requestError?.outcomeKind,
@@ -1660,14 +1666,22 @@ export function useTask(
             },
       );
     },
-    discardCheckDraft(key: string) {
-      setCheckDrafts((current) =>
-        key in current
-          ? Object.fromEntries(
-              Object.entries(current).filter(([id]) => id !== key),
-            )
-          : current,
-      );
+    discardCheckDraft(
+      key: string,
+      only?: { outcome: "passed" | "failed"; words: string },
+    ) {
+      setCheckDrafts((current) => {
+        const entry = current[key];
+        if (!entry) return current;
+        if (
+          only &&
+          (entry.outcome !== only.outcome || entry.words !== only.words)
+        )
+          return current;
+        return Object.fromEntries(
+          Object.entries(current).filter(([id]) => id !== key),
+        );
+      });
     },
     record(id: string, result: "passed" | "failed", words: string) {
       const item = tested.find((entry) => entry.id === id);

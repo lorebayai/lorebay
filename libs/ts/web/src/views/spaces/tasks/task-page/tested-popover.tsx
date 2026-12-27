@@ -135,6 +135,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     setPending(true);
     setError(undefined);
     const row = source?.closest("li");
+    const submittedWords = words;
     try {
       const answer = (await (view.record(
         item.id,
@@ -150,7 +151,10 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       }
       setOutcome(undefined);
       setOpen(false);
-      view.discardCheckDraft(draftKey);
+      view.discardCheckDraft(draftKey, {
+        outcome: result,
+        words: submittedWords,
+      });
       requestAnimationFrame(() =>
         row?.querySelector<HTMLButtonElement>("button")?.focus({
           preventScroll: true,
@@ -607,10 +611,21 @@ function Evidence({
   );
 }
 
-export function ReadOnlyCheckDrafts({ view }: { view: TaskView }) {
+export function ReadOnlyCheckDrafts({
+  view,
+  version,
+}: {
+  view: TaskView;
+  version?: number;
+}) {
   const t = useTranslations();
-  if (view.reviewOpen || !view.readOnlyCheckDrafts.length) return null;
-  return view.readOnlyCheckDrafts.map(({ key, itemId, itemTitle, words }) => (
+  const drafts = view.readOnlyCheckDrafts.filter((draft) =>
+    version !== undefined
+      ? draft.version === version
+      : !(view.reviewOpen && draft.version === view.reviewVersion),
+  );
+  if (!drafts.length) return null;
+  return drafts.map(({ key, itemId, itemTitle, words }) => (
     <div key={key} data-check-draft="">
       <p className={css.outcomeMeta} role="status">
         {t("web.tasks.taskReview.readOnly")}
