@@ -1233,3 +1233,22 @@ pub(super) enum SpaceTaskKnowledge {
     TaskId,
     TenantId,
 }
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalSpendReport {
+    AgentId,
+    Amount,
+    AsOf,
+    Basis,
+    CheckpointId,
+    CreatedAt,
+    GoalId,
+    Id,
+    RoundId,
+    SpaceId,
+    SponsorPersonId,
+    Table,
+    TenantId,
+    Unit,
+    UnitKey,
+}

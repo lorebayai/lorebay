@@ -87,6 +87,11 @@ pub const FINDING_ADDED: EventKind = EventKind {
     name: "finding.added",
     version: 1,
 };
+/// An agent reported its cumulative spend on a goal.
+pub const SPEND_REPORT_ADDED: EventKind = EventKind {
+    name: "spend_report.added",
+    version: 1,
+};
 /// Records round.added.
 pub const ROUND_ADDED: EventKind = EventKind {
     name: "round.added",
@@ -526,6 +531,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_GOAL_MODE_BOUND,
     FINDING_ADDED,
     ROUND_ADDED,
+    SPEND_REPORT_ADDED,
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
@@ -652,6 +658,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
         WriteOperation::AddRound => "AddRound",
+        WriteOperation::AddSpendReport => "AddSpendReport",
         WriteOperation::RevisePlan => "RevisePlan",
         WriteOperation::JoinGoal => "JoinGoal",
         WriteOperation::PursueGoal => "PursueGoal",
@@ -807,6 +814,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::AddRound => Some(ROUND_ADDED),
+        WriteOperation::AddSpendReport => Some(SPEND_REPORT_ADDED),
         WriteOperation::RevisePlan => Some(PLAN_REVISED),
         WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
@@ -1059,6 +1067,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal

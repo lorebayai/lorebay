@@ -22,7 +22,7 @@ export interface DirectorySpace {
   tint: 1 | 2 | 3;
   about?: string;
   visibility: "Open" | "Private";
-  archived?: { by: string; date: string };
+  archived?: { at?: string; by?: string; date?: string };
   joined: boolean;
   joinable?: boolean;
   people?: number;

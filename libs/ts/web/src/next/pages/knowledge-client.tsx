@@ -1,5 +1,6 @@
 "use client";
 
+import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -151,6 +152,7 @@ export interface KnowledgeClientProps {
   webBase: string;
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
+  closed?: WritesClosed;
   /** Why writing in this space is blocked (archived or held). */
   readOnlyReason?: string;
   pin?: RecordPinState;
@@ -385,6 +387,7 @@ function KnowledgeWorkspace({
   webBase,
   spaceName,
   role,
+  closed,
   readOnlyReason,
   pin,
   personalContext,
@@ -569,7 +572,6 @@ function KnowledgeWorkspace({
     };
   }, [setLeaving]);
 
-  const readOnly = readOnlyReason !== undefined;
   const holdMove = useContext(HoldMove);
   const registerLeaveGuard = useContext(RegisterLeaveGuard);
   const watchLiveSpace = useContext(WatchLiveSpace);
@@ -631,7 +633,7 @@ function KnowledgeWorkspace({
     latestEditorRef.current = editor;
   }, [editor]);
   const canWrite =
-    !readOnly &&
+    !closed &&
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
@@ -654,8 +656,7 @@ function KnowledgeWorkspace({
     space: {
       name: spaceName,
       role,
-      archived: readOnly,
-      held: false,
+      closed,
     },
     record: canShowEntryPin
       ? { id: resolved.entry.id, objectName: resolved.entry.name }
@@ -1296,6 +1297,7 @@ function KnowledgeWorkspace({
               1)
         }
         dialog={dialog}
+        disabled={!canWrite && dialog !== "discard"}
         spaceName={spaceName}
         creating={editor?.creating}
         entryLinks={entryLinks}
@@ -1900,6 +1902,16 @@ function KnowledgeWorkspace({
   const keep = leaving !== undefined || Boolean(receipt?.keeps) || keepDraft;
   if (gone && !keep) notFound();
 
+  const reviewNavigation = closed
+    ? {
+        ...scene.navigation,
+        permissions: new Set(
+          [...(scene.navigation.permissions ?? [])].filter(
+            (permission) => permission !== "write_content",
+          ),
+        ),
+      }
+    : scene.navigation;
   function buildReviewContext(proposal: ReviewProposal): ReviewContext {
     return {
       space: {
@@ -1914,7 +1926,7 @@ function KnowledgeWorkspace({
       entries: availableEntries,
       baseHref: knowledgeBase,
       webBase,
-      navigation: scene.navigation,
+      navigation: reviewNavigation,
       folders: knowledgeFolderOptions(resolved.root, format.compare),
       entryHref: (id) => entryUrlById.get(id),
       preview: (changing, decisions) =>
@@ -1927,6 +1939,7 @@ function KnowledgeWorkspace({
     proposal: ReviewProposal,
     results: Decisions,
   ): Promise<GoalDecisionResult> {
+    if (!canWrite) return undefined;
     const entries = Object.entries(results).filter(
       (entry): entry is [string, Decision] => entry[1] !== undefined,
     );
@@ -2034,6 +2047,8 @@ function KnowledgeWorkspace({
     return (
       <ReviewView
         {...scene}
+        navigation={reviewNavigation}
+        writesClosed={Boolean(closed)}
         webBase={webBase}
         proposals={mergedProposals}
         decisions={mergedDecisions}
@@ -2073,7 +2088,14 @@ function KnowledgeWorkspace({
   const focusNode = focusedProposal && (
     <FocusedReview
       key={focusedProposal.id}
-      proposal={focusedProposal}
+      writesClosed={Boolean(closed && !focusedProposal.erasure)}
+      proposal={
+        closed &&
+        !focusedProposal.erasure &&
+        focusedProposal.condition !== "decided"
+          ? { ...focusedProposal, condition: "viewer" }
+          : focusedProposal
+      }
       decisions={mergedDecisions}
       opening={{ viewed: [] }}
       context={buildReviewContext(focusedProposal)}
@@ -2147,7 +2169,7 @@ function KnowledgeWorkspace({
         webBase={webBase}
         spaceName={spaceName}
         root={resolved.root}
-        edge={readOnly ? "readonly" : undefined}
+        edge={closed ? "readonly" : undefined}
         focusStore={focusStore}
         personalContext={
           personalContext && contextSource
@@ -2235,6 +2257,8 @@ function KnowledgeWorkspace({
                 creating={editor.creating}
                 contributor={contributor}
                 blocked={blocked}
+                // TODO(#706): the write actions don't send the file.
+                canAttach={false}
                 canSetReviewDate={false}
                 canMarkRule={false}
                 impact={impact}

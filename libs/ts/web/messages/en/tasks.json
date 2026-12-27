@@ -142,6 +142,8 @@
   },
   "taskPage": {
     "unavailable": "This task is unavailable.",
+    "uploadUnavailable": "Adding files is unavailable.",
+    "viewerChanged": "Your signed-in account changed. Reload the page to continue.",
     "changeUnavailable": "{brand} couldn't get the result of this change. Try again.",
     "requestUnavailable": "{brand} couldn’t get the result of this change. Try again.",
     "markReadUnavailable": "{brand} couldn’t mark this result read.",
@@ -450,6 +452,7 @@
     "yourQuestion": "Your question"
   },
   "taskReview": {
+    "readOnly": "This space is read-only.",
     "checkOnlyLatest": "Checks can only be recorded on the latest saved result.",
     "newerResultSaved": "A newer result version was saved before this check.",
     "saveCheckFailed": "{brand} couldn’t save this check. Try again.",

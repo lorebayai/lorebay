@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -12,6 +13,7 @@ import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import {
+  readAllSpaces,
   readSpaceDirectory,
   readFrameProjection,
   readFrameTimeZone,
@@ -53,26 +55,40 @@ import { SpacePageFailure } from "./space-page";
 export const generateMetadata = pageTitleMetadata("spaces");
 
 async function Spaces({
-  slug,
+  namespaceId,
   address,
   query,
   focusedRequest,
 }: {
-  slug: string;
+  namespaceId: string;
   address: string;
   query: NamespaceQuery;
   focusedRequest?: FocusedRequestModel;
 }) {
   const result = await guardedRead(address, async () => {
-    const [listed, { frame }, { namespace, navigation }, discovery] =
-      await Promise.all([
-        readSpaceDirectory(slug),
-        readFrameProjection(),
-        readNamespaceNavigation(),
-        readDiscovery(),
-      ]);
+    const readAt = new Date();
+    const [
+      listed,
+      archived,
+      { frame },
+      { namespace, navigation },
+      discovery,
+      locale,
+      timeZone,
+    ] = await Promise.all([
+      readSpaceDirectory(namespaceId),
+      readAllSpaces(namespaceId, "archived"),
+      readFrameProjection(),
+      readNamespaceNavigation(),
+      readDiscovery(),
+      getLocale(),
+      readFrameTimeZone(),
+    ]);
     return {
       listed,
+      archived,
+      format: formats(locale, timeZone),
+      readAt,
       waiting: frame.counts.spaces,
       namespace,
       navigation,
@@ -88,18 +104,43 @@ async function Spaces({
       />
     );
   }
-  const { listed, waiting, namespace, navigation, discovery } = result.value;
+  const {
+    listed,
+    archived,
+    format,
+    readAt,
+    waiting,
+    namespace,
+    navigation,
+    discovery,
+  } = result.value;
   const personal = namespace.kind === "personal";
-  const spaces = listed.map((space) =>
-    directorySpace(
-      space,
-      waiting[space.id] ?? 0,
-      webAddress(
-        host.bases,
-        routePath("space", { namespace: namespace.slug, space: space.slug }),
-      ).href,
+  const href = (space: { slug: string }) =>
+    webAddress(
+      host.bases,
+      routePath("space", { namespace: namespace.slug, space: space.slug }),
+    ).href;
+  const archivedSpaces = archived.map((space) => ({
+    ...directorySpace(space, 0, href(space)),
+    archived: {
+      at: space.archived_at ?? undefined,
+      by: space.archived_by ?? undefined,
+      date: space.archived_at
+        ? format.date(space.archived_at, readAt)
+        : undefined,
+    },
+  }));
+  const spaces = [
+    ...listed.map((space) =>
+      directorySpace(space, waiting[space.id] ?? 0, href(space)),
     ),
-  );
+    ...archivedSpaces,
+  ];
+  const restorableIds = isReleased("space_settings", navigation.released)
+    ? archived
+        .filter((space) => space.role === "owner" && !space.held)
+        .map((space) => space.id)
+    : [];
   return (
     <NamespaceClient
       key={viewStateKey(namespace.id)}
@@ -109,6 +150,7 @@ async function Spaces({
       navigation={navigation}
       webBase={host.bases.web}
       spaces={spaces}
+      restorableIds={restorableIds}
       query={query}
       focusedRequest={focusedRequest}
       personal={personal}
@@ -154,7 +196,16 @@ async function PersonalUpdates({
       "row" in item
         ? requestRowActivity(
             item.row,
-            requestView(t, locale, item.row, scope, data.readAt),
+            requestView(
+              t,
+              locale,
+              item.row,
+              scope,
+              data.readAt,
+              undefined,
+              undefined,
+              timeZone,
+            ),
             data.readAt,
             false,
             resolutionOutcome(t, item.row, namespace.person_id),
@@ -396,11 +447,12 @@ async function NamespacePage({
           "web.requestReview",
           "requests",
           "ui.spaces",
+          "web.spaceManage",
         ]}
       >
         <Suspense fallback={<NamespaceLoading />}>
           <Spaces
-            slug={namespace.slug}
+            namespaceId={namespace.id}
             address={address}
             query={query}
             focusedRequest={focusedRequest}

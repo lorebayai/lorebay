@@ -9,10 +9,10 @@ not checked) labeled with their count, such as "Checks 1 of 3", and a spend bar
 filled by reported spend, labeled "Spend $310 of $400", or "$400 budget ·
 nothing reported" before any report. The pips carry the goal's progress, with no
 bar of their own. In the spend bar ▮ is filled, ▯ is empty and ┊ is the current
-day. Phone rows draw only the health mark, its reason and the pips. A target
-check's readings draw • for an independent reading and ◦ for one that isn't,
-against its target line ━ and its fainter baseline line ┈. A goal's live view
-has its own screens in [Live views screens](../live-views/overview.md).
+day. On a phone, a widget's goal row draws only the health mark and one line,
+and a Goals list row adds the pips. A target check's readings draw • for an
+independent reading and ◦ for one that isn't, against its target line ━ and its
+fainter baseline line ┈. A goal's live view has its own screens in [Live views screens](../live-views/overview.md).
 
 | Screen | What it is |
 | --- | --- |

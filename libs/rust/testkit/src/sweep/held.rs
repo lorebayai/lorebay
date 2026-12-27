@@ -251,6 +251,7 @@ async fn refused_mcp(
         ("change_task", "ChangeTask"),
         ("add_finding", "AddFinding"),
         ("add_round", "AddRound"),
+        ("add_spend_report", "AddSpendReport"),
         ("revise_plan", "RevisePlan"),
         ("approve_goal", "ApproveGoal"),
         ("decline_goal", "DeclineGoal"),

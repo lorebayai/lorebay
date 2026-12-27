@@ -53,6 +53,7 @@ function LiveToastTitle({ text }: { text: LiveText }) {
 export type PinUndoFeedback = {
   actionOrigin: () => HTMLElement | null;
   withActionOrigin: <T>(element: HTMLElement | null, action: () => T) => T;
+  dismiss: (key: string) => void;
   pinned: (key: string, message: LiveText) => void;
   unpinned: (notice: UndoNotice) => void;
   removeHomePin: (
@@ -176,7 +177,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
     }
   }
 
-  function pinned(key: string, message: LiveText) {
+  function dismiss(key: string) {
     const pending = current.current;
     if (pending?.key === key) {
       try {
@@ -185,6 +186,10 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
         toaster.dismiss(pending.id);
       }
     }
+  }
+
+  function pinned(key: string, message: LiveText) {
+    dismiss(key);
     announce(message);
   }
 
@@ -333,6 +338,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
       value={{
         actionOrigin: () => actionOrigin.current,
         withActionOrigin,
+        dismiss,
         pinned,
         unpinned,
         removeHomePin,

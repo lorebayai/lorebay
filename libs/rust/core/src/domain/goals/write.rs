@@ -151,6 +151,7 @@ pub(super) async fn insert_goal(
             health_rules: Set(None),
             health_due_at: Set(super::health::derive(
                 super::health::HealthFacts {
+                    spend: None,
                     state: &stored_state,
                     deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
                     unpursued_since: Some(now.with_timezone(&Utc)),

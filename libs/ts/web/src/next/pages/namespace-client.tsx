@@ -16,6 +16,7 @@ import {
 } from "react";
 
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { type RouteNavigation } from "../../shell/route-navigation";
 import { slugFromSpaceHref } from "../../views/spaces/space-address";
 import { PersonalLandingView } from "../../views/home/personal-namespace/personal-landing-view";
@@ -32,12 +33,12 @@ import { words } from "./query-values";
 import type { FocusedRequestModel } from "./request-projection";
 import { SpaceCreateDialog, useCreateSpace } from "./space-create-dialog";
 import { useAddressQuery } from "./use-address-query";
+import { useRestoreSpace } from "./space-restore";
 import { usePhone } from "./use-phone";
 import { useAppRefresh } from "../../shell/navigation";
 
 const keywordLimit = 200;
 const keywordCharacter = /\P{White_Space}/u;
-const noop = () => {};
 
 type JoinFeedback = WriteOutcome & { accepted?: string };
 
@@ -52,6 +53,7 @@ export function NamespaceClient({
   navigation,
   webBase,
   spaces,
+  restorableIds,
   query,
   focusedRequest,
   personal,
@@ -63,6 +65,7 @@ export function NamespaceClient({
   navigation: RouteNavigation;
   webBase: string;
   spaces: readonly DirectorySpace[];
+  restorableIds: readonly string[];
   query: NamespaceQuery;
   focusedRequest?: FocusedRequestModel;
   personal: boolean;
@@ -73,6 +76,9 @@ export function NamespaceClient({
   const startMove = useContext(StartMove);
   const refresh = useAppRefresh();
   const phone = usePhone();
+  const offlineRetry = useContext(FrameOfflineRetry);
+  const restore = useRestoreSpace(namespaceId);
+  const restorable = useMemo(() => new Set(restorableIds), [restorableIds]);
   const [dialog, setDialog] = useState<DirectoryDialogState | undefined>();
   const joining = useRef(new Set<string>());
   const joinKeys = useRef(new Map<string, string>());
@@ -117,6 +123,29 @@ export function NamespaceClient({
       );
       if (dialog?.kind === "space" && dialog.id === id) setDialog(undefined);
     }
+  }
+
+  const rearchived = spaces.find(({ id, archived }) => {
+    const attempt = restore.attempts[id];
+    return archived && attempt && attempt.at !== archived.at;
+  });
+  if (rearchived) restore.clear(rearchived.id);
+  const restored = spaces.find(
+    ({ id, archived, joined }) =>
+      joined &&
+      !archived &&
+      (restore.attempts[id]?.outcome.kind === "pending" ||
+        restore.attempts[id]?.outcome.kind === "unknown"),
+  );
+  if (restored) {
+    restore.clear(restored.id);
+    if (dialog?.kind === "space" && dialog.id === restored.id)
+      setDialog(undefined);
+    setReceipt(
+      t("web.spaces.namespace.restored", {
+        name: `\u2068${restored.name}\u2069`,
+      }),
+    );
   }
 
   const takenSlugs = useMemo(
@@ -211,6 +240,15 @@ export function NamespaceClient({
       router.push(href);
     },
   };
+  const directoryNavigation = {
+    ...pushed,
+    spaces: [
+      ...(pushed.spaces ?? []),
+      ...spaces
+        .filter((space) => space.archived)
+        .map(({ id, href }) => ({ id, href })),
+    ],
+  };
   const create = {
     personal,
     pending: createSpace.pending,
@@ -260,14 +298,18 @@ export function NamespaceClient({
         <OrgSpacesView
           organization={organization}
           namespace={namespace}
-          navigation={pushed}
+          navigation={directoryNavigation}
           webBase={webBase}
           phone={phone}
           spaces={spaces}
+          state={offlineRetry ? "offline" : "ready"}
           query={searchDraft.value}
-          filter={personal ? "all" : (shown.visibility ?? "all")}
+          filter={
+            personal && shown.visibility !== "archived"
+              ? "all"
+              : (shown.visibility ?? "all")
+          }
           showVisibility={!personal}
-          showArchivedFilter={false}
           page={shown.page - 1}
           morePage={shown.morePage - 1}
           joins={joins}
@@ -275,7 +317,14 @@ export function NamespaceClient({
           dialog={dialog}
           canJoin
           canJoinAsOwner={false}
-          canRestore={false}
+          restorable={restorable}
+          restores={Object.fromEntries(
+            spaces.flatMap(({ id, archived }) =>
+              archived
+                ? [[id, restore.attemptFor(id, archived.at)?.outcome]]
+                : [],
+            ),
+          )}
           create={canCreate ? create : undefined}
           onQuery={(value) => {
             const draft = Array.from(value.replaceAll("\0", ""))
@@ -285,10 +334,7 @@ export function NamespaceClient({
             change({ q: words(draft) });
           }}
           onFilter={(next) => {
-            change({
-              visibility:
-                next === "open" || next === "private" ? next : undefined,
-            });
+            change({ visibility: next === "all" ? undefined : next });
           }}
           onPage={(next) => {
             change({ page: next + 1 });
@@ -297,11 +343,16 @@ export function NamespaceClient({
             change({ morePage: next + 1 });
           }}
           onDialog={changeDialog}
-          onRetry={refresh}
+          onRetry={offlineRetry ?? refresh}
           onJoin={(space) => {
             void handleJoin(space);
           }}
-          onRestore={noop}
+          onRestore={(space) => {
+            if (!space.archived || !restorable.has(space.id) || offlineRetry)
+              return;
+            setReceipt(undefined);
+            void restore.run(space.id, space.archived.at);
+          }}
           onCreate={(draft) => {
             void createSpace.handleCreate(draft);
           }}

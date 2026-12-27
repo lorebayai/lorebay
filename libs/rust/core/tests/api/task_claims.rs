@@ -1723,6 +1723,7 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
                     &fixture.agent,
                     target(&cadence),
                     lorebay_core::NewCheckpoint {
+                        spend: None,
                         headline: "Progress".to_owned().try_into().unwrap(),
                         body: None,
                         steps: None,
@@ -2142,6 +2143,7 @@ async fn assert_ending_hidden(fixture: &Fixture) {
         .await
         .unwrap();
     let content = || NewCheckpoint {
+        spend: None,
         headline: "Late".to_owned().try_into().unwrap(),
         body: None,
         steps: None,

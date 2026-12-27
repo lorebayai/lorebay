@@ -42,6 +42,7 @@ use crate::{
     goals::findings::add,
     goals::plans::revise,
     goals::rounds::add,
+    goals::spend::add,
     goals::set,
     goals::propose,
     goals::writes::approve,

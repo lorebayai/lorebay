@@ -1,3 +1,4 @@
+import type { WritesClosed } from "../../api/space-settings";
 import { agentName } from "../../agent-name";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import type { Translate } from "@lorebay/ui/messages";
@@ -39,8 +40,9 @@ export { taskAgent } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
-/** The reader's role in the task's space. */
+/** The reader's access in the task's space. */
 export interface TaskSpaceAccess {
+  closed?: WritesClosed;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
 }
 
@@ -56,8 +58,8 @@ export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
   return reader !== undefined && task.person_id === reader;
 }
 
-export function canActInSpace({ role }: TaskSpaceAccess) {
-  return Boolean(role) && role !== "viewer";
+export function canActInSpace({ role, closed }: TaskSpaceAccess) {
+  return !closed && Boolean(role) && role !== "viewer";
 }
 
 function isAbandoned({ state, flags }: TaskDetail) {
@@ -849,6 +851,11 @@ function plannedContent(
   };
 }
 
+function sentenceStart(text: string): string {
+  const [first] = text;
+  return first ? first.toUpperCase() + text.slice(first.length) : text;
+}
+
 function taskContent(
   t: Translate,
   task: TaskDetail,
@@ -858,11 +865,15 @@ function taskContent(
     notices,
     hrefs,
     reader,
+    files,
+    followUpPrompt,
   }: {
     result?: string;
     notices?: readonly string[];
     hrefs?: TaskLinkHrefs;
     reader?: string;
+    files: readonly TaskFile[];
+    followUpPrompt?: string;
   },
 ): TaskPageViewProps["content"] {
   const actor = stateActor(t, task, reader);
@@ -877,7 +888,7 @@ function taskContent(
           ...latestCheckpoint(t, reader, task, checkpoints),
           result,
           notices: plainNotices,
-          drafts: task.files
+          drafts: files
             .filter((file) => !isPersonFile(file))
             .map((file) => {
               const record = taskFile(file, task);
@@ -889,12 +900,16 @@ function taskContent(
       };
     case "done":
       return { delivered: {} };
-    case "failed":
+    case "failed": {
+      const systemReason =
+        !task.failure?.reason && Boolean(task.state_reason_code);
+      const failure = task.failure?.reason ?? task.state_reason ?? undefined;
       return {
         failed: {
-          failure: task.failure?.reason ?? task.state_reason ?? undefined,
-          failureBy: task.failure?.source === "rule" ? null : actor.name,
-          failureByHarness: actor.harness,
+          failure: systemReason && failure ? sentenceStart(failure) : failure,
+          failureBy:
+            task.failure?.source === "rule" || systemReason ? null : actor.name,
+          failureByHarness: systemReason ? undefined : actor.harness,
           tried: task.failure?.tried ?? undefined,
           needs: task.failure?.needs ?? undefined,
           next: task.failure?.next ?? undefined,
@@ -902,18 +917,26 @@ function taskContent(
           notices: plainNotices,
         },
       };
-    case "canceled":
+    }
+    case "canceled": {
+      const agentWords = task.cancel_reason?.words.trim()
+        ? task.cancel_reason.words
+        : undefined;
+      const systemReason = !agentWords && Boolean(task.state_reason_code);
+      const why = agentWords ?? task.state_reason ?? undefined;
       return {
         canceled: {
-          actor: actor.name,
-          actorHarness: actor.harness,
+          actor: systemReason ? null : actor.name,
+          actorHarness: systemReason ? undefined : actor.harness,
           // An agent's cancel keeps its words apart; its state reason is the server's phrase.
-          why: task.cancel_reason?.words ?? task.state_reason ?? undefined,
+          why: systemReason && why ? sentenceStart(why) : why,
           sideEffect: task.side_effects ?? undefined,
+          followUpPrompt,
           result,
           notices: plainNotices,
         },
       };
+    }
   }
 }
 
@@ -1427,6 +1450,16 @@ export function projectTask(
   };
   const actors = agentMarks(t, reader, task, checkpoints);
   const activeRework = task.state === "working" || task.state === "waiting";
+  const followUpPrompt =
+    task.state === "canceled" && writable && canActInSpace(space)
+      ? t("web.tasks.taskPage.retryPrompt", {
+          target: taskHref ? `${task.key}: ${taskHref}` : task.key,
+          hasNext: "no",
+          next: "",
+          hasNeeds: "no",
+          needs: "",
+        })
+      : undefined;
   return {
     scene,
     isSponsor,
@@ -1458,6 +1491,8 @@ export function projectTask(
         notices: resultNotices(t, result, clock),
         hrefs: linkHrefs,
         reader,
+        files,
+        followUpPrompt,
       }),
       subtasks: subtaskContent(t, task, linkHrefs, reader),
       history: checkpoints.map((checkpoint) =>

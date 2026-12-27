@@ -95,6 +95,7 @@ pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
 
 fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
     Some(match kind {
+        "spend_report.added" => ("goal_updates", "spend_passed_budget"),
         "goal.health_changed" => ("goal_updates", "goal_health_changed"),
         "goal.achieved" => ("goal_updates", "goal_achieved"),
         "goal.dropped" => ("goal_updates", "goal_dropped"),
@@ -134,6 +135,14 @@ fn classification(event: &Event) -> Option<(&'static str, &'static str)> {
     let before = states.and_then(|states| states.before.as_deref());
     let after = states.and_then(|states| states.after.as_deref());
     let applies = match event.kind.as_str() {
+        "spend_report.added" => {
+            event.metadata.get("passed_budget").and_then(Value::as_bool) == Some(true)
+                && event
+                    .metadata
+                    .get("health_changed")
+                    .and_then(Value::as_bool)
+                    == Some(false)
+        }
         "finding.added" => {
             if event.metadata.get("kind").and_then(Value::as_str) == Some("target") {
                 return Some((kind, "check_reading"));
@@ -529,7 +538,10 @@ fn valid_record(event: &Event, record: &RecordRef, membership: bool) -> bool {
     }
     record.kind == event.object()
         || (record.kind == "goal"
-            && matches!(event.kind.as_str(), "finding.added" | "plan.revised"))
+            && matches!(
+                event.kind.as_str(),
+                "finding.added" | "plan.revised" | "spend_report.added"
+            ))
 }
 
 fn anchor_goal(

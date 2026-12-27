@@ -918,6 +918,7 @@ async fn finish_seeded_task(fixture: &Fixture, agent: &Caller, task: &CreatedTas
                 agent,
                 target(task),
                 TaskFinishInput {
+                    spend: None,
                     title: None,
                     result: None,
                     review: None,

@@ -210,12 +210,14 @@ function declineReasonText(
   if (formatted) return formatted;
   if (!item.decline_reason) return undefined;
   return item.decline_reason === "duplicate" && item.decline_duplicate_of
-    ? t("web.knowledge.server.duplicateOf", {
+    ? t("web.knowledgeServer.server.duplicateOf", {
         target: isolate(
           item.decline_duplicate_of.path || item.decline_duplicate_of.key,
         ),
       })
-    : t("web.knowledge.server.declineReason", { reason: item.decline_reason });
+    : t("web.knowledgeServer.server.declineReason", {
+        reason: item.decline_reason,
+      });
 }
 
 function mapDecision(
@@ -273,12 +275,12 @@ function withdrawalCause(
   if (!req.cause) return undefined;
   if (req.cause === "task_ended") {
     const taskKey = req.task?.key ?? req.from_task_key;
-    return t("web.knowledge.server.taskEnded", {
+    return t("web.knowledgeServer.server.taskEnded", {
       hasKey: taskKey ? "yes" : "no",
       key: taskKey ?? "",
     });
   }
-  return t("web.knowledge.server.unknownCause");
+  return t("web.knowledgeServer.server.unknownCause");
 }
 
 function mapWithdrawal(
@@ -334,7 +336,7 @@ function proposalTitle(t: Translate, req: SpaceRequest): string {
     first?.new_name ??
     first?.base_name ??
     req.key ??
-    t("web.knowledge.server.reviewChanges")
+    t("web.knowledgeServer.server.reviewChanges")
   );
 }
 
@@ -762,7 +764,7 @@ export async function readKnowledgeReviewData({
         folderPath: targetSegments,
         placement: moves
           ? leafChanged
-            ? t("web.knowledge.server.movesToLeaf", {
+            ? t("web.knowledgeServer.server.movesToLeaf", {
                 folder: isolate(folderName),
                 leaf: isolate(newLeaf),
               })

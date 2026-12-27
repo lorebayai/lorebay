@@ -56,6 +56,9 @@ pub(super) async fn call(
         }
         ToolName::ReleaseGoal => Box::pin(goals::release(state, caller, &arguments)).await,
         ToolName::AddFinding => Box::pin(goals::add_finding(state, caller, &arguments)).await,
+        ToolName::AddSpendReport => {
+            Box::pin(goals::add_spend_report(state, caller, &arguments)).await
+        }
         ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,
         ToolName::RevisePlan => Box::pin(goals::revise_plan(state, caller, &arguments)).await,
         ToolName::ApproveGoal => Box::pin(goals::approve(state, caller, &arguments)).await,

@@ -620,6 +620,7 @@ impl Records {
                 )
                 .english()
             }
+            "spend_passed_budget" => message!(messages, "goal-spend-passed-budget").english(),
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
             "goal_reopened" => message!(messages, "core-feed-goal-reopened").english(),

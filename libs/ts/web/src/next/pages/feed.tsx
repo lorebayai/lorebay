@@ -1,3 +1,4 @@
+import { writesClosed } from "../../api/space-settings";
 import { host } from "@host";
 import { Notice } from "@lorebay/ui/notice";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -142,7 +143,9 @@ async function FeedPage({
         data={data}
         scope={scope}
         spaces={spaces}
-        space={space && { ...space, archived: space.state === "archived" }}
+        space={
+          space && { ...space, archived: writesClosed(space) === "archived" }
+        }
         navigation={navigation}
         webBase={host.bases.web}
         timeZone={timeZone}
@@ -155,9 +158,7 @@ async function FeedPage({
                 host.slots.spaceBanner?.(
                   slotContext(discovery, namespace, space, locale),
                 )}
-              {space.state === "archived" ? (
-                <Notice>{t("web.catchUp.feed.spaceArchived")}</Notice>
-              ) : space.held ? (
+              {writesClosed(space) === "held" ? (
                 <Notice tone="warning">
                   {t("web.catchUp.feed.spaceReadOnly")}
                 </Notice>

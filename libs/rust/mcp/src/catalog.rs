@@ -29,6 +29,7 @@ pub(crate) enum ToolName {
     AddCheckpoint,
     AddFinding,
     AddRound,
+    AddSpendReport,
     AnswerRequest,
     ApproveGoal,
     ApproveKnowledge,
@@ -101,6 +102,7 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
+            Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
@@ -196,6 +198,7 @@ pub(crate) fn tool_target(
     match name {
         ToolName::AddFinding
         | ToolName::AddRound
+        | ToolName::AddSpendReport
         | ToolName::ApproveGoal
         | ToolName::DeclineGoal
         | ToolName::ConfirmGoal
@@ -549,7 +552,7 @@ fn add_checkpoint() -> (ToolName, Tool) {
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
             "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "result": task_result_schema()}),
+            "spend": goals::spend_schema(), "result": task_result_schema()}),
         &["task_id", "headline"],
         false,
     )
@@ -890,6 +893,7 @@ fn finish_task() -> (ToolName, Tool) {
         ),
         json!({
             "task_id":{"type":"string"},
+            "spend": goals::spend_schema(),
             "state":{"type":"string", "enum":["done", "failed"]},
             "result": task_result_schema(),
             "review":{"type":"boolean"},

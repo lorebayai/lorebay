@@ -679,7 +679,9 @@ function GoalsListScenario({
               : undefined
           }
           initialCheck={
-            opened.checks.find(({ state }) => state === "failed")?.id
+            phone
+              ? undefined
+              : opened.checks.find(({ state }) => state === "failed")?.id
           }
 
           phone={phone}
@@ -760,7 +762,14 @@ function GoalsListScenario({
         }
         blockedReason={
           archived?.archived
-            ? `Archived by ${archived.archived.by} · ${archived.archived.date}`
+            ? [
+                archived.archived.by
+                  ? `Archived by ${archived.archived.by}`
+                  : "Archived",
+                archived.archived.date,
+              ]
+                .filter(Boolean)
+                .join(" · ")
             : access.availability === "read-only"
               ? "Read-only. Ask Jordan Ellis."
               : undefined

@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::args::ContentOptions;
@@ -13,11 +14,26 @@ pub(super) fn read(options: ContentOptions) -> Result<(Option<String>, Option<St
         return Ok((options.content, None));
     };
     let text = read_source(&path)?;
-    let digest = Sha256::digest(text.as_bytes())
+    let hash = digest(&text);
+    Ok((Some(text), Some(hash)))
+}
+
+pub(super) fn read_json_object(
+    path: &Path,
+    invalid_message: &str,
+) -> Result<(serde_json::Map<String, Value>, Option<String>)> {
+    let raw = read_source(path)?;
+    let body = serde_json::from_str::<serde_json::Map<String, Value>>(&raw)
+        .map_err(|_| Failure::local(CLI_USAGE, invalid_message))?;
+    let hash = (path == Path::new("-")).then(|| digest(&raw));
+    Ok((body, hash))
+}
+
+fn digest(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Ok((Some(text), Some(digest)))
+        .collect()
 }
 
 pub(super) fn read_private(text: Option<String>, body_file: Option<PathBuf>) -> Result<String> {

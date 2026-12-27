@@ -36,7 +36,7 @@ const usernameSegment = z
 const addSchema = z.strictObject({
   namespace: liveSlug,
   space: liveSlug,
-  person: usernameSegment,
+  person: z.uuid(),
   role: spaceRole.optional(),
   idempotencyKey: z.uuidv7(),
 });
