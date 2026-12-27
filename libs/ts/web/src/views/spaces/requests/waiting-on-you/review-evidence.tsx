@@ -24,9 +24,11 @@ import {
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { StatusLabel } from "@lorebay/ui/status-label";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import {
@@ -65,7 +67,7 @@ import {
 } from "../../knowledge/review/change-to-decide";
 import { TakeBack } from "../../knowledge/review/review-change-actions";
 import { redoLine } from "../../knowledge/review/review-model";
-import { declineKnowledge, ReasonForm } from "./decision-reason";
+import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
 import { markedRevision } from "./marked-difference";
@@ -863,6 +865,8 @@ export function KnowledgeProposal({
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
+  const [declineDraft, setDeclineDraft] =
+    useState<ReasonFieldValue>(emptyReason);
   const tooSoon = usePressHold(decidable ?? proposal.id);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
@@ -1117,7 +1121,7 @@ export function KnowledgeProposal({
           />
         )}
       </ChangeToDecide>
-      {declining && decline ? (
+      {declining && declines ? (
         <div inert={suspended}>
           <ReasonForm
             form={{
@@ -1132,18 +1136,34 @@ export function KnowledgeProposal({
             phone={phone}
             stacked={phone}
             size="compact"
+            draft={{
+              value: declineDraft,
+              focus: true,
+              onValueChange: setDeclineDraft,
+            }}
             send={(reason, choice) => {
-              decline(reason, {
+              setDeclineDraft(emptyReason);
+              declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
               });
               close(around?.named ? { current: paneHeading() } : heading);
             }}
             cancel={() => {
+              setDeclineDraft(emptyReason);
               close(declineButton);
             }}
           />
         </div>
+      ) : declining && declineDraft.text.trim() ? (
+        <UnsentWords
+          words={declineDraft.text}
+          phone={phone}
+          onDismiss={() => {
+            setDeclineDraft(emptyReason);
+            setDeclining(false);
+          }}
+        />
       ) : (
         (approve || declines || takeBack) && (
           <div

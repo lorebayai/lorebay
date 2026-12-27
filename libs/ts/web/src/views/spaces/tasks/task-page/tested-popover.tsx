@@ -19,6 +19,7 @@ import {
   Fragment,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -71,6 +72,8 @@ type CheckSubmissionOutcome = {
 function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   const t = useTranslations();
   const scope = useContext(TaskNavigation);
+  const blocked = !view.canCheck;
+  const blockedId = useId();
   const usableLink = isUsableLink(item.evidence, scope)
     ? item.evidence
     : undefined;
@@ -120,7 +123,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     submission: string,
     source: HTMLElement | null,
   ) {
-    if (pendingRef.current) return;
+    if (pendingRef.current || blocked) return;
     pendingRef.current = true;
     setPending(true);
     setError(undefined);
@@ -153,7 +156,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   }
 
   if (!open)
-    return (
+    return blocked ? null : (
       <Button
         ref={trigger}
         size={view.buttonSize}
@@ -171,7 +174,9 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     );
 
   const trimmed = words.trim();
+  if (blocked && !trimmed) return null;
   const canSubmit =
+    !blocked &&
     Boolean(outcome) &&
     (Boolean(trimmed) ||
       (outcome === "failed" && Boolean(usableLink)) ||
@@ -182,7 +187,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       className={css.form}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!outcome || !canSubmit) return;
+        if (blocked || !outcome || !canSubmit) return;
         const payload =
           trimmed || (outcome === "failed" && usableLink ? usableLink : "");
         void save(outcome, payload, event.currentTarget);
@@ -231,19 +236,25 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               placeholder={t("web.tasks.taskReview.whatYouSawPlaceholder")}
               rows={2}
               required={!usableLink}
-              readOnly={pending}
+              readOnly={pending || blocked}
               value={words}
               onChange={(event) => {
                 setWords(event.target.value);
               }}
             />
           </label>
+          {blocked && (
+            <p id={blockedId} className={css.outcomeMeta} role="status">
+              {t("web.tasks.taskReview.readOnly")}
+            </p>
+          )}
           <div className={css.pair} data-phone={view.phone || undefined}>
             <Button
               type="submit"
               size={view.buttonSize}
               loading={pending}
               disabled={!canSubmit}
+              aria-describedby={blocked ? blockedId : undefined}
             >
               {t(
                 outcome === "failed"
@@ -574,7 +585,7 @@ function Evidence({
         </ul>
       )}
       <WhenAppeared view={view} id={item.id} />
-      {view.canCheck && latest && (
+      {latest && (
         <CheckThis
           key={`${view.taskId}:${String(view.version)}:${item.id}`}
           item={item}

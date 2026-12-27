@@ -508,9 +508,10 @@ function Roster({
   );
   const addKey = viewStateKey(add?.initialId, add?.initialName);
   const [addDraft, setAddDraft] = useState<{ key: string; name: string }>();
-  if (addDraft && (dialog?.kind !== "add" || (!canWrite && !spaceArchived)))
+  const spaceClosed = Boolean(spaceArchived || spaceHeld);
+  if (addDraft && (dialog?.kind !== "add" || (!canWrite && !spaceClosed)))
     setAddDraft(undefined);
-  const keptAdd = spaceArchived && Boolean(addDraft?.name);
+  const keptAdd = spaceClosed && Boolean(addDraft?.name);
   const size = phone ? "touch" : "lg";
   const rows = personal
     ? suppliedRows

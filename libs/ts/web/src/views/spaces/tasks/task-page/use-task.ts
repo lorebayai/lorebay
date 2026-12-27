@@ -649,16 +649,21 @@ export function useTask(
   ) {
     setAuthority({ canAct, canCancelTask, canDecideResult });
     if (
-      (authority.canAct && !canAct) ||
-      (authority.canCancelTask && !canCancelTask) ||
-      (authority.canDecideResult && !canDecideResult)
+      ((authority.canAct && !canAct) ||
+        (authority.canCancelTask && !canCancelTask) ||
+        (authority.canDecideResult && !canDecideResult)) &&
+      draftMode !== "cancel"
     )
       setDraftMode("ask");
   }
   const chosenMode = props.mode ?? draftMode;
+  const [cancelKept, setCancelKept] = useState(false);
+  if (chosenMode === "cancel" && canCancelTask && !cancelKept)
+    setCancelKept(true);
+  if (chosenMode !== "cancel" && cancelKept) setCancelKept(false);
   const allowed =
     chosenMode === "cancel"
-      ? canCancelTask || props.readOnly
+      ? canCancelTask || props.readOnly || cancelKept
       : chosenMode === "changes"
         ? canDecideResult && canRequestChanges
         : chosenMode === "decline"
@@ -948,6 +953,11 @@ export function useTask(
     !props.embedded;
   if (reviewFromLink && !reviewOpen) setReviewOpen(true);
   const reviewRequested = reviewOpen || verdictDialog !== null;
+  const [reviewKept, setReviewKept] = useState(false);
+  if (reviewRequested && canDecideResult && !reviewKept) setReviewKept(true);
+  if (!reviewRequested && reviewKept) setReviewKept(false);
+  const reviewReadOnly =
+    Boolean(props.readOnly) || (reviewKept && !canDecideResult);
   const liveRevision =
     props.liveResult &&
     matchesLiveTaskResult(
@@ -1132,7 +1142,12 @@ export function useTask(
       !canDecideResult ||
       (verdictDialog === "accepted" && !canAccept) ||
       (verdictDialog === "changes" && !canRequestChanges);
-    if (!props.readOnly && verdictDialog !== null && dialogBlocked) {
+    if (
+      !props.readOnly &&
+      !reviewKept &&
+      verdictDialog !== null &&
+      dialogBlocked
+    ) {
       onDialogChange(null);
     }
     const modeBlocked =
@@ -1150,6 +1165,7 @@ export function useTask(
     canRequestChanges,
     verdictDialog,
     reviewOpen,
+    reviewKept,
     props.mode,
     props.readOnly,
     onClearDecisionError,
@@ -1579,7 +1595,9 @@ export function useTask(
     detailsOpen,
     setDetailsOpen,
     reviewOpen:
-      reviewRequested && (canDecideResult || reviewChanged || props.readOnly),
+      reviewRequested &&
+      (canDecideResult || reviewChanged || props.readOnly || reviewKept),
+    reviewReadOnly,
     readOnly: props.readOnly,
     reviewKey,
     reviewVersion: reviewBinding?.version ?? version,

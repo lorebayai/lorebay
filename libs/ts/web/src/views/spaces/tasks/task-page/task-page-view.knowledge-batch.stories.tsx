@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { createRef, useImperativeHandle, useState, type Ref } from "react";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -54,11 +55,21 @@ function KnowledgeBatchStory({
   phone = false,
   openAll = false,
   incomplete = false,
+  withdraw,
 }: {
   phone?: boolean;
   openAll?: boolean;
   incomplete?: boolean;
+  withdraw?: Ref<() => void>;
 }) {
+  const [withdrawn, setWithdrawn] = useState(false);
+  useImperativeHandle(
+    withdraw,
+    () => () => {
+      setWithdrawn(true);
+    },
+    [],
+  );
   const [request, setRequest] = useState<Request>(() => {
     let initial = openAll
       ? allOpen(focusedKnowledgeBatch)
@@ -125,7 +136,16 @@ function KnowledgeBatchStory({
         space={focusedResearchSpace}
         provenance={focusedQuill.provenance}
         navigation={navigation}
-        knowledgeReview={knowledgeReview}
+        knowledgeReview={withdrawn ? undefined : knowledgeReview}
+        notice={
+          withdrawn
+            ? {
+                words: "Withdrawn",
+                detail: "The requester withdrew this request.",
+                when: "Just now",
+              }
+            : undefined
+        }
         onDecision={() => undefined}
         isDecisionAllowed={() => false}
       />
@@ -173,4 +193,36 @@ export const BatchIncompletePhone: Story = {
   name: "Phone, a Knowledge batch with an incomplete proposal",
   args: { openAll: true, incomplete: true, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DeclineReasonKeptWhenWithdrawn: Story = {
+  name: "Task page, Knowledge decline reason kept when withdrawn",
+  async play({ mount, canvasElement }) {
+    const withdraw = createRef<() => void>();
+    await mount(<KnowledgeBatchStory openAll withdraw={withdraw} />);
+    const page = within(canvasElement.ownerDocument.body);
+    const drawer = within(await page.findByRole("dialog"));
+    const declineButtons = await drawer.findAllByRole("button", {
+      name: "Decline…",
+    });
+    const first = declineButtons[0];
+    if (!first) throw new Error("No Decline button found");
+    await userEvent.click(first);
+    const reasonBox = await drawer.findByRole("textbox");
+    const reasonWords = "Covered in the onboarding notes.";
+    await userEvent.type(reasonBox, reasonWords);
+    withdraw.current?.();
+    await expect(
+      await drawer.findByText("Not sent from this page"),
+    ).toBeVisible();
+    await expect(drawer.getByText(reasonWords)).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(
+      drawer.queryByRole("button", { name: "Decline change" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(drawer.getByRole("button", { name: "Dismiss" }));
+    await waitFor(async () => {
+      await expect(drawer.queryByText(reasonWords)).not.toBeInTheDocument();
+    });
+  },
 };

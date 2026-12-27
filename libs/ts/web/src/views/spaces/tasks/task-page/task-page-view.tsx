@@ -433,7 +433,7 @@ function TaskPage({
           pending={view.cancelPending}
           error={view.cancelError}
           refused={view.cancelRefused}
-          readOnly={view.readOnly}
+          readOnly={view.readOnly || !view.canCancelTask}
           onCancel={() => {
             view.setMode("ask");
           }}

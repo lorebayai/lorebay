@@ -51,6 +51,7 @@ export interface CheckThisViewProps extends SceneNavigation {
   phone: boolean;
   initialNote?: string;
   error?: string;
+  readOnly?: boolean;
   onClose: () => void;
   onSave: (finding: CheckFinding) => void;
   lifecycle?: OverlayLifecycle;
@@ -60,8 +61,12 @@ export function CheckThisView(props: CheckThisViewProps) {
   const frameBase = useContext(FrameWebBase);
   const base = props.webBase ?? frameBase;
   const { check, checkScope, spaceId, goalKey, navigation } = props;
+  const canWrite =
+    !props.readOnly && Boolean(navigation.permissions?.has("write_content"));
+  const [kept, setKept] = useState(canWrite);
+  if (canWrite && !kept) setKept(true);
   if (
-    !navigation.permissions?.has("write_content") ||
+    (!canWrite && !kept) ||
     !isReleased("goal_check_forms", navigation.released) ||
     !sceneRouteHref(base, props, "goal", goalKey) ||
     checkScope.spaceId !== spaceId ||
@@ -80,6 +85,7 @@ export function CheckThisView(props: CheckThisViewProps) {
     <ScopedCheckThis
       key={sceneScopeKey(props, goalKey + "/" + check.id)}
       {...props}
+      readOnly={!canWrite}
       proofHref={href}
     />
   );
@@ -95,6 +101,7 @@ function ScopedCheckThis({
   phone,
   initialNote = "",
   error,
+  readOnly = false,
   onClose,
   onSave,
   lifecycle,
@@ -107,32 +114,32 @@ function ScopedCheckThis({
   const [note, setNote] = useState(initialNote);
   const [reading, setReading] = useState("");
   const [file, setFile] = useState<File>();
-  const proofVersion = viewStateKey(
+  const wordingKey = viewStateKey(
     wordingVersion,
     check.title,
     check.target?.direction,
     check.target?.unit,
     check.target?.target,
-    decider,
-    canDecide,
   );
-  const [version, setVersion] = useState(proofVersion);
+  const [version, setVersion] = useState(wordingKey);
   const [verdict, setVerdict] = useState<Verdict>();
   const [formError, setFormError] = useState<string>();
   const [dismissedError, setDismissedError] = useState<string>();
   const refusal = error !== dismissedError ? error : undefined;
-  if (version !== proofVersion) {
-    setVersion(proofVersion);
-    setVerdict(undefined);
-    setReading("");
-    setNote("");
-    setFile(undefined);
-    setFormError(undefined);
+  if (version !== wordingKey) {
+    setVersion(wordingKey);
+    if (!readOnly) {
+      setVerdict(undefined);
+      setReading("");
+      setNote("");
+      setFile(undefined);
+      setFormError(undefined);
+    }
   }
   const target = check.target;
   const evidenceOnly = Boolean(decider && !canDecide);
   function submit() {
-    if (lifecycle?.open === false) return;
+    if (readOnly || lifecycle?.open === false) return;
     if (!note.trim() && !file) {
       setFormError(t("web.goals.checkThis.addEvidenceError"));
       return;
@@ -195,6 +202,7 @@ function ScopedCheckThis({
             size={phone ? "touch" : "lg"}
             type="submit"
             form={id}
+            disabled={readOnly}
           >
             {evidenceOnly
               ? t("web.goals.checkThis.addEvidence")
@@ -213,6 +221,9 @@ function ScopedCheckThis({
           submit();
         }}
       >
+        {readOnly && (
+          <Notice role="status">{t("web.goals.checkThis.readOnly")}</Notice>
+        )}
         {changed && (
           <Notice tone="warning" role="alert">
             {t("web.goals.checkThis.wordingChanged")}
@@ -269,6 +280,7 @@ function ScopedCheckThis({
               <Input
                 id={id + "-reading"}
                 inputMode="decimal"
+                readOnly={readOnly}
                 value={reading}
                 onValueChange={(value) => {
                   setReading(value);
@@ -292,8 +304,16 @@ function ScopedCheckThis({
               }
             }}
           >
-            <RadioOption value="passed" label={t("web.goals.checkThis.pass")} />
-            <RadioOption value="failed" label={t("web.goals.checkThis.fail")} />
+            <RadioOption
+              value="passed"
+              disabled={readOnly}
+              label={t("web.goals.checkThis.pass")}
+            />
+            <RadioOption
+              value="failed"
+              disabled={readOnly}
+              label={t("web.goals.checkThis.fail")}
+            />
           </RadioGroup>
         )}
         <div className={css.field}>
@@ -303,6 +323,7 @@ function ScopedCheckThis({
           <Textarea
             id={id + "-note"}
             rows={2}
+            readOnly={readOnly}
             value={note}
             onChange={(event) => {
               setNote(event.target.value);
@@ -312,7 +333,7 @@ function ScopedCheckThis({
             placeholder={t("web.goals.checkThis.notePlaceholder")}
           />
           <input
-            key={proofVersion}
+            key={wordingKey}
             type="file"
             hidden
             ref={fileInput}
@@ -328,6 +349,7 @@ function ScopedCheckThis({
               type="button"
               size={phone ? "touch" : "lg"}
               leadingIcon={Paperclip}
+              disabled={readOnly}
               onClick={() => {
                 fileInput.current?.click();
               }}

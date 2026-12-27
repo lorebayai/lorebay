@@ -355,7 +355,8 @@ export function ReviewSheetBody({
                       options={changeTags(t)}
                       placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                       maxLength={2_000}
-                      disabled={pending || readOnly}
+                      disabled={pending}
+                      readOnly={readOnly}
                       value={changeValue}
                       onValueChange={setChangeValue}
                     />
@@ -393,7 +394,8 @@ export function ReviewSheetBody({
                         <Input
                           id={duplicateId}
                           required
-                          disabled={pending || readOnly}
+                          disabled={pending}
+                          readOnly={readOnly}
                           placeholder={t(
                             "web.tasks.taskReview.duplicateKeyPlaceholder",
                           )}
@@ -522,7 +524,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       />
     ),
   };
-  const stale = view.readOnly ? undefined : reviewStale(t, view);
+  const stale = view.reviewReadOnly ? undefined : reviewStale(t, view);
   const body = (
     <ReviewSheetBody
       key={`${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`}
@@ -538,7 +540,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       checks={checks}
       stale={stale}
       pending={view.pendingVerdict}
-      readOnly={view.readOnly}
+      readOnly={view.reviewReadOnly}
       error={view.decisionError}
       phone={view.phone}
       onSubmit={view.decide}
