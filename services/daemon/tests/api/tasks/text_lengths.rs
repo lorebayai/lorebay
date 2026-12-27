@@ -11,10 +11,10 @@ async fn task_title_uses_configured_length() {
     })
     .await;
     let (server, person, agent) = setup_on(server).await;
-    let task = create(&server, &agent, SPACE, &"中".repeat(400)).await;
+    let task = create(&server, &agent, SPACE, &"\u{4e2d}".repeat(400)).await;
     assert_eq!(
         read(&server, &person, "T-1").await["title"],
-        "中".repeat(400)
+        "\u{4e2d}".repeat(400)
     );
     let problem = assert_problem(
         request(
@@ -22,7 +22,7 @@ async fn task_title_uses_configured_length() {
             &agent,
             Method::POST,
             &tasks_path(),
-            json!({"title":"中".repeat(401)}),
+            json!({"title":"\u{4e2d}".repeat(401)}),
         )
         .await,
         StatusCode::UNPROCESSABLE_ENTITY,

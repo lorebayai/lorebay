@@ -3231,16 +3231,16 @@ async fn start_task_and_schema_use_configured_title_length() {
         &server,
         &agent,
         "start_task",
-        json!({"space_id":server.space_id(), "title":"中".repeat(400)}),
+        json!({"space_id":server.space_id(), "title":"\u{4e2d}".repeat(400)}),
     )
     .await;
     let stored = tasks::read(&server, &person, created["key"].as_str().unwrap()).await;
-    assert_eq!(stored["title"], "中".repeat(400));
+    assert_eq!(stored["title"], "\u{4e2d}".repeat(400));
     let error = call_error(
         &server,
         &agent,
         "start_task",
-        json!({"space_id":server.space_id(), "title":"中".repeat(401)}),
+        json!({"space_id":server.space_id(), "title":"\u{4e2d}".repeat(401)}),
     )
     .await;
     let detail = error["errors"][0]["detail"].as_str().unwrap();
