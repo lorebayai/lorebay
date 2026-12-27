@@ -32,6 +32,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -63,6 +64,7 @@ import {
 } from "react";
 import { channelArguments, type ProvenanceChannel } from "../library/channel";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
+import { keepTogether } from "../../space-words";
 import {
   hasDraftChanges,
   ruleImpact,
@@ -134,7 +136,15 @@ function versionRowReason(t: Translate, version: EntryVersion) {
     version.kind === "written" && !version.takenBack && version.person
       ? t("web.library.history.writtenBy", { person: isolate(version.person) })
       : versionWords(t, version);
-  return `${action} · ${version.date}`;
+  return (
+    <>
+      {action}{" "}
+      <LtrValue>
+        ·{"\u00a0"}
+        {keepTogether(version.date)}
+      </LtrValue>
+    </>
+  );
 }
 
 function approvedWords(t: Translate, { channel, writer }: EntryVersion) {
