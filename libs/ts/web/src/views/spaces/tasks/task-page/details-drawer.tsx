@@ -18,13 +18,22 @@ import css from "./details-drawer.module.css";
 
 function TaskFiles({ view }: { view: TaskView }) {
   const t = useTranslations();
-  if (!view.files.length && view.adding === undefined) return null;
+  const earlier = view.version < (view.latestVersion ?? view.version);
+  const drawerAdding =
+    view.historyRequest || earlier || view.scene.kind === "delivered"
+      ? undefined
+      : view.adding;
+  if (!view.files.length && !drawerAdding) return null;
   return (
     <section
       className={css.files}
       aria-label={t("web.tasks.taskPage.filesTab")}
     >
-      <TaskFilesTab view={view} active={view.detailsOpen} />
+      <TaskFilesTab
+        view={view}
+        active={view.detailsOpen}
+        adding={drawerAdding}
+      />
     </section>
   );
 }

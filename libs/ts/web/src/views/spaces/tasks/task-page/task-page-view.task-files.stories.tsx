@@ -135,7 +135,7 @@ const secretRefusalAdding: TaskFileAdding = {
       received: 0,
       code: "file.secret_found",
       detail:
-        "This file holds what looks like a secret key. Remove it before uploading.",
+        "staging-config-notes.txt holds a secret on line 14; remove it and store again.",
     },
   ],
 };

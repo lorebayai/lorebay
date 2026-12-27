@@ -299,8 +299,8 @@ export function TaskClient({
   const canAct = writable && canActInSpace(space);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canAdd =
+    layout === "page" &&
     Boolean(accountId) &&
-    onScreen &&
     writable &&
     canWriteInSpace(space) &&
     isCurrentVersion &&
@@ -317,7 +317,6 @@ export function TaskClient({
     taskId: task.task_id,
     accountId,
     canAdd,
-    onScreen,
     onRefresh: refresh,
   });
   const offer = useTaskOffer(source, refresh);
@@ -507,19 +506,7 @@ export function TaskClient({
     placedNotes: read?.placed,
     documents: read?.documents,
   });
-  const visibleFileIds = new Set(
-    projected.files
-      .filter(
-        ({ group, addedBy }) =>
-          group === "support" &&
-          (projected.scene.kind !== "delivered" &&
-          projected.scene.kind !== "result"
-            ? true
-            : addedBy !== undefined),
-      )
-      .slice(0, 5)
-      .map(({ id }) => id),
-  );
+  const visibleFileIds = new Set(projected.files.map(({ id }) => id));
   const uploadRows = uploads.rows.filter(
     (row) =>
       !(row.phase === "sent" && row.fileId && visibleFileIds.has(row.fileId)),

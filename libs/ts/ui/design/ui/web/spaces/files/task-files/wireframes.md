@@ -26,15 +26,15 @@ Stories: A file added by a person · A file added by a person on a phone.
 
 ## Adding a file
 
-A writer viewing a Planned, Working, Waiting, or Done task on its current version sees a quiet Add a file button in the Files tab (or beside Supporting on a Done task). The Files tab appears on Working and Waiting tasks whenever adding is allowed or a person has added a file. Viewers, archived or held spaces, earlier result versions, failed tasks, and canceled tasks see no upload control.
+A writer viewing a Planned, Working, Waiting, or Done task on its page (current version) sees a quiet Add a file button in the Files tab (or beside Supporting on a Done task). Viewers, the Tasks side panel, History, archived or held spaces, earlier result versions, failed tasks, and canceled tasks see no upload control.
 
-- **With files:** the button sits at the inline end above the groups, and the whole panel accepts dropped files (outlined while dragging).
+- **With files:** the button sits inline on the first group's heading row, and the whole panel accepts dropped files (outlined while dragging).
 - **Empty on a computer:** a dashed drop area reads "Drop a file here, or choose one". On a phone, the button appears alone.
 - **Done task with no added files:** a Supporting heading with the button, without the dashed drop area.
 - **Sending:** each file sits in place above the groups with its name, size, and a progress bar (indeterminate for single-part files up to 5 MiB, determinate above).
 - **Refused:** the server's sentence stays on the row with Dismiss.
 - **Connection or retryable failure:** the row keeps Dismiss and adds Try again, resuming from the bytes already received.
-- **Completed:** shows the assigned file name until the refreshed Supporting list displays it (or until dismissed if folded past the first five files).
+- **Completed:** shows the assigned file name until the refreshed file list includes it.
 
 Stories: Add a file · Add a file on a phone · Add a file · Empty · Add a file · Empty on a phone · Add a file · Sending · Add a file · Sending on a phone · Add a file · Secret refusal · Add a file · Secret refusal on a phone · Add a file · Connection failure · Add a file · Connection failure on a phone · Add a file · Done task · Add a file · Done task on a phone · Add a file · Working task · Add a file · Working task on a phone.
 

@@ -49,7 +49,7 @@ export const Refused: Story = {
     phase: "refused",
     indeterminate: false,
     message:
-      "This file holds what looks like a secret key. Remove it before uploading.",
+      "staging-config-notes.txt holds a secret on line 14; remove it and store again.",
   },
 };
 

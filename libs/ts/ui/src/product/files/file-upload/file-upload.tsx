@@ -135,7 +135,9 @@ export function FileUploadRow({
             style={
               animated
                 ? undefined
-                : { inlineSize: `${String(phase === "queued" ? 0 : percent)}%` }
+                : {
+                    transform: `scaleX(${String(phase === "queued" ? 0 : fraction)})`,
+                  }
             }
           />
         </div>

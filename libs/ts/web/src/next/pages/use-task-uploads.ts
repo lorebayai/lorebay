@@ -4,36 +4,28 @@ import { useEffect, useRef, useState } from "react";
 import { UPLOAD_PART_BYTES, uploadProgressSchema } from "../../api/files";
 import { newIdempotencyKey } from "../../shell/action-result";
 import type { TaskUploadRowData } from "../../views/spaces/tasks/task-page/add-file";
-import { reportTaskUploadAction, startTaskUploadAction } from "../actions/task";
+import {
+  reportTaskUploadAction,
+  startTaskUploadAction,
+  type TaskUploadActionResult,
+} from "../actions/task";
 
-interface UploadEntry extends TaskUploadRowData {
+interface UploadMeta {
   accountId: string;
-  file?: File;
+  target: { namespaceId: string; spaceId: string; taskId: string };
   startKey: string;
   reportKey: string;
-  partKey?: { offset: number; key: string };
-}
-
-function toRow(entry: UploadEntry): TaskUploadRowData {
-  return {
-    key: entry.key,
-    name: entry.name,
-    assignedName: entry.assignedName,
-    size: entry.size,
-    phase: entry.phase,
-    received: entry.received,
-    fileId: entry.fileId,
-    code: entry.code,
-    detail: entry.detail,
-    messageKey: entry.messageKey,
-    store: entry.store,
-  };
+  file?: File;
 }
 
 function isRetryableStatus(status: number, code?: string): boolean {
   if (status === 501) return false;
-  if (status === 408 || status === 429 || status >= 500) return true;
-  return status === 409 && code === "idempotency.in_progress";
+  return (
+    status === 408 ||
+    status === 429 ||
+    status >= 500 ||
+    (status === 409 && code === "idempotency.in_progress")
+  );
 }
 
 async function readPartProblem(
@@ -59,7 +51,6 @@ export function useTaskUploads({
   taskId,
   accountId,
   canAdd,
-  onScreen,
   onRefresh,
 }: {
   webBase: string;
@@ -68,19 +59,17 @@ export function useTaskUploads({
   taskId: string;
   accountId?: string;
   canAdd: boolean;
-  onScreen: boolean;
   onRefresh: () => void;
 }) {
-  const entriesRef = useRef<UploadEntry[]>([]);
+  const rowsRef = useRef<TaskUploadRowData[]>([]);
+  const metaRef = useRef(new Map<string, UploadMeta>());
   const [rows, setRows] = useState<readonly TaskUploadRowData[]>([]);
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
   const canAddRef = useRef(canAdd);
-  const onScreenRef = useRef(onScreen);
   const accountIdRef = useRef(accountId);
   const onRefreshRef = useRef(onRefresh);
   const webBaseRef = useRef(webBase);
-  const targetRef = useRef({ namespaceId, spaceId, taskId });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -91,122 +80,110 @@ export function useTaskUploads({
 
   useEffect(() => {
     canAddRef.current = canAdd;
-    onScreenRef.current = onScreen;
     accountIdRef.current = accountId;
     onRefreshRef.current = onRefresh;
     webBaseRef.current = webBase;
-    targetRef.current = { namespaceId, spaceId, taskId };
-  }, [
-    canAdd,
-    onScreen,
-    accountId,
-    onRefresh,
-    webBase,
-    namespaceId,
-    spaceId,
-    taskId,
-  ]);
+  }, [canAdd, accountId, onRefresh, webBase]);
 
-  function commit(next: UploadEntry[]) {
-    entriesRef.current = next;
-    if (mountedRef.current) setRows(next.map(toRow));
+  function commit(next: TaskUploadRowData[]) {
+    rowsRef.current = next;
+    if (mountedRef.current) setRows(next);
   }
 
-  function patch(key: string, update: Partial<UploadEntry>) {
+  function patch(key: string, update: Partial<TaskUploadRowData>) {
     commit(
-      entriesRef.current.map((entry) =>
-        entry.key === key ? { ...entry, ...update } : entry,
+      rowsRef.current.map((row) =>
+        row.key === key ? { ...row, ...update } : row,
       ),
     );
   }
 
-  function refusePendingForViewer(code?: string, detail?: string) {
+  function refuseForViewer(code?: string, detail?: string) {
     commit(
-      entriesRef.current.map((entry) =>
-        entry.phase === "queued" || entry.phase === "sending"
+      rowsRef.current.map((row) =>
+        row.phase === "queued" || row.phase === "sending"
           ? {
-              ...entry,
-              phase: "refused" as const,
+              ...row,
+              phase: "refused",
               code: code ?? "viewer.changed",
               detail,
-              messageKey: "web.tasks.taskPage.viewerChanged" as const,
+              messageKey: "web.tasks.taskPage.viewerChanged",
             }
-          : entry,
+          : row,
       ),
     );
   }
 
-  function canContinue(entry: UploadEntry): boolean {
-    return (
-      mountedRef.current &&
-      onScreenRef.current &&
-      canAddRef.current &&
-      accountIdRef.current === entry.accountId
-    );
-  }
-
-  async function processEntry(initial: UploadEntry): Promise<void> {
-    let entry = initial;
-    if (!canContinue(entry)) {
-      if (accountIdRef.current !== entry.accountId) {
-        refusePendingForViewer();
-      }
+  function applyFailure(
+    key: string,
+    failure: Extract<TaskUploadActionResult<unknown>, { ok: false }>,
+  ) {
+    if (failure.code === "viewer.changed") {
+      refuseForViewer(failure.code, failure.detail);
       return;
     }
-    patch(entry.key, {
+    if (failure.status === 401) onRefreshRef.current();
+    patch(key, {
+      phase: failure.kind,
+      code: failure.code,
+      detail: failure.detail,
+      messageKey: failure.messageKey,
+    });
+  }
+
+  function finish(key: string, fileId: string, name: string, size: number) {
+    const meta = metaRef.current.get(key);
+    if (meta) meta.file = undefined;
+    patch(key, {
+      phase: "sent",
+      fileId,
+      assignedName: name,
+      received: size,
+      code: undefined,
+      detail: undefined,
+      messageKey: undefined,
+    });
+    onRefreshRef.current();
+  }
+
+  async function processRow(initial: TaskUploadRowData): Promise<void> {
+    const meta = metaRef.current.get(initial.key);
+    if (!meta) return;
+    if (accountIdRef.current !== meta.accountId) {
+      refuseForViewer();
+      return;
+    }
+
+    let row = initial;
+    patch(row.key, {
       phase: "sending",
       code: undefined,
       detail: undefined,
       messageKey: undefined,
     });
 
-    if (!entry.store) {
-      const target = targetRef.current;
+    if (!row.store) {
       let started: Awaited<ReturnType<typeof startTaskUploadAction>>;
       try {
         started = await startTaskUploadAction({
-          accountId: entry.accountId,
-          namespace: target.namespaceId,
-          space: target.spaceId,
-          task: target.taskId,
-          name: entry.name,
-          size: entry.size,
-          idempotencyKey: entry.startKey,
+          accountId: meta.accountId,
+          namespace: meta.target.namespaceId,
+          space: meta.target.spaceId,
+          task: meta.target.taskId,
+          name: row.name,
+          size: row.size,
+          idempotencyKey: meta.startKey,
         });
       } catch {
-        patch(entry.key, { phase: "failed", code: "network" });
+        patch(row.key, { phase: "failed", code: "network" });
         return;
       }
       if (!started.ok) {
-        if (started.code === "viewer.changed") {
-          patch(entry.key, {
-            phase: "refused",
-            code: started.code,
-            detail: started.detail,
-            messageKey: started.messageKey,
-          });
-          refusePendingForViewer(started.code, started.detail);
-          return;
-        }
-        if (started.status === 401) onRefreshRef.current();
-        patch(entry.key, {
-          phase: started.kind,
-          code: started.code,
-          detail: started.detail,
-          messageKey: started.messageKey,
-        });
+        applyFailure(row.key, started);
         return;
       }
       if (!("file" in started.value)) {
-        patch(entry.key, {
-          phase: "sent",
-          fileId: started.value.id,
-          assignedName: started.value.name,
-          received: entry.size,
-          file: undefined,
-          partKey: undefined,
-        });
-        onRefreshRef.current();
+        finish(row.key, started.value.id, started.value.name, row.size);
         return;
       }
       const store = {
@@ -215,41 +192,33 @@ export function useTaskUploads({
         fileId: started.value.file.id,
         storeId: started.value.id,
       };
-      entry = {
-        ...entry,
+      row = {
+        ...row,
         store,
         fileId: store.fileId,
         received: started.value.received,
       };
-      patch(entry.key, {
+      patch(row.key, {
         store,
         fileId: store.fileId,
-        received: started.value.received,
+        received: row.received,
       });
     }
 
-    const store = entry.store;
+    const store = row.store;
     if (!store) return;
 
-    while (entry.received < entry.size) {
-      if (!canContinue(entry)) {
-        if (accountIdRef.current !== entry.accountId) refusePendingForViewer();
-        else patch(entry.key, { phase: "queued" });
+    while (row.received < row.size) {
+      if (accountIdRef.current !== meta.accountId) {
+        refuseForViewer();
         return;
       }
-      const file = entry.file;
+      const file = meta.file;
       if (!file) {
-        patch(entry.key, { phase: "failed", code: "missing_file" });
+        patch(row.key, { phase: "failed", code: "missing_file" });
         return;
       }
-      const offset = entry.received;
-      const partKey =
-        entry.partKey?.offset === offset
-          ? entry.partKey
-          : { offset, key: newIdempotencyKey() };
-      entry = { ...entry, partKey };
-      patch(entry.key, { partKey });
-
+      const offset = row.received;
       const query = new URLSearchParams({
         namespace: store.namespaceId,
         space: store.spaceId,
@@ -258,62 +227,40 @@ export function useTaskUploads({
         offset: String(offset),
       });
       const url = `${webBaseRef.current.replace(/\/+$/u, "")}/web/uploads/file?${query.toString()}`;
-      const slice = file.slice(offset, offset + UPLOAD_PART_BYTES);
-
       let response: Response;
       try {
         response = await fetch(url, {
           method: "POST",
           headers: {
             "X-Lorebay-Request": "1",
-            "X-Lorebay-Account": entry.accountId,
-            "Idempotency-Key": partKey.key,
+            "X-Lorebay-Account": meta.accountId,
             "Content-Type": "application/octet-stream",
           },
-          body: slice,
+          body: file.slice(offset, offset + UPLOAD_PART_BYTES),
           cache: "no-store",
         });
       } catch {
-        patch(entry.key, { phase: "failed", code: "network" });
+        patch(row.key, { phase: "failed", code: "network" });
         return;
       }
-
       if (!response.ok) {
         const problem = await readPartProblem(response);
-        if (problem.code === "viewer.changed") {
-          patch(entry.key, {
-            phase: "refused",
-            code: problem.code,
-            detail: problem.detail,
-            messageKey: "web.tasks.taskPage.viewerChanged",
-          });
-          refusePendingForViewer(problem.code, problem.detail);
-          return;
-        }
-        if (response.status === 401) {
-          patch(entry.key, {
-            phase: "failed",
-            code: problem.code ?? "auth.unauthorized",
-            detail: problem.detail,
-          });
-          onRefreshRef.current();
-          return;
-        }
-        patch(entry.key, {
-          phase: isRetryableStatus(response.status, problem.code)
+        applyFailure(row.key, {
+          ok: false,
+          kind: isRetryableStatus(response.status, problem.code)
             ? "failed"
             : "refused",
+          status: response.status,
           code: problem.code ?? `http_${String(response.status)}`,
           detail: problem.detail,
         });
         return;
       }
-
       let body: unknown;
       try {
         body = await response.json();
       } catch {
-        patch(entry.key, { phase: "failed", code: "server.invalid_answer" });
+        patch(row.key, { phase: "failed", code: "server.invalid_answer" });
         return;
       }
       const parsed = uploadProgressSchema.safeParse(body);
@@ -325,116 +272,85 @@ export function useTaskUploads({
         parsed.data.store_id !== store.storeId ||
         parsed.data.received <= offset
       ) {
-        patch(entry.key, { phase: "failed", code: "server.invalid_answer" });
+        patch(row.key, { phase: "failed", code: "server.invalid_answer" });
         return;
       }
-      entry = {
-        ...entry,
-        received: parsed.data.received,
-        partKey: undefined,
-      };
-      patch(entry.key, {
-        received: parsed.data.received,
-        partKey: undefined,
-      });
+      row = { ...row, received: parsed.data.received };
+      patch(row.key, { received: row.received });
     }
 
-    if (!canContinue(entry)) {
-      if (accountIdRef.current !== entry.accountId) refusePendingForViewer();
-      else patch(entry.key, { phase: "queued" });
+    if (accountIdRef.current !== meta.accountId) {
+      refuseForViewer();
       return;
     }
 
     let reported: Awaited<ReturnType<typeof reportTaskUploadAction>>;
     try {
       reported = await reportTaskUploadAction({
-        accountId: entry.accountId,
+        accountId: meta.accountId,
         namespace: store.namespaceId,
         space: store.spaceId,
         file: store.fileId,
         store: store.storeId,
-        sent: entry.size,
-        idempotencyKey: entry.reportKey,
+        sent: row.size,
+        idempotencyKey: meta.reportKey,
       });
     } catch {
-      patch(entry.key, { phase: "failed", code: "network" });
+      patch(row.key, { phase: "failed", code: "network" });
       return;
     }
     if (!reported.ok) {
-      if (reported.code === "viewer.changed") {
-        patch(entry.key, {
-          phase: "refused",
-          code: reported.code,
-          detail: reported.detail,
-          messageKey: reported.messageKey,
-        });
-        refusePendingForViewer(reported.code, reported.detail);
-        return;
-      }
-      if (reported.status === 401) onRefreshRef.current();
-      patch(entry.key, {
-        phase: reported.kind,
-        code: reported.code,
-        detail: reported.detail,
-        messageKey: reported.messageKey,
-      });
+      applyFailure(row.key, reported);
       return;
     }
-    patch(entry.key, {
-      phase: "sent",
-      fileId: reported.value.id,
-      assignedName: reported.value.name,
-      received: entry.size,
-      file: undefined,
-      partKey: undefined,
-    });
-    onRefreshRef.current();
+    finish(row.key, reported.value.id, reported.value.name, row.size);
   }
 
   async function drain() {
     if (runningRef.current) return;
     runningRef.current = true;
     try {
-      while (mountedRef.current) {
-        const next = entriesRef.current.find(
-          (entry) => entry.phase === "queued",
-        );
+      for (;;) {
+        const next = rowsRef.current.find((row) => row.phase === "queued");
         if (!next) break;
-        if (!canContinue(next)) {
-          if (accountIdRef.current !== next.accountId) {
-            refusePendingForViewer();
-          }
-          break;
-        }
-        await processEntry(next);
+        await processRow(next);
       }
     } finally {
       runningRef.current = false;
     }
   }
 
+  useEffect(() => {
+    if (rows.some((row) => row.phase === "queued")) void drain();
+  });
+
   function add(files: readonly File[]) {
     const activeAccount = accountIdRef.current;
-    if (!canAddRef.current || !onScreenRef.current || !activeAccount) return;
-    if (!files.length) return;
-    const added: UploadEntry[] = files.map((file) => ({
-      key: newIdempotencyKey(),
-      accountId: activeAccount,
-      name: file.name,
-      size: file.size,
-      file,
-      startKey: newIdempotencyKey(),
-      reportKey: newIdempotencyKey(),
-      phase: "queued",
-      received: 0,
-    }));
-    commit([...entriesRef.current, ...added]);
+    if (!canAddRef.current || !activeAccount || !files.length) return;
+    const added: TaskUploadRowData[] = files.map((file) => {
+      const key = newIdempotencyKey();
+      metaRef.current.set(key, {
+        accountId: activeAccount,
+        target: { namespaceId, spaceId, taskId },
+        startKey: newIdempotencyKey(),
+        reportKey: newIdempotencyKey(),
+        file,
+      });
+      return {
+        key,
+        name: file.name,
+        size: file.size,
+        phase: "queued",
+        received: 0,
+      };
+    });
+    commit([...rowsRef.current, ...added]);
     void drain();
   }
 
   function retry(key: string) {
-    if (!canAddRef.current || !onScreenRef.current) return;
-    const current = entriesRef.current.find((entry) => entry.key === key);
+    if (!canAddRef.current) return;
+    const current = rowsRef.current.find((row) => row.key === key);
     if (!current || current.phase !== "failed") return;
     patch(key, {
       phase: "queued",
@@ -446,7 +362,8 @@ export function useTaskUploads({
   }
 
   function dismiss(key: string) {
-    commit(entriesRef.current.filter((entry) => entry.key !== key));
+    metaRef.current.delete(key);
+    commit(rowsRef.current.filter((row) => row.key !== key));
   }
 
   return { rows, add, retry, dismiss };

@@ -84,16 +84,15 @@
 
 .bar {
   display: block;
+  inline-size: 100%;
   block-size: 100%;
   border-radius: inherit;
   background: var(--color-primary);
-  transition: inline-size var(--duration-button-hover)
-    var(--easing-button-hover);
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign));
+  transition: transform var(--duration-button-hover) var(--easing-button-hover);
 }
 
 .track[data-indeterminate] .bar {
-  position: absolute;
-  inset-block: 0;
   inline-size: 38%;
   animation: file-upload-slide var(--duration-spin) var(--easing-linear)
     infinite;
@@ -101,25 +100,25 @@
 
 @keyframes file-upload-slide {
   0% {
-    inset-inline-start: -38%;
+    transform: translateX(calc(var(--inline-direction-sign) * -100%));
   }
   100% {
-    inset-inline-start: 100%;
+    transform: translateX(calc(var(--inline-direction-sign) * 265%));
   }
 }
 
 :global([data-motion="reduce"]) .track[data-indeterminate] .bar {
   animation: none;
-  inset-inline-start: 0;
   inline-size: 100%;
+  transform: none;
   opacity: 0.6;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .track[data-indeterminate] .bar {
     animation: none;
-    inset-inline-start: 0;
     inline-size: 100%;
+    transform: none;
     opacity: 0.6;
   }
 }

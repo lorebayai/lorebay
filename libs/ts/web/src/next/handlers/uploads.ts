@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { sendUploadPart } from "../../api/files";
 import { isReleased } from "../../capabilities";
-import { upload, WebApiError } from "../../server/caller";
+import { newIdempotencyKey, upload, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import {
@@ -61,10 +61,6 @@ export async function POST(
     if (!expectedAccount) return emptyResponse(400);
     if (expectedAccount !== viewer.userId)
       return problemResponse(409, "viewer.changed");
-    const idempotencyKey = uuid.safeParse(
-      request.headers.get("idempotency-key"),
-    );
-    if (!idempotencyKey.success) return emptyResponse(400);
     const search = new URL(request.url).searchParams;
     if (
       Object.keys(querySchema.shape).some(
@@ -86,7 +82,7 @@ export async function POST(
         offset,
       },
       request.body,
-      { signal: request.signal, idempotencyKey: idempotencyKey.data },
+      { signal: request.signal, idempotencyKey: newIdempotencyKey() },
     );
     return Response.json(answer, { status: 200, headers: privateHeaders });
   } catch (error) {
