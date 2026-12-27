@@ -123,6 +123,9 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
         state: &str,
         reason: Option<(&str, &str)>,
     ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::update_many()
             .col_expr(Column::EndedAt, Expr::value(now))
             .col_expr(Column::UpdatedAt, Expr::value(now))

@@ -696,6 +696,53 @@ async fn token_cannot_bypass_sign_in_security_gate_on_session_delete() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn expired_token_stays_expired_without_notice_when_member_is_removed() {
+    use helpers::{TEST_PASSWORD, TEST_USERNAME, create_password_session_for};
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |c| c["sign_in"]["fresh_for"] = json!("15m"),
+    )
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    tasks::space_member(&server, &owner, Method::POST, "contributor").await;
+    let browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let created = token(&server, &browser, json!({"name":"stale-ops","space":"team"})).await;
+    server
+        .set_timestamp_by_id(
+            ("personal_token", "expires_at"),
+            Uuid::parse_str(created["id"].as_str().unwrap()).unwrap(),
+            (chrono::Utc::now() - chrono::TimeDelta::days(1)).fixed_offset(),
+        )
+        .await;
+    let removed = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &namespace_path("/spaces/team/members/bob"),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let refused = server
+        .json(
+            Method::GET,
+            "/v1/me/profile",
+            json!({}),
+            created["secret"].as_str(),
+        )
+        .await;
+    assert_problem(refused, StatusCode::UNAUTHORIZED, "token.expired").await;
+    let bob = helpers::login(&server, "bob").await;
+    let updates = list_page(&server, &bob, &namespace_path("/inbox"), &[]).await;
+    assert!(
+        !updates.to_string().contains("stale-ops"),
+        "unexpected stopped notice: {updates}"
+    );
+    server.stop().await;
+}
+
 async fn assert_security_hidden(server: &Server, token: &Value, notice: &Value) {
     let path = namespace_path("/inbox");
     let page = list_page(server, token, &path, &[]).await;

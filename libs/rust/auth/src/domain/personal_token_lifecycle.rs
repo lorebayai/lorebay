@@ -37,6 +37,8 @@ impl ChangeConsumer for TokenLifecycle {
         events: &'a [Event],
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
+            let now = unix_millis(self.clock.now())?;
+            let now_time = stored_time(now)?;
             for event in events {
                 let Some(space) = event.refs.space_id else {
                     continue;
@@ -56,6 +58,7 @@ impl ChangeConsumer for TokenLifecycle {
                     .filter(Column::TenantId.eq(event.tenant_id))
                     .filter(Column::SpaceId.eq(space))
                     .filter(Column::EndedAt.is_null())
+                    .filter(Column::ExpiresAt.gt(now_time))
                     .order_by_asc(Column::Id);
                 if let Some(person) = person {
                     query = query.filter(Column::PersonId.eq(person));
@@ -66,20 +69,16 @@ impl ChangeConsumer for TokenLifecycle {
                     query
                 };
                 let rows = query.all(tx).await?;
+                if rows.is_empty() {
+                    continue;
+                }
                 let name = space_name(tx, space).await?;
                 let line = if reason == "space_deleted" {
                     format!("{name} was deleted")
                 } else {
                     format!("you left {name}")
                 };
-                stop(
-                    &self.log,
-                    tx,
-                    rows,
-                    (reason, &line),
-                    unix_millis(self.clock.now())?,
-                )
-                .await?;
+                stop(&self.log, tx, rows, (reason, &line), now).await?;
             }
             Ok(())
         })
@@ -93,12 +92,18 @@ pub(crate) async fn stop(
     reason: (&str, &str),
     now: i64,
 ) -> Result<(), DbErr> {
+    if rows.is_empty() {
+        return Ok(());
+    }
     let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
     let changed = PersonalTokenRepository::builder()
         .connection(tx)
         .build()
         .end(&ids, stored_time(now)?, "stopped", Some(reason))
         .await?;
+    if changed.is_empty() {
+        return Ok(());
+    }
     let records: Vec<_> = changed
         .into_iter()
         .map(|row| {
