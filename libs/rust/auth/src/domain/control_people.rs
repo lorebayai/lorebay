@@ -5,9 +5,9 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     ApprovalValue, CallTarget, Caller, CallerError, ControlOperation, ControlRequest, OrgRole,
     OwnSubject, Person, PersonError, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
-    ResolveAsk, ResolvedAsk, RoleChange, StoredReason, TenantError, TextSanitizer, Verdict, Write,
-    WriteOperation, active_person_by_username, lock_person_control_change, namespace_name,
-    person_by_id, resolve_tenant,
+    ResolveAsk, ResolvedAsk, RoleChange, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
+    active_person_by_username, lock_person_control_change, namespace_name, person_by_id,
+    resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::Message;
@@ -19,13 +19,14 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::tenant_kind;
+use super::control_operations::{gone, invalid_arguments, stored};
 use super::people_admin::{
     OrgPersonChange, PeopleError, PersonRemovalPreview, WriteMode, approved_person_change,
     approved_person_removal, check_removal_source, lock_person_control, person_control_preview,
     refuse_deleting_role_target, validate_person_name,
 };
 use super::stored::require_stored_id;
-use crate::problem::{agent_only, name_or_role_message, org_role_field_message};
+use crate::problem::{name_or_role_message, org_role_field_message};
 use crate::repository::account_person::AccountPersonRepository;
 use crate::{OrgPersonError, PeopleSource};
 
@@ -230,7 +231,7 @@ impl ControlOperation for PersonOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredPerson = stored(request)?;
             lock_person_control(write, caller, target.person_id, self.mode)
                 .await
                 .map_err(org_error)?;
@@ -307,7 +308,7 @@ impl ControlOperation for PersonOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredPerson = stored(request)?;
             if self.mode == WriteMode::Remove {
                 approved_person_removal(write, self.clock.as_ref(), approver, target.person_id)
                     .await
@@ -338,10 +339,6 @@ async fn resolve_person(
     };
     found.ok_or(PersonRequestError::NotFound)
 }
-fn stored(request: &ControlRequest) -> Result<StoredPerson, PersonRequestError> {
-    serde_json::from_value(request.arguments.clone().unwrap_or_default())
-        .map_err(|error| anyhow::Error::from(error).into())
-}
 async fn read_person(
     tx: &DatabaseTransaction,
     request: &ControlRequest,
@@ -349,25 +346,13 @@ async fn read_person(
     person_by_id(
         tx,
         &request.tenant_id.to_string(),
-        &stored(request)?.person_id.to_string(),
+        &stored::<StoredPerson>(request)?.person_id.to_string(),
     )
     .await
     .map_err(tenant_error)
 }
-fn gone() -> Verdict {
-    Verdict::Gone {
-        cause: "not_found.generic",
-        words: StoredReason::Coded {
-            code: "work_end.control_target_gone".into(),
-            values: Map::new(),
-        },
-    }
-}
 fn invalid(field: &'static str, detail: Message) -> PersonRequestError {
     PersonRequestError::Validation { field, detail }
-}
-fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
-    invalid("arguments", agent_only(error.to_string()))
 }
 fn org_error(error: OrgPersonError) -> PersonRequestError {
     match error {
@@ -388,7 +373,6 @@ fn org_error(error: OrgPersonError) -> PersonRequestError {
                 .build(),
         )
         .into(),
-        other => anyhow::Error::from(other).into(),
     }
 }
 fn people_error(error: PeopleError) -> PersonRequestError {
