@@ -321,10 +321,12 @@ A call that gets no answer, a server error (`server.internal` or
 `server.timeout`) or an unauthorized answer (`401`) counts as the server being
 unreachable; a refusal with any other code does not.
 
-Give each write a new `idempotency_key`. When a write gets no answer or a
-server error, repeat it once with the same key and arguments before you count
-the server as unreachable. On `idempotency.in_progress`, wait a moment and
-send the same call again. Never use a key for another write.
+Give each write a new `idempotency_key`. When a read or a write gets no answer
+or a server error, repeat it once, a write with the same key and arguments,
+before you count the server as unreachable. On `server.timeout`, wait the
+`Retry-After` time, or one second if you see none, before you repeat the call.
+On `idempotency.in_progress`, wait a moment and send the same call again.
+Never use a key for another write.
 
 ## When pursuing a goal
 

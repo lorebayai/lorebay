@@ -282,6 +282,7 @@ async fn render_fails_when_response_ends_without_facts() -> Result<()> {
         app,
         shutdown,
         HttpLimits::default().accept_retry,
+        lorebay_http::ConnectionLimits::default(),
     ));
     assert_incomplete_render(client.render(&request).await?).await;
 

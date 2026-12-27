@@ -61,10 +61,10 @@ curl "https://$DOMAIN/readyz"
 Per-caller rate limits require Docker to preserve client addresses; the userland
 proxy, address-specific publishes (such as loopback), or IPv6 clients without Docker
 IPv6 collapse callers to the bridge gateway and share one budget (check whether
-access log lines start with the bridge gateway). Compose therefore sets no per-source
-connection limit; nginx buffers non-upload bodies and bounds clients by its worker
-connections. `up --wait` waits for all three services to be healthy (`ps` reports
-them); all restart unless stopped, and nginx follows `lorebayd`'s DNS address. Use the
+access log lines start with the bridge gateway). Compose sets no per-source limit in nginx.
+The server gives each client address a quarter of its connections and requests, but the gateway
+is a trusted proxy with no share: one client behind it can crowd out others. nginx buffers
+non-upload bodies and bounds clients by its worker connections. `up --wait` waits for all three services to be healthy (`ps` reports them); all restart unless stopped, and nginx follows `lorebayd`'s DNS address. Use the
 same env/file flags for `logs`, `restart` and `down` (retains data). Only nginx serves
 HTTPS; access logs omit query strings, preview tokens, loopback `GET /readyz`.
 Replace certs with:

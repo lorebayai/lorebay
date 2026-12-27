@@ -474,13 +474,20 @@ class Suite:
             self.say("PASS compose_omits_limit_conn")
             return
         require(has_limit_conn, "Native nginx configuration is missing limit_conn")
-        self.while_holding(
-            "conn_hold",
-            self.client_b,
-            lambda: self.drive("readyz_check", client=self.client_a),
-            limit=CONNECTION_LIMIT,
-        )
-        self.say(f"PASS native_limit_conn_refuses_excess_and_serves_other_caller limit={CONNECTION_LIMIT}")
+        path = "/etc/nginx/conf.d/lorebay.conf"
+        original = self.execute(self.nginx, "cat", path).stdout
+        limited = original.replace(f"limit_conn lorebay_connections {CONNECTION_LIMIT};",
+                                   "limit_conn lorebay_connections 5;")
+        require(limited != original, "Native caller limit is missing")
+        try:
+            self.execute(self.nginx, "sh", "-c", 'printf "%s" "$1" > "$2"', "sh", limited, path)
+            self.execute(self.nginx, "systemctl", "restart", "nginx")
+            self.while_holding("conn_hold", self.client_b,
+                               lambda: self.drive("readyz_check", client=self.client_a), limit=5)
+        finally:
+            self.execute(self.nginx, "sh", "-c", 'printf "%s" "$1" > "$2"', "sh", original, path)
+            self.execute(self.nginx, "systemctl", "restart", "nginx")
+        self.say("PASS native_limit_conn_refuses_excess_and_serves_other_caller limit=5")
 
     def upload_mode_checks(self):
         self.stage = self.method + ": upload modes"

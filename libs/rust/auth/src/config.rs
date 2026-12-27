@@ -100,8 +100,9 @@ pub struct Settings {
     pub storage_timeout: Duration,
     /// From `capacity`: the time for one try of a key provider's call. The server sets it over the default.
     pub provider_timeout: Duration,
-    /// From `capacity`: `CapacityConfig::check` sets these over the defaults.
-    pub(crate) ipv6_group: u8,
+    /// From HTTP capacity: the IPv6 prefix shared by address-based limits.
+    pub ipv6_group: u8,
+    /// From `capacity`: `CapacityConfig::check` sets this over the default.
     pub(crate) account_changes_at_once: usize,
 }
 
@@ -111,8 +112,6 @@ pub struct Settings {
 pub struct CapacityConfig {
     pub account_changes: Option<DurationText>,
     pub sign_in_clean_up: Option<DurationText>,
-    /// The leading bits of an IPv6 address that count as one client, 48 to 64; 64 by default.
-    pub ipv6_group: Option<i64>,
     /// Account changes one pass finishes side by side, 1 to 64; 8 by default.
     pub account_changes_at_once: Option<i64>,
 }
@@ -266,13 +265,6 @@ impl CapacityConfig {
     /// Checks the keys through the `capacity` group and sets them in `settings`.
     pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) {
         let mut advanced = group.group("advanced");
-        let ipv6_group = advanced.count(
-            "ipv6_group",
-            self.ipv6_group,
-            DEFAULT_IPV6_GROUP,
-            IPV6_GROUP_RANGE,
-        );
-        settings.ipv6_group = ipv6_group.value;
         let at_once = advanced.count(
             "account_changes_at_once",
             self.account_changes_at_once,
@@ -333,7 +325,6 @@ impl Default for Config {
 }
 
 const DEFAULT_IPV6_GROUP: u8 = 64;
-const IPV6_GROUP_RANGE: RangeInclusive<u8> = 48..=64;
 const DEFAULT_ACCOUNT_CHANGES_AT_ONCE: usize = 8;
 const ACCOUNT_CHANGES_AT_ONCE_RANGE: RangeInclusive<usize> = 1..=64;
 const MIN_CHANGE_CLAIM: Duration = Duration::from_secs(30);

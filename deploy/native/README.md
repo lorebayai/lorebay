@@ -97,4 +97,4 @@ addresses and keys (`previews.grant_key`). nginx forwards IPs (trust 127.0.0.1)
 with default bases and one app budget of 1000. Custom API prefixes update the
 upload location and device map in [nginx.conf.in](../common/nginx.conf.in).
 Keep its 9 MiB body limit for 8 MiB parts; run `nginx -t` before reload.
-[All keys](../../services/daemon/README.md#configuration).
+nginx lets one address hold 640 requests and streams, above the server's share of 512, so the server answers first. Raise `limit_conn` with `capacity.connections_at_once`; each proxied request takes two of nginx's `worker_connections`, so on one core raise it and `worker_rlimit_nofile` in `nginx.conf`. Existing installs keep 200: the installer changes no existing install. In `/etc/nginx/conf.d/lorebay.conf`, change `limit_conn lorebay_connections 200;` to `limit_conn lorebay_connections 640;`, then run `nginx -t` and `systemctl reload nginx`. Until then nginx refuses an address's 201st open request with its own 429, without a Lorebay code or `Retry-After`, so agents do not wait and repeat it as they do a busy server answer. [All keys](../../services/daemon/README.md#configuration).
