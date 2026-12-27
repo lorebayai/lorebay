@@ -887,3 +887,32 @@ async fn space_token_narrows_agent_waiting_resolved_prompts_and_run_spaces() {
     assert!(!rename["prompt"].as_str().unwrap().contains(sales_prompt["join_code"].as_str().unwrap()), "{rename}");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn space_token_hides_security_notice_from_another_namespace_as_not_found() {
+    let server = Server::configured_with_users(
+        &[(helpers::TEST_USERNAME, helpers::TEST_PASSWORD), ("bob", helpers::TEST_PASSWORD)],
+        |c| {
+            c["sign_in"]["fresh_for"] = json!("15m");
+            c["release"]["personal_spaces"] = json!(true);
+        },
+    )
+    .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let bob = helpers::login(&server, "bob").await;
+    create_space(&server, &bob, "Sales").await;
+    assert_eq!(request(&server, &bob, Method::POST, &namespace_path("/spaces/sales/members"), json!({"person":"alice","role":"contributor"})).await.status(), StatusCode::CREATED);
+    token(&server, &browser, json!({"name":"sales-bot","space":"sales"})).await;
+    assert_eq!(request(&server, &bob, Method::DELETE, &namespace_path("/spaces/sales/members/alice"), json!({"confirm":true})).await.status(), StatusCode::OK);
+    let bearer = browser["access_token"].as_str().unwrap();
+    let inbox = inbox::wait_for_inbox_update(&server, bearer, &namespace_path("/inbox"), |i| i.to_string().contains("sales-bot")).await.unwrap();
+    let code = inbox["items"].as_array().unwrap().iter().find(|i| i.to_string().contains("sales-bot")).unwrap()["id"].as_str().unwrap();
+    let namespaces: Value = server.internal(Method::GET, "/v1/namespaces", "127.0.0.1").bearer_auth(bearer).send().await.unwrap().json().await.unwrap();
+    let personal = namespaces["items"].as_array().unwrap().iter().find(|n| n["kind"] == "personal").unwrap()["slug"].as_str().unwrap();
+    let other_ns = format!("/v1/namespaces/{personal}");
+    assert_eq!(server.internal(Method::POST, &format!("{other_ns}/spaces"), "127.0.0.1").bearer_auth(bearer).json(&json!({"name":"Ops"})).send().await.unwrap().status(), StatusCode::CREATED);
+    let ops: Value = server.internal(Method::POST, &format!("{other_ns}/tokens"), "127.0.0.1").bearer_auth(bearer).header("Idempotency-Key", Uuid::now_v7().to_string()).json(&json!({"name":"ops-bot","space":"ops"})).send().await.unwrap().json().await.unwrap();
+    let response = request(&server, &credentials(&ops), Method::GET, &format!("{other_ns}/inbox/{code}"), Value::Null).await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}

@@ -282,10 +282,11 @@ async fn check_token_update_space(
     else {
         return Ok(());
     };
+    if update.row.tenant_id.is_some_and(|id| id != scope.tenant_id) {
+        return Ok(());
+    }
     reader.check_token_security(&update)?;
-    if update.row.tenant_id.is_none_or(|id| id == scope.tenant_id)
-        && let Some(space) = update.row.space_id
-    {
+    if let Some(space) = update.row.space_id {
         lorebay_core::read_space(library, caller, &space.to_string())
             .await
             .map_err(|error| match error {
