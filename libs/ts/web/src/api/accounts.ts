@@ -484,6 +484,12 @@ export const deleteAccount = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const deletionRefusalOrg = z.object({
+  id: z.string().min(1),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+});
+
 export const accountDeletionPreviewItem = z.union([
   z
     .object({
@@ -564,6 +570,7 @@ export const accountDeletionPreviewItem = z.union([
       code: z.string(),
       sentence: z.string(),
       detail: z.string().optional(),
+      members: z.record(z.string(), z.unknown()).optional(),
     })
     .loose(),
 ]);
