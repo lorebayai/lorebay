@@ -249,7 +249,7 @@ async fn finish_task_keeps_codex_offer_on_the_original_live_sign_in() {
     let alice = browser_session(internal, "alice").await;
     let prompt = codex_join_prompt(internal, &alice).await;
     let first = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
-    let space = join_codex_space(public, &first, &prompt).await;
+    let space = join_codex_space(public, &first, &prompt, "Codex").await;
     let task = start_codex_job(public, &first, &space, "Check the launch dates").await;
 
     oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
@@ -257,6 +257,39 @@ async fn finish_task_keeps_codex_offer_on_the_original_live_sign_in() {
     assert!(
         result["structuredContent"]["plugin_suggestion"].is_object(),
         "{result}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_offers_codex_once_when_second_live_sign_in_finishes_first() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    let first = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let second = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &second, &prompt, "Studio").await;
+
+    let offered = finish_codex_job(public, &second, &space, "Check the launch dates").await;
+    assert!(
+        offered["structuredContent"]["plugin_suggestion"].is_object(),
+        "{offered}"
+    );
+    let space = join_codex_space(public, &first, &prompt, "Workshop").await;
+    let later = finish_codex_job(public, &first, &space, "Check the release notes").await;
+    assert!(
+        later["structuredContent"]
+            .get("plugin_suggestion")
+            .is_none(),
+        "{later}"
     );
 
     serving.abort();
@@ -287,7 +320,7 @@ async fn finish_task_delivers_codex_offer_while_next_connection_is_held() {
     let alice = browser_session(internal, "alice").await;
     let prompt = codex_join_prompt(internal, &alice).await;
     let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
-    let space = join_codex_space(public, &tool, &prompt).await;
+    let space = join_codex_space(public, &tool, &prompt, "Codex").await;
     let task = start_codex_job(public, &tool, &space, "Check the launch dates").await;
 
     let (arrived, waiting) = oneshot::channel();
@@ -347,7 +380,7 @@ async fn finish_task_suggests_plugin_after_codex_reconnects_before_work() {
     )
     .await;
     let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
-    let space = join_codex_space(public, &tool, &prompt).await;
+    let space = join_codex_space(public, &tool, &prompt, "Codex").await;
     let result = finish_codex_job(public, &tool, &space, "Check the launch dates").await;
     assert!(
         result["structuredContent"]["plugin_suggestion"].is_object(),
@@ -359,13 +392,13 @@ async fn finish_task_suggests_plugin_after_codex_reconnects_before_work() {
     fixture.close().await;
 }
 
-async fn join_codex_space(public: SocketAddr, tool: &str, prompt: &Value) -> Value {
+async fn join_codex_space(public: SocketAddr, tool: &str, prompt: &Value, name: &str) -> Value {
     let joined = mcp_tool_call(
         public,
         tool,
         "join_space",
         json!({
-            "name":"Codex","code":prompt["join_code"]
+            "name":name,"code":prompt["join_code"]
         }),
     )
     .await;

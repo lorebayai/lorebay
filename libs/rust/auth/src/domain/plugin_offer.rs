@@ -12,6 +12,7 @@ use super::personal_context::is_personal_tool;
 use super::stored::{require_stored_id, stored_id, wire_time};
 use crate::AuthState;
 use crate::entity::agent_sign_in;
+use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
@@ -157,17 +158,9 @@ pub(super) async fn mark_codex_offer_pending(
             && sign_in_is_kept(row, cutoff)
     });
     let mut earlier = earlier.peekable();
-    let first = earlier.peek().is_none();
-    let carried = earlier.find(|row| row.ended_at.is_some() && codex_offer_is_pending(row));
-    let pending = first || carried.is_some();
-    if let Some(ended) = carried {
-        // Exchange serializes Codex sign-ins by account, so the pending offer can move just once.
-        repository.set_plugin_offer_pending(ended, false).await?;
-    }
+    let pending = earlier.peek().is_none() || earlier.any(|row| codex_offer_is_pending(&row));
     if pending {
-        repository
-            .set_plugin_offer_pending(connection, true)
-            .await?;
+        repository.mark_plugin_offer_pending(connection).await?;
     }
     Ok(())
 }
@@ -177,27 +170,37 @@ pub(crate) async fn take_codex_offer(
     caller: &Caller,
     now: i64,
 ) -> Result<bool, DbErr> {
-    let Some(id) = caller.agent_sign_in_id.as_deref().and_then(stored_id) else {
+    let (Some(id), Some(account)) = (
+        caller.agent_sign_in_id.as_deref().and_then(stored_id),
+        caller.account_id.as_deref().and_then(stored_id),
+    ) else {
         return Ok(false);
     };
+    // OAuth exchanges use the same account lock before marking another sign-in pending.
+    if AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_unless_held(account)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
     let repository = AgentSignInRepository::builder()
         .connection(transaction)
         .build();
-    let Some(connection) = repository
-        .lock_pending_plugin_offer(id)
-        .await?
-        .filter(|row| {
-            Some(row.account_id) == caller.account_id.as_deref().and_then(stored_id)
-                && Some(row.tenant_id) == stored_id(&caller.tenant_id)
-                && Some(row.sponsor_person_id) == stored_id(caller.person_id())
-                && is_live_connection(row, now)
-                && codex_offer_is_pending(row)
-        })
-    else {
+    let pending = repository.lock_pending_plugin_offers(account).await?;
+    let tenant = stored_id(&caller.tenant_id);
+    let sponsor = stored_id(caller.person_id());
+    if !pending.iter().any(|row| {
+        row.id == id
+            && Some(row.tenant_id) == tenant
+            && Some(row.sponsor_person_id) == sponsor
+            && is_live_connection(row, now)
+            && codex_offer_is_pending(row)
+    }) {
         return Ok(false);
-    };
-    repository
-        .set_plugin_offer_pending(connection, false)
-        .await?;
+    }
+    repository.clear_pending_plugin_offers(&pending).await?;
     Ok(true)
 }
