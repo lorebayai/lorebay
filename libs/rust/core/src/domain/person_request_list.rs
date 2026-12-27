@@ -760,6 +760,9 @@ pub(super) async fn project_requests_at(
     rows: &[space_person_request::Model],
     (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(rows, &holds, &picks);
@@ -781,9 +784,8 @@ pub(super) async fn project_requests_at(
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
-    let erased = erased_requests(handle.transaction(), rows).await?;
     let projection = RequestProjection {
-        erased: &erased,
+        erased: &extras.5,
         relays: &relays,
         not_me: &not_me,
         settings: state.settings(),
@@ -950,6 +952,7 @@ type RequestExtras = (
     HashMap<Uuid, AgentVendorMark>,
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
+    HashMap<Uuid, DateTimeWithTimeZone>,
 );
 
 async fn erased_requests(
@@ -988,12 +991,14 @@ async fn load_request_extras(
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
         load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    let erased = erased_requests(handle.transaction(), rows).await?;
     Ok((
         agents,
         bare_agents,
         vendor_marks,
         agent_counts,
         leave_projection,
+        erased,
     ))
 }
 
