@@ -3,6 +3,7 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -238,6 +239,10 @@ export function FocusedRequestClient({
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
+  const [refusedDecline, setRefusedDecline] = useState<{
+    requestId: string;
+    words: string;
+  }>();
   const failedDecline =
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
@@ -254,6 +259,7 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
+      setRefusedDecline(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
@@ -269,6 +275,7 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold !== undefined ||
+    (refusedDecline !== undefined && refusedDecline.requestId === model?.id) ||
     (failedWrite !== undefined &&
       (model?.status === "pending" || Boolean(closed && failedDecline)));
   useEffect(
@@ -351,9 +358,11 @@ export function FocusedRequestClient({
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     if (closed) return;
+    const sentId = currentModel.id;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
+    if (intent.kind === "decline_knowledge") setRefusedDecline(undefined);
     try {
       const result = await networkResult(() =>
         sendDecision(currentModel.writeTarget, intent, idempotencyKey),
@@ -373,6 +382,8 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
+        if (intent.kind === "decline_knowledge" && intent.text?.trim())
+          setRefusedDecline({ requestId: sentId, words: intent.text });
         setErrorCode(result.code);
         setError({
           messageKey: result.messageKey,
@@ -730,6 +741,14 @@ export function FocusedRequestClient({
                 void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
               }
         }
+      />
+    ) : refusedDecline?.requestId === currentModel.id ? (
+      <UnsentWords
+        words={refusedDecline.words}
+        phone={phone}
+        onDismiss={() => {
+          setRefusedDecline(undefined);
+        }}
       />
     ) : undefined;
 

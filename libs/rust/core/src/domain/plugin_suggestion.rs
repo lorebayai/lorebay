@@ -1,12 +1,11 @@
 use std::sync::LazyLock;
 
-use lorebay_types::is_visible;
+use lorebay_types::{is_visible, shown_characters};
 use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 
 use super::join_prompt_connect::PLUGIN_REPOSITORY;
-use crate::text_safety::shown_characters;
 
 /// The tools Lorebay suggests its plugin for, as `get_join_prompt` names them.
 pub const PLUGIN_TOOLS: [&str; 2] = ["claude-code", "codex"];
