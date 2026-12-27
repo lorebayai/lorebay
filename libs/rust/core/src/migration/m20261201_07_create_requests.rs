@@ -56,6 +56,16 @@ impl MigrationTrait for Migration {
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
         manager.create_table(knowledge_version()).await?;
+        manager
+            .create_index(index(
+                "space_knowledge_version_tenant_id_path_key_idx",
+                SpaceKnowledgeVersion::Table,
+                [
+                    SpaceKnowledgeVersion::TenantId,
+                    SpaceKnowledgeVersion::PathKey,
+                ],
+            ))
+            .await?;
         manager.create_table(arrival_counter()).await?;
         manager.create_table(arrival()).await?;
         manager.create_table(arrival_ack()).await?;
@@ -721,6 +731,9 @@ fn knowledge_version() -> TableCreateStatement {
                 ),
         ))
         .col(text(SpaceKnowledgeVersion::Kind))
+        .col(text(SpaceKnowledgeVersion::Path))
+        .col(text(SpaceKnowledgeVersion::PathKey))
+        .col(text_null(SpaceKnowledgeVersion::DisplayName))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))
         .col(boolean(SpaceKnowledgeVersion::Rule).default(false))
@@ -792,6 +805,16 @@ fn knowledge_version_foreign_keys(table: &mut TableCreateStatement) {
 
 fn knowledge_version_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_knowledge_version_path_check",
+            length(SpaceKnowledgeVersion::Path).between(1, INDEXED_LINE_CEILING),
+        ))
+        .check((
+            "space_knowledge_version_display_name_check",
+            Expr::col(SpaceKnowledgeVersion::DisplayName)
+                .is_null()
+                .or(length(SpaceKnowledgeVersion::DisplayName).between(1, INDEXED_LINE_CEILING)),
+        ))
         .check((
             "space_knowledge_version_content_check",
             Expr::col(SpaceKnowledgeVersion::Content)

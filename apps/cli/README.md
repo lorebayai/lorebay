@@ -87,7 +87,7 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
-Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
+Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths, including a path an entry left (`moved_notice` names its current path, and `knowledge history` shows path and title changes). `--name` sets the name and `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration
 | Environment variable | Default | Values |

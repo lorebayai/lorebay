@@ -481,17 +481,21 @@ pub fn knowledge_link_value(
         "space": item_space_json(space),
         "notice": null,
     });
+    let mut notices = Vec::new();
+    if let Some(moved) = entry.moved_notice.as_deref() {
+        notices.push(moved.to_owned());
+    }
     if let (Some(requested), Some(latest)) = (revision, entry.version) {
         body["version"] = json!(requested);
         body["latest_version"] = json!(latest);
         if entry.removed.is_none() && latest > requested {
-            body["notice"] = json!(format!("A later version exists: version {latest}."));
+            notices.push(format!("A later version exists: version {latest}."));
         }
     }
     if let Some(removal) = &entry.removed {
         let at = DateTime::from_timestamp_millis(removal.at)
             .ok_or_else(|| anyhow::anyhow!("Invalid removal timestamp"))?;
-        body["notice"] = json!(
+        notices = vec![
             message!(
                 messages,
                 "knowledge-removed-by",
@@ -502,8 +506,11 @@ pub fn knowledge_link_value(
                     style: TimeStyle::ShortDate,
                 },
             )
-            .english()
-        );
+            .english(),
+        ];
+    }
+    if !notices.is_empty() {
+        body["notice"] = json!(notices.join(" "));
     }
     Ok(body)
 }
