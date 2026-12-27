@@ -14,9 +14,9 @@ use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, MEMBER_JOINED, OperationHandle, SpaceAccessError, SpaceEntry,
-    SpaceVisibility, TenantKind, Write, WriteOperation, lock_tenant_for_write, open_space,
-    require_live_tenant,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, MEMBER_JOINED, OperationHandle,
+    SpaceAccessError, SpaceEntry, SpaceVisibility, TenantKind, Write, WriteOperation,
+    lock_tenant_for_write, open_space, require_live_tenant,
 };
 
 /// Resolves an ordinary person join before the transport looks up a saved outcome.
@@ -27,16 +27,15 @@ pub async fn resolve_person_join_space(
 ) -> Result<Uuid, SpaceMemberError> {
     caller.person()?;
     state
-        .run_read_after(
-            caller,
-            (WriteOperation::JoinSpace, CallTarget::Space(space)),
-            async |handle| {
-                person_join_target(handle, caller, space)
-                    .await
-                    .map_err(SpaceMemberError::from)
-            },
-            async |_, id| Ok(id),
-        )
+        .run_server_read(async |handle| {
+            let call = CallContext::builder()
+                .caller(caller)
+                .operation(CallOperation::Write(WriteOperation::JoinSpace))
+                .target(CallTarget::Space(space))
+                .build();
+            state.allow_call(handle.transaction(), &call).await??;
+            Ok(person_join_target(handle, caller, space).await?)
+        })
         .await
 }
 
