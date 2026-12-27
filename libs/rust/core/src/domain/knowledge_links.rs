@@ -68,17 +68,17 @@ pub(super) async fn read_entry_backlinks(
         .filter(|row| row.id != id)
         .filter_map(|row| Some((row.id, row.latest_version?)))
         .collect();
-    if pairs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let versions = KnowledgeVersionRepository::builder()
+    let bodies = KnowledgeVersionRepository::builder()
         .connection(tx)
         .build()
-        .by_exact_pairs(context.tenant_id, &pairs)
+        .possible_link_bodies(context.tenant_id, &pairs)
         .await?;
-    let bodies = versions
+    if bodies.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bodies = bodies
         .iter()
-        .filter_map(|row| Some((row.knowledge_id, row.content.as_deref()?)))
+        .map(|(id, body)| (*id, body.as_str()))
         .collect();
     let mut stats = analyze_space_links((state, tx, caller), context, &entries, &bodies).await?;
     Ok(stats.remove(&id).unwrap_or_default().inbound)
@@ -102,9 +102,9 @@ pub(super) async fn analyze_space_links(
     let index = SpaceEntryIndex::from_entries(entries, local_left);
     let extracted: Vec<_> = entries
         .iter()
-        .map(|row| {
-            let body = bodies.get(&row.id).copied().unwrap_or_default();
-            (row.id, extract_links(body, context.web_base.as_ref()))
+        .filter_map(|row| {
+            let body = bodies.get(&row.id)?;
+            Some((row.id, extract_links(body, context.web_base.as_ref())))
         })
         .collect();
     let all_targets: Vec<_> = extracted
