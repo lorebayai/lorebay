@@ -1994,7 +1994,9 @@ here.
   description 6px below the title and the buttons 16px below it. Opening
   by keyboard focuses the first control; the dialog itself never shows a
   focus ring. In a pair of actions the other choice is outlined. Stacked
-  actions are 48px tall below `breakpoint-sm` and in sheets.
+  actions are 48px tall below `breakpoint-sm` and in sheets. When the title
+  and actions would take more than half the screen's height, as long names
+  at large text can, nothing stays pinned and the whole dialog scrolls.
   When a long form has a validation count needed to submit, keep it
   visible with the action as the form content scrolls. The divided 600px
   layout puts the close control on the title line, with rules below the

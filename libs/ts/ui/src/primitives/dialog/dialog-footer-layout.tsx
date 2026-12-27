@@ -36,6 +36,22 @@ function observeFooter(
   footer: HTMLElement,
   onStackChange: (stacked: boolean, focused: HTMLElement | null) => void,
 ) {
+  const dialog = footer.closest('[role="dialog"], [role="alertdialog"]');
+  // Wrapped names can grow the header and footer until nothing between them shows.
+  function markCrowded() {
+    const header = Array.from(dialog?.children ?? []).find(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement &&
+        child.offsetHeight > 0 &&
+        getComputedStyle(child).position !== "absolute",
+    );
+    if (!header || header.contains(footer)) return;
+    dialog?.toggleAttribute(
+      "data-crowded",
+      header.offsetHeight + footer.offsetHeight > window.innerHeight / 2,
+    );
+  }
+
   function measure() {
     const inDialog = footer.closest(
       '[role="dialog"], [role="alertdialog"], [data-ends-as-dialog]',
@@ -57,6 +73,7 @@ function observeFooter(
     const column = getComputedStyle(footer).flexDirection === "column";
     footer.toggleAttribute("data-row", !column);
     const active = footer.ownerDocument.activeElement;
+    markCrowded();
     onStackChange(
       column,
       active instanceof HTMLElement && footer.contains(active) ? active : null,
@@ -83,6 +100,7 @@ function observeFooter(
 
   const fonts = footer.ownerDocument.fonts;
   fonts.addEventListener("loadingdone", scheduleMeasurement);
+  window.addEventListener("resize", scheduleMeasurement);
   measure();
 
   return () => {
@@ -90,6 +108,8 @@ function observeFooter(
     sizes.disconnect();
     content.disconnect();
     fonts.removeEventListener("loadingdone", scheduleMeasurement);
+    window.removeEventListener("resize", scheduleMeasurement);
+    dialog?.removeAttribute("data-crowded");
   };
 }
 
