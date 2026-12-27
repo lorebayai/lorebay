@@ -300,15 +300,16 @@ async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Resu
 
 #[tokio::test]
 async fn reference_host_offers_org_join_prompt_and_tool() -> Result<()> {
-    let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
-    let fixture = two_tenants(&server).await?;
-    let org = fixture.org_a.as_ref().unwrap();
+    let config = TestConfig::from_environment(NamespaceMode::OrgAndPersonal);
+    let (server, owner, _, _) = start_with_sign_up(config, None).await?;
+    let org = server.host.org(&owner).await?;
     let published = discovery(&server).await?;
     assert_eq!(published["capabilities"]["org_join_prompt"], true);
+    assert_eq!(published["capabilities"]["sign_up"], "invite_only");
     let prompt = read(
         &server,
         &format!("/v1/namespaces/{}/join-prompt?tool=codex", org.slug),
-        &fixture.alice.browser,
+        &owner.browser,
     )
     .await?;
     let words = text(&prompt, "prompt")?;
@@ -319,7 +320,7 @@ async fn reference_host_offers_org_join_prompt_and_tool() -> Result<()> {
     assert!(!words.contains("code "), "{words}");
     let token = server
         .host
-        .mint_token(&fixture.alice, org, AuthKind::AgentSignIn)
+        .mint_token(&owner, &org, AuthKind::AgentSignIn)
         .await?;
     let listed = server
         .client
@@ -347,6 +348,10 @@ async fn reference_host_offers_org_join_prompt_and_tool() -> Result<()> {
             .any(|tool| tool["name"] == "join_org"),
         "{listed}"
     );
+    let args = json!({"name":"Harbor"});
+    let joined = call_isolation_tool(&server, &org, &token, "join_org", args).await?;
+    assert_eq!(joined["join"], "joined");
+    assert_eq!(joined["space"], Value::Null);
     server.finish().await
 }
 
