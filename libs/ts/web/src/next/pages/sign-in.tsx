@@ -8,6 +8,7 @@ import {
   type AppearanceSnapshot,
 } from "../../server/appearance";
 import { WebApiError } from "../../server/caller";
+import { configuredLocales } from "../../server/configured-locales";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate, getAcceptedViewer } from "../../server/gate";
 import { refusesSignIn, type Viewer } from "../../server/session";
@@ -54,18 +55,24 @@ function exportAsking(
 }
 
 async function showsLanguagePicker(viewer: Viewer | null): Promise<boolean> {
+  if (configuredLocales().length < 2) return false;
   if (!viewer) return true;
   const header = (await headers()).get(appearanceHeader);
   if (header) {
     const snapshot = JSON.parse(
       decodeURIComponent(header),
     ) as AppearanceSnapshot;
-    if (snapshot.viewerId === viewer.userId && "refusal" in snapshot) {
+    if (snapshot.viewerId === viewer.userId) {
+      if ("appearance" in snapshot) return false;
       const { status, code, kind } = snapshot.refusal;
-      if (refusesSignIn(new WebApiError(status, code, kind))) return true;
+      return refusesSignIn(new WebApiError(status, code, kind));
     }
   }
-  return !(await getAcceptedViewer());
+  try {
+    return !(await getAcceptedViewer());
+  } catch {
+    return false;
+  }
 }
 
 const Page = withAuthPageRetry(async function SignInPage() {

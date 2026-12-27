@@ -354,7 +354,7 @@ function recoveryRefusal(error: unknown): AuthRefusal {
 }
 
 /** Saves the cookie language after a setup flow opens a session; returns true to keep the cookie on failure. */
-async function adoptSetupLanguage(
+export async function adoptSetupLanguage(
   accessToken: string | undefined,
   languages: SignInLanguages | undefined,
 ): Promise<boolean> {

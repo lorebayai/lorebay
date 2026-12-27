@@ -5,12 +5,14 @@ import { cookies, headers } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
+import { adoptSetupLanguage } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { languageCookie } from "../../server/locale";
 import { requireViewer } from "../../server/session";
 import { cookieChange } from "../../server/session-cookie";
+import { signInLanguages } from "../../server/sign-in-languages";
 import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import { entryAddress } from "../auth/account-entry";
 import {
@@ -20,6 +22,7 @@ import {
   localAuthAction,
   opaqueCode,
   readAuthPreamble,
+  readCookies,
   refused,
   signedInAddress,
   type AuthFlow,
@@ -77,12 +80,28 @@ export async function secondStepAction(
         messageKey: validation.codeMissing,
       };
     return localAuthAction(
-      () =>
-        host.auth.verifySecondStep({
+      async () => {
+        const answer = await host.auth.verifySecondStep({
           code: input.data.code,
           backup: input.data.method === "backup",
           next,
-        }),
+        });
+        if (answer.kind !== "signed_in") return answer;
+        const merged: Record<string, string> = {
+          ...(await readCookies()),
+          ...Object.fromEntries(
+            answer.changes.cookies
+              .filter(({ value }) => value !== "")
+              .map(({ name, value }) => [name, value]),
+          ),
+        };
+        const session = await host.session.read(merged);
+        const keepLanguage = await adoptSetupLanguage(
+          session.kind === "signed_in" ? session.accessToken : undefined,
+          await signInLanguages(),
+        );
+        return { ...answer, ...(keepLanguage && { keepLanguage: true }) };
+      },
       { device: true, keepSession: true, signedInNext: next },
     );
   }
@@ -122,8 +141,13 @@ export async function secondStepAction(
       };
     case "done": {
       const store = await cookies();
+      const session = await host.session.read(await readCookies());
+      const keepLanguage = await adoptSetupLanguage(
+        session.kind === "signed_in" ? session.accessToken : undefined,
+        await signInLanguages(),
+      );
       store.set(clearFreshChallenge());
-      store.set(cookieChange(languageCookie, "", 0));
+      if (!keepLanguage) store.set(cookieChange(languageCookie, "", 0));
       if (answer.backupCodes?.length) {
         codeAnswers.add(await headers());
         return {
