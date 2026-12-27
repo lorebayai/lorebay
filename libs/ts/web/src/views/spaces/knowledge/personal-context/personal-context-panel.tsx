@@ -548,7 +548,8 @@ export function PersonalContextPanel({
   const registerLeaveGuard = useContext(RegisterLeaveGuard);
   const [draftDirty, setDraftDirty] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<
-    { kind: "back" } | { kind: "navigate"; href: string; proceed: () => void }
+    | { kind: "back"; resume?: () => void }
+    | { kind: "navigate"; href: string; proceed: () => void }
   >();
   const skipUnloadRef = useRef(false);
   const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
@@ -584,8 +585,8 @@ export function PersonalContextPanel({
       }
     };
   }, [draftDirty, registerLeaveGuard]);
-  useBackStep(draftDirty, true, () => {
-    setPendingLeave({ kind: "back" });
+  useBackStep(draftDirty && lifecycle.open, true, (resume) => {
+    setPendingLeave({ kind: "back", resume });
     return true;
   });
   const stepHeading = useRef<HTMLHeadingElement>(null);
@@ -844,6 +845,7 @@ export function PersonalContextPanel({
               end();
               onClose();
               if (leave.kind === "navigate") leave.proceed();
+              else if (leave.resume) leave.resume();
               else window.history.back();
             });
           }}
