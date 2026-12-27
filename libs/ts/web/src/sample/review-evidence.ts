@@ -253,10 +253,12 @@ function ordinaryChange(
   };
 }
 
-const oldRefundGuide =
-  "[Refund handbook](https://partners.rowanfield.example/handbook/returns)";
-const refundGuide =
-  "[Refund handbook](https://partners.rowanfield.example/handbook/refunds)";
+export const refundGuideAddresses = {
+  before: "https://partners.rowanfield.example/handbook/returns",
+  after: "https://partners.rowanfield.example/handbook/refunds",
+};
+const oldRefundGuide = `[Refund handbook](${refundGuideAddresses.before})`;
+const refundGuide = `[Refund handbook](${refundGuideAddresses.after})`;
 
 const severalChanges: Review<"knowledge"> = {
   kind: "knowledge",

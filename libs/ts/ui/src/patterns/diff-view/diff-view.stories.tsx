@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
 import { Tag } from "../../primitives/tag";
 import { Card } from "../../primitives/card";
+import { MarkdownView } from "../markdown-view";
 import {
   partnerRefundsTitle,
   refundEntries,
@@ -14,6 +15,8 @@ import {
   longChanges,
   policyEdit,
   reviewAddresses,
+  reviewTextExamples,
+  wideTable,
   worstAgent,
   worstEdit,
   worstName,
@@ -284,7 +287,10 @@ function reviewBody(before: string, after: string): Story {
 const handbook = (address: string) => `[Refund handbook](${address})`;
 
 export const AddressOnly: Story = {
-  ...reviewBody(handbook(reviewAddresses.old), handbook(reviewAddresses.next)),
+  ...reviewBody(
+    handbook(reviewAddresses.old),
+    handbook(reviewAddresses.parenthesized),
+  ),
   play: async ({ canvas, canvasElement }) => {
     await expect(canvas.getAllByText("Refund handbook")).toHaveLength(1);
     await expect(
@@ -292,7 +298,10 @@ export const AddressOnly: Story = {
     ).toHaveTextContent(reviewAddresses.old);
     await expect(
       canvasElement.querySelector('ins bdi[dir="ltr"]'),
-    ).toHaveTextContent(reviewAddresses.next);
+    ).toHaveTextContent(reviewAddresses.parenthesized);
+    await expect(
+      canvas.getByRole("link", { name: /Refund handbook/u }),
+    ).toHaveAttribute("href", reviewAddresses.parenthesized);
   },
 };
 
@@ -316,7 +325,7 @@ export const ImageAddress: Story = {
   },
 };
 
-const source = "<!-- Finance reviews this at month end. -->";
+const source = reviewTextExamples.comment;
 export const MarkdownSource: Story = {
   ...reviewBody("", source),
   play: async ({ canvas }) => {
@@ -350,6 +359,20 @@ export const RightToLeftAddress: Story = {
   },
 };
 
+async function expectFits(card: Element) {
+  const bounds = card.getBoundingClientRect();
+  for (const node of card.querySelectorAll("*")) {
+    const rect = node.getBoundingClientRect();
+    if (!rect.width || getComputedStyle(node).clipPath === "inset(50%)")
+      continue;
+    await expect(rect.left).toBeGreaterThanOrEqual(bounds.left - 1);
+    await expect(rect.right).toBeLessThanOrEqual(bounds.right + 1);
+    if (node.clientWidth) {
+      await expect(node.scrollWidth).toBeLessThanOrEqual(node.clientWidth + 1);
+    }
+  }
+}
+
 export const LongChanges: Story = {
   ...reviewBody(longChanges.before, longChanges.after),
   play: async ({ canvas, canvasElement }) => {
@@ -358,16 +381,93 @@ export const LongChanges: Story = {
     }).firstElementChild;
     await expect(code && getComputedStyle(code).whiteSpace).toBe("pre-wrap");
     await expect(canvas.getAllByRole("table").at(-1)).toBeVisible();
-    const card = canvasElement.querySelector("[data-prose]");
-    for (const node of card?.querySelectorAll("*") ?? []) {
-      await expect(node.getBoundingClientRect().width).toBeLessThanOrEqual(
-        (card?.getBoundingClientRect().width ?? 0) + 1,
-      );
-    }
+    await expectFits(
+      canvasElement.querySelector("[data-prose]") ?? canvasElement,
+    );
   },
 };
 
 export const LongChangesPhone: Story = {
   ...LongChanges,
   globals: Phone.globals,
+};
+
+export const NewEntryReview: Story = {
+  render: () => (
+    <MarkdownView variant="review" markdown={handbook(reviewAddresses.next)} />
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(reviewAddresses.next)).toBeVisible();
+  },
+};
+
+export const InvisibleAddress: Story = {
+  ...reviewBody(
+    handbook(reviewAddresses.literalCode),
+    handbook(reviewAddresses.hiddenCode),
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector("del bdi")).toHaveTextContent(
+      "\\[U+200E]",
+    );
+    await expect(canvasElement.querySelector("ins bdi")).toHaveTextContent(
+      "[U+200E][U+2800]",
+    );
+  },
+};
+
+export const InvisibleProse: Story = {
+  ...reviewBody(
+    reviewTextExamples.instruction,
+    `${reviewTextExamples.instruction}\u200E`,
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector("ins")).toHaveTextContent(
+      "[U+200E]",
+    );
+  },
+};
+
+export const ChangedFence: Story = {
+  ...reviewBody(reviewTextExamples.codeBefore, reviewTextExamples.codeAfter),
+  play: async ({ canvas }) => {
+    const source = canvas.getByRole("region", { name: "Markdown source" });
+    await expect(source).toHaveTextContent("keep backups");
+    await expect(source).toHaveTextContent("[U+200E]");
+  },
+};
+
+export const RightToLeftSource: Story = {
+  ...reviewBody("", reviewTextExamples.reference),
+  globals: { direction: "rtl" },
+  play: async ({ canvas }) => {
+    const code = canvas.getByRole("region", {
+      name: "Markdown source",
+    }).firstElementChild;
+    await expect(code && getComputedStyle(code).unicodeBidi).toBe(
+      "isolate-override",
+    );
+    await expect(code).toHaveTextContent(reviewAddresses.reference);
+  },
+};
+
+export const WideTable: Story = {
+  ...reviewBody("", wideTable),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole("table")).toBeVisible();
+    await expectFits(
+      canvasElement.querySelector("[data-prose]") ?? canvasElement,
+    );
+  },
+};
+
+export const LongValuePhone: Story = {
+  ...reviewBody("", reviewTextExamples.order),
+  globals: Phone.globals,
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByText(reviewTextExamples.order)).toBeVisible();
+    await expectFits(
+      canvasElement.querySelector("[data-prose]") ?? canvasElement,
+    );
+  },
 };

@@ -64,6 +64,10 @@ export const reviewAddresses = {
   image: `${handbook}/refund-flow.png`,
   long: `${longUrl}/${encodeURIComponent(longHeading)}?owner=${email}`,
   rtl: `${handbook}/مراجعة\u202E.pdf`,
+  parenthesized: `${handbook}/returns(v2)/policy`,
+  literalCode: `${handbook}/refunds[U+200E]`,
+  hiddenCode: `${handbook}/refunds\u200E\u2800`,
+  reference: `${handbook}/אב/גד`,
 };
 
 const columns = [
@@ -100,3 +104,27 @@ export const longChanges = {
   before: `\`\`\`\n${longLine}\n\`\`\`\n\n${refundTable}`,
   after: `\`\`\`\n${longLine.slice(0, -1)}2\n\`\`\`\n\n${refundTable.replace("Dec 14", "Dec 18")}`,
 };
+
+export const reviewTextExamples = {
+  comment: "<!-- Finance reviews this at month end. -->",
+  instruction: "Check the status of the refund.",
+  reference: `[Refund handbook]: ${reviewAddresses.reference}`,
+  codeBefore: "```\nrefund = pending\n```",
+  codeAfter: "```python\nrefund = posted\u200E\n``` keep backups",
+  order: `#${"4821".repeat(20)}`,
+};
+
+export const wideTable = [
+  tableRow(
+    Array.from(
+      { length: 37 },
+      (_, index) => `Refund ${number.format(index + 1)}`,
+    ).concat(columns.slice(-3)),
+  ),
+  tableRow(Array.from({ length: 40 }, () => "---")),
+  tableRow(
+    Array.from({ length: 39 }, () => "Pending").concat(
+      "Finance approved the final order.",
+    ),
+  ),
+].join("\n");
