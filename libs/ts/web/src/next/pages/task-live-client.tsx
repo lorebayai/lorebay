@@ -574,7 +574,20 @@ export function TaskLiveClient({
         navigate={navigate}
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
-        openRequestIds={canAct ? answerable.map(({ id }) => id) : []}
+        openRequestIds={
+          canAct
+            ? own
+                .filter(
+                  (entry) =>
+                    entry.kind === "question" &&
+                    entry.status === "pending" &&
+                    entry.decisions.some(
+                      ({ operation }) => operation === "answer_request",
+                    ),
+                )
+                .map(({ id }) => id)
+            : []
+        }
         requestPager={
           position >= 0 && own.length > 1
             ? {

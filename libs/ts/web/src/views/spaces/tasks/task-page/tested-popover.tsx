@@ -14,6 +14,7 @@ import {
   PopoverTrigger,
 } from "@lorebay/ui/popover";
 import { Textarea } from "@lorebay/ui/textarea";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { Check, ChevronRight, FileText, X } from "lucide-react";
 import {
   Fragment,
@@ -77,9 +78,14 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   const usableLink = isUsableLink(item.evidence, scope)
     ? item.evidence
     : undefined;
-  const [words, setWords] = useState("");
-  const [open, setOpen] = useState(view.initialCheck === item.id);
-  const [outcome, setOutcome] = useState<"passed" | "failed">();
+  const saved = view.checkDrafts[`${String(view.version)}:${item.id}`];
+  const [words, setWords] = useState(saved?.words ?? "");
+  const [open, setOpen] = useState(
+    view.initialCheck === item.id || Boolean(saved?.words.trim()),
+  );
+  const [outcome, setOutcome] = useState<"passed" | "failed" | undefined>(
+    saved?.outcome,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ message: string; latest?: boolean }>();
   const pendingRef = useRef(false);
@@ -106,6 +112,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     if (outcome) {
       setOutcome(undefined);
       setWords("");
+      view.discardCheckDraft(`${String(view.version)}:${item.id}`);
       const choice = outcome === "failed" ? fail : pass;
       requestAnimationFrame(() =>
         choice.current?.focus({ preventScroll: true }),
@@ -144,6 +151,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       setWords("");
       setOutcome(undefined);
       setOpen(false);
+      view.discardCheckDraft(`${String(view.version)}:${item.id}`);
       requestAnimationFrame(() =>
         row?.querySelector<HTMLButtonElement>("button")?.focus({
           preventScroll: true,
@@ -239,7 +247,9 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               readOnly={pending || blocked}
               value={words}
               onChange={(event) => {
-                setWords(event.target.value);
+                const next = event.target.value;
+                setWords(next);
+                view.setCheckDraft(item, outcome, next);
               }}
             />
           </label>
@@ -288,7 +298,10 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               loading={pending}
               onClick={(event) => {
                 if (usableLink) void save("passed", "", event.currentTarget);
-                else setOutcome("passed");
+                else {
+                  setOutcome("passed");
+                  view.setCheckDraft(item, "passed", words);
+                }
               }}
             >
               {t("web.tasks.taskReview.passAction")}
@@ -301,6 +314,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               disabled={pending}
               onClick={() => {
                 setOutcome("failed");
+                view.setCheckDraft(item, "failed", words);
               }}
             >
               {t("web.tasks.taskReview.failAction")}
@@ -594,6 +608,26 @@ function Evidence({
       )}
     </>
   );
+}
+
+export function ReadOnlyCheckDrafts({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  if (view.reviewOpen || !view.readOnlyCheckDrafts.length) return null;
+  return view.readOnlyCheckDrafts.map(({ key, itemId, itemTitle, words }) => (
+    <div key={key} data-check-draft="">
+      <p className={css.outcomeMeta} role="status">
+        {t("web.tasks.taskReview.readOnly")}
+      </p>
+      <UnsentWords
+        title={`${itemId} · ${itemTitle}`}
+        words={words}
+        phone={view.phone}
+        onDismiss={() => {
+          view.discardCheckDraft(key);
+        }}
+      />
+    </div>
+  ));
 }
 
 export function TestedRows({

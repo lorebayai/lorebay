@@ -122,18 +122,22 @@ function ScopedCheckThis({
     check.target?.target,
   );
   const [version, setVersion] = useState(wordingKey);
+  const [needsFreshJudgment, setNeedsFreshJudgment] = useState(false);
   const [verdict, setVerdict] = useState<Verdict>();
   const [formError, setFormError] = useState<string>();
   const [dismissedError, setDismissedError] = useState<string>();
   const refusal = error !== dismissedError ? error : undefined;
   if (version !== wordingKey) {
     setVersion(wordingKey);
-    if (!readOnly) {
-      setVerdict(undefined);
-      setReading("");
+    setVerdict(undefined);
+    setReading("");
+    setFormError(undefined);
+    if (readOnly) {
+      setNeedsFreshJudgment(true);
+    } else {
       setNote("");
       setFile(undefined);
-      setFormError(undefined);
+      setNeedsFreshJudgment(false);
     }
   }
   const target = check.target;
@@ -224,7 +228,7 @@ function ScopedCheckThis({
         {readOnly && (
           <Notice role="status">{t("web.goals.checkThis.readOnly")}</Notice>
         )}
-        {changed && (
+        {(changed || needsFreshJudgment) && (
           <Notice tone="warning" role="alert">
             {t("web.goals.checkThis.wordingChanged")}
           </Notice>
@@ -284,6 +288,7 @@ function ScopedCheckThis({
                 value={reading}
                 onValueChange={(value) => {
                   setReading(value);
+                  setNeedsFreshJudgment(false);
                   setFormError(undefined);
                   setDismissedError(error);
                 }}
@@ -299,6 +304,7 @@ function ScopedCheckThis({
             onValueChange={(value) => {
               if (value === "passed" || value === "failed") {
                 setVerdict(value);
+                setNeedsFreshJudgment(false);
                 setFormError(undefined);
                 setDismissedError(error);
               }

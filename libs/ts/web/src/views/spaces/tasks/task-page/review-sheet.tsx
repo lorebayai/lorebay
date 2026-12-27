@@ -106,12 +106,6 @@ export function ReviewSheetBody({
 }: ReviewSheetBodyProps) {
   const t = useTranslations();
   const [pickedState, setPicked] = useState<ResultVerdict | null>(chosen);
-  const picked = readOnly
-    ? pickedState
-    : (pickedState === "accepted" && !mayAccept) ||
-        (pickedState === "changes" && !mayRequestChanges)
-      ? null
-      : pickedState;
   const [changeValue, setChangeValue] = useState<ReasonFieldValue>(blankReason);
   const [declineValue, setDeclineValue] =
     useState<ReasonFieldValue>(blankReason);
@@ -122,6 +116,14 @@ export function ReviewSheetBody({
   const formId = useId();
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
+  const hasDraft = Boolean(changeValue.text.trim() || duplicateKey.trim());
+  const locked = readOnly || staleShown;
+  const picked = locked
+    ? pickedState
+    : (pickedState === "accepted" && !mayAccept) ||
+        (pickedState === "changes" && !mayRequestChanges)
+      ? null
+      : pickedState;
   // The stale notice replaces the form, so focus moves to its way back when the focused field went with it.
   useLayoutEffect(() => {
     if (staleShown && document.activeElement === document.body)
@@ -158,7 +160,7 @@ export function ReviewSheetBody({
           : undefined;
   const blockedReason = readOnly
     ? t("web.tasks.taskReview.readOnly")
-    : pending
+    : pending || stale
       ? undefined
       : picked === "changes" && !changeWords
         ? t("web.tasks.taskReview.writeWhatShouldChange")
@@ -197,7 +199,7 @@ export function ReviewSheetBody({
     onSubmit("declined", reason, pointer, details);
   }
 
-  if (stale) {
+  if (stale && !hasDraft) {
     return (
       <div className={css.body} data-phone={phone || undefined}>
         <OutcomeLine outcome={{ kind: "refused", message: stale.message }} />
@@ -291,6 +293,12 @@ export function ReviewSheetBody({
   return (
     <div className={css.panel} data-phone={phone || undefined}>
       <div className={css.scroll}>
+        {stale && (
+          <OutcomeLine
+            outcome={{ kind: "refused", message: stale.message }}
+            action={{ label: stale.latestLabel, onClick: stale.onLatest }}
+          />
+        )}
         {checksLine}
         {!mayAccept && (
           <p className={css.authority}>
@@ -314,7 +322,7 @@ export function ReviewSheetBody({
               <RadioOption
                 value="accepted"
                 icon={Check}
-                disabled={pending || readOnly}
+                disabled={pending || locked}
                 label={acceptWords(t, version, true)}
                 description={
                   <>
@@ -334,11 +342,11 @@ export function ReviewSheetBody({
                 }
               />
             )}
-            {(mayRequestChanges || (readOnly && picked === "changes")) && (
+            {(mayRequestChanges || (locked && picked === "changes")) && (
               <RadioOption
                 value="changes"
                 icon={Pencil}
-                disabled={pending || readOnly}
+                disabled={pending || locked}
                 label={t("web.tasks.taskReview.requestChanges")}
                 description={t(
                   hearsNextChat
@@ -356,7 +364,7 @@ export function ReviewSheetBody({
                       placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                       maxLength={2_000}
                       disabled={pending}
-                      readOnly={readOnly}
+                      readOnly={locked}
                       value={changeValue}
                       onValueChange={setChangeValue}
                     />
@@ -367,7 +375,7 @@ export function ReviewSheetBody({
             <RadioOption
               value="declined"
               icon={X}
-              disabled={pending || readOnly}
+              disabled={pending || locked}
               label={t("web.tasks.taskReview.declineAction")}
               description={t("web.tasks.taskReview.closesWithReason")}
               detail={
@@ -379,7 +387,7 @@ export function ReviewSheetBody({
                       size={phone ? "phone" : "default"}
                       options={declineResult(t)}
                       written={false}
-                      disabled={pending || readOnly}
+                      disabled={pending || locked}
                       value={declineValue}
                       onValueChange={setDeclineValue}
                     />
@@ -395,7 +403,7 @@ export function ReviewSheetBody({
                           id={duplicateId}
                           required
                           disabled={pending}
-                          readOnly={readOnly}
+                          readOnly={locked}
                           placeholder={t(
                             "web.tasks.taskReview.duplicateKeyPlaceholder",
                           )}

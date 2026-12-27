@@ -79,6 +79,17 @@ type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
 /** Level of the evidence's own heading; its sub-headings sit one below. */
 export type EvidenceHeadingLevel = 2 | 3;
 const headingTags = { 2: "h2", 3: "h3", 4: "h4" } as const;
+export type KnowledgeDeclineDrafts = {
+  get: (id: string, hash: string) => ReasonFieldValue;
+  set: (
+    id: string,
+    hash: string,
+    value: ReasonFieldValue,
+    title: string,
+  ) => void;
+  clear: (id: string, hash: string) => void;
+};
+
 export type KnowledgeReviewActions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (
@@ -840,6 +851,7 @@ export function KnowledgeProposal({
   canDecline = false,
   takeBack,
   suspended,
+  declineDrafts,
   around,
   sheet,
   headingLevel = 3,
@@ -861,12 +873,28 @@ export function KnowledgeProposal({
   canDecline?: boolean;
   takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
+  declineDrafts?: KnowledgeDeclineDrafts;
 }) {
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
-  const [declineDraft, setDeclineDraft] =
-    useState<ReasonFieldValue>(emptyReason);
+  const [localDraft, setLocalDraft] = useState<ReasonFieldValue>(emptyReason);
+  const declineDraft =
+    declineDrafts?.get(proposal.id, proposal.change.hash) ?? localDraft;
+  const setDeclineDraft = (value: ReasonFieldValue) => {
+    if (declineDrafts)
+      declineDrafts.set(
+        proposal.id,
+        proposal.change.hash,
+        value,
+        proposal.title,
+      );
+    else setLocalDraft(value);
+  };
+  const clearDeclineDraft = () => {
+    if (declineDrafts) declineDrafts.clear(proposal.id, proposal.change.hash);
+    else setLocalDraft(emptyReason);
+  };
   const tooSoon = usePressHold(decidable ?? proposal.id);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
@@ -1142,7 +1170,7 @@ export function KnowledgeProposal({
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              setDeclineDraft(emptyReason);
+              clearDeclineDraft();
               declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
@@ -1150,17 +1178,17 @@ export function KnowledgeProposal({
               close(around?.named ? { current: paneHeading() } : heading);
             }}
             cancel={() => {
-              setDeclineDraft(emptyReason);
+              clearDeclineDraft();
               close(declineButton);
             }}
           />
         </div>
-      ) : declining && declineDraft.text.trim() ? (
+      ) : !declines && declineDraft.text.trim() ? (
         <UnsentWords
           words={declineDraft.text}
           phone={phone}
           onDismiss={() => {
-            setDeclineDraft(emptyReason);
+            clearDeclineDraft();
             setDeclining(false);
           }}
         />
@@ -1655,6 +1683,7 @@ export function SelectedReview({
   phone,
   knowledge,
   knowledgeSuspended,
+  declineDrafts,
   headShown,
   sheet,
 }: {
@@ -1663,6 +1692,7 @@ export function SelectedReview({
   phone: boolean;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  declineDrafts?: KnowledgeDeclineDrafts;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
   /** Bands what is decided on the request's sheet, with its why after the band. */
@@ -1723,6 +1753,7 @@ export function SelectedReview({
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
           suspended={knowledgeSuspended}
+          declineDrafts={declineDrafts}
         />
       ));
       return (

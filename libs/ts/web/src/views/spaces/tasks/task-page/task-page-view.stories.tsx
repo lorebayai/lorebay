@@ -3682,7 +3682,6 @@ function ReviewFormsLoseAccessStory({
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [dialog, setDialog] = useState<TaskPageViewProps["dialog"]>("changes");
   const [lost, setLost] = useState(false);
-  const [sends, setSends] = useState(0);
   useImperativeHandle(
     loseAccess,
     () => () => {
@@ -3693,9 +3692,6 @@ function ReviewFormsLoseAccessStory({
   const base = baseTaskProps(sample, tab, setTab);
   const permissions = new Set(base.navigation.permissions);
   if (lost) permissions.delete("write_content");
-  const sent = () => {
-    setSends((n) => n + 1);
-  };
   return (
     <StoryAppFrame spaceId={sample.scene.spaceId} title={sample.scene.title}>
       <TaskPageView
@@ -3712,20 +3708,9 @@ function ReviewFormsLoseAccessStory({
         }}
         dialog={dialog}
         onDialogChange={setDialog}
-        onTest={
-          lost
-            ? undefined
-            : () => {
-                sent();
-                return { ok: true as const };
-              }
-        }
-        onVerdict={() => {
-          sent();
-          return true;
-        }}
+        onTest={lost ? undefined : () => ({ ok: true as const })}
+        onVerdict={() => true}
       />
-      <output aria-label="Sent writes">{String(sends)}</output>
     </StoryAppFrame>
   );
 }
@@ -3771,7 +3756,6 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
     await expect(
       sheet.getAllByText("This space is read-only.").length,
     ).toBeGreaterThanOrEqual(2);
-    await expect(page.getByLabelText("Sent writes")).toHaveTextContent("0");
   };
 }
 

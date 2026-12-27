@@ -66,6 +66,7 @@ import {
   Side,
 } from "./task-waiting";
 import { ReviewSheet } from "./review-sheet";
+import { ReadOnlyCheckDrafts } from "./tested-popover";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
 import { hasDetails, isResultPage, showsReviewDock } from "./review-bar";
@@ -740,6 +741,7 @@ function TaskPage({
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
         <ReadOnlyRequestDrafts view={view} />
+        <ReadOnlyCheckDrafts view={view} />
         {!view.historyRequest &&
           view.stale &&
           !view.verdictDialog &&
@@ -784,6 +786,7 @@ function TaskPage({
       <Header view={view} />
       {props.spaceBanner}
       <ReadOnlyRequestDrafts view={view} />
+      <ReadOnlyCheckDrafts view={view} />
       {view.stale &&
         !view.verdictDialog &&
         !view.reviewOpen &&

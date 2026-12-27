@@ -131,7 +131,7 @@ function KnowledgeBatchStory({
       <FocusedRequestView
         variant="drawer"
         phone={phone}
-        request={request}
+        request={withdrawn ? { ...request, review: undefined } : request}
         actor={focusedQuill.actor}
         space={focusedResearchSpace}
         provenance={focusedQuill.provenance}

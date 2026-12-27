@@ -739,9 +739,6 @@ export function useTaskCancel(
     undefined,
   );
   const pending = useRef(false);
-  // Keep the open dialog mounted even if losing permission blocks canceling.
-  const held = open;
-
   async function onCancel(typed: string) {
     if (!allowed || readOnly || pending.current) return;
     pending.current = true;
@@ -793,7 +790,6 @@ export function useTaskCancel(
 
   return {
     open,
-    held,
     pending: answer?.pending ?? false,
     error: answer?.error,
     refused: answer?.refused,

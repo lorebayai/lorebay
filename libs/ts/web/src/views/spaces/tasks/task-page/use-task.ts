@@ -511,6 +511,18 @@ export function useTask(
       }
     >
   >({});
+  const [checkDrafts, setCheckDrafts] = useState<
+    Record<
+      string,
+      {
+        itemId: string;
+        itemTitle: string;
+        version: number;
+        outcome: "passed" | "failed";
+        words: string;
+      }
+    >
+  >({});
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
@@ -913,6 +925,7 @@ export function useTask(
   if (draftScope !== currentDraftScope) {
     setDraftScope(currentDraftScope);
     setRequestDrafts({});
+    setCheckDrafts({});
   }
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
@@ -932,8 +945,18 @@ export function useTask(
     );
   }
   const holdMove = useContext(HoldMove);
+  const { tested } = props;
+  const canCheck =
+    canAct && Boolean(props.onTest) && version === latestVersion && !stale;
+  const readOnlyCheckDrafts = Object.entries(checkDrafts).flatMap(
+    ([key, draft]) =>
+      draft.words.trim() && (!canCheck || draft.version !== version)
+        ? [{ key, ...draft }]
+        : [],
+  );
   const hasDraft =
     readOnlyRequestDrafts.length > 0 ||
+    readOnlyCheckDrafts.length > 0 ||
     (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
     openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
@@ -981,9 +1004,6 @@ export function useTask(
     !props.pendingVerdict &&
     (reviewBinding.version !== version ||
       reviewBinding.revision !== liveRevision);
-  const { tested } = props;
-  const canCheck =
-    canAct && Boolean(props.onTest) && version === latestVersion && !stale;
   const hasOtherWaiting =
     (props.requestPager !== undefined && props.requestPager.total > 1) ||
     base.facts.some(
@@ -1621,6 +1641,34 @@ export function useTask(
     verifiedCount: props.verifiedCount,
     canCheck,
     checkRecovery: props.checkRecovery,
+    checkDrafts,
+    readOnlyCheckDrafts,
+    setCheckDraft(item: Tested, outcome: "passed" | "failed", words: string) {
+      const key = `${String(version)}:${item.id}`;
+      setCheckDrafts((current) =>
+        current[key]?.outcome === outcome && current[key].words === words
+          ? current
+          : {
+              ...current,
+              [key]: {
+                itemId: item.id,
+                itemTitle: item.title,
+                version,
+                outcome,
+                words,
+              },
+            },
+      );
+    },
+    discardCheckDraft(key: string) {
+      setCheckDrafts((current) =>
+        key in current
+          ? Object.fromEntries(
+              Object.entries(current).filter(([id]) => id !== key),
+            )
+          : current,
+      );
+    },
     record(id: string, result: "passed" | "failed", words: string) {
       const item = tested.find((entry) => entry.id === id);
       if (!canCheck || !item) return;
