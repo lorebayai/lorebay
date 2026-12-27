@@ -870,7 +870,7 @@ export function ComposerForm({
           className={styles.send}
           variant={submitVariant}
           size={variant === "docked" ? "page-action" : "sm"}
-          disabled={pending || isBlocked || !text.trim()}
+          disabled={pending || isBlocked || !onSend || !text.trim()}
           focusableWhenDisabled
           aria-busy={pending || undefined}
         >

@@ -436,7 +436,7 @@ function EditStep({
         </FieldDescription>
         {problem && <FieldError match>{problem}</FieldError>}
       </Field>
-      <SaveDisclosure agents={agents} />
+      <SaveDisclosure agents={agents} newTab />
       {!writable && (
         <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
       )}

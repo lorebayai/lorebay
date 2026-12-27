@@ -63,7 +63,11 @@ import {
 } from "../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
-import { HoldMove, RegisterLeaveGuard } from "../layouts/moved-address";
+import {
+  HoldMove,
+  RegisterLeaveGuard,
+  WatchLiveSpace,
+} from "../layouts/moved-address";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import {
   customFolderPathSegments,
@@ -544,11 +548,21 @@ function KnowledgeWorkspace({
   const readOnly = readOnlyReason !== undefined;
   const holdMove = useContext(HoldMove);
   const registerLeaveGuard = useContext(RegisterLeaveGuard);
+  const watchLiveSpace = useContext(WatchLiveSpace);
+  useEffect(
+    () => watchLiveSpace(scene.spaceId),
+    [scene.spaceId, watchLiveSpace],
+  );
   const editing = editor !== undefined;
   useEffect(() => (editing ? holdMove() : undefined), [editing, holdMove]);
   const unsaved =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
   const skipUnloadRef = useRef(false);
+  const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
+  function releaseLeaveGuard() {
+    leaveGuardReleaseRef.current?.();
+    leaveGuardReleaseRef.current = undefined;
+  }
   useEffect(() => {
     if (!unsaved) return;
     skipUnloadRef.current = false;
@@ -563,11 +577,18 @@ function KnowledgeWorkspace({
   }, [unsaved]);
   useEffect(() => {
     if (!unsaved) return;
-    return registerLeaveGuard((href, proceed) => {
+    const release = registerLeaveGuard((href, proceed) => {
       setPendingLeave({ href, proceed });
       setDialog("discard");
       return true;
     });
+    leaveGuardReleaseRef.current = release;
+    return () => {
+      release();
+      if (leaveGuardReleaseRef.current === release) {
+        leaveGuardReleaseRef.current = undefined;
+      }
+    };
   }, [unsaved, registerLeaveGuard]);
   useBackStep(editor !== undefined, true, () => {
     if (unsaved) {
@@ -629,6 +650,9 @@ function KnowledgeWorkspace({
     setRemoveTarget(undefined);
   }
   if (dialog === "publish" && blocked) {
+    setDialog(undefined);
+  }
+  if (dialog === "restore" && !canWrite) {
     setDialog(undefined);
   }
   const impact = ruleImpact(t, format, 0, 0, "", "");
@@ -1088,6 +1112,7 @@ function KnowledgeWorkspace({
             setEditor(undefined);
             setDialog(undefined);
             attemptRef.current = undefined;
+            releaseLeaveGuard();
             if (nextLeave) {
               if ("href" in nextLeave) {
                 pendingReceipt = undefined;
@@ -1147,7 +1172,7 @@ function KnowledgeWorkspace({
           }
 
           if (dialog === "restore") {
-            if (!currentEntry) return undefined;
+            if (!currentEntry || !canWrite) return undefined;
             const from = historySelection?.from ?? historySelection?.n ?? 1;
             const latestVersion =
               resolved.mode === "history" ? (resolved.currentVersion ?? 1) : 1;
@@ -1470,6 +1495,8 @@ function KnowledgeWorkspace({
             );
             if (closesEditor) {
               await leaveBackStep();
+              releaseLeaveGuard();
+              skipUnloadRef.current = true;
               setEditor(undefined);
               setDialog(undefined);
             }
@@ -1522,6 +1549,8 @@ function KnowledgeWorkspace({
           }
 
           await leaveBackStep();
+          releaseLeaveGuard();
+          skipUnloadRef.current = true;
           setEditor(undefined);
           setDialog(undefined);
           navigateToEntryTarget(result.value);

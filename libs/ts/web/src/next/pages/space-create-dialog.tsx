@@ -33,6 +33,7 @@ export function useCreateSpace({
   canCreate,
   takenSlugs,
   startMove,
+  onNavigate,
   onCreated,
 }: {
   namespace: string;
@@ -43,6 +44,7 @@ export function useCreateSpace({
   canCreate: boolean;
   takenSlugs: ReadonlySet<string>;
   startMove: TransitionStartFunction;
+  onNavigate?: (href: string) => void;
   onCreated: () => void;
 }) {
   const t = useTranslations();
@@ -104,11 +106,17 @@ export function useCreateSpace({
           namespace,
           space: result.value.slug,
         });
-        startMove(() => {
+        if (onNavigate) {
           onCreated();
-          if (href) router.push(href);
+          if (href) onNavigate(href);
           router.refresh();
-        });
+        } else {
+          startMove(() => {
+            onCreated();
+            if (href) router.push(href);
+            router.refresh();
+          });
+        }
         return;
       }
       // Without an answer the space may exist, so retrying the same draft reuses its key.

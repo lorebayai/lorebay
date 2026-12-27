@@ -963,7 +963,9 @@ export function CommentThread({
                 replies={comment.replies}
                 expanded={
                   openReplies.has(comment.id) ||
-                  comment.replies.some(({ id }) => id === highlightedCommentId)
+                  comment.replies.some(
+                    ({ id }) => id === highlightedCommentId || id === editingId,
+                  )
                 }
                 onExpand={() => {
                   openEarlierReplies(comment.id);

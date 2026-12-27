@@ -11,3 +11,8 @@ export const HoldMove = createContext<() => () => void>(() => () => {});
 export const RegisterLeaveGuard = createContext<
   (guard: LeaveGuard) => () => void
 >(() => () => {});
+
+/** Marks a space ID as still readable by the mounted page so live updates continue while archived. */
+export const WatchLiveSpace = createContext<(spaceId: string) => () => void>(
+  () => () => {},
+);

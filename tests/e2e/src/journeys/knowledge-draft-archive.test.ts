@@ -32,16 +32,17 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   const space = await spaceWith(session, spaceName, []);
   const web = org.web ?? discovery.bases.web;
   const knowledge = new KnowledgePage(session.page, web);
-  if (
-    !test.needs("surface.space_pages") ||
-    !test.needs("surface.space_settings") ||
-    !test.needs("surface.live")
-  ) {
+  if (!test.needs("surface.space_pages")) {
     await session.page.goto(knowledge.address(org.slug, space.slug).href);
-    if (!test.needs("surface.space_pages"))
-      await expectLinkNotice(session.page);
+    await expectLinkNotice(session.page);
     return;
   }
+  if (!test.needs("surface.space_settings")) {
+    await session.page.goto(at(web, `${org.slug}/${space.slug}/settings`).href);
+    await expectLinkNotice(session.page);
+    return;
+  }
+  const hasLive = test.needs("surface.live");
 
   await createEntry(
     session,
@@ -73,20 +74,27 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
     settingsTab.getByRole("button", { name: "Restore", exact: true }),
   ).toBeVisible();
 
-  await expect(
-    session.page.getByText(
-      `\u2068${spaceName}\u2069 is archived, so this can’t be published.`,
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(body).toHaveValue(draft);
-  await expect(
-    session.page.getByRole("button", { name: "Publish", exact: true }),
-  ).toBeDisabled();
+  if (hasLive) {
+    await expect(
+      session.page.getByText(
+        `\u2068${spaceName}\u2069 is archived, so this can’t be published.`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(body).toHaveValue(draft);
+    await expect(
+      session.page.getByRole("button", { name: "Publish", exact: true }),
+    ).toBeDisabled();
+  } else {
+    await expect(body).toHaveValue(draft);
+  }
 
   await settingsTab
     .getByRole("button", { name: "Restore", exact: true })
     .click();
+  await expect(
+    settingsTab.getByRole("button", { name: "Archive…", exact: true }),
+  ).toBeVisible();
   const publish = session.page.getByRole("button", {
     name: "Publish",
     exact: true,
@@ -95,5 +103,7 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   await settingsTab.close();
 
   await knowledge.submit("Publish");
+  // The confirmation diff also shows the draft; only the entry page has its menu.
+  await expect(knowledge.entryMoreButton("Refund Policy")).toBeVisible();
   await knowledge.expectEntryText(draft);
 });

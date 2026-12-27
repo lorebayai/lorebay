@@ -52,6 +52,7 @@ import {
   MoveHeld,
   RegisterLeaveGuard,
   StartMove,
+  WatchLiveSpace,
 } from "./moved-address";
 import type { LeaveGuard } from "../../shell/hold-move";
 import { DropMovedNotice } from "./space-moved";
@@ -530,6 +531,13 @@ export default function FrameRoute({
   const [following, setFollowing] = useState(0);
   const [moving, startMove] = useTransition();
   const [heldMoves, setHeldMoves] = useState(0);
+  const [watchedSpace, setWatchedSpace] = useState<string>();
+  const watchSpace = useCallback((id: string) => {
+    setWatchedSpace(id);
+    return () => {
+      setWatchedSpace((current) => (current === id ? undefined : current));
+    };
+  }, []);
   const leaveGuards = useRef(new Set<LeaveGuard>());
   const registerLeaveGuard = useCallback((guard: LeaveGuard) => {
     leaveGuards.current.add(guard);
@@ -793,7 +801,9 @@ export default function FrameRoute({
 
   const liveSpaceId =
     spaceId ??
-    (spaceAddress && kept?.href === spaceAddress ? kept.id : undefined);
+    (spaceAddress && kept?.href === spaceAddress && watchedSpace === kept.id
+      ? kept.id
+      : undefined);
   const liveScope = {
     namespace: live ? namespaceId : "",
     space: liveSpaceId,
@@ -1013,6 +1023,7 @@ export default function FrameRoute({
     canCreate: canCreateSpace,
     takenSlugs: spaceSlugs,
     startMove,
+    onNavigate: navigate,
     onCreated: () => {
       setCreatingSpace(false);
     },
@@ -1336,23 +1347,25 @@ export default function FrameRoute({
           <AppNavigateScope.Provider value={navigate}>
             <AppRefreshScope.Provider value={refresh}>
               <StartMove value={startMove}>
-                <RegisterLeaveGuard value={registerLeaveGuard}>
-                  <HoldMove value={holdMove}>
-                    <MoveHeld
-                      value={
-                        offline !== false ||
-                        following > 0 ||
-                        moving ||
-                        heldMoves > 0
-                      }
-                    >
-                      <DropMovedNotice />
-                      <ServerAway value={offline === "away"}>
-                        {shell}
-                      </ServerAway>
-                    </MoveHeld>
-                  </HoldMove>
-                </RegisterLeaveGuard>
+                <WatchLiveSpace value={watchSpace}>
+                  <RegisterLeaveGuard value={registerLeaveGuard}>
+                    <HoldMove value={holdMove}>
+                      <MoveHeld
+                        value={
+                          offline !== false ||
+                          following > 0 ||
+                          moving ||
+                          heldMoves > 0
+                        }
+                      >
+                        <DropMovedNotice />
+                        <ServerAway value={offline === "away"}>
+                          {shell}
+                        </ServerAway>
+                      </MoveHeld>
+                    </HoldMove>
+                  </RegisterLeaveGuard>
+                </WatchLiveSpace>
               </StartMove>
             </AppRefreshScope.Provider>
           </AppNavigateScope.Provider>

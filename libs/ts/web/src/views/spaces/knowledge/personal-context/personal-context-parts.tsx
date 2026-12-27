@@ -80,9 +80,11 @@ export function PlainText({ children }: { children: ReactNode }) {
 export function SaveDisclosure({
   approveLead,
   agents,
+  newTab = false,
 }: {
   approveLead?: boolean;
   agents: LinkToAgents;
+  newTab?: boolean;
 }) {
   const t = useTranslations();
   const { href, onNavigate } = agents;
@@ -95,15 +97,26 @@ export function SaveDisclosure({
         {
           agents: (label) =>
             href ? (
-              <Link
-                variant="prose"
-                href={href}
-                onClick={(event) => {
-                  followRouteLink(event, href, onNavigate);
-                }}
-              >
-                {label}
-              </Link>
+              newTab ? (
+                <Link
+                  variant="prose"
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {label}
+                </Link>
+              ) : (
+                <Link
+                  variant="prose"
+                  href={href}
+                  onClick={(event) => {
+                    followRouteLink(event, href, onNavigate);
+                  }}
+                >
+                  {label}
+                </Link>
+              )
             ) : (
               label
             ),
