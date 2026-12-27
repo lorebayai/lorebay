@@ -10,6 +10,7 @@ export async function readFileVersion<T extends object>(
       if (isDeletedVersion(error)) return { tombstone: error.detail ?? "" };
       throw error;
     });
+  let missing: WebApiError | undefined;
   try {
     const file = await selected(version);
     if (version === undefined || !("tombstone" in file)) return { file };
@@ -19,7 +20,14 @@ export async function readFileVersion<T extends object>(
       !(error instanceof WebApiError && error.status === 404)
     )
       throw error;
+    missing = error;
   }
   const file = await selected();
+  if (
+    missing &&
+    !("tombstone" in file) &&
+    (!("version" in file) || file.version === undefined)
+  )
+    throw missing;
   return { file, notKept: "tombstone" in file ? undefined : version };
 }
