@@ -107,6 +107,8 @@ export type NowContent = {
   brief?: string;
   /** Markdown. */
   result?: string;
+  /** Plain-text notices rendered outside Markdown. */
+  notices?: readonly string[];
   elapsed?: string;
   waitingFor?: string;
   looking?: readonly string[];
@@ -131,6 +133,8 @@ export type FailedContent = {
   retrySummary?: string;
   /** Markdown. */
   result?: string;
+  /** Plain-text notices rendered outside Markdown. */
+  notices?: readonly string[];
 };
 
 export type PlannedContent = {
@@ -157,6 +161,8 @@ export type CanceledContent = {
   why?: string;
   /** Markdown. */
   result?: string;
+  /** Plain-text notices rendered outside Markdown. */
+  notices?: readonly string[];
   at?: number;
   replacement?: TaskReference & { agent: string };
   partial?: string;
@@ -527,12 +533,27 @@ function TaskMarkdown(props: ComponentProps<typeof MarkdownView>) {
   );
 }
 
+function PlainNotices({ notices }: { notices?: readonly string[] }) {
+  if (!notices?.length) return null;
+  return (
+    <>
+      {notices.map((line, index) => (
+        <p key={`${String(index)}-${line}`} dir="auto">
+          {line}
+        </p>
+      ))}
+    </>
+  );
+}
+
 function Drafts({
   result,
+  notices,
   items,
   navigate,
 }: {
   result?: string;
+  notices?: readonly string[];
   items: readonly Draft[];
   navigate: (href: string) => void;
 }) {
@@ -550,6 +571,7 @@ function Drafts({
           topDepth="first"
         />
       )}
+      <PlainNotices notices={notices} />
       {items.length > 0 && (
         <ul>
           {items.map(
@@ -880,9 +902,12 @@ export function NowView({
             {canSuggest && (
               <Suggest view={view} suggestions={content.suggestions} />
             )}
-            {(content.result || drafts.length > 0) && (
+            {(content.result ||
+              Boolean(content.notices?.length) ||
+              drafts.length > 0) && (
               <Drafts
                 result={content.result}
+                notices={content.notices}
                 items={drafts}
                 navigate={view.navigate}
               />
@@ -997,18 +1022,23 @@ export function FailedView({
   if (!content) return null;
   const failure = content.expired ? undefined : content.failure;
   const rows: Reason[] = [];
-  if (content.result)
+  if (content.result || content.notices?.length)
     rows.push({
       icon: FileText,
       label: t("web.tasks.taskPage.partialResultLabel"),
       detail: (
-        <TaskMarkdown
-          markdown={content.result}
-          variant="compact"
-          headingLevel={underTitle(view)}
-          topDepth="first"
-          className={css.reasonBody}
-        />
+        <>
+          {content.result && (
+            <TaskMarkdown
+              markdown={content.result}
+              variant="compact"
+              headingLevel={underTitle(view)}
+              topDepth="first"
+              className={css.reasonBody}
+            />
+          )}
+          <PlainNotices notices={content.notices} />
+        </>
       ),
     });
   for (const [icon, label, words] of [
@@ -1064,14 +1094,9 @@ export function DeliveredWork({
   content?: DeliveredContent;
 }) {
   if (!content) return null;
-  const notices =
-    content.notices && content.notices.length > 0 ? (
-      <>
-        {content.notices.map((line, index) => (
-          <p key={`${String(index)}-${line}`}>{line}</p>
-        ))}
-      </>
-    ) : null;
+  const notices = content.notices?.length ? (
+    <PlainNotices notices={content.notices} />
+  ) : null;
   if (content.markdown)
     return (
       <div className={css.delivered}>
@@ -1265,18 +1290,23 @@ export function CanceledView({
   const why = view.cancelReason || content.why;
   const actor = view.cancelReason ? view.scene.viewer : content.actor;
   const rows: Reason[] = [];
-  if (content.result)
+  if (content.result || content.notices?.length)
     rows.push({
       icon: FileText,
       label: t("web.tasks.taskPage.partialResultLabel"),
       detail: (
-        <TaskMarkdown
-          markdown={content.result}
-          variant="compact"
-          headingLevel={underTitle(view)}
-          topDepth="first"
-          className={css.reasonBody}
-        />
+        <>
+          {content.result && (
+            <TaskMarkdown
+              markdown={content.result}
+              variant="compact"
+              headingLevel={underTitle(view)}
+              topDepth="first"
+              className={css.reasonBody}
+            />
+          )}
+          <PlainNotices notices={content.notices} />
+        </>
       ),
     });
   else if (content.partial)

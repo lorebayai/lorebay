@@ -27,8 +27,9 @@ export function SelectedRecordPanel({
     ...new Set([
       record.fileId,
       test?.outcomeEvidence,
-      test?.evidence,
-      test && record.detail,
+      ...(test?.evidenceTombstone
+        ? []
+        : [test?.evidence, test && record.detail]),
     ]),
   ].flatMap((id) => {
     const file = id && view.files.get(id);

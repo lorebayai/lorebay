@@ -142,19 +142,22 @@ export function TaskOutline({
     const related = record.linkTo
       ? latestRecords.get(record.linkTo)
       : undefined;
-    const files = [...new Set([record.fileId, test?.evidence])].flatMap(
-      (id) => {
-        const file = id ? fileIndex.get(id) : undefined;
-        return file
-          ? [
-              fileAtVersion(
-                file,
-                record.kind === "file" ? record.revision : undefined,
-              ),
-            ]
-          : [];
-      },
-    );
+    const files = [
+      ...new Set([
+        record.fileId,
+        ...(test?.evidenceTombstone ? [] : [test?.evidence]),
+      ]),
+    ].flatMap((id) => {
+      const file = id ? fileIndex.get(id) : undefined;
+      return file
+        ? [
+            fileAtVersion(
+              file,
+              record.kind === "file" ? record.revision : undefined,
+            ),
+          ]
+        : [];
+    });
     const canSuggest =
       scene.canSuggest && !scene.terminal && record.kind !== "break";
     return (

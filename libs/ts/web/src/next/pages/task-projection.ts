@@ -593,9 +593,12 @@ function resultText(
 ) {
   if (!result) return undefined;
   const sections: string[] = [];
-  if (result.deliverables.length > 0) {
+  const deliverables = result.deliverables.filter(
+    (item) => !("tombstone" in item),
+  );
+  if (deliverables.length > 0) {
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${result.deliverables.map((item) => formatDeliverable(t, item, clock)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${deliverables.map((item) => formatDeliverable(t, item, clock)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
@@ -603,10 +606,11 @@ function resultText(
       `## ${t("web.tasks.taskPage.sectionDecisions")}\n\n${result.decisions.map((item) => formatDecision(t, item)).join("\n")}`,
     );
   }
-  if (result.verified.length > 0) {
+  const verified = result.verified.filter((item) => !item.evidence_tombstone);
+  if (verified.length > 0) {
     const count = result.verified_count ? `${result.verified_count}\n\n` : "";
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${result.verified.map((item) => formatVerified(t, item, clock)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${verified.map((item) => formatVerified(t, item, clock)).join("\n")}`,
     );
   }
   if (result.open.length > 0) {
@@ -627,6 +631,28 @@ function resultText(
   }
   if (sections.length > 0) return sections.join("\n\n");
   return result.headline?.trim() || undefined;
+}
+
+function resultNotices(
+  t: Translate,
+  result: TaskResult | null,
+  clock?: TaskClock,
+): string[] {
+  if (!result) return [];
+  const deliverables = result.deliverables
+    .filter(
+      (item): item is Extract<typeof item, { tombstone: string }> =>
+        "tombstone" in item,
+    )
+    .map((item) =>
+      plainLine(
+        `${item.key} — ${clock ? fileTombstoneText(t, item, clock) : item.tombstone}`,
+      ),
+    );
+  const verified = result.verified
+    .filter((item) => Boolean(item.evidence_tombstone))
+    .map((item) => formatVerified(t, item, clock).replace(/^- /u, ""));
+  return [...deliverables, ...verified];
 }
 
 /** A finished result's words, without what its page shows elsewhere. */
@@ -827,11 +853,18 @@ function taskContent(
   checkpoints: readonly TaskCheckpoint[],
   {
     result,
+    notices,
     hrefs,
     reader,
-  }: { result?: string; hrefs?: TaskLinkHrefs; reader?: string },
+  }: {
+    result?: string;
+    notices?: readonly string[];
+    hrefs?: TaskLinkHrefs;
+    reader?: string;
+  },
 ): TaskPageViewProps["content"] {
   const actor = stateActor(t, task, reader);
+  const plainNotices = notices?.length ? notices : undefined;
   switch (task.state) {
     case "planned":
       return { planned: plannedContent(t, task, hrefs, reader) };
@@ -841,6 +874,7 @@ function taskContent(
         now: {
           ...latestCheckpoint(t, reader, task, checkpoints),
           result,
+          notices: plainNotices,
           drafts: task.files.map((file) => {
             const record = taskFile(file, task);
             const { id, title, kind, size, host, url } = record;
@@ -861,6 +895,7 @@ function taskContent(
           needs: task.failure?.needs ?? undefined,
           next: task.failure?.next ?? undefined,
           result,
+          notices: plainNotices,
         },
       };
     case "canceled":
@@ -872,6 +907,7 @@ function taskContent(
           why: task.cancel_reason?.words ?? task.state_reason ?? undefined,
           sideEffect: task.side_effects ?? undefined,
           result,
+          notices: plainNotices,
         },
       };
   }
@@ -1410,6 +1446,7 @@ export function projectTask(
     content: {
       ...taskContent(t, task, checkpoints, {
         result: resultText(t, result, clock),
+        notices: resultNotices(t, result, clock),
         hrefs: linkHrefs,
         reader,
       }),
