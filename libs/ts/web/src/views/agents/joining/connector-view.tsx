@@ -48,7 +48,7 @@ export function ConnectorView(props: ConnectorViewProps) {
       <dl className={styles.values}>
         <dt>{diagrams.nameLabel}</dt>
         <dd>
-          <CopyValue value={name} label={t("web.agents.join.copyName")} />
+          <CopyValue value={name} label={t("web.connectAi.join.copyName")} />
         </dd>
         {address !== undefined && (
           <>
@@ -56,7 +56,7 @@ export function ConnectorView(props: ConnectorViewProps) {
             <dd>
               <CopyValue
                 value={address}
-                label={t("web.agents.join.copyAddress")}
+                label={t("web.connectAi.join.copyAddress")}
                 defaultState={addressCopied ? "copied" : "idle"}
               />
             </dd>

@@ -24,7 +24,7 @@ export {
   newIdempotencyKey,
   WebApiError,
 } from "./caller";
-export { getConfig, type Config } from "./config";
+export { checkConfig, getConfig, getHostConfig, type Config } from "./config";
 export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";
 export { announceDeleted, type DeletedNotice } from "./deleted-notice";

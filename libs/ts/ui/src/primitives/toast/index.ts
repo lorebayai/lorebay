@@ -1,5 +1,6 @@
 export {
   createToaster,
+  LongToastDuration,
   Toast,
   type ToastProps,
   ToastRegion,

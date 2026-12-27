@@ -22,6 +22,7 @@ import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
 import type { RecordPinState } from "../../server/record-pin-read";
 import { refreshPage } from "../../shell/navigation";
+import { useWebSettings } from "../../shell/web-settings";
 import {
   sceneRouteHref,
   type SceneNavigation,
@@ -75,16 +76,17 @@ function zoomName(zoom: TaskLiveAddress["zoom"]): LiveViewChoice["zoom"] {
 }
 
 function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
+  const clockMs = useWebSettings().live.clockMs;
   const [now, setNow] = useState(clock.now);
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => {
       setNow(Date.now());
-    }, 60_000);
+    }, clockMs);
     return () => {
       clearInterval(timer);
     };
-  }, [running]);
+  }, [clockMs, running]);
   return useMemo(
     () => ({ ...clock, now: Math.max(now, clock.now) }),
     [clock, now],

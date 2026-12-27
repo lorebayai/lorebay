@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
+import { useWebSettings } from "../../../../shell/web-settings";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Button } from "@lorebay/ui/button";
@@ -549,7 +550,7 @@ function Roster({
       : undefined;
   const format = useFormats();
   const isMatch = (name: string) => matchesFoldedText(name, address.query);
-  const pageSize = 20;
+  const pageSize = useWebSettings().lists.rows;
 
   function matching(values: FilterSelections) {
     const former = !personal && values.access?.at(-1) === "Former";

@@ -50,6 +50,8 @@ pub struct AdvancedCapacity {
     pub exports_at_once: Option<i64>,
     /// The unknown arguments an MCP refusal names, 1 to 100; 16 by default.
     pub unknown_fields_named: Option<i64>,
+    /// IDs in a people filter, Feed read or preview batch, 100 to 500; 100 by default.
+    pub filter_ids: Option<i64>,
     pub retry_after: RetryAfterCapacity,
     pub proxy: ProxyCapacity,
 }
@@ -235,6 +237,7 @@ impl Capacity {
         lorebay_core::CapacityConfig::builder()
             .previews_at_once(self.previews_at_once)
             .exports_at_once(self.advanced.exports_at_once)
+            .filter_ids(self.advanced.filter_ids)
             .build()
     }
 

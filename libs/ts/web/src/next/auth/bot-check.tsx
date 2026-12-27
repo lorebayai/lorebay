@@ -13,6 +13,7 @@ import {
 } from "react";
 import type { Capabilities } from "../../api/discovery";
 import { languageVendorCodes } from "../../language-options";
+import { useWebSettings } from "../../shell/web-settings";
 import {
   AccountAlert,
   type AuthChallenge,
@@ -64,9 +65,12 @@ const scripts: Record<Provider, string> = {
   hcaptcha: "https://js.hcaptcha.com/1/api.js",
 };
 const loads = new Map<Provider, Promise<Widget>>();
-const answerTimeout = 15_000;
 
-function load(provider: Provider, nonce: string): Promise<Widget> {
+function load(
+  provider: Provider,
+  nonce: string,
+  answerTimeoutMs: number,
+): Promise<Widget> {
   const running = loads.get(provider);
   if (running) return running;
   const script = document.createElement("script");
@@ -78,7 +82,7 @@ function load(provider: Provider, nonce: string): Promise<Widget> {
     ...(provider === "hcaptcha" && { recaptchacompat: "off" }),
   }).toString();
   const promise = new Promise<Widget>((resolve, reject) => {
-    const timeout = window.setTimeout(failed, answerTimeout);
+    const timeout = window.setTimeout(failed, answerTimeoutMs);
     function failed() {
       window.clearTimeout(timeout);
       script.remove();
@@ -159,6 +163,7 @@ function BotCheckWidget({
   heldRef: RefObject<HeldPress | null>;
   drop: () => void;
 }) {
+  const botCheckWaitMs = useWebSettings().forms.botCheckWaitMs;
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -206,7 +211,7 @@ function BotCheckWidget({
       setRetried(undefined);
     }
 
-    void load(provider, providerNonce)
+    void load(provider, providerNonce, botCheckWaitMs)
       .then((sdk) => {
         if (!active) return;
         const vendor = languageVendorCodes[locale];
@@ -253,6 +258,7 @@ function BotCheckWidget({
   }, [
     answer,
     attempt,
+    botCheckWaitMs,
     drop,
     locale,
     nonce,
@@ -289,11 +295,11 @@ function BotCheckWidget({
     const timeout = window.setTimeout(() => {
       drop();
       setFailure({ answer });
-    }, answerTimeout);
+    }, botCheckWaitMs);
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [answer, drop, state]);
+  }, [answer, botCheckWaitMs, drop, state]);
 
   useLayoutEffect(() => {
     if (failed || state === "refused") onFail(answer);

@@ -1,8 +1,11 @@
-import { Fragment } from "react";
+"use client";
+
+import { Fragment, useContext } from "react";
 import { useTranslations } from "#translator";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
 import { diffLines, type LineRow } from "./diff";
+import { DiffCells } from "./diff-context";
 import { DiffMark } from "./diff-body";
 import styles from "./diff-view.module.css";
 
@@ -58,8 +61,9 @@ export function PlainTextDiff({
   className,
 }: PlainTextDiffProps) {
   const t = useTranslations();
+  const diffCells = useContext(DiffCells);
   const blankLineLabel = t("ui.diffView.diffView.blankLine");
-  const rows = diffLines(before, after);
+  const rows = diffLines(before, after, diffCells);
   const beforeSide = side === "before";
 
   return (

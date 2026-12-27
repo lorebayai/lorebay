@@ -311,7 +311,10 @@ async fn read_device_target(
         .build()
         .read_by_user_hash(&sha256_hex(normalized.expose()))
         .await?;
-    if let Some(row) = row.as_ref().filter(|row| row.fresh_challenge.is_some()) {
+    if let Some(row) = row
+        .as_ref()
+        .filter(|row| row.fresh_challenge.is_some() && row.account_id == Some(caller.account_id))
+    {
         if row.status != DeviceStatus::Pending.as_str() {
             return Err(DeviceError::InvalidUserCode);
         }
@@ -328,7 +331,9 @@ async fn read_device_target(
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let row = row
         .filter(|row| {
-            wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
+            row.fresh_challenge.is_none()
+                && wire_time(row.expires_at) > now
+                && row.status == DeviceStatus::Pending.as_str()
         })
         .ok_or(DeviceError::InvalidUserCode)?;
     let read_tx = begin_read(database).await?;
@@ -353,7 +358,9 @@ pub(crate) async fn decide_device_request(
         .build()
         .read_by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
         .await?;
-    if let Some(row) = row.filter(|row| row.fresh_challenge.is_some()) {
+    if let Some(row) =
+        row.filter(|row| row.fresh_challenge.is_some() && row.account_id == Some(person.account_id))
+    {
         let key = state
             .identity
             .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);

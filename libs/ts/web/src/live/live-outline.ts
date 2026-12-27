@@ -6,6 +6,7 @@ import {
   taskPresence,
 } from "../api/outlines";
 import { isUnansweredStatus } from "../shell/action-result";
+import { defaultWebSettings } from "../web-settings";
 
 export type Outline = z.output<typeof taskOutline>;
 type RecordRow = Outline["objects"][number];
@@ -248,7 +249,11 @@ export function arrivalCount(
   return chapters + new Set(records.map(recordKey)).size;
 }
 
-export function outlineClient(page: LiveOutlinePage, base: string) {
+export function outlineClient(
+  page: LiveOutlinePage,
+  base: string,
+  rows: number = defaultWebSettings.lists.rows,
+) {
   async function read(
     route: "outlines" | "presence",
     fields: Record<string, string>,
@@ -256,9 +261,9 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
   ) {
     const url = new URL(`${base}/web/${route}`);
     url.search = new URLSearchParams({
-      namespace: page.namespace,
-      space: page.space,
-      task: page.key,
+      namespace: page.namespaceId,
+      space: page.spaceId,
+      task: page.task,
       ...fields,
     }).toString();
     const response = await fetch(url, {
@@ -291,7 +296,7 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
     signal: AbortSignal,
     pages = Infinity,
   ) {
-    const args = { order, limit: "20", ...fields };
+    const args = { order, limit: String(rows), ...fields };
     let answer = await get(args, signal);
     const seen = new Set<string>();
     for (

@@ -13,6 +13,7 @@ use lorebay_core::{
 };
 use lorebay_storage::{Scope, ScopeKind};
 
+use super::declined_duplicates::RefuseReadTarget;
 use super::goals::input as goal_input;
 use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, org_member, page,
@@ -26,6 +27,69 @@ const MINE: (DoneLatelyGoals, Option<&str>) = (DoneLatelyGoals::Mine, None);
 async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
     with_sqlite(async |fixture, _| run(fixture).await).await;
+}
+
+#[tokio::test]
+async fn latest_results_apply_read_filter() {
+    databases(assert_latest_results_read_filter).await;
+}
+
+async fn assert_latest_results_read_filter(f: &Fixture) {
+    f.space().await;
+    add_space(f, "Ops").await;
+    finished(f, "team", "Team work").await;
+    finished(f, "ops", "Ops work").await;
+    let all = list_latest_results(&f.state, &f.person, named(None, None), page())
+        .await
+        .unwrap();
+    let team = all
+        .items
+        .iter()
+        .find(|item| item.space.slug == "team")
+        .unwrap();
+    let file = team
+        .files
+        .iter()
+        .find_map(|item| match item {
+            ResultDeliverable::File(file) => Some(file),
+            ResultDeliverable::Tombstone(_) => None,
+        })
+        .unwrap();
+    let team_space = team.space.id.clone();
+    for target in [file.file.id.clone(), team_space] {
+        assert_latest_files_hidden(f, target).await;
+    }
+}
+
+async fn assert_latest_files_hidden(f: &Fixture, target: String) {
+    let state = refused_file_state(f, target);
+    for space in [None, Some("team")] {
+        let filtered = list_latest_results(&state, &f.person, named(space, None), page())
+            .await
+            .unwrap();
+        let team = filtered
+            .items
+            .iter()
+            .find(|item| item.space.slug == "team")
+            .unwrap();
+        assert!(team.files.is_empty());
+        let ops = filtered.items.iter().find(|item| item.space.slug == "ops");
+        assert_eq!(
+            ops.map(|item| !item.files.is_empty()),
+            space.is_none().then_some(true)
+        );
+    }
+}
+
+fn refused_file_state(f: &Fixture, target: String) -> lorebay_core::LibraryState {
+    f.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_file",
+            target,
+            agent_only: false,
+        })),
+        ..Gates::default()
+    })
 }
 
 #[tokio::test]
