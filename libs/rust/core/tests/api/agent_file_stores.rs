@@ -954,12 +954,18 @@ async fn assert_version_history(store: &StoreFixture, state: &LibraryState, file
         serde_json::to_value(read(Some(1)).await.unwrap()).unwrap()
     );
     assert_eq!(versions[1]["number"], 1);
-    assert_eq!(versions[1]["tombstone"], "File version deleted.");
+    assert!(
+        versions[1]["tombstone"]
+            .as_str()
+            .unwrap()
+            .starts_with("v1 deleted · ")
+    );
     assert_eq!(versions[1]["tombstone_code"], "file_gone.deleted");
+    assert_eq!(versions[1]["tombstone_values"]["version"], 1);
     assert!(versions[1]["tombstone_values"]["at"].is_string());
     assert_eq!(
         versions[1]["tombstone_values"].as_object().unwrap().len(),
-        1
+        2
     );
     assert!(matches!(read(Some(3)).await, Err(AgentFileError::NotFound)));
 }
@@ -1601,7 +1607,7 @@ async fn delete_file_and_task_purge_bytes_by_row() {
                 if tombstone.key == a.key
                     && tombstone.name == "a.txt"
                     && tombstone.role == TombstoneDeliverableRole::Requested
-                    && tombstone.tombstone.starts_with("deleted by ")
+                    && tombstone.tombstone.starts_with("v1 deleted by ")
         ));
         state
             .run_write(async |write| delete_task(write, &fixture.person, target(&second)).await)
@@ -2964,10 +2970,14 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
                 if tombstone.key == supporting_key
                     && tombstone.name == "partner-rollout-matrix.csv"
                     && tombstone.role == TombstoneDeliverableRole::Supporting
-                    && tombstone.tombstone.starts_with("deleted by ")
+                    && tombstone.tombstone.starts_with("v1 deleted by ")
                     && tombstone.tombstone_code == "file_gone.deleted"
-                    && tombstone.tombstone_values.get("by").and_then(serde_json::Value::as_str)
+                    && tombstone.tombstone_values.get("by").and_then(Value::as_str)
                         == Some("alice")
+                    && tombstone.tombstone_values.get("by_id").and_then(Value::as_str)
+                        == Some(fixture.person.person_id())
+                    && tombstone.tombstone_values.get("version").and_then(Value::as_u64)
+                        == Some(1)
         ));
         assert!(matches!(
             &deliverables[1],
@@ -2977,11 +2987,94 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
                     && tombstone.role == TombstoneDeliverableRole::Link
                     && tombstone.tombstone.starts_with("deleted by ")
                     && tombstone.tombstone_code == "file_gone.deleted"
-                    && tombstone.tombstone_values.get("by").and_then(serde_json::Value::as_str)
+                    && tombstone.tombstone_values.get("by").and_then(Value::as_str)
                         == Some("alice")
+                    && tombstone.tombstone_values.get("by_id").and_then(Value::as_str)
+                        == Some(fixture.person.person_id())
+                    && !tombstone.tombstone_values.contains_key("version")
         ));
     })
     .await;
+}
+
+#[tokio::test]
+async fn deleted_deliverable_names_version_and_current_person() {
+    with_sqlite(async |fixture, _| assert_deleted_deliverable_after_rename(fixture).await).await;
+    with_postgres(assert_deleted_deliverable_after_rename).await;
+}
+
+async fn assert_deleted_deliverable_after_rename(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Renamed deleter tombstone").await;
+    let file_key = store_supporting_file(fixture, &fixture.streams, &task, "notes.txt", b"hello\n")
+        .await
+        .key;
+    let _ = finish_and_delete_keys(fixture, &task, &[&file_key]).await;
+    let stored = fixture
+        .database
+        .query_one(
+            &Query::select()
+                .column(Alias::new("tombstone_values"))
+                .from(Alias::new("space_task_result_deliverable"))
+                .and_where(Expr::col(Alias::new("deleted_name")).eq("notes.txt"))
+                .to_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let raw: Value = stored.try_get("", "tombstone_values").unwrap();
+    assert_eq!(raw["by_id"], fixture.person.person_id());
+    assert_eq!(raw["version"], 1);
+    assert!(raw.get("by").is_none());
+    let person_id = Uuid::parse_str(fixture.person.person_id()).unwrap();
+    fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_person"))
+                .value(Alias::new("name"), "Dana Chen")
+                .and_where(Expr::col(Alias::new("id")).eq(person_id))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_renamed_deliverable_tombstone(fixture, &task.key).await;
+}
+
+async fn assert_renamed_deliverable_tombstone(fixture: &Fixture, task_key: &str) {
+    let read = read_task(&fixture.state, &fixture.person, SPACE, task_key, None)
+        .await
+        .unwrap();
+    let deliverables = &read.task.result.as_ref().unwrap().deliverables;
+    assert_eq!(deliverables.len(), 1);
+    let ResultDeliverable::Tombstone(tombstone) = &deliverables[0] else {
+        panic!("expected tombstone deliverable");
+    };
+    assert!(
+        tombstone
+            .tombstone
+            .starts_with("v1 deleted by Dana Chen · ")
+    );
+    assert!(!tombstone.tombstone.contains("alice"));
+    assert_eq!(tombstone.tombstone_code, "file_gone.deleted");
+    assert_eq!(
+        tombstone.tombstone_values.get("by").and_then(Value::as_str),
+        Some("Dana Chen")
+    );
+    assert_eq!(
+        tombstone
+            .tombstone_values
+            .get("by_id")
+            .and_then(Value::as_str),
+        Some(fixture.person.person_id())
+    );
+    assert_eq!(
+        tombstone
+            .tombstone_values
+            .get("version")
+            .and_then(Value::as_u64),
+        Some(1)
+    );
 }
 
 #[tokio::test]

@@ -23,7 +23,7 @@ use lorebay_types::{Clock, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -929,8 +929,14 @@ pub(super) async fn resolve_file_version(
     let scopes = file_scopes(parent.tenant_id, parent);
     let tombstones = covering_tombstones(tx, &scopes).await?;
     if let Some(tombstone) = pick_tombstone(&scopes, &tombstones) {
+        let version = selected
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| *n > 0);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(gone_code(tombstone.cause), &Map::new()),
+            tombstone: gone_line(
+                gone_code(tombstone.cause),
+                &erased_values(version, Some(tombstone.created_at)),
+            ),
         });
     }
     if parent.link_address.is_some() && selected.is_none() {
@@ -961,7 +967,7 @@ pub(super) async fn erased_version(
     Ok(version_erasure(tx, row)
         .await?
         .map(|(tombstone_code, erased_at)| {
-            let tombstone_values = erased_values(erased_at);
+            let tombstone_values = erased_values(Some(number), erased_at);
             ErasedFileVersion {
                 number,
                 tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
@@ -1602,18 +1608,30 @@ async fn purge_deliverable_references(
         .references_to_files(file_ids, version, limit + 1)
         .await
         .map_err(storage_db)?;
-    let remaining = references.get(limit as usize).map(|(file, _)| *file);
+    let remaining = references.get(limit as usize).map(|(file, _, _)| *file);
     references.truncate(limit as usize);
-    let ids = references.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
     if kind == ScopeKind::Tenant {
+        let ids = references
+            .into_iter()
+            .map(|(_, id, _)| id)
+            .collect::<Vec<_>>();
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
-        let values = erased_values(at);
-        let values = (!values.is_empty()).then_some(Value::Object(values));
-        deliverables
-            .tombstone_ids(&ids, gone_code(rule.cause), values)
-            .await
-            .map_err(storage_db)?;
+        let mut by_version: BTreeMap<Option<i64>, Vec<Uuid>> = BTreeMap::new();
+        for (_, id, file_version) in references {
+            by_version.entry(file_version).or_default().push(id);
+        }
+        for (file_version, ids) in by_version {
+            let version = file_version
+                .and_then(|number| u64::try_from(number).ok())
+                .filter(|number| *number > 0);
+            let values = erased_values(version, at);
+            let values = (!values.is_empty()).then_some(Value::Object(values));
+            deliverables
+                .tombstone_ids(&ids, gone_code(rule.cause), values)
+                .await
+                .map_err(storage_db)?;
+        }
     }
     Ok(remaining)
 }
@@ -1801,9 +1819,13 @@ pub(super) async fn check_scopes<C: ConnectionTrait>(
     db: &C,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
-    if let Some((code, _)) = version_erasure(db, row).await? {
+    if let Some((code, erased_at)) = version_erasure(db, row).await? {
+        let version = row
+            .version_number
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| *n > 0);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(&code, &Map::new()),
+            tombstone: gone_line(&code, &erased_values(version, erased_at)),
         });
     }
     Ok(())

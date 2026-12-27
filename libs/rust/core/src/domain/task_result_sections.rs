@@ -13,9 +13,10 @@ use uuid::Uuid;
 use super::agent_file_stores::file_scopes;
 use super::agent_files::link_person_names;
 use super::agent_names::agent_names_for_reader;
-use super::file_gone::{FILE_GONE_DELETED, erased_values, gone_line};
+use super::file_gone::{FILE_GONE_DELETED, FILE_GONE_ERASED, erased_values, gone_line};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::people::people_names;
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
 use super::task_input::validate_one_line;
 use super::task_passages::ResolvedPassage;
@@ -948,6 +949,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
     let versions = load_snapshot_versions(connection, &rows).await?;
     let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
+    let by_people = load_deliverable_people(connection, tenant_id, &rows).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
     let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
@@ -975,11 +977,32 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 ResultDeliverable::File(Box::new(summary))
             }
         } else {
-            tombstone_deliverable(row)?
+            tombstone_deliverable(row, &by_people)?
         };
         map.entry(result_id).or_default().push(entry);
     }
     Ok(map)
+}
+
+async fn load_deliverable_people<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    rows: &[space_task_result_deliverable::Model],
+) -> Result<HashMap<String, String>, DbErr> {
+    let by_ids: Vec<String> = rows
+        .iter()
+        .filter(|row| {
+            row.file_id.is_none() && row.tombstone_code.as_deref() != Some(FILE_GONE_ERASED)
+        })
+        .filter_map(|row| row.tombstone_values.as_ref()?.get("by_id")?.as_str())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if by_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    people_names(connection, tenant_id, &by_ids).await
 }
 
 async fn load_snapshot_versions(
@@ -1036,7 +1059,11 @@ fn covered_deliverable(
     tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
 ) -> Result<ResultDeliverable, TaskError> {
     let (code, erased_at) = tombstone.unwrap_or((FILE_GONE_DELETED, None));
-    let values = erased_values(erased_at);
+    let version = row
+        .file_version_number
+        .and_then(|number| u64::try_from(number).ok())
+        .filter(|number| *number > 0);
+    let values = erased_values(version, erased_at);
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         short_link: None,
@@ -1050,17 +1077,28 @@ fn covered_deliverable(
 
 fn tombstone_deliverable(
     row: space_task_result_deliverable::Model,
+    by_people: &HashMap<String, String>,
 ) -> Result<ResultDeliverable, TaskError> {
     let code = row
         .tombstone_code
         .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone code"))?;
-    let values = row
+    let mut values = row
         .tombstone_values
         .and_then(|value| match value {
             Value::Object(map) => Some(map),
             _ => None,
         })
         .unwrap_or_default();
+    values.remove("by");
+    if code == FILE_GONE_ERASED {
+        values.remove("by_id");
+    } else if let Some(name) = values
+        .get("by_id")
+        .and_then(Value::as_str)
+        .and_then(|id| by_people.get(id))
+    {
+        values.insert("by".to_owned(), Value::String(name.clone()));
+    }
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         short_link: None,

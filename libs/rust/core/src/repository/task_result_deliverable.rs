@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, RelationTrait, UpdateMany,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -64,14 +66,29 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         &self,
         file_ids: &[Uuid],
         tombstone_code: &str,
-        tombstone_values: Option<Value>,
+        base_values: &Map<String, Value>,
         deleted_name: Option<&str>,
     ) -> Result<(), DbErr> {
         for chunk in file_ids.chunks(RESULT_BATCH) {
-            tombstone_update(tombstone_code, tombstone_values.clone(), deleted_name)
+            let rows = Entity::find()
+                .select_only()
+                .columns([Column::Id, Column::FileVersionNumber])
                 .filter(Column::FileId.is_in(chunk.iter().copied()))
-                .exec(self.connection)
+                .into_tuple::<(Uuid, Option<i64>)>()
+                .all(self.connection)
                 .await?;
+            let mut by_version: BTreeMap<Option<i64>, Vec<Uuid>> = BTreeMap::new();
+            for (id, version) in rows {
+                by_version.entry(version).or_default().push(id);
+            }
+            for (version, ids) in by_version {
+                let values = with_version(base_values, version);
+                let values = (!values.is_empty()).then_some(Value::Object(values));
+                tombstone_update(tombstone_code, values, deleted_name)
+                    .filter(Column::Id.is_in(ids))
+                    .exec(self.connection)
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -94,13 +111,13 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         file_ids: &[Uuid],
         version: Option<i64>,
         limit: u64,
-    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+    ) -> Result<Vec<(Uuid, Uuid, Option<i64>)>, DbErr> {
         if file_ids.is_empty() {
             return Ok(Vec::new());
         }
         Entity::find()
             .select_only()
-            .columns([Column::FileId, Column::Id])
+            .columns([Column::FileId, Column::Id, Column::FileVersionNumber])
             .filter(Column::FileId.is_in(file_ids.iter().copied()))
             .apply_if(version, |query, number| {
                 query.filter(Column::FileVersionNumber.eq(number))
@@ -116,6 +133,17 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     pub async fn delete_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
         delete_by_uuid_batched::<Entity, _>(self.connection, Column::Id, ids).await
     }
+}
+
+fn with_version(base: &Map<String, Value>, version: Option<i64>) -> Map<String, Value> {
+    let mut values = base.clone();
+    if let Some(number) = version
+        .and_then(|v| u64::try_from(v).ok())
+        .filter(|v| *v > 0)
+    {
+        values.insert("version".to_owned(), Value::Number(number.into()));
+    }
+    values
 }
 
 fn tombstone_update(

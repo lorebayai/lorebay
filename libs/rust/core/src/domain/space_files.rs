@@ -469,7 +469,7 @@ impl FileVersion {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
-            let tombstone_values = erased_values(erased_at);
+            let tombstone_values = erased_values(Some(number), erased_at);
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
                 tombstone: gone_line(code, &tombstone_values).english(),

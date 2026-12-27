@@ -545,21 +545,20 @@ async fn tombstone_deleted_deliverable(
     person_id: Uuid,
     at_millis: i64,
 ) -> Result<(), AgentFileError> {
-    let person_id = person_id.to_string();
-    let names = people_names(tx, &file.tenant_id.to_string(), from_ref(&person_id)).await?;
     let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
     let mut values = serde_json::Map::new();
     values.insert("at".to_owned(), serde_json::Value::String(at));
-    if let Some(person) = names.get(&person_id) {
-        values.insert("by".to_owned(), serde_json::Value::String(person.clone()));
-    }
+    values.insert(
+        "by_id".to_owned(),
+        serde_json::Value::String(person_id.to_string()),
+    );
     crate::repository::TaskResultDeliverableRepository::builder()
         .connection(tx)
         .build()
         .tombstone_for_files(
             from_ref(&file.id),
             FILE_GONE_DELETED,
-            Some(serde_json::Value::Object(values)),
+            &values,
             Some(&file_display_name(file)),
         )
         .await?;
