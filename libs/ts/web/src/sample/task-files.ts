@@ -1,4 +1,4 @@
-import { taskFileMedia } from "@lorebay/ui/story-data";
+import { taskFileMedia, world } from "@lorebay/ui/story-data";
 import {
   docs,
   faq,
@@ -22,6 +22,7 @@ export const fileStates = {
   mixed: "Mixed file kinds",
   none: "No files",
   panel: "In the Tasks panel",
+  "person-added": "A file added by a person",
 };
 
 export type FileState = keyof typeof fileStates;
@@ -275,7 +276,13 @@ export function recordsFor(
           file.id === "faq" ? { ...file, place: "a9" } : file,
         )
       : files;
-  const scoped = placed.map((file) => ({ ...file, ...scope }));
+  const scoped = placed.map((file) => ({
+    ...file,
+    ...scope,
+    ...(state === "person-added" && file.id === linkCheck.id
+      ? { addedBy: world.me.name, summary: "" }
+      : {}),
+  }));
   return long
     ? scoped.map((file) => ({
         ...file,

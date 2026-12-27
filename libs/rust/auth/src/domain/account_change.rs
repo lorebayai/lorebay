@@ -1,6 +1,5 @@
 use std::future::ready;
 use std::slice::from_ref;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::stream::{self, StreamExt};
@@ -25,8 +24,6 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
 use crate::repository::account_person::AccountPersonRepository;
 
-const POLL_INTERVAL: Duration = Duration::from_secs(30);
-
 pub(crate) async fn run_job(context: &JobContext) -> Result<()> {
     let state = crate::state(context.parts())?;
     loop {
@@ -44,7 +41,7 @@ pub(crate) async fn run_job(context: &JobContext) -> Result<()> {
             biased;
             () = context.stopped() => return Ok(()),
             () = state.identity.account_changes.notified() => {}
-            () = sleep(POLL_INTERVAL) => {}
+            () = sleep(state.settings.account_changes) => {}
         }
     }
 }

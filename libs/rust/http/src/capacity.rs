@@ -12,6 +12,7 @@ use crate::DEFAULT_WRITE_REPLAY;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub accept_retry: Option<DurationText>,
     /// The time to answer a call, counted from the end of its body, `1s` to `10m`; `30s` by default.
     pub request_timeout: Option<DurationText>,
     /// The time for a short call, such as a token or an account change, at most `request_timeout`; the smaller of `10s` and that by default.
@@ -43,6 +44,8 @@ pub struct CapacityConfig {
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct HttpLimits {
+    #[builder(default = Duration::from_millis(100))]
+    pub accept_retry: Duration,
     /// The time to answer a call, counted from the end of its body.
     #[builder(default = DEFAULT_REQUEST_TIMEOUT)]
     pub request_timeout: Duration,
@@ -135,7 +138,7 @@ impl CapacityConfig {
             RETRY_BUSY_RANGE,
         );
         let pages = self.check_pages(&mut advanced.group("pages"));
-        let limits = HttpLimits::builder()
+        let mut limits = HttpLimits::builder()
             .request_timeout(request.value)
             .body_limit(body_limit)
             .body_idle(body_idle)
@@ -144,6 +147,7 @@ impl CapacityConfig {
             .retry_busy(retry_busy.value)
             .pages(pages)
             .build();
+        self.check_paces(group, &mut limits);
         let settings = HttpSettings::builder()
             .limits(limits)
             .quick_request_timeout(quick.value)
@@ -254,3 +258,15 @@ const PAGE_RANGE: RangeInclusive<u16> = 1..=100;
 const LARGEST_PAGE_RANGE: RangeInclusive<u16> = 100..=500;
 const WRITE_REPLAY_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(86_400)..=Duration::from_secs(365 * 86_400);
+
+impl CapacityConfig {
+    /// Checks the pace keys in the server capacity tables.
+    fn check_paces(&self, group: &mut Group<'_>, settings: &mut HttpLimits) {
+        group.group("advanced").group("paces").durations([(
+            "accept_retry",
+            self.accept_retry.as_ref(),
+            &mut settings.accept_retry,
+            Duration::from_millis(10)..=Duration::from_secs(5),
+        )]);
+    }
+}

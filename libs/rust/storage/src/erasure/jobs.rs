@@ -30,7 +30,6 @@ use crate::{
     PurgeFunction, PurgeRequest, Scope, Settings, StorageError,
 };
 
-const PURGE_INTERVAL: Duration = Duration::from_secs(1);
 // A claim outlasts the delete and the write it covers, so no second process takes live work.
 const LEAST_CLAIM_TIME: Duration = Duration::from_secs(20);
 const SPLIT_ROWS: u64 = 10_000;
@@ -46,6 +45,7 @@ pub struct PurgeJob {
     overdue: Counter<u64>,
     alerted: Arc<Mutex<HashSet<Uuid>>>,
     storage_timeout: Duration,
+    pace: Duration,
 }
 
 impl PurgeJob {
@@ -66,6 +66,7 @@ impl PurgeJob {
             overdue: meter.u64_counter("lorebay.storage.purge.overdue").build(),
             alerted: Arc::new(Mutex::new(HashSet::new())),
             storage_timeout: settings.storage_timeout,
+            pace: settings.purge,
         }
     }
 }
@@ -87,7 +88,7 @@ impl Job for PurgeJob {
         let tick_context = context.clone();
         async move {
             let mut journal_after = None;
-            every(context, PURGE_INTERVAL, async move || {
+            every(context, self.pace, async move || {
                 let context = tick_context.clone();
                 let job = job.clone();
                 job.run_round(&context, &mut journal_after)

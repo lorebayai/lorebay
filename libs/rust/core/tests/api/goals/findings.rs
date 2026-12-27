@@ -2,16 +2,16 @@ use std::sync::Arc;
 
 use lorebay_core::{
     Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind, GoalDirection, GoalError,
-    GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding, NewGoalCheck,
+    GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NamedSpace, NewFinding, NewGoalCheck,
     NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole, add_finding, add_space_member,
-    change_goal, list_goals, read_finding, read_space, remove_agent, remove_space_member,
-    reopen_goal, set_goal,
+    change_goal, list_goals, read_finding, read_returned_failed, read_space, remove_agent,
+    remove_space_member, reopen_goal, set_goal,
 };
 
 use super::health::tick;
 use super::pursuit::{arrivals, assert_refused, at, clocked, drop_key, pursue, read, release};
 use super::*;
-use crate::helpers::change_space_member_role;
+use crate::helpers::{change_space_member_role, page};
 use crate::task_claims::StepClock;
 
 const DAY: u64 = 24 * 3600;
@@ -319,6 +319,32 @@ async fn add_finding_sets_a_judgment_check_only_by_its_decider() {
         let decided = record(&t, &t.ana, "C-1", pass()).await;
         assert_eq!(decided.check.state, "passed");
         assert_eq!(decided.say, "C-1 · ana decided it's ready · Dec 1");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returned_failed_counts_only_state_setting_findings_in_each_period() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![judgment(&t.ana)]).await;
+        record(&t, &t.ana, "C-1", fail()).await;
+        t.clock.advance(30 * DAY);
+        record(&t, &t.quill, "C-1", fail()).await;
+
+        let space = NamedSpace {
+            slug_or_id: Some(SPACE),
+            id: None,
+        };
+        let figure = read_returned_failed(&t.state, &t.ana, space, (Some("UTC"), page()))
+            .await
+            .unwrap();
+        let [goal] = figure.page.items.as_slice() else {
+            panic!("expected a single goal")
+        };
+        assert!(goal.goal.is_some());
+        assert_eq!(goal.periods[0].checks_failed, 1);
+        assert_eq!(goal.periods[1].checks_failed, 0);
     })
     .await;
 }

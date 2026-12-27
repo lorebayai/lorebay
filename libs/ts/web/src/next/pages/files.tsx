@@ -83,6 +83,7 @@ async function FilesPage({
 export default withAreas(
   [
     "comments",
+    "web.fileAttribution",
     "files",
     "ui.goals",
     "ui.knowledge",

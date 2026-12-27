@@ -2,7 +2,11 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { PageWidget, WidgetControls } from "@lorebay/ui/widget-grid";
 
 import type { SpaceLayoutWidget } from "../../api/layouts";
-import { overviewWidgetCode, overviewWidgets } from "../../widgets";
+import {
+  overviewWidgetCode,
+  overviewWidgetReleased,
+  overviewWidgets,
+} from "../../widgets";
 
 type Widgets = readonly SpaceLayoutWidget[];
 
@@ -14,7 +18,7 @@ const pageId = (widget: SpaceLayoutWidget, index: number) =>
 
 export function drawnWidget(kind: string, released: ReadonlySet<string>) {
   const definition = overviewWidgets[kind];
-  return definition && released.has(definition.surface)
+  return definition && overviewWidgetReleased(definition, released)
     ? definition
     : undefined;
 }
@@ -110,6 +114,17 @@ export const overviewTemplates = [
     ["feed", "s"],
   ),
   template(
+    "goal_push",
+    "web.spaceOverview.layout.templateGoalPushName",
+    "web.spaceOverview.layout.templateGoalPushDescription",
+    ["goals", "l"],
+    ["waiting_on_people", "m"],
+    ["since_you_looked", "s"],
+    ["deadlines", "m"],
+    ["feed", "s"],
+    ["latest_results", "l"],
+  ),
+  template(
     "operations",
     "web.spaceOverview.layout.templateOperationsName",
     "web.spaceOverview.layout.templateOperationsDescription",
@@ -162,6 +177,12 @@ const gallery = [
     "web.spaceOverview.client.latestResults",
     "outcomes",
     "web.spaceOverview.layout.galleryResultsDescription",
+  ],
+  [
+    "returned",
+    "web.spaceOverview.client.returnedAndFailed",
+    "outcomes",
+    "web.spaceOverview.layout.galleryReturnedDescription",
   ],
   [
     "deadlines",

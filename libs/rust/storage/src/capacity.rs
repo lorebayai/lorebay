@@ -9,6 +9,10 @@ use typed_builder::TypedBuilder;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub journal_tries: Option<i64>,
+    pub purge: Option<DurationText>,
+    pub journal_retry: Option<DurationText>,
+    pub key_cache_sweep: Option<DurationText>,
     /// The time for one delete or journal call on the blob store, `1s` to `60s`; `5s` by default.
     pub storage_timeout: Option<DurationText>,
     /// The time an unwrapped key stays in memory, `1s` to `1h`; `5m` by default.
@@ -30,6 +34,14 @@ pub struct CapacityConfig {
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct Settings {
+    #[builder(default = 3)]
+    pub journal_tries: u32,
+    #[builder(default = Duration::from_secs(1))]
+    pub purge: Duration,
+    #[builder(default = Duration::from_millis(100))]
+    pub journal_retry: Duration,
+    #[builder(default = Duration::from_secs(1))]
+    pub key_cache_sweep: Duration,
     /// The time for one delete or journal call on the blob store.
     #[builder(default = DEFAULT_STORAGE_TIMEOUT)]
     pub storage_timeout: Duration,
@@ -109,7 +121,7 @@ impl CapacityConfig {
             DEFAULT_RETRY_OUTAGE,
             RETRY_OUTAGE_RANGE,
         );
-        let settings = Settings::builder()
+        let mut settings = Settings::builder()
             .storage_timeout(storage_timeout.value)
             .key_cache(cache.value)
             .provider_timeout(provider_timeout.value)
@@ -119,6 +131,7 @@ impl CapacityConfig {
             .retry_busy(retry_busy)
             .retry_outage(outage.value)
             .build();
+        self.check_paces(group, &mut settings);
         (settings, storage_timeout, provider_timeout)
     }
 }
@@ -152,3 +165,35 @@ const ORPHAN_DELETE_AFTER_RANGE: RangeInclusive<Duration> =
 const DEFAULT_RETRY_OUTAGE: Duration = Duration::from_secs(5);
 const RETRY_OUTAGE_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(300);
+
+impl CapacityConfig {
+    /// Checks the pace keys in the server capacity tables.
+    fn check_paces(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        group.group("advanced").group("tries").counts([(
+            "journal",
+            self.journal_tries,
+            &mut settings.journal_tries,
+            1..=10,
+        )]);
+        group.group("advanced").group("paces").durations([
+            (
+                "purge",
+                self.purge.as_ref(),
+                &mut settings.purge,
+                Duration::from_millis(100)..=Duration::from_secs(60),
+            ),
+            (
+                "journal_retry",
+                self.journal_retry.as_ref(),
+                &mut settings.journal_retry,
+                Duration::from_millis(10)..=Duration::from_secs(10),
+            ),
+            (
+                "key_cache_sweep",
+                self.key_cache_sweep.as_ref(),
+                &mut settings.key_cache_sweep,
+                Duration::from_millis(100)..=Duration::from_secs(60),
+            ),
+        ]);
+    }
+}

@@ -636,7 +636,7 @@ pub async fn blob_streams(
             .secret_access_key(service.secret_access_key().to_owned())
             .build();
     }
-    let blobs = default_blob_store(&config, StorageSettings::default().storage_timeout)
+    let blobs = default_blob_store(&config, &StorageSettings::default())
         .await
         .unwrap();
     let keys = ScopeKeys::new(

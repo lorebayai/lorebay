@@ -14,10 +14,10 @@ use crate::Identity;
 use crate::Settings;
 use crate::domain::account_change::run_job;
 
-pub fn jobs(cleanup_interval: Duration, settings: &Settings) -> Vec<Arc<dyn Job>> {
+pub fn jobs(settings: &Settings) -> Vec<Arc<dyn Job>> {
     vec![
         Arc::new(SignInCleanupJob {
-            interval: cleanup_interval,
+            interval: settings.sign_in_clean_up,
             settings: Arc::new(settings.clone()),
         }),
         Arc::new(AccountChangeJob),

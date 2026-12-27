@@ -73,7 +73,7 @@ async fn verify_qualified_snapshot_names(fixture: &Fixture) {
     ] {
         assert!(matches!(
             &snap.result.deliverables[0],
-            ResultDeliverable::File(file) if file.file.agent_name == "alice's research"
+            ResultDeliverable::File(file) if file.file.agent_name.as_deref() == Some("alice's research")
         ));
     }
     assert_eq!(added.checkpoint.agent.name, "research");

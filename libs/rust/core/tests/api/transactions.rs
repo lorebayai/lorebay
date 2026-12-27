@@ -1,11 +1,11 @@
 use crate::space_hold::review_hold;
 use anyhow::Context;
 use lorebay_core::{
-    AgentMembershipEffect, CallTarget, CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs,
-    SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation, WriteOutcome, WriteScope,
-    add_checkpoint, claim_task, create_task, delete_agent_file, delete_task,
-    end_sponsored_agent_work, list_space_members, list_task_groups, plan_task, read_space,
-    start_agent_file_store,
+    AgentFileError, AgentMembershipEffect, CallTarget, CallerError, CreatedTask, LibraryState,
+    NewCheckpoint, RecordRef, Refs, SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation,
+    WriteOutcome, WriteScope, add_checkpoint, claim_task, create_task, delete_agent_file,
+    delete_task, end_sponsored_agent_work, list_space_members, list_task_groups, plan_task,
+    read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -144,7 +144,10 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
                 )
                 .await
                 .unwrap_err();
-                assert_eq!(error.code(), "task.agent_only");
+                assert!(
+                    matches!(error, AgentFileError::Caller(CallerError::InvalidSession)),
+                    "{error:?}"
+                );
                 Ok::<_, anyhow::Error>(())
             })
             .await;

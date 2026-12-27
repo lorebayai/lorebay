@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -21,8 +21,6 @@ use crate::{FactName, LibraryState, Write};
 
 /// Advisory lock key for the periodic request-reminder job.
 pub const REQUEST_REMINDERS_LEASE: LeaseKey = LeaseKey::new(16);
-const REQUEST_REMINDERS_TICK: Duration = Duration::from_secs(15);
-const REQUEST_REMINDERS_STEP_BUDGET: Duration = Duration::from_secs(20);
 
 /// Periodic Core job that records at most one `request.reminder_due` event per waiting request.
 pub struct RequestRemindersJob;
@@ -43,9 +41,18 @@ impl Job for RequestRemindersJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
         let mut after = None;
-        Box::pin(every(context, REQUEST_REMINDERS_TICK, async move || {
-            run_reminders_tick(&tick, &mut after).await
-        }))
+        Box::pin(async move {
+            let library = context
+                .parts()
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.request_reminders,
+                async move || run_reminders_tick(&tick, &mut after).await,
+            )
+            .await
+        })
     }
 }
 
@@ -117,7 +124,7 @@ async fn run_reminders_tick(tick: &JobContext, after: &mut Option<Uuid>) -> anyh
         .get::<LibraryState>()
         .context("Core state is missing")?;
     let started = Instant::now();
-    while !tick.is_stopping() && started.elapsed() < REQUEST_REMINDERS_STEP_BUDGET {
+    while !tick.is_stopping() && started.elapsed() < state.settings().core.paces.run_budget {
         *after = tick
             .step(state.run_write(async |w| add_request_reminders(w, *after).await))
             .await?;

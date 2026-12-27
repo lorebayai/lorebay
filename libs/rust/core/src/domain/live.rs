@@ -322,7 +322,8 @@ async fn readable_records_by_policy(
     allowed_records(policy, tx, caller, read, &records).await
 }
 
-async fn allowed_records(
+/// Checks space and object policy for records whose visibility the caller is resolving.
+pub(super) async fn allowed_records(
     policy: &dyn CallerPolicy,
     tx: &DatabaseTransaction,
     caller: &Caller,
