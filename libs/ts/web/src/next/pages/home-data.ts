@@ -276,7 +276,10 @@ function feedRow(
         ? agentName(
             context.t,
             actor.name,
-            actor.sponsor,
+            actor.sponsor && {
+              id: actor.sponsor.id,
+              name: actor.sponsor.name,
+            },
             context.readerPersonId,
           )
         : undefined,

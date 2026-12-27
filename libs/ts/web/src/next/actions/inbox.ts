@@ -55,6 +55,8 @@ import {
   readInbox,
   readInboxTarget,
   readInboxReview,
+  readRemovedKnowledge,
+  singleRemovalTarget,
   readOlderInbox,
   requestAddress,
   type InboxCursor,
@@ -461,7 +463,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       !!navigation &&
       routeIsVisible(navigation, "inbox") &&
       !(row.state === "open" && row.kind === "result" && !row.task?.title);
-    const [target, review] = canDecide
+    const [readTarget, review, removedKnowledge] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespaceId, row),
           readInboxReview(
@@ -488,8 +490,14 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
               };
             },
           ),
+          readRemovedKnowledge(
+            { id: scope.namespaceId, slug: access.namespace.slug },
+            row,
+            navigation,
+          ),
         ])
-      : [undefined, undefined];
+      : [undefined, undefined, undefined];
+    const target = readTarget ?? singleRemovalTarget(row, removedKnowledge);
     const handoff =
       row.short_link && navigation && isReleased("step_up", navigation.released)
         ? allowedRouteHref(
@@ -518,6 +526,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       row,
       target,
       review,
+      removedKnowledge,
       handoff,
       timeZone,
       canRead,

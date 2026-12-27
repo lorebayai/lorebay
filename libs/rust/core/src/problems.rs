@@ -724,6 +724,7 @@ impl crate::GoalError {
                 problem.preview = Some(lines.collect());
                 problem
             }
+            Self::File(_) => return None,
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
                 InvalidField::builder()
                     .field(field.clone())

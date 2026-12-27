@@ -154,6 +154,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::RegisterAgentFile
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveComment
+        | WriteOperation::RemoveFile
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
         | WriteOperation::RestoreHomeLayout

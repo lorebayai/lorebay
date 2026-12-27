@@ -28,6 +28,7 @@ use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
+use super::person_requests::{is_party, withhold_change_words};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
 use super::request_reads::conceals_request_details;
@@ -411,6 +412,10 @@ pub struct PersonRequestEntry {
 pub struct PersonRequestPerson {
     pub id: String,
     pub name: String,
+    /// Present only when the person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -847,7 +852,10 @@ async fn project_parents(
                     .is_some_and(|id| projection.spaces.contains_key(&id))
         })
         .map(|row| {
-            let mut item = projection.parent(row)?;
+            let mut read = row.clone();
+            let as_reader = projection.mode.reader(projection.caller);
+            withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
+            let mut item = projection.parent(&read)?;
             let title = projection.source_task_title(row, &readable);
             if let (Some(task), Some(target)) = (&item.task, &mut item.target)
                 && target.kind == "task"
@@ -2565,6 +2573,7 @@ pub(super) fn person(
     Ok(PersonRequestPerson {
         id: id.to_string(),
         name: person_name(names, id)?,
+        former: false,
     })
 }
 fn proposal_action(action: &str) -> Result<PersonRequestAction, PersonRequestError> {
@@ -3038,6 +3047,7 @@ pub(super) fn build_request_relay(
         agent: PersonRequestPerson {
             id: relay.agent_id.to_string(),
             name: agent_name,
+            former: false,
         },
         sponsor,
         vendor: crate::RelayVendor {

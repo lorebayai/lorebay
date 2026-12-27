@@ -78,6 +78,14 @@ pub(super) fn erased_values(
     version: Option<u64>,
     erased_at: Option<DateTime<FixedOffset>>,
 ) -> Map<String, JsonValue> {
+    erased_values_with_by(version, erased_at, None)
+}
+
+pub(super) fn erased_values_with_by(
+    version: Option<u64>,
+    erased_at: Option<DateTime<FixedOffset>>,
+    by: Option<&str>,
+) -> Map<String, JsonValue> {
     let mut values = Map::new();
     if let Some(version) = version.filter(|number| *number > 0) {
         values.insert("version".to_owned(), JsonValue::Number(version.into()));
@@ -87,6 +95,9 @@ pub(super) fn erased_values(
             "at".to_owned(),
             JsonValue::String(ApiTime(at.to_utc()).wire_value()),
         );
+    }
+    if let Some(by) = by.filter(|name| !name.is_empty()) {
+        values.insert("by".to_owned(), JsonValue::String(by.to_owned()));
     }
     values
 }

@@ -3,22 +3,25 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    ActorChannel, AskedRequest, Caller, CheckpointHeadline, CreatedTask, LibraryState,
-    NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RelaySignIn, RelayVendor,
-    RequestAnswer, RequestWords, SpaceRole, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskOffering, TaskReason, TaskSettings, TaskState, add_checkpoint, add_space_member,
-    answer_request, ask_question, claim_task, delete_task, finish_task, not_me_request, offer_task,
-    read_person_request, read_task_by_id, remove_agent, submit_person_request, take_over_task,
+    ActorChannel, AskedRequest, Caller, CheckpointHeadline, CreatedTask, DecidedRequest,
+    LibraryState, NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask,
+    PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, RelaySignIn, RelayVendor, RequestAnswer, RequestWords, SpaceRole,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskGroup, TaskGroupQuery, TaskOffering,
+    TaskReason, TaskSettings, TaskState, TaskTitle, add_checkpoint, add_space_member,
+    answer_request, ask_question, claim_task, delete_task, finish_task, list_task_groups,
+    not_me_request, offer_task, plan_task, read_person_request, read_task_by_id, remove_agent,
+    submit_person_request, take_over_task,
 };
 use lorebay_types::Secret;
 use uuid::Uuid;
 
 use super::declined_duplicates::refused_state;
 use super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, new_task, org_member, target, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, filters, new_task,
+    org_member, page, target, wait_for_events, with_postgres, with_sqlite,
 };
+use super::person_requests::backdate;
 use super::task_claims::StepClock;
 
 fn offer_input(task: &CreatedTask, to: &str, note: Option<&str>) -> OfferTask {
@@ -262,6 +265,173 @@ async fn answer_option(state: &LibraryState, caller: &Caller, request_id: &str, 
         .unwrap();
 }
 
+async fn taken_task(fixture: &Fixture) -> (Caller, CreatedTask) {
+    fixture.space().await;
+    let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
+    let task = fixture.task("Press release").await;
+    let offered = offer_as(&fixture.state, &fixture.agent, &task, &sam_id).await;
+    let (take, _) = offer_option_ids(&offered);
+    answer_option(&fixture.state, &sam, &offered.request.details.id, take).await;
+    (sam, task)
+}
+
+fn claimable_query() -> TaskGroupQuery {
+    let mut filters = filters(None);
+    filters.claimable = true;
+    TaskGroupQuery::builder()
+        .filters(filters)
+        .group(None)
+        .without_prompt(true)
+        .build()
+}
+
+#[tokio::test]
+async fn claim_of_taken_task_is_refused_for_other_person() {
+    let run = async |fixture: &Fixture| {
+        let (sam, task) = taken_task(fixture).await;
+        let state = &fixture.state;
+        let listed = list_task_groups(state, &fixture.agent, SPACE, page(), claimable_query())
+            .await
+            .unwrap();
+        assert!(listed.items.is_empty());
+        let planned = listed
+            .groups
+            .unwrap()
+            .into_iter()
+            .find(|group| group.group == TaskGroup::Planned)
+            .unwrap();
+        assert_eq!(planned.count, 0);
+        let error = state
+            .run_write(async |write| take_over_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "task.taken");
+        assert_eq!(
+            error.message().english(),
+            format!("sam took {}, so only sam's agents can claim it.", task.key)
+        );
+        let unreadable = refused_state(fixture, task.task_id.expose().clone());
+        let error = unreadable
+            .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "task.not_found");
+        let agent = fixture.agent_named(&sam, "Sam worker").await;
+        let claimed = state
+            .run_write(async |write| claim_task(write, &agent, target(&task)).await)
+            .await
+            .unwrap();
+        assert_eq!(claimed.task.state, TaskState::Working);
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn claim_succeeds_when_new_offer_replaces_yes() {
+    let run = async |fixture: &Fixture| {
+        let (_, task) = taken_task(fixture).await;
+        let (_, pat_id) = member(fixture, "pat", &[SPACE]).await;
+        let refused = fixture
+            .state
+            .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "task.taken");
+        offer_as(&fixture.state, &fixture.agent, &task, &pat_id).await;
+
+        let claimed = fixture
+            .state
+            .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap();
+        assert_eq!(claimed.task.state, TaskState::Working);
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn claim_refuses_when_slower_clock_writes_the_taken_reoffer() {
+    let run = async |fixture: &Fixture| {
+        fixture.space().await;
+        let (mut sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
+        sam.channel = Some(ActorChannel::Web);
+        let now = SystemTime::now();
+        let clock = Arc::new(StepClock::at(now));
+        let state_at = |clock: Arc<StepClock>| {
+            fixture.state_with(Gates {
+                clock: Some(clock),
+                ..Gates::default()
+            })
+        };
+        let fast = state_at(clock.clone());
+        let slow = state_at(Arc::new(StepClock::at(now - Duration::from_secs(2))));
+        let parent = new_task(&fast, &fixture.agent, "Dispatch").await;
+        let task = fast
+            .run_write(async |write| {
+                plan_task(
+                    write,
+                    &fixture.agent,
+                    SPACE,
+                    parent.task_id.expose(),
+                    TaskTitle::try_from("Confirm pickup".to_owned()).unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        clock.advance(2);
+        offer_as(&fast, &fixture.agent, &task, &sam_id).await;
+        let offered = offer_as(&slow, &fixture.person, &task, &sam_id).await;
+        let (take, _) = offer_option_ids(&offered);
+        let request = &offered.request.details.id;
+        let answer = RequestAnswer::builder()
+            .option(take)
+            .hold(Some(true))
+            .build();
+        fast.run_write(async |write| answer_request(write, &sam, SPACE, request, answer).await)
+            .await
+            .unwrap();
+        backdate(fixture, request).await.unwrap();
+
+        let listed = list_task_groups(&fast, &fixture.agent, SPACE, page(), claimable_query())
+            .await
+            .unwrap();
+        assert!(listed.items.is_empty());
+        let error = fast
+            .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "task.taken");
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn claim_succeeds_when_taker_was_viewer_and_returned() {
+    let run = async |fixture: &Fixture| {
+        let (_, task) = taken_task(fixture).await;
+        let state = &fixture.state;
+        for role in [SpaceRole::Viewer, SpaceRole::Contributor] {
+            change_space_member_role(state, &fixture.person, SPACE, "sam", role)
+                .await
+                .unwrap();
+        }
+
+        let read = read_task(state, &fixture.agent, &task).await;
+        assert!(read.offer.is_none());
+        let claimed = state
+            .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap();
+        assert_eq!(claimed.task.state, TaskState::Working);
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
+}
+
 #[tokio::test]
 async fn offer_refuses_waiting_self_and_viewer_and_validates_note_first() {
     with_sqlite(async |fixture, _| {
@@ -425,6 +595,42 @@ async fn relay_agent(fixture: &Fixture, sam: &Caller, name: &str) -> (LibrarySta
     (state, agent)
 }
 
+async fn call_not_me(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+    (hold, preview): (Option<bool>, Option<Vec<String>>),
+) -> Result<DecidedRequest, PersonRequestError> {
+    state
+        .run_write(async |w| {
+            let input = NotMeRequestInput {
+                decision: None,
+                quote: None,
+                hold,
+                undo: None,
+                confirm: preview.as_ref().map(|_| true),
+                preview,
+            };
+            not_me_request(w, caller, PersonRequestTarget::Id(request_id), input).await
+        })
+        .await
+}
+
+fn preview_text(result: Result<DecidedRequest, PersonRequestError>) -> Vec<String> {
+    let error = result.unwrap_err();
+    let note = format!("expected confirmation preview, got {error:?}");
+    let preview = match error {
+        PersonRequestError::ConfirmRequired { preview, .. } => Some(preview),
+        _ => None,
+    };
+    assert!(preview.is_some(), "{note}");
+    preview
+        .into_iter()
+        .flatten()
+        .map(|line| line.english())
+        .collect()
+}
+
 #[tokio::test]
 async fn not_me_after_claim_closes_offer_and_keeps_claim() {
     with_sqlite(async |fixture, _| {
@@ -449,19 +655,22 @@ async fn not_me_after_claim_closes_offer_and_keeps_claim() {
             .await
             .unwrap();
 
-        let voided = state
-            .run_write(async |w| {
-                let target = PersonRequestTarget::Id(&asked.request.details.id);
-                let input = NotMeRequestInput {
-                    decision: None,
-                    quote: None,
-                    hold: None,
-                    undo: None,
-                    confirm: None,
-                    preview: None,
-                };
-                not_me_request(w, &sam, target, input).await
-            })
+        let id = &asked.request.details.id;
+        let rendered = preview_text(call_not_me(&state, &sam, id, (None, None)).await);
+        let req_key = asked.request.details.key.as_deref().unwrap();
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line
+                    .starts_with(&format!("Withdraws {req_key} instead of reopening it")))
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line == &format!("Keeps the claim on {} (working)", task.key))
+        );
+
+        let voided = call_not_me(&state, &sam, id, (None, Some(rendered)))
             .await
             .unwrap();
         assert_eq!(
@@ -476,6 +685,73 @@ async fn not_me_after_claim_closes_offer_and_keeps_claim() {
             after.task.claim.as_ref().unwrap().lapses_at,
             before.task.claim.as_ref().unwrap().lapses_at
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_offer_previews_release_and_refuses_hold() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
+        let (state, sam_agent) = relay_agent(fixture, &sam, "Sam worker").await;
+        let task = new_task(&state, &fixture.agent, "Handed over").await;
+        let asked = offer_as(&state, &fixture.agent, &task, &sam_id).await;
+        let (take, _) = offer_option_ids(&asked);
+        state
+            .run_write(async |w| {
+                let answer = RequestAnswer::builder()
+                    .option(take)
+                    .quote(Some("Take it".to_owned()))
+                    .build();
+                answer_request(w, &sam_agent, SPACE, &asked.request.details.id, answer).await
+            })
+            .await
+            .unwrap();
+
+        let id = &asked.request.details.id;
+        let shown = read_person_request(&state, &sam, SPACE, id).await.unwrap();
+        let not_me = shown.details.resolution.as_ref().unwrap().not_me.as_ref();
+        assert_eq!(not_me.unwrap().mode.as_deref(), Some("preview"));
+
+        let mut sam_web = sam.clone();
+        sam_web.channel = Some(ActorChannel::Web);
+        let held = call_not_me(&state, &sam_web, id, (Some(true), None))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(held, PersonRequestError::Validation { field: "hold", .. }),
+            "expected preview-only refusal, got {held:?}"
+        );
+        assert!(held.to_string().contains("task offer"), "{held:?}");
+
+        let rendered = preview_text(call_not_me(&state, &sam, id, (None, None)).await);
+        let req_key = asked.request.details.key.as_deref().unwrap();
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line
+                    .starts_with(&format!("Withdraws {req_key} instead of reopening it")))
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line == &format!("Releases {}, so others can claim it", task.key))
+        );
+
+        let voided = call_not_me(&state, &sam, id, (None, Some(rendered)))
+            .await
+            .unwrap();
+        assert_eq!(
+            voided.request.details.status,
+            PersonRequestStatus::Withdrawn
+        );
+        assert_eq!(voided.request.details.cause.as_deref(), Some("not_me"));
+        let claimed = state
+            .run_write(async |w| claim_task(w, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap();
+        assert_eq!(claimed.task.state, TaskState::Working);
     })
     .await;
 }

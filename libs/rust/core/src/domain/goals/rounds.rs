@@ -546,6 +546,8 @@ async fn record_findings(
         prepared.push(FindingInput {
             evidence_agent_id: None,
             evidence_token: None,
+            evidence_file_id: None,
+            has_file: false,
             number,
             check,
             input: item.finding,

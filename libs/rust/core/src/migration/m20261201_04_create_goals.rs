@@ -21,7 +21,6 @@ impl MigrationTrait for Migration {
         manager.create_table(round()).await?;
         manager.create_table(round_decision()).await?;
         manager.create_table(round_found()).await?;
-        manager.create_table(finding()).await?;
         manager.create_table(verifier()).await?;
         create_spend_reports(manager).await?;
         manager
@@ -29,20 +28,6 @@ impl MigrationTrait for Migration {
                 "space_goal_round_pursuit_id_number_idx",
                 SpaceGoalRound::Table,
                 [SpaceGoalRound::PursuitId, SpaceGoalRound::Number],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_goal_finding_goal_id_idx",
-                SpaceGoalFinding::Table,
-                [SpaceGoalFinding::GoalId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_goal_finding_round_id_idx",
-                SpaceGoalFinding::Table,
-                [SpaceGoalFinding::RoundId],
             ))
             .await?;
         manager
@@ -252,6 +237,14 @@ fn check_constraints(table: &mut TableCreateStatement) {
                 .name("space_goal_check_tenant_id_id_key")
                 .unique()
                 .col(TenantId)
+                .col(Id),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_check_tenant_id_goal_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(GoalId)
                 .col(Id),
         )
         .index(
@@ -653,124 +646,6 @@ fn round_found() -> TableCreateStatement {
         .to_owned()
 }
 
-fn finding() -> TableCreateStatement {
-    use SpaceGoalFinding::*;
-    let mut table = TableBuilder::create()
-        .table(Table)
-        .col(uuid(Id).primary_key())
-        .col(uuid(TenantId))
-        .col(uuid(GoalId))
-        .col(uuid(CheckId))
-        .col(big_integer(Number))
-        .col(big_integer(WordingVersion))
-        .col(uuid(PersonId))
-        .col(uuid_null(AgentId))
-        .col(uuid_null(EvidenceAgentId))
-        .col(uuid_null(TokenId))
-        .col(text_null(TokenName))
-        .col(uuid_null(EvidenceTokenId))
-        .col(text_null(EvidenceTokenName))
-        .col(uuid_null(EvidenceTokenPersonId))
-        .col(boolean(Independent))
-        .col(boolean(SetsState))
-        .col(text(Verdict))
-        .col(double_null(ReadingValue))
-        .col(text_null(ReadingUnit))
-        .col(text_null(EvidenceLink))
-        .col(text_null(EvidenceNote))
-        .col(text(State))
-        // No foreign key: the space purge deletes in batches that may split a finding from its setter.
-        .col(uuid_null(StateFindingId))
-        .col(big_integer(Failures))
-        .col(timestamp_with_time_zone_null(FailingSince))
-        .col(uuid_null(RoundId))
-        .col(timestamp_with_time_zone(CreatedAt))
-        .to_owned();
-    finding_constraints(&mut table);
-    finding_checks(&mut table);
-    table
-}
-
-fn finding_constraints(table: &mut TableCreateStatement) {
-    use SpaceGoalFinding::*;
-    table
-        .index(
-            Index::create()
-                .name("space_goal_finding_check_id_number_key")
-                .unique()
-                .col(CheckId)
-                .col(Number),
-        )
-        .foreign_key(&mut composite_fk(
-            "space_goal_finding_tenant_id_goal_id_fkey",
-            SpaceGoalFinding::Table,
-            (TenantId, GoalId),
-            SpaceGoal::Table,
-            (SpaceGoal::TenantId, SpaceGoal::Id),
-        ))
-        .foreign_key(&mut composite_fk(
-            "space_goal_finding_tenant_id_check_id_fkey",
-            SpaceGoalFinding::Table,
-            (TenantId, CheckId),
-            SpaceGoalCheck::Table,
-            (SpaceGoalCheck::TenantId, SpaceGoalCheck::Id),
-        ))
-        .foreign_key(&mut composite_fk(
-            "space_goal_finding_tenant_id_person_id_fkey",
-            SpaceGoalFinding::Table,
-            (TenantId, PersonId),
-            SpacePerson::Table,
-            (SpacePerson::TenantId, SpacePerson::Id),
-        ))
-        .foreign_key(&mut composite_fk(
-            "space_goal_finding_tenant_id_round_id_fkey",
-            SpaceGoalFinding::Table,
-            (TenantId, RoundId),
-            SpaceGoalRound::Table,
-            (SpaceGoalRound::TenantId, SpaceGoalRound::Id),
-        ));
-}
-
-fn finding_checks(table: &mut TableCreateStatement) {
-    use SpaceGoalFinding::*;
-    table.check((
-        "space_goal_finding_evidence_agent_check",
-        Cond::any().add(Expr::col(EvidenceAgentId).is_null()).add(
-            Cond::all()
-                .add(Expr::col(AgentId).is_null())
-                .add(Expr::col(TokenId).is_null()),
-        ),
-    ));
-    finding_token_checks(table);
-    table
-        .check((
-            "space_goal_finding_verdict_check",
-            Expr::col(Verdict).is_in(["passed", "failed"]),
-        ))
-        .check((
-            "space_goal_finding_state_check",
-            Expr::col(State).is_in(["claimed_pass", "failed", "not_checked", "passed"]),
-        ))
-        .check((
-            "space_goal_finding_reading_check",
-            Expr::col(ReadingValue)
-                .is_null()
-                .eq(Expr::col(ReadingUnit).is_null()),
-        ))
-        .check((
-            "space_goal_finding_reading_unit_check",
-            length(ReadingUnit).between(1, LINE_CEILING),
-        ))
-        .check((
-            "space_goal_finding_evidence_link_check",
-            byte_length(EvidenceLink).between(1, LINK_CEILING),
-        ))
-        .check((
-            "space_goal_finding_evidence_note_check",
-            length(EvidenceNote).between(1, TEXT_CEILING),
-        ));
-}
-
 fn goal_checks(table: &mut TableCreateStatement) {
     use SpaceGoal::*;
     table
@@ -979,44 +854,4 @@ async fn create_spend_reports(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
         ))
         .await?;
     Ok(())
-}
-
-fn finding_token_checks(table: &mut TableCreateStatement) {
-    use SpaceGoalFinding::*;
-    table.check((
-        "space_goal_finding_token_check",
-        Cond::all()
-            .add(
-                Expr::col(TokenId)
-                    .is_null()
-                    .eq(Expr::col(TokenName).is_null()),
-            )
-            .add(
-                Cond::any()
-                    .add(Expr::col(TokenId).is_null())
-                    .add(Expr::col(AgentId).is_null()),
-            ),
-    ));
-    table.check((
-        "space_goal_finding_evidence_token_check",
-        Cond::all()
-            .add(
-                Expr::col(EvidenceTokenId)
-                    .is_null()
-                    .eq(Expr::col(EvidenceTokenName).is_null()),
-            )
-            .add(
-                Expr::col(EvidenceTokenId)
-                    .is_null()
-                    .eq(Expr::col(EvidenceTokenPersonId).is_null()),
-            )
-            .add(
-                Cond::any().add(Expr::col(EvidenceTokenId).is_null()).add(
-                    Cond::all()
-                        .add(Expr::col(EvidenceAgentId).is_null())
-                        .add(Expr::col(AgentId).is_null())
-                        .add(Expr::col(TokenId).is_null()),
-                ),
-            ),
-    ));
 }

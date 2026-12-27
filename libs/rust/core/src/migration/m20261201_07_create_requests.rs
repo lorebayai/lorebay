@@ -954,6 +954,9 @@ fn request_columns(table: &mut TableCreateStatement) {
         .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
         .col(uuid_null(SpacePersonRequest::TakeOptionId))
         .col(timestamp_with_time_zone_null(
+            SpacePersonRequest::TakeEndedAt,
+        ))
+        .col(timestamp_with_time_zone_null(
             SpacePersonRequest::PickedUpAt,
         ))
         .col(timestamp_with_time_zone_null(

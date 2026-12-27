@@ -348,6 +348,15 @@ impl SignIn {
     pub fn lists(&self, surface: &str) -> bool {
         self.surfaces.iter().any(|listed| listed == surface)
     }
+
+    /// The authenticated person's namespace UUID, never a typed slug.
+    pub fn namespace_id(&self) -> Option<&str> {
+        match &self.credential {
+            Credential::Person(person) => Some(person.namespace_id.as_str()),
+            Credential::Token(_) => Some(self.namespace.as_str()),
+            Credential::Agent(_) => None,
+        }
+    }
 }
 
 impl From<CliSignIn> for SignIn {

@@ -12,7 +12,9 @@ use uuid::Uuid;
 use super::key::{ItemRef, KeyKind};
 use super::person_request_apply::keep_channel;
 use super::person_request_events::request_event_metadata;
-use super::person_requests::{is_asking_agent, person_request_result, unknown_request};
+use super::person_requests::{
+    is_asking_agent, is_party, person_request_result, unknown_request, withhold_change_words,
+};
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::{request_name, withdrawal_reason};
 use super::request_ask::invalid;
@@ -445,8 +447,10 @@ pub(super) async fn withdrawn_error(
         .as_ref()
         .unwrap_or(&request.details.requested_by);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
+    let mut read = parent.clone();
+    withhold_change_words(&mut read, is_party(caller, parent));
     let detail = withdrawn_receipt(
-        parent,
+        &read,
         write.handle().catalogs(),
         (actor, at.with_timezone(&Utc)),
     );

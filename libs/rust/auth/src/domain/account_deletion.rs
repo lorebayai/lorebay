@@ -633,7 +633,11 @@ async fn record_deletion_start(
     super::account_link::end_in(
         transaction,
         account_id,
-        &[super::account_link::RECOVERY, super::account_link::SIGN_UP],
+        &[
+            super::account_link::RECOVERY,
+            super::account_link::SIGN_UP,
+            super::account_link::EMAIL_CHANGE,
+        ],
     )
     .await?;
     let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
@@ -945,7 +949,11 @@ pub(super) async fn delete_account_rows(
     super::account_link::end_in(
         transaction,
         account_id,
-        &[super::account_link::RECOVERY, super::account_link::SIGN_UP],
+        &[
+            super::account_link::RECOVERY,
+            super::account_link::SIGN_UP,
+            super::account_link::EMAIL_CHANGE,
+        ],
     )
     .await?;
     HandOffRepository::builder()

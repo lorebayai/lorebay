@@ -598,7 +598,8 @@ async fn read_knowledge_names(
 type AuditFileRow = (
     Uuid,
     Uuid,
-    Uuid,
+    Option<Uuid>,
+    Option<Uuid>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -623,6 +624,7 @@ async fn read_file_names(
             space_agent_file::Column::Id,
             space_agent_file::Column::SpaceId,
             space_agent_file::Column::TaskId,
+            space_agent_file::Column::GoalId,
             space_agent_file::Column::FileName,
             space_agent_file::Column::LinkTitle,
             space_agent_file::Column::LinkAddress,
@@ -640,6 +642,7 @@ async fn read_file_names(
         id,
         space_id,
         task_id,
+        goal_id,
         file_name,
         link_title,
         link_address,
@@ -648,7 +651,7 @@ async fn read_file_names(
         link_token,
     ) in rows
     {
-        parents.insert(id, (space_id, Some(task_id)));
+        parents.insert(id, (space_id, task_id.or(goal_id)));
         targets.insert(
             id,
             AuditTargetName {

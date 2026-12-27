@@ -4,8 +4,7 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use httpdate::parse_http_date;
-use reqwest::header::ACCEPT;
-use reqwest::header::RETRY_AFTER;
+use reqwest::header::{ACCEPT, RETRY_AFTER};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use lorebay_types::Secret;

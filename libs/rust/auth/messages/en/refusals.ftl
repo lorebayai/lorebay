@@ -158,3 +158,4 @@ auth-validation-failed-appearance-detection = Send the browser language only whe
 sign-in-email-unconfirmed = Confirm your email first.
 
 step-create-token = Confirm creating token { $target } from the Lorebay CLI on { $device }? Code { $code }
+step-change-email = Confirm changing your email address from the Lorebay CLI on { $device }? Code { $code }

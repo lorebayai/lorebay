@@ -503,6 +503,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeTenant
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
+        | WriteOperation::RemoveFile
         | WriteOperation::CreateAccount
         | WriteOperation::CreateToken
         | WriteOperation::RevokeToken

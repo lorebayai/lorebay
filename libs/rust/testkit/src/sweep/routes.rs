@@ -268,6 +268,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
     ),
     (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
+    ),
+    (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
     ),
