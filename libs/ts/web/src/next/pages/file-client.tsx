@@ -10,7 +10,7 @@ import { ErrorState } from "@lorebay/ui/error-state";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import {
   fileVersionParam,
@@ -223,13 +223,33 @@ export function FileClient({
 }) {
   const currentPath = usePathname();
   const selector = fileVersionParam(useSearchParams());
+  const [landed, setLanded] = useState<{ path: string; version: string }>();
+  if (
+    currentPath === path &&
+    selector?.success &&
+    notKept !== undefined &&
+    selector.data === notKept
+  ) {
+    if (landed?.path !== path || landed.version !== notKept)
+      setLanded({ path, version: notKept });
+  } else if (
+    landed &&
+    (landed.path !== path ||
+      currentPath !== path ||
+      !selector?.success ||
+      (selector.data !== undefined && selector.data !== landed.version))
+  ) {
+    setLanded(undefined);
+  }
+  const missing =
+    notKept ?? (landed?.path === path ? landed.version : undefined);
   const { panelOpen } = useSpacePanelKept();
   const active =
     (props.layout === "page" && panelOpen) ||
     (currentPath === path &&
       selector?.success &&
       (selector.data === version ||
-        (notKept !== undefined && selector.data === notKept)));
+        (missing !== undefined && selector.data === missing)));
   const { scene, webBase, readAt } = props;
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-detail`);
   url.search = new URLSearchParams({
@@ -250,7 +270,7 @@ export function FileClient({
     },
   );
   const asked =
-    (detail?.kind === "open" ? detail.notKept : undefined) ?? notKept;
+    (detail?.kind === "open" ? detail.notKept : undefined) ?? missing;
   useEffect(() => {
     if (
       !active ||
@@ -260,9 +280,18 @@ export function FileClient({
       selector.data !== asked
     )
       return;
-    const address = new URL(window.location.href);
-    address.searchParams.delete("v");
-    window.history.replaceState(window.history.state, "", address.href);
+    // Next installs its history patch after child effects on a document load.
+    const timer = window.setTimeout(() => {
+      const address = new URL(window.location.href);
+      if (address.pathname !== path || address.searchParams.get("v") !== asked)
+        return;
+      address.searchParams.delete("v");
+      // Next skips router updates when its own history state is passed back.
+      window.history.replaceState(null, "", address.href);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [active, currentPath, path, asked, selector?.success, selector?.data]);
   if (!active) return null;
   if (detail === undefined)
