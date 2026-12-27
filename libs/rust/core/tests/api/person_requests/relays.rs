@@ -269,6 +269,16 @@ async fn exact_states(fixture: &Fixture) {
     assert!(matches!(states[&targets[3]], NotMeRead::NotFound));
     assert!(matches!(states[&targets[4]], NotMeRead::NotFound));
     assert_own_decline_refused(&state, &fixture.person, &own, own_decision).await;
+    assert_bob_decline_after_void(fixture, (&state, &agent), (&second, voided)).await;
+    assert_other_reader(fixture, &first, available).await;
+    assert_withdrawn(fixture, &state, &agent).await;
+}
+
+async fn assert_bob_decline_after_void(
+    fixture: &Fixture,
+    (state, agent): (&LibraryState, &Caller),
+    (second, voided): (&PersonRequest, Uuid),
+) {
     let bob = super::writes::person(fixture, "bob-relay").await.unwrap();
     super::writes::member(fixture, "bob-relay", SpaceRole::Owner)
         .await
@@ -278,9 +288,12 @@ async fn exact_states(fixture: &Fixture) {
         channel: Some(ActorChannel::Mcp),
         ..fixture.agent_named(&bob, "Bob relay").await
     };
-    decline(&state, &bob_agent, SPACE, &second.details.id).await;
+    decline(state, &bob_agent, SPACE, &second.details.id).await;
     let latest = decision_nth(fixture, &second.details.id, 2).await;
-    let targets = [target(&second, voided), target(&second, latest)];
+    let targets = [target(second, voided), target(second, latest)];
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let reader = Uuid::parse_str(fixture.person.person_id()).unwrap();
+    let settings = fixture.state.settings();
     let states = read_not_me_states(&fixture.database, tenant, reader, &targets, settings)
         .await
         .unwrap();
@@ -294,8 +307,6 @@ async fn exact_states(fixture: &Fixture) {
         .await
         .unwrap();
     assert_state(&bob_states[&targets[1]], "available", None);
-    assert_other_reader(fixture, &first, available).await;
-    assert_withdrawn(fixture, &state, &agent).await;
 }
 
 async fn assert_own_decline_refused(

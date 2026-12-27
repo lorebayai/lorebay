@@ -1686,6 +1686,16 @@ impl GoalError {
             ),
             Self::File(error) => error.message(),
             Self::NotFound => message!(messages, "core-not-found-generic-record"),
+            Self::NeedsClick(wait) => wait.detail.clone(),
+            Self::NotTargetCheck { check } => not_target_msg(*check),
+            Self::RoundFinding { source, .. } => source.message(),
+            Self::Tenant(error) => error.message(),
+            other => other.detail_or_range_message(),
+        }
+    }
+
+    fn detail_or_range_message(&self) -> Message {
+        match self {
             Self::CheckChanged(detail)
             | Self::NotJoined(detail)
             | Self::NotPursuer(detail)
@@ -1700,8 +1710,6 @@ impl GoalError {
             | Self::RoleNotAllowed(detail)
             | Self::StateInvalid(detail)
             | Self::Validation { detail, .. } => detail.clone(),
-            Self::NeedsClick(wait) => wait.detail.clone(),
-            Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::PlanChanged {
                 goal,
                 current,
@@ -1712,8 +1720,6 @@ impl GoalError {
                 given,
                 expected,
             } => reading_unit_msg(*check, given, expected),
-            Self::RoundFinding { source, .. } => source.message(),
-            Self::Tenant(error) => error.message(),
             Self::UnitMismatch {
                 check,
                 given,
@@ -1729,6 +1735,7 @@ impl GoalError {
                 current,
                 given,
             } => version_changed_msg(goal, *current, *given),
+            _ => unreachable!("handled in GoalError::message"),
         }
     }
 }

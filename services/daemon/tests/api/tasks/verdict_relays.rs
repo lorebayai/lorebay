@@ -577,29 +577,8 @@ async fn not_me_by_person_over_web_api_previews_then_voids_and_reopens() {
     assert!(after["resolution"].is_null());
 
     let web = create_password_session_ok(&server, DEVICE_A).await;
-    let accept_path = format!("{}/tasks/{key}/accept", namespace_space_path("team"));
-    let second = body(
-        idempotency::send(
-            &server,
-            &web,
-            (Method::POST, &accept_path, &Uuid::now_v7().to_string()),
-            json!({"version":1}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let repeat = body(
-        idempotency::send(
-            &server,
-            &web,
-            (Method::POST, &accept_path, &Uuid::now_v7().to_string()),
-            json!({"version":1,"review_revision":0}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
+    let second = web_accept(&server, &web, key, json!({"version":1})).await;
+    let repeat = web_accept(&server, &web, key, json!({"version":1,"review_revision":0})).await;
     assert_eq!(repeat["verdict"]["id"], second["verdict"]["id"]);
     assert_eq!(
         history_verdicts(&server, &alice, key).await[0]["verdicts"]
@@ -609,6 +588,17 @@ async fn not_me_by_person_over_web_api_previews_then_voids_and_reopens() {
         2
     );
     server.stop().await;
+}
+
+async fn web_accept(server: &Server, web: &Value, key: &str, payload: Value) -> Value {
+    let accept_path = format!("{}/tasks/{key}/accept", namespace_space_path("team"));
+    let idemp = Uuid::now_v7().to_string();
+    let call = (Method::POST, accept_path.as_str(), idemp.as_str());
+    body(
+        idempotency::send(server, web, call, payload).await,
+        StatusCode::OK,
+    )
+    .await
 }
 
 #[tokio::test]

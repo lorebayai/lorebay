@@ -81,23 +81,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
             pending["key"].as_str().unwrap()
         )
     );
-    let web = create_password_session_ok(&server, DEVICE_A).await;
-    let current = read(&server, &sam, pending["key"].as_str().unwrap()).await;
-    let path = format!(
-        "{}/decline",
-        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
-    );
-    body(
-        web_post(
-            &server,
-            &web,
-            &path,
-            json!({"text":"Superseded","hash":current["proposals"][0]["hash"]}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
+    web_decline(&server, &sam, pending["key"].as_str().unwrap()).await;
     let second = call(
         &server,
         &harbor,
@@ -118,6 +102,17 @@ async fn asking_agent_hears_original_decline_after_not_me() {
             pending["key"].as_str().unwrap()
         )
     );
+}
+
+async fn web_decline(server: &Server, sam: &Value, key: &str) {
+    let web = create_password_session_ok(server, DEVICE_A).await;
+    let current = read(server, sam, key).await;
+    let path = format!(
+        "{}/decline",
+        proposal_path(server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    let payload = json!({"text":"Superseded","hash":current["proposals"][0]["hash"]});
+    body(web_post(server, &web, &path, payload).await, StatusCode::OK).await;
 }
 
 #[tokio::test]
