@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -27,7 +27,7 @@ use crate::domain::request_ask::next_identifiers;
 use crate::domain::request_decide::{HoldAction, event_parts, settle_or_take_back};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space_goal, space_person_request};
+use crate::entity::{space_goal, space_goal_finding, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
@@ -411,18 +411,112 @@ pub(in crate::domain) async fn refresh_goal_request(
     };
     let checks = standing_checks(write, goal, space).await?;
     let next_revision = goal.revision + 1;
-    let changed = apply_checks(&mut open, &checks, Some(next_revision));
-    if !changed {
+    if !apply_checks(&mut open, &checks, Some(next_revision)) {
         return Ok(());
     }
+    bump_goal_revision_tx(write.transaction(), goal, next_revision).await?;
+    save(write, caller, &open, REQUEST_REVISED).await
+}
+
+/// Updates a pending Achievement request's stored evidence and advances both revisions during replay.
+pub(in crate::domain) async fn refresh_goal_request_for_removed_file(
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id, file_id): (Uuid, Uuid, Uuid),
+    file_name: Option<&str>,
+    tombstone: &str,
+) -> Result<(), GoalError> {
+    let Some(finding) = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .by_evidence_file(tenant_id, file_id)
+        .await?
+    else {
+        return Ok(());
+    };
+    let Some(goal) = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_in_space(space_id, &finding.goal_id.to_string())
+        .await?
+    else {
+        return Ok(());
+    };
+    let latest = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_latest_achievement(goal.id)
+        .await?;
+    let Some(mut open) = latest.filter(|row| row.status == "pending") else {
+        return Ok(());
+    };
+    let Some(stored) =
+        replace_removed_file_evidence(tx, (&goal, &finding, &open), file_name, tombstone).await?
+    else {
+        return Ok(());
+    };
+    let next_revision = goal.revision + 1;
+    open.values = Some(json!(stored));
+    open.target_version = next_revision;
+    bump_goal_revision_tx(tx, &goal, next_revision).await?;
+    PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .update(open.into_active_model().reset_all())
+        .await?;
+    Ok(())
+}
+
+async fn replace_removed_file_evidence(
+    tx: &DatabaseTransaction,
+    (goal, finding, open): (
+        &space_goal::Model,
+        &space_goal_finding::Model,
+        &space_person_request::Model,
+    ),
+    file_name: Option<&str>,
+    tombstone: &str,
+) -> Result<Option<AchievementValues>, GoalError> {
+    let Some(name) = file_name else {
+        return Ok(None);
+    };
+    let Some(check_number) = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal.id)
+        .await?
+        .into_iter()
+        .find(|row| row.id == finding.check_id)
+        .map(|row| row.number)
+    else {
+        return Ok(None);
+    };
+    let mut stored = AchievementValues::read(open)?;
+    let key = format_key(KeyKind::Check, check_number);
+    let mut changed = false;
+    if let Some(check) = stored.checks.iter_mut().find(|c| c.key == key) {
+        for line in &mut check.evidence {
+            if line == name {
+                tombstone.clone_into(line);
+                changed = true;
+            }
+        }
+    }
+    Ok(changed.then_some(stored))
+}
+
+async fn bump_goal_revision_tx(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    next_revision: i64,
+) -> Result<(), GoalError> {
     let mut updated_goal = goal.clone().into_active_model();
     updated_goal.revision = sea_orm::Set(next_revision);
     GoalRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .update(updated_goal)
         .await?;
-    save(write, caller, &open, REQUEST_REVISED).await
+    Ok(())
 }
 
 /// Brings the goal's Achievement request up to date with its checks, and says whether it waits.

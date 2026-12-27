@@ -23,7 +23,10 @@ use super::check_state::{
 use super::confirmation::{self, Touched};
 use super::health;
 use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
-use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
+use super::pursuit::{
+    PursuitTarget, begin_goal_operation, enter, latest_row, lock_and_authorize_goal, named_agents,
+    update_goal,
+};
 use super::verifying::verifies;
 use super::words::{self, Names};
 use super::{
@@ -411,23 +414,15 @@ pub(super) async fn insert_findings(
     Ok(findings)
 }
 
-/// Reads a recorded finding inside an existing read transaction (avoids nested SQLite reads).
+/// Renders an already-loaded finding inside an existing read transaction (avoids nested SQLite reads).
 pub(in crate::domain) async fn read_finding_in_tx(
     handle: OperationHandle<'_>,
     state: &LibraryState,
     caller: &Caller,
-    (goal_id, finding_id): (Uuid, Uuid),
+    finding: space_goal_finding::Model,
 ) -> Result<RecordedFinding, GoalError> {
     let tx = handle.transaction();
-    let (row, space) = readable_goal(handle, caller, &goal_id.to_string()).await?;
-    let finding = GoalFindingRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&[finding_id])
-        .await?
-        .pop()
-        .filter(|finding| finding.goal_id == row.id)
-        .ok_or(GoalError::NotFound)?;
+    let (row, space) = readable_goal(handle, caller, &finding.goal_id.to_string()).await?;
     recorded((tx, state), caller, row, &space, finding).await
 }
 
@@ -1209,12 +1204,19 @@ pub async fn start_finding_file(
         .into());
     }
     let store_id = Uuid::now_v7();
-    // Reserve before Core's first lock so the host's reservation lock order holds.
+    // Run caller policy first, then reserve quota, then acquire membership and goal locks.
+    begin_goal_operation(
+        write,
+        caller,
+        target_check.target,
+        WriteOperation::AddFinding,
+    )
+    .await?;
     write
         .check_store(caller, store_id, input.file.size)
         .await?
         .map_err(crate::SpaceAccessError::from)?;
-    let (_space, row) = enter(
+    let (_space, row) = lock_and_authorize_goal(
         write,
         caller,
         target_check.target,
@@ -1224,16 +1226,7 @@ pub async fn start_finding_file(
     let (number, worded) =
         validate_attach_start(write, caller, &row, target_check.check, &input.finding).await?;
     let person_sign_in = person_store_sign_in(caller)?;
-    let attach_call = StoredAttachCall {
-        check_id: worded.check_id,
-        check_number: number,
-        verdict: input.finding.verdict,
-        reading: input.finding.reading,
-        evidence: input.finding.evidence,
-        note: input.finding.note,
-        wording_version: input.finding.wording_version,
-    };
-    let attach_json = serde_json::to_value(&attach_call).map_err(anyhow::Error::from)?;
+    let attach_json = build_attach_call_json(worded.check_id, number, input.finding)?;
     let (file, version) = create_goal_store_rows(
         write,
         streams,
@@ -1244,6 +1237,25 @@ pub async fn start_finding_file(
     .await?;
     goal_store_answer(write.handle(), caller, write.state(), (&file, &version))
         .await
+        .map_err(Into::into)
+}
+
+fn build_attach_call_json(
+    check_id: Uuid,
+    check_number: i64,
+    finding: NewFinding,
+) -> Result<serde_json::Value, GoalError> {
+    let attach_call = StoredAttachCall::builder()
+        .check_id(check_id)
+        .check_number(check_number)
+        .verdict(finding.verdict)
+        .reading(finding.reading)
+        .evidence(finding.evidence)
+        .note(finding.note)
+        .wording_version(finding.wording_version)
+        .build();
+    serde_json::to_value(&attach_call)
+        .map_err(anyhow::Error::from)
         .map_err(Into::into)
 }
 
@@ -1497,7 +1509,10 @@ pub(in crate::domain) async fn complete_goal_file(
     let call = stored_attach_call(&version)?;
     let wording = match check_goal_commit_ready(write, caller, &row, &call).await {
         Ok(wording) => wording,
-        Err(refusal) => return refuse_goal_store(write, caller, &version, refusal).await,
+        Err(refusal) if goal_refusal_code(&refusal).is_some() => {
+            return refuse_goal_store(write, caller, &version, refusal).await;
+        }
+        Err(error) => return Err(error),
     };
     let content = content.ok_or(AgentFileError::Storage(StorageError::Corrupt))?;
     commit_goal_finding(
@@ -1571,10 +1586,13 @@ pub(in crate::domain) async fn refuse_goal_store_if_pending(
             write.finish_without_record();
             Ok(None)
         }
-        Err(refusal) => match refuse_goal_store(write, caller, &version, refusal).await? {
-            GoalFileCommit::Refused(error) => Ok(Some(error)),
-            GoalFileCommit::Committed(_) => Ok(None),
-        },
+        Err(refusal) if goal_refusal_code(&refusal).is_some() => {
+            match refuse_goal_store(write, caller, &version, refusal).await? {
+                GoalFileCommit::Refused(error) => Ok(Some(error)),
+                GoalFileCommit::Committed(_) => Ok(None),
+            }
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -1584,7 +1602,8 @@ async fn refuse_goal_store(
     version: &space_agent_file_version::Model,
     refusal: GoalError,
 ) -> Result<GoalFileCommit, GoalError> {
-    let code = goal_refusal_code(&refusal);
+    let code =
+        goal_refusal_code(&refusal).ok_or_else(|| anyhow::anyhow!("Non-terminal refusal"))?;
     let values = json!({ "detail": refusal.message().english() });
     // Queue bytes without settling here; `end_store` settles the reservation once.
     queue_version_bytes_for_deletion(
@@ -1709,14 +1728,14 @@ async fn check_goal_commit_ready(
     Ok(worded)
 }
 
-fn goal_refusal_code(error: &GoalError) -> &'static str {
+fn goal_refusal_code(error: &GoalError) -> Option<&'static str> {
     match error {
-        GoalError::CheckChanged(_) => "goal.check_changed",
-        GoalError::StateInvalid(_) => "goal.state_invalid",
-        GoalError::Validation { .. } => "validation.failed",
-        GoalError::RoleNotAllowed(_) => "access.role_not_allowed",
-        GoalError::NotFound => "not_found.generic",
-        _ => "validation.failed",
+        GoalError::CheckChanged(_) => Some("goal.check_changed"),
+        GoalError::StateInvalid(_) => Some("goal.state_invalid"),
+        GoalError::Validation { .. } => Some("validation.failed"),
+        GoalError::RoleNotAllowed(_) => Some("access.role_not_allowed"),
+        GoalError::NotFound => Some("not_found.generic"),
+        _ => None,
     }
 }
 
@@ -1773,7 +1792,7 @@ async fn read_goal_store_for_retry(
         .by_id(version.file_id)
         .await?
         .ok_or(GoalError::NotFound)?;
-    if version.completed_at.is_some() {
+    if version.completed_at.is_some() || version.version_number.is_some() {
         let finding = GoalFindingRepository::builder()
             .connection(tx)
             .build()

@@ -23,7 +23,9 @@ pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
 pub(super) use confirmation::AchievementValues;
-pub(in crate::domain) use confirmation::refresh_goal_request;
+pub(in crate::domain) use confirmation::{
+    refresh_goal_request, refresh_goal_request_for_removed_file,
+};
 pub use decide::{GoalApproval, GoalDecline, approve_goal, decline_goal};
 pub(crate) use departure::{
     goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
@@ -722,7 +724,7 @@ pub struct GoalReading {
 pub struct AttachedFindingFile {
     /// Validated file name as requested.
     pub name: crate::AgentFileName,
-    /// Declared byte size, at most 100 MB.
+    /// Declared byte size, up to the server's configured `largest_file`.
     pub size: u64,
 }
 

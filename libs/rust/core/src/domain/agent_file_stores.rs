@@ -632,13 +632,13 @@ async fn refuse_goal_report_store(
 
 /// Publishes a prepared report inside an existing write transaction, returning the outcome for a task file or check finding.
 ///
-/// For a check file, terminal goal refusal ends the store in the same write and returns `GoalFileCommit::Refused`
+/// For a check file, a terminal goal refusal ends the store in the same write and returns `Ok(Err(refusal))`
 /// so the caller can commit the ended store before answering the refusal error.
 pub async fn complete_upload_in_write(
     write: &mut Write<'_>,
     caller: &Caller,
     prepared: PreparedReport<'_>,
-) -> Result<(bool, Result<CompletedUpload, crate::GoalError>), crate::GoalError> {
+) -> Result<Result<CompletedUpload, crate::GoalError>, crate::GoalError> {
     let row = store_row(write.transaction(), caller, prepared.report.store).await?;
     if let Some(goal_id) = row.goal_id {
         let PreparedReport {
@@ -655,13 +655,13 @@ pub async fn complete_upload_in_write(
         .await?;
         return match outcome {
             super::goals::GoalFileCommit::Committed(finding) => {
-                Ok((true, Ok(CompletedUpload::Finding(finding))))
+                Ok(Ok(CompletedUpload::Finding(finding)))
             }
-            super::goals::GoalFileCommit::Refused(error) => Ok((true, Err(error))),
+            super::goals::GoalFileCommit::Refused(error) => Ok(Err(error)),
         };
     }
     let file = complete_agent_file(write, caller, prepared).await?;
-    Ok((false, Ok(CompletedUpload::Task(file))))
+    Ok(Ok(CompletedUpload::Task(file)))
 }
 
 /// Finishes a prepared report for either a task file or a check attachment.
@@ -670,60 +670,9 @@ pub async fn complete_upload(
     caller: &Caller,
     prepared: PreparedReport<'_>,
 ) -> Result<CompletedUpload, crate::GoalError> {
-    let is_goal = state
-        .run_read(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(prepared.report.at.as_ref(), prepared.report.store),
-            async |handle| {
-                let row = store_row(handle.transaction(), caller, prepared.report.store).await?;
-                Ok::<_, AgentFileError>(row.goal_id.is_some())
-            },
-        )
-        .await?;
-    if is_goal {
-        let outcome = complete_goal_upload(state, caller, prepared).await?;
-        return match outcome {
-            super::goals::GoalFileCommit::Committed(finding) => {
-                Ok(CompletedUpload::Finding(finding))
-            }
-            super::goals::GoalFileCommit::Refused(error) => Err(error),
-        };
-    }
-    Ok(CompletedUpload::Task(
-        state
-            .run_retrying_write(async |write| complete_agent_file(write, caller, prepared).await)
-            .await?,
-    ))
-}
-
-async fn complete_goal_upload(
-    state: &LibraryState,
-    caller: &Caller,
-    prepared: PreparedReport<'_>,
-) -> Result<super::goals::GoalFileCommit, crate::GoalError> {
-    let PreparedReport {
-        report,
-        reported_at,
-        content,
-    } = prepared;
-    let ids = state
-        .run_read(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(report.at.as_ref(), report.store),
-            async |handle| {
-                let row = store_row(handle.transaction(), caller, report.store).await?;
-                let goal_id = row.goal_id.ok_or(AgentFileError::NotFound)?;
-                Ok::<_, AgentFileError>((goal_id, row.file_id, row.id))
-            },
-        )
-        .await?;
     state
-        .run_retrying_write(async |write| {
-            super::goals::complete_goal_file(write, caller, ids, (reported_at, content)).await
-        })
-        .await
+        .run_retrying_write(async |write| complete_upload_in_write(write, caller, prepared).await)
+        .await?
 }
 
 /// Publishes a prepared report's version; a completed store answers the same file and writes nothing.
@@ -2585,7 +2534,8 @@ pub(in crate::domain) fn ended_store_error(
         (Some(code), Some(values))
             if code.starts_with("goal.")
                 || code == "validation.failed"
-                || code == "access.role_not_allowed" =>
+                || code == "access.role_not_allowed"
+                || code == "not_found.generic" =>
         {
             if let Some(detail) = values.get("detail").and_then(Value::as_str) {
                 #[expect(
@@ -3650,6 +3600,11 @@ pub(in crate::domain) async fn goal_upload_address(
 fn goal_preflight_error(error: crate::GoalError) -> AgentFileError {
     match error {
         crate::GoalError::File(file_error) => file_error,
+        crate::GoalError::Access(error) => AgentFileError::Access(error.into()),
+        crate::GoalError::Caller(error) => AgentFileError::Caller(error),
+        crate::GoalError::Tenant(error) => AgentFileError::Tenant(error),
+        crate::GoalError::Database(error) => AgentFileError::Database(error),
+        crate::GoalError::Internal(error) => AgentFileError::Internal(error),
         other => AgentFileError::GoalRefused {
             code: goal_error_code(&other).to_owned(),
             detail: other.message(),
@@ -3746,18 +3701,16 @@ async fn read_started_goal_file(
     caller: &Caller,
     (parent, row): (file::Model, version::Model),
 ) -> Result<StartedAgentFile, AgentFileError> {
-    let goal_id = parent.goal_id.ok_or(AgentFileError::NotFound)?;
-    if row.completed_at.is_some() {
+    if row.completed_at.is_some() || row.version_number.is_some() {
         let finding = GoalFindingRepository::builder()
             .connection(handle.transaction())
             .build()
             .by_evidence_file(row.tenant_id, parent.id)
             .await?
             .ok_or(AgentFileError::NotFound)?;
-        let recorded =
-            super::goals::read_finding_in_tx(handle, state, caller, (goal_id, finding.id))
-                .await
-                .map_err(goal_preflight_error)?;
+        let recorded = super::goals::read_finding_in_tx(handle, state, caller, finding)
+            .await
+            .map_err(goal_preflight_error)?;
         return Ok(StartedAgentFile::Finding(Box::new(recorded)));
     }
     if row.refused_at.is_some() {
@@ -3836,18 +3789,45 @@ impl FileVersionRemovalPurge {
             }
             return Ok(());
         }
-        let actor = PersonRepository::builder()
+        let (actor, actor_display) = replay_actor(tx, part).await?;
+        let file_name = AgentFileRepository::builder()
             .connection(tx)
             .build()
-            .by_id(&part.tenant_id.to_string(), &part.removed_by.to_string())
+            .by_id(row.file_id)
             .await
             .map_err(storage_db)?
-            .map(|_| part.removed_by);
+            .and_then(|parent| parent.check_name.or(parent.file_name));
+        let (tenant_id, space_id, file_id) = (row.tenant_id, row.space_id, row.file_id);
         versions
             .scrub_erased_with_actor(row, at, FILE_GONE_REMOVED.to_owned(), actor)
             .await
-            .map_err(storage_db)
+            .map_err(storage_db)?;
+        let tombstone_values = erased_values_with_by(None, Some(at), actor_display.as_deref());
+        let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
+        super::goals::refresh_goal_request_for_removed_file(
+            tx,
+            (tenant_id, space_id, file_id),
+            file_name.as_deref(),
+            &tombstone,
+        )
+        .await
+        .map_err(|err| StorageError::Other(err.into()))
     }
+}
+
+async fn replay_actor(
+    tx: &DatabaseTransaction,
+    part: &FileRemovalPart,
+) -> Result<(Option<Uuid>, Option<String>), StorageError> {
+    let person = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&part.tenant_id.to_string(), &part.removed_by.to_string())
+        .await
+        .map_err(storage_db)?;
+    Ok(person.map_or((None, None), |person| {
+        (Some(part.removed_by), Some(person.name))
+    }))
 }
 
 fn storage_err(error: AgentFileError) -> StorageError {
