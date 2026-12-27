@@ -302,7 +302,7 @@ pub async fn change_tenant(
         return Ok(tenant.into());
     }
     if tenant.slug != input.slug.0 {
-        let max = write.state().settings().core.kept_slugs_max;
+        let max = write.state().settings().core.spaces.old_names_kept;
         move_slug(write.transaction(), &tenant, &input.slug.0, kind, max).await?;
     }
     let mut model = tenant.into_active_model();

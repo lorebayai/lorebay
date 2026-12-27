@@ -79,8 +79,8 @@ using route-only idempotency (storing no submitted text) and returning
 working or waiting task. `list_files` pages a space's library (grouped by
 task) or one task's files (`requested` first, then `supporting`, then links).
 `get_file` returns a completed version's extracted text (hidden runs omitted
-and counted, cut past 1 MB) for scanned text and PDF files, metadata and
-`download` for other stored files, or metadata for link records.
+and counted, cut past `files.advanced.scanned_text`) for text and PDF,
+metadata and `download` for other stored files, or metadata for link records.
 `start_task` starts and holds a parentless Working task (offering active goals in
 `goals_to_file_under` when unfiled, with `more_goals: true` when capped);
 `create_task` plans a child under a held `parent`. `change_task` renames held

@@ -65,8 +65,11 @@ impl Value {
 
 // Units, not limits: any other value would word a size wrongly.
 const KILOBYTE: u64 = 1_000;
+const KIBIBYTE: u64 = 1 << 10;
 const MEGABYTE: u64 = 1_000_000;
-const MEBIBYTE: u64 = 1_048_576;
+const MEBIBYTE: u64 = 1 << 20;
+const GIGABYTE: u64 = 1_000_000_000;
+const GIBIBYTE: u64 = 1 << 30;
 const SECOND_MILLIS: u128 = 1_000;
 const MINUTE_MILLIS: u128 = 60 * SECOND_MILLIS;
 const HOUR_MILLIS: u128 = 60 * MINUTE_MILLIS;
@@ -144,15 +147,22 @@ fn size(bytes: u64, locale: Locale) -> Option<String> {
             grouped(count, locale)
         }
     };
-    let words = if whole(MEBIBYTE) {
-        let count = Value::Text(count(bytes / MEBIBYTE)?);
-        message!(messages, "formats-mebibytes", count = count)
-    } else if bytes < MEGABYTE && whole(KILOBYTE) {
-        let count = Value::Text(count(bytes / KILOBYTE)?);
-        message!(messages, "formats-kilobytes", count = count)
-    } else {
-        let count = Value::Text(grouped(bytes, locale)?);
-        message!(messages, "formats-bytes", count = count)
+    // Largest first: the largest unit that divides a size words it.
+    let unit = [GIBIBYTE, GIGABYTE, MEBIBYTE, MEGABYTE, KIBIBYTE, KILOBYTE]
+        .into_iter()
+        .find(|&unit| whole(unit));
+    let count = match unit {
+        Some(unit) => Value::Text(count(bytes / unit)?),
+        None => Value::Text(grouped(bytes, locale)?),
+    };
+    let words = match unit {
+        Some(GIBIBYTE) => message!(messages, "formats-gibibytes", count = count),
+        Some(GIGABYTE) => message!(messages, "formats-gigabytes", count = count),
+        Some(MEBIBYTE) => message!(messages, "formats-mebibytes", count = count),
+        Some(MEGABYTE) => message!(messages, "formats-megabytes", count = count),
+        Some(KIBIBYTE) => message!(messages, "formats-kibibytes", count = count),
+        Some(_) => message!(messages, "formats-kilobytes", count = count),
+        None => message!(messages, "formats-bytes", count = count),
     };
     words.render(&locale)
 }
@@ -437,6 +447,8 @@ mod tests {
         for (locale, value, expected) in [
             (Locale::ENGLISH, Value::Size(64_000), "64 KB"),
             (Locale::ENGLISH, Value::Size(10_485_760), "10 MiB"),
+            (Locale::ENGLISH, Value::Size(10_000_000), "10 MB"),
+            (Locale::ENGLISH, Value::Size(5 << 30), "5 GiB"),
             (Locale::ENGLISH, Value::Size(1_234), "1,234 bytes"),
             (Locale::ENGLISH, days(90), "90 days"),
             (Locale::ENGLISH, days(1), "24 hours"),

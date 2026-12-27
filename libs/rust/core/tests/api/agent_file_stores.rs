@@ -15,20 +15,19 @@ use lorebay_core::{
 use lorebay_core::{
     AgentFile, AgentFileError, AgentFileName, AgentFileRead, AgentFileRole, AgentFileStore,
     AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
-    CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams,
-    FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
-    NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput, PART_MIN_SIZE,
-    PART_SIZE_LIMIT, PageOptions, ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters,
-    StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput,
-    TaskOutlineInput, TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TenantDetails,
-    TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant,
-    complete_agent_file, create_space, create_space_as_owner, create_task, delete_agent_file,
-    delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments,
-    list_space_files, list_task_files, parse_link_status_at, prepare_agent_file_report,
-    put_agent_file_part, read_agent_file, read_agent_file_content, read_linked_agent_file,
-    read_space, read_space_file, read_started_agent_file, read_task, read_task_outline,
-    read_task_outline_text, report_agent_file, resolve_result_passages, start_agent_file_store,
-    tenants_by_id,
+    CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileSettings,
+    FileStreams, FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText,
+    NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput,
+    PART_MIN_SIZE, PageOptions, ResultDeliverable, Space, SpaceFileFilters, StartedAgentFile,
+    StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskOutlineInput,
+    TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TenantDetails, TenantKind,
+    TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant, complete_agent_file,
+    create_space, create_space_as_owner, create_task, delete_agent_file, delete_task,
+    delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments, list_space_files,
+    list_task_files, parse_link_status_at, prepare_agent_file_report, put_agent_file_part,
+    read_agent_file, read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
+    read_started_agent_file, read_task, read_task_outline, read_task_outline_text,
+    report_agent_file, resolve_result_passages, start_agent_file_store, tenants_by_id,
 };
 use lorebay_http::MemoryRateLimitStore;
 use lorebay_http::PageSizes;
@@ -1246,8 +1245,9 @@ async fn assert_caps(
     records: &Records,
     entitlements: &StoresRecorded,
 ) {
+    let files = FileSettings::default();
     assert_eq!(
-        start(store, state, task, STORE_SIZE_LIMIT + 1)
+        start(store, state, task, files.largest_file + 1)
             .await
             .unwrap_err()
             .code(),
@@ -1257,7 +1257,7 @@ async fn assert_caps(
     assert!(records.lock().unwrap().is_empty());
     let a = start(store, state, task, (10 * MIB) as u64).await.unwrap();
     assert_eq!(
-        put(store, task, &a, 0, vec![1; PART_SIZE_LIMIT as usize + 1])
+        put(store, task, &a, 0, vec![1; files.part_size as usize + 1])
             .await
             .unwrap_err()
             .code(),
