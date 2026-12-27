@@ -88,6 +88,7 @@ fn goal() -> TableCreateStatement {
         .col(text_null(ConfirmationState))
         .col(text_null(ConfirmationHead))
         .col(integer_null(ConfirmationClaimed))
+        .col(json_binary_null(ConfirmationChecks))
         .col(big_integer_null(ConfirmationVersion))
         .col(boolean(ConfirmationIndependent).default(false))
         .col(text_null(NotYetReason))

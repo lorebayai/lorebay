@@ -4,6 +4,40 @@ use crate::requests::person_requests::helpers::body;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
 #[tokio::test]
+async fn changed_evidence_invalidates_goal_confirmation_preview() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let (findings, mut pass) = claim_pass(&server, &person, &agent).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let headers = ("127.0.0.1", None, Some("step-up"));
+    let path = format!("{GOALS}/G-1/confirm");
+    let preview = assert_problem(
+        web_post_with(&server, &web, &path, headers, json!({})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    pass["evidence"] = json!("https://ci.example.com/runs/2");
+    body(
+        request(&server, &agent, Method::POST, &findings, pass).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    record_goal_step_up(&server, &web, "G-1").await;
+    let response = web_post_with(
+        &server,
+        &web,
+        &path,
+        headers,
+        json!({"revision":preview["preview"][0]["revision"], "passes":["C-1"], "confirm":true}),
+    )
+    .await;
+    assert_problem(response, StatusCode::CONFLICT, "goal.check_changed").await;
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(goal["state"], "active");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn not_yet_stands_after_surface_turns_on() {
     not_yet_stands_across_surface_change(false).await;
 }

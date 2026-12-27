@@ -140,6 +140,7 @@ async fn insert_goal(
             confirmation_state: Set(None),
             confirmation_head: Set(None),
             confirmation_claimed: Set(None),
+            confirmation_checks: Set(None),
             confirmation_version: Set(None),
             confirmation_independent: Set(false),
             not_yet_reason: Set(None),

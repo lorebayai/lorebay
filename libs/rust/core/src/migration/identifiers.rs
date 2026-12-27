@@ -967,6 +967,7 @@ pub(super) enum SpaceRequestRelay {
 #[derive(DeriveIden, Clone, Copy)]
 pub(super) enum SpaceGoal {
     ActiveSince,
+    ConfirmationChecks,
     ConfirmationClaimed,
     ConfirmationHead,
     ConfirmationIndependent,

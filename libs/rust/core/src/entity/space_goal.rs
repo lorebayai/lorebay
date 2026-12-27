@@ -34,6 +34,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub confirmation_head: Option<String>,
     pub confirmation_claimed: Option<i32>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub confirmation_checks: Option<Json>,
     pub confirmation_version: Option<i64>,
     pub confirmation_independent: bool,
     #[sea_orm(column_type = "Text", nullable)]

@@ -100,6 +100,7 @@ pub(super) struct ConfirmationColumns {
     pub state: Option<String>,
     pub head: Option<String>,
     pub claimed: Option<i32>,
+    pub checks: Option<serde_json::Value>,
     pub version: Option<i64>,
     pub independent: bool,
 }
@@ -110,12 +111,14 @@ impl ConfirmationColumns {
         facts.confirmation_state.clone_from(&self.state);
         facts.confirmation_head.clone_from(&self.head);
         facts.confirmation_claimed = self.claimed;
+        facts.confirmation_checks.clone_from(&self.checks);
         facts.confirmation_version = self.version;
         facts.confirmation_independent = self.independent;
         let mut active = row.clone().into_active_model();
         active.confirmation_state = Set(facts.confirmation_state.clone());
         active.confirmation_head = Set(facts.confirmation_head.clone());
         active.confirmation_claimed = Set(facts.confirmation_claimed);
+        active.confirmation_checks = Set(facts.confirmation_checks.clone());
         active.confirmation_version = Set(facts.confirmation_version);
         active.confirmation_independent = Set(facts.confirmation_independent);
         (facts, active)
@@ -596,8 +599,10 @@ async fn sync_goal_wait(
     }
     let values = values(checks);
     let claimed = i32::try_from(values.claimed).map_err(anyhow::Error::from)?;
+    let checks = Some(json!(values.checks));
     let changed = goal.confirmation_head.as_ref() != Some(&values.head)
-        || goal.confirmation_claimed != Some(claimed);
+        || goal.confirmation_claimed != Some(claimed)
+        || goal.confirmation_checks != checks;
     let version = if changed {
         touched.revision().unwrap_or(goal.revision)
     } else {
@@ -609,6 +614,7 @@ async fn sync_goal_wait(
             state: Some("waiting".into()),
             head: Some(values.head),
             claimed: Some(claimed),
+            checks,
             version: Some(version),
             independent: goal.confirmation_independent,
         }),
