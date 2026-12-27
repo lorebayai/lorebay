@@ -710,7 +710,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
             KnowledgeError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
-            KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
+            KnowledgeError::NotFound => Self::not_found(),
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
             }

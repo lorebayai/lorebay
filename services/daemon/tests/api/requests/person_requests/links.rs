@@ -11,6 +11,7 @@ use crate::helpers::{
     create_space, join_agent_in_space, list, list_page, login, namespace_path,
     namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
+use crate::knowledge::helpers::{by_key, create as create_knowledge, delete as delete_knowledge};
 use crate::space_members::helpers::pending_member_join;
 use crate::spaces::{create_with_visibility, seed_cross_ns_items};
 use crate::tasks::helpers::tasks_path;
@@ -495,4 +496,38 @@ async fn raise_each_kind(
         ("approval", &join["id"]),
     ]
     .map(|(kind, id)| (kind, id.as_str().unwrap().to_owned()))
+}
+
+#[tokio::test]
+async fn get_link_returns_current_entry_when_version_not_kept() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let browser = create_password_session_for(&server, "alice", DEVICE_A).await;
+    let entry = create_knowledge(&server, &alice, "Guide", "Summary", "Current text").await;
+    let tok = token(&entry["short_link"]);
+    let path = by_key(entry["key"].as_str().unwrap());
+    for latest in [1, 2] {
+        let notice = format!("Version 99 isn't kept. This is version {latest}.");
+        let link = list_page(&server, &alice, &link_path(tok), &[("r", "99")]).await;
+        assert_eq!(link["id"], entry["id"]);
+        assert_eq!(link["version"], 99);
+        assert_eq!(link["latest_version"], latest);
+        assert_eq!(link["notice"], notice);
+        let nav =
+            browser_link_answer(&server, &browser, tok, "?expect=k&offer_join=true&r=99").await;
+        assert_eq!(nav.0, StatusCode::OK, "{}", nav.2);
+        assert_eq!(serde_json::from_str::<Value>(&nav.2).unwrap(), link);
+        let current = list_page(&server, &alice, &path, &[("r", "99")]).await;
+        assert_eq!(current["id"], entry["id"]);
+        assert_eq!(current["version"], latest);
+        assert_eq!(current["not_kept_notice"], notice);
+        if latest == 1 {
+            assert_eq!(current["content"], "Current text");
+            delete_knowledge(&server, &alice, &path).await;
+        } else {
+            assert!(current["removed"].is_object());
+        }
+    }
+    server.stop().await;
 }

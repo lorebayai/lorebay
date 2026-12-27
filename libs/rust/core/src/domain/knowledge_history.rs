@@ -13,9 +13,10 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, Knowled
 use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 
 use super::key::{KeyKind, format_key};
-use super::knowledge::{entry_visible_to, named_entry};
+use super::knowledge::{entry_in_space, entry_visible_to, named_entry};
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::short_links::knowledge_version_not_kept_notice;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
     KnowledgeEntry, KnowledgeError, KnowledgeProvenance, KnowledgeTarget, KnowledgeVersionKind,
@@ -113,14 +114,26 @@ pub async fn read_knowledge_version(
             async |handle| {
                 let space = history_space(handle, caller, space).await?;
                 caller.person()?;
+                if version < 1 {
+                    return Err(KnowledgeError::NotFound);
+                }
                 let entry = history_entry(handle, caller, &space, &target).await?;
-                let version = KnowledgeVersionRepository::builder()
+                let kept = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())
                     .build()
                     .find_by_number(&entry.id.to_string(), version)
-                    .await?
-                    .ok_or(KnowledgeError::VersionNotFound)?;
-                named_entry((state, caller), handle, entry, version).await
+                    .await?;
+                if let Some(kept) = kept {
+                    return named_entry((state, caller), handle, entry, kept).await;
+                }
+                let target = KnowledgeTarget {
+                    path: None,
+                    key: Some(entry.id.to_string()),
+                };
+                let mut current = entry_in_space((state, caller), handle, &space, &target).await?;
+                let latest = current.version.ok_or(KnowledgeError::NotFound)?;
+                current.not_kept_notice = Some(knowledge_version_not_kept_notice(version, latest));
+                Ok(current)
             },
         )
         .await

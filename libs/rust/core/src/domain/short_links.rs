@@ -383,14 +383,16 @@ pub async fn read_item_link(
             let entry = read_knowledge_entry_by_id(state, reader, id)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
-            if let Some(requested) = version
-                && entry.version.is_none_or(|latest| requested > latest)
-            {
-                return Err(LinkReadError::NotFound);
-            }
+            let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
             let space = read_item_space(state, reader, space_id).await?;
             let link = short_link(settings, LinkKind::Knowledge, token);
-            knowledge_link_value(web, &space.namespace, &entry, version, link.as_deref())
+            knowledge_link_value(
+                web,
+                &space.namespace,
+                &entry,
+                (version, kept),
+                link.as_deref(),
+            )
         }
         _ => Err(LinkReadError::NotFound),
     }
@@ -462,12 +464,27 @@ pub fn file_link_value(
     Ok(body)
 }
 
+/// Requires a positive requested number; versions are consecutive from one.
+pub fn knowledge_version_kept(entry: &KnowledgeEntry, requested: i64) -> bool {
+    entry.version.is_some_and(|latest| requested <= latest)
+}
+
+pub(super) fn knowledge_version_not_kept_notice(requested: i64, current: i64) -> String {
+    message!(
+        messages,
+        "link-version-not-kept",
+        requested = MessageValue::Count(requested),
+        current = MessageValue::Count(current),
+    )
+    .english()
+}
+
 /// Builds a resolved Knowledge entry link answer for either a short link or a web address.
 pub fn knowledge_link_value(
     web_base: &str,
     namespace: &SpaceNamespace,
     entry: &KnowledgeEntry,
-    revision: Option<i64>,
+    (revision, kept): (Option<i64>, bool),
     short_link: Option<&str>,
 ) -> Result<Value, LinkReadError> {
     let space = entry.space.as_ref().ok_or(LinkReadError::NotFound)?;
@@ -489,9 +506,14 @@ pub fn knowledge_link_value(
         "space": item_space_json(space),
         "notice": null,
     });
-    if let (Some(requested), Some(latest)) = (revision, entry.version) {
+    if let Some(requested) = revision {
+        let latest = entry.version.ok_or(LinkReadError::NotFound)?;
         body["version"] = json!(requested);
         body["latest_version"] = json!(latest);
+        if !kept {
+            body["notice"] = json!(knowledge_version_not_kept_notice(requested, latest));
+            return Ok(body);
+        }
         if entry.removed.is_none() && latest > requested {
             body["notice"] = json!(format!("A later version exists: version {latest}."));
         }
@@ -970,18 +992,14 @@ async fn read_knowledge_or_miss(
         }
         Err(_) => return Ok(ReadOutcome::NotFound),
     };
-    if let Some(requested) = version
-        && entry.version.is_none_or(|latest| requested > latest)
-    {
-        return Ok(ReadOutcome::NotFound);
-    }
+    let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
     let space = read_item_space(state, reader, space_id).await?;
     let link = short_link(state.settings(), LinkKind::Knowledge, token);
     let value = knowledge_link_value(
         &state.settings().web_base,
         &space.namespace,
         &entry,
-        version,
+        (version, kept),
         link.as_deref(),
     )?;
     Ok(ReadOutcome::Found(value))

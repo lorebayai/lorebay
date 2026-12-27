@@ -61,6 +61,9 @@ pub struct KnowledgeEntry {
     pub rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule_notice: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_kept_notice: Option<String>,
     pub id: String,
     pub key: String,
     pub short_link: Option<String>,
@@ -510,6 +513,7 @@ pub(super) async fn named_entry(
         space: Some(space),
         rule: version.rule,
         rule_notice,
+        not_kept_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         short_link: entry
@@ -1132,7 +1136,7 @@ pub(super) async fn latest(
         .await?)
 }
 
-async fn entry_in_space(
+pub(super) async fn entry_in_space(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     space: &str,
@@ -1149,6 +1153,7 @@ async fn entry_in_space(
             space: Some(space.identity(handle).await?),
             rule: false,
             rule_notice: None,
+            not_kept_notice: None,
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
             short_link: super::short_links::short_link(

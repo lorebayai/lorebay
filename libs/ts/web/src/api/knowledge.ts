@@ -55,6 +55,7 @@ export const knowledgeProvenance = z.object({
 const knowledgeEntry = z.object({
   rule: z.boolean(),
   rule_notice: z.string().optional(),
+  not_kept_notice: z.string().optional(),
   id: z.string(),
   key: z.string(),
   path: z.string(),

@@ -32,8 +32,6 @@ pub enum KnowledgeError {
     RulesLimitReached { needed: u64, left: u64 },
     #[error("{}", self.message().english())]
     VersionChanged { current_version: i64 },
-    #[error("{}", self.message().english())]
-    VersionNotFound,
 }
 
 impl KnowledgeError {
@@ -64,7 +62,6 @@ impl KnowledgeError {
                 "knowledge-version-changed",
                 current_version = Value::Count(*current_version),
             ),
-            Self::VersionNotFound => message!(messages, "knowledge-version-not-found"),
         }
     }
 
@@ -81,7 +78,6 @@ impl KnowledgeError {
             Self::NotFound => "knowledge.not_found",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::VersionChanged { .. } => "knowledge.version_changed",
-            Self::VersionNotFound => "knowledge.version_not_found",
         }
     }
 }

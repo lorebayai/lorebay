@@ -200,6 +200,9 @@ pub(crate) struct KnowledgeEntryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     rule_notice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    not_kept_notice: Option<String>,
     id: String,
     key: String,
     #[schema(required = true)]
@@ -343,6 +346,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .space(entry.space.map(Into::into))
             .rule(entry.rule)
             .rule_notice(entry.rule_notice)
+            .not_kept_notice(entry.not_kept_notice)
             .id(entry.id)
             .key(entry.key)
             .short_link(entry.short_link)
@@ -544,7 +548,7 @@ pub(crate) async fn create<S: WebApiState>(
         ReadQuery,
     ),
     responses(
-        (status = 200, body = KnowledgeEntryResponse),
+        (status = 200, description = "The requested version, or the current entry with not_kept_notice when the version is not kept", body = KnowledgeEntryResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),

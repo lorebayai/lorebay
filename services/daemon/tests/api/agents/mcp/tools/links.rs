@@ -357,3 +357,22 @@ async fn call_get_link_opens_and_reopens_slash_file() {
     assert_eq!(again["id"], uploaded["id"]);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn call_get_link_returns_current_entry_when_version_not_kept() {
+    let (server, alice, agent, _, web, ns) = team_setup().await;
+    let entry = create_knowledge(&server, &alice, "Guide", "Summary", "Body").await;
+    let address = format!("{web}/{ns}/{SPACE}/knowledge/Guide?r=99");
+    let short = format!("{}?r=99", entry["short_link"].as_str().unwrap());
+    for link in [&address, &short] {
+        let opened = call(&server, &agent, "get_link", json!({"link":link})).await;
+        assert_eq!(opened["id"], entry["id"]);
+        assert_eq!(opened["version"], 99);
+        assert_eq!(opened["latest_version"], 1);
+        assert_eq!(
+            opened["notice"],
+            "Version 99 isn't kept. This is version 1."
+        );
+    }
+    server.stop().await;
+}
