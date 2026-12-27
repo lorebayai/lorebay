@@ -472,6 +472,104 @@ export const getSignInRequest = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const deleteAccount = {
+  method: "DELETE",
+  path: "/v1/me/account",
+  input: z.object({
+    confirm: z.string().optional(),
+  }),
+  answer: z.object({
+    outcome: done,
+    deletion_started_at: timestamp,
+  }),
+  surface: "account_deletion",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const accountDeletionPreviewItem = z.union([
+  z
+    .object({
+      kind: z.literal("namespace"),
+      spaces: z.number().int().nonnegative(),
+      goals: z.number().int().nonnegative(),
+      files: z.number().int().nonnegative(),
+      agents: z.number().int().nonnegative(),
+      tokens: z.number().int().nonnegative(),
+    })
+    .loose(),
+  z
+    .object({
+      kind: z.literal("org"),
+      namespace_id: z.string(),
+      name: z.string(),
+      sign_ins: z.number().int().nonnegative(),
+      cli_sign_ins: z.number().int().nonnegative().optional(),
+      tokens: z.number().int().nonnegative(),
+      stays_as_former_member: z.boolean().optional(),
+      passing_requests: z
+        .array(
+          z.object({
+            space_id: z.string(),
+            space_name: z.string(),
+            count: z.number().int().nonnegative(),
+            recipient: z
+              .object({
+                id: z.string(),
+                username: z.string(),
+                name: z.string(),
+              })
+              .nullable(),
+          }),
+        )
+        .optional(),
+      withdrawn_requests: z
+        .array(
+          z.object({
+            space_id: z.string().nullable(),
+            space_name: z.string().nullable(),
+            count: z.number().int().nonnegative(),
+          }),
+        )
+        .optional(),
+      agents: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          harness: z.string(),
+          tasks_canceled: z.number().int().nonnegative(),
+          planned_tasks_returned: z.number().int().nonnegative(),
+          goals_released: z.number().int().nonnegative(),
+          requests: z.number().int().nonnegative(),
+        }),
+      ),
+      private_work: z
+        .object({
+          tasks_canceled: z.number().int().nonnegative(),
+          planned_tasks_returned: z.number().int().nonnegative(),
+          requests_withdrawn: z.number().int().nonnegative(),
+          goals_released: z.number().int().nonnegative(),
+          spaces: z.number().int().nonnegative(),
+        })
+        .nullable()
+        .optional(),
+    })
+    .loose(),
+  z
+    .object({
+      kind: z.literal("host_line"),
+      line: z.string(),
+    })
+    .loose(),
+  z
+    .object({
+      kind: z.literal("host_refusal"),
+      code: z.string(),
+      sentence: z.string(),
+      detail: z.string().optional(),
+    })
+    .loose(),
+]);
+
 export const createSignIn = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/sign-ins",

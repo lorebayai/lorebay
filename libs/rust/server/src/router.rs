@@ -752,7 +752,15 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
 
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
     bot_check_routes(state)
-        .route("/v1/me/account", lorebay_auth::create_account_route())
+        .route(
+            "/v1/me/account",
+            lorebay_auth::create_account_route().merge(gate_method(
+                lorebay_auth::delete_account_route(),
+                state,
+                Surface("account_deletion"),
+                Some(WEB_API_SURFACE),
+            )),
+        )
         .route(
             "/v1/me/sessions",
             gate_method(

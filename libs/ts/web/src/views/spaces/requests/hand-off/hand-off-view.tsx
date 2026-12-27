@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats, type Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import {
@@ -26,21 +29,40 @@ type ChoiceOption = string | PersonChoice;
 type DisplayChoice = PersonChoice & {
   originalName?: string;
   description?: string;
+  displayName: string;
 };
 
-function choiceValue(choice: string | DisplayChoice): DisplayChoice {
-  return typeof choice === "string" ? { id: choice, name: choice } : choice;
+const isoDayPattern = /^\d{4}-\d{2}-\d{2}$/;
+
+function formatCalendarDay(format: Formats, day: string): string {
+  if (!isoDayPattern.test(day)) return day;
+  const parsed = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(parsed)) return day;
+  return format.dateTime(parsed, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
 
-function recipientChoices(options: readonly ChoiceOption[]) {
-  const people = options.map(choiceValue);
+function recipientChoices(t: Translate, options: readonly ChoiceOption[]) {
+  const people = options.map((option) =>
+    typeof option === "string" ? { id: option, name: option } : option,
+  );
   const names = new Set<string>();
   const duplicates = new Set<string>();
   for (const { name } of people) {
     if (names.has(name)) duplicates.add(name);
     names.add(name);
   }
-  const label = ({ id, name }: PersonChoice) => `${name} (${id})`;
+  const label = ({ id, name }: PersonChoice) =>
+    t("web.requestPages.handOff.recipientWithId", { name, id });
+  const displayLabel = ({ id, name }: PersonChoice) =>
+    t("web.requestPages.handOff.recipientWithId", {
+      name: `\u2068${name}\u2069`,
+      id: `\u2068${id}\u2069`,
+    });
   const labelsClash = people.some(
     (person) => duplicates.has(person.name) && names.has(label(person)),
   );
@@ -49,11 +71,27 @@ function recipientChoices(options: readonly ChoiceOption[]) {
       ? {
           ...option,
           name: label(option),
+          displayName: displayLabel(option),
           originalName: option.name,
           description: option.id,
         }
-      : choiceValue(option),
+      : typeof option === "string"
+        ? { id: option, name: option, displayName: option }
+        : { ...option, displayName: option.name },
   );
+}
+
+function requestKindKey(kind: Request["kind"]) {
+  switch (kind) {
+    case "Question":
+      return "question";
+    case "Approval":
+      return "approval";
+    case "Review":
+      return "review";
+    default:
+      return "goal";
+  }
 }
 
 export type RequestTransfer = {
@@ -70,15 +108,14 @@ function Choice({
   onChange,
 }: {
   label: string;
-  options: readonly (string | DisplayChoice)[];
+  options: readonly DisplayChoice[];
   value: string;
   phone: boolean;
   fullWidth?: boolean;
   empty?: string;
   onChange: (value: string) => void;
 }) {
-  const choices = options.map(choiceValue);
-  const selected = choices.find(({ id }) => id === value);
+  const selected = options.find(({ id }) => id === value);
   return (
     <div className={css.field}>
       <Select
@@ -94,18 +131,18 @@ function Choice({
           size={fullWidth ? "lg" : undefined}
           wrap={selected?.description !== undefined}
         >
-          <SelectValue>{selected?.name ?? empty}</SelectValue>
+          <SelectValue>{selected?.displayName ?? empty}</SelectValue>
         </SelectTrigger>
         <SelectContent sheetTitle={label}>
           <SelectList>
-            {choices.map(({ id, name, originalName, description }) => (
+            {options.map(({ id, displayName, originalName, description }) => (
               <SelectItem
                 key={id}
                 value={id}
-                label={name}
+                label={displayName}
                 description={description}
               >
-                {originalName ?? name}
+                {originalName ?? displayName}
               </SelectItem>
             ))}
           </SelectList>
@@ -138,9 +175,11 @@ export function RequestManagementMenu({
   mode,
   onMode,
 }: RequestManagementProps) {
+  const t = useTranslations();
   const [open, setOpen] = useState(openInitially ?? false);
 
   if (!transfer?.eligible.length && !days.length) return null;
+  const moreActions = t("web.requestPages.handOff.moreActions");
   return (
     <span
       className={css.menu}
@@ -160,11 +199,11 @@ export function RequestManagementMenu({
               data-phone={phone || undefined}
               icon={Ellipsis}
               size="sm"
-              label="More request actions"
+              label={moreActions}
             />
           }
         />
-        <MenuContent align="end" aria-label="More request actions">
+        <MenuContent align="end" aria-label={moreActions}>
           {!!transfer?.eligible.length && (
             <MenuItem
               value="hand-off"
@@ -173,7 +212,7 @@ export function RequestManagementMenu({
                 onMode("hand-off");
               }}
             >
-              Hand off…
+              {t("web.requestPages.handOff.menuHandOff")}
             </MenuItem>
           )}
           {days.length > 0 && (
@@ -184,7 +223,7 @@ export function RequestManagementMenu({
                 onMode("answer-later");
               }}
             >
-              Answer later…
+              {t("web.requestPages.handOff.menuAnswerLater")}
             </MenuItem>
           )}
         </MenuContent>
@@ -205,6 +244,8 @@ export function RequestManagementForm({
   onLater,
   suspended,
 }: RequestManagementProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const [person, setPerson] = useState<{
     id: string;
     bareId: boolean;
@@ -215,7 +256,7 @@ export function RequestManagementForm({
   const form = useRef<HTMLFormElement>(null);
   const pane = useRef<HTMLElement | null>(null);
   const eligible = transfer?.eligible ?? [];
-  const choices = recipientChoices(eligible);
+  const choices = recipientChoices(t, eligible);
   const explicit = choices.find(({ id }) => id === person?.id);
   const fallback =
     person === undefined || person?.bareId ? eligible[0] : undefined;
@@ -228,7 +269,15 @@ export function RequestManagementForm({
     setPerson(null);
   const action = mode === "hand-off" ? transfer : undefined;
   const reassign = action?.intent === "reassign" ? action : undefined;
-  const label = reassign ? "Reassign to" : "Hand to";
+  const actionKind = reassign ? "reassign" : "handOff";
+  const label = t("web.requestPages.handOff.fieldLabel", {
+    action: actionKind,
+  });
+  const dayOptions = days.map((value) => {
+    const formatted = formatCalendarDay(format, value);
+    return { id: value, name: formatted, displayName: formatted };
+  });
+  const dayLabel = formatCalendarDay(format, day);
 
   useLayoutEffect(() => {
     if (mode !== "menu") {
@@ -270,8 +319,13 @@ export function RequestManagementForm({
         }
       >
         {action
-          ? [label, recipient?.name].filter(Boolean).join(" ")
-          : `Answer by ${day}`}
+          ? recipient
+            ? t("web.requestPages.handOff.submitTo", {
+                action: actionKind,
+                name: recipient.displayName,
+              })
+            : label
+          : t("web.requestPages.handOff.answerBy", { day: dayLabel })}
       </Button>
       <Button
         type="button"
@@ -279,7 +333,7 @@ export function RequestManagementForm({
         size={reassign ? "page-action" : undefined}
         onClick={cancel}
       >
-        Cancel
+        {t("web.requestPages.handOff.cancel")}
       </Button>
     </>
   );
@@ -292,7 +346,13 @@ export function RequestManagementForm({
         if (element)
           pane.current = element.closest("section[data-request-pane]");
       }}
-      aria-label={reassign ? "Reassign" : action ? "Hand off" : "Answer later"}
+      aria-label={
+        reassign
+          ? t("web.requestPages.handOff.formReassign")
+          : action
+            ? t("web.requestPages.handOff.formHandOff")
+            : t("web.requestPages.handOff.formAnswerLater")
+      }
       className={css.form}
       data-phone={phone || undefined}
       onSubmit={(event) => {
@@ -315,13 +375,13 @@ export function RequestManagementForm({
             value={recipient?.id ?? ""}
             phone={phone}
             fullWidth={Boolean(reassign)}
-            empty="Choose a person"
+            empty={t("web.requestPages.handOff.choosePerson")}
             onChange={(id) => {
               setPerson({ id, bareId: eligible.includes(id) });
             }}
           />
           <label className={css.field}>
-            Why
+            {t("web.requestPages.handOff.why")}
             <Textarea
               required
               rows={2}
@@ -334,24 +394,35 @@ export function RequestManagementForm({
           {recipient && (
             <p className={css.consequence}>
               {reassign
-                ? `It leaves ${reassign.assignedTo}'s list at once and goes to ${recipient.name}'s.`
-                : "It leaves your list at once."}{" "}
-              {asker} hears that it waits on {recipient.name} at its next call.
+                ? t.rich("web.requestPages.handOff.reassignConsequence", {
+                    assignedTo: reassign.assignedTo,
+                    to: recipient.displayName,
+                    asker,
+                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                  })
+                : t.rich("web.requestPages.handOff.handOffConsequence", {
+                    to: recipient.displayName,
+                    asker,
+                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
             </p>
           )}
         </>
       ) : (
         <>
           <Choice
-            label="I’ll answer by"
-            options={days}
+            label={t("web.requestPages.handOff.answerByLabel")}
+            options={dayOptions}
             value={day}
             phone={phone}
             onChange={setDay}
           />
           <p className={css.consequence}>
-            It stays in your list as “Seen · by {day}”, with one reminder then.{" "}
-            {asker} hears it at its next call.
+            {t.rich("web.requestPages.handOff.laterConsequence", {
+              day: dayLabel,
+              asker,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </p>
         </>
       )}
@@ -365,8 +436,11 @@ export function RequestManagementForm({
   if (!reassign) return fields;
   return (
     <ActionDialog
-      backLabel="Cancel"
-      title={`Reassign ${asker}'s ${request.kind.toLowerCase()}?`}
+      backLabel={t("web.requestPages.handOff.cancel")}
+      title={t("web.requestPages.handOff.reassignTitle", {
+        asker: `\u2068${asker}\u2069`,
+        kind: requestKindKey(request.kind),
+      })}
       phone={phone}
       actions={buttons}
       onClose={cancel}
