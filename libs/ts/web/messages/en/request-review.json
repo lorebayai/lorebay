@@ -16,7 +16,7 @@
     "agentAsks": "{agent} asks",
     "tested": "Tested",
     "checkedOfTotal": "{checked, number} of {total, number} checked",
-    "testedCount": "{failed, plural, zero {{summary}} one {{summary} · # failed} other {{summary} · # failed}}",
+    "testedCount": "{failed, plural, =0 {{summary}} one {{summary} · # failed} other {{summary} · # failed}}",
     "deliverables": "Deliverables",
     "deliverablesHidden": "{hidden, plural, one {{total, number} · # with hidden text} other {{total, number} · # with hidden text}}",
     "fileRole": "{role, select, requested {Requested} supporting {Supporting} other {Link}}",

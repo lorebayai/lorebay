@@ -384,6 +384,10 @@ export function RequestStepUpClient({
       if (resumed && unknownOutcome) {
         heldRetries.current.set(changeId, attempt);
       }
+      const approveUnavailableKey =
+        model.kind === "goal"
+          ? "web.goalStepUp.approveUnavailable"
+          : "web.requestStepUp.dialog.approveUnavailable";
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
@@ -395,15 +399,12 @@ export function RequestStepUpClient({
                 fallbackKey: "web.stepUp.approveUnknown",
               }
             : result.ok
-              ? { code: "unavailable", fallback: "approveUnavailable" }
+              ? { code: "unavailable", fallbackKey: approveUnavailableKey }
               : {
                   code: result.code,
                   messageKey: result.messageKey,
                   detail: result.detail,
-                  fallbackKey:
-                    model.kind === "goal"
-                      ? "web.goalStepUp.approveUnavailable"
-                      : "web.requestStepUp.dialog.approveUnavailable",
+                  fallbackKey: approveUnavailableKey,
                 },
       }));
       return;
