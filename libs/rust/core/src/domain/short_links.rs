@@ -482,8 +482,8 @@ pub fn knowledge_link_value(
         "notice": null,
     });
     let mut notices = Vec::new();
-    if let Some(moved) = entry.moved_notice.as_deref() {
-        notices.push(moved.to_owned());
+    if let Some(moved) = &entry.moved_notice {
+        notices.push(moved.english());
     }
     if let (Some(requested), Some(latest)) = (revision, entry.version) {
         body["version"] = json!(requested);

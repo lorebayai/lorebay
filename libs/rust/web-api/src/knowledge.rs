@@ -1,6 +1,6 @@
 use axum::extract::{FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
@@ -20,7 +20,7 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, present};
+use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -352,7 +352,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .space(entry.space.map(Into::into))
             .rule(entry.rule)
             .rule_notice(entry.rule_notice)
-            .moved_notice(entry.moved_notice)
+            .moved_notice(entry.moved_notice.map(|notice| notice.english()))
             .id(entry.id)
             .key(entry.key)
             .short_link(entry.short_link)
@@ -575,15 +575,25 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
     ApiQuery(query): ApiQuery<ReadQuery>,
-) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+    language: RequestLanguage,
+) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
     let target = path.target()?;
-    let entry = match query.r {
+    let mut entry = match query.r {
         Some(version) => {
             read_knowledge_version(state.library(), &caller, &path.space, target, version).await?
         }
         None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
     };
-    Ok(Json(entry.try_into()?))
+    let notice = entry.moved_notice.take();
+    let mut response = KnowledgeEntryResponse::try_from(entry)?;
+    response.moved_notice = notice
+        .as_ref()
+        .and_then(|notice| notice.render(&language.locale()));
+    let mut headers = HeaderMap::new();
+    if notice.is_some() {
+        language.apply(&mut headers);
+    }
+    Ok((headers, Json(response)))
 }
 
 #[utoipa::path(
@@ -1195,6 +1205,11 @@ async fn dispatch_entry<S: WebApiState>(
         entry: path.rest,
     };
     let method = request.method().clone();
+    let language = request
+        .extensions()
+        .get::<RequestLanguage>()
+        .copied()
+        .unwrap_or(RequestLanguage { asked: None });
     let request_path = request.uri().path().to_owned();
     let primary_action = EntryAction::resolve(EntryOperation::Entry, &method);
     let suffix = suffix_pair(&entry_path.entry).map(|(_, op)| op);
@@ -1218,7 +1233,7 @@ async fn dispatch_entry<S: WebApiState>(
     let Some(action) = EntryAction::resolve(operation, &method) else {
         return Ok(method_refusal(&request_path, &method, operation.allow()));
     };
-    execute_operation(state, caller, (path, action), (prepared, key)).await
+    execute_operation(state, caller, (path, action), (prepared, key), language).await
 }
 
 async fn execute_operation<S: WebApiState>(
@@ -1226,18 +1241,19 @@ async fn execute_operation<S: WebApiState>(
     caller: lorebay_core::Caller,
     (path, action): (EntryPath, EntryAction),
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
+    language: RequestLanguage,
 ) -> Result<Response, ApiProblem> {
     let state_extract = State(state.clone());
     let caller = NamespaceCaller(caller);
     let path = ApiPath(path);
     match (action, prepared) {
         (EntryAction::Read, PreparedInput::Read(query)) => {
-            Ok(read(state_extract, caller, path, query)
+            Ok(read(state_extract, caller, path, query, language)
                 .await?
                 .into_response())
         }
         (EntryAction::Read, PreparedInput::HistoryOrRead { read_query, .. }) => {
-            Ok(read(state_extract, caller, path, read_query?)
+            Ok(read(state_extract, caller, path, read_query?, language)
                 .await?
                 .into_response())
         }

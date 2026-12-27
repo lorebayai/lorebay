@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use typed_builder::TypedBuilder;
 
 use super::pins::remove_entry_pins;
@@ -25,6 +26,7 @@ use super::{
 };
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
+use crate::messages;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
@@ -63,7 +65,8 @@ pub struct KnowledgeEntry {
     pub rule_notice: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub moved_notice: Option<String>,
+    #[serde(serialize_with = "serialize_moved_notice")]
+    pub moved_notice: Option<Message>,
     pub id: String,
     pub key: String,
     pub short_link: Option<String>,
@@ -1184,9 +1187,20 @@ pub(super) fn with_moved_notice(
     if let Some(path) = &target.path
         && path.to_lowercase() != entry.path.to_lowercase()
     {
-        entry.moved_notice = Some(format!("This entry moved to {}.", entry.path));
+        entry.moved_notice = Some(message!(
+            messages,
+            "knowledge-moved-notice",
+            path = Value::Text(entry.path.clone())
+        ));
     }
     entry
+}
+
+fn serialize_moved_notice<S: Serializer>(
+    notice: &Option<Message>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    notice.as_ref().map(Message::english).serialize(serializer)
 }
 
 pub(super) async fn find_entry_in_space(
