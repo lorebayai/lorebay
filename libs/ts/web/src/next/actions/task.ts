@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import type { WebMessageKey } from "../../../messages";
 import {
+  isRetryableUploadStatus,
   startTaskUpload,
   reportUpload,
   type UploadFileAnswer,
@@ -193,9 +194,7 @@ export type TaskUploadActionResult<T> =
 function isRetryableUploadError(error: WebApiError): boolean {
   if (error.status === 501) return false;
   if (error.kind !== "problem") return true;
-  if (error.status >= 500 || error.status === 408 || error.status === 429)
-    return true;
-  return error.status === 409 && error.code === "idempotency.in_progress";
+  return isRetryableUploadStatus(error.status, error.code);
 }
 
 function invalidUploadAnswer(): never {

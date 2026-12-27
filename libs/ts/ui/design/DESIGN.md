@@ -2290,6 +2290,7 @@ here.
 ```yaml
 components:
   home-page: {width: 81rem}
+  add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
   answer-options-inbox: {width: 400px}
   answer-options-row-phone: {height: 48px, padding: 10px}

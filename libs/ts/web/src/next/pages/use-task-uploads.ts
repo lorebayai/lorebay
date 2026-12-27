@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { UPLOAD_PART_BYTES, uploadProgressSchema } from "../../api/files";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  isRetryableUploadStatus,
+  UPLOAD_PART_BYTES,
+  uploadProgressSchema,
+} from "../../api/files";
 import { newIdempotencyKey } from "../../shell/action-result";
 import type { TaskUploadRowData } from "../../views/spaces/tasks/task-page/add-file";
 import {
@@ -16,16 +20,6 @@ interface UploadMeta {
   startKey: string;
   reportKey: string;
   file?: File;
-}
-
-function isRetryableStatus(status: number, code?: string): boolean {
-  if (status === 501) return false;
-  return (
-    status === 408 ||
-    status === 429 ||
-    status >= 500 ||
-    (status === 409 && code === "idempotency.in_progress")
-  );
 }
 
 async function readPartProblem(
@@ -247,9 +241,11 @@ export function useTaskUploads({
         const problem = await readPartProblem(response);
         applyFailure(row.key, {
           ok: false,
-          kind: isRetryableStatus(response.status, problem.code)
-            ? "failed"
-            : "refused",
+          kind:
+            response.status === 401 ||
+            isRetryableUploadStatus(response.status, problem.code)
+              ? "failed"
+              : "refused",
           status: response.status,
           code: problem.code ?? `http_${String(response.status)}`,
           detail: problem.detail,
@@ -320,10 +316,6 @@ export function useTaskUploads({
     }
   }
 
-  useEffect(() => {
-    if (rows.some((row) => row.phase === "queued")) void drain();
-  });
-
   function add(files: readonly File[]) {
     const activeAccount = accountIdRef.current;
     if (!canAddRef.current || !activeAccount || !files.length) return;
@@ -366,5 +358,19 @@ export function useTaskUploads({
     commit(rowsRef.current.filter((row) => row.key !== key));
   }
 
-  return { rows, add, retry, dismiss };
+  const retire = useCallback((ids: ReadonlySet<string>) => {
+    const next = rowsRef.current.filter((row) => {
+      if (row.phase === "sent" && row.fileId && ids.has(row.fileId)) {
+        metaRef.current.delete(row.key);
+        return false;
+      }
+      return true;
+    });
+    if (next.length !== rowsRef.current.length) {
+      rowsRef.current = next;
+      if (mountedRef.current) setRows(next);
+    }
+  }, []);
+
+  return { rows, add, retry, dismiss, retire };
 }

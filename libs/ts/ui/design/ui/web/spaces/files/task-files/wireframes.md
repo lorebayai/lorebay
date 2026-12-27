@@ -26,7 +26,7 @@ Stories: A file added by a person · A file added by a person on a phone.
 
 ## Adding a file
 
-A writer viewing a Planned, Working, Waiting, or Done task on its page (current version) sees a quiet Add a file button in the Files tab (or beside Supporting on a Done task). Viewers, the Tasks side panel, History, archived or held spaces, earlier result versions, failed tasks, and canceled tasks see no upload control.
+A writer viewing a Planned, Working, Waiting, or Done task on its page (current version) sees a quiet Add a file button in the Files tab (or beside Supporting on a Done task). On Working and Waiting tasks, the Files tab appears when adding is allowed or a person has added a file (including for Viewers in the latter case). Viewers, the Tasks side panel, History, archived or held spaces, earlier result versions, failed tasks, and canceled tasks see no upload control.
 
 - **With files:** the button sits inline on the first group's heading row, and the whole panel accepts dropped files (outlined while dragging).
 - **Empty on a computer:** a dashed drop area reads "Drop a file here, or choose one". On a phone, the button appears alone.

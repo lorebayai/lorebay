@@ -266,6 +266,19 @@ export const listNamespaceResults = endpoint({
 // Server minimum non-final part size; stays under Next's 10 MB proxy limit and nginx's 7 MB limit.
 export const UPLOAD_PART_BYTES = 5 * 1024 * 1024;
 
+export function isRetryableUploadStatus(
+  status: number,
+  code?: string,
+): boolean {
+  if (status === 501) return false;
+  return (
+    status === 408 ||
+    status === 429 ||
+    status >= 500 ||
+    (status === 409 && code === "idempotency.in_progress")
+  );
+}
+
 export const uploadStoreAnswerSchema = z.object({
   outcome: z.literal("done"),
   id: z.string(),

@@ -8,7 +8,7 @@ export function TaskFilesTab({
   view,
   active,
   files = view.files,
-  adding = view.adding,
+  adding,
   heading,
   emptyBox,
 }: {

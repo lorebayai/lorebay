@@ -507,6 +507,11 @@ export function TaskClient({
     documents: read?.documents,
   });
   const visibleFileIds = new Set(projected.files.map(({ id }) => id));
+  const retireUploads = uploads.retire;
+  useEffect(() => {
+    if (!isCurrentVersion || !fileData?.files.length) return;
+    retireUploads(new Set(fileData.files.map(({ id }) => id)));
+  }, [isCurrentVersion, fileData, retireUploads, uploads.rows]);
   const uploadRows = uploads.rows.filter(
     (row) =>
       !(row.phase === "sent" && row.fileId && visibleFileIds.has(row.fileId)),

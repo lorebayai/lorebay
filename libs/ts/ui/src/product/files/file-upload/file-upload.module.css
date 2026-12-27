@@ -107,6 +107,10 @@
   }
 }
 
+:global([data-motion="reduce"]) .bar {
+  transition: none;
+}
+
 :global([data-motion="reduce"]) .track[data-indeterminate] .bar {
   animation: none;
   inline-size: 100%;
@@ -115,6 +119,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .bar {
+    transition: none;
+  }
+
   .track[data-indeterminate] .bar {
     animation: none;
     inline-size: 100%;

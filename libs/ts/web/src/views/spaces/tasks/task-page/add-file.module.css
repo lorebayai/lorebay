@@ -23,8 +23,6 @@
 }
 
 .emptyDrop {
-  --add-file-drop-min-height: 7rem;
-
   display: grid;
   min-inline-size: 0;
   border: var(--space-border) dashed var(--color-outline-strong);
@@ -36,7 +34,7 @@
   display: grid;
   place-items: center;
   inline-size: 100%;
-  min-block-size: var(--add-file-drop-min-height);
+  min-block-size: var(--add-file-drop-height);
   padding: var(--space-lg);
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
@@ -55,5 +53,5 @@
 
 .emptyDropButton:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: var(--space-focus-ring);
+  outline-offset: var(--space-focus-offset);
 }

@@ -235,7 +235,11 @@ function TwoTabs({
       )}
       {sections.includes("files") && (
         <TabsPanel value="files" className={css.panel} keepMounted>
-          <TaskFilesTab view={view} active={current === "files"} />
+          <TaskFilesTab
+            view={view}
+            active={current === "files"}
+            adding={view.adding}
+          />
         </TabsPanel>
       )}
       <TabsPanel value="details" className={css.panel}>

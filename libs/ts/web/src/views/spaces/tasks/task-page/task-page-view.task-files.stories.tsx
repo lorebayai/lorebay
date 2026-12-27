@@ -20,7 +20,12 @@ import {
 } from "../../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../../sample/story-session";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import type { TaskFileAdding } from "./add-file";
+import {
+  taskUploadAddOnly,
+  taskUploadFailed,
+  taskUploadSecretRefusal,
+  taskUploadSending,
+} from "../../../../sample/task-uploads";
 import { TaskStory } from "../../../../sample/task-story";
 
 const meta = {
@@ -95,140 +100,101 @@ export const PersonAddedFilePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-const noop = () => {};
-const addOnly: TaskFileAdding = {
-  onChoose: noop,
-  onDrop: noop,
-  onDismiss: noop,
-  rows: [],
-};
-
-const sendingAdding: TaskFileAdding = {
-  ...addOnly,
-  onRetry: noop,
-  rows: [
-    {
-      key: "row-1",
-      name: "launch-venue-floorplan.jpg",
-      size: 2_400_000,
-      phase: "sending",
-      received: 0,
-    },
-    {
-      key: "row-2",
-      name: "signed-catering-quote-final-revision-from-vendor.pdf",
-      size: 14_680_064,
-      phase: "sending",
-      received: 10_485_760,
-    },
-  ],
-};
-
-const secretRefusalAdding: TaskFileAdding = {
-  ...addOnly,
-  rows: [
-    {
-      key: "row-secret",
-      name: "staging-config-notes.txt",
-      size: 4_820,
-      phase: "refused",
-      received: 0,
-      code: "file.secret_found",
-      detail:
-        "staging-config-notes.txt holds a secret on line 14; remove it and store again.",
-    },
-  ],
-};
-
-const failedAdding: TaskFileAdding = {
-  ...addOnly,
-  onRetry: noop,
-  rows: [
-    {
-      key: "row-failed",
-      name: "signed-catering-quote.pdf",
-      size: 14_680_064,
-      phase: "failed",
-      received: 5_242_880,
-      code: "network",
-    },
-  ],
-};
+async function openFilesTab({ canvasElement }: { canvasElement: HTMLElement }) {
+  const page = within(canvasElement.ownerDocument.body);
+  const tab = page.queryByRole("tab", { name: "Files" });
+  if (tab) await userEvent.click(tab);
+}
 
 export const AddFileButtonState: Story = {
   name: "Add a file",
-  args: { state: "files-review", adding: addOnly },
+  args: { state: "working", adding: taskUploadAddOnly },
+  play: openFilesTab,
 };
 
 export const AddFileButtonStatePhone: Story = {
   name: "Add a file on a phone",
-  args: { state: "files-review", phone: true, adding: addOnly },
+  args: { state: "working", phone: true, adding: taskUploadAddOnly },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: openFilesTab,
 };
 
 export const AddFileEmpty: Story = {
   name: "Add a file · Empty",
-  args: { state: "files-none", adding: addOnly },
+  args: { state: "working", emptyFiles: true, adding: taskUploadAddOnly },
+  play: openFilesTab,
 };
 
 export const AddFileEmptyPhone: Story = {
   name: "Add a file · Empty on a phone",
-  args: { state: "files-none", phone: true, adding: addOnly },
+  args: {
+    state: "working",
+    phone: true,
+    emptyFiles: true,
+    adding: taskUploadAddOnly,
+  },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: openFilesTab,
 };
 
 export const AddFileSending: Story = {
   name: "Add a file · Sending",
-  args: { state: "files-review", adding: sendingAdding },
+  args: { state: "working", adding: taskUploadSending },
+  play: openFilesTab,
 };
 
 export const AddFileSendingPhone: Story = {
   name: "Add a file · Sending on a phone",
-  args: { state: "files-review", phone: true, adding: sendingAdding },
+  args: { state: "working", phone: true, adding: taskUploadSending },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: openFilesTab,
 };
 
 export const AddFileSecretRefusal: Story = {
   name: "Add a file · Secret refusal",
-  args: { state: "files-review", adding: secretRefusalAdding },
+  args: { state: "working", adding: taskUploadSecretRefusal },
+  play: openFilesTab,
 };
 
 export const AddFileSecretRefusalPhone: Story = {
   name: "Add a file · Secret refusal on a phone",
-  args: { state: "files-review", phone: true, adding: secretRefusalAdding },
+  args: { state: "working", phone: true, adding: taskUploadSecretRefusal },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: openFilesTab,
 };
 
 export const AddFileFailed: Story = {
   name: "Add a file · Connection failure",
-  args: { state: "files-review", adding: failedAdding },
+  args: { state: "working", adding: taskUploadFailed },
+  play: openFilesTab,
 };
 
 export const AddFileFailedPhone: Story = {
   name: "Add a file · Connection failure on a phone",
-  args: { state: "files-review", phone: true, adding: failedAdding },
+  args: { state: "working", phone: true, adding: taskUploadFailed },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: openFilesTab,
 };
 
 export const AddFileDoneTask: Story = {
   name: "Add a file · Done task",
-  args: { state: "files-person-added", adding: addOnly },
+  args: { state: "files-person-added", adding: taskUploadAddOnly },
 };
 
 export const AddFileDoneTaskPhone: Story = {
   name: "Add a file · Done task on a phone",
-  args: { state: "files-person-added", phone: true, adding: addOnly },
+  args: { state: "files-person-added", phone: true, adding: taskUploadAddOnly },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const AddFileWorkingTask: Story = {
   name: "Add a file · Working task",
-  args: { state: "working", adding: addOnly },
+  args: { state: "working", adding: taskUploadAddOnly },
 };
 
 export const AddFileWorkingTaskPhone: Story = {
   name: "Add a file · Working task on a phone",
-  args: { state: "working", phone: true, adding: addOnly },
+  args: { state: "working", phone: true, adding: taskUploadAddOnly },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
