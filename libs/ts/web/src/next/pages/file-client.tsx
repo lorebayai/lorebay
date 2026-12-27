@@ -275,15 +275,18 @@ export function FileClient({
     if (
       !active ||
       currentPath !== path ||
-      asked === undefined ||
+      missing === undefined ||
       !selector?.success ||
-      selector.data !== asked
+      selector.data !== missing
     )
       return;
     // Next installs its history patch after child effects on a document load.
     const timer = window.setTimeout(() => {
       const address = new URL(window.location.href);
-      if (address.pathname !== path || address.searchParams.get("v") !== asked)
+      if (
+        address.pathname !== path ||
+        address.searchParams.get("v") !== missing
+      )
         return;
       address.searchParams.delete("v");
       // Next skips router updates when its own history state is passed back.
@@ -292,7 +295,7 @@ export function FileClient({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [active, currentPath, path, asked, selector?.success, selector?.data]);
+  }, [active, currentPath, path, missing, selector?.success, selector?.data]);
   if (!active) return null;
   if (detail === undefined)
     return props.layout === "panel" ? <FilePanelLoading /> : <FileLoading />;
