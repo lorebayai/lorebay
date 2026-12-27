@@ -1474,13 +1474,13 @@ async fn seed_answered_task_question(
     bob: &str,
 ) -> Result<(Uuid, Uuid, Uuid)> {
     let (agent, space) = agent_in_space((public, internal), alice, "Team").await?;
-    let spaces = "/v1/namespaces/team/spaces";
-    let members = format!("{spaces}/team/members");
+    let team = "/v1/namespaces/team/spaces/team";
+    let add = json!({"person": "bob", "role": "contributor"});
     json_call(
         internal,
-        ("POST", &members),
+        ("POST", &format!("{team}/members")),
         alice,
-        json!({"person":"bob","role":"contributor"}),
+        add,
         201,
     )
     .await;
@@ -1501,47 +1501,45 @@ async fn seed_answered_task_question(
         .as_str()
         .context("alice id")?
         .parse()?;
-    let task = tool(
-        public,
-        &agent,
-        "start_task",
-        json!({"space_id":space,"title":"Secret deleted title"}),
-    )
-    .await?;
-    let ask = json!({"to":alice_pid,"question":"When?","options":[],"task_id":task["task_id"]});
+    let args = json!({"space_id": space, "title": "Secret deleted title"});
+    let task = tool(public, &agent, "start_task", args).await?;
+    let ask =
+        json!({"to": alice_pid, "question": "When?", "options": [], "task_id": task["task_id"]});
     let asked = json_call(
         internal,
-        ("POST", &format!("{spaces}/team/requests/ask")),
+        ("POST", &format!("{team}/requests/ask")),
         bob,
         ask,
         201,
     )
     .await;
     let req_id = asked["id"].as_str().context("req id")?;
+    let answer = json!({"text": "Final answer"});
     json_call(
         internal,
-        ("POST", &format!("{spaces}/team/requests/{req_id}/answer")),
+        ("POST", &format!("{team}/requests/{req_id}/answer")),
         alice,
-        json!({"text":"Final answer"}),
+        answer,
         200,
     )
     .await;
     let conn = auth.database.connection();
-    let task_id: Uuid = col(
-        &conn
-            .query_one(&qeq("space_task", "id", "number", 1_i64))
-            .await?
-            .context("missing task")?,
-        0,
-    )?;
-    let ev_id: Uuid = col(
-        &conn
-            .query_one(&qeq("event", "id", "kind", "request.resolved"))
-            .await?
-            .context("missing event")?,
-        0,
-    )?;
+    let task_id = query_uuid(conn, "space_task", "number", 1_i64).await?;
+    let ev_id = query_uuid(conn, "event", "kind", "request.resolved").await?;
     Ok((task_id, alice_pid, ev_id))
+}
+
+async fn query_uuid<V: Into<SimpleExpr>>(
+    conn: &DatabaseConnection,
+    table: &str,
+    key: &str,
+    val: V,
+) -> Result<Uuid> {
+    let row = conn
+        .query_one(&qeq(table, "id", key, val))
+        .await?
+        .with_context(|| format!("missing {table}"))?;
+    col(&row, 0)
 }
 
 fn col<T: TryGetable>(r: &QueryResult, i: usize) -> Result<T> {
