@@ -309,7 +309,13 @@ test("web/spaces/spaces: See a space restored while its task history was disconn
   await expect(archived).toBeVisible();
   await expect(restore).toBeVisible();
   const loadedAt = await history.evaluate(() => performance.timeOrigin);
+  const path = new URL(history.url()).pathname;
+  const firstRefresh = history.waitForEvent("requestfinished", (request) => {
+    const url = new URL(request.url());
+    return url.pathname === path && url.searchParams.has("_rsc");
+  });
   await live.disconnect();
+  await firstRefresh;
   cliRecord(await owner.cli.run("space", "restore", space.id));
   const reconnected = streamOpens();
   live.reconnect();
