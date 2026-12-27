@@ -305,7 +305,11 @@ async fn show(
             format!("The link names version {revision}, and --version names {version}."),
         ));
     }
-    read(&space, &entry, version.or(revision)).await
+    let shown = read(&space, &entry, version.or(revision)).await?;
+    if let Some(notice) = shown.body["not_kept_notice"].as_str().map(str::to_owned) {
+        return Ok(shown.with_notice(&notice));
+    }
+    Ok(shown)
 }
 
 async fn history(
@@ -441,7 +445,7 @@ fn entry_outcome(body: Value) -> Outcome {
         ));
     }
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
-    for field in ["effect", "rule_notice", "not_kept_notice"] {
+    for field in ["effect", "rule_notice"] {
         if let Some(line) = body[field].as_str() {
             outcome = outcome.with_human_footer(line.to_owned());
         }

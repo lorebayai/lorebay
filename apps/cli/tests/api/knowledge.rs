@@ -1460,8 +1460,10 @@ async fn show_entry_explains_version_not_kept() {
         assert_success(&shown);
         let text = String::from_utf8_lossy(&shown.stdout);
         assert!(text.contains("Current text"), "{text}");
-        assert!(
-            text.contains("Version 99 isn't kept. This is version 1."),
+        assert_eq!(
+            text.matches("Version 99 isn't kept. This is version 1.")
+                .count(),
+            1,
             "{text}"
         );
     }
@@ -1482,8 +1484,10 @@ async fn open_entry_returns_current_text_when_version_not_kept() {
         assert_success(&opened);
         let text = String::from_utf8_lossy(&opened.stdout);
         assert!(text.contains("Current text"), "{text}");
-        assert!(
-            text.contains("Version 99 isn't kept. This is version 1."),
+        assert_eq!(
+            text.matches("Version 99 isn't kept. This is version 1.")
+                .count(),
+            1,
             "{text}"
         );
     }
@@ -1491,8 +1495,10 @@ async fn open_entry_returns_current_text_when_version_not_kept() {
     let opened = server.run(&["open", &short]).await;
     assert_success(&opened);
     let text = String::from_utf8_lossy(&opened.stdout);
-    assert!(
-        text.contains("Version 99 isn't kept. This is version 2."),
+    assert_eq!(
+        text.matches("Version 99 isn't kept. This is version 2.")
+            .count(),
+        1,
         "{text}"
     );
 }
