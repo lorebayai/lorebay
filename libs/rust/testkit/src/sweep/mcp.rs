@@ -132,8 +132,8 @@ pub async fn tool(
     )
 }
 
-/// Invokes foreign resource IDs on the caller's own authenticated transport.
-/// A transport refusal alone does not count as a tool isolation proof.
+/// Namespace-only joins are checked at the namespace transport boundary.
+/// Record tools must refuse foreign IDs on the caller's own authenticated transport.
 pub async fn tools(
     server: &RunningServer,
     target: &Target,
@@ -145,7 +145,11 @@ pub async fn tools(
     let org_join =
         super::routes::discovery(server).await?["capabilities"]["org_join_prompt"] == true;
     for name in TOOLS {
-        if *name == "join_org" && !org_join {
+        if *name == "join_org" {
+            if org_join {
+                foreign_org_join(server, target, outsider).await?;
+                ledger.insert(format!("tool {name}"));
+            }
             continue;
         }
         let result = rpc(
@@ -305,7 +309,6 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
         "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
         "get_link" => json!({"link":target.space["short_link"]}),
-        "join_org" => json!({"name":"foreign-agent"}),
         "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
         "revise_request" => json!({"request_id":target.request["id"],
             "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
@@ -331,12 +334,9 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
         );
     } else if matches!(
         name,
-        "create_space" | "get_session_start" | "join_space" | "join_org" | "list_arrivals"
+        "create_space" | "get_session_start" | "join_space" | "list_arrivals"
     ) {
-        let expected = if matches!(
-            name,
-            "create_space" | "get_session_start" | "join_org" | "list_arrivals"
-        ) {
+        let expected = if matches!(name, "create_space" | "get_session_start" | "list_arrivals") {
             "not_found.generic"
         } else {
             "space.join_code_invalid"
@@ -359,6 +359,30 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
             "private tool content leaked"
         );
     }
+    Ok(())
+}
+
+async fn foreign_org_join(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &TokenHandle,
+) -> Result<()> {
+    let response = server
+        .client
+        .post(format!(
+            "{}/{}/{}",
+            server.mcp, target.namespace.slug, target.namespace.id
+        ))
+        .bearer_auth(&outsider.bearer)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "join_org")
+        .json(&json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":"join_org", "arguments":{"name":"Harbor"}}}))
+        .send()
+        .await?;
+    super::routes::problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
     Ok(())
 }
 
