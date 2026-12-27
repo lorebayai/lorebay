@@ -193,9 +193,12 @@ pub async fn change_knowledge_entry(
     let result = apply_direct_change(
         write,
         caller,
-        WriteOperation::ChangeKnowledgeEntry,
-        entry,
-        changes,
+        DirectChange {
+            operation: WriteOperation::ChangeKnowledgeEntry,
+            entry,
+            changes,
+            copy: None,
+        },
     )
     .await?;
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
@@ -360,9 +363,12 @@ pub async fn roll_back_knowledge_entry(
     apply_direct_change(
         write,
         caller,
-        WriteOperation::RollBackKnowledgeEntry,
-        entry,
-        changes,
+        DirectChange {
+            operation: WriteOperation::RollBackKnowledgeEntry,
+            entry,
+            changes,
+            copy: Some(VersionCopy::RestoredFrom(version)),
+        },
     )
     .await
     .map(KnowledgeWriteOutcome::Direct)
@@ -433,9 +439,12 @@ pub async fn move_knowledge_entry(
     apply_direct_change(
         write,
         caller,
-        WriteOperation::ChangeKnowledgeEntry,
-        entry,
-        changes,
+        DirectChange {
+            operation: WriteOperation::ChangeKnowledgeEntry,
+            entry,
+            changes,
+            copy: None,
+        },
     )
     .await
     .map(KnowledgeWriteOutcome::Direct)
@@ -658,12 +667,27 @@ pub(super) async fn insert_entry(
     Ok(model)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum VersionCopy {
+    RestoredFrom(i64),
+    TakesBack(i64),
+}
+
+impl VersionCopy {
+    fn columns(self) -> (Option<i64>, Option<i64>) {
+        match self {
+            Self::TakesBack(version) => (Some(version), None),
+            Self::RestoredFrom(version) => (None, Some(version)),
+        }
+    }
+}
+
 pub(super) async fn apply_changes(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     entry: entry::Model,
     mut changes: KnowledgeChanges,
-    (person_request_id, takes_back, before_content): (Option<&str>, Option<i64>, Option<&str>),
+    (person_request_id, copy, before_content): (Option<&str>, Option<VersionCopy>, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
     let target_rule = changes.rule.unwrap_or(entry.rule);
     let content = changed_content(transaction, &entry, &mut changes).await?;
@@ -711,7 +735,7 @@ pub(super) async fn apply_changes(
             caller,
             &entry,
             Some(content),
-            (person_request_id, takes_back),
+            (person_request_id, copy),
         )
         .await?;
     }
@@ -723,7 +747,7 @@ pub(super) async fn append_version(
     caller: &Caller,
     entry: &entry::Model,
     content: Option<(String, String)>,
-    (person_request_id, takes_back): (Option<&str>, Option<i64>),
+    (person_request_id, copy): (Option<&str>, Option<VersionCopy>),
 ) -> Result<version::Model, KnowledgeError> {
     let text_folded = content
         .as_ref()
@@ -737,6 +761,7 @@ pub(super) async fn append_version(
         Some((summary, content)) => ("content", Some(summary), Some(content)),
         None => ("deletion", None, None),
     };
+    let (takes_back, restored_from) = copy.map_or((None, None), VersionCopy::columns);
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
@@ -749,6 +774,7 @@ pub(super) async fn append_version(
                 .ok_or_else(|| anyhow::anyhow!("Knowledge has no effective version"))?),
             kind: Set(kind.to_owned()),
             takes_back: Set(takes_back),
+            restored_from: Set(restored_from),
             rule: Set(entry.rule),
             content: Set(content),
             summary: Set(summary),
@@ -899,20 +925,31 @@ async fn propose_move(
     Ok(KnowledgeWriteOutcome::Proposed(Box::new(submitted)))
 }
 
-async fn apply_direct_change(
-    write: &mut Write<'_>,
-    caller: &Caller,
+struct DirectChange {
     operation: WriteOperation,
     entry: entry::Model,
     changes: KnowledgeChanges,
+    copy: Option<VersionCopy>,
+}
+
+async fn apply_direct_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    change: DirectChange,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
+    let DirectChange {
+        operation,
+        entry,
+        changes,
+        copy,
+    } = change;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(
         write.transaction(),
         caller,
         entry,
         changes,
-        (None, None, before.content.as_deref()),
+        (None, copy, before.content.as_deref()),
     )
     .await?;
     rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
@@ -1351,24 +1388,25 @@ pub(super) async fn restore_version(
     changes: Option<KnowledgeChanges>,
     (takes_back, before_content): (i64, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
+    let copy = Some(VersionCopy::TakesBack(takes_back));
     if let Some(changes) = changes {
         return apply_changes(
             write.transaction(),
             caller,
             entry,
             changes,
-            (None, Some(takes_back), before_content),
+            (None, copy, before_content),
         )
         .await;
     }
-    append_removal(write.transaction(), caller, entry, (None, Some(takes_back))).await
+    append_removal(write.transaction(), caller, entry, (None, copy)).await
 }
 
 pub(super) async fn append_removal(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     entry: entry::Model,
-    source: (Option<&str>, Option<i64>),
+    source: (Option<&str>, Option<VersionCopy>),
 ) -> Result<entry::Model, KnowledgeError> {
     let number = next_version(entry.latest_version)?;
     let at = stored_time(now_millis()?)?;

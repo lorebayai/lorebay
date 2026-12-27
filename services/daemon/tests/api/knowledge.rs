@@ -525,9 +525,17 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     assert_eq!(rolled["version"], 4);
     assert_eq!(rolled["content"], first["content"]);
     assert_eq!(rolled["summary"], first["summary"]);
-    assert_eq!(rolled["provenance"]["written_by"]["person"]["name"], "bob");
+    assert_eq!(
+        rolled["provenance"]["written_by"]["person"]["name"],
+        "alice"
+    );
     let at = |entry: &Value| entry["provenance"]["at"].as_str().unwrap().to_owned();
-    assert!(at(&rolled) >= at(&third));
+    assert_eq!(at(&rolled), at(&first));
+    let put_back = &rolled["provenance"]["put_back"];
+    assert_eq!(put_back["change"], "restored");
+    assert_eq!(put_back["version"], 1);
+    assert_eq!(put_back["by"]["name"], "bob");
+    assert!(put_back["at"].as_str().unwrap() >= at(&third).as_str());
     assert_eq!(read(&server, &owner, &by_key(&key)).await, rolled);
     for (version, expected) in [(1, first.clone()), (2, second), (3, third)] {
         assert_eq!(

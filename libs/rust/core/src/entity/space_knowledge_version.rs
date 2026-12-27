@@ -13,6 +13,7 @@ pub struct Model {
     #[sea_orm(unique_key = "space_knowledge_version_knowledge_version")]
     pub version: i64,
     pub takes_back: Option<i64>,
+    pub restored_from: Option<i64>,
     #[sea_orm(column_type = "Text")]
     pub kind: String,
     #[sea_orm(column_type = "Text", nullable)]

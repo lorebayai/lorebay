@@ -2,22 +2,25 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeProposalFilters,
-    KnowledgeTarget, KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead,
-    NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
-    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
-    add_pin, add_space_member, answer_request, answer_request_in_namespace, approve_person_request,
+    ActorChannel, Caller, DecisionTarget, DisplayNameChange, Event, KnowledgeChanges,
+    KnowledgeEntry, KnowledgeProposalFilters, KnowledgePutBackChange, KnowledgeTarget,
+    KnowledgeVersionKind, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
+    NotMeKnowledgeInput, NotMeRead, NotMeRequestInput, PageOptions, PersonRequest,
+    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer,
+    SpaceRole, VersionedKnowledgeTarget, add_pin, add_space_member, answer_request,
+    answer_request_in_namespace, approve_person_request, create_knowledge_entry,
     delete_knowledge_entry, list_knowledge_proposals, list_knowledge_versions, not_me_knowledge,
-    not_me_request, read_events, read_not_me_states, read_person_request, reject_person_request,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    not_me_request, read_events, read_knowledge_entry, read_not_me_states, read_person_request,
+    reject_person_request, roll_back_knowledge_entry, submit_person_request,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TestCallerResolver, change_space_member_role, page,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, change_space_member_role, new_task, page,
     target as task_target, wait_for_database_lock_waiters, wait_for_events, with_postgres,
     with_sqlite,
 };
@@ -1368,4 +1371,180 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
+}
+
+#[tokio::test]
+async fn history_and_entry_keep_text_origin_across_take_back_and_restore() {
+    with_sqlite(async |fixture, _| provenance_across_take_back_and_restore(fixture).await).await;
+    with_postgres(provenance_across_take_back_and_restore).await;
+}
+
+async fn seed_guide_and_relay_v2(
+    fixture: &Fixture,
+    state: &LibraryState,
+    agent: &Caller,
+    contributor: &Caller,
+) -> (KnowledgeEntry, KnowledgeEntry) {
+    let created = state
+        .run_write(async |write| {
+            let entry = NewKnowledgeEntry::new(
+                "Guide".to_owned(),
+                None,
+                "First summary".to_owned(),
+                "First body".to_owned(),
+            )
+            .unwrap();
+            create_knowledge_entry(write, &fixture.person, SPACE, entry).await
+        })
+        .await
+        .unwrap();
+    let v1 = match created {
+        KnowledgeWriteOutcome::Direct(write) => write.entry,
+        KnowledgeWriteOutcome::Proposed(_) => panic!("expected direct create"),
+    };
+    let writer_agent = fixture.agent_named(contributor, "writer-agent").await;
+    fixture.join_agent(&writer_agent, SPACE).await;
+    let task = new_task(state, &writer_agent, "Update guide").await;
+    let proposal_req = state
+        .run_write(async |write| {
+            let target = KnowledgeTarget::from_reference(v1.id.clone()).unwrap();
+            let changes = KnowledgeChanges::new(
+                None,
+                DisplayNameChange::Keep,
+                Some("Second summary".to_owned()),
+                Some("Second body".to_owned()),
+                None,
+            )
+            .unwrap();
+            submit_person_request(
+                write,
+                &writer_agent,
+                PersonRequestSource::Task(task_target(&task)),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(target, 1).unwrap(),
+                    changes,
+                    rationale: Some("Update guide".to_owned()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(state, agent, &proposal_req, 0).await;
+    let target = KnowledgeTarget::from_reference(v1.id.clone()).unwrap();
+    let v2 = read_knowledge_entry(state, &fixture.person, SPACE, target)
+        .await
+        .unwrap();
+    (v1, v2)
+}
+
+async fn restore_guide(
+    state: &LibraryState,
+    actor: &Caller,
+    entry_id: &str,
+    from: i64,
+    current: i64,
+) {
+    state
+        .run_write(async |write| {
+            let target = KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap();
+            let versioned = VersionedKnowledgeTarget::new(target, current).unwrap();
+            roll_back_knowledge_entry(write, actor, SPACE, versioned, from).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn provenance_across_take_back_and_restore(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let contributor = writes::person(fixture, "writer").await.unwrap();
+    let restorer = writes::person(fixture, "restorer").await.unwrap();
+    add_space_member(&state, &fixture.person, SPACE, "writer", None)
+        .await
+        .unwrap();
+    add_space_member(
+        &state,
+        &fixture.person,
+        SPACE,
+        "restorer",
+        Some(SpaceRole::Admin),
+    )
+    .await
+    .unwrap();
+    let (v1, v2) = seed_guide_and_relay_v2(fixture, &state, &agent, &contributor).await;
+    let v1_p = v1.provenance.as_ref().unwrap();
+    let v2_p = v2.provenance.as_ref().unwrap();
+    assert_eq!(
+        v2_p.approved_by.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    take_back_approval(&state, &fixture.person, &v1.id, 2).await;
+    restore_guide(&state, &restorer, &v1.id, 3, 3).await;
+    restore_guide(&state, &restorer, &v1.id, 2, 4).await;
+    assert_provenance_history(
+        &state,
+        &fixture.person,
+        (&contributor, &restorer),
+        (&v1.id, v1_p.at, v2_p.at),
+    )
+    .await;
+}
+
+async fn assert_provenance_history(
+    state: &LibraryState,
+    owner: &Caller,
+    (contributor, restorer): (&Caller, &Caller),
+    (entry_id, v1_at, v2_at): (&str, i64, i64),
+) {
+    let target = KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap();
+    let history = list_knowledge_versions(state, owner, SPACE, target, page())
+        .await
+        .unwrap();
+    let by_ver = |n: i64| history.items.iter().find(|row| row.version == n).unwrap();
+    let (v2, v3, v4, v5) = (by_ver(2), by_ver(3), by_ver(4), by_ver(5));
+    let v2_tb = v2.taken_back.as_ref().unwrap();
+    assert_eq!(v2_tb.version, 2);
+    assert_eq!(v2_tb.by.id, owner.person_id);
+    assert_eq!(
+        v2_tb.line,
+        format!("v2 taken back by {} (Not me)", v2_tb.by.name)
+    );
+    assert!(v2.provenance.approved_by.is_none() && v2.provenance.channel.is_none());
+    let v3_tb = v3.taken_back.as_ref().unwrap();
+    assert_eq!(v3_tb.version, 2);
+    assert_eq!(v3_tb.line, v2_tb.line);
+    for row in [v3, v4] {
+        assert_eq!(
+            row.provenance.written_by.as_ref().unwrap().person.id,
+            owner.person_id
+        );
+        assert_eq!(row.provenance.at, v1_at);
+    }
+    let v4_pb = v4.provenance.put_back.as_ref().unwrap();
+    assert_eq!(v4_pb.change, KnowledgePutBackChange::Restored);
+    assert_eq!(v4_pb.version, 3);
+    assert_eq!(v4_pb.by.id, restorer.person_id);
+    assert_eq!(v4_pb.line, format!("restored by {} from v3", v4_pb.by.name));
+    assert_eq!(
+        v5.provenance.written_by.as_ref().unwrap().person.id,
+        contributor.person_id
+    );
+    assert_eq!(v5.provenance.at, v2_at);
+    assert!(v5.provenance.approved_by.is_none());
+    let v5_pb = v5.provenance.put_back.as_ref().unwrap();
+    assert_eq!(v5_pb.change, KnowledgePutBackChange::Restored);
+    assert_eq!(v5_pb.version, 2);
+    let target = KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap();
+    let current = read_knowledge_entry(state, owner, SPACE, target)
+        .await
+        .unwrap();
+    let cp = current.provenance.as_ref().unwrap();
+    assert_eq!(
+        cp.written_by.as_ref().unwrap().person.id,
+        contributor.person_id
+    );
+    assert!(cp.approved_by.is_none());
+    assert_eq!(cp.at, v2_at);
+    assert_eq!(cp.put_back.as_ref().unwrap().version, 2);
 }

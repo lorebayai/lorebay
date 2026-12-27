@@ -328,6 +328,7 @@ async fn history(
             .columns(vec![
                 "Version",
                 "Kind",
+                "Change",
                 "Written by",
                 "Approved by",
                 "At",
@@ -336,9 +337,10 @@ async fn history(
             .fields(vec![
                 "version",
                 "kind",
+                "change",
                 "written_by",
                 "approved_by",
-                "at",
+                "version_at",
                 "request_key",
             ])
             .display_field(version_field as fn(&Value, &str) -> String)
@@ -430,6 +432,16 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     })
     .collect();
+    if let Some(put_back) = body["provenance"]["put_back"].as_object() {
+        values.push(Field::SingleLine(
+            "Change",
+            display_value(&put_back["line"]),
+        ));
+        values.push(Field::SingleLine(
+            "Changed at",
+            display_time(&put_back["at"]),
+        ));
+    }
     if removed {
         values.push(Field::SingleLine(
             "Removed by",
@@ -467,9 +479,24 @@ fn version_field(body: &Value, field: &str) -> String {
                 None => approver,
             }
         }
+        "change" => version_change(body),
+        "version_at" => {
+            let at = provenance["put_back"]["at"]
+                .as_str()
+                .map_or(&provenance["at"], |_| &provenance["put_back"]["at"]);
+            display_time(at)
+        }
         "at" => display_time(&provenance["at"]),
         field => display_field(body, field),
     }
+}
+
+fn version_change(body: &Value) -> String {
+    body["taken_back"]["line"]
+        .as_str()
+        .or_else(|| body["provenance"]["put_back"]["line"].as_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 async fn approve_proposal(

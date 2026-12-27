@@ -720,6 +720,20 @@ fn knowledge_version() -> TableCreateStatement {
                         ),
                 ),
         ))
+        .col(big_integer_null(SpaceKnowledgeVersion::RestoredFrom))
+        .check((
+            "space_knowledge_version_restored_from_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::RestoredFrom)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
         .col(text(SpaceKnowledgeVersion::Kind))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))

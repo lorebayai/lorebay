@@ -270,6 +270,7 @@ pub(super) enum SpaceKnowledgeVersion {
     Kind,
     KnowledgeId,
     PersonRequestId,
+    RestoredFrom,
     Rule,
     Summary,
     Table,

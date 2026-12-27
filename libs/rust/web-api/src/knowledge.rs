@@ -8,8 +8,9 @@ use lorebay_core::{
     CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
     KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
     KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeProposalVendor,
-    KnowledgeProvenance, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
-    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
+    KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval,
+    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome,
+    KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
     PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
     VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
@@ -151,6 +152,16 @@ pub(crate) struct KnowledgeListItemResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgePutBackResponse {
+    change: KnowledgePutBackChange,
+    version: i64,
+    by: PersonRequestPerson,
+    at: ApiTime,
+    line: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeProvenanceResponse {
     #[schema(required = true)]
     written_by: Option<KnowledgeWriterResponse>,
@@ -164,6 +175,9 @@ pub(crate) struct KnowledgeProvenanceResponse {
     channel_values: serde_json::Map<String, serde_json::Value>,
     #[schema(required = true)]
     mark: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    put_back: Option<KnowledgePutBackResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -289,6 +303,20 @@ impl TryFrom<ChangeRequest> for KnowledgeChanges {
     }
 }
 
+impl TryFrom<KnowledgePutBack> for KnowledgePutBackResponse {
+    type Error = ApiProblem;
+
+    fn try_from(put_back: KnowledgePutBack) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .change(put_back.change)
+            .version(put_back.version)
+            .by(put_back.by)
+            .at(api_time(put_back.at)?)
+            .line(put_back.line)
+            .build())
+    }
+}
+
 impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
     type Error = ApiProblem;
 
@@ -301,6 +329,12 @@ impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
             .channel_code(provenance.channel_code)
             .channel_values(provenance.channel_values)
             .mark(provenance.mark)
+            .put_back(
+                provenance
+                    .put_back
+                    .map(KnowledgePutBackResponse::try_from)
+                    .transpose()?,
+            )
             .build())
     }
 }

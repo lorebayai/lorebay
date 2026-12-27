@@ -292,6 +292,9 @@ async fn knowledge_history_gives_not_me_only_to_sam() {
     let history = versions(&server, &sam, key).await;
     assert_eq!(history[1]["not_me"]["state"], "voided");
     assert_eq!(history[1]["not_me"]["voided_by"]["name"], "alice");
+    assert!(history[1]["provenance"]["approved_by"].is_null());
+    assert_eq!(history[1]["taken_back"]["version"], 2);
+    assert_eq!(history[1]["taken_back"]["by"]["name"], "alice");
     assert_eq!(history[0]["taken_back"]["version"], 2);
     assert_eq!(history[0]["taken_back"]["by"]["name"], "alice");
 }

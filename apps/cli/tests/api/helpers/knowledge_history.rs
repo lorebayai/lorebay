@@ -68,15 +68,24 @@ pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, ver
             if mode == "json" {
                 assert_eq!(list_items(&output), chunk);
             } else {
-                let mut text = "Version\tKind\tWritten by\tApproved by\tAt\tRequest\n".to_owned();
+                let mut text =
+                    "Version\tKind\tChange\tWritten by\tApproved by\tAt\tRequest\n".to_owned();
                 for row in chunk {
                     let provenance = &row["provenance"];
+                    let change = row["taken_back"]["line"]
+                        .as_str()
+                        .or_else(|| provenance["put_back"]["line"].as_str())
+                        .unwrap_or_default();
+                    let at = provenance["put_back"]["at"]
+                        .as_str()
+                        .map_or(&provenance["at"], |_| &provenance["put_back"]["at"]);
                     text.push_str(&format!(
-                        "{}\t{}\t{}\t\t{}\t\n",
+                        "{}\t{}\t{}\t{}\t\t{}\t\n",
                         row["version"],
                         row["kind"].as_str().unwrap(),
+                        change,
                         provenance["written_by"]["person"]["name"].as_str().unwrap(),
-                        human_time(&provenance["at"])
+                        human_time(at)
                     ));
                 }
                 assert_eq!(String::from_utf8_lossy(&output.stdout), text);
@@ -285,7 +294,8 @@ pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, v
     assert_eq!(restored["summary"], original["summary"]);
     let (restored, original) = (&restored["provenance"], &original["provenance"]);
     assert_eq!(restored["written_by"], original["written_by"]);
-    assert!(restored["at"].as_str().unwrap() >= original["at"].as_str().unwrap());
+    assert_eq!(restored["at"], original["at"]);
+    assert!(restored["put_back"]["at"].as_str().unwrap() >= original["at"].as_str().unwrap());
 }
 
 pub async fn assert_changed_history(server: &Server, space: &str, mut versions: Vec<Value>) {
