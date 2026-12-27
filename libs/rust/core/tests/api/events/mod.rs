@@ -10,18 +10,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, AgentFileRead, AgentFileStore,
-    AllowAll, Allowance, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller,
-    CallerPolicy, CallerResolver, Comment, CommentCall, CommentEdit, CommentError,
-    CommentRecordRef, CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog,
-    EventRetentionJob, EventScopes, EventWake, FileAt, HandlerVersion, LibraryState, LinkAddress,
-    NewAgentFileLink, NewComment, NotificationObjectKind, NotificationReadCandidate, OrgRole,
-    PersonIdentities, Position, RecordRef, Refs, States, TaskError, WriteOperation, add_comment,
-    applied_position, delete_comment, delete_task, edit_comment, event_scopes, finish_task,
-    head_position, link_agent_file, list_comments, parked_events, prepare_comment_call,
-    read_comment_notifications_in, read_events, read_space_file, read_space_file_detail, read_task,
-    record_deletion_purge_functions, remove_position, replay_comment, retire_position,
-    unapplied_parks,
+    Actor, ActorChannel, ActorKind, AgentFileError, AgentFileRead, AgentFileStore, AllowAll,
+    Allowance, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller, CallerPolicy,
+    CallerResolver, Comment, CommentCall, CommentEdit, CommentError, CommentRecordRef,
+    CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog, EventRetentionJob,
+    EventScopes, EventWake, FileAt, HandlerVersion, LibraryState, NewComment,
+    NotificationObjectKind, NotificationReadCandidate, OrgRole, PersonIdentities, Position,
+    RecordRef, Refs, States, TaskError, WriteOperation, add_comment, applied_position,
+    delete_comment, delete_task, edit_comment, event_scopes, finish_task, head_position,
+    list_comments, parked_events, prepare_comment_call, read_comment_notifications_in, read_events,
+    read_space_file, read_space_file_detail, read_task, record_deletion_purge_functions,
+    remove_position, replay_comment, retire_position, unapplied_parks,
 };
 use lorebay_database::{Backend, WriteError, begin_read};
 use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
@@ -75,7 +74,7 @@ async fn comment_record_read_policy_and_events_postgres() {
 async fn assert_comment_policy_and_events(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Review reconciliation").await;
-    let file = link_test_file(fixture, &task).await;
+    let file = store_replay_file(fixture, &task).await;
     fixture
         .state
         .run_write(async |write| {
@@ -204,27 +203,6 @@ impl CallerPolicy for RefuseSignIn<'_> {
         }
         AllowAll.allow(tx, call)
     }
-}
-
-async fn link_test_file(fixture: &Fixture, task: &CreatedTask) -> AgentFile {
-    fixture
-        .state
-        .run_write(async |write| {
-            link_agent_file(
-                write,
-                &fixture.agent,
-                target(task),
-                NewAgentFileLink::builder()
-                    .address(
-                        LinkAddress::try_from("https://example.com/report".to_owned()).unwrap(),
-                    )
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap()
-        .file
 }
 
 async fn assert_deletion_replay(fixture: &Fixture) {
@@ -378,7 +356,7 @@ async fn assert_comment_events(fixture: &Fixture, row: &Comment, [added, edited]
 async fn assert_deletion_tombstones(
     fixture: &Fixture,
     task: &CreatedTask,
-    file: &AgentFile,
+    file: &AgentFileStore,
     task_id: Uuid,
     candidates: [NotificationReadCandidate; 2],
 ) {

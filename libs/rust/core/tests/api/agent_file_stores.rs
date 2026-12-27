@@ -3246,20 +3246,7 @@ async fn version_delete_preserves_erased_version_without_actor() {
         let refused = fixture
             .state
             .run_write(async |write| {
-                delete_file_version(
-                    write,
-                    &fixture.person,
-                    FileAt {
-                        space: SPACE,
-                        file: &file.key,
-                    },
-                    FileVersionDeletion {
-                        version: 1,
-                        reason: "No longer needed".into(),
-                        confirm: true,
-                    },
-                )
-                .await
+                delete_file_version(write, &fixture.person, target(&task), &file.key).await
             })
             .await
             .unwrap_err();

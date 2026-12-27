@@ -1290,10 +1290,7 @@ async fn assert_finish_waits_for_concurrent_file_deletion(
     held.release();
     deletion.await.unwrap().unwrap();
     let finished = finishing.await.unwrap().unwrap();
-    assert!(matches!(
-        finished.read.task.result.unwrap().deliverables[0],
-        ResultDeliverable::Tombstone(_)
-    ));
+    assert!(finished.read.task.result.unwrap().deliverables.is_empty());
     assert!(fixture.read(task).await.files.is_empty());
 }
 
