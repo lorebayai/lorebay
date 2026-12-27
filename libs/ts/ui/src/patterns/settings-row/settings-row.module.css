@@ -278,6 +278,13 @@
   }
 }
 
+/* A muted action under or beside a value reads as a second value. */
+@container settings-row (width <= 440px) {
+  .row:not([data-variant="membership"]) .action {
+    --button-ghost-text-color: var(--color-primary);
+  }
+}
+
 /* The value's row takes a tall button's spare height, so the value stays under its label. */
 @container settings-row (width > 280px) and (width > 17rem) and (width <= 440px) {
   .row:is([data-variant="columns"], [data-variant="profile"]) .content {
@@ -350,6 +357,8 @@
     margin-inline-start: calc(
       -1 * (var(--button-padding) + var(--space-border))
     );
+    /* A card clips what leaves it, so a button pulled to its edge draws the ring inside. */
+    outline-offset: calc(-1 * var(--space-focus-ring));
     text-align: start;
   }
 

@@ -1065,7 +1065,7 @@ export function SpaceSettingsClient({
         <CopyButton
           key={currentPrompt}
           variant="ghost"
-          size="page-action"
+          size={phone ? "touch" : "page-action"}
           hideIcon
           text={currentPrompt}
           failedLabel={t("web.spaceManage.settingsClient.copy")}

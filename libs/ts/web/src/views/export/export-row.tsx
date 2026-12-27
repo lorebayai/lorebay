@@ -110,6 +110,7 @@ export function exportActions(
           : item,
       )
     : items;
+  if (!many) return shown[0];
   return stacked && shown.length === 2 ? [shown[1], shown[0]] : shown;
 }
 

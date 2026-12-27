@@ -809,7 +809,7 @@ function Section({
                         {!row.action && row.edit && edit !== row.id && (
                           <Button
                             variant="ghost"
-                            size="page-action"
+                            size={compact ? "touch" : "page-action"}
                             aria-label={row.edit.label}
                             disabled={locked}
                             onClick={() => {

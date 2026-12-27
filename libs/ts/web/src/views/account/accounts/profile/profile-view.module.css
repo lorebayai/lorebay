@@ -197,7 +197,11 @@
 }
 
 .profile[data-compact] [data-profile-edit] {
+  --button-ghost-text-color: var(--color-primary);
+
+  justify-items: start;
   min-block-size: var(--space-target-touch);
+  text-align: start;
 }
 
 .profile[data-compact] .record [data-slot="settings-row-content"] {

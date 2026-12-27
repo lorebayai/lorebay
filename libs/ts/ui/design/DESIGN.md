@@ -1987,7 +1987,7 @@ here.
   and a label past 40% of the card wraps. Side panels, sentence-length values
   and containers up to 560px wide put the value under the label, and profile
   and sign-in rows do so up to 440px. On a phone every row action is a text
-  button at least 44px high. Up to 280px, the action moves below the value.
+  button in `primary`, at least 44px high. Up to 280px, the action moves below the value.
   An unavailable action gives a reason with a lock, and an empty collection
   gives a single row with an action to add. A wrapped profile value aligns
   its first line with the label and action. Save feedback appears beside
