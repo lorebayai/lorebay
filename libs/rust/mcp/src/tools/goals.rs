@@ -1,3 +1,5 @@
+use std::mem::take;
+
 use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalConfirm, GoalError,
     GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
@@ -482,6 +484,71 @@ async fn write_goal(
     let goal = match written {
         Written::First(goal) => goal,
         Written::Repeated(_) => get_goal_by_id(state, caller, &goal_id, None).await?.goal,
+    };
+    value(WriteResult::done(goal))
+}
+
+pub(super) async fn approve(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::GoalApproval>()?;
+    input.request = input.request.map(id_only);
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::ApproveGoal),
+        async |write, target| lorebay_core::approve_goal(write, caller, target, input).await,
+    )
+    .await
+}
+pub(super) async fn decline(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::GoalDecline>()?;
+    input.request = input.request.map(id_only);
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::DeclineGoal),
+        async |write, target| lorebay_core::decline_goal(write, caller, target, input).await,
+    )
+    .await
+}
+pub(super) async fn propose(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let space = args.space_id()?;
+    let mut input = args.ask_input::<lorebay_core::ProposedGoal>()?;
+    for check in &mut input.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    for gate in &mut input.gates {
+        gate.person = id_only(take(&mut gate.person));
+    }
+    let call = args.write_call(
+        caller,
+        WriteOperation::ProposeGoal,
+        CallTarget::Space(&space),
+    );
+    let written = write_once(state, call, async |write| {
+        let goal = lorebay_core::propose_goal(write, caller, &space, input).await?;
+        let id = goal.id;
+        Ok::<_, ToolError>((goal, recorded(id)))
+    })
+    .await?;
+    let goal = match written {
+        Written::First(goal) => goal,
+        Written::Repeated(outcome) => {
+            get_goal_by_id(state, caller, &first_id(&outcome)?.to_string(), None)
+                .await?
+                .goal
+        }
     };
     value(WriteResult::done(goal))
 }

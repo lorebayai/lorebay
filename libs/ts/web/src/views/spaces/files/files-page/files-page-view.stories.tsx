@@ -1,3 +1,4 @@
+import { EnlargedText, rightToLeft } from "@lorebay/ui/story-data";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
@@ -40,7 +41,17 @@ export const ContributorPhone: Story = {
 export const Default: Story = { ...story("default"), name: "Results shelf" };
 export const DefaultPhone: Story = {
   ...story("default", true),
+  tags: ["rtl"],
   name: "Results shelf on a phone",
+};
+export const DefaultPhoneLargeText: Story = {
+  ...story("default", true),
+  name: "Results shelf large text on a phone",
+  render: (args) => (
+    <EnlargedText>
+      <PinnedSpaceFilesStory {...args} />
+    </EnlargedText>
+  ),
 };
 export const DefaultSideways: Story = {
   ...story("default"),
@@ -388,14 +399,27 @@ export const EditMovedPhone: Story = {
   },
 };
 
-function FewFilesPreview({ phone = false }: { phone?: boolean }) {
+function FewFilesPreview({
+  phone = false,
+  long = false,
+  rtl = false,
+}: {
+  phone?: boolean;
+  long?: boolean;
+  rtl?: boolean;
+}) {
   const sample = allFiles(false, false).slice(0, 3);
-  const rows = sample.map((item) => {
+  const rows = sample.map((item, index) => {
     const task = taskOf(item);
     const waiting = item.review === "to-review";
+    const title = rtl
+      ? (rightToLeft.quotes[index % rightToLeft.quotes.length] ?? item.filename)
+      : long && index === 1
+        ? `${item.filename} — quarterly-deliverables-review-archive-v2026-11-25-final-export.pdf`
+        : item.filename;
     return {
       id: item.id,
-      title: item.filename,
+      title,
       description: [task.title, task.agent].filter(Boolean).join(" · "),
       cover: {
         kind:
@@ -425,7 +449,26 @@ export const FewFiles: Story = {
 
 export const FewFilesPhone: Story = {
   ...FewFiles,
+  tags: ["rtl"],
   name: "Files page, a few files on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => <FewFilesPreview phone />,
+  render: () => <FewFilesPreview phone long />,
+};
+
+export const FewFilesPhoneRtl: Story = {
+  ...FewFiles,
+  name: "Files page, a few files right-to-left on a phone",
+  globals: { viewport: { value: "phone", isRotated: false }, direction: "rtl" },
+  render: () => <FewFilesPreview phone rtl />,
+};
+
+export const FewFilesPhoneLargeText: Story = {
+  ...FewFiles,
+  name: "Files page, a few files large text on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <EnlargedText>
+      <FewFilesPreview phone long />
+    </EnlargedText>
+  ),
 };

@@ -338,7 +338,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
                     .or(Column::FinishedAt.gte(input.finished_since)),
             );
         if let Some(health) = input.health {
-            query = query.filter(Column::Health.eq(health));
+            query = query.filter(health_filter(health));
         }
         if input.standing {
             query = query.filter(Column::Kind.eq("standing"));
@@ -394,7 +394,10 @@ fn open_achievement() -> SelectStatement {
         .and_where(
             Expr::col((request::Entity, request::Column::GoalId)).equals((Entity, Column::Id)),
         )
-        .and_where(Expr::col((request::Entity, request::Column::Kind)).eq("achievement"))
+        .and_where(
+            Expr::col((request::Entity, request::Column::Kind))
+                .is_in(["achievement", "goal_proposal"]),
+        )
         .and_where(Expr::col((request::Entity, request::Column::Status)).eq("pending"))
         .to_owned()
 }
@@ -421,6 +424,9 @@ pub(crate) const NO_HEALTH_RANK: i32 = 4;
 pub(crate) const FINISHED_RANK: i32 = 6;
 
 pub(crate) fn goal_rank(state: &str, health: Option<&str>) -> i32 {
+    if state == "proposed" {
+        return 5;
+    }
     if matches!(state, "achieved" | "dropped") {
         return FINISHED_RANK;
     }
@@ -435,6 +441,7 @@ fn health_rank() -> Expr {
         Expr::col((Entity, Column::State)).is_in(["achieved", "dropped"]),
         FINISHED_RANK,
     );
+    case = case.case(Expr::col((Entity, Column::State)).eq("proposed"), 5);
     for (value, rank) in GOAL_RANKS {
         case = case.case(Expr::col((Entity, Column::Health)).eq(value), rank);
     }
@@ -454,4 +461,12 @@ fn page_query() -> sea_orm::Select<Entity> {
             ),
     );
     query
+}
+
+fn health_filter(health: &str) -> Expr {
+    if health == "proposed" {
+        Column::State.eq("proposed")
+    } else {
+        Column::Health.eq(health)
+    }
 }

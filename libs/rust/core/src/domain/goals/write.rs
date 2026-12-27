@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::input::{deciding_person, invalid, validate};
+use super::propose::{ProposedGoal, ProposedGoalCheck};
 use super::read::render;
 use super::{GoalCheckKind, GoalError, GoalWrite, NewGoal};
+use super::{GoalState, NewGoalCheck};
 use crate::domain::id::primary_key;
 use crate::domain::request_decide::channel;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space_membership};
@@ -57,9 +59,16 @@ pub async fn set_goal(
     let now = stored_time(write.now_millis()?)?;
     validate(&mut input, now.with_timezone(&Utc).date_naive())?;
     let (deciders, gates) = resolve_people(write, caller, &authorized, &input).await?;
-    let row = insert_goal(write, caller, authorized.space.id, &input, now).await?;
-    insert_terms(write, caller, &row, &input, (gates, now)).await?;
-    insert_checks(write, caller, &row, &input, (&deciders, now)).await?;
+    let row = insert_goal(
+        write,
+        caller,
+        authorized.space.id,
+        &input,
+        (now, GoalState::Active),
+    )
+    .await?;
+    insert_terms(write, caller, &row, (&input, None), (gates, now)).await?;
+    insert_checks(write, caller, &row, (&input, None), (&deciders, now)).await?;
     write.record_metadata(
         WriteOperation::SetGoal,
         &caller.tenant_id,
@@ -75,7 +84,7 @@ pub async fn set_goal(
     .await
 }
 
-async fn resolve_people(
+pub(super) async fn resolve_people(
     write: &Write<'_>,
     caller: &Caller,
     space: &AuthorizedSpace,
@@ -106,14 +115,15 @@ async fn resolve_people(
     Ok((deciders, json!(gates)))
 }
 
-async fn insert_goal(
+pub(super) async fn insert_goal(
     write: &Write<'_>,
     caller: &Caller,
     space: Uuid,
     input: &NewGoal,
-    now: DateTimeWithTimeZone,
+    (now, state): (DateTimeWithTimeZone, GoalState),
 ) -> Result<space_goal::Model, GoalError> {
     let tx = write.transaction();
+    let stored_state = enum_text(state)?;
     let number = SpaceRepository::builder()
         .connection(tx)
         .build()
@@ -129,7 +139,7 @@ async fn insert_goal(
             number: Set(number),
             link_token: Set(reserve_link_token(tx, LinkKind::Goal).await?),
             title: Set(input.title.clone()),
-            state: Set("active".into()),
+            state: Set(stored_state.clone()),
             kind: Set("finite".into()),
             owner_person_id: Set(require_stored_id(caller.person_id())?),
             terms_version: Set(1),
@@ -142,7 +152,7 @@ async fn insert_goal(
             health_due_at: Set(super::health::derive(
                 super::health::HealthFacts {
                     spend: None,
-                    state: "active",
+                    state: &stored_state,
                     deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
                     unpursued_since: Some(now.with_timezone(&Utc)),
                     standings: &[],
@@ -166,11 +176,11 @@ async fn insert_goal(
         .await?)
 }
 
-async fn insert_terms(
+pub(super) async fn insert_terms(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
-    input: &NewGoal,
+    (input, proposed): (&NewGoal, Option<&ProposedGoal>),
     (gates, now): (Value, DateTimeWithTimeZone),
 ) -> Result<(), GoalError> {
     let budget = input.budget.as_ref();
@@ -183,19 +193,25 @@ async fn insert_terms(
             goal_id: Set(row.id),
             version: Set(1),
             title: Set(input.title.clone()),
-            outcome: Set(quoted(&input.outcome, caller)),
-            constraints: Set(input.constraints.as_deref().map(|s| quoted(s, caller))),
+            outcome: Set(proposed.map_or_else(
+                || quoted(&input.outcome, caller),
+                |p| p.outcome.marked(caller),
+            )),
+            constraints: Set(input.constraints.as_deref().map(|text| {
+                proposed
+                    .and_then(|p| p.constraints.as_ref())
+                    .map_or_else(|| quoted(text, caller), |t| t.marked(caller))
+            })),
             deadline: Set(Some(input.due.clone())),
             period: Set(None),
             cadence: Set(input.cadence.clone().unwrap_or_else(|| "weekly".into())),
             budget_amount: Set(budget.map(|b| b.amount)),
             budget_unit: Set(budget.map(|b| b.unit.clone())),
-            budget_words: Set(budget
-                .and_then(|b| b.words.as_deref())
-                .map(|s| quoted(s, caller))),
+            budget_words: Set(budget_words(input, proposed, caller)),
             gates: Set(gates),
             reopened_from_achieved: Set(false),
             made_by_person_id: Set(require_stored_id(caller.person_id())?),
+            decision_id: Set(None),
             made_channel: Set(channel(caller).into()),
             made_at: Set(now),
             created_at: Set(now),
@@ -204,11 +220,11 @@ async fn insert_terms(
     Ok(())
 }
 
-async fn insert_checks(
+pub(super) async fn insert_checks(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
-    input: &NewGoal,
+    (input, proposed): (&NewGoal, Option<&ProposedGoal>),
     (deciders, now): (&[Option<Uuid>], DateTimeWithTimeZone),
 ) -> Result<(), GoalError> {
     let mut identities = Vec::new();
@@ -230,17 +246,17 @@ async fn insert_checks(
             check_id: Set(id),
             tenant_id: Set(row.tenant_id),
             position: Set(i32::try_from(position).map_err(anyhow::Error::from)?),
-            wording: Set(quoted(
-                check.wording.as_deref().ok_or_else(|| {
-                    invalid(
-                        "checks.wording",
-                        message!(messages, "core-validation-failed-goal-words-required"),
-                    )
-                })?,
+            wording: Set(check_wording(
+                check,
+                proposed.map(|p| &p.checks[position]),
                 caller,
-            )),
+            )?),
             wording_version: Set(1),
-            evidence_needed: Set(check.evidence_needed.as_deref().map(|s| quoted(s, caller))),
+            evidence_needed: Set(check.evidence_needed.as_deref().map(|text| {
+                proposed
+                    .and_then(|p| p.checks[position].evidence_needed.as_ref())
+                    .map_or_else(|| quoted(text, caller), |t| t.marked(caller))
+            })),
             kind: Set(enum_text(check.kind.unwrap_or(GoalCheckKind::PassFail))?),
             target_name: Set(target.map(|t| t.name.clone())),
             target_unit: Set(target.map(|t| t.unit.clone())),
@@ -274,4 +290,45 @@ pub(super) fn enum_text(value: impl serde::Serialize) -> Result<String, GoalErro
 
 pub(super) fn quoted(text: &str, caller: &Caller) -> Value {
     json!({"parts": [{"quoted": text, "by": caller.person_id()}]})
+}
+
+fn check_wording(
+    check: &NewGoalCheck,
+    proposed: Option<&ProposedGoalCheck>,
+    caller: &Caller,
+) -> Result<Value, GoalError> {
+    let wording = check.wording.as_deref().ok_or_else(|| {
+        invalid(
+            "checks.wording",
+            message!(messages, "core-validation-failed-goal-words-required"),
+        )
+    })?;
+    Ok(match proposed {
+        None => quoted(wording, caller),
+        Some(check) => check.wording.as_ref().map_or_else(
+            || json!({"parts":[{"inferred":wording}]}),
+            |text| text.marked(caller),
+        ),
+    })
+}
+
+fn budget_words(
+    input: &NewGoal,
+    proposed: Option<&ProposedGoal>,
+    caller: &Caller,
+) -> Option<Value> {
+    let words = input.budget.as_ref()?.words.as_deref()?;
+    Some(proposed.map_or_else(
+        || quoted(words, caller),
+        |proposal| {
+            proposal
+                .budget
+                .as_ref()
+                .and_then(|b| b.words.as_ref())
+                .map_or_else(
+                    || json!({"parts":[{"inferred":words}]}),
+                    |text| text.marked(caller),
+                )
+        },
+    ))
 }

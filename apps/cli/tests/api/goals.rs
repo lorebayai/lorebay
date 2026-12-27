@@ -1349,6 +1349,176 @@ async fn assert_declined_pursuer_excluded(server: &Server, space: &str) {
     assert!(list_items(&empty).is_empty());
 }
 
+#[tokio::test]
+async fn goal_proposal_waits_for_request_approval_before_pursuit() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Proposals").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "proposal",
+    )
+    .await;
+    let result = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "--space",
+            &space,
+            "--outcome",
+            "Ship the release",
+            "--check",
+            "The export opens",
+            "--inferred",
+            "check:1",
+            "--due",
+            "2099-12-31",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&result);
+    let goal = body(&result);
+    assert_eq!(goal["state"], "proposed");
+    let shown = run_shell(&server, &env, &["goal", "show", "G-1"]).await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("inferred"));
+    assert_json_error(
+        &run_shell(&server, &env, &["goal", "pursue", "G-1", "--json"]).await,
+        1,
+        "goal.state_invalid",
+    );
+    let key = goal["proposed"]["request"]["key"].as_str().unwrap();
+    assert_success(
+        &server
+            .run(&["request", "approve", key, "--space", &space])
+            .await,
+    );
+    assert_proposal_decision_repeats(&server, (&space, key)).await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+}
+
+#[tokio::test]
+async fn goal_proposal_can_be_approved_after_space_restore() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Release plan").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "restored-proposal",
+    )
+    .await;
+    let proposal = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "--space",
+            &space,
+            "--outcome",
+            "Ship the release",
+            "--check",
+            "The export opens",
+            "--due",
+            "2099-12-31",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&proposal);
+    assert_success(&server.run(&["space", "archive", &space, "--yes"]).await);
+    assert_success(&server.run(&["space", "restore", &space]).await);
+    let approved = server
+        .run(&["goal", "approve", "G-1", "--space", &space, "--json"])
+        .await;
+    assert_success(&approved);
+    assert_eq!(body(&approved)["state"], "active");
+    let read = server
+        .run(&["request", "show", "R-2", "--space", &space, "--json"])
+        .await;
+    assert_success(&read);
+    assert_eq!(body(&read)["requester_agent_name"], "Harbor");
+}
+
+#[tokio::test]
+async fn goal_proposal_can_be_declined_and_repeated_through_requests() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Decline proposal").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "decline-proposal",
+    )
+    .await;
+    let result = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "--space",
+            &space,
+            "--outcome",
+            "Ship the release",
+            "--check",
+            "The export opens",
+            "--due",
+            "2099-12-31",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&result);
+    let goal = body(&result);
+    let key = goal["proposed"]["request"]["key"].as_str().unwrap();
+    let missing = server
+        .run(&["request", "decline", key, "--space", &space, "--json"])
+        .await;
+    assert_json_error(&missing, 2, "cli.usage");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("reason"));
+    let args = [
+        "request", "decline", key, "--space", &space, "--text", "Later", "--json",
+    ];
+    assert_success(&server.run(&args).await);
+    assert_success(&server.run(&args).await);
+    assert_json_error(
+        &server
+            .run(&["request", "approve", key, "--space", &space, "--json"])
+            .await,
+        1,
+        "request.already_decided",
+    );
+}
+
+async fn assert_proposal_decision_repeats(server: &Server, (space, key): (&str, &str)) {
+    assert_success(
+        &server
+            .run(&["request", "approve", key, "--space", space])
+            .await,
+    );
+    assert_json_error(
+        &server
+            .run(&[
+                "request", "decline", key, "--space", space, "--text", "Later", "--json",
+            ])
+            .await,
+        1,
+        "request.already_decided",
+    );
+}
+
 #[expect(
     clippy::unwrap_used,
     reason = "The scenario requires its goal records, responses and terminal handles."

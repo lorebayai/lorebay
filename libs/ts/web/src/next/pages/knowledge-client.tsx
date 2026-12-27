@@ -48,7 +48,11 @@ import {
   refusalText,
   thrownWrite,
 } from "../../shell/action-result";
-import { leaveBackStep, useBackStep } from "../../shell/back-step";
+import {
+  clearBackTarget,
+  leaveBackStep,
+  useBackStep,
+} from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
@@ -1315,6 +1319,7 @@ function KnowledgeWorkspace({
         contributor={contributor}
         ruleLimit={{ used: 0, max: 0 }}
         onClose={() => {
+          if (dialog === "discard") clearBackTarget();
           setDialog(undefined);
           setRemoveTarget(undefined);
           setPendingLeave(undefined);
@@ -1323,7 +1328,7 @@ function KnowledgeWorkspace({
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
-            await leaveBackStep();
+            await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
             setPendingLeave(undefined);
             setEditor(undefined);

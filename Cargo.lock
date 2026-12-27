@@ -3558,6 +3558,7 @@ dependencies = [
  "lorebay-types",
  "opentelemetry",
  "opentelemetry_sdk",
+ "percent-encoding",
  "png",
  "pulldown-cmark",
  "regex",

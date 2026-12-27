@@ -77,6 +77,18 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/propose",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
@@ -259,6 +271,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
         "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/health",
+    ),
+    (
+        "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
     ),
     (
@@ -383,7 +399,15 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
     (
@@ -935,6 +959,12 @@ fn namespace_payload(
         request.json(&spend_body())
     } else if template.ends_with("/rounds") {
         request.json(&round_body())
+    } else if *method == Method::POST && template.ends_with("/goals/propose") {
+        request.json(&proposal_body())
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/approve") {
+        request.json(&json!({"version":1}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/decline") {
+        request.json(&json!({"version":1,"reason":"Not needed"}))
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {
@@ -1300,4 +1330,8 @@ async fn provision_goal(server: &RunningServer, owner: &TokenHandle, base: &str)
             .await?,
     )
     .await
+}
+
+pub(super) fn proposal_body() -> Value {
+    json!({"title":"Proposed goal","outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The release works"}]}}],"due":"2099-12-31"})
 }
