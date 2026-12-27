@@ -481,6 +481,7 @@ export function LatestResults({
               items={displayed.map((result) => ({
                 id: result.id,
                 title: result.title,
+                note: result.file.name,
                 preview: fallbackPreview(result.file),
                 author: <AgentMark {...result.agent} nested />,
                 state:

@@ -8,7 +8,7 @@ import {
 } from "../../../shell/list-motion";
 import { namespaceName } from "../../../shell/namespace-name";
 import { OverlayPresence } from "../../../shell/overlay-presence";
-import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
+import { AgentFace, AgentRow, AgentStatus } from "@lorebay/ui/at-work-now";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
 import {
   ConnectedTools,
@@ -98,6 +98,8 @@ import { useTranslations } from "#translator";
 
 import { AgentDetail, statusTones } from "./agent-detail";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
+import { FailedRecovery } from "./failed-recovery";
+import { useBlockedTaskLabel } from "./agent-status-task";
 import {
   agentToolFilterValue,
   connectionFor,
@@ -123,6 +125,7 @@ type Selection =
   { kind: "agent" | "request"; id: string } | { kind: "join" } | null;
 type Empty = {
   createSpaceHref?: string;
+  onCreateSpace?: () => void;
   /** The org's name, while it has a space the person in none may join. */
   openSpaces?: string;
   connectHref?: string;
@@ -196,6 +199,7 @@ export interface MyAgentsViewProps {
   myAgentsBand?: ReactNode;
   myAgentsSetupLine?: ReactNode;
   agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
+  readRetryPrompt?: (agent: string, task: string) => Promise<string>;
   setupCardLine?: ReactNode;
 }
 
@@ -229,6 +233,7 @@ function rowMeta(
 
 function RosterRow({
   record,
+  navigation,
   phone,
   directReadOnlyLine = false,
   selected,
@@ -239,6 +244,7 @@ function RosterRow({
   onDetails,
 }: {
   record: AgentRecord;
+  navigation: RouteNavigation;
   phone: boolean;
   directReadOnlyLine?: boolean;
   selected?: boolean;
@@ -250,6 +256,7 @@ function RosterRow({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const blocked = useBlockedTaskLabel(record.blockingTask, navigation);
   const readOnly = record.connection === "read-only";
   const line =
     readOnly && !directReadOnlyLine
@@ -268,6 +275,7 @@ function RosterRow({
         label: record.statusLabel ?? record.status,
         tone: statusTones[record.status],
       }}
+      linkedStatus={blocked && <AgentStatus label={blocked} />}
       line={line}
       meta={rowMeta(t, format, record)}
       sponsor={record.sponsor}
@@ -312,24 +320,38 @@ function AgentSetup({
 }) {
   const t = useTranslations();
   const section = useRef<HTMLElement>(null);
-  const createSpace = empty?.createSpaceHref && !offline && (
-    <Link
-      href={empty.createSpaceHref}
-      onClick={(event) => {
-        if (empty.createSpaceHref)
-          followRouteLink(event, empty.createSpaceHref, onNavigate);
-      }}
-    >
-      {empty.openSpaces
-        ? t("web.agents.myAgents.browseSpaces", {
-            hasConnect: empty.connect ? "yes" : "no",
-            name: `\u2068${empty.openSpaces}\u2069`,
-          })
-        : t("web.agents.myAgents.createSpace", {
-            hasAction: join || empty.connect ? "yes" : "no",
-          })}
-    </Link>
-  );
+  const createSpaceLabel = empty?.openSpaces
+    ? t("web.agents.myAgents.browseSpaces", {
+        hasConnect: empty.connect ? "yes" : "no",
+        name: `\u2068${empty.openSpaces}\u2069`,
+      })
+    : t("web.agents.myAgents.createSpace", {
+        hasAction: join || empty?.connect ? "yes" : "no",
+      });
+  const createSpace =
+    !offline &&
+    (empty?.onCreateSpace && !empty.openSpaces ? (
+      <Button
+        className={styles.createSpace}
+        variant="ghost"
+        size={phone ? "touch" : "md"}
+        onClick={empty.onCreateSpace}
+      >
+        {createSpaceLabel}
+      </Button>
+    ) : (
+      empty?.createSpaceHref && (
+        <Link
+          href={empty.createSpaceHref}
+          onClick={(event) => {
+            if (empty.createSpaceHref)
+              followRouteLink(event, empty.createSpaceHref, onNavigate);
+          }}
+        >
+          {createSpaceLabel}
+        </Link>
+      )
+    ));
   const lined = filled(setupLine);
   if (!lined && viewerOnly && hasSpaces)
     return (
@@ -405,7 +427,8 @@ function AgentSetup({
       ) : (
         <Card className={styles.setupCard}>
           <h2>
-            {!empty?.openSpaces && (join || empty?.createSpaceHref)
+            {!empty?.openSpaces &&
+            (join || empty?.onCreateSpace || empty?.createSpaceHref)
               ? t("web.agents.myAgents.createFirstSpace")
               : t("web.agents.myAgents.noAgentsYet")}
           </h2>
@@ -637,6 +660,7 @@ export function MyAgentsView({
   myAgentsBand,
   myAgentsSetupLine,
   agentRefusalEnd,
+  readRetryPrompt,
   setupCardLine,
 }: MyAgentsViewProps) {
   const t = useTranslations();
@@ -935,27 +959,31 @@ export function MyAgentsView({
   )?.options;
   const statusOptions = rawStatusOptions
     ? (() => {
-        const waitingOn = rawStatusOptions.find(
-          ({ value }) => value === "waiting_on",
+        const working = rawStatusOptions.filter(
+          ({ value }) => value === "waiting_on" || value === "blocked",
         );
-        if (!waitingOn) {
+        if (!working.length) {
           return rawStatusOptions.map((option) => ({
             ...option,
             filterValues: [option.value],
           }));
         }
         return rawStatusOptions.flatMap((option) => {
-          if (option.value === "waiting_on") return [];
+          if (working.includes(option)) return [];
           if (option.value === "working") {
             const count =
-              option.count !== undefined || waitingOn.count !== undefined
-                ? (option.count ?? 0) + (waitingOn.count ?? 0)
+              option.count !== undefined ||
+              working.some(({ count }) => count !== undefined)
+                ? working.reduce(
+                    (sum, entry) => sum + (entry.count ?? 0),
+                    option.count ?? 0,
+                  )
                 : undefined;
             return [
               {
                 ...option,
                 count,
-                filterValues: ["waiting_on", "working"],
+                filterValues: [...working.map(({ value }) => value), "working"],
               },
             ];
           }
@@ -999,6 +1027,7 @@ export function MyAgentsView({
       const row = (
         <RosterRow
           record={record}
+          navigation={navigation}
           phone={phone}
           directReadOnlyLine={Boolean(page)}
           expandedRequest={!phone && (current || Boolean(undo))}
@@ -1049,10 +1078,28 @@ export function MyAgentsView({
           ) : (
             row
           )}
-          {record.refusal && (
+          {(record.failedTask || record.refusal) && (
             <div className={styles.failedRecovery}>
-              <p>{record.refusal}</p>
-              {agentRefusalEnd?.[record.id]}
+              {record.failedTask && (
+                <FailedRecovery
+                  key={record.failedTask.id}
+                  task={record.failedTask}
+                  navigation={navigation}
+                  phone={phone}
+                  offline={offline}
+                  readPrompt={
+                    canOpenAgent && readRetryPrompt
+                      ? (task) => readRetryPrompt(record.id, task)
+                      : undefined
+                  }
+                />
+              )}
+              {record.refusal && (
+                <>
+                  <p>{record.refusal}</p>
+                  {agentRefusalEnd?.[record.id]}
+                </>
+              )}
             </div>
           )}
           {record.pluginRequest && (
@@ -1451,6 +1498,7 @@ export function MyAgentsView({
                   empty.createSpaceHref,
                   "namespace",
                 ),
+                onCreateSpace: empty.onCreateSpace,
                 connectHref: allowedRouteHref(
                   webBase,
                   navigation,

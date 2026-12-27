@@ -730,6 +730,8 @@ async fn new_result_request(
         kind: "result".into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at: stored_time(now)?,

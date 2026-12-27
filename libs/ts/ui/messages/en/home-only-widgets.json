@@ -76,5 +76,17 @@
     "undo": "Undo",
     "toolConnected": "{tool} is connected. Step {next, number} of {total, number}: paste the join prompt.",
     "copyFailed": "Couldn’t copy the join prompt. Try again."
+  },
+  "liveNow": {
+    "title": "Live now",
+    "emptyHome": "Live views appear here while agents are working.",
+    "liveViewsRunning": "Live views running",
+    "runningNow": "running now",
+    "waitingOnYou": "Waiting on you",
+    "headlineNote": " · <bdi>{headline}</bdi>",
+    "ageAgo": "{age} ago",
+    "agentSponsor": "{agent} · Sponsor {sponsor}",
+    "chaptersCount": "{count, plural, one {# chapter} other {# chapters}}",
+    "viewersLooking": "{names} looking"
   }
 }

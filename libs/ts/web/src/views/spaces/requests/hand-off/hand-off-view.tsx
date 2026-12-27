@@ -283,6 +283,7 @@ export function RequestManagementForm({
       </Button>
     </>
   );
+  const asker = request.askerLabel ?? request.asker;
   const fields = (
     <form
       id={id}
@@ -335,8 +336,7 @@ export function RequestManagementForm({
               {reassign
                 ? `It leaves ${reassign.assignedTo}'s list at once and goes to ${recipient.name}'s.`
                 : "It leaves your list at once."}{" "}
-              {request.asker} hears that it waits on {recipient.name} at its
-              next call.
+              {asker} hears that it waits on {recipient.name} at its next call.
             </p>
           )}
         </>
@@ -351,7 +351,7 @@ export function RequestManagementForm({
           />
           <p className={css.consequence}>
             It stays in your list as “Seen · by {day}”, with one reminder then.{" "}
-            {request.asker} hears it at its next call.
+            {asker} hears it at its next call.
           </p>
         </>
       )}
@@ -366,7 +366,7 @@ export function RequestManagementForm({
   return (
     <ActionDialog
       backLabel="Cancel"
-      title={`Reassign ${request.asker}'s ${request.kind.toLowerCase()}?`}
+      title={`Reassign ${asker}'s ${request.kind.toLowerCase()}?`}
       phone={phone}
       actions={buttons}
       onClose={cancel}

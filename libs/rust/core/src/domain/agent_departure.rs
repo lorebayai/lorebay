@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{Scope, ScopeKind};
 use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -25,10 +25,12 @@ use super::task_leases::{cancel_target, flags, record_flag_change, task_claim, t
 use super::task_links::queue_upstream_canceled;
 use super::tenants::namespace_name;
 use super::{TASK_REASON_MAX_CHARACTERS, TaskTextError};
+use crate::StoredReason;
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
     space_person_request, space_request_hold, space_task,
 };
+use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
@@ -111,8 +113,8 @@ impl AgentDeparture {
 
 /// Host-authorized departure in one space, or the whole tenant when unscoped.
 ///
-/// `cause` is the machine code; `reason` is separate human-readable text stored
-/// on both tasks and requests, at most [`TASK_REASON_MAX_CHARACTERS`] characters.
+/// `cause` is the departure code; `reason` holds authored words or a catalog reason
+/// shared by the tasks, pursuits and requests it ends.
 /// Use [`agent_work_reason`] for generated reasons.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -120,7 +122,7 @@ pub struct AgentDepartureInput {
     pub agent_id: String,
     pub space_id: Option<String>,
     pub cause: String,
-    pub reason: String,
+    pub reason: StoredReason,
     pub actor_id: Option<String>,
     pub now: i64,
     pub membership: AgentMembershipEffect,
@@ -216,7 +218,7 @@ fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
 async fn disconnection_reason(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-) -> Result<String, AgentMembershipError> {
+) -> Result<StoredReason, AgentMembershipError> {
     let actor = PersonRepository::builder()
         .connection(transaction)
         .build()
@@ -230,16 +232,31 @@ async fn disconnection_reason(
 ///
 /// `space` selects a Viewer role change; `None` selects a disconnection. Only
 /// interpolated names are shortened, preserving the rule wording.
-pub fn agent_work_reason(name: &str, space: Option<&str>) -> String {
+pub fn agent_work_reason(name: &str, space: Option<&str>) -> StoredReason {
     let limit = TASK_REASON_MAX_CHARACTERS;
     if let Some(space) = space {
         let rule = " became a Viewer of ";
         let space = bounded_reason_name(space, (limit - rule.len()) / 2);
         let name = bounded_reason_name(name, limit - rule.len() - space.chars().count());
-        format!("{name}{rule}{space}")
+        StoredReason::coded(
+            "work_end.became_viewer",
+            message!(
+                messages,
+                "work-end-became-viewer",
+                name = MessageValue::Text(name),
+                space = MessageValue::Text(space)
+            ),
+        )
     } else {
         let rule = "disconnected by ";
-        format!("{rule}{}", bounded_reason_name(name, limit - rule.len()))
+        StoredReason::coded(
+            "work_end.disconnected",
+            message!(
+                messages,
+                "work-end-disconnected",
+                name = MessageValue::Text(bounded_reason_name(name, limit - rule.len()))
+            ),
+        )
     }
 }
 
@@ -385,7 +402,7 @@ pub(crate) async fn withdraw_outside_requests(
     write: &mut Write<'_>,
     tenant: &str,
     asker: OutsideAsker,
-    (cause, reason): (&str, Option<&str>),
+    (cause, reason): (&str, Option<&StoredReason>),
 ) -> anyhow::Result<u64> {
     let found = open_outside_requests(write.transaction(), tenant, asker).await?;
     if found.is_empty() {
@@ -404,11 +421,15 @@ pub(crate) async fn withdraw_outside_requests(
         .caller()
         .and_then(|caller| stored_id(caller.person_id()));
     let now = write.now_millis()?;
-    PersonRequestRepository::builder()
+    let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
-        .build()
-        .withdraw(&ids, actor, now, (cause, reason))
-        .await?;
+        .build();
+    if let Some(reason) = reason {
+        repo.withdraw_with_reasons(&BTreeMap::from([(reason, ids.clone())]), actor, now, cause)
+            .await?;
+    } else {
+        repo.withdraw(&ids, actor, now, (cause, None)).await?;
+    }
     for mut row in rows {
         row.status = "withdrawn".into();
         let (refs, mut metadata) = super::request_decide::event_parts(&row, "pending");
@@ -429,9 +450,26 @@ pub async fn end_agent_work(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    if input.reason.chars().count() > TASK_REASON_MAX_CHARACTERS {
+    if input
+        .reason
+        .message(write.handle().catalogs())
+        .english()
+        .chars()
+        .count()
+        > TASK_REASON_MAX_CHARACTERS
+    {
         let refusal = TaskTextError::TooLong(TASK_REASON_MAX_CHARACTERS);
         return Err(anyhow::Error::from(refusal).into());
+    }
+    if let StoredReason::Coded { code, values } = &input.reason {
+        let catalogs = write.handle().catalogs();
+        if catalogs
+            .storable_values(code, &input.reason.message(catalogs))
+            .as_ref()
+            != Some(values)
+        {
+            return Err(anyhow::anyhow!("Unregistered work end reason: {code}").into());
+        }
     }
     lock_tenant_for_write(write.transaction(), tenant)
         .await
@@ -458,7 +496,7 @@ pub async fn end_agent_work(
             .await
             .map_err(SpaceAccessError::from)?;
         let asker = OutsideAsker::Agent(agent);
-        let words = (input.cause.as_str(), Some(input.reason.as_str()));
+        let words = (input.cause.as_str(), Some(&input.reason));
         departure.requests += withdraw_outside_requests(write, tenant, asker, words).await?;
     }
     Ok(departure)
@@ -470,7 +508,7 @@ async fn apply_departure(
     input: &AgentDepartureInput,
     rows: DepartureRows,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    apply_departure_with_reasons(write, tenant, input, rows, &BTreeMap::new()).await
+    apply_departure_with_reasons(write, tenant, input, rows, (&BTreeMap::new(), None)).await
 }
 
 async fn apply_departure_with_reasons(
@@ -478,7 +516,7 @@ async fn apply_departure_with_reasons(
     tenant: &str,
     input: &AgentDepartureInput,
     mut rows: DepartureRows,
-    space_reasons: &BTreeMap<Uuid, String>,
+    (space_reasons, request_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
 ) -> Result<AgentDeparture, AgentMembershipError> {
     if input.cause != "space_archived" {
         take_back_departure_holds(write, &mut rows.requests).await?;
@@ -486,7 +524,7 @@ async fn apply_departure_with_reasons(
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
     let canceled = end_tasks(write, tenant, &rows, input, space_reasons).await?;
-    let reasons = (input.reason.as_str(), space_reasons);
+    let reasons = (&input.reason, space_reasons);
     end_departed_pursuits(write, tenant, &rows.pursuits, reasons).await?;
     // An archived space tells no one of new work.
     if input.cause != "space_archived" {
@@ -520,7 +558,14 @@ async fn apply_departure_with_reasons(
         .build()
         .withdraw_requests(&requests, actor, input.now)
         .await?;
-    withdraw_departure_requests(write.transaction(), &rows, input, actor, space_reasons).await?;
+    withdraw_departure_requests(
+        write.transaction(),
+        &rows,
+        input,
+        actor,
+        (space_reasons, request_reason),
+    )
+    .await?;
     queue_departure_withdrawals(write, &rows, input)?;
     end_memberships(write, tenant, input, &rows.members).await?;
     if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
@@ -593,16 +638,20 @@ async fn close_unblocked_host_requests(
         PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()
-            .withdraw(
-                &[host_req.id],
+            .withdraw_with_reasons(
+                &BTreeMap::from([(&input.reason, vec![host_req.id])]),
                 actor,
                 input.now,
-                (&input.cause, Some(&input.reason)),
+                &input.cause,
             )
             .await?;
         host_req.status = "withdrawn".into();
         host_req.cause = Some(input.cause.clone());
-        host_req.reason = Some(input.reason.clone());
+        (
+            host_req.reason,
+            host_req.reason_code,
+            host_req.reason_values,
+        ) = input.reason.columns();
         let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
         metadata.insert("cause".into(), serde_json::json!(input.cause));
         metadata.insert("recipients".into(), serde_json::json!([]));
@@ -630,15 +679,15 @@ async fn withdraw_departure_requests(
     rows: &DepartureRows,
     input: &AgentDepartureInput,
     actor: Option<Uuid>,
-    space_reasons: &BTreeMap<Uuid, String>,
+    (space_reasons, request_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
 ) -> Result<(), AgentMembershipError> {
-    let mut groups = BTreeMap::<&str, Vec<_>>::new();
+    let mut groups = BTreeMap::<&StoredReason, Vec<_>>::new();
     for row in &rows.requests {
         let reason = row
             .from_task_id
             .and_then(|id| rows.cascaded.get(&id))
             .or_else(|| row.space_id.and_then(|space| space_reasons.get(&space)))
-            .map_or(input.reason.as_str(), String::as_str);
+            .unwrap_or(request_reason.unwrap_or(&input.reason));
         groups.entry(reason).or_default().push(row.id);
     }
     let requests = PersonRequestRepository::builder()
@@ -873,7 +922,14 @@ pub(super) async fn end_sponsored_work_in_spaces(
         now: super::time::now_millis()?,
         membership: AgentMembershipEffect::Keep,
     };
-    let effects = apply_departure_with_reasons(write, tenant, &input, rows, &reasons).await?;
+    let effects =
+        apply_departure_with_reasons(write, tenant, &input, rows, (&reasons, None)).await?;
+    departure_transitions_by_space(effects)
+}
+
+fn departure_transitions_by_space(
+    effects: AgentDeparture,
+) -> anyhow::Result<BTreeMap<Uuid, Vec<WorkTransition>>> {
     let mut by_space = BTreeMap::<_, Vec<_>>::new();
     for transition in effects.work_transitions {
         let space = transition
@@ -957,9 +1013,9 @@ async fn sponsored_work_reason(
     tenant: &str,
     person: &str,
     (space, cause): (Option<Uuid>, &str),
-) -> Result<String, AgentMembershipError> {
+) -> Result<StoredReason, AgentMembershipError> {
     if cause != "sponsor_role_changed" {
-        return Ok("disconnected by Lorebay".into());
+        return Ok(agent_work_reason("Lorebay", None));
     }
     let subject = PersonRepository::builder()
         .connection(transaction)
@@ -1225,7 +1281,7 @@ async fn remove_agent_in(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct DepartureRows {
-    cascaded: BTreeMap<Uuid, String>,
+    cascaded: BTreeMap<Uuid, StoredReason>,
     members: Vec<member::Model>,
     tasks: Vec<space_task::Model>,
     requests: Vec<space_person_request::Model>,
@@ -1398,6 +1454,7 @@ impl SpaceDeparture {
         write: &mut Write<'_>,
         caller: &Caller,
         now: DateTime<Utc>,
+        space_name: &str,
     ) -> anyhow::Result<AgentDeparture> {
         // Every hold ends before a task reconciles, which would settle a sibling still read here.
         let mut held = Vec::new();
@@ -1438,7 +1495,23 @@ impl SpaceDeparture {
             now: now.timestamp_millis(),
             membership: AgentMembershipEffect::Remove,
         };
-        let departure = apply_departure(write, &caller.tenant_id, &input, self.rows).await?;
+        let rows = self.rows;
+        let archived = StoredReason::coded(
+            "work_end.space_archived",
+            message!(
+                messages,
+                "work-end-space-archived",
+                space = MessageValue::Text(space_name.to_owned())
+            ),
+        );
+        let departure = apply_departure_with_reasons(
+            write,
+            &caller.tenant_id,
+            &input,
+            rows,
+            (&BTreeMap::new(), Some(&archived)),
+        )
+        .await?;
         wake_health(write, &waited, now).await?;
         Ok(departure)
     }
@@ -1672,7 +1745,7 @@ async fn end_tasks(
     tenant: &str,
     rows: &DepartureRows,
     input: &AgentDepartureInput,
-    space_reasons: &BTreeMap<Uuid, String>,
+    space_reasons: &BTreeMap<Uuid, StoredReason>,
 ) -> Result<Vec<Uuid>, AgentMembershipError> {
     let transaction = write.transaction();
     let now = stored_time(input.now)?;
@@ -1702,7 +1775,7 @@ async fn end_tasks(
             .cascaded
             .get(&task.id)
             .or_else(|| space_reasons.get(&task.space_id))
-            .map_or(input.reason.as_str(), String::as_str);
+            .unwrap_or(&input.reason);
         let groups = if rows.returns(task) {
             &mut returned
         } else {
@@ -1893,7 +1966,7 @@ async fn departure_tasks(
     transaction: &DatabaseTransaction,
     (spaces, agents): (DepartureSpaces<'_>, &[Uuid]),
     in_scope: impl Fn(Uuid, Uuid) -> bool,
-) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, String>), AgentMembershipError> {
+) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, StoredReason>), AgentMembershipError> {
     let mut tasks = TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -2008,7 +2081,7 @@ async fn lock_departure_goals(
 async fn dropped_goal_reasons(
     transaction: &DatabaseTransaction,
     tasks: &[space_task::Model],
-) -> Result<BTreeMap<Uuid, String>, DbErr> {
+) -> Result<BTreeMap<Uuid, StoredReason>, DbErr> {
     let mut goal_ids = tasks
         .iter()
         .filter(|task| task.planner_person_id.is_some())
@@ -2028,7 +2101,7 @@ async fn goal_cancel_reasons(
     transaction: &DatabaseTransaction,
     tasks: &[space_task::Model],
     goals: &[space_goal::Model],
-) -> Result<BTreeMap<Uuid, String>, DbErr> {
+) -> Result<BTreeMap<Uuid, StoredReason>, DbErr> {
     let mut reasons = BTreeMap::new();
     let Some(tenant) = tasks.first().map(|task| task.tenant_id.to_string()) else {
         return Ok(reasons);
@@ -2062,7 +2135,7 @@ async fn cascade_departure_tasks(
     mut tasks: Vec<space_task::Model>,
     agents: &[Uuid],
     in_scope: impl Fn(Uuid, Uuid) -> bool,
-) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, String>), AgentMembershipError> {
+) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, StoredReason>), AgentMembershipError> {
     let repository = TaskRepository::builder().connection(transaction).build();
     let goal_reasons = dropped_goal_reasons(transaction, &tasks).await?;
     let parent_ids = tasks
@@ -2586,10 +2659,14 @@ fn work_transition(
         .build()
 }
 
-pub(super) fn cascade_reason(number: i64) -> String {
-    format!(
-        "not needed: {} was canceled",
-        format_key(KeyKind::Task, number)
+pub(super) fn cascade_reason(number: i64) -> StoredReason {
+    StoredReason::coded(
+        "work_end.task_canceled",
+        message!(
+            messages,
+            "work-end-task-canceled",
+            task = MessageValue::Text(format_key(KeyKind::Task, number))
+        ),
     )
 }
 

@@ -33,8 +33,6 @@ export function joinToolLabel(
     : code;
 }
 
-const skillAddress = /https?:\/\/\S+\/v1\/skill(?=$|\s)/u;
-
 /** Whether what was typed under "Use another server" still names this one. */
 export function namesThisServer(mcpAddress: string, server: string): boolean {
   const input = server.trim();
@@ -57,7 +55,7 @@ export function joinTool(
   code: JoinPromptTool,
   answer: Pick<
     JoinPromptAnswer,
-    "mcp_address" | "connect_message" | "connect_step"
+    "mcp_address" | "connect_message" | "connect_step" | "connect_note"
   >,
   {
     namespaceSlug,
@@ -91,8 +89,7 @@ export function joinTool(
       name: `Lorebay · ${namespaceSlug}`,
       address,
       adminHref: `${route}?namespace=${encodeURIComponent(namespaceSlug)}&id=${address.slice(address.lastIndexOf("/") + 1)}`,
-      // Whatever follows the address in the server's step is the server's own.
-      note: step?.split(`MCP address: ${address}`)[1]?.trim() || undefined,
+      note: answer.connect_note,
     };
   }
   return {
@@ -100,8 +97,6 @@ export function joinTool(
     label,
     kind: "other",
     address,
-    skillHref: step?.match(skillAddress)
-      ? URL.parse("/v1/skill", webBase)?.href
-      : undefined,
+    skillHref: step ? URL.parse("/v1/skill", webBase)?.href : undefined,
   };
 }

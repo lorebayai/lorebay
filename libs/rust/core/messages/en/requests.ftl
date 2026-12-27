@@ -92,7 +92,6 @@ core-validation-failed-request-decline-reason = Choose duplicate, not_true, wron
 core-validation-failed-required-part = Provide { $part }.
 core-validation-failed-reversing-proposal = { $request } reverses a change taken back by Not me; approve it or dismiss it.
 core-validation-failed-revision-proposal = Give the proposal's ID.
-core-validation-failed-step-up-decision = Send `approve`.
 core-validation-failed-take-back-confirm = Read what taking back the { $noun } does, then confirm.
 core-validation-failed-task-outside-space = Requests outside a space cannot hold a task.
 core-validation-failed-undo-alone = Undo cannot include hold, option, or text.
@@ -230,4 +229,5 @@ request-version-changed =
     .title = Request version changed
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
 
+work-end-space-archived = { $space } was archived
 work-end-target-gone = What this would change is no longer there.

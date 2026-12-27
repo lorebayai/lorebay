@@ -75,6 +75,9 @@ export function TargetLink({
 }
 
 export function Provenance({
+  words = {
+    openedFrom: (from: string) => `Opened from ${from}`,
+  },
   request,
   showOpening,
   openingLine,
@@ -86,6 +89,9 @@ export function Provenance({
     StepUpRequest | StepUpQuestion,
     "asker" | "age" | "openedFrom" | "requestKey" | "target"
   >;
+  words?: {
+    openedFrom: (from: string) => string;
+  };
   showOpening?: boolean;
   openingLine?: string;
   showRequestKey?: boolean;
@@ -101,6 +107,7 @@ export function Provenance({
           {asker.kind === "agent" ? (
             <AgentMark
               name={asker.name}
+              bareName={asker.bareName}
               harness={asker.harness}
               tone={asker.tone}
             />
@@ -110,7 +117,6 @@ export function Provenance({
               <strong>{asker.name}</strong>
             </>
           )}
-          {asker.kind === "agent" && <span>for {asker.sponsor}</span>}
         </span>
         {age && (
           <span className={css.age}>
@@ -123,7 +129,7 @@ export function Provenance({
         {showOpening &&
           (openingLine
             ? `${openingLine} · `
-            : openedFrom && `Opened from ${openedFrom} · `)}
+            : openedFrom && `${words.openedFrom(openedFrom)} · `)}
         {target.space && target.space !== target.title && `${target.space} · `}
         <TargetLink
           target={target}
@@ -178,8 +184,7 @@ function proofSource(
     undefined,
     { spaceId },
   );
-  if (href && URL.parse(href)?.protocol === "https:")
-    return { href, local: false };
+  if (href) return { href, local: false };
 }
 
 function proofEvidence(

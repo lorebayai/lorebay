@@ -69,6 +69,7 @@ personal-context-save-disclosure = Tools that post only to you in this space rec
 knowledge-personal-context-share-audience = Your party and people who can decide the change can review it when you send it. Everyone in { $space } can read it after approval.
 knowledge-proposal-changed = Proposal changed since you opened it.
     .title = Proposal changed
+knowledge-removed-by = Removed by { $by } · { $at }
 knowledge-removed-line-hidden =
     { $count ->
         [one] { $count } hidden character removed on line { $line }.

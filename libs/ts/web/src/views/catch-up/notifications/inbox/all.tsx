@@ -72,11 +72,7 @@ function taskRequestParts(t: Translate, item: Activity, actor: string) {
     actor,
     text,
   });
-  const answer = verdict
-    ? verdict.reason
-    : text.trim().toLowerCase() === verb.toLowerCase()
-      ? undefined
-      : text;
+  const answer = verdict ? verdict.reason : text;
   const decision =
     verdict?.decision ??
     (actor
@@ -199,6 +195,13 @@ function rowActor(
       ? (item.request?.asker ?? item.actor)
       : item.actor;
   if (name) {
+    if (item.actorType === "agent" && item.actorInitial)
+      return {
+        ...actors[name],
+        name: item.actor ?? name,
+        type: "agent",
+        initial: item.actorInitial,
+      };
     const known = actors[name];
     if (known) {
       return item.actorType === "org" &&
@@ -367,6 +370,9 @@ export function ActivityRow({
       {item.kind && (
         <KindMark
           className={css.activityMark}
+          title={
+            item.updateId && item.actorType === "agent" ? item.actor : undefined
+          }
           actor={rowActor(item, actors, org)}
           kind={item.kind}
         />

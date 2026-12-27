@@ -2,6 +2,7 @@ use std::array::from_fn;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::future::Future;
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,7 +19,7 @@ use lorebay_auth::{
     delete_org_tenant,
 };
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AllowAll, Caller, Event, NotificationObjectKind,
+    Actor, ActorChannel, ActorKind, AllowAll, Caller, CallerPolicy, Event, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, TenantDetails, TenantError, TenantSlug,
     active_tenant_links_in, read_decisions_in, read_notifications_in,
 };
@@ -49,8 +50,8 @@ use uuid::Uuid;
 
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{
-    Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
-    users_file_builder, write_users_file,
+    ConfigurableReadPolicy, Fixture, browser_session, join_space_agent, json_call, mcp_tool_call,
+    oauth_agent_connection, users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, serve};
 
@@ -602,10 +603,24 @@ async fn digest_names_asking_agent_with_its_person_for_another_recipient() -> Re
 
 #[tokio::test]
 async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
+    let refused = ConfigurableReadPolicy::new(
+        "get_goal",
+        "test.goal_read",
+        "Goal read refused.",
+        Vec::new(),
+    );
+    refused.refuse_reads.store(true, Ordering::SeqCst);
+    assert_achievement_digest(Arc::new(AllowAll), true).await?;
+    assert_achievement_digest(Arc::new(refused), false).await
+}
+
+async fn assert_achievement_digest(policy: Arc<dyn CallerPolicy>, names_goal: bool) -> Result<()> {
     let goals = AchievementDigest::open().await?;
-    let mail = goals.send().await?;
+    let mail = goals.send(policy).await?;
     ensure!(
-        mail.contains("G-1 Launch plan") && mail.contains("asks to confirm: \"Ready; Priced\""),
+        mail.contains("G-1")
+            && mail.contains("Launch plan") == names_goal
+            && mail.contains("asks to confirm: \"Ready; Priced\""),
         "{mail}"
     );
     let preview = ">alice asks to confirm: &#34;Ready; Priced&#34;</div>";
@@ -625,7 +640,7 @@ async fn digest_leaves_achievement_request_out_once_its_surface_is_off() -> Resu
     let mut goals = AchievementDigest::open().await?;
     let release = &mut goals.fixture.config.release;
     release.insert("achievement_requests".into(), false);
-    let mail = goals.send().await?;
+    let mail = goals.send(Arc::new(AllowAll)).await?;
     ensure!(
         mail.contains("Waiting on you (1)") && !mail.contains("asks to confirm"),
         "{mail}"
@@ -667,8 +682,9 @@ impl AchievementDigest {
     }
 
     /// Serves the current config until alice's digest arrives.
-    async fn send(&self) -> Result<String> {
-        let (builder, received) = capture_auth(users_file_builder(self.fixture.config.clone()));
+    async fn send(&self, policy: Arc<dyn CallerPolicy>) -> Result<String> {
+        let builder = users_file_builder(self.fixture.config.clone()).caller_policy(policy);
+        let (builder, received) = capture_auth(builder);
         let (serving, _) = serve(builder).await;
         send_digests_to(&received.recv()?, "alice", (8, Duration::from_secs(1))).await?;
         let mail = wait_for(|| async {

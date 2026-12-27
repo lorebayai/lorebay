@@ -12,9 +12,9 @@ pub struct Model {
     pub session_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub decision: String,
-    pub proposal_id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub proposal_hash: String,
+    pub proposal_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub proposal_hash: Option<String>,
     pub expires_at: DateTimeWithTimeZone,
     pub spent_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,

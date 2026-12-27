@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { formats } from "@lorebay/ui/format";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -54,6 +55,7 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { taskAgent } from "./tasks-data";
 import { useTaskDecision } from "./task-session";
 import { taskFileContentUrl } from "./task-texts";
 import { useDevice } from "./use-phone";
@@ -347,7 +349,7 @@ export function TaskLiveClient({
           : [],
       )[0]
     : undefined;
-  const settledBy = settled && decided(settled);
+  const settledBy = settled && decided(settled, t);
   const request =
     current ??
     held ??
@@ -355,7 +357,7 @@ export function TaskLiveClient({
     own[0] ??
     answerable[0];
   const holds = own.flatMap(
-    (entry) => waitingHoldEntry(task, entry, clock) ?? [],
+    (entry) => waitingHoldEntry(t, task, entry, clock) ?? [],
   );
   const decision = useTaskDecision(
     source,
@@ -456,7 +458,7 @@ export function TaskLiveClient({
   const shown = offline
     ? {
         ...live,
-        notice: { kind: "offline" as const, text: "Can’t update this page." },
+        notice: { kind: "offline" as const },
       }
     : live;
 
@@ -526,19 +528,31 @@ export function TaskLiveClient({
           closed
             ? {
                 id: request.id,
-                title: requestWording(request),
-                asker: requester(request, { name: live.agent }).name,
+                title: requestWording(request, t),
+                asker: requester(
+                  t,
+                  reader,
+                  request,
+                  {
+                    name: live.agent,
+                    bareName: taskAgent(task).name ?? undefined,
+                  },
+                  t("web.tasks.taskPage.formerMember"),
+                ),
                 outcome:
                   settledBy &&
-                  [
-                    settledBy.mark,
-                    settled.resolution?.by?.id === reader
-                      ? "you"
-                      : settledBy.by,
-                    settledBy.answer,
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
+                  formats(clock.locale, clock.timeZone).list(
+                    [
+                      settledBy.mark,
+                      settled.resolution?.by?.id === reader
+                        ? t("web.tasks.taskPage.you")
+                        : settledBy.by
+                          ? `\u2068${settledBy.by}\u2069`
+                          : undefined,
+                      settledBy.answer,
+                    ].filter((part): part is string => Boolean(part)),
+                    "dot",
+                  ),
                 close,
               }
             : undefined
@@ -600,12 +614,7 @@ export function TaskLiveClient({
         phone={phone}
         pin={pinControls}
         shortcuts
-        actors={Object.fromEntries(
-          namedAgents(task, index, opened).map((name) => [
-            name,
-            { name, tint: 1 },
-          ]),
-        )}
+        actors={namedAgents(t, reader, task, index, opened)}
         availability={
           at !== undefined &&
           (number === undefined ||

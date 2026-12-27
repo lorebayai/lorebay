@@ -396,6 +396,8 @@ notifications-request-reminder-target = { $kind ->
        *[other] Still waiting on you since { $since }: { $asker }'s request on { $title } · { $place }
     }
 notifications-request-header = { $provenance } · { $place }
+notifications-request-a-task = a task
+notifications-request-a-goal = a goal
 notifications-request-header-target = { $provenance } · { $place } · { $title }
 notifications-request-header-keyed = { $provenance } · { $place } · { $key } { $title }
 notifications-request-words = "{ $words }"

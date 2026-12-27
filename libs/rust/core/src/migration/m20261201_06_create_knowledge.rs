@@ -45,6 +45,7 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(text_uniq(SpaceKnowledge::LinkToken))
         .col(text(SpaceKnowledge::Path))
         .col(text_null(SpaceKnowledge::DisplayName))
+        .col(text_null(SpaceKnowledge::DerivedDisplayName))
         .col(text(SpaceKnowledge::NameFolded).default(""))
         .col(text_null(SpaceKnowledge::TextFolded))
         .col(path_key)
@@ -170,6 +171,12 @@ fn knowledge_text_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceKnowledge::DisplayName)
                 .is_null()
                 .or(length(SpaceKnowledge::DisplayName).between(1, INDEXED_LINE_CEILING)),
+        ))
+        .check((
+            "space_knowledge_derived_display_name_check",
+            Expr::col(SpaceKnowledge::DerivedDisplayName)
+                .is_null()
+                .or(length(SpaceKnowledge::DerivedDisplayName).between(1, INDEXED_LINE_CEILING)),
         ));
 }
 

@@ -49,8 +49,7 @@ const unused = {
   onLatest: noop,
   onReview: noop,
   onCancel: noop,
-  onVerdict: () =>
-    Promise.resolve({ ok: false, error: "Review this result on the task." }),
+  onVerdict: () => false,
 } as const;
 
 /** The task page's decision controls for one request, as a phone dock or a card. */
@@ -66,7 +65,7 @@ export function LiveRequest({
   closed?: {
     id: string;
     title: string;
-    asker: string;
+    asker: { name: string; bareName?: string };
     outcome?: string;
     close: () => void;
   };
@@ -77,21 +76,30 @@ export function LiveRequest({
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
   if (closed && !view.requestPending && !view.answerRecord && !receipt) {
-    const said = closed.outcome ?? view.requestError ?? "No longer waiting";
+    const said =
+      closed.outcome ??
+      view.requestError ??
+      t("web.tasks.taskPage.noLongerWaiting");
     const notice: WaitingAction = {
       id: closed.id,
-      actor: <Mark name={closed.asker} size="md" />,
+      actor: (
+        <Mark
+          name={closed.asker.name}
+          bareName={closed.asker.bareName}
+          size="md"
+        />
+      ),
       title: closed.title,
       short: closed.title,
       heading: said,
       subtitle: said,
       // The sheet shows no heading, so it says it here too.
       hint: variant === "dock" ? said : undefined,
-      openLabel: "View",
+      openLabel: t("web.tasks.taskPage.viewAction"),
       actions:
         variant === "dock" ? (
           <Button size="touch" onClick={closed.close}>
-            Close
+            {t("web.tasks.taskPage.closeAction")}
           </Button>
         ) : null,
     };
@@ -121,7 +129,7 @@ export function LiveRequest({
     return variant === "card" && requestHref ? (
       <p>
         <PageLink href={requestHref} navigate={props.navigate}>
-          Open this request on the task
+          {t("web.tasks.taskPage.openRequestOnTask")}
         </PageLink>
       </p>
     ) : null;

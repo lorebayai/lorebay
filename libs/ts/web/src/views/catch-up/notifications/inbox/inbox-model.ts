@@ -98,6 +98,8 @@ interface InboxContentProps {
   emptyCard?: ReactNode;
   /** An offer also gives way while "You can also decide" holds a request. */
   emptyCardIsOffer?: boolean;
+  /** Empty-state cards (works/agents) also give way while an "also decide" request is open. */
+  emptyCardSaysNothingWaiting?: boolean;
   inboxPaneDetails?: Readonly<Record<string, ReactNode>>;
   navigation: RouteNavigation;
   webBase?: string;
@@ -357,7 +359,7 @@ export function taskVerdict(
         actor: actor ? `\u2068${actor}\u2069` : "missing",
         version,
       }),
-      reason: text.replace(/^declined(?:: | · |$)/iu, ""),
+      reason: text,
     };
   }
   if (text && (verb === "Accepted" || verb === "Changes requested"))

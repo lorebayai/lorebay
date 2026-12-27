@@ -7,6 +7,17 @@ The Files page screen's states, one state per heading. [Files screens](../overvi
 Story: Files page.
 
 - Pinned link at its card
+- Every card and row names its file. A card for a result with several files names the file it shows.
+- When a space has files or links but no delivered result cards, the page shows the list of files instead of "No results yet".
+
+## Files page, a few files
+
+When a space has at most five files and links and no more pages to load, the list itself is the page: no "All files" button, no "Latest results" heading, no "See all" button, and no format and size line such as "Markdown 74 B". Each row names its file alongside the task title and agent, keeps review and declined/canceled status marks, and opens the file page where its actions stay reachable. Pinned items appear below the list when any exist or when reading pins failed.
+
+Stories in Storybook
+
+- Files page, a few files
+- Files page, a few files on a phone
 
 ## Files page, empty
 

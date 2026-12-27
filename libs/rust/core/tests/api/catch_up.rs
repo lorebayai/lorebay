@@ -27,10 +27,11 @@ use lorebay_core::{
 
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AgentVendorMark, CallerResolver, FeedLine, Goal, GoalCheckKind, GoalDirection, GoalVerdict,
-    NewFinding, NewGoal, NewGoalCheck, NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision,
-    NewRound, PursuitTarget, TaskTarget, add_finding, add_round, claim_task, join_goal,
-    pursue_goal, revise_plan, set_goal,
+    ActorChannel, AgentVendorMark, CallerResolver, CreateStepUpInput, DecisionPages, FeedLine,
+    Goal, GoalCheckKind, GoalConfirm, GoalDirection, GoalVerdict, NewFinding, NewGoal,
+    NewGoalCheck, NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision, NewRound,
+    PursuitTarget, StepUpTarget, TaskTarget, add_finding, add_round, claim_task, confirm_goal,
+    create_step_up, get_goal, join_goal, pursue_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -986,7 +987,7 @@ async fn check_result_card(
         ..FeedFilters::default()
     };
     let read = async || {
-        read_feed(fixture, &fixture.state, filters.clone())
+        read_result_feed(fixture, filters.clone())
             .await
             .items
             .remove(0)
@@ -1000,8 +1001,8 @@ async fn check_result_card(
     remove_feed_words(fixture, delivered, ScopeKind::Version, version(delivered)).await;
     let card = read().await;
     assert_eq!(card.count, 3);
-    assert_eq!(card.lines[0].text, "Returned a removed result");
-    assert_eq!(card.lines[1].text, "Delivered a removed result");
+    assert_result_line(&card.lines[0], "Returned a removed result", None, true);
+    assert_result_line(&card.lines[1], "Delivered a removed result", None, true);
     assert_review_request(fixture, filters, opened).await;
 }
 
@@ -1071,9 +1072,11 @@ async fn check_replaced_result(
         .run_write(async |write| claim_task(write, &other, target(task)).await)
         .await
         .unwrap();
+    let headline = "a removed result";
+    let input = super::finish_done_input(headline);
     fixture
         .state
-        .run_write(async |write| finish_task(write, &other, target(task), super::ended()).await)
+        .run_write(async |write| finish_task(write, &other, target(task), input).await)
         .await
         .unwrap();
     let events = wait_for_events(&fixture.database, 2, |event| event.kind == "task.finished")
@@ -1087,9 +1090,15 @@ async fn check_replaced_result(
     apply_batch(&fixture.runtime, handler, from_ref(&replacement))
         .await
         .unwrap();
-    let read = async || read_feed(fixture, &fixture.state, filters.clone()).await;
+    let read = async || read_result_feed(fixture, filters.clone()).await;
     let page = read().await;
     let line = &page.items[0].lines[0];
+    assert_result_line(
+        &line.folded[0],
+        "Delivered a removed result",
+        Some(headline),
+        false,
+    );
     assert!(line.actor.is_none());
     assert_eq!(
         line.folded[0].actor.as_ref().unwrap().id,
@@ -1112,7 +1121,29 @@ async fn check_replaced_result(
     );
     assert_eq!(line.folded[0].records[0].version, Some(2));
     assert_eq!(line.folded[1].records[0].version, Some(1));
+    assert_result_line(&line.folded[0], "Delivered a removed result", None, true);
     mark(fixture, &replacement, scope, ErasureCause::Erasure).await;
+}
+
+async fn read_result_feed(fixture: &Fixture, filters: FeedFilters) -> lorebay_core::FeedPage {
+    list_feed(
+        &fixture.state,
+        &browser_caller(&fixture.person),
+        "team",
+        filters,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
+}
+
+fn assert_result_line(line: &FeedLine, text: &str, headline: Option<&str>, removed: bool) {
+    assert_eq!(line.text, text);
+    let wire = serde_json::to_value(line).unwrap();
+    assert_eq!(
+        wire["result"],
+        json!({ "headline": headline, "removed": removed })
+    );
 }
 
 async fn check_feed_history(fixture: &Fixture, handler: &dyn LogHandler, first: &Event) {
@@ -3114,6 +3145,7 @@ async fn relay_and_void_goal_decisions(
 ) -> (Event, Event) {
     use lorebay_core::{GoalNotYetAnswer, not_yet_goal};
     let ny = GoalNotYetAnswer {
+        from_step_up_page: false,
         request: None,
         reason: "Wait".into(),
         quote: Some("Hold on".into()),
@@ -3228,8 +3260,8 @@ async fn check_joined_agent_line(fixture: &Fixture) {
     let agent = harbor.agent_id().unwrap();
     index_feed(fixture, 1, |record| record.id == agent).await;
 
-    let others = feed_texts(fixture, &fixture.person).await;
-    let own = feed_texts(fixture, &sam).await;
+    let others = feed_actor_texts(fixture, &fixture.person).await;
+    let own = feed_actor_texts(fixture, &sam).await;
 
     let named = "sam's Harbor joined".to_owned();
     assert!(others.contains(&named), "{others:?}");
@@ -3252,8 +3284,8 @@ async fn check_folded_agent_line(fixture: &Fixture) {
         .unwrap();
     index_feed(fixture, 2, |record| record.kind == "task").await;
 
-    let others = feed_texts(fixture, &fixture.person).await;
-    let own = feed_texts(fixture, &sam).await;
+    let others = feed_actor_texts(fixture, &fixture.person).await;
+    let own = feed_actor_texts(fixture, &sam).await;
 
     let named = "sam's Harbor · 2 changes".to_owned();
     assert!(others.contains(&named), "{others:?}");
@@ -3283,14 +3315,23 @@ async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRe
         .unwrap();
 }
 
-async fn feed_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
+async fn feed_actor_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
     let filters = FeedFilters::default();
     let position = FeedPosition::default();
-    let page = list_feed(&fixture.state, reader, "team", filters, position)
-        .await
-        .unwrap();
+    let page = list_feed(
+        &fixture.state,
+        &browser_caller(reader),
+        "team",
+        filters,
+        position,
+    )
+    .await
+    .unwrap();
     let lines = page.items.into_iter().flat_map(|card| card.lines);
-    lines.map(|line| line.text).collect()
+    lines
+        .filter(|line| line.text_names_actor == Some(true))
+        .map(|line| line.text)
+        .collect()
 }
 
 struct SharedChannelResolver;
@@ -4093,20 +4134,7 @@ async fn feed_goal_readings_fold_by_check_beside_agent_changes_and_ignore_unchan
 
 async fn feed_readings(f: &Fixture) -> Goal {
     let mut terms = super::goals::input();
-    terms.checks.push(NewGoalCheck {
-        kind: Some(GoalCheckKind::Target),
-        wording: None,
-        evidence_needed: None,
-        decider: None,
-        target: Some(NewGoalTarget {
-            name: "Latency".into(),
-            unit: "ms".into(),
-            direction: GoalDirection::AtMost,
-            baseline: 200.0,
-            baseline_unit: None,
-            target: 120.0,
-        }),
-    });
+    terms.checks.push(feed_target_check());
     let goal = feed_goal(f, terms).await;
     for _ in 0..2 {
         feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
@@ -4337,20 +4365,33 @@ impl CallerResolver for FeedVendor {
 async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
     let scenario = async |f: &Fixture| {
         let (goal, scout, state) = feed_verifier_finding(f).await;
-        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
-        let texts = flat_lines(&page.items[0].lines)
+        let reader = browser_caller(&f.person);
+        let read = async || {
+            list_feed(
+                &state,
+                &reader,
+                "team",
+                goal_filter(&goal.key),
+                FeedPosition::default(),
+            )
+            .await
+            .unwrap()
+        };
+        let page = read().await;
+        let lines = flat_lines(&page.items[0].lines)
             .into_iter()
             .filter(|line| line.counts.contains_key("check_changed"))
-            .map(|line| line.text.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(texts.len(), 1);
+        assert_eq!(lines.len(), 1);
+        let line = lines[0];
         assert!(
-            texts[0].contains("bob's Scout (Codex) checked this"),
-            "{texts:?}"
+            line.text.contains("bob's Scout (Codex) checked this"),
+            "{line:?}"
         );
+        assert_eq!(line.text_names_actor, Some(true));
         let event = request_event(f, &goal.id.to_string(), "finding.added").await;
         remove_feed_words(f, &event, ScopeKind::Record, scout.agent_id().unwrap()).await;
-        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let page = read().await;
         let lines = flat_lines(&page.items[0].lines);
         let removed = lines
             .iter()
@@ -4362,6 +4403,7 @@ async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
             removed.text
         );
         assert!(!removed.text.contains("bob"));
+        assert_eq!(removed.text_names_actor, None);
     };
     with_postgres(scenario).await;
     with_sqlite(async |f, _| scenario(f).await).await;
@@ -4402,4 +4444,161 @@ async fn feed_verifier_finding(f: &Fixture) -> (Goal, Caller, LibraryState) {
         ..Default::default()
     });
     (goal, scout, state)
+}
+
+#[tokio::test]
+async fn feed_goal_confirmation_keeps_claimed_evidence_attribution() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let goal = feed_goal(f, super::goals::input()).await;
+        feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
+        let state = feed_confirm_claim(f, &goal.key).await;
+        let is_confirmation = |event: &Event| {
+            event.kind == "finding.added"
+                && event
+                    .actor
+                    .as_ref()
+                    .is_some_and(|actor| actor.agent_id.is_none())
+        };
+        let confirmed = wait_for_events(&f.database, 1, is_confirmation)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(is_confirmation)
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+        apply_batch(
+            &f.runtime,
+            consumer.after_commit().unwrap(),
+            from_ref(&confirmed),
+        )
+        .await
+        .unwrap();
+        let filters = FeedFilters {
+            cards: Some(BTreeSet::from([confirmed.id])),
+            ..goal_filter(&goal.key)
+        };
+        let page = read_feed(f, &state, filters.clone()).await;
+        let line = &page.items[0].lines[0];
+        assert_eq!(line.changes, [confirmed.id]);
+        assert_eq!(line.actor.as_ref().unwrap().kind, "person");
+        assert!(line.text.ends_with("research's evidence"), "{line:?}");
+        remove_feed_words(
+            f,
+            &confirmed,
+            ScopeKind::Record,
+            f.agent.agent_id().unwrap(),
+        )
+        .await;
+        let page = read_feed(f, &state, filters).await;
+        let line = &page.items[0].lines[0];
+        assert!(line.text.contains("checked this"), "{line:?}");
+        assert!(!line.text.contains("research"), "{line:?}");
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn feed_confirm_claim(f: &Fixture, key: &str) -> LibraryState {
+    let state = f.state_with(Gates {
+        decision_pages: DecisionPages {
+            step_up: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let owner = Caller {
+        channel: Some(ActorChannel::Web),
+        person_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..f.person.clone()
+    };
+    let goal = get_goal(&state, &owner, SPACE, key, None)
+        .await
+        .unwrap()
+        .goal;
+    let request_id = goal.waiting[0].request.id;
+    let step_up = CreateStepUpInput {
+        request_id,
+        target: StepUpTarget::Goal,
+    };
+    state
+        .run_write(async |w| create_step_up(w, &owner, step_up).await)
+        .await
+        .unwrap();
+    let input = GoalConfirm {
+        confirm: true,
+        revision: Some(goal.revision),
+        request: Some(request_id.to_string()),
+        passes: vec!["C-1".into()],
+        ..Default::default()
+    };
+    state
+        .run_write(async |w| confirm_goal(w, &owner, feed_goal_at(key), input).await)
+        .await
+        .unwrap();
+    state
+}
+
+#[tokio::test]
+async fn feed_goal_confirmed_readings_keep_evidence_and_one_date() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let mut terms = super::goals::input();
+        terms.checks = vec![feed_target_check()];
+        let goal = feed_goal(f, terms).await;
+        let input = NewFinding {
+            wording_version: Some(1),
+            evidence: Some("https://ci.example.com/latency".into()),
+            reading: Some(NewGoalReading {
+                value: Some(95.0),
+                unit: Some("ms".into()),
+            }),
+            ..Default::default()
+        };
+        f.state
+            .run_write(async |w| {
+                add_finding(w, &f.agent, feed_goal_at(&goal.key), "C-1", input).await
+            })
+            .await
+            .unwrap();
+        let state = feed_confirm_claim(f, &goal.key).await;
+        index_goal_events(f, "finding.added", 2).await;
+        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let reading = page.items[0]
+            .lines
+            .iter()
+            .find(|line| line.counts.contains_key("check_reading"))
+            .unwrap();
+        assert_eq!(reading.counts["check_reading"], 2);
+        assert!(
+            reading.text.contains("2 readings · latest 95 ms"),
+            "{reading:?}"
+        );
+        assert!(reading.text.contains("research's evidence"), "{reading:?}");
+        let day = DateTime::parse_from_rfc3339(&reading.at)
+            .unwrap()
+            .with_timezone(&Utc)
+            .format("%b %-d")
+            .to_string();
+        assert_eq!(reading.text.matches(&day).count(), 1, "{reading:?}");
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+fn feed_target_check() -> NewGoalCheck {
+    NewGoalCheck {
+        kind: Some(GoalCheckKind::Target),
+        wording: None,
+        evidence_needed: None,
+        decider: None,
+        target: Some(NewGoalTarget {
+            name: "Latency".into(),
+            unit: "ms".into(),
+            direction: GoalDirection::AtMost,
+            baseline: 200.0,
+            baseline_unit: None,
+            target: 120.0,
+        }),
+    }
 }

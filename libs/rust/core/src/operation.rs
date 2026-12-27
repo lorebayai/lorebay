@@ -488,7 +488,7 @@ pub struct DecisionPages {
     /// The Inbox, with the request open.
     #[builder(default = true)]
     pub inbox: bool,
-    /// The step-up page for Rule changes.
+    /// The step-up page for decisions that need fresh proof.
     #[builder(default = false)]
     pub step_up: bool,
 }
@@ -2280,6 +2280,18 @@ impl<'a> Write<'a> {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
         }
         Ok(allowed)
+    }
+
+    /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
+    pub async fn removal_needs_fresh_sign_in(
+        &self,
+        caller: &Caller,
+        person_id: &str,
+    ) -> InterfaceResult<bool> {
+        self.state
+            .caller_policy()
+            .removal_needs_fresh_sign_in(self.transaction(), caller, person_id)
+            .await
     }
 
     fn take_tenant_deletion_approval(

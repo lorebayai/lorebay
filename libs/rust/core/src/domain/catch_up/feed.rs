@@ -164,6 +164,10 @@ pub struct FeedLine {
     pub kind: &'static str,
     pub actor: Option<FeedActor>,
     pub text: String,
+    /// Set in web answers when the sentence already names its agent actor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub text_names_actor: Option<bool>,
     #[schema(format = DateTime)]
     pub at: String,
     pub records: Vec<FeedRecord>,
@@ -172,6 +176,34 @@ pub struct FeedLine {
     pub changes: Vec<Uuid>,
     #[schema(no_recursion)]
     pub folded: Vec<FeedLine>,
+    /// An open request's kind and blocking status in a web answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub request: Option<FeedAsk>,
+    /// A delivery or verdict's result in a web answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub result: Option<FeedResult>,
+    /// The count stated by a fold's label in a web answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub label_count: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedAsk {
+    pub kind: String,
+    pub blocking: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedResult {
+    /// Only a live delivery can name the headline.
+    #[schema(required = true)]
+    pub headline: Option<String>,
+    pub removed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

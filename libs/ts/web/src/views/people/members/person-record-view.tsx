@@ -900,7 +900,8 @@ function Record({
                     canStart && removal
                       ? () => {
                           remove.current?.focus();
-                          void previewRemoval();
+                          if (outcome?.retry) outcome.retry();
+                          else void previewRemoval();
                         }
                       : undefined
                   }

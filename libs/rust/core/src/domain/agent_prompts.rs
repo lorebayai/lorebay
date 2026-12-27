@@ -1,7 +1,7 @@
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Catalogs, Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -14,7 +14,6 @@ use super::agent_list::{
 use super::key::{ItemRef, KeyKind, format_key};
 use super::short_links::request_short_link;
 use super::stored::{require_stored_id, stored_time};
-use crate::messages;
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
     TaskResultOpenNoteRepository, TaskResultRepository,
@@ -22,6 +21,7 @@ use crate::repository::{
 use crate::{
     CallTarget, Caller, CallerError, LibrarySettings, LibraryState, OperationHandle, TenantError,
 };
+use crate::{StoredReason, messages};
 
 /// One pending request waiting on the agent's sponsor in a readable space.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -135,7 +135,7 @@ where
                     .map_err(AgentPromptError::from)?;
                 let tx = handle.transaction();
                 let input = prepare(tx).await?;
-                build_agent_prompt(tx, caller, &input)
+                build_agent_prompt(tx, caller, handle.catalogs(), &input)
                     .await
                     .map_err(E::from)
             },
@@ -225,6 +225,7 @@ async fn load_agent_waiting_requests(
 async fn build_agent_prompt(
     tx: &DatabaseTransaction,
     caller: &Caller,
+    catalogs: &Catalogs,
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -232,7 +233,7 @@ async fn build_agent_prompt(
     match input.kind {
         PromptKind::Stop => build_stop_prompt(tx, tenant, reader, input).await,
         PromptKind::FollowUp => build_follow_up_prompt(tx, tenant, reader, input).await,
-        PromptKind::Retry => build_retry_prompt(tx, tenant, reader, input).await,
+        PromptKind::Retry => build_retry_prompt(tx, tenant, reader, catalogs, input).await,
         PromptKind::Rename => build_rename_prompt(tx, tenant, reader, input).await,
     }
 }
@@ -296,6 +297,7 @@ async fn build_retry_prompt(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     reader: Uuid,
+    catalogs: &Catalogs,
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let raw_task = input.task.as_deref().unwrap_or_default();
@@ -338,6 +340,7 @@ async fn build_retry_prompt(
         .await?;
     let (result_next, result_open) =
         load_retry_result_sections(tx, task.id, task.result_version).await?;
+    let state_reason = StoredReason::task(&task).map(|reason| reason.message(catalogs).english());
     let (next_step, what_it_needs) = extract_retry_context(
         (task.failure_next.as_deref(), task.failure_needs.as_deref()),
         (
@@ -348,7 +351,7 @@ async fn build_retry_prompt(
         checkpoint
             .as_ref()
             .map(|(content, created_at)| (content.as_str(), *created_at)),
-        task.state_reason.as_deref(),
+        state_reason.as_deref(),
     );
     let key = format_key(KeyKind::Task, task.number);
     let space_name = space.name;

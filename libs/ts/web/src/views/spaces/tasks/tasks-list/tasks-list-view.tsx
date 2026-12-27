@@ -32,6 +32,7 @@ import { isReleased } from "../../../../capabilities";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Link } from "@lorebay/ui/link";
 import { Button } from "@lorebay/ui/button";
+import { taskActorKey } from "./tasks-list-model";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
@@ -399,7 +400,7 @@ export function taskFilterLabel(t: Translate, key: FilterKey) {
 function filterValue(task: Task, key: FilterKey) {
   switch (key) {
     case "agent":
-      return task.agent;
+      return task.agentId ?? taskActorKey(task);
     case "sponsor":
       return task.sponsor;
     case "goal":
@@ -434,6 +435,8 @@ function filterValue(task: Task, key: FilterKey) {
 }
 function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
   switch (key) {
+    case "agent":
+      return task.agent;
     case "goal":
       return (
         task.goalLabel ??
@@ -974,13 +977,15 @@ function ScopedTasksList(props: TasksListViewProps) {
         title={
           <>
             <RecordTitle task={task} />
-            <VisuallyHidden> {spokenAgent(t, task)}</VisuallyHidden>
           </>
         }
         reason={
-          reason && (
-            <span className={css.taskReason}>{keepTogether(reason)}</span>
-          )
+          <>
+            <bdi>{spokenAgent(t, task)}</bdi>
+            {reason && (
+              <span className={css.taskReason}> · {keepTogether(reason)}</span>
+            )}
+          </>
         }
         wrapReason
         status={localizedStatus(t, task, reader, readerId)}
@@ -1395,7 +1400,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         const batch = tasks.filter(
           (task) =>
             task.burst &&
-            task.agent === burst.agent &&
+            taskActorKey(task) === taskActorKey(burst) &&
             task.goal === burst.goal,
         );
         const toStart = batch.filter((task) => task.group === "planned").length;

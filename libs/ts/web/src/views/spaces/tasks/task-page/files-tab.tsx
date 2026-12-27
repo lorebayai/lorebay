@@ -9,22 +9,24 @@ import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { fileDownload } from "./file-download";
 import {
+  fileMarkLabel,
   fileMarkTone,
   fileWarning,
   versionText,
   type FileRecord,
 } from "./files-model";
+import type { TaskStatus } from "../tasks-list/tasks-list-model";
 import { FileCard } from "./file-card";
 import { HostText } from "./host-text";
 
 export { FileWarning } from "./file-card";
 import css from "./files-tab.module.css";
 
-function fileAction(file: FileRecord) {
+function fileAction(t: Translate, file: FileRecord) {
   const url = file.url;
   if (url) {
     return {
-      label: "Open source",
+      label: t("web.tasks.taskPage.openSource"),
       icon: ArrowUpRight,
       onSelect: () => {
         window.open(url, "_blank", "noopener,noreferrer");
@@ -32,14 +34,17 @@ function fileAction(file: FileRecord) {
     };
   }
   const onSelect = fileDownload(file);
-  return onSelect && { label: "Download", icon: Download, onSelect };
+  return (
+    onSelect && {
+      label: t("web.tasks.taskPage.download"),
+      icon: Download,
+      onSelect,
+    }
+  );
 }
 
-const groups = [
-  { id: "review", label: "For review", settledLabel: "Requested" },
-  { id: "support", label: "Supporting" },
-  { id: "links", label: "Links" },
-] as const;
+const groupIds = ["review", "support", "links"] as const;
+type FileGroupId = (typeof groupIds)[number];
 
 function fileLine(
   t: Translate,
@@ -48,7 +53,7 @@ function fileLine(
   groupVersion: number | undefined,
 ) {
   return [
-    file.preview === "none" ? "No preview" : undefined,
+    file.preview === "none" ? t("web.tasks.taskPage.noPreview") : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
       ? versionText(t, file)
       : undefined,
@@ -60,17 +65,17 @@ function fileLine(
 }
 
 function Group({
-  group,
+  groupId,
   files,
   phone,
-  sceneWord,
+  sceneStatus,
   openable,
   onOpen,
 }: {
-  group: (typeof groups)[number];
+  groupId: FileGroupId;
   files: readonly FileRecord[];
   phone: boolean;
-  sceneWord: string;
+  sceneStatus?: TaskStatus;
   openable: (file: FileRecord) => boolean;
   onOpen: (file: FileRecord) => void;
 }) {
@@ -83,77 +88,90 @@ function Group({
   const groupVersion = files.every(({ version }) => version === firstVersion)
     ? firstVersion
     : undefined;
-  const fold = group.id === "support";
+  const fold = groupId === "support";
   const visible = fold && !expanded ? files.slice(0, 5) : files;
   const canExpand = fold && files.length > 5;
+  const waitingOrReview =
+    sceneStatus === "to review" || sceneStatus === "waiting";
   const label =
-    group.id === "review" &&
-    sceneWord !== "To review" &&
-    !sceneWord.startsWith("Waiting")
-      ? group.settledLabel
-      : group.label;
+    groupId === "review" && !waitingOrReview
+      ? t("web.tasks.taskPage.fileGroupRequested")
+      : t("web.tasks.taskPage.fileGroup", { group: groupId });
   return (
-    <section className={css.group} aria-label={label} data-group={group.id}>
+    <section className={css.group} aria-label={label} data-group={groupId}>
       <h2 className={css.heading}>
         <span>{label}</span>
-        <span className={css.count}>{files.length}</span>
+        <span className={css.count}>
+          {formats(locale).number(files.length)}
+        </span>
         {groupVersion !== undefined && (
-          <span className={css.headingVersion}>Version {groupVersion}</span>
+          <span className={css.headingVersion}>
+            {t("web.tasks.taskPage.versionLabel", { version: groupVersion })}
+          </span>
         )}
       </h2>
       <ul className={css.items} id={listId} data-size="small">
-        {visible.map((file) => (
-          <FileListRow
-            key={file.id}
-            id={file.id}
-            title={file.title}
-            description={
-              file.kind === "link" ? (
-                <span className={css.linkLine}>
-                  {file.host && <HostText host={file.host} />}
-                  {file.host &&
-                    fileLine(t, locale, file, groupVersion) &&
-                    " · "}
-                  {fileLine(t, locale, file, groupVersion)}
-                </span>
-              ) : (
-                fileLine(t, locale, file, groupVersion)
-              )
-            }
-            cover={{
-              kind: file.kind,
-              draft: file.draft,
-              preview: file.preview,
-              image: file.asset?.thumbnail ?? file.thumbnail,
-              monogram: file.sourceMark,
-            }}
-            mark={
-              fileWarning(file) ??
-              (file.mark === sceneWord ? undefined : file.mark)
-            }
-            markTone={
-              fileWarning(file) || file.mark === sceneWord
-                ? undefined
-                : fileMarkTone(file.mark)
-            }
-            warning={Boolean(fileWarning(file))}
-            phone={phone}
-            action={fileAction(file)}
-            secondaryLink={
-              file.newerCopy && {
-                label: `v${String(file.newerCopy.number)} is newer`,
-                href: file.newerCopy.href,
+        {visible.map((file) => {
+          const warning = fileWarning(t, file);
+          const sameAsScene =
+            file.mark !== undefined &&
+            ((file.mark === "Accepted" && sceneStatus === "accepted") ||
+              (file.mark === "Returned" && sceneStatus === "returned"));
+          return (
+            <FileListRow
+              key={file.id}
+              id={file.id}
+              title={file.title}
+              description={
+                file.kind === "link" ? (
+                  <span className={css.linkLine}>
+                    {file.host && <HostText host={file.host} />}
+                    {file.host &&
+                      fileLine(t, locale, file, groupVersion) &&
+                      " · "}
+                    {fileLine(t, locale, file, groupVersion)}
+                  </span>
+                ) : (
+                  fileLine(t, locale, file, groupVersion)
+                )
               }
-            }
-            onOpen={
-              openable(file)
-                ? () => {
-                    onOpen(file);
-                  }
-                : undefined
-            }
-          />
-        ))}
+              cover={{
+                kind: file.kind,
+                draft: file.draft,
+                preview: file.preview,
+                image: file.asset?.thumbnail ?? file.thumbnail,
+                monogram: file.sourceMark,
+              }}
+              mark={
+                warning ??
+                (sameAsScene || !file.mark
+                  ? undefined
+                  : fileMarkLabel(t, file.mark))
+              }
+              markTone={
+                warning || sameAsScene ? undefined : fileMarkTone(file.mark)
+              }
+              warning={Boolean(warning)}
+              phone={phone}
+              action={fileAction(t, file)}
+              secondaryLink={
+                file.newerCopy && {
+                  label: t("web.tasks.taskPage.newerVersionLink", {
+                    version: file.newerCopy.number,
+                  }),
+                  href: file.newerCopy.href,
+                }
+              }
+              onOpen={
+                openable(file)
+                  ? () => {
+                      onOpen(file);
+                    }
+                  : undefined
+              }
+            />
+          );
+        })}
       </ul>
       {canExpand && (
         <Button
@@ -168,8 +186,10 @@ function Group({
           }}
         >
           {expanded
-            ? "Show fewer supporting files"
-            : `Show ${String(files.length - visible.length)} more supporting files`}
+            ? t("web.tasks.taskPage.showFewerSupportingFiles")
+            : t("web.tasks.taskPage.showMoreSupportingFiles", {
+                count: files.length - visible.length,
+              })}
         </Button>
       )}
     </section>
@@ -186,7 +206,7 @@ export interface FilesTabProps {
   onCloseFile: () => void;
   onNavigate?: (href: string) => void;
   phone: boolean;
-  sceneWord: string;
+  sceneStatus?: TaskStatus;
 }
 
 export function FilesTab({
@@ -199,8 +219,9 @@ export function FilesTab({
   onCloseFile,
   onNavigate,
   phone,
-  sceneWord,
+  sceneStatus,
 }: FilesTabProps) {
+  const t = useTranslations();
   const surface = useRef<HTMLDivElement>(null);
   const origin = useRef<string | null>(null);
   const file = active ? files.find(({ id }) => id === openFileId) : undefined;
@@ -276,20 +297,16 @@ export function FilesTab({
       )}
       <div hidden={Boolean(file)}>
         {!files.length ? (
-          <p className={css.empty}>
-            The agent’s files and links for this task appear here.
-          </p>
+          <p className={css.empty}>{t("web.tasks.taskPage.filesEmpty")}</p>
         ) : (
           <div className={css.list}>
-            {groups.map((group) => (
+            {groupIds.map((groupId) => (
               <Group
-                key={group.id}
-                group={group}
-                files={files.filter(
-                  (candidate) => candidate.group === group.id,
-                )}
+                key={groupId}
+                groupId={groupId}
+                files={files.filter((candidate) => candidate.group === groupId)}
                 phone={phone}
-                sceneWord={sceneWord}
+                sceneStatus={sceneStatus}
                 openable={openable}
                 onOpen={(next) => {
                   origin.current = next.id;

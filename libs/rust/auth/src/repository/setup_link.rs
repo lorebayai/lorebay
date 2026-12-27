@@ -2,11 +2,12 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
     ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::live_tenant;
 use crate::entity::setup_link::{ActiveModel, Column, Entity, Model};
 use crate::entity::{account, account_change};
 use crate::repository::account_change::AccountChangeKind;
@@ -105,6 +106,34 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
             .await
     }
 
+    pub async fn live_ids(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        tenant_links(tenant)
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::Id.is_in(ids))
+            .filter(Column::UsedAt.is_null())
+            .filter(Column::ExpiresAt.gt(now))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn by_id_in_live_tenant(
+        &self,
+        tenant: Uuid,
+        link: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        tenant_links(tenant)
+            .filter(Column::Id.eq(link))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn live_for_account(
         &self,
         account_id: Uuid,
@@ -183,4 +212,10 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
             .await?;
         Ok(())
     }
+}
+
+fn tenant_links(tenant: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::TenantId.eq(tenant))
+        .filter(live_tenant(tenant))
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
@@ -146,9 +147,9 @@ export function ReviewSheetBody({
     picked === "accepted"
       ? acceptWords(t, version, true)
       : picked === "changes"
-        ? "Send changes"
+        ? t("web.tasks.taskReview.sendChanges")
         : picked === "declined"
-          ? "Decline"
+          ? t("web.tasks.taskReview.declineAction")
           : undefined;
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
@@ -170,7 +171,9 @@ export function ReviewSheetBody({
       return;
     }
     const key = duplicateTrimmed.toUpperCase();
-    const reason = duplicate ? `Duplicate of ${key}` : declineTag?.label;
+    const reason = duplicate
+      ? t("web.tasks.taskReview.duplicateOf", { key })
+      : declineTag?.label;
     const details: DecisionDetails = {
       reasonChoice: declineValue.selectedId,
       ...(duplicate ? { reasonText: key } : {}),
@@ -193,7 +196,7 @@ export function ReviewSheetBody({
           </Button>
           {!phone && (
             <Button variant="secondary" size="lg" onClick={onCancel}>
-              Cancel
+              {t("web.tasks.taskPage.cancelAction")}
             </Button>
           )}
         </div>
@@ -213,7 +216,7 @@ export function ReviewSheetBody({
         }}
       >
         <span className={css.checksLine}>
-          <span>Tested</span>
+          <span>{t("web.tasks.taskReview.testedLabel")}</span>
           {checks.pips && <span className={css.pips}>{checks.pips}</span>}
           {checks.pips && <span aria-hidden="true">·</span>}
           <span>{checks.words}</span>
@@ -242,7 +245,7 @@ export function ReviewSheetBody({
             disabled={pending}
             onClick={onCancel}
           >
-            Cancel
+            {t("web.tasks.taskPage.cancelAction")}
           </Button>
         )}
         {picked && submitLabel && (
@@ -267,14 +270,14 @@ export function ReviewSheetBody({
         {checksLine}
         {!mayAccept && (
           <p className={css.authority}>
-            {authority || "An owner or admin of this space may accept it."}
+            {authority || t("web.tasks.taskReview.spaceAcceptanceAuthority")}
           </p>
         )}
         {/* Tested holds check forms of its own, so the verdict form wraps only the choices; the submit joins it by id. */}
         <form id={formId} className={css.choices} onSubmit={submit}>
           <RadioGroup
             name="verdict"
-            aria-label="Verdict"
+            aria-label={t("web.tasks.taskReview.verdictLabel")}
             variant="cards"
             size={phone ? "phone" : "default"}
             layout="inline"
@@ -291,13 +294,16 @@ export function ReviewSheetBody({
                 label={acceptWords(t, version, true)}
                 description={
                   <>
-                    Closes this review and tells {agent}.
+                    {t.rich("web.tasks.taskReview.closesAndTells", {
+                      agent,
+                      bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
                     {hiddenText > 0 && (
                       <span className={css.hiddenText}>
                         <Icon icon={EyeOff} />
-                        {hiddenText === 1
-                          ? "1 file has hidden text"
-                          : `${String(hiddenText)} files have hidden text`}
+                        {t("web.tasks.taskReview.hiddenTextCount", {
+                          count: hiddenText,
+                        })}
                       </span>
                     )}
                   </>
@@ -309,7 +315,7 @@ export function ReviewSheetBody({
                 value="changes"
                 icon={Pencil}
                 disabled={pending}
-                label="Request changes"
+                label={t("web.tasks.taskReview.requestChanges")}
                 description={t(
                   hearsNextChat
                     ? "web.tasks.reviewSheet.hearsNextChat"
@@ -319,11 +325,11 @@ export function ReviewSheetBody({
                 detail={
                   picked === "changes" ? (
                     <ReasonField
-                      label="What should change?"
+                      label={t("web.tasks.taskReview.whatShouldChange")}
                       variant="required"
                       size={phone ? "phone" : "default"}
                       options={changeTags(t)}
-                      placeholder="Say it in your own words"
+                      placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                       maxLength={2_000}
                       disabled={pending}
                       value={changeValue}
@@ -337,13 +343,13 @@ export function ReviewSheetBody({
               value="declined"
               icon={X}
               disabled={pending}
-              label="Decline"
-              description="Closes this review with a reason."
+              label={t("web.tasks.taskReview.declineAction")}
+              description={t("web.tasks.taskReview.closesWithReason")}
               detail={
                 picked === "declined" ? (
                   <div className={css.reasonFields}>
                     <ReasonField
-                      label="Why decline?"
+                      label={t("web.tasks.taskReview.whyDecline")}
                       variant="required"
                       size={phone ? "phone" : "default"}
                       options={declineResult(t)}
@@ -358,13 +364,15 @@ export function ReviewSheetBody({
                         invalid={duplicateInvalid}
                       >
                         <FieldLabel htmlFor={duplicateId}>
-                          Duplicate task key
+                          {t("web.tasks.taskReview.duplicateTaskKey")}
                         </FieldLabel>
                         <Input
                           id={duplicateId}
                           required
                           disabled={pending}
-                          placeholder="T-41"
+                          placeholder={t(
+                            "web.tasks.taskReview.duplicateKeyPlaceholder",
+                          )}
                           value={duplicateKey}
                           onChange={(event) => {
                             setDuplicateKey(event.target.value);
@@ -372,7 +380,7 @@ export function ReviewSheetBody({
                         />
                         {duplicateInvalid && (
                           <FieldError>
-                            Enter another task’s key, such as T-41.
+                            {t("web.tasks.taskReview.duplicateKeyInvalid")}
                           </FieldError>
                         )}
                       </Field>
@@ -403,59 +411,61 @@ function hiddenTextCount(view: TaskView) {
   return ids.size;
 }
 
-const decidedWords = {
-  accepted: "accepted",
-  changes: "returned",
-  declined: "declined",
-} as const;
-
-function versionMessage(latest: number | undefined, from: number) {
-  return `Nothing was recorded. ${
-    latest === undefined
-      ? "A newer result version is available."
-      : `The result is at version ${String(latest)}.`
-  } The answer was for version ${String(from)}.`;
+function versionMessage(
+  t: Translate,
+  latest: number | undefined,
+  from: number,
+) {
+  return t("web.tasks.taskReview.staleVersionMessage", {
+    hasLatest: latest === undefined ? "no" : "yes",
+    latest: latest ?? 0,
+    from,
+  });
 }
 
-function staleMessage(view: TaskView) {
+function staleMessage(t: Translate, view: TaskView) {
   if (view.verdictConflict?.kind === "version_changed")
     return view.verdictConflict.message;
   return versionMessage(
+    t,
     view.latestVersion,
     view.verdictConflict?.fromVersion ?? view.staleFromVersion ?? view.version,
   );
 }
 
-function changedMessage(view: TaskView) {
+function changedMessage(t: Translate, view: TaskView) {
   const bound = view.reviewVersion;
   const latest = view.latestVersion ?? view.version;
-  if (latest !== bound) return versionMessage(latest, bound);
-  const decided = view.currentVerdict
-    ? decidedWords[view.currentVerdict]
-    : "decided";
-  return `Nothing was recorded. Version ${String(bound)} was ${decided} while this review was open.`;
+  if (latest !== bound) return versionMessage(t, latest, bound);
+  return t("web.tasks.taskReview.versionDecidedWhileOpen", {
+    version: bound,
+    state: view.currentVerdict ?? "decided",
+  });
 }
 
-function reviewStale(view: TaskView): ReviewStale | undefined {
+function reviewStale(t: Translate, view: TaskView): ReviewStale | undefined {
   if (view.stale)
     return {
-      message: staleMessage(view),
+      message: staleMessage(t, view),
       latestLabel:
         view.latestVersion === undefined
-          ? "Review latest version"
-          : `Review version ${String(view.latestVersion)}`,
+          ? t("web.tasks.taskReview.reviewLatestVersion")
+          : t("web.tasks.taskReview.reviewVersion", {
+              version: view.latestVersion,
+            }),
       onLatest: view.latest,
     };
   if (!view.reviewChanged) return undefined;
   const next = view.latestVersion ?? view.version;
   return {
-    message: changedMessage(view),
-    latestLabel: `Review version ${String(next)}`,
+    message: changedMessage(t, view),
+    latestLabel: t("web.tasks.taskReview.reviewVersion", { version: next }),
     onLatest: view.reviewLatest,
   };
 }
 
 export function ReviewSheet({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const open = view.reviewOpen;
   const version = view.reviewVersion;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -476,8 +486,8 @@ export function ReviewSheet({ view }: { view: TaskView }) {
   const checks = {
     pips: view.tested.length > 0 ? <Pips items={view.tested} /> : undefined,
     words: view.tested.length
-      ? (view.verifiedCount ?? checkedWords(view.tested))
-      : "None stated",
+      ? (view.verifiedCount ?? checkedWords(view.tested, t))
+      : t("web.tasks.taskReview.noneStated"),
     content: (
       <TestedContent
         view={view}
@@ -488,7 +498,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       />
     ),
   };
-  const stale = reviewStale(view);
+  const stale = reviewStale(t, view);
   const body = (
     <ReviewSheetBody
       key={`${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`}
@@ -523,7 +533,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
           variant="question"
           size="tall"
           context={`${view.scene.key} · ${view.scene.title}`}
-          title={`Review version ${String(version)}`}
+          title={t("web.tasks.taskReview.reviewVersion", { version })}
         >
           <div className={css.sheetBody}>{body}</div>
         </PhoneSheetContent>
@@ -544,7 +554,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         className={css.popover}
       >
         <PopoverTitle className={css.title}>
-          Review version {String(version)}
+          {t("web.tasks.taskReview.reviewVersion", { version })}
         </PopoverTitle>
         {body}
       </PopoverContent>

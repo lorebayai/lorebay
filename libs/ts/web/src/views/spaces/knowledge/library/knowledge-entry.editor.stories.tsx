@@ -1,6 +1,14 @@
+import { useFormats } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
+import { world } from "@lorebay/ui/story-data";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
+import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
+import {
+  knowledgeDate,
+  spaceKnowledgeRoot,
+} from "../../../../sample/knowledge";
 import {
   admittedSampleDestination,
   sampleRouteAddress,
@@ -12,6 +20,15 @@ import {
   useSpaceStorySession,
 } from "../../../../sample/story-session";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  resolveKeptKnowledge,
+  ruleImpact,
+  seedDraft,
+  type Draft,
+  type KnowledgeDraftTarget,
+} from "../editor/entry-draft";
+import { EntryEditorPage } from "../editor/entry-workflow";
+import { entriesIn } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 const meta = {
@@ -339,4 +356,82 @@ export const EntryAliasAfterEditing: Story = {
     );
     await expect(canvas.getByText("Entry removed")).toBeVisible();
   },
+};
+
+function keptFixture() {
+  const root = spaceKnowledgeRoot("crew");
+  const [first, second] = entriesIn(root);
+  const space =
+    world.spaces.find((item) => item.id === "crew") ?? world.spaces[0];
+  if (!first || !second || !space)
+    throw new Error("Missing sample Knowledge entry.");
+  return { root, first, second, space };
+}
+const {
+  root: keptRoot,
+  first: keptFirst,
+  second: keptSecond,
+  space: keptSpace,
+} = keptFixture();
+
+function KeptDraftStory({ phone }: { phone: boolean }) {
+  const t = useTranslations();
+  const format = useFormats();
+  const initial: KnowledgeDraftTarget = {
+    mode: "entry",
+    path: keptFirst.canonicalPath ?? [],
+    entry: keptFirst,
+    version: 1,
+  };
+  const replacement: KnowledgeDraftTarget = {
+    mode: "entry",
+    path: keptFirst.canonicalPath ?? [],
+    entry: keptSecond,
+    version: 1,
+  };
+  const { routeKey } = resolveKeptKnowledge(initial, replacement, true);
+  const base = seedDraft(keptFirst, keptRoot.name);
+  const [draft, setDraft] = useState<Draft>(() => ({
+    ...base,
+    body: "Updated guidance kept when the entry moved and its path was replaced.",
+  }));
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <EntryEditorPage
+        key={routeKey}
+        namespace={world.org.slug}
+        spaceId={keptSpace.id}
+        spaceSlug={keptSpace.id}
+        webBase={mount}
+        navigation={sampleNavigation(arrangeFrame, undefined, true)}
+        phone={phone}
+        formId="kept-draft"
+        spaceName={keptSpace.name}
+        base={base}
+        draft={draft}
+        entries={[keptFirst, keptSecond]}
+        folders={[keptRoot.name]}
+        creating={false}
+        canSetReviewDate={false}
+        canMarkRule={false}
+        impact={ruleImpact(t, format, 0, 0, "", "")}
+        today={knowledgeDate}
+        onUpdate={setDraft}
+        folderOf={() => keptRoot.name}
+        entryHref={() => undefined}
+        onBack={() => {}}
+        onDialog={() => {}}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+export const KeptDraftWhenChanged: Story = {
+  name: "Kept draft when entry changes",
+  render: () => <KeptDraftStory phone={false} />,
+};
+export const KeptDraftWhenChangedPhone: Story = {
+  name: "Kept draft when entry changes on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <KeptDraftStory phone />,
 };

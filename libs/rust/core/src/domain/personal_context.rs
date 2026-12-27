@@ -16,7 +16,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SpaceError;
-use super::knowledge_input::{derive_knowledge_display_name, validate_new_knowledge_path};
+use super::knowledge_input::{derive_knowledge_title, validate_new_knowledge_path};
 use super::personal_context_erasure::{
     PersonalContextScope, delete_proposal_row, erase_personal_context,
 };
@@ -2211,6 +2211,7 @@ async fn apply_propose_knowledge_from_personal_context(
     let space_id_str = locked.space.id.to_string();
     if !input.confirm {
         classify_path_conflict(write.transaction(), &space_id_str, &path).await?;
+        let name = derive_knowledge_title(&path, Some(&selected));
         return Err(PersonalContextError::ShareConfirmRequired(Box::new(
             PersonalContextSharePreview {
                 audience: message!(
@@ -2219,7 +2220,7 @@ async fn apply_propose_knowledge_from_personal_context(
                     space = Value::Text(locked.space.name.clone()),
                 ),
                 body: selected,
-                name: derive_knowledge_display_name(&path),
+                name,
                 path,
                 removed: summary_removed,
                 summary,

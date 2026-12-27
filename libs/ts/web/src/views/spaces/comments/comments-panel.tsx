@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import {
@@ -85,21 +86,15 @@ export function commentLauncher(
 
 type Layout = "entry" | "result" | "file" | "proposal";
 
-const emptyCopy: Record<Layout, string> = {
-  entry: "Space members can start a conversation about this entry.",
-  result: "Space members can start a conversation about this result.",
-  file: "Space members can start a conversation about this file.",
-  proposal: "Space members can start a conversation about this proposal.",
-};
-
 const noMembers: readonly CommentComposerMember[] = [];
 
 function LoadingComments() {
+  const t = useTranslations();
   return (
     <div
       className={css.stateStream}
       role="status"
-      aria-label="Loading comments"
+      aria-label={t("web.comments.panel.loading")}
     >
       <div className={css.skeletons} aria-hidden="true">
         {[1, 2].map((row) => (
@@ -212,6 +207,7 @@ function CommentsBody({
   phone: boolean;
   onClose?: () => void;
 }) {
+  const t = useTranslations();
   const offline = record.status === "offline";
   const readOnly = offline || Boolean(record.readOnlyReason);
   if (record.status === "loading") return <LoadingComments />;
@@ -223,12 +219,12 @@ function CommentsBody({
           reason="seal"
           sealPose="error"
           headingLevel={3}
-          title="Couldn’t load comments."
-          description="Try again in a moment."
+          title={t("web.comments.panel.loadFailed")}
+          description={t("web.comments.panel.tryLater")}
           action={
             record.onRetry && (
               <Button variant="primary" size="lg" onClick={record.onRetry}>
-                Try again
+                {t("web.comments.panel.retry")}
               </Button>
             )
           }
@@ -252,7 +248,7 @@ function CommentsBody({
       readOnlyReason={
         !send
           ? offline
-            ? "You can post comments when you’re back online."
+            ? t("web.comments.panel.offlineReadOnly")
             : (record.readOnlyReason ?? "")
           : undefined
       }
@@ -269,7 +265,7 @@ function CommentsBody({
             role="status"
           >
             <div className={css.offlineLine} data-phone={phone || undefined}>
-              <span>You’re offline. This is the last saved copy.</span>
+              <span>{t("web.comments.panel.offlineNotice")}</span>
               {record.onRetry && (
                 <Button
                   size="touch"
@@ -277,13 +273,13 @@ function CommentsBody({
                   className={css.retry}
                   onClick={record.onRetry}
                 >
-                  Try again
+                  {t("web.comments.panel.retry")}
                 </Button>
               )}
             </div>
           </Notice>
         ) : record.comments.length === 0 ? (
-          <span>{emptyCopy[layout]}</span>
+          <span>{t("web.comments.panel.empty", { layout })}</span>
         ) : undefined
       }
       renderComposer={
@@ -326,6 +322,7 @@ export function CommentsPanel({
   open?: boolean;
   onOpenChangeComplete?: (open: boolean) => void;
 }): ReactNode {
+  const t = useTranslations();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -373,9 +370,9 @@ export function CommentsPanel({
           data-scroll-body=""
         >
           <DialogHeader className={css.dialogHeader}>
-            <DialogTitle>Comments</DialogTitle>
+            <DialogTitle>{t("web.comments.panel.title")}</DialogTitle>
             <DialogClose
-              aria-label="Close comments"
+              aria-label={t("web.comments.panel.close")}
               className={phone ? css.phoneClose : undefined}
             />
           </DialogHeader>
@@ -400,12 +397,12 @@ export function CommentsPanel({
     >
       <div className={css.header}>
         <h2 ref={heading} id={labelId ?? id} tabIndex={-1}>
-          Comments
+          {t("web.comments.panel.title")}
         </h2>
         {onClose && (
           <IconButton
             icon={X}
-            label="Close comments"
+            label={t("web.comments.panel.close")}
             variant="ghost"
             onClick={onClose}
           />
