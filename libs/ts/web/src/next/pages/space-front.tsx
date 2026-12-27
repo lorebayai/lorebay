@@ -225,6 +225,8 @@ export default withAreas(
     "ui.homeWidgets",
     "ui.goals",
     "web.knowledge",
+    "web.requestPages",
+    "web.requestReview",
     "requests",
     "spaceOverview",
     "spaces",

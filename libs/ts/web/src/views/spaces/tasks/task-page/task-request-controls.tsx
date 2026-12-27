@@ -189,20 +189,26 @@ export function TaskQuestionControls({
                 viewStateKey(id, label),
               ) ?? []),
             )}
-            asker={
-              view.embedded ? { name: ask.who, tint: actor?.tint } : ask.who
-            }
+            asker={{
+              name: ask.who,
+              bareName: ask.bareName ?? actor?.initials,
+              tint: view.embedded ? actor?.tint : undefined,
+            }}
             variant="stacked"
             className={css.options}
             data-phone={view.phone || undefined}
-            options={[...(ask.options ?? []), ownOption]}
+            options={
+              ask.optionOnly
+                ? (ask.options ?? [])
+                : [...(ask.options ?? []), ownOption]
+            }
             labels={{
               ownAnswerSubmit: t("web.tasks.taskPage.sendAnswer"),
             }}
-            draft={view.answerDraft ?? ""}
+            draft={ask.optionOnly ? undefined : (view.answerDraft ?? "")}
             keepOpenOnPick
             initialState={
-              view.answerDraft
+              !ask.optionOnly && view.answerDraft
                 ? { kind: "editor", option: ownOption }
                 : undefined
             }

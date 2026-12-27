@@ -24,6 +24,13 @@
   margin-block-start: 6px;
 }
 
+.orgAddress {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
 .posting > summary {
   display: grid;
   align-content: center;

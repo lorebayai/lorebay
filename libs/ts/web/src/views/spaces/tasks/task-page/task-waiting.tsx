@@ -228,7 +228,6 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
     view.canAccept ||
     !view.acceptanceAuthority ||
     view.scene.status === "accepted" ||
-    view.scene.word === "Accepted" ||
     view.verdict === "accepted" ||
     view.decisionAsk?.kind === "verdict" ||
     deliveredShown
@@ -344,7 +343,7 @@ export function readOnlyRequest(
     actor: compactOtherParty ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} size="md" />
+      <Mark name={ask.who} bareName={ask.bareName} size="md" />
     ),
     lead: t.rich("web.tasks.taskPage.askLeadLine", {
       kind: ask.kind,
@@ -359,7 +358,12 @@ export function readOnlyRequest(
         compactOtherParty ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name name={ask.who} label={ask.name} harness={ask.harness} />
+          <Name
+            name={ask.who}
+            bareName={ask.bareName}
+            label={ask.name}
+            harness={ask.harness}
+          />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
       req: () => <RequestKeyLink ask={ask} view={view} />,
@@ -485,7 +489,7 @@ export function currentAction(
     actor: view.embedded ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} size="md" />
+      <Mark name={ask.who} bareName={ask.bareName} size="md" />
     ),
     lead: t.rich("web.tasks.taskPage.askLeadLine", {
       kind:
@@ -505,7 +509,12 @@ export function currentAction(
         view.embedded ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name name={ask.who} label={ask.name} harness={ask.harness} />
+          <Name
+            name={ask.who}
+            bareName={ask.bareName}
+            label={ask.name}
+            harness={ask.harness}
+          />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
       req: () => <RequestKeyLink ask={ask} view={view} />,
@@ -538,6 +547,8 @@ export function currentAction(
           <br />
           {chatHint}
         </>
+      ) : ask.note ? (
+        <span dir="auto">{ask.note}</span>
       ) : (
         (meanwhile ?? chatHint)
       ),

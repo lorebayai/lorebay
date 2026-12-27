@@ -32,6 +32,13 @@ type AgentTask = {
   spaceId: string;
 };
 
+export type AgentStatusTask = {
+  id: string;
+  key: string;
+  href?: string;
+  spaceId: string;
+};
+
 export interface AgentSignIn {
   id: string;
   tool: string;
@@ -50,6 +57,8 @@ export interface AgentRecord extends AgentIdentity {
   connection: "live" | "expired" | "read-only";
   connectionLabel?: string;
   statusLabel?: string;
+  blockingTask?: AgentStatusTask;
+  failedTask?: AgentStatusTask & { title?: string; reason?: string };
   task?: AgentTask;
   status: AgentStatus;
   line: string;

@@ -48,6 +48,7 @@ export function WaitingList({
   cues,
   selected,
   also,
+  alsoEnd,
   end,
   undo,
   undoTakeBack,
@@ -64,6 +65,7 @@ export function WaitingList({
   cues: ReadonlySet<string>;
   selected?: string;
   also: readonly Request[];
+  alsoEnd?: ReactNode;
   end?: ReactNode;
   undo: (request: Request) => (() => void) | undefined;
   undoTakeBack: (item: Activity) => (() => void) | undefined;
@@ -110,6 +112,7 @@ export function WaitingList({
     title: string,
     count: ReactNode,
     children: ReactNode,
+    footer?: ReactNode,
   ) {
     return (
       <AccordionItem
@@ -126,6 +129,7 @@ export function WaitingList({
         </AccordionHeader>
         <AccordionPanel className={css.resolvedPanel}>
           {children}
+          {footer}
         </AccordionPanel>
       </AccordionItem>
     );
@@ -190,11 +194,13 @@ export function WaitingList({
                   request,
                   <AskerLine
                     name={request.askerLabel ?? request.asker}
+                    bareName={request.asker}
                     harness={request.askerHarness}
                     after={request.note}
                   />,
                 ),
               ),
+              alsoEnd,
             )}
           {resolved.length > 0 &&
             band(

@@ -149,7 +149,8 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     noteMovedSpace(canonical, space, page.space);
     redirectWithPageQuery(host.bases.web, canonical.href, address);
   }
-  const model = projectFocusedRequest(await getTranslations(), req, {
+  const t = await getTranslations();
+  const model = projectFocusedRequest(t, req, {
     webBase: host.bases.web,
     locale: await getLocale(),
     now,
@@ -168,13 +169,27 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         variant="page"
         model={model}
         navigation={page.navigation}
-        back={{ href: backHref, label: `Back to ${page.space.name}` }}
+        back={{
+          href: backHref,
+          label: t("web.requestPages.focused.backToSpace", {
+            name: `\u2068${page.space.name}\u2069`,
+          }),
+        }}
       />
     </>
   );
 }
 
 export default withAreas(
-  ["ui.diffView", "ui.files", "goals", "web.knowledge", "requests", "spaces"],
+  [
+    "ui.diffView",
+    "ui.files",
+    "goals",
+    "web.knowledge",
+    "web.requestPages",
+    "web.requestReview",
+    "requests",
+    "spaces",
+  ],
   RequestPage,
 );

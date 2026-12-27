@@ -49,8 +49,7 @@ const unused = {
   onLatest: noop,
   onReview: noop,
   onCancel: noop,
-  onVerdict: () =>
-    Promise.resolve({ ok: false, error: "Review this result on the task." }),
+  onVerdict: () => false,
 } as const;
 
 /** The task page's decision controls for one request, as a phone dock or a card. */
@@ -66,7 +65,7 @@ export function LiveRequest({
   closed?: {
     id: string;
     title: string;
-    asker: string;
+    asker: { name: string; bareName?: string };
     outcome?: string;
     close: () => void;
   };
@@ -83,7 +82,13 @@ export function LiveRequest({
       t("web.tasks.taskPage.noLongerWaiting");
     const notice: WaitingAction = {
       id: closed.id,
-      actor: <Mark name={closed.asker} size="md" />,
+      actor: (
+        <Mark
+          name={closed.asker.name}
+          bareName={closed.asker.bareName}
+          size="md"
+        />
+      ),
       title: closed.title,
       short: closed.title,
       heading: said,

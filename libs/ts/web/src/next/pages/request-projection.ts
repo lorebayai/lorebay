@@ -9,6 +9,7 @@ import {
 } from "../../api/requests";
 import {
   isAgentJoinRequest,
+  requestAskerName,
   knowledgeProposalName,
 } from "../../tables/request-name";
 import { isKnowledgeProposal } from "../../tables/request-notice";
@@ -140,6 +141,7 @@ function buildTarget(
   ctx: {
     webBase: string;
     namespace: string;
+    reader?: string;
     task?: { key: string; title: string };
   },
 ): Target {
@@ -204,16 +206,18 @@ function buildTarget(
   return spaceOnlyTarget(
     t,
     spaceId,
-    req.requester_agent_name ?? req.requested_by,
+    requestAskerName(t, req, ctx.reader),
     requestKind(req.kind),
   );
 }
 
 type Said = ReturnType<typeof decisionChannel> & {
-  actor: "you" | "named";
+  actor: "you" | "named" | "someone";
   name: string;
   when: string;
 };
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function buildStaleDecisionText(
   t: Translate,
@@ -224,12 +228,13 @@ function buildStaleDecisionText(
   if (!res) return undefined;
   const values = {
     ...said,
+    name: said.name ? isolate(said.name) : "",
     keyed: req.key === null ? "no" : "yes",
     key: req.key ?? "",
     timed: said.when ? "yes" : "no",
   };
   if (req.kind === "question" && res.decision !== "decline_request") {
-    const answered = { ...values, outcome: res.outcome };
+    const answered = { ...values, outcome: isolate(res.outcome) };
     return said.actor === "you"
       ? t("web.requests.stale.answeredByYou", answered)
       : t("web.requests.stale.answeredBy", answered);
@@ -240,7 +245,7 @@ function buildStaleDecisionText(
     ...values,
     decision: decisionCodes[verb],
     reasoned: hasReason ? "yes" : "no",
-    reason: res.outcome,
+    reason: isolate(res.outcome),
   };
   return said.actor === "you"
     ? t("web.requests.stale.decidedByYou", decided)
@@ -277,7 +282,7 @@ function buildResolvedState(
   const where = decisionChannel(res);
   const said: Said = {
     ...where,
-    actor: isReader ? "you" : "named",
+    actor: isReader ? "you" : res.by.name.trim() ? "named" : "someone",
     name: res.by.name,
     when,
   };
@@ -285,7 +290,11 @@ function buildResolvedState(
     ? clockAt(req.receipts.picked_up_at, ctx)
     : undefined;
 
-  const values = { ...said, outcome: res.outcome };
+  const values = {
+    ...said,
+    name: said.name ? isolate(said.name) : "",
+    outcome: isolate(res.outcome),
+  };
   let words: string;
   if (req.kind === "question" && res.decision !== "decline_request") {
     words = t("web.requests.resolved.answered", values);
@@ -306,22 +315,24 @@ function buildResolvedState(
   }
 
   const target = res.not_me;
-  const detail = [
-    t("web.requests.channel.words", where),
-    target?.state === "voided" &&
-      !res.outcome_names_take_back &&
-      t("web.requests.notMe.takenBackBy", {
-        name: `\u2068${target.voided_by.name}\u2069`,
-      }),
-    res.relay?.attribution,
-    res.relay?.quote &&
-      t("web.requests.notMe.said", {
-        name: `\u2068${res.relay.sponsor.name}\u2069`,
-        quote: `\u2068${res.relay.quote}\u2069`,
-      }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const detail =
+    formats(ctx.locale).list(
+      [
+        where.channel !== "none" && t("web.requests.channel.words", where),
+        target?.state === "voided" &&
+          !res.outcome_names_take_back &&
+          t("web.requests.notMe.takenBackBy", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          }),
+        res.relay?.attribution,
+        res.relay?.quote &&
+          t("web.requests.notMe.said", {
+            name: `\u2068${res.relay.sponsor.name}\u2069`,
+            quote: `\u2068${res.relay.quote}\u2069`,
+          }),
+      ].filter((part): part is string => Boolean(part)),
+      "dot",
+    ) || undefined;
 
   const notMe =
     req.space !== null &&
@@ -415,9 +426,15 @@ export function projectFocusedRequest(
     : 0;
   const age = formats(ctx.locale).age(minutes);
 
-  const requesterName = req.requester_agent_name ?? req.requested_by;
+  const bareName = req.requester_agent_name;
+  const requesterName = requestAskerName(t, req, ctx.reader);
   const actor: KindActor = req.requester_agent_id
-    ? { name: requesterName, type: "agent", tint: 1 }
+    ? {
+        name: requesterName,
+        type: "agent",
+        tint: 1,
+        initial: Array.from(bareName ?? requesterName)[0],
+      }
     : { name: requesterName, type: "person" };
 
   const harness =
@@ -427,9 +444,8 @@ export function projectFocusedRequest(
         {
           kind: "agent",
           name: requesterName,
+          bareName: bareName ?? undefined,
           harness: harness ? { harness } : undefined,
-          forName:
-            req.requested_by !== requesterName ? req.requested_by : undefined,
         },
       ]
     : [{ kind: "text", text: requesterName }];
@@ -455,7 +471,7 @@ export function projectFocusedRequest(
   const words = req.words;
 
   const questionText = knowledgeProposal
-    ? knowledgeProposalName(t, req)
+    ? knowledgeProposalName(t, req, ctx.reader)
     : words && "question" in words
       ? words.question
       : words && "action" in words
@@ -575,16 +591,17 @@ export function projectFocusedRequest(
       const beatenByReader = Boolean(
         ctx.reader && req.hold.beaten_by.by.id === ctx.reader,
       );
+      const beatenWhere = decisionChannel(req.hold.beaten_by);
       notice = {
         words: beatenByReader
           ? t("web.requests.notice.answeredByYou")
           : t("web.requests.notice.answeredBy", {
-              name: req.hold.beaten_by.by.name,
+              name: isolate(req.hold.beaten_by.by.name),
             }),
-        detail: t(
-          "web.requests.channel.words",
-          decisionChannel(req.hold.beaten_by),
-        ),
+        detail:
+          beatenWhere.channel === "none"
+            ? undefined
+            : t("web.requests.channel.words", beatenWhere),
         when: clockAt(req.hold.beaten_by.at, ctx),
       };
     }
@@ -612,13 +629,15 @@ export function projectFocusedRequest(
   }
 
   const key = req.key ?? undefined;
+  const asker = bareName ?? requesterName;
   const request: Request = {
     id: key ?? req.id,
     kind,
-    asker: requesterName,
+    asker,
+    askerLabel: requesterName,
     askerHarness: harness,
     askerSponsor:
-      req.requester_agent_id && req.requested_by !== requesterName
+      req.requester_agent_id && req.requested_by !== asker
         ? req.requested_by
         : undefined,
     age,

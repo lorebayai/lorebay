@@ -385,6 +385,16 @@ function TaskPage({
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
   const detailed = hasDetails(view);
+  const claimDock =
+    phone && !waiting && !receipt ? props.claimOffer : undefined;
+  const offerFollowup = !view.historyRequest && (
+    <>
+      {props.offerConnect}
+      {props.claimOffer && !claimDock && (
+        <WaitingCard action={props.claimOffer} />
+      )}
+    </>
+  );
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
   const phoneFacts = phone && (
     <div className={css.phoneFacts}>
@@ -392,6 +402,7 @@ function TaskPage({
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       {!resultPage && <Facts view={view} />}
+      {offerFollowup}
     </div>
   );
   const cancel = (
@@ -407,6 +418,7 @@ function TaskPage({
           agent={scene.agent}
           harness={scene.harness}
           sponsor={scene.sponsor}
+          personIsAgentSponsor={scene.personIsAgentSponsor}
           sponsorIsViewer={view.isSponsor}
           pending={view.cancelPending}
           error={view.cancelError}
@@ -426,7 +438,7 @@ function TaskPage({
     const canceled = view.content.canceled;
     const planned = view.content.planned;
     const failed = view.content.failed;
-    const returned = scene.status === "returned" || scene.word === "Returned";
+    const returned = scene.status === "returned";
     const waiting =
       scene.kind === "failed" || returned
         ? undefined
@@ -574,7 +586,7 @@ function TaskPage({
         {scene.kind === "now" &&
           view.canAct &&
           view.isSponsor &&
-          (scene.status === "working" || scene.word === "Working") && (
+          scene.status === "working" && (
             <p className={css.embeddedHint}>
               {t.rich("web.tasks.taskPage.stoppingInOwnChat", {
                 agent: scene.agent,
@@ -743,6 +755,7 @@ function TaskPage({
             <DeliveredActs view={view} />
             <AcceptanceAuthorityNotice view={view} />
             {!resultPage && <Facts view={view} />}
+            {offerFollowup}
           </>
         )}
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
@@ -801,7 +814,12 @@ function TaskPage({
           action={waiting}
           receipt={receipt}
           pager={pager}
-          retry={retry}
+          retry={
+            <>
+              {retry}
+              {offerFollowup}
+            </>
+          }
         />
       )}
     </>
@@ -810,7 +828,7 @@ function TaskPage({
   const dock = phone && !view.historyRequest && !reviewDock && (
     <WaitingDock
       view={view}
-      action={waiting}
+      action={waiting ?? claimDock}
       pager={pager}
       counted={Boolean(action)}
       receipt={receipt}

@@ -39,6 +39,7 @@ const owners = [
   [/^product\/agents\/harness-logo\//, "shared"],
   [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
   [/^product\/agents\/spend-figure\//, "agentWidgets"],
+  [/^product\/goals\/check-pips\//, ["goals", "shared"]],
   [/^product\/goals\/live-view\//, "goalLive"],
   [/^product\/goals\/(check-row|target-readings)\//, "goalChecks"],
   [
@@ -61,7 +62,12 @@ const owners = [
     "spaceOverview",
   ],
   [/^product\/([a-z]+)\//],
-  [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
+  [/^views\/agents\/(agent-view|disconnect)\//, "agentPages"],
+  [/^views\/agents\/joining\/connector-view\./, ["agentPages", "connectAi"]],
+  [/^views\/agents\/my-agents\/failed-recovery\./, ["agents", "agentPages"]],
+  [/^views\/agents\/joining\/(consent-view|org-pick)/, "accountAccess"],
+  [/^views\/account\/accounts\/sign-in\/cli-sign-in-view\./, "accountAccess"],
+  [/^views\/agents\/(connect-ai\/|join-prompt\/)/, ["agents", "connectAi"]],
   [/^views\/people\/audit-log\//, "audit"],
   [/^shell\/api-reference\//, "apiReference"],
   [/^views\/(home|agents|people|account)\//],
@@ -69,6 +75,7 @@ const owners = [
   [/^views\/catch-up\//, "catchUp"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
     "library",
@@ -88,6 +95,19 @@ const owners = [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",
   ],
+  [/^views\/spaces\/tasks\/tasks-board\//, ["tasks", "taskBoard"]],
+  [
+    /^views\/spaces\/requests\/(waiting-on-people|hand-off|focused-request)\//,
+    ["requests", "requestPages"],
+  ],
+  [
+    /^views\/spaces\/requests\/waiting-on-you\/review-evidence\./,
+    ["requests", "requestReview"],
+  ],
+  [
+    /^views\/spaces\/requests\/step-up\/(step-up-view|evidence)\./,
+    ["requests", "requestPages", "requestReview"],
+  ],
   [
     /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|step-up-shell)/,
     ["stepUp", "goalStepUp", "requestStepUp", "requests"],
@@ -98,29 +118,38 @@ const owners = [
   [/^next\/auth\//, "account"],
   [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
-  [byName("join-tools|connect-ai"), "connectAi"],
+  [byName("join-tools|connect-ai|use-join-control"), "connectAi"],
   [/^next\/pages\/agent-panel-error\./, "shell"],
-  [byName("agent|my-agents|connector|use-agent|use-join"), "agents"],
+  [/^tables\/connector\./, "agentPages"],
+  [
+    byName("agent|my-agents|connector|use-agent|use-join"),
+    ["agents", "agentPages"],
+  ],
   [byName("space-(settings|members)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],
   [byName("member|people"), "people"],
   [/^next\/pages\/(file|task)-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
+  [byName("task-offer"), "taskOffer"],
   [byName("task|use-task"), "tasks"],
   [
     byName("request-step-up"),
     ["stepUp", "goalStepUp", "requestStepUp", "requests"],
   ],
-  [byName("request|focused-request|review-decision|answer-action"), "requests"],
+  [
+    byName("request|focused-request|review-decision|answer-action"),
+    ["requests", "requestPages"],
+  ],
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],
+  [byName("cli-code|consent"), "accountAccess"],
   [
     byName(
-      "account|auth|cli-code|consent|forgot-password|new-password|second-step|" +
+      "account|auth|forgot-password|new-password|second-step|" +
         "settings|personal|sign-|setup-link|unsubscribe|link-notice|" +
         "use-second-step|notice-change",
     ),

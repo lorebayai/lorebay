@@ -7,11 +7,13 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
 import {
   createToaster,
+  LongToastDuration,
   Toast,
   ToastAction,
   ToastRegion,
@@ -53,7 +55,10 @@ export interface PinUndoRegionProps {
 /** Place once around the pin controls that share an Undo notice. */
 export function PinUndoRegion({ children }: PinUndoRegionProps) {
   const t = useTranslations();
-  const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  const longToastDuration = useContext(LongToastDuration);
+  const [toaster] = useState(() =>
+    createToaster({ duration: longToastDuration }),
+  );
   const [announcement, setAnnouncement] = useState<{
     text: ReactNode;
     version: number;
@@ -134,7 +139,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
             >
               {t("ui.shared.pinFeedback.undo")}
             </ToastAction>
-            <UndoTimer />
+            <UndoTimer durationMs={longToastDuration} />
           </Toast>
         )}
       </ToastRegion>
@@ -142,7 +147,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
   );
 }
 
-function UndoTimer() {
+function UndoTimer({ durationMs }: { durationMs: number }) {
   const [pagePaused, setPagePaused] = useState(false);
 
   useEffect(() => {
@@ -174,6 +179,9 @@ function UndoTimer() {
   return (
     <span
       className={styles.timer}
+      style={
+        { "--duration-pin-undo": `${String(durationMs)}ms` } as CSSProperties
+      }
       data-page-paused={pagePaused ? "" : undefined}
       aria-hidden="true"
     />

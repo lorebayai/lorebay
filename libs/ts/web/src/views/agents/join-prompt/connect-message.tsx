@@ -24,11 +24,11 @@ export type MessageToolId = "claude-code" | "codex" | "antigravity";
 export function showMessageLabel(t: Translate, tool: MessageToolId): string {
   switch (tool) {
     case "claude-code":
-      return t("web.agents.join.claudeCodeShowMessage");
+      return t("web.connectAi.join.claudeCodeShowMessage");
     case "codex":
-      return t("web.agents.join.codexShowMessage");
+      return t("web.connectAi.join.codexShowMessage");
     case "antigravity":
-      return t("web.agents.join.antigravityShowMessage");
+      return t("web.connectAi.join.antigravityShowMessage");
   }
 }
 
@@ -46,11 +46,11 @@ function messageSentence(
   };
   switch (tool) {
     case "claude-code":
-      return t.rich("web.agents.join.claudeCodeSentence", values);
+      return t.rich("web.connectAi.join.claudeCodeSentence", values);
     case "codex":
-      return t.rich("web.agents.join.codexSentence", values);
+      return t.rich("web.connectAi.join.codexSentence", values);
     case "antigravity":
-      return t.rich("web.agents.join.antigravitySentence", values);
+      return t.rich("web.connectAi.join.antigravitySentence", values);
   }
 }
 
@@ -58,21 +58,21 @@ function messageSteps(t: Translate, tool: MessageToolId): readonly string[] {
   switch (tool) {
     case "claude-code":
       return [
-        t("web.agents.join.claudeCodeStep1"),
-        t("web.agents.join.claudeCodeStep2"),
-        t("web.agents.join.claudeCodeStep3"),
+        t("web.connectAi.join.claudeCodeStep1"),
+        t("web.connectAi.join.claudeCodeStep2"),
+        t("web.connectAi.join.claudeCodeStep3"),
       ];
     case "codex":
       return [
-        t("web.agents.join.codexStep1"),
-        t("web.agents.join.codexStep2"),
-        t("web.agents.join.codexStep3"),
+        t("web.connectAi.join.codexStep1"),
+        t("web.connectAi.join.codexStep2"),
+        t("web.connectAi.join.codexStep3"),
       ];
     case "antigravity":
       return [
-        t("web.agents.join.antigravityStep1"),
-        t("web.agents.join.antigravityStep2"),
-        t("web.agents.join.antigravityStep3"),
+        t("web.connectAi.join.antigravityStep1"),
+        t("web.connectAi.join.antigravityStep2"),
+        t("web.connectAi.join.antigravityStep3"),
       ];
   }
 }
@@ -80,11 +80,11 @@ function messageSteps(t: Translate, tool: MessageToolId): readonly string[] {
 function messageDone(t: Translate, tool: MessageToolId): string {
   switch (tool) {
     case "claude-code":
-      return t("web.agents.join.claudeCodeDone");
+      return t("web.connectAi.join.claudeCodeDone");
     case "codex":
-      return t("web.agents.join.codexDone");
+      return t("web.connectAi.join.codexDone");
     case "antigravity":
-      return t("web.agents.join.antigravityDone");
+      return t("web.connectAi.join.antigravityDone");
   }
 }
 
@@ -136,7 +136,7 @@ export function ConnectMessage({
             </blockquote>
             <Disclosure open={whole} onOpenChange={setWhole}>
               <DisclosureTrigger aria-controls={quote} variant="inline">
-                {t("web.agents.join.showWholeMessage")}
+                {t("web.connectAi.join.showWholeMessage")}
               </DisclosureTrigger>
             </Disclosure>
           </div>
@@ -147,8 +147,8 @@ export function ConnectMessage({
             persistFailure
             label={
               connected
-                ? t("web.agents.join.copyMessageAgain")
-                : t("web.agents.join.copyMessage")
+                ? t("web.connectAi.join.copyMessageAgain")
+                : t("web.connectAi.join.copyMessage")
             }
             variant="primary"
             size={phone ? "touch" : "lg"}
@@ -161,15 +161,12 @@ export function ConnectMessage({
           />
           {refused && (
             <p className={styles.hint}>
-              {t("web.agents.join.copySelectedMessage")}
+              {t("web.connectAi.join.copySelectedMessage")}
             </p>
           )}
         </>
       ) : (
-        <Spinner
-          size="md"
-          label={t("web.agents.connectStatus.gettingMessage")}
-        />
+        <Spinner size="md" label={t("web.connectAi.status.gettingMessage")} />
       )}
       {!connected && (
         <ol className={styles.instructions}>
@@ -182,7 +179,7 @@ export function ConnectMessage({
       {byHand && (
         <Disclosure>
           <DisclosureTrigger variant="line">
-            {t("web.agents.join.doItByHand")}
+            {t("web.connectAi.join.doItByHand")}
           </DisclosureTrigger>
           <DisclosurePanel>
             <ConnectSteps step={byHand} onCopy={onCopied} />

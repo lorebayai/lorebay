@@ -838,6 +838,12 @@ const PERSON_USERNAME_TAKEN: ErrorCode = ErrorCode {
     title: "Username taken",
     exit_code: 1,
 };
+pub(crate) const ACCOUNT_CONFIRM_MISMATCH: ErrorCode = ErrorCode {
+    code: "account.confirm_mismatch",
+    status: 422,
+    title: "Confirmation mismatch",
+    exit_code: 2,
+};
 pub(crate) const PASSWORD_UNCHANGED: ErrorCode = ErrorCode {
     code: "password.unchanged",
     status: 422,

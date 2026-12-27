@@ -45,7 +45,7 @@ export type SessionRefresh =
       readonly changes: CookieChanges;
       readonly state: Extract<SessionState, { kind: "signed_in" }>;
     }
-  | { readonly kind: "refused" }
+  | { readonly kind: "refused"; readonly reason?: "account_deleted" }
   | { readonly kind: "unreachable" };
 
 /** Reads and maintains the browser's session cookies. */
@@ -255,7 +255,9 @@ export const ossSession: WebSession = {
         error.kind === "problem" &&
         (error.status === 401 || error.status === 400 || error.status === 422)
       ) {
-        return { kind: "refused" };
+        return error.code === "caller.account_deleted"
+          ? { kind: "refused", reason: "account_deleted" }
+          : { kind: "refused" };
       }
       return { kind: "unreachable" };
     }

@@ -8,6 +8,7 @@ import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
@@ -41,6 +42,7 @@ async function readUnopened(
   spaceId: string,
   { items }: TasksAnswer,
   query: TasksQuery,
+  rows: number,
   address: string,
 ) {
   const skip = (error: unknown) => {
@@ -52,14 +54,14 @@ async function readUnopened(
   const filtered = Object.values({ ...query, group: undefined }).some(Boolean);
   const unopened: TaskSummary[] = [];
   let cursor: string | undefined;
-  // New for you also lists tasks of other groups, so one page may not hold 20 Done ones.
+  // New for you also lists tasks of other groups, so one page may not hold a full page of Done ones.
   do {
     const finished = await call(listInbox, {
       namespace: namespaceId,
       space: spaceId,
       agent: query.agent,
       new_work: true,
-      limit: 20,
+      limit: rows,
       cursor,
     }).catch(skip);
     const tasks = await Promise.all(
@@ -81,11 +83,11 @@ async function readUnopened(
     );
     unopened.push(...tasks.filter((task) => task !== undefined));
     cursor = finished?.next_cursor ?? undefined;
-  } while (cursor && unopened.length <= 20);
+  } while (cursor && unopened.length <= rows);
   return {
-    unopened: unopened.slice(0, 20),
+    unopened: unopened.slice(0, rows),
     // A filtered list can't tell what else in the Inbox matches it.
-    moreUnopened: !filtered && unopened.length > 20,
+    moreUnopened: !filtered && unopened.length > rows,
   };
 }
 
@@ -124,10 +126,11 @@ async function readChosenPerson(
 }
 
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
+  const rows = getConfig().lists.rows;
   const query = tasksQuery(search);
   const [page, answer, discovery] = await Promise.all([
     readSpacePage(scope),
-    call(listTasks, { ...scope, ...apiInput(query) }),
+    call(listTasks, { ...scope, ...apiInput(query, rows) }),
     host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
   const chosenPerson = await readChosenPerson(
@@ -142,6 +145,7 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
         page.space.id,
         answer,
         query,
+        rows,
         address,
       )
     : { unopened: [], moreUnopened: false };
@@ -220,6 +224,6 @@ async function TasksPage({
 }
 
 export default withAreas(
-  ["ui.files", "goals", "requests", "spaces", "web.tasks"],
+  ["ui.files", "goals", "requests", "spaces", "web.taskBoard", "web.tasks"],
   TasksPage,
 );

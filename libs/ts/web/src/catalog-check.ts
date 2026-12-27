@@ -93,7 +93,7 @@ export function checkCatalogs(
         // The CLI's own pages are the one place a command stands.
         const command =
           typeof message === "string" && namesCommand.test(message);
-        if (command && !/^account\.cli(?:\.|[A-Z])/.test(key))
+        if (command && !/^account-access\.cli(?:\.|[A-Z])/.test(key))
           report(`${key} asks a person to run a command`);
         if (!english.has(key)) {
           report(`${key} has no English message`);

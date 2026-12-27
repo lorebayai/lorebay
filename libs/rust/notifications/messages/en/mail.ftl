@@ -144,7 +144,15 @@ notifications-space-viewer = You were made a Viewer of { $space }
 notifications-space-viewer-by = You were made a Viewer of { $space } by { $actor }
 notifications-space-joined-by-reach = { $actor } joined { $space } as an Owner through reach into every space
 notifications-goal-passed-left = { $person } left { $space }: { $goal } passed to you
+notifications-goal-passed-org-left = { $person } left { $org }: { $goal } in { $space } passed to you
+notifications-goal-passed-org-removed = { $person } was removed from { $org }: { $goal } in { $space } passed to you
 notifications-goal-passed-viewer = { $person } became a Viewer of { $space }: { $goal } passed to you
+
+# Goal notices. $goal is "G-1 Launch plan", or "G-1" when the title cannot be read.
+notifications-goal-health-at-risk = At risk
+notifications-goal-health-off-track = Off track
+notifications-goal-health-changed = { $goal } is { $health } · { $space }
+notifications-goal-health-cleared = { $goal } is no longer { $health } · { $space }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.
 notifications-space-removed-canceled = { $count ->
         [one] You were removed from { $space } · your agent's { $tasks } canceled
@@ -394,6 +402,8 @@ notifications-request-reminder-target = { $kind ->
        *[other] Still waiting on you since { $since }: { $asker }'s request on { $title } · { $place }
     }
 notifications-request-header = { $provenance } · { $place }
+notifications-request-a-task = a task
+notifications-request-a-goal = a goal
 notifications-request-header-target = { $provenance } · { $place } · { $title }
 notifications-request-header-keyed = { $provenance } · { $place } · { $key } { $title }
 notifications-request-words = "{ $words }"

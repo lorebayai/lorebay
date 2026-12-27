@@ -1,7 +1,5 @@
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QuerySelect,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -43,18 +41,6 @@ impl<C: ConnectionTrait> AgentDepartureNoticeRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant))
             .one(self.connection)
             .await
-    }
-
-    pub async fn take_locked(&self, agent: Uuid, tenant: Uuid) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id(agent).filter(Column::TenantId.eq(tenant));
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
-        }
-        let row = query.one(self.connection).await?;
-        if row.is_some() {
-            self.delete_by_agent(agent).await?;
-        }
-        Ok(row)
     }
 
     pub async fn delete_by_agent(&self, agent: Uuid) -> Result<(), DbErr> {

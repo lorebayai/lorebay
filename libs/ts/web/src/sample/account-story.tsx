@@ -37,9 +37,9 @@ import {
 } from "../views/account/accounts/sign-in-and-security/security-model";
 import { TokensView } from "../views/account/accounts/tokens/tokens-view";
 import {
-  accessLabel,
   tokenDraftPolicy,
   tokenReach,
+  type TokenAccess,
   type TokenDialog,
   type TokenDraft,
   type TokenRecord,
@@ -1045,6 +1045,10 @@ export function SecurityStory({
       )}
     </SettingsStorySection>
   );
+}
+
+function accessLabel(scope: TokenAccess) {
+  return scope === "read" ? "Read" : "Read and write";
 }
 
 function tokenSecret(token: Extract<TokenRecord, { kind: "token" }>) {

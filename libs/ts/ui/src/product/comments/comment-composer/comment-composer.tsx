@@ -44,6 +44,7 @@ import { Spinner } from "../../../primitives/spinner";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import { nativeFocusOriginProps } from "../../../styles/focus-origin";
+import { personInitials } from "../../shared/person-initials";
 import {
   firstName,
   memberChoices,
@@ -718,7 +719,7 @@ export function ComposerForm({
                               <AvatarImage src={member.imageUrl} alt="" />
                             )}
                             <AvatarFallback>
-                              {Array.from(member.name)[0]}
+                              {personInitials(member.name, 1)}
                             </AvatarFallback>
                           </Avatar>
                           <span className={styles.qualifiedName}>

@@ -7,7 +7,7 @@ import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
-import { createPageRoutes, matchRoute, isRouteId } from "../routes";
+import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
 import { samePath } from "../routes/web-address";
 import {
@@ -22,6 +22,7 @@ import {
   type AccountDocumentRoute,
 } from "./account-document";
 import {
+  accountDeletedHeader,
   addressHeader,
   inboxDocumentHeader,
   languageHeader,
@@ -159,6 +160,7 @@ async function refreshChanges(
   verified?: Extract<SessionState, { kind: "signed_in" }> | null;
   changes?: CookieChanges;
   ended?: true;
+  accountDeleted?: true;
 }> {
   const cookies = Object.fromEntries(
     request.cookies.getAll().map(({ name, value }) => [name, value]),
@@ -180,6 +182,9 @@ async function refreshChanges(
     return {
       session: "signed_out",
       ended: true,
+      ...(result.reason === "account_deleted"
+        ? { accountDeleted: true as const }
+        : {}),
       verified: null,
       changes: host.session.clear(cookies),
     };
@@ -453,10 +458,8 @@ export function createProxy(
       !(accountRoute && fetchesAccountPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
-    const { session, verified, changes, ended } = await refreshChanges(
-      host,
-      request,
-    );
+    const { session, verified, changes, ended, accountDeleted } =
+      await refreshChanges(host, request);
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);
@@ -491,10 +494,12 @@ export function createProxy(
           : verified === null
             ? {
                 kind: "redirect" as const,
-                address: (ended ? endedSignInAddress : signInAddress)(
-                  host.bases,
-                  address,
-                ),
+                address: accountDeleted
+                  ? webAddress(host.bases, routePath("account_deleted"))
+                  : (ended ? endedSignInAddress : signInAddress)(
+                      host.bases,
+                      address,
+                    ),
               }
             : session === "unreachable"
               ? { kind: "unavailable" as const }
@@ -529,6 +534,7 @@ export function createProxy(
       namespaceHeader,
       addressHeader,
       signInEndedHeader,
+      accountDeletedHeader,
       inboxDocumentHeader,
       appearanceHeader,
       ...accountDocumentHeaders,
@@ -546,6 +552,7 @@ export function createProxy(
     }
     headers.set(addressHeader, address);
     if (ended) headers.set(signInEndedHeader, "1");
+    if (accountDeleted) headers.set(accountDeletedHeader, "1");
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
     if (document) writeAccountDocument(headers, document);

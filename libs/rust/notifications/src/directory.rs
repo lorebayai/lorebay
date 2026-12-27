@@ -4,7 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask};
+use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, TargetKind};
 use lorebay_messages::{AccountLanguage, Value};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -349,8 +349,11 @@ pub struct RequestFacts {
     /// The asker as this reader calls them: a name, or a phrase such as `qualified_agent` builds.
     pub provenance: Value,
     pub target_key: Option<String>,
-    /// None for a request with no target, which is named by its space alone.
+    /// The current title if the recipient may read it.
     pub target_title: Option<String>,
+    /// A target removed since the request was written.
+    #[builder(default = None)]
+    pub missing_target: Option<TargetKind>,
     /// The asker's own words; for an Achievement request, the wordings of the goal's checks.
     pub words: String,
     pub options: Vec<String>,

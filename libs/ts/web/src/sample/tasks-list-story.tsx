@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { DecisionDetails } from "../views/spaces/requests/request";
 import { isReleased } from "../capabilities";
 import { everySurface, sampleNavigation } from "./frame";
@@ -215,6 +216,7 @@ function TasksListScenario({
   outcomeStatus?: "returned" | "returned-and-failed" | "live";
   onBack?: () => void;
 }) {
+  const t = useTranslations();
   const state = story.replace(/^board-/, "");
   const space = addressedSpace ?? (state === "ops-working" ? "ops" : "crew");
   const viewerFixture = state === "viewer" || state === "empty-viewer";
@@ -1509,7 +1511,7 @@ function TasksListScenario({
                   checks={{
                     pips: tested?.length ? <Pips items={tested} /> : undefined,
                     words: tested?.length
-                      ? checkedWords(tested)
+                      ? checkedWords(tested, t)
                       : "None stated",
                     content: tested?.length ? (
                       <ul>

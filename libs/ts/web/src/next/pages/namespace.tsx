@@ -167,6 +167,7 @@ async function PersonalUpdates({
             host.bases.web,
             undefined,
             t,
+            namespace.person_id,
           ),
     );
     return {
@@ -363,6 +364,8 @@ async function NamespacePage({
             "ui.files",
             "ui.goals",
             "web.knowledge",
+            "web.requestPages",
+            "web.requestReview",
             "requests",
           ]}
         >
@@ -389,6 +392,8 @@ async function NamespacePage({
           "ui.goals",
           "web.home",
           "web.knowledge",
+          "web.requestPages",
+          "web.requestReview",
           "requests",
           "ui.spaces",
         ]}

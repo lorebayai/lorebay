@@ -50,6 +50,7 @@ use crate::me::{self, namespaces};
         me::read,
         me::appearance::read,
         me::appearance::change,
+        me::account_delete::delete,
         me::password::change,
         me::profile::change,
         me::identities::list,

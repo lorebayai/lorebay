@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
+import { useWebSettings } from "../../../../shell/web-settings";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -135,12 +136,11 @@ type DirectorySelection =
   | { kind: "space" | "owner"; space: DirectorySpace }
   | { kind: "create"; create: NonNullable<OrgSpacesViewProps["create"]> };
 
-const pageSize = 12;
 function isSpaceFilter(value: unknown): value is SpaceFilter {
   return typeof value === "string" && Object.hasOwn(filterKeys, value);
 }
 
-function pageOf<T>(items: readonly T[], page: number) {
+function pageOf<T>(items: readonly T[], page: number, pageSize: number) {
   const last = Math.max(0, Math.ceil(items.length / pageSize) - 1);
   const shown = Math.max(0, Math.min(page, last));
   return {
@@ -153,11 +153,13 @@ function SpacePages({
   label,
   total,
   page,
+  pageSize,
   onPage,
 }: {
   label: string;
   total: number;
   page: number;
+  pageSize: number;
   onPage: (value: number) => void;
 }) {
   const t = useTranslations();
@@ -283,8 +285,9 @@ export function OrgSpacesView({
   const others = spaces.filter(
     (space) => !ledgerIds.has(space.id) && matches(space),
   );
-  const yourPages = pageOf(yours, page);
-  const morePages = pageOf(others, morePage);
+  const pageSize = useWebSettings().lists.cards;
+  const yourPages = pageOf(yours, page, pageSize);
+  const morePages = pageOf(others, morePage, pageSize);
   const rows = yourPages.rows;
   const selectedId = dialog && "id" in dialog ? dialog.id : undefined;
   const selected = spaces.find(({ id }) => id === selectedId);
@@ -810,6 +813,7 @@ export function OrgSpacesView({
                 label={t("web.spaces.orgSpaces.yourSpacesPages")}
                 total={yours.length}
                 page={yourPages.shown}
+                pageSize={pageSize}
                 onPage={onPage}
               />
             }
@@ -827,6 +831,7 @@ export function OrgSpacesView({
                 label={morePagesLabel}
                 total={others.length}
                 page={morePages.shown}
+                pageSize={pageSize}
                 onPage={onMorePage}
               />
             </section>

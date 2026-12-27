@@ -1,7 +1,9 @@
 "use client";
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { refusalText } from "../../../../shell/action-result";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { Provenance } from "./evidence";
@@ -9,6 +11,7 @@ import { AccountPasswordField } from "../../../account/accounts/sign-up/account-
 import { Frame, InboxLink } from "./step-up-view";
 import type {
   StepUpShared,
+  RuleStepUpDeclineError,
   RuleStepUpSignInNotice,
   RuleStepUpRefusal,
   RuleStepUpCardState,
@@ -65,6 +68,7 @@ export function StepUpShell({
             kind: "agent" as const,
             name: model.asker.name,
             sponsor: model.asker.sponsorName,
+            bareName: model.asker.bareName,
             harness: model.asker.harness,
             tone: model.asker.tone,
           }
@@ -133,10 +137,6 @@ export function StepUpShell({
         showTargetKey={kind === "goal"}
         openingLine={openingLine}
         navigation={navigation}
-        words={{
-          forPerson: (name) => t("web.stepUp.forPerson", { name }),
-          openedFrom: (from) => t("web.stepUp.openedFrom", { from }),
-        }}
       />
       {model.hears && (
         <p className={css.next} dir="auto">
@@ -195,9 +195,21 @@ export function StepUpShell({
         href={model.inboxHref}
         phone={phone}
         onNavigate={navigation.onNavigate}
-        words={{ back: t("web.stepUp.backToInbox") }}
       />
     </Frame>
+  );
+}
+
+export function resolveDeclineError(
+  t: Translate,
+  error?: RuleStepUpDeclineError,
+): string | undefined {
+  if (!error || typeof error === "string") return error;
+  return (
+    refusalText(t, error) ??
+    (error.fallbackKey
+      ? t(error.fallbackKey, { brand: t("brand") })
+      : undefined)
   );
 }
 
@@ -228,7 +240,12 @@ export function StepUpRefusal({
               {t("web.stepUp.lockedRetryAt", { time: refusal.retryAtLabel })}
             </p>
           ) : (
-            <p dir="auto">{refusal.detail}</p>
+            <p dir="auto">
+              {refusalText(t, refusal) ??
+                (refusal.fallbackKey
+                  ? t(refusal.fallbackKey, { brand: t("brand") })
+                  : undefined)}
+            </p>
           )}
           {refusal.code === "step_up.password_mismatch" && (
             <p>{t("web.stepUp.stillOpen")}</p>

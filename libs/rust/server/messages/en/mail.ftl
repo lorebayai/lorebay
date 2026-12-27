@@ -7,6 +7,7 @@ server-relay-decision-recorded = Decision recorded
 
 # A summary email's rows for the requests waiting on the reader.
 server-digest-row-title = { $title }
+server-digest-a-task = a task
 server-digest-row-keyed-title = { $key } { $title }
 server-digest-row-open = Open { $title }
 # A row's line: who asks what, with their words where they wrote any.

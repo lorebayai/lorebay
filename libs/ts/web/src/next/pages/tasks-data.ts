@@ -1,5 +1,7 @@
+import { agentName } from "../../agent-name";
 import type { z } from "zod";
 
+import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import {
   listTasks,
@@ -7,6 +9,7 @@ import {
   taskStates,
   type TaskSummary,
 } from "../../api/tasks";
+import { defaultWebSettings } from "../../web-settings";
 import type {
   Task,
   TaskGroup,
@@ -32,14 +35,17 @@ export function tasksQuery(search: TasksSearch) {
 
 export type TasksQuery = ReturnType<typeof tasksQuery>;
 
-export function apiInput({ q, agent, person, state, own }: TasksQuery) {
+export function apiInput(
+  { q, agent, person, state, own }: TasksQuery,
+  rows: number = defaultWebSettings.lists.rows,
+) {
   return {
     keyword: q,
     agent,
     person,
     state,
     own,
-    limit: 20 as const,
+    limit: rows,
   };
 }
 
@@ -145,15 +151,23 @@ function reviewRowFields(
   };
 }
 
-function rowAgent(summary: TaskSummary): Pick<Task, "agent" | "agentInfo"> {
-  const [name, vendor] =
-    summary.agent_name === null
-      ? [summary.planner_agent_name, summary.planner_agent_vendor]
-      : [summary.agent_name, summary.agent_vendor];
-  return {
-    agent: name ?? summary.person,
-    agentInfo: { harness: name === null ? undefined : vendor?.name },
-  };
+export function taskAgent(task: TaskSummary) {
+  const planned =
+    task.planner_agent_name !== null &&
+    (task.state === "planned" || task.agent_name === null);
+  return planned
+    ? {
+        id: task.planner_agent_id,
+        name: task.planner_agent_name,
+        harness: task.planner_agent_vendor?.name,
+        sponsor: task.planner_agent_sponsor,
+      }
+    : {
+        id: task.agent_id,
+        name: task.agent_name,
+        harness: task.agent_vendor?.name,
+        sponsor: task.agent_sponsor,
+      };
 }
 
 export function taskRow(
@@ -161,7 +175,10 @@ export function taskRow(
   summary: TaskSummary,
   spaceId: string,
   now: number,
+  t: Translate,
+  reader?: string,
 ): Task {
+  const { id, name, harness, sponsor } = taskAgent(summary);
   const group = viewGroup(summary.group);
   const latest = summary.latest_checkpoint;
   const updated = ageAt(locale, latest?.at, now);
@@ -174,7 +191,10 @@ export function taskRow(
     title: summary.title,
     spaceId,
     group,
-    ...rowAgent(summary),
+    agent: name ? agentName(t, name, sponsor, reader) : summary.person,
+    agentId: name ? (id ?? undefined) : undefined,
+    personId: name ? undefined : summary.person_id,
+    agentInfo: name ? { harness, bareName: name } : undefined,
     sponsor: summary.person,
     parentId: summary.parent?.task_id,
     goal: summary.goal?.id,

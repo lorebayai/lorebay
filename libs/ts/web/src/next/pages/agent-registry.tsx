@@ -154,4 +154,7 @@ async function AgentRegistryPage({
   );
 }
 
-export default withAreas(["agents", "requests"], AgentRegistryPage);
+export default withAreas(
+  ["web.agentPages", "agents", "requests"],
+  AgentRegistryPage,
+);

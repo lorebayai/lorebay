@@ -11,6 +11,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Ellipsis, History, Info, MessageSquare } from "lucide-react";
 import { useRef, useState } from "react";
 import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
+import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
 import { hasDetails, isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
 import { VersionSwitcher, resultChoices } from "./version-switcher";
@@ -35,7 +36,9 @@ export function TitleTools({
   const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
   const canCancelTask = !verdictOnly && view.canCancelTask;
-  const choices = resultChoices(view);
+  const offer = view.offer;
+  const canOffer = !verdictOnly && view.canAct ? offer?.mode : undefined;
+  const choices = resultChoices(view, t);
   const resultPage = hasDetails(view);
   const history = view.content.history;
   const lastCheckpoint = history?.at(-1);
@@ -51,6 +54,7 @@ export function TitleTools({
       phoneHistory ||
       link ||
       canCancelTask ||
+      canOffer ||
       view.supplementVerdicts,
     );
   const stop =
@@ -146,6 +150,7 @@ export function TitleTools({
         </>
       )}
       {(link ||
+        canOffer ||
         canCancelTask ||
         view.supplementVerdicts ||
         phoneHistory ||
@@ -203,18 +208,14 @@ export function TitleTools({
                   {t("web.tasks.taskReview.reviewAct")}
                 </MenuItem>
                 {view.canAccept &&
-                  !(scene.status === "accepted" || scene.word === "Accepted") &&
+                  scene.status !== "accepted" &&
                   (scene.status === "returned" ||
-                    scene.word === "Returned" ||
                     (!view.decisionAsk &&
                       (view.scene.kind === "result" ||
                         (view.scene.kind === "delivered" &&
                           (scene.status === "to review" ||
                             Boolean(scene.noReviewerReason) ||
-                            scene.status === "waiting" ||
-                            view.scene.word === "To review" ||
-                            view.scene.word === "No reviewer yet" ||
-                            view.scene.word === "Waiting on you"))))) && (
+                            scene.status === "waiting"))))) && (
                     <MenuItem
                       onSelect={() => {
                         view.showVerdictDialog("accepted");
@@ -223,9 +224,7 @@ export function TitleTools({
                       {t("web.tasks.taskReview.acceptResultEllipsis")}
                     </MenuItem>
                   )}
-                {!(
-                  scene.status === "returned" || scene.word === "Returned"
-                ) && (
+                {scene.status !== "returned" && (
                   <MenuItem
                     onSelect={() => {
                       view.showVerdictDialog("changes");
@@ -263,6 +262,13 @@ export function TitleTools({
                       })}
                 </MenuItem>
               )}
+            {canOffer && offer && (
+              <OfferMenuItem
+                onSelect={() => {
+                  offer.open(canOffer);
+                }}
+              />
+            )}
             {canCancelTask && (
               <MenuItem
                 onSelect={() => {
@@ -307,6 +313,28 @@ export function TitleTools({
   return (
     <>
       {tools}
+      {offer && !verdictOnly && (
+        <>
+          <OfferAnnouncement name={offer.sentTo} />
+          <OverlayPresence selection={offer.draft}>
+            {(draft, lifecycle) => (
+              <OfferDialog
+                draft={draft}
+                lifecycle={lifecycle}
+                controls={offer}
+                phone={view.phone}
+                task={{
+                  key: scene.key,
+                  id: scene.id,
+                  space: scene.spaceId,
+                  agent: scene.agent,
+                }}
+                finalFocus={() => menu.current}
+              />
+            )}
+          </OverlayPresence>
+        </>
+      )}
       {manual && manual.link === link && (
         <ManualCopy
           key={manualAttempt}

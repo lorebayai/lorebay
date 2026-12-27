@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::Utc;
 use lorebay_http::ApiTime;
 use lorebay_messages::Catalogs;
-use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use lorebay_storage::{ScopeKind, non_removal_tombstones, scope_has_tombstone};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query, SelectStatement,
@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::SearchNameRepository;
 use super::knowledge::{collated, folded_words_condition};
 use super::member::reader_active_spaces;
+use super::tenant::live_tenant_ids;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{member, space_hold, space_person, space_slug, space_tenant};
@@ -154,6 +155,25 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    pub async fn joinable_by_id(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        person: Uuid,
+    ) -> Result<bool, DbErr> {
+        Ok(Entity::find_by_id(space)
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::State.eq("active"))
+            .filter(addressable_space((Entity, Column::Id)))
+            .filter(joinable_outside(person))
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await?
+            .is_some())
+    }
+
     /// The tenant's Open spaces, by name, then ID.
     pub async fn open_ids_in_tenant(&self, tenant: Uuid) -> Result<Vec<Uuid>, DbErr> {
         let backend = self.connection.get_database_backend();
@@ -237,6 +257,27 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    pub async fn live_by_ids_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let live_tenant = live_tenant_ids()
+            .and_where(space_tenant::Column::Id.eq(tenant))
+            .to_owned();
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids))
+            .filter(Expr::exists(live_tenant))
+            .filter(scope_has_tombstone(ScopeKind::Tenant, Expr::val(tenant)).not())
+            .filter(addressable_space((Entity, Column::Id)))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn names_in(&self, tenant: &str, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -260,7 +301,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             return Ok(None);
         };
         Ok(self
-            .read_identities(None, &[id], catalogs)
+            .read_identities(None, &[id], None, catalogs)
             .await?
             .remove(&id))
     }
@@ -274,13 +315,30 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         let Some(tenant) = stored_id(tenant) else {
             return Ok(HashMap::new());
         };
-        self.read_identities(Some(tenant), ids, catalogs).await
+        self.read_identities(Some(tenant), ids, None, catalogs)
+            .await
+    }
+
+    /// Current identities of `ids` where `(tenant, sponsor, agent)` still holds an active membership.
+    pub async fn identities_for_active_agent(
+        &self,
+        tenant: &str,
+        ids: &[Uuid],
+        active_agent: (Uuid, Uuid),
+        catalogs: &Catalogs,
+    ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
+        let Some(tenant) = stored_id(tenant) else {
+            return Ok(HashMap::new());
+        };
+        self.read_identities(Some(tenant), ids, Some(active_agent), catalogs)
+            .await
     }
 
     async fn read_identities(
         &self,
         tenant: Option<Uuid>,
         ids: &[Uuid],
+        active_agent: Option<(Uuid, Uuid)>,
         catalogs: &Catalogs,
     ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
         if ids.is_empty() {
@@ -293,6 +351,10 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .filter(Column::Id.is_in(ids.iter().copied()));
         if let Some(tenant) = tenant {
             query = query.filter(Column::TenantId.eq(tenant));
+        }
+        if let (Some(tenant), Some((sponsor, agent))) = (tenant, active_agent) {
+            query = query
+                .filter(Column::Id.in_subquery(super::agent_active_spaces(tenant, sponsor, agent)));
         }
         let rows = query
             .into_tuple::<(

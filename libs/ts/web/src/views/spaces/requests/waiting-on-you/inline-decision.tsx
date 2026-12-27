@@ -125,7 +125,11 @@ function RequestDecision({
             : [...request.options, ownAnswer]
         }
         disabled={sending}
-        asker={{ name: request.who ?? request.asker, tint: askerTint }}
+        asker={{
+          name: request.who ?? request.askerLabel ?? request.asker,
+          bareName: request.who ?? request.asker,
+          tint: askerTint,
+        }}
         draft={request.optionOnly ? undefined : draft}
         onDraftChange={request.optionOnly ? undefined : setDraft}
         keepOpenOnPick

@@ -164,6 +164,10 @@ pub struct FeedLine {
     pub kind: &'static str,
     pub actor: Option<FeedActor>,
     pub text: String,
+    /// Set in web answers when the sentence already names its agent actor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub text_names_actor: Option<bool>,
     #[schema(format = DateTime)]
     pub at: String,
     pub records: Vec<FeedRecord>,
@@ -271,17 +275,25 @@ pub(super) fn wire_time(time: DateTime<Utc>) -> String {
 }
 
 impl FeedFilters {
-    pub(super) fn validate(&self) -> Result<(), FeedError> {
+    pub(super) fn validate(&self, filter_ids: usize) -> Result<(), FeedError> {
         if self.goal.is_some() && self.space.is_none() {
             return Err(FeedError::Invalid(
                 "goal",
                 message!(messages, "core-validation-failed-feed-goal"),
             ));
         }
-        if self.cards.as_ref().is_some_and(|ids| ids.len() > 100) {
+        if self
+            .cards
+            .as_ref()
+            .is_some_and(|ids| ids.len() > filter_ids)
+        {
             return Err(FeedError::Invalid(
                 "cards",
-                message!(messages, "core-validation-failed-feed-cards"),
+                message!(
+                    messages,
+                    "core-validation-failed-feed-cards",
+                    max = MessageValue::Count(i64::try_from(filter_ids).unwrap_or(i64::MAX))
+                ),
             ));
         }
         if self
@@ -405,7 +417,7 @@ pub async fn list_feed(
     filters: FeedFilters,
     position: FeedPosition,
 ) -> Result<FeedPage, FeedError> {
-    filters.validate()?;
+    filters.validate(state.settings().core.filter_ids)?;
     let pages = state.settings().core.pages;
     let bounds = (pages.list, pages.largest);
     position.validate_limit(bounds)?;

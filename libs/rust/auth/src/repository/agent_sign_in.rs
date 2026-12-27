@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
+
 use lorebay_database::one_unless_held;
 use sea_orm::sea_query::{Expr, LockType, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
-    EntityTrait, EnumIter, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
+    DeriveActiveEnum, EntityTrait, EnumIter, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -75,6 +78,33 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .filter(Column::EndedAt.is_null())
             .count(self.connection)
             .await
+    }
+
+    pub async fn count_non_ended_by_tenant_kind(
+        &self,
+        account_id: Uuid,
+        tenant_ids: &[Uuid],
+        kind: SignInKind,
+    ) -> Result<BTreeMap<Uuid, u64>, DbErr> {
+        if tenant_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let rows: Vec<(Uuid, i64)> = Entity::find()
+            .select_only()
+            .column(Column::TenantId)
+            .column_as(Column::Id.count(), "count")
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::TenantId.is_in(tenant_ids.iter().copied()))
+            .filter(Column::Kind.eq(kind.to_value()))
+            .filter(Column::EndedAt.is_null())
+            .group_by(Column::TenantId)
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(tenant, count)| (tenant, u64::try_from(count).unwrap_or(0)))
+            .collect())
     }
 
     pub async fn live_for_person(

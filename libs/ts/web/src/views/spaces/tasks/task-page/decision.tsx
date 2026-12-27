@@ -50,8 +50,8 @@ export function Verdict({
     view;
   const mode =
     view.mode === "changes" || view.mode === "decline" ? view.mode : null;
-  const isAccepted = scene.status === "accepted" || scene.word === "Accepted";
-  const isReturned = scene.status === "returned" || scene.word === "Returned";
+  const isAccepted = scene.status === "accepted";
+  const isReturned = scene.status === "returned";
   return (
     <>
       {!mode && (
@@ -374,7 +374,7 @@ export function Foot({ view }: { view: TaskView }) {
       {shownAsk && (
         <div className={css.footAsk} key={shownAsk.id}>
           <div className={css.question}>
-            <Mark name={shownAsk.who} size="md" />
+            <Mark name={shownAsk.who} bareName={shownAsk.bareName} size="md" />
             <div>
               <h2 tabIndex={-1} data-waiting-title="">
                 {shownAsk.kind === "answer" ? (
@@ -422,6 +422,7 @@ export function Foot({ view }: { view: TaskView }) {
                     who: () => (
                       <Name
                         name={shownAsk.who}
+                        bareName={shownAsk.bareName}
                         label={shownAsk.name}
                         harness={shownAsk.harness}
                       />

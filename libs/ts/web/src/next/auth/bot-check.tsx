@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { Capabilities } from "../../api/discovery";
+import { useWebSettings } from "../../shell/web-settings";
 import {
   AccountAlert,
   type AuthChallenge,
@@ -58,9 +59,12 @@ const scripts: Record<Provider, string> = {
   hcaptcha: "https://js.hcaptcha.com/1/api.js",
 };
 const loads = new Map<Provider, Promise<Widget>>();
-const answerTimeout = 15_000;
 
-function load(provider: Provider, nonce: string): Promise<Widget> {
+function load(
+  provider: Provider,
+  nonce: string,
+  answerTimeoutMs: number,
+): Promise<Widget> {
   const running = loads.get(provider);
   if (running) return running;
   const script = document.createElement("script");
@@ -72,7 +76,7 @@ function load(provider: Provider, nonce: string): Promise<Widget> {
     ...(provider === "hcaptcha" && { recaptchacompat: "off" }),
   }).toString();
   const promise = new Promise<Widget>((resolve, reject) => {
-    const timeout = window.setTimeout(failed, answerTimeout);
+    const timeout = window.setTimeout(failed, answerTimeoutMs);
     function failed() {
       window.clearTimeout(timeout);
       script.remove();
@@ -118,6 +122,7 @@ export function BotCheck({
   /** Gives `answer` once this check reports a failure or a refusal itself, so the answer's own sentence is out of date. */
   onFail: (answer: unknown) => void;
 }) {
+  const botCheckWaitMs = useWebSettings().forms.botCheckWaitMs;
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -171,7 +176,7 @@ export function BotCheck({
       setRetried(undefined);
     }
 
-    void load(provider, providerNonce)
+    void load(provider, providerNonce, botCheckWaitMs)
       .then((sdk) => {
         if (!active) return;
         const id = sdk.render(node, {
@@ -214,6 +219,7 @@ export function BotCheck({
   }, [
     answer,
     attempt,
+    botCheckWaitMs,
     drop,
     nonce,
     provider,
@@ -249,11 +255,11 @@ export function BotCheck({
     const timeout = window.setTimeout(() => {
       drop();
       setFailure({ answer });
-    }, answerTimeout);
+    }, botCheckWaitMs);
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [answer, drop, state]);
+  }, [answer, botCheckWaitMs, drop, state]);
 
   useLayoutEffect(() => {
     if (failed || state === "refused") onFail(answer);

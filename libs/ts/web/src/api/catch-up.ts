@@ -74,6 +74,7 @@ const feedLine = z.object({
     })
     .nullable(),
   text: z.string(),
+  text_names_actor: z.boolean().optional(),
   at: z.string(),
   records: z.array(feedRecord),
   counts: z.record(z.string(), count),
@@ -106,6 +107,10 @@ const feedCard = z.object({
 });
 
 export type FeedCard = z.output<typeof feedCard>;
+
+export function feedSentenceNamesActor(line: FeedCard["lines"][number]) {
+  return line.text_names_actor === true;
+}
 
 const requestChipEntries = [
   ["question", "Question"],

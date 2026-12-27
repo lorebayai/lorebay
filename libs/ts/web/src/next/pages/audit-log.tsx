@@ -13,6 +13,7 @@ import {
 import type { Person } from "../../api/people";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -31,7 +32,6 @@ import { guardedRead } from "./read-guard";
 
 export const generateMetadata = pageTitleMetadata("audit_log");
 
-const auditPageSize = 50;
 const maxAuditPage = 100;
 
 async function readAuditPage(
@@ -43,6 +43,7 @@ async function readAuditPage(
   hasNext: boolean;
   hidden?: AuditHiddenCounts;
 }> {
+  const { largeRows: auditPageSize, auditRows } = getConfig().lists;
   const start = (page - 1) * auditPageSize;
   const end = page * auditPageSize;
   const targetOffset = page < maxAuditPage ? end + 1 : end;
@@ -55,7 +56,7 @@ async function readAuditPage(
     const answer = await call(listAuditEvents, {
       namespace,
       ...filter,
-      limit: 100,
+      limit: auditRows,
       ...(cursor !== undefined ? { cursor } : {}),
     });
     if (hidden === undefined && answer.hidden) {
@@ -83,20 +84,17 @@ function whoChoices(
   t: Translate,
   people: readonly Person[],
 ): AuditFilterChoice[] {
-  const byUsername = new Map<string, Person>();
+  const byId = new Map<string, Person>();
   for (const person of people) {
-    const existing = byUsername.get(person.username);
-    if (!existing || (existing.removed_at && !person.removed_at)) {
-      byUsername.set(person.username, person);
-    }
+    if (!byId.has(person.id)) byId.set(person.id, person);
   }
-  const unique = [...byUsername.values()];
+  const unique = [...byId.values()];
   const nameCounts = new Map<string, number>();
   for (const person of unique) {
     nameCounts.set(person.name, (nameCounts.get(person.name) ?? 0) + 1);
   }
   return unique.map((person) => ({
-    value: person.username,
+    value: person.id,
     label:
       (nameCounts.get(person.name) ?? 0) > 1
         ? t("web.audit.page.duplicateName", {
@@ -175,6 +173,7 @@ async function AuditLogPage({
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <AuditLogClient
+        reader={namespace.person_id}
         namespace={{
           id: namespace.id,
           slug: namespace.slug,
