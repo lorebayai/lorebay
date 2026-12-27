@@ -647,6 +647,13 @@ async fn check_plan_texts(
             .and_then(parse_milestone_key)
             .and_then(|number| milestones.iter().find(|row| row.number == number))
             .map(|row| row.name.as_str());
+        super::input::clean_line(
+            &mut milestone.name,
+            "milestones.name",
+            usize::MAX,
+            message!(messages, "core-validation-failed-goal-plan-milestone-name"),
+        )
+        .map_err(|error| remap_check_error(error, &format!("milestones.{idx}.name")))?;
         super::input::clean_changed(&mut milestone.name, "milestones.name", limits.title, stored)
             .map_err(|error| remap_check_error(error, &format!("milestones.{idx}.name")))?;
     }

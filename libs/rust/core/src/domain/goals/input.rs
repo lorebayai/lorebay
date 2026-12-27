@@ -61,15 +61,16 @@ pub(super) fn clean_line(
     limit: usize,
     form_refusal: Message,
 ) -> Result<(), GoalError> {
-    TextSanitizer::new().clean(text, field);
-    validate_one_line(text, limit).map_err(|error| {
-        invalid(
+    if text.contains('\0') {
+        return Err(invalid(
             field,
-            match error {
-                crate::TaskTextError::TooLong(_) => error.message(),
-                _ => form_refusal,
-            },
-        )
+            message!(messages, "core-validation-failed-nul-byte"),
+        ));
+    }
+    TextSanitizer::new().clean(text, field);
+    validate_one_line(text, limit).map_err(|error| match error {
+        crate::TaskTextError::TooLong(length) => length_error(field, length),
+        _ => invalid(field, form_refusal),
     })
 }
 
