@@ -30,7 +30,8 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalTermCheckRepository, PersonRequestRepository,
+    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
+    PersonRequestRepository,
 };
 use crate::{
     ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, REQUEST_CREATED,
@@ -391,6 +392,9 @@ pub(super) async fn waiting_goals(
 }
 
 /// Refreshes an open Achievement request for `goal` after an attached check file is removed.
+///
+/// Advances both the goal revision and request target version when displayed evidence changes,
+/// so a confirmation carrying an earlier preview revision returns the updated preview.
 pub(in crate::domain) async fn refresh_goal_request(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -402,11 +406,23 @@ pub(in crate::domain) async fn refresh_goal_request(
         .build()
         .lock_latest_achievement(goal.id)
         .await?;
-    let Some(open) = latest.filter(|row| row.status == "pending") else {
+    let Some(mut open) = latest.filter(|row| row.status == "pending") else {
         return Ok(());
     };
     let checks = standing_checks(write, goal, space).await?;
-    refresh(write, caller, open, &checks, None).await
+    let next_revision = goal.revision + 1;
+    let changed = apply_checks(&mut open, &checks, Some(next_revision));
+    if !changed {
+        return Ok(());
+    }
+    let mut updated_goal = goal.clone().into_active_model();
+    updated_goal.revision = sea_orm::Set(next_revision);
+    GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(updated_goal)
+        .await?;
+    save(write, caller, &open, REQUEST_REVISED).await
 }
 
 /// Brings the goal's Achievement request up to date with its checks, and says whether it waits.

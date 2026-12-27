@@ -33,7 +33,10 @@ pub use findings::{
     GoalFileCommit, add_finding, goal_check_id, read_finding, read_finding_or_store,
     start_finding_file,
 };
-pub(in crate::domain) use findings::{complete_goal_file, preflight_goal_file_report};
+pub(in crate::domain) use findings::{
+    complete_goal_file, preflight_goal_file_report, read_finding_in_tx,
+    refuse_goal_store_if_pending,
+};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
@@ -346,6 +349,16 @@ pub struct NewGoalReading {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RecordedFinding {
+    /// The namespace ID, included on file-attached finding responses so slug callers can keep it.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub namespace_id: Option<Uuid>,
+    /// The space ID, included on file-attached finding responses so slug callers can keep it.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub space_id: Option<Uuid>,
     /// The finding as recorded.
     pub finding: GoalFinding,
     /// The check as it stands now.
@@ -714,7 +727,8 @@ pub struct AttachedFindingFile {
 }
 
 /// Identifies the goal check a finding file is being attached to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FindingFileCheck<'a> {
     pub target: PursuitTarget<'a>,
     pub check: &'a str,

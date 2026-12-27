@@ -42,7 +42,8 @@ use super::people::people_names;
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
 use super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space,
+    check_space_membership, local_viewer_refusal, tenant_space,
 };
 use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
 use super::space_state::{SpaceEntry, open_locked_space, open_space};
@@ -60,8 +61,9 @@ use crate::entity::{
 use crate::operation::OperationAccess;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, DeliverableTombstone, GoalCheckRepository,
-    GoalFindingRepository, GoalRepository, RESULT_BATCH, RenderJobRepository, SpaceRepository,
-    TaskRepository, TaskResultDeliverableRepository, TenantRepository, active_space_holds,
+    GoalFindingRepository, GoalRepository, MemberRepository, PersonRepository, RESULT_BATCH,
+    RenderJobRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
+    TenantRepository, active_space_holds,
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
@@ -559,7 +561,17 @@ pub async fn prepare_agent_file_report<'a>(
     report: StoreReport<'a>,
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
-    let (parent, row) = read_report_store(state, caller, &report).await?;
+    let (parent, row) = match read_report_store(state, caller, &report).await {
+        Ok(pair) => pair,
+        Err(AgentFileError::GoalRefused { code, detail }) => {
+            let err = AgentFileError::GoalRefused { code, detail };
+            if let Some(ended) = refuse_goal_report_store(state, caller, &report, err).await? {
+                return Err(ended);
+            }
+            read_report_store(state, caller, &report).await?
+        }
+        Err(error) => return Err(error),
+    };
     report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
     let content = if row.completed_at.is_some() {
         None
@@ -587,6 +599,69 @@ pub async fn prepare_agent_file_report<'a>(
         reported_at,
         content,
     })
+}
+
+async fn refuse_goal_report_store(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+    _refusal: AgentFileError,
+) -> Result<Option<AgentFileError>, AgentFileError> {
+    let ids = state
+        .run_read(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(report.at.as_ref(), report.store),
+            async |handle| {
+                let row = store_row(handle.transaction(), caller, report.store).await?;
+                Ok::<_, AgentFileError>(row.goal_id.map(|goal_id| (goal_id, row.file_id, row.id)))
+            },
+        )
+        .await?;
+    let Some(ids) = ids else {
+        return Ok(None);
+    };
+    let outcome = state
+        .run_retrying_write(async |write| {
+            super::goals::refuse_goal_store_if_pending(write, caller, ids).await
+        })
+        .await
+        .map_err(goal_preflight_error)?;
+    Ok(outcome.map(goal_preflight_error))
+}
+
+/// Publishes a prepared report inside an existing write transaction, returning the outcome for a task file or check finding.
+///
+/// For a check file, terminal goal refusal ends the store in the same write and returns `GoalFileCommit::Refused`
+/// so the caller can commit the ended store before answering the refusal error.
+pub async fn complete_upload_in_write(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    prepared: PreparedReport<'_>,
+) -> Result<(bool, Result<CompletedUpload, crate::GoalError>), crate::GoalError> {
+    let row = store_row(write.transaction(), caller, prepared.report.store).await?;
+    if let Some(goal_id) = row.goal_id {
+        let PreparedReport {
+            reported_at,
+            content,
+            ..
+        } = prepared;
+        let outcome = super::goals::complete_goal_file(
+            write,
+            caller,
+            (goal_id, row.file_id, row.id),
+            (reported_at, content),
+        )
+        .await?;
+        return match outcome {
+            super::goals::GoalFileCommit::Committed(finding) => {
+                Ok((true, Ok(CompletedUpload::Finding(finding))))
+            }
+            super::goals::GoalFileCommit::Refused(error) => Ok((true, Err(error))),
+        };
+    }
+    let file = complete_agent_file(write, caller, prepared).await?;
+    Ok((false, Ok(CompletedUpload::Task(file))))
 }
 
 /// Finishes a prepared report for either a task file or a check attachment.
@@ -928,7 +1003,9 @@ pub fn file_purge_functions(
         })
     })
     .collect();
-    functions.push(Arc::new(FileVersionRemovalPurge));
+    functions.push(Arc::new(FileVersionRemovalPurge {
+        entitlements: entitlements.clone(),
+    }));
     functions
 }
 
@@ -1911,9 +1988,40 @@ pub(super) async fn cleanup_file_versions(
     .await
 }
 
+/// Queues rendition and version bytes for deletion without settling reservations.
+///
+/// Used when `end_store` will settle the pending store reservation once in the same transaction.
+pub(super) async fn queue_version_bytes_for_deletion(
+    tx: &DatabaseTransaction,
+    rows: &[version::Model],
+    class: PurgeClass,
+    deadline: SystemTime,
+) -> Result<(), AgentFileError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let now = purge_time(tx).await?;
+    queue_version_locations(tx, rows, class, (deadline, now)).await
+}
+
 async fn cleanup_versions(
     tx: &DatabaseTransaction,
     settlement: &StorageSettlement<'_>,
+    rows: &[version::Model],
+    class: PurgeClass,
+    (deadline, now): (SystemTime, DateTime<FixedOffset>),
+) -> Result<(), AgentFileError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    settlement
+        .settle_versions(tx, rows, now.with_timezone(&Utc))
+        .await?;
+    queue_version_locations(tx, rows, class, (deadline, now)).await
+}
+
+async fn queue_version_locations(
+    tx: &DatabaseTransaction,
     rows: &[version::Model],
     class: PurgeClass,
     (deadline, now): (SystemTime, DateTime<FixedOffset>),
@@ -1923,12 +2031,6 @@ async fn cleanup_versions(
     let renditions = jobs.recorded_locations_for_versions(&ids).await?;
     queue_rendition_bytes(tx, &renditions, class, now).await?;
     jobs.delete_for_versions(&ids).await?;
-    if rows.is_empty() {
-        return Ok(());
-    }
-    settlement
-        .settle_versions(tx, rows, now.with_timezone(&Utc))
-        .await?;
     let mut locations = Vec::new();
     for row in rows.iter().filter(|row| row.erased_at.is_none()) {
         let original = row
@@ -2356,7 +2458,7 @@ async fn check_store_path(
     Ok(())
 }
 
-async fn preflight_store_hold(
+pub(in crate::domain) async fn preflight_store_hold(
     handle: OperationHandle<'_>,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
@@ -2433,7 +2535,10 @@ async fn content_address(
     ))
 }
 
-fn part_open(row: &version::Model, offset: u64) -> Result<bool, AgentFileError> {
+pub(in crate::domain) fn part_open(
+    row: &version::Model,
+    offset: u64,
+) -> Result<bool, AgentFileError> {
     if row.refused_at.is_some() {
         return Err(AgentFileError::StoreEnded);
     }
@@ -3502,7 +3607,7 @@ fn stored_expires_at(row: &version::Model) -> Result<i64, AgentFileError> {
         .ok_or(AgentFileError::NotFound)
 }
 
-fn received(row: &version::Model) -> Result<u64, AgentFileError> {
+pub(in crate::domain) fn received(row: &version::Model) -> Result<u64, AgentFileError> {
     Ok(row.received.ok_or(StorageError::Corrupt)? as u64)
 }
 
@@ -3605,6 +3710,36 @@ pub(in crate::domain) async fn publish_goal_file(
     Ok((parent, row))
 }
 
+pub(in crate::domain) async fn goal_store_answer(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    state: &LibraryState,
+    (parent, row): (&file::Model, &version::Model),
+) -> Result<AgentFileStore, AgentFileError> {
+    let upload = goal_upload_address(handle, caller, parent, row, state).await?;
+    Ok(AgentFileStore::builder()
+        .id(row.id.to_string())
+        .key(format_key(KeyKind::File, parent.number))
+        .short_link(super::short_links::short_link(
+            state.settings(),
+            super::short_links::LinkKind::File,
+            &parent.link_token,
+        ))
+        .file_id(parent.id.to_string())
+        .version(None)
+        .space_id(row.space_id.to_string())
+        .namespace_id(row.tenant_id.to_string())
+        .task_id(None)
+        .goal_id(parent.goal_id.map(|id| id.to_string()))
+        .check_id(parent.check_id.map(|id| id.to_string()))
+        .upload(upload)
+        .declared_size(stored_declared_size(row)?)
+        .received(received(row)?)
+        .expires_at(stored_expires_at(row)?)
+        .task_title(None)
+        .build())
+}
+
 async fn read_started_goal_file(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -3619,9 +3754,10 @@ async fn read_started_goal_file(
             .by_evidence_file(row.tenant_id, parent.id)
             .await?
             .ok_or(AgentFileError::NotFound)?;
-        let recorded = super::goals::read_finding(state, caller, &goal_id.to_string(), finding.id)
-            .await
-            .map_err(goal_preflight_error)?;
+        let recorded =
+            super::goals::read_finding_in_tx(handle, state, caller, (goal_id, finding.id))
+                .await
+                .map_err(goal_preflight_error)?;
         return Ok(StartedAgentFile::Finding(Box::new(recorded)));
     }
     if row.refused_at.is_some() {
@@ -3629,29 +3765,8 @@ async fn read_started_goal_file(
     }
     preflight_store_hold(handle, &row).await?;
     part_open(&row, received(&row)?)?;
-    let upload = goal_upload_address(handle, caller, &parent, &row, state).await?;
     Ok(StartedAgentFile::Open(
-        AgentFileStore::builder()
-            .id(row.id.to_string())
-            .key(format_key(KeyKind::File, parent.number))
-            .short_link(super::short_links::short_link(
-                state.settings(),
-                super::short_links::LinkKind::File,
-                &parent.link_token,
-            ))
-            .file_id(parent.id.to_string())
-            .version(None)
-            .space_id(row.space_id.to_string())
-            .namespace_id(row.tenant_id.to_string())
-            .task_id(None)
-            .goal_id(Some(goal_id.to_string()))
-            .check_id(parent.check_id.map(|id| id.to_string()))
-            .upload(upload)
-            .declared_size(stored_declared_size(&row)?)
-            .received(received(&row)?)
-            .expires_at(stored_expires_at(&row)?)
-            .task_title(None)
-            .build(),
+        goal_store_answer(handle, caller, state, (&parent, &row)).await?,
     ))
 }
 
@@ -3659,6 +3774,7 @@ async fn read_started_goal_file(
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RemoveFileOutcome {
+    pub namespace_id: Uuid,
     pub space_id: Uuid,
     pub file_id: Uuid,
     pub key: String,
@@ -3684,7 +3800,63 @@ struct FileRemovalPart {
     removed_at_millis: i64,
 }
 
-struct FileVersionRemovalPurge;
+struct FileVersionRemovalPurge {
+    entitlements: Arc<dyn Entitlements>,
+}
+
+impl FileVersionRemovalPurge {
+    async fn replay_row(
+        &self,
+        tx: &DatabaseTransaction,
+        part: &FileRemovalPart,
+        row: version::Model,
+        at: DateTime<FixedOffset>,
+    ) -> Result<(), StorageError> {
+        let now = purge_time(tx).await?;
+        cleanup_versions(
+            tx,
+            &StorageSettlement {
+                entitlements: &*self.entitlements,
+                job: None,
+            },
+            from_ref(&row),
+            PurgeClass::Hour,
+            (SystemTime::now(), now),
+        )
+        .await
+        .map_err(storage_err)?;
+        let versions = AgentFileVersionRepository::builder().connection(tx).build();
+        if row.version_number.is_none() {
+            if row.completed_at.is_none() && row.refused_at.is_none() {
+                let mut model = row.into_active_model();
+                model.refused_at = Set(Some(at));
+                model.end_code = Set(Some(AgentFileError::StoreEnded.code().to_owned()));
+                model.attach_call = Set(None);
+                versions.update(model).await.map_err(storage_db)?;
+            }
+            return Ok(());
+        }
+        let actor = PersonRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(&part.tenant_id.to_string(), &part.removed_by.to_string())
+            .await
+            .map_err(storage_db)?
+            .map(|_| part.removed_by);
+        versions
+            .scrub_erased_with_actor(row, at, FILE_GONE_REMOVED.to_owned(), actor)
+            .await
+            .map_err(storage_db)
+    }
+}
+
+fn storage_err(error: AgentFileError) -> StorageError {
+    match error {
+        AgentFileError::Storage(error) => error,
+        AgentFileError::Database(error) => storage_db(error),
+        error => StorageError::Other(error.into()),
+    }
+}
 
 impl PurgeFunction for FileVersionRemovalPurge {
     fn name(&self) -> &'static str {
@@ -3746,20 +3918,14 @@ impl PurgeFunction for FileVersionRemovalPurge {
             if row.tenant_id != part.tenant_id || row.erased_at.is_some() {
                 return Ok(());
             }
-            versions
-                .scrub_erased_with_actor(
-                    row,
-                    at,
-                    FILE_GONE_REMOVED.to_owned(),
-                    Some(part.removed_by),
-                )
-                .await
-                .map_err(storage_db)
+            self.replay_row(tx, &part, row, at).await
         }
         .boxed()
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct CheckFileRemoval {
     space: space::Model,
     authorized: AuthorizedSpace,
@@ -3813,6 +3979,7 @@ pub async fn remove_file(
     let tombstone_values = erased_values_with_by(None, erased_at, by.as_deref());
     let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
     Ok(RemoveFileOutcome {
+        namespace_id: target.parent.tenant_id,
         space_id: target.space.id,
         file_id: target.parent.id,
         key: target.key,
@@ -3827,12 +3994,36 @@ pub async fn remove_file(
     })
 }
 
+async fn authorize_removal_member(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space_ref: &str,
+) -> Result<AuthorizedSpace, AgentFileError> {
+    let mut authorized =
+        check_space_membership(write.access(), caller, space_ref, READ_ROLES, true).await?;
+    // Lock the caller's membership before the goal lock so a concurrent demotion cannot race authorization.
+    let member = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_person(authorized.space.id, caller.person_id())
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    authorized.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+    if !WRITE_ROLES.contains(&authorized.role) {
+        let refusal = local_viewer_refusal(write.transaction(), caller, &authorized.space)
+            .await?
+            .unwrap_or(SpaceAccessError::PermissionRequired);
+        return Err(refusal.into());
+    }
+    Ok(authorized)
+}
+
 async fn lock_check_file_for_removal(
     write: &mut Write<'_>,
     caller: &Caller,
     at: FileAt<'_>,
 ) -> Result<CheckFileRemoval, AgentFileError> {
-    let authorized = check_space(write.access(), caller, at.space, WRITE_ROLES).await?;
+    let authorized = authorize_removal_member(write, caller, at.space).await?;
     let space = open_space(
         write,
         authorized.space.id,
@@ -3932,6 +4123,7 @@ async fn build_remove_preview(
         [
             ("kind".into(), json!("file")),
             ("id".into(), json!(target.parent.id)),
+            ("namespace_id".into(), json!(target.parent.tenant_id)),
             ("key".into(), json!(target.key)),
             ("name".into(), json!(target.name)),
             ("space_id".into(), json!(target.space.id)),

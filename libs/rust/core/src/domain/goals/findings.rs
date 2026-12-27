@@ -10,6 +10,7 @@ use lorebay_storage::{
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::change::{
@@ -31,9 +32,9 @@ use super::{
 };
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::agent_file_stores::{
-    PreparedVersion, check_scopes, check_store_owner_pub, cleanup_file_versions, end_store,
-    ended_store_error, goal_upload_address, new_multipart_json, person_store_sign_in,
-    publish_goal_file,
+    PreparedVersion, check_scopes, check_store_owner_pub, end_store, ended_store_error,
+    goal_store_answer, new_multipart_json, part_open, person_store_sign_in, preflight_store_hold,
+    publish_goal_file, queue_version_bytes_for_deletion, received,
 };
 use crate::domain::agent_files::{
     GoalFileRegistration, insert_goal_file_registration, numbered_file_name,
@@ -42,9 +43,8 @@ use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::live::readable_live_tasks;
 use crate::domain::request_arrivals::NewArrival;
-use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
-use crate::domain::stored::{require_stored_id, stored_id, wire_time};
+use crate::domain::stored::{require_stored_id, stored_id};
 use crate::entity::{
     space_agent_file, space_agent_file_version, space_goal, space_goal_check, space_goal_finding,
     space_goal_pursuit, space_goal_term_check, space_goal_verifier,
@@ -118,7 +118,8 @@ pub(super) struct FindingInput<'a> {
     pub has_file: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(in crate::domain) struct StoredAttachCall {
     pub check_id: Uuid,
     pub check_number: i64,
@@ -170,53 +171,11 @@ async fn load_older_wordings(
     write: &Write<'_>,
     items: &[FindingInput<'_>],
 ) -> Result<OlderWordings, GoalError> {
-    let older: Vec<_> = items
+    let pairs: Vec<_> = items
         .iter()
-        .filter_map(|item| {
-            let given = item.input.wording_version?;
-            (1..item.check.wording_version)
-                .contains(&given)
-                .then_some((item.check, given))
-        })
+        .map(|item| (item.check, item.input.wording_version))
         .collect();
-    if older.is_empty() {
-        return Ok(OlderWordings::default());
-    }
-    let mut current: Vec<_> = older
-        .iter()
-        .map(|(check, _)| (check.goal_id, check.wording_version))
-        .collect();
-    current.sort_unstable();
-    current.dedup();
-    let reopened_versions: HashSet<_> = GoalTermsRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .current_for(&current)
-        .await?
-        .into_iter()
-        .filter(|terms| terms.reopened_from_achieved)
-        .map(|terms| terms.version)
-        .collect();
-    let mut given: Vec<_> = older
-        .iter()
-        .filter(|(check, _)| reopened_versions.contains(&check.wording_version))
-        .map(|&(check, given)| (check.goal_id, given))
-        .collect();
-    given.sort_unstable();
-    given.dedup();
-    let read = if given.is_empty() {
-        Vec::new()
-    } else {
-        GoalTermCheckRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .for_versions(&given)
-            .await?
-    };
-    Ok(OlderWordings {
-        reopened_versions,
-        read,
-    })
+    load_older_wordings_tx(write.transaction(), &pairs).await
 }
 
 fn validate_finding<'a>(
@@ -450,6 +409,26 @@ pub(super) async fn insert_findings(
         }
     }
     Ok(findings)
+}
+
+/// Reads a recorded finding inside an existing read transaction (avoids nested SQLite reads).
+pub(in crate::domain) async fn read_finding_in_tx(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    (goal_id, finding_id): (Uuid, Uuid),
+) -> Result<RecordedFinding, GoalError> {
+    let tx = handle.transaction();
+    let (row, space) = readable_goal(handle, caller, &goal_id.to_string()).await?;
+    let finding = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&[finding_id])
+        .await?
+        .pop()
+        .filter(|finding| finding.goal_id == row.id)
+        .ok_or(GoalError::NotFound)?;
+    recorded((tx, state), caller, row, &space, finding).await
 }
 
 /// Reads a recorded finding with its check as it stands, as a repeated write answers.
@@ -890,6 +869,8 @@ pub(super) async fn recorded_many(
                 .ok_or(GoalError::NotFound)?;
             let reason = claim_reason(&claims, &row, &finding, (&board, &names), number)?;
             Ok(RecordedFinding {
+                namespace_id: finding.evidence_file_id.map(|_| row.tenant_id),
+                space_id: finding.evidence_file_id.map(|_| row.space_id),
                 finding: board.finding(&finding, &names)?,
                 check,
                 say: say(&board, &names, &row, (number, &finding), reason)?,
@@ -1218,15 +1199,6 @@ pub async fn start_finding_file(
         let detail = Message::verbatim("Only a person can attach a file.");
         return Err(invalid("file", detail));
     }
-    let (_space, row) = enter(
-        write,
-        caller,
-        target_check.target,
-        WriteOperation::AddFinding,
-    )
-    .await?;
-    let (number, worded) =
-        validate_attach_start(write, caller, &row, target_check.check, &input.finding).await?;
     let limit = write.state().settings().core.files.largest_file;
     if input.file.size > limit {
         return Err(AgentFileError::FileTooLarge {
@@ -1238,10 +1210,20 @@ pub async fn start_finding_file(
     }
     let person_sign_in = person_store_sign_in(caller)?;
     let store_id = Uuid::now_v7();
+    // Reserve before Core's first lock so the host's reservation lock order holds.
     write
         .check_store(caller, store_id, input.file.size)
         .await?
         .map_err(crate::SpaceAccessError::from)?;
+    let (_space, row) = enter(
+        write,
+        caller,
+        target_check.target,
+        WriteOperation::AddFinding,
+    )
+    .await?;
+    let (number, worded) =
+        validate_attach_start(write, caller, &row, target_check.check, &input.finding).await?;
     let attach_call = StoredAttachCall {
         check_id: worded.check_id,
         check_number: number,
@@ -1260,14 +1242,9 @@ pub async fn start_finding_file(
         (input.file.name, input.file.size, attach_json),
     )
     .await?;
-    build_goal_store(
-        write.handle(),
-        caller,
-        write.state(),
-        &row,
-        (&file, &version),
-    )
-    .await
+    goal_store_answer(write.handle(), caller, write.state(), (&file, &version))
+        .await
+        .map_err(Into::into)
 }
 
 async fn validate_attach_start(
@@ -1358,42 +1335,6 @@ async fn create_goal_store_rows(
         .await
         .map_err(AgentFileError::from)?;
     Ok((file, version))
-}
-
-async fn build_goal_store(
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    state: &LibraryState,
-    row: &space_goal::Model,
-    (file, version): (&space_agent_file::Model, &space_agent_file_version::Model),
-) -> Result<AgentFileStore, GoalError> {
-    let upload = goal_upload_address(handle, caller, file, version, state).await?;
-    let expires_at = wire_time(
-        version
-            .expires_at
-            .ok_or_else(|| anyhow::anyhow!("Missing store expiry"))?,
-    );
-    Ok(AgentFileStore::builder()
-        .id(version.id.to_string())
-        .key(format_key(KeyKind::File, file.number))
-        .short_link(short_link(
-            state.settings(),
-            LinkKind::File,
-            &file.link_token,
-        ))
-        .file_id(file.id.to_string())
-        .version(None)
-        .space_id(file.space_id.to_string())
-        .namespace_id(file.tenant_id.to_string())
-        .task_id(None)
-        .goal_id(Some(row.id.to_string()))
-        .check_id(file.check_id.map(|id| id.to_string()))
-        .upload(upload)
-        .declared_size(version.declared_size.unwrap_or_default() as u64)
-        .received(version.received.unwrap_or_default() as u64)
-        .expires_at(expires_at)
-        .task_title(None)
-        .build())
 }
 
 /// Verifies a goal attachment store can still land before reading or scanning its bytes.
@@ -1608,6 +1549,35 @@ fn stored_attach_call(
         .map_err(Into::into)
 }
 
+/// Ends a pending goal check store if its wording or state refusal still stands under the goal lock.
+pub(in crate::domain) async fn refuse_goal_store_if_pending(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (goal_id, file_id, store_id): (Uuid, Uuid, Uuid),
+) -> Result<Option<GoalError>, GoalError> {
+    let target = PursuitTarget {
+        path_space: None,
+        goal_id: &goal_id.to_string(),
+    };
+    let (_space, row) = enter(write, caller, target, WriteOperation::AddFinding).await?;
+    let (_parent, version) = lock_goal_store(write, caller, &row, (file_id, store_id)).await?;
+    if version.completed_at.is_some() || version.refused_at.is_some() {
+        write.finish_without_record();
+        return Ok(None);
+    }
+    let call = stored_attach_call(&version)?;
+    match check_goal_commit_ready(write, caller, &row, &call).await {
+        Ok(_) => {
+            write.finish_without_record();
+            Ok(None)
+        }
+        Err(refusal) => match refuse_goal_store(write, caller, &version, refusal).await? {
+            GoalFileCommit::Refused(error) => Ok(Some(error)),
+            GoalFileCommit::Committed(_) => Ok(None),
+        },
+    }
+}
+
 async fn refuse_goal_store(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1616,9 +1586,9 @@ async fn refuse_goal_store(
 ) -> Result<GoalFileCommit, GoalError> {
     let code = goal_refusal_code(&refusal);
     let values = json!({ "detail": refusal.message().english() });
-    cleanup_file_versions(
+    // Queue bytes without settling here; `end_store` settles the reservation once.
+    queue_version_bytes_for_deletion(
         write.transaction(),
-        write.entitlements(),
         from_ref(version),
         PurgeClass::Hour,
         SystemTime::now(),
@@ -1777,40 +1747,51 @@ pub async fn read_finding_or_store(
                         recorded((tx, state), caller, row, &space, finding).await?,
                     )));
                 }
-                let version = AgentFileVersionRepository::builder()
-                    .connection(tx)
-                    .build()
-                    .by_id(id, false)
-                    .await?
-                    .filter(|v| v.tenant_id == row.tenant_id && v.goal_id == Some(row.id))
-                    .ok_or(GoalError::NotFound)?;
-                let parent = AgentFileRepository::builder()
-                    .connection(tx)
-                    .build()
-                    .by_id(version.file_id)
-                    .await?
-                    .ok_or(GoalError::NotFound)?;
-                if version.completed_at.is_some() {
-                    let finding = GoalFindingRepository::builder()
-                        .connection(tx)
-                        .build()
-                        .by_evidence_file(row.tenant_id, parent.id)
-                        .await?
-                        .ok_or(GoalError::NotFound)?;
-                    return Ok(super::FindingStartResult::Finding(Box::new(
-                        recorded((tx, state), caller, row, &space, finding).await?,
-                    )));
-                }
-                if version.refused_at.is_some() {
-                    return Err(
-                        ended_store_error(&version, caller, &state.settings().catalogs).into(),
-                    );
-                }
-                check_store_owner_pub(caller, &version)?;
-                Ok(FindingStartResult::Store(
-                    build_goal_store(handle, caller, state, &row, (&parent, &version)).await?,
-                ))
+                read_goal_store_for_retry(handle, state, caller, (row, &space, id)).await
             },
         )
         .await
+}
+
+async fn read_goal_store_for_retry(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    (row, space, id): (space_goal::Model, &AuthorizedSpace, Uuid),
+) -> Result<FindingStartResult, GoalError> {
+    let tx = handle.transaction();
+    let version = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(id, false)
+        .await?
+        .filter(|v| v.tenant_id == row.tenant_id && v.goal_id == Some(row.id))
+        .ok_or(GoalError::NotFound)?;
+    let parent = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(version.file_id)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    if version.completed_at.is_some() {
+        let finding = GoalFindingRepository::builder()
+            .connection(tx)
+            .build()
+            .by_evidence_file(row.tenant_id, parent.id)
+            .await?
+            .ok_or(GoalError::NotFound)?;
+        return Ok(FindingStartResult::Finding(Box::new(
+            recorded((tx, state), caller, row, space, finding).await?,
+        )));
+    }
+    if version.refused_at.is_some() {
+        return Err(ended_store_error(&version, caller, &state.settings().catalogs).into());
+    }
+    check_store_owner_pub(caller, &version)?;
+    check_scopes(tx, &version).await?;
+    preflight_store_hold(handle, &version).await?;
+    part_open(&version, received(&version)?)?;
+    Ok(FindingStartResult::Store(
+        goal_store_answer(handle, caller, state, (&parent, &version)).await?,
+    ))
 }

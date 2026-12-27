@@ -1027,6 +1027,8 @@ pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
     refs
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(in crate::domain) struct GoalFileRegistration {
     pub(in crate::domain) tenant_id: Uuid,
     pub(in crate::domain) space_id: Uuid,

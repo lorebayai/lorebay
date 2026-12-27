@@ -414,3 +414,37 @@ async fn check_file_remove_checks_role_frees_quota_at_once_and_blocks_bytes() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn check_file_remove_refuses_archived_space() {
+    databases(async |f| {
+        let t = team(f).await;
+        let dana = signed_in(&t.dana);
+        start(f, &t, vec![pass_fail("Archived remove test")]).await;
+        with_streams(f, async |streams| {
+            let (store, _) = attach_and_commit(
+                &t.state,
+                streams,
+                &dana,
+                ("C-1", "proof.txt", b"hello".to_vec()),
+                1,
+            )
+            .await;
+            lorebay_core::archive_space(&t.state, &f.person, SPACE, true)
+                .await
+                .unwrap();
+            let at = FileAt {
+                space: SPACE,
+                file: &store.key,
+            };
+            let err = t
+                .state
+                .run_write(async |write| remove_file(write, &f.person, at.clone(), true).await)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), "space.archived");
+        })
+        .await;
+    })
+    .await;
+}
