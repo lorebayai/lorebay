@@ -420,6 +420,9 @@ The `spacing` tokens hold a 4px-based scale from `3xs` to `3xl`, then the
 fixed sizes of controls, rows, icons and regions, then the breakpoints.
 
 - Items in a group are `xs` apart, groups `lg` apart, sections `2xl` apart.
+- A value starts next to its label or right under it, and a headline figure
+  beside or under its title. Only a button stays at the end of a row. Tables
+  with column heads keep their columns.
 - Cards are padded `md`, dialogs `lg`.
 - Controls are `control-md` tall. Dense toolbars use `control-sm`, and the
   main action on welcome screens uses `control-lg`. Nothing clickable is
@@ -1207,8 +1210,8 @@ here.
   folder palette. The `knowledge-cover-*` and `knowledge-chart-*` colors
   belong to Knowledge folders and the entries read within them. A cover
   gives Entries, New when above zero, and Agent reads with 14 daily bars.
-  The facts sit under the name when the pane narrows. The cover text has
-  4.5:1 contrast and the bars 3:1 in both themes.
+  The facts sit under the name at every width, and the bars take the rest of
+  it. The cover text has 4.5:1 contrast and the bars 3:1 in both themes.
 - **Knowledge entry rows.** Use one row form for folders and entries. The
   page or book icon comes first, followed by the name and a folder's
   entry total. The single mark has one dot and one ink word in a fixed
@@ -1222,7 +1225,7 @@ here.
 - **Knowledge Byline.** Under the summary, give the approver's face with
   a check, name and approval date on the left. Its action gives the
   entry's provenance in a popover, or a sheet on a phone. The reads and
-  daily bars sit on the right, with the reads and task counts available
+  daily bars follow the author, with the reads and task counts available
   together. Use the latest colored bar to pick out one day.
 - **Object references.** Link the title with an `outline-strong` underline
   and use `primary` on fine-pointer hover. Include the key in the link's
@@ -1277,7 +1280,9 @@ here.
   Their headers scroll with the data. Mark tips open on pointer or focus,
   with inverse colors, and keyboard changes are instant. Stale figures mute
   marks and show their update age in words.
-  On All spaces, set the health marks to 20px and the ledger bars to 14px.
+  On All spaces, the takeaway takes its own line, with the goal scope and
+  totals together on the next. Set the health marks to 20px and the ledger
+  bars to 14px.
   Align each space’s bar with the health column and place the exact named
   counts beneath it. On a phone, stack identity, health and people in that
   order within the row.
@@ -1965,8 +1970,8 @@ here.
   the tray's heading and a single header action beside the heading
   when present. In Profile, the 64px portrait and name lead the card,
   and one field editor at a time opens in its row. Profile rows use a
-  56px minimum height and align label, value and action. Long email
-  values can move beneath their label and action on a phone.
+  56px minimum height and align label, value and action. On a phone the
+  value sits under its label and the action stays at the end.
 - **Reading preferences.** Motion and text size segments keep the widths
   their labels need. On phones and touch screens the segments are at least
   44px high and can wrap onto another line.
@@ -1978,8 +1983,11 @@ here.
   with Back. A namespace's index adds Requests waiting on you; the Inbox
   row carries its count and chevron.
 - **Settings rows.** A row aligns its label, current value and action in three
-  columns. Side panels, sentence-length values and containers up to 560px wide
-  put the value under the label. Up to 280px, the action moves below the value.
+  columns. A card's rows share a label column as wide as its longest label,
+  and a label past 40% of the card wraps. Side panels, sentence-length values
+  and containers up to 560px wide put the value under the label, and profile
+  and sign-in rows do so up to 440px. On a phone every row action is a text
+  button at least 44px high. Up to 280px, the action moves below the value.
   An unavailable action gives a reason with a lock, and an empty collection
   gives a single row with an action to add. A wrapped profile value aligns
   its first line with the label and action. Save feedback appears beside
