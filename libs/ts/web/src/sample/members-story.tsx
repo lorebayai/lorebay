@@ -70,7 +70,7 @@ import { SpaceLedger, type DirectorySpace } from "@lorebay/ui/space-card";
 import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { mountedStoryFrame, SampleAppFrame } from "./frame-search";
 import { member, person, roleCapExample, world } from "@lorebay/ui/story-data";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { DirectoryStory } from "./directory-story";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import {
@@ -174,19 +174,13 @@ export const foundMember = world.worstCase.long;
 export const foundMemberNote = `${foundMember.name} is already in ${world.org.name}.`;
 
 export function FoundMemberFill() {
-  const { text, phone, pick } = useAddPeopleForm();
+  const { text, pick } = useAddPeopleForm();
+  useEffect(() => {
+    if (text === foundMember.email) pick(foundMember.id, foundMemberNote);
+  }, [text, pick]);
   return (
     <AddPeopleAction>
-      <Button
-        type="button"
-        size={phone ? "touch" : "lg"}
-        disabled={text !== foundMember.email}
-        onClick={() => {
-          pick(foundMember.id, foundMemberNote);
-        }}
-      >
-        <SlotPlaceholder name="addPeopleOutside" />
-      </Button>
+      <SlotPlaceholder name="addPeopleOutside" />
     </AddPeopleAction>
   );
 }

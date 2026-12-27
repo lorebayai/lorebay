@@ -45,7 +45,7 @@ export interface SlotLimit {
   readonly set_by: string;
 }
 
-/** Add people's state while the typed name matches nobody in the namespace; `space` is the space's ID. */
+/** Add people's state for an outside lookup or a pending Host pick. `space` is the space's ID. */
 export interface AddPeopleForm {
   readonly text: string;
   readonly space: string;

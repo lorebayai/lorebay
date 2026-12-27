@@ -162,11 +162,12 @@ export function AddPeople({
   const form = useId();
   const searchInput = useRef<HTMLInputElement>(null);
   const hadFill = useRef(false);
-  const [{ name, revision, id, note }, setPerson] = useState({
+  const [{ name, revision, id, note, pickedByHost }, setPerson] = useState({
     name: initialName ?? "",
     revision: 0,
     id: initialId ?? "",
     note: undefined as string | undefined,
+    pickedByHost: false,
   });
   const [role, setRole] = useState<SpaceRole>();
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
@@ -181,7 +182,7 @@ export function AddPeople({
     (personId, note) => {
       setPerson((current) =>
         current.revision === revision
-          ? { ...current, id: personId, note }
+          ? { ...current, id: personId, note, pickedByHost: true }
           : current,
       );
     },
@@ -212,7 +213,9 @@ export function AddPeople({
     space: `\u2068${space}\u2069`,
   });
   const outside =
-    normalized !== "" && !selected && (id !== "" || matched.length === 0);
+    normalized !== "" && !selected && (pickedByHost || matched.length === 0);
+  const choosePerson =
+    matched.length > 1 || (matched.length === 1 && !selected && !pickedByHost);
   const hasFill =
     typeof addPeopleOutside === "function" || filled(addPeopleOutside);
   const canAdd = Boolean(selected && !already && effectiveRole);
@@ -303,6 +306,7 @@ export function AddPeople({
                   Number(name.trim() !== current.name.trim()),
                 id: "",
                 note: undefined,
+                pickedByHost: false,
               }));
               setRole(undefined);
             }}
@@ -312,15 +316,16 @@ export function AddPeople({
             }
           />
         </Field>
-        {matched.length > 1 && (
+        {choosePerson && (
           <FormSelect
             label={t("web.spaceManage.addPeople.personLabel")}
-            value={id}
+            value={selected ? id : ""}
             onChange={(next) => {
               setPerson((current) => ({
                 ...current,
                 id: next,
                 note: undefined,
+                pickedByHost: false,
               }));
               setRole(undefined);
             }}

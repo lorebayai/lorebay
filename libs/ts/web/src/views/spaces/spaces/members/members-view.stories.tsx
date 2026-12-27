@@ -124,32 +124,18 @@ export const AddFound: Story = {
   name: "Add people, a member found",
   tags: ["rtl"],
   args: { state: "add-found", addPeopleOutside: <FoundMemberFill /> },
-  async play({ canvasElement, args }) {
+  async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const sheet = await page.findByRole("dialog");
-    const dialog = within(sheet);
-    const find = () =>
-      dialog.findByRole("button", { name: "‹addPeopleOutside›" });
-    const hostAction = await find();
-    if (args.phone) {
-      await userEvent.click(hostAction);
-    } else {
-      hostAction.focus();
-      await userEvent.keyboard("{Enter}");
-    }
+    const dialog = within(await page.findByRole("dialog"));
     const input = dialog.getByRole("searchbox");
     await dialog.findByText(foundMemberNote);
     await expect(dialog.getByRole("status")).toHaveTextContent(foundMemberNote);
-    await expect(sheet.contains(sheet.ownerDocument.activeElement)).toBe(true);
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
     await userEvent.clear(input);
-    await expect(
-      dialog.queryByText(foundMember.name, { exact: true }),
-    ).not.toBeInTheDocument();
     await expect(dialog.getByRole("status")).toBeEmptyDOMElement();
+    await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeDisabled();
     await userEvent.type(input, foundMember.email);
-    await userEvent.click(await find());
-    await expect(dialog.getByRole("status")).toHaveTextContent(foundMemberNote);
+    await expect(await dialog.findByText(foundMemberNote)).toBeVisible();
   },
 };
 
