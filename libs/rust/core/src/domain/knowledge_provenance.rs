@@ -28,6 +28,37 @@ use crate::repository::{
 };
 use crate::{Caller, CallerError, LibraryState, OperationHandle, RequestAudience};
 
+#[derive(Clone, Debug, Default)]
+pub(super) struct VersionParty {
+    pub authors: BTreeSet<Uuid>,
+    pub author_agents: HashMap<Uuid, BTreeSet<Uuid>>,
+    pub second_party: bool,
+}
+
+impl VersionParty {
+    pub fn contains_person(&self, person_id: Uuid) -> bool {
+        self.authors.contains(&person_id)
+    }
+
+    pub fn person_has_agent(&self, person_id: Uuid) -> bool {
+        self.author_agents
+            .get(&person_id)
+            .is_some_and(|agents| !agents.is_empty())
+    }
+}
+
+/// Who last marked the version in force up to date and when.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeMarkSummary {
+    pub by: PersonRequestPerson,
+    /// When the mark was recorded, in milliseconds since the epoch.
+    pub at: i64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_party_mark: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KnowledgePutBackChange {
@@ -64,6 +95,10 @@ pub struct KnowledgeProvenance {
     pub channel_values: Map<String, Value>,
     /// Says that the approver approved their own or their own agent's change.
     pub mark: Option<String>,
+    /// Latest up-to-date mark on this version, populated on current-version entry reads.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marked_up_to_date: Option<KnowledgeMarkSummary>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub put_back: Option<KnowledgePutBack>,
@@ -303,6 +338,7 @@ impl Lookups {
                 channel_code: None,
                 channel_values: Map::new(),
                 mark: None,
+                marked_up_to_date: None,
                 put_back: None,
                 taken_back: None,
                 removed_by: None,
@@ -333,6 +369,7 @@ impl Lookups {
                 .map(DecisionChannel::values)
                 .unwrap_or_default(),
             mark,
+            marked_up_to_date: None,
             put_back: None,
             taken_back: None,
             removed_by: None,
@@ -392,33 +429,12 @@ impl Lookups {
     }
 
     fn relay(&self, source: &ProvenanceSource) -> Option<&space_request_relay::Model> {
-        self.relays.iter().find(|relay| {
-            relay.knowledge_id == Some(source.knowledge_id) && relay.version == Some(source.version)
-        })
+        find_relay(&self.relays, source)
     }
 
     /// The changes that made this version: the one its relay names, or else the approved ones.
     fn applied(&self, request: Uuid, source: &ProvenanceSource) -> Vec<&ProposalRequester> {
-        let rows = self
-            .proposals
-            .iter()
-            .filter(|row| row.request_id == request && row.knowledge_id == source.knowledge_id);
-        if let Some(id) = self.relay(source).and_then(|relay| relay.proposal_id) {
-            return rows.filter(|row| row.id == id).collect();
-        }
-        // A change is approved only onto the version it was written for; a new entry has none.
-        let (changes, creations): (Vec<_>, Vec<_>) = rows
-            .filter(|row| row.status == "approved")
-            .filter(|row| {
-                row.base_version
-                    .is_none_or(|base| base.checked_add(1) == Some(source.version))
-            })
-            .partition(|row| row.base_version.is_some());
-        if changes.is_empty() {
-            creations
-        } else {
-            changes
-        }
+        applied_proposals(&self.proposals, &self.relays, request, source)
     }
 
     fn writer(
@@ -610,4 +626,120 @@ async fn read_lookups(
         proposals,
         relays,
     })
+}
+
+fn find_relay<'a>(
+    relays: &'a [space_request_relay::Model],
+    source: &ProvenanceSource,
+) -> Option<&'a space_request_relay::Model> {
+    relays.iter().find(|relay| {
+        relay.knowledge_id == Some(source.knowledge_id) && relay.version == Some(source.version)
+    })
+}
+
+/// The changes that made this version: the one its relay names, or else the approved ones.
+fn applied_proposals<'a>(
+    proposals: &'a [ProposalRequester],
+    relays: &[space_request_relay::Model],
+    request: Uuid,
+    source: &ProvenanceSource,
+) -> Vec<&'a ProposalRequester> {
+    let rows = proposals
+        .iter()
+        .filter(|row| row.request_id == request && row.knowledge_id == source.knowledge_id);
+    if let Some(id) = find_relay(relays, source).and_then(|relay| relay.proposal_id) {
+        return rows.filter(|row| row.id == id).collect();
+    }
+    // A change is approved only onto the version it was written for; a new entry has none.
+    let (changes, creations): (Vec<_>, Vec<_>) = rows
+        .filter(|row| row.status == "approved")
+        .filter(|row| {
+            row.base_version
+                .is_none_or(|base| base.checked_add(1) == Some(source.version))
+        })
+        .partition(|row| row.base_version.is_some());
+    if changes.is_empty() {
+        creations
+    } else {
+        changes
+    }
+}
+
+/// Computes each version's authoring party and whether a second party already approved it.
+pub(super) async fn version_parties(
+    transaction: &DatabaseTransaction,
+    sources: &[ProvenanceSource],
+) -> anyhow::Result<Vec<VersionParty>> {
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let decided = sources.iter().filter_map(|source| {
+        let request = source.request_id?;
+        Some((request, (source.knowledge_id, source.version)))
+    });
+    let (request_ids, pairs): (Vec<_>, Vec<_>) = decided.unzip();
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&request_ids)
+        .await?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .requesters(&request_ids)
+        .await?;
+    let relays = RequestRelayRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_knowledge_pairs(&pairs)
+        .await?;
+    let by_request: HashMap<Uuid, &request::Model> =
+        requests.iter().map(|row| (row.id, row)).collect();
+    Ok(sources
+        .iter()
+        .map(|source| party_for_source(&by_request, &proposals, &relays, source))
+        .collect())
+}
+
+fn party_for_source(
+    requests: &HashMap<Uuid, &request::Model>,
+    proposals: &[ProposalRequester],
+    relays: &[space_request_relay::Model],
+    source: &ProvenanceSource,
+) -> VersionParty {
+    let request = source
+        .request_id
+        .and_then(|id| requests.get(&id).copied())
+        .filter(|_| source.takes_back.is_none());
+    let Some(request) = request else {
+        return VersionParty {
+            authors: BTreeSet::from([source.applied_by]),
+            author_agents: HashMap::new(),
+            second_party: false,
+        };
+    };
+    if request.reverses_decision.is_some() {
+        return VersionParty {
+            authors: BTreeSet::new(),
+            author_agents: HashMap::new(),
+            second_party: true,
+        };
+    }
+    let applied = applied_proposals(proposals, relays, request.id, source);
+    let mut authors = BTreeSet::new();
+    let mut author_agents: HashMap<Uuid, BTreeSet<Uuid>> = HashMap::new();
+    for row in applied {
+        authors.insert(row.requested_by);
+        if let Some(agent_id) = row.requester_agent_id {
+            author_agents
+                .entry(row.requested_by)
+                .or_default()
+                .insert(agent_id);
+        }
+    }
+    VersionParty {
+        second_party: !authors.contains(&source.applied_by),
+        authors,
+        author_agents,
+    }
 }

@@ -55,6 +55,8 @@
   align-items: center;
   gap: var(--space-sm);
   padding: 0;
+  border-radius: 0;
+  background: none;
 }
 
 .approval[data-focused] .approvalTerms strong {

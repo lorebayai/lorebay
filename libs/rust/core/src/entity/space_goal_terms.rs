@@ -39,6 +39,7 @@ pub struct Model {
     pub gates: Json,
     pub reopened_from_achieved: bool,
     pub made_by_person_id: Uuid,
+    pub decision_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub made_channel: String,
     pub made_at: DateTimeWithTimeZone,

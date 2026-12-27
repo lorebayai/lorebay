@@ -24,7 +24,14 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Textarea } from "@lorebay/ui/textarea";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import type { SplitDecisionLayout } from "./action-row";
 import css from "./decision-view.module.css";
 
@@ -265,6 +272,7 @@ export function ReasonForm({
   confirmation,
   dialog,
   dialogShell,
+  footer: Footer,
   overlay,
   focused,
   compactTaskKey,
@@ -291,6 +299,8 @@ export function ReasonForm({
   confirmation?: { blockedLabel: string; tone?: "danger" };
   dialog?: boolean;
   dialogShell?: boolean;
+  /** Draws the actions in place of the form's own row, still inside the form. */
+  footer?: ComponentType<{ children: ReactNode }>;
   overlay?: boolean;
   focused?: FocusedReason;
   compactTaskKey?: string;
@@ -398,38 +408,42 @@ export function ReasonForm({
         )}
     </Button>
   );
-  const actions =
-    dialog && dialogShell ? (
-      <>
-        {submit}
-        {safe}
-      </>
-    ) : confirmation || dialog || overlay ? (
-      <DialogFooter
-        className={
-          confirmation
-            ? css.confirmationActions
-            : overlay
-              ? css.overlayActions
-              : css.dialogActions
-        }
-        data-phone={phone || undefined}
-      >
-        {submit}
-        {safe}
-      </DialogFooter>
-    ) : (
-      <div
-        className={css.actions}
-        data-pair
-        data-stacked={stacked || undefined}
-        data-fill={fill || undefined}
-        data-sticky={stickyFooter || undefined}
-      >
-        {submit}
-        {safe}
-      </div>
-    );
+  const actions = Footer ? (
+    <Footer>
+      {submit}
+      {safe}
+    </Footer>
+  ) : dialog && dialogShell ? (
+    <>
+      {submit}
+      {safe}
+    </>
+  ) : confirmation || dialog || overlay ? (
+    <DialogFooter
+      className={
+        confirmation
+          ? css.confirmationActions
+          : overlay
+            ? css.overlayActions
+            : css.dialogActions
+      }
+      data-phone={phone || undefined}
+    >
+      {submit}
+      {safe}
+    </DialogFooter>
+  ) : (
+    <div
+      className={css.actions}
+      data-pair
+      data-stacked={stacked || undefined}
+      data-fill={fill || undefined}
+      data-sticky={stickyFooter || undefined}
+    >
+      {submit}
+      {safe}
+    </div>
+  );
   const fields = (
     <form
       id={children ? formId : undefined}

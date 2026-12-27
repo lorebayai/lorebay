@@ -137,6 +137,7 @@ function entryFromListItem(item: KnowledgeListItem): Entry | undefined {
   if (!slug) return undefined;
   return {
     id: item.id,
+    key: item.key,
     slug,
     canonicalPath: segments.slice(0, -1),
     name: item.name,
@@ -236,6 +237,7 @@ export function projectEntry(
   const slug = segments.at(-1) ?? entry.key;
   return {
     id: entry.id,
+    key: entry.key,
     slug,
     canonicalPath: segments.slice(0, -1),
     changedAt: entry.provenance?.put_back?.at ?? entry.provenance?.at,

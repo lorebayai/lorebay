@@ -518,7 +518,8 @@ async fn resolve_outside_account_by_id(
     account: account::Model,
     name: &str,
 ) -> Result<ResolvedTarget, PersonAddError> {
-    if is_deleting(tx, account.id).await?
+    if super::sign_up::unconfirmed(&account)
+        || is_deleting(tx, account.id).await?
         || is_unfinished_account(tx, &account, UnfinishedScope::AnyOrg).await?
     {
         return Err(PersonAddError::NotFound);

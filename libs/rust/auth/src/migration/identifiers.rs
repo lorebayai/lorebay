@@ -26,6 +26,7 @@ pub(super) enum AgentSignIn {
     Kind,
     LastUsedAt,
     OauthClientId,
+    PluginOfferPending,
     Posts,
     PostsSource,
     RedirectUri,
@@ -435,6 +436,7 @@ pub(crate) enum AccountLink {
     CreatedAt,
     ExpiresAt,
     Purpose,
+    SignUpHash,
     Table,
     UpdatedAt,
 }

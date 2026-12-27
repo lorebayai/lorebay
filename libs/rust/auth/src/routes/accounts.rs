@@ -7,29 +7,33 @@ use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, TenantKind, TenantSlug, tenant_slug_availability};
-use lorebay_database::begin_read;
+use lorebay_database::{DatabaseTimeout, begin_read};
 use lorebay_http::{
-    ClientIp, RequestLanguage, check_idempotency_headers, feature_unsupported, malformed,
-    validation_failed,
+    ClientIp, RequestLanguage, WriteOutcome, check_idempotency_headers, feature_unsupported,
+    malformed, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{Secret, Surface};
-use sea_orm::{DbErr, SqlErr};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use tokio::time::{Instant, sleep_until, timeout_at};
 use utoipa::ToSchema;
 
-use super::sessions::{CreateSessionResponse, device_headers};
+use super::sessions::{CreatedAccountSession, device_headers};
 use crate::PasswordSettings;
 use crate::bot_check::verify_bot_check;
-use crate::database_accounts::{password_rule, prepare_password};
+use crate::database_accounts::{
+    password_rule, prepare_password, recovery_window as response_window,
+};
 use crate::domain::profile::{validate_name, validate_time_zone};
 use crate::domain::session::retry_at;
 use crate::domain::sign_up::{
-    SignUp, SignUpDetails, SignUpError, check_link, check_policy, confirmed_address_in_use, sign_up,
+    SignUp, SignUpDetails, SignUpError, address_conflict, check_link, confirmed_address_in_use,
+    policy, sign_up,
 };
+use crate::domain::{sign_up_discard, sign_up_email};
 use crate::me::profile::{attach_username_suggestion, profile_problem, username_input_problem};
 use crate::oauth::no_store_headers;
 use crate::problem::{
@@ -56,10 +60,9 @@ pub(crate) struct CreateAccountRequest {
     _bot_check: Option<Secret<String>>,
     #[schema(value_type = Option<String>)]
     code: Option<Secret<String>>,
-    /// Receipt of an earlier sign-up. Accepted without replacing an account.
-    #[serde(rename = "replaces")]
+    /// Receipt of an earlier unconfirmed sign-up to discard.
     #[schema(value_type = Option<String>)]
-    _replaces: Option<Secret<String>>,
+    replaces: Option<Secret<String>>,
 }
 
 #[derive(Deserialize)]
@@ -70,17 +73,20 @@ struct SignUpChallenge {
 
 #[derive(Serialize, ToSchema)]
 struct CreateAccountResponse {
+    outcome: WriteOutcome,
     email: String,
     email_confirmation: EmailConfirmation,
     #[schema(value_type = String)]
     sign_up: Secret<String>,
     #[serde(flatten)]
-    session: CreateSessionResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session: Option<CreatedAccountSession>,
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum EmailConfirmation {
+    LinkSent,
     NotNeeded,
 }
 
@@ -88,7 +94,7 @@ enum EmailConfirmation {
     post,
     path = "/v1/me/account",
     operation_id = "create_account",
-    description = "Create a database account with a live setup link and start its browser session. With a code, the sign_in surface applies. Without a code, the sign_up surface applies.",
+    description = "Create an account and send its confirmation link. A live setup link starts its browser session at once. With a code, the sign_in surface applies. Without a code, the sign_up surface applies.",
     security(()),
     params(("Lorebay-Device" = String, Header, description = "One 256-bit device identifier encoded as unpadded base64url")),
     request_body = CreateAccountRequest,
@@ -116,46 +122,118 @@ pub(crate) async fn create(
 ) -> Result<Response, AuthProblem> {
     let headers = request.headers().clone();
     let request = read_sign_up_request(&state, address, &headers, request).await?;
-    let code = request.code.as_ref().ok_or_else(sign_up_not_allowed)?;
+    let code = request.code.as_ref();
+    if code.is_none() && !state.account_store().capabilities().confirmation_link {
+        return Err(sign_up_not_allowed().into());
+    }
     limit_sign_up(&state, address).await?;
 
-    let code_hash = state
-        .identity
-        .hash_key
-        .keyed_hash(CODE_LABEL, code.expose());
+    let code_hash = code.map(|code| {
+        state
+            .identity
+            .hash_key
+            .keyed_hash(CODE_LABEL, code.expose())
+    });
     let email = normalized_address(&request.email).map(|email| {
         let key = address_key(&state.identity.hash_key, &email);
         (email, key)
     });
-    let details = read_sign_up(&state, &request, code, &code_hash, email).await?;
+    let details = read_sign_up(&state, &request, code, code_hash.as_deref(), email).await?;
+    let email = details.email.clone();
     let device = device_headers(&headers)?;
     let password = prepare_password(&state, None, request.password)
         .await
         .map_err(anyhow::Error::from)?;
     let mut receipt = [0; 32];
     getrandom::fill(&mut receipt).map_err(anyhow::Error::from)?;
-    let signup = SignUp {
-        details,
-        code,
-        code_hash,
-        password,
-        device,
-        language_detected: language.and_then(|Extension(language)| language.asked),
+    let receipt = URL_SAFE_NO_PAD.encode(receipt);
+    let (session, confirmation) = if let (Some(code), Some(code_hash)) = (code, code_hash) {
+        let signup = SignUp {
+            details,
+            code,
+            code_hash,
+            replaces: request.replaces.as_ref(),
+            password,
+            device,
+            language_detected: language.and_then(|Extension(language)| language.asked),
+        };
+        let (session, sent) = sign_up(&state, &signup)
+            .await
+            .map_err(|error| sign_up_problem(error, &state, signup.details.username.as_str()))?;
+        (Some(session.into()), sent)
+    } else {
+        open_account(
+            &state,
+            (details, password),
+            &receipt,
+            request.replaces,
+            language.and_then(|Extension(language)| language.asked),
+        )
+        .await?;
+        (None, true)
     };
-    let session = sign_up(&state, &signup)
-        .await
-        .map_err(|error| sign_up_problem(error, &state, signup.details.username.as_str()))?;
-    Ok((
+    Ok(account_created(email, receipt, session, confirmation))
+}
+
+fn account_created(
+    email: String,
+    receipt: String,
+    session: Option<CreatedAccountSession>,
+    confirmation: bool,
+) -> Response {
+    (
         StatusCode::CREATED,
         no_store_headers(),
         Json(CreateAccountResponse {
-            email: signup.details.email,
-            email_confirmation: EmailConfirmation::NotNeeded,
-            sign_up: Secret::from(URL_SAFE_NO_PAD.encode(receipt)),
-            session: session.into(),
+            outcome: WriteOutcome::Done,
+            email,
+            email_confirmation: if confirmation {
+                EmailConfirmation::LinkSent
+            } else {
+                EmailConfirmation::NotNeeded
+            },
+            sign_up: Secret::from(receipt),
+            session,
         }),
     )
-        .into_response())
+        .into_response()
+}
+
+async fn open_account(
+    state: &AuthState,
+    (details, password): (SignUpDetails, crate::PreparedPassword),
+    receipt: &str,
+    replaces: Option<Secret<String>>,
+    detected: Option<lorebay_messages::Locale>,
+) -> Result<(), AuthProblem> {
+    let deadline = Instant::now()
+        + response_window(
+            state.database.write_time(),
+            state.settings.quick_request_timeout,
+        );
+    let task_state = state.clone();
+    let username = details.username.clone();
+    let receipt = receipt.to_owned();
+    let task = tokio::spawn(async move {
+        sign_up_email::open(
+            &task_state,
+            sign_up_email::OpenSignUp {
+                details: &details,
+                password: &password,
+                receipt: &receipt,
+                replaces: replaces.as_ref(),
+                language: detected,
+            },
+            deadline,
+        )
+        .await
+    });
+    let outcome = timeout_at(deadline, task).await;
+    sleep_until(deadline).await;
+    outcome
+        .map_err(|_| anyhow::Error::from(DatabaseTimeout))?
+        .map_err(anyhow::Error::from)?
+        .map_err(|error| sign_up_problem(error, state, username.as_str()))
 }
 
 async fn read_sign_up_request(
@@ -204,7 +282,6 @@ fn require_database_sign_up(state: &AuthState) -> Result<(), AuthProblem> {
     if state.identity.database_accounts.is_none()
         || !capabilities.features.contains(&AccountFeature::SignUp)
         || store.flow_mode(AccountFlow::SignUp) != Some(FlowMode::Run)
-        || capabilities.confirmation_link
     {
         return Err(feature_unsupported("sign_up").into());
     }
@@ -214,40 +291,65 @@ fn require_database_sign_up(state: &AuthState) -> Result<(), AuthProblem> {
 async fn read_sign_up(
     state: &AuthState,
     request: &CreateAccountRequest,
-    code: &Secret<String>,
-    code_hash: &str,
+    code: Option<&Secret<String>>,
+    code_hash: Option<&str>,
     address: Option<(String, String)>,
 ) -> Result<SignUpDetails, AuthProblem> {
     let read = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let link = SetupLinkRepository::builder()
-        .connection(&read)
-        .build()
-        .by_code_hash(code_hash)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let link = match code_hash {
+        Some(hash) => SetupLinkRepository { connection: &read }
+            .by_code_hash(hash)
+            .await
+            .map_err(anyhow::Error::from)?,
+        None => None,
+    };
     let key = address.as_ref().map(|(_, key)| key.as_str());
     let problem = |error| sign_up_problem(error, state, &request.username);
-    check_link(state, link, key).map_err(problem)?;
+    let may_discard = if code.is_some() {
+        check_link(state, link, key)
+            .map_err(problem)?
+            .email_key
+            .is_some()
+    } else {
+        true
+    };
     if let Some((email, _)) = &address {
-        check_policy(state, &read, email, code)
-            .await
-            .map_err(problem)?;
+        policy(state, &read, email, code).await.map_err(problem)?;
     }
     let email_taken = match key {
-        Some(key) => confirmed_address_in_use(&read, key).await?,
-        None => false,
+        Some(key) if code.is_some() => confirmed_address_in_use(&read, key).await?,
+        _ => false,
     };
-    let details = match validate_details(request, address, (email_taken, &state.settings.password))
-    {
-        Ok(details) => details,
+    let details = validate_read_details(state, &read, request, address, email_taken).await?;
+    check_sign_up_username(
+        state,
+        &read,
+        &details,
+        may_discard.then_some(details.email_key.as_str()),
+        request.replaces.as_ref(),
+    )
+    .await?;
+    read.commit().await.map_err(anyhow::Error::from)?;
+    Ok(details)
+}
+
+async fn validate_read_details(
+    state: &AuthState,
+    read: &sea_orm::DatabaseTransaction,
+    request: &CreateAccountRequest,
+    address: Option<(String, String)>,
+    email_taken: bool,
+) -> Result<SignUpDetails, AuthProblem> {
+    match validate_details(request, address, (email_taken, &state.settings.password)) {
+        Ok(details) => Ok(details),
         Err(problem) => {
             if TenantSlug::try_from(request.username.clone()).is_err() {
                 let name = request.name.trim();
                 let name = (!name.is_empty()).then_some(name);
                 return Err(attach_username_suggestion(
-                    &read,
+                    read,
                     &request.username,
                     name,
                     problem,
@@ -255,11 +357,25 @@ async fn read_sign_up(
                 )
                 .await);
             }
-            return Err(problem);
+            Err(problem)
         }
-    };
+    }
+}
+
+async fn check_sign_up_username(
+    state: &AuthState,
+    read: &sea_orm::DatabaseTransaction,
+    details: &SignUpDetails,
+    discard_key: Option<&str>,
+    replaces: Option<&Secret<String>>,
+) -> Result<(), AuthProblem> {
+    let discards = sign_up_discard::candidates(state, read, discard_key, replaces).await?;
+    let owner = sign_up_discard::username_owner(read, details.username.as_str()).await?;
+    if owner.is_some_and(|owner| discards.contains(&owner.id)) {
+        return Ok(());
+    }
     let available = tenant_slug_availability(
-        &read,
+        read,
         &details.username,
         TenantKind::Personal,
         state.library.settings().core.new_name_tries,
@@ -273,8 +389,7 @@ async fn read_sign_up(
             details.username.as_str(),
         ));
     }
-    read.commit().await.map_err(anyhow::Error::from)?;
-    Ok(details)
+    Ok(())
 }
 
 fn validate_details(
@@ -343,10 +458,7 @@ fn sign_up_problem(error: SignUpError, state: &AuthState, username: &str) -> Aut
 }
 
 fn account_problem(error: anyhow::Error, state: &AuthState, username: &str) -> AuthProblem {
-    if let Some(SqlErr::UniqueConstraintViolation(detail)) =
-        error.downcast_ref::<DbErr>().and_then(DbErr::sql_err)
-        && (detail.contains("account_email_key_key") || detail.contains("account.email_key"))
-    {
+    if address_conflict(&error) {
         return validation_failed(vec![email_in_use()]).into();
     }
     match error.downcast::<TenantError>() {
@@ -363,7 +475,7 @@ fn email_in_use() -> InvalidField {
         .build()
 }
 
-async fn limit_sign_up(state: &AuthState, address: IpAddr) -> Result<(), AuthProblem> {
+pub(super) async fn limit_sign_up(state: &AuthState, address: IpAddr) -> Result<(), AuthProblem> {
     match check_rate_limit(
         state.identity.rate_limits.as_ref(),
         &state.identity.address_limit_key(SIGN_UP_PREFIX, address),

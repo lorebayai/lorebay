@@ -772,6 +772,10 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
         )
         .route("/v1/me/password", lorebay_auth::password_route())
         .route("/v1/me/recovery-links", lorebay_auth::recovery_link_route())
+        .route(
+            "/v1/me/account/confirmation-links",
+            lorebay_auth::confirmation_link_route(),
+        )
         .merge(Router::new().nest(
             "/v1",
             without_exit_codes(gate(

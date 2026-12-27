@@ -1026,6 +1026,7 @@ function KnowledgeLibrary(
       data-phone-content-scroll={phone || undefined}
       data-knowledge-view=""
       data-space-page={props.spacePageLayout || undefined}
+      data-page-column={props.spacePageLayout ? "wide" : "library"}
       data-entry-workflow={
         props.entryEditor ? "edit" : props.entryHistory ? "history" : undefined
       }

@@ -4,6 +4,7 @@ use axum::http::{HeaderValue, Method, request::Parts};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
+use lorebay_core::TaskPluginOfferHint;
 
 use crate::address::{address_slug, address_target};
 use crate::error::not_found_response;
@@ -47,6 +48,7 @@ async fn handle(State(state): State<McpState>, request: Request) -> Response {
             None => not_found_response(),
         };
     }
+    parts.extensions.insert(TaskPluginOfferHint::default());
     let caller = match verify_call(&state, &mut parts).await {
         Ok(caller) => caller,
         Err(response) => return response,

@@ -31,6 +31,7 @@ use crate::domain::account_change::read_personal_slug;
 use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
 use crate::domain::primary_key;
+use crate::domain::sign_up::unconfirmed;
 use crate::domain::stored::require_stored_id;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_person, setup_link, setup_link_confirm};
@@ -109,6 +110,9 @@ pub async fn preview_add_person(
         .await?;
     check_account_deletion(tx, request.account_id).await?;
     let account = account.ok_or(SetupLinkError::NotFound)?;
+    if unconfirmed(&account) {
+        return Err(SetupLinkError::NotFound);
+    }
     let link = SetupLinkRepository { connection: tx }
         .by_id(request.link)
         .await?
@@ -494,7 +498,9 @@ pub(super) async fn lock_account(
     .lock_for_no_key_update(account_id)
     .await?;
     check_account_deletion(transaction, account_id).await?;
-    account.ok_or(SetupLinkError::NotFound)
+    account
+        .filter(|account| !unconfirmed(account))
+        .ok_or(SetupLinkError::NotFound)
 }
 
 async fn check_account_deletion(

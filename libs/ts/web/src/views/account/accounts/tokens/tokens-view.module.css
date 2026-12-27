@@ -5,6 +5,17 @@
   min-inline-size: 0;
 }
 
+.page[data-page-empty] .toolbar {
+  justify-content: center;
+}
+
+.page[data-page-empty] .groups header,
+.page[data-page-empty] .empty,
+.page[data-page-empty] .agents,
+.page[data-page-empty] .feedback {
+  text-align: center;
+}
+
 .flatTray.flatTray {
   padding: 0;
   border-radius: 0;

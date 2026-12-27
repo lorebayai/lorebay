@@ -408,8 +408,18 @@ pub async fn delete_personal_namespace(
     .await
 }
 
+/// Discards an unconfirmed sign-up's namespace and frees its username; the Host first locks and checks the account.
+pub async fn discard_personal_namespace(
+    write: &mut Write<'_>,
+    tenant_id: &str,
+    registry: &ErasureRegistry,
+) -> Result<ErasureRecord, TenantError> {
+    delete_tenant_with_target(write, None, tenant_id, DeletionTarget::Discard, registry).await
+}
+
 #[derive(Clone, Copy)]
 enum DeletionTarget {
+    Discard,
     Guarded(TenantKind),
     PersonalNamespace,
 }
@@ -455,6 +465,13 @@ async fn delete_tenant_with_target(
                 .forget_tenant(tenant.id)
                 .await?;
         }
+        if matches!(target, DeletionTarget::Discard) {
+            TenantSlugRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .delete_tenant(tenant.id)
+                .await?;
+        }
         write.record(
             WriteOperation::DeleteTenant,
             tenant_id,
@@ -465,7 +482,7 @@ async fn delete_tenant_with_target(
     }
     let class = match target {
         DeletionTarget::Guarded(_) => PurgeClass::Day,
-        DeletionTarget::PersonalNamespace => PurgeClass::Hour,
+        DeletionTarget::PersonalNamespace | DeletionTarget::Discard => PurgeClass::Hour,
     };
     delete_tenant_retained_state(write, tenant.id).await?;
     erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await

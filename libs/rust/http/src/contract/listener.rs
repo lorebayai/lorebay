@@ -361,15 +361,43 @@ async fn bound_request(mut request: Request, next: Next) -> Response {
     with_deadlines(request, |request| next.run(request)).await
 }
 
+/// Time left for a handler's response once the request body has been read.
+#[derive(Clone, Debug)]
+pub struct ResponseDeadline {
+    budget: Duration,
+    start: ResponseStart,
+}
+
+#[derive(Clone, Debug)]
+enum ResponseStart {
+    AfterBody(watch::Receiver<Option<BodyEnd>>),
+    Started(Instant),
+}
+
+impl ResponseDeadline {
+    /// Returns no budget until the body is read successfully.
+    pub fn remaining(&self) -> Option<Duration> {
+        let at = match &self.start {
+            ResponseStart::Started(at) => *at,
+            ResponseStart::AfterBody(end) => end.borrow().filter(|end| end.completed)?.at,
+        };
+        Some(self.budget.saturating_sub(at.elapsed()))
+    }
+}
+
 /// `allowed` is the most bytes the body may hold, `None` where the route reads under its own limit.
 async fn within(
     limits: RequestLimits,
     allowed: Option<usize>,
     started: Instant,
-    request: Request,
+    mut request: Request,
     handle: impl AsyncFnOnce(Request) -> Response,
 ) -> Response {
     if request.body().is_end_stream() {
+        request.extensions_mut().insert(ResponseDeadline {
+            budget: limits.timeout,
+            start: ResponseStart::Started(started),
+        });
         let remaining = limits.timeout.saturating_sub(started.elapsed());
         return match timeout(remaining, handle(request)).await {
             Ok(response) => response,
@@ -385,7 +413,11 @@ async fn within(
     let idle_timer = started
         .checked_add(limits.body_idle)
         .map_or_else(|| sleep(limits.body_idle), sleep_until);
-    let (parts, inner) = request.into_parts();
+    let (mut parts, inner) = request.into_parts();
+    parts.extensions.insert(ResponseDeadline {
+        budget: limits.timeout,
+        start: ResponseStart::AfterBody(observer.clone()),
+    });
     let body = Body::new(LimitedBody {
         inner,
         progress: BodyProgress {
@@ -490,7 +522,7 @@ fn refusal_response(problem: Problem) -> Response {
     ProblemResponse::from(problem).into_response()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum BodyRefusal {
     TimedOut,
     TooLarge(usize),
@@ -505,7 +537,7 @@ impl BodyRefusal {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct BodyEnd {
     at: Instant,
     refusal: Option<BodyRefusal>,

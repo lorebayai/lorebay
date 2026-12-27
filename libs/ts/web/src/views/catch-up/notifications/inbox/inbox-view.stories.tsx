@@ -2,7 +2,7 @@ import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { rightToLeft, world } from "@lorebay/ui/story-data";
+import { EnlargedText, rightToLeft, world } from "@lorebay/ui/story-data";
 import {
   serverTaskResults,
   type InboxStoryState,
@@ -63,6 +63,16 @@ export const AllPhone = {
   tags: ["rtl"],
   ...scenario("all", true),
   name: "The All tab on a phone",
+};
+
+export const AllLargeTextPhone: Story = {
+  ...scenario("all", true),
+  name: "The All tab large text on a phone",
+  render: (args) => (
+    <EnlargedText>
+      <InboxStory {...args} />
+    </EnlargedText>
+  ),
 };
 
 export const AllRead = {
@@ -216,10 +226,68 @@ export const AllTaskRequests: Story = {
 };
 
 export const AllTaskRequestsPhone: Story = {
-  ...AllTaskRequests,
   ...scenario("all-server", true),
   name: "All · requests from a task · phone",
   args: { ...AllTaskRequests.args, phone: true },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
+    const { title, agent, sponsor } = taskQuestionAskers;
+    for (const label of [agent, `${sponsor}'s ${agent}`]) {
+      await expect(
+        canvas.getByRole("button", {
+          name: (name) => {
+            const plain = unisolate(name);
+            return (
+              plain.startsWith("Question · ") &&
+              plain.includes(` · ${label} asks · ${title}`)
+            );
+          },
+        }),
+      ).toBeVisible();
+    }
+    for (const item of taskRequests) {
+      const detail = item.taskRequest;
+      const question = item.request?.question;
+      if (!detail || !question)
+        throw new Error("Expected a source task and request question");
+      const expectedLine =
+        detail.words === question ? detail.title : detail.words;
+      const button = canvas.getByRole("button", {
+        name: (name) => name.includes(question) && name.includes(expectedLine),
+      });
+      const row = button.closest("li");
+      if (!row) throw new Error("Expected a request row");
+      const view = within(row);
+      await expect(
+        view.getByText(
+          (_, element) =>
+            element?.tagName === "STRONG" && element.textContent === question,
+        ),
+      ).toBeVisible();
+      await expect(
+        view.getByText(expectedLine, {
+          selector: '[aria-hidden="true"] bdi',
+          exact: true,
+        }),
+      ).toBeVisible();
+      const plain = unisolate(button.textContent);
+      await expect(plain.split(question)).toHaveLength(2);
+    }
+    const decline = canvas.getByRole("button", {
+      name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
+    });
+    await userEvent.click(decline);
+    const pane = await within(canvasElement.ownerDocument.body).findByRole(
+      "dialog",
+    );
+    const receipt = within(pane).getByText(
+      (_, element) =>
+        !!element?.textContent &&
+        unisolate(element.textContent) ===
+          `${world.me.name} declined v1 · wrong approach · taken back by ${world.me.name} (Not me)`,
+    );
+    await expect(receipt).toBeVisible();
+  },
 };
 
 export const InYourName = {

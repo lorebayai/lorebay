@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { foldLetters, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Input } from "@lorebay/ui/input";
@@ -44,7 +45,11 @@ import {
 } from "./entry-draft";
 import { knowledgeRootName } from "../review/review-model";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
-import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
+import {
+  markdownLinks,
+  resolveMarkdownEntryLink,
+  type MarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
@@ -54,14 +59,19 @@ function normalizeTitle(value: string) {
 }
 
 /** The link targets a reader can't follow: neither a web address nor a live linked entry. */
-function deadLinks(body: string, linkedIds: ReadonlySet<string>) {
-  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, "");
-  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]+)\)/g)]
-    .map(([, target = ""]) => target)
+function deadLinks(
+  body: string,
+  entries: Readonly<Record<string, MarkdownEntryLink>>,
+) {
+  return [...markdownLinks(body)]
+    .map(({ target }) => target)
     .filter((target) => {
       if (/^https?:\/\//i.test(target)) return false;
       if (target.startsWith("entry:"))
-        return !linkedIds.has(target.slice("entry:".length));
+        return !resolveMarkdownEntryLink(
+          entries,
+          target.slice("entry:".length),
+        );
       return true;
     });
 }
@@ -330,6 +340,7 @@ export function EntryEditor({
   removedSecrets = 0,
   conflict,
   onResolveConflict,
+  onUndoUseLatest,
   removed,
   onKeepAsNew,
   availableFolders,
@@ -356,6 +367,7 @@ export function EntryEditor({
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  onUndoUseLatest?: () => void;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
@@ -490,10 +502,7 @@ export function EntryEditor({
       ]),
     );
 
-  const unfollowable = deadLinks(
-    draft.body,
-    new Set([...linked.map(({ slug }) => slug), ...Object.keys(markdownLinks)]),
-  );
+  const unfollowable = deadLinks(draft.body, markdownLinks);
 
   return (
     <form
@@ -876,6 +885,17 @@ export function EntryEditor({
             onResolveConflict?.(keep);
           }}
         />
+      )}
+      {onUndoUseLatest && (
+        <Notice
+          role="status"
+          action={{
+            label: t("web.library.editor.undoUseLatest"),
+            onClick: onUndoUseLatest,
+          }}
+        >
+          {t("web.library.editor.usingLatestVersion")}
+        </Notice>
       )}
       <MarkdownEditor
         value={draft.body}
