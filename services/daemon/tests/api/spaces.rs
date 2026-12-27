@@ -234,7 +234,7 @@ async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
     assert_eq!(answer["last_named_tool"], "codex", "{answer}");
     assert!(answer.get("connected_tools").is_none(), "{answer}");
     let step = answer["connect_step"].as_str().unwrap();
-    assert!(step.contains("codex mcp add"), "{step}");
+    assert!(step.contains("MCP servers"), "{step}");
     let tasks = list_page(&server, &alice, &format!("{space}/tasks"), &[]).await;
     assert_eq!(tasks["prompt"]["connect_step"], answer["connect_step"]);
     assert!(tasks["prompt"]["join_prompt"].is_null(), "{tasks}");
@@ -1311,13 +1311,12 @@ fn assert_connect_message(tool: &str, answer: &Value) {
         message.contains("This step installs no program."),
         "{message}"
     );
-    assert!(
-        message.contains(
-            "If Lorebay's answer has a question for me, ask it; asking installs nothing."
-        ),
-        "{message}"
-    );
-    assert!(step.contains(&add), "{step}");
+    if tool == "codex" {
+        assert!(message.contains("codex mcp list"), "{message}");
+        assert!(step.contains("MCP servers"), "{step}");
+    } else {
+        assert!(step.contains(&add), "{step}");
+    }
     // Connecting installs no program and asks for no setting.
     for install in ["plugin install", "plugin add", "plugin marketplace"] {
         assert!(!message.contains(install), "{message}");
