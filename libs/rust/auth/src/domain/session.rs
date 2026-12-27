@@ -128,7 +128,7 @@ pub(crate) struct PasswordSessionInput<'a> {
     pub fresh_challenge: Option<Secret<&'a str>>,
     #[builder(default = None)]
     pub request_link: Option<&'a str>,
-    #[builder(default)]
+    #[builder(default = SignInLanguages::default())]
     pub languages: SignInLanguages,
 }
 
@@ -143,7 +143,7 @@ pub(crate) struct SessionStart<'a> {
     pub challenge: Option<&'a Secret<&'a str>>,
     #[builder(default = None)]
     pub request_link: Option<&'a str>,
-    #[builder(default)]
+    #[builder(default = SignInLanguages::default())]
     pub languages: SignInLanguages,
 }
 

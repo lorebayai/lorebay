@@ -61,7 +61,7 @@ pub(crate) struct HostedSessionInput<'a> {
     pub(crate) fresh_challenge: Option<Secret<&'a str>>,
     pub(crate) provider: Option<&'a str>,
     pub(crate) recovery_expires_at: Option<DateTime<Utc>>,
-    #[builder(default)]
+    #[builder(default = SignInLanguages::default())]
     pub(crate) languages: SignInLanguages,
 }
 
