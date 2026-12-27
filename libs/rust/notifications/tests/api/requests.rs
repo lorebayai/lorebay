@@ -1344,6 +1344,9 @@ fn requests_answered_context_lines_are_sentences() -> Result<()> {
             Some(Uuid::now_v7()),
             "resolved",
         )?;
+        if space_id.is_none() {
+            event.refs.space_id = None;
+        }
         event.recipients = vec![SAM];
         let fields = notice.handler.fields(&event).context("fields")?;
         let mut ctx = render_context()?;
