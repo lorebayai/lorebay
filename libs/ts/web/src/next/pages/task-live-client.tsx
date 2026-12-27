@@ -559,6 +559,7 @@ export function TaskLiveClient({
         {...scene}
         {...projected}
         canAct={canAct}
+        readOnly={Boolean(space.closed)}
         webBase={webBase}
         taskId={detail.task_id}
         taskKey={detail.key}
