@@ -19,6 +19,7 @@ use task_helpers::space_member;
 
 use helpers::*;
 
+mod erase;
 mod health;
 pub(crate) mod helpers;
 mod identification;

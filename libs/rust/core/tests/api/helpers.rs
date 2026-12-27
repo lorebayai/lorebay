@@ -1509,6 +1509,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             pin_purge_functions(),
             view_choice_purge_functions(),
             record_deletion_purge_functions(Arc::new(AllowAll)),
+            lorebay_core::knowledge_erasure_purge_functions(),
             lorebay_core::space_rows_purge_functions(),
         ]
         .concat(),

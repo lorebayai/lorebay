@@ -40,6 +40,9 @@ use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
+mod erase;
+use erase::EraseKnowledgeRequest;
+pub(crate) use erase::{__path_erase, erase};
 mod health;
 mod marks;
 mod not_me;
@@ -1126,6 +1129,7 @@ enum EntryOperation {
 #[derive(Clone, Copy, Debug)]
 enum EntryAction {
     Change,
+    EraseEntry,
     History,
     Move,
     NotMe,
@@ -1141,7 +1145,7 @@ impl EntryOperation {
     const fn allow(self) -> &'static str {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
-            Self::History => "GET, HEAD",
+            Self::History => "GET, HEAD, DELETE",
             Self::Move
             | Self::NotMe
             | Self::Restore
@@ -1164,6 +1168,7 @@ impl EntryAction {
             (EntryOperation::Entry, Method::PATCH) => Some(Self::Change),
             (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
             (EntryOperation::History, Method::GET) => Some(Self::History),
+            (EntryOperation::History, Method::DELETE) => Some(Self::EraseEntry),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
@@ -1177,6 +1182,7 @@ impl EntryAction {
 
 enum PreparedInput {
     Change(ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>),
+    Erase(ApiJson<EraseKnowledgeRequest>),
     HistoryOrRead {
         parts: Parts,
         read_query: Result<ApiQuery<ReadQuery>, ApiProblem>,
@@ -1185,6 +1191,7 @@ enum PreparedInput {
     NotMe(ApiJson<lorebay_core::NotMeKnowledgeInput>),
     Read(ApiQuery<ReadQuery>),
     Remove(ApiQuery<RemoveQuery>),
+    RemoveOrErase(Request),
     Restore(ApiJson<RestoreRequest>),
     ReviewDate(ApiJson<marks::ReviewDateRequest>),
     Rule(ApiJson<rules::RuleRequest>),
@@ -1206,8 +1213,17 @@ fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
         })
 }
 
-fn call_operation(action: EntryAction, has_version: bool) -> CallOperation {
+fn call_operation(
+    action: EntryAction,
+    has_version: bool,
+    caller: &lorebay_core::Caller,
+) -> CallOperation {
     match action {
+        EntryAction::EraseEntry => CallOperation::Write(if caller.is_agent() {
+            WriteOperation::AskApproval
+        } else {
+            WriteOperation::EraseKnowledge
+        }),
         EntryAction::Read if has_version => CallOperation::Read("get_knowledge_history"),
         EntryAction::Read => CallOperation::Read("get_knowledge"),
         EntryAction::History => CallOperation::Read("get_knowledge_history"),
@@ -1229,6 +1245,12 @@ async fn prepare_input<S: WebApiState>(
     secondary_action: Option<EntryAction>,
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
+    if matches!(
+        (primary_action, secondary_action),
+        (Some(EntryAction::Remove), Some(EntryAction::EraseEntry))
+    ) {
+        return Ok((PreparedInput::RemoveOrErase(request), false));
+    }
     if matches!(
         (primary_action, secondary_action),
         (Some(EntryAction::Read), Some(EntryAction::History))
@@ -1258,6 +1280,10 @@ async fn prepare_action_input<S: WebApiState>(
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     match action {
+        EntryAction::EraseEntry => Ok((
+            PreparedInput::Erase(ApiJson::from_request(request, state).await?),
+            false,
+        )),
         EntryAction::Read => {
             let (mut parts, _) = request.into_parts();
             let query = ApiQuery::<ReadQuery>::from_request_parts(&mut parts, state).await?;
@@ -1429,7 +1455,18 @@ async fn execute_write_action<S: WebApiState>(
     (path, action): (ApiPath<EntryPath>, EntryAction),
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
 ) -> Result<Response, ApiProblem> {
+    let prepared = match prepared {
+        PreparedInput::RemoveOrErase(request) => {
+            prepare_action_input(&state_extract.0, action, request)
+                .await?
+                .0
+        }
+        prepared => prepared,
+    };
     match (action, prepared) {
+        (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
+            erase(state_extract, caller, path, key, body).await
+        }
         (EntryAction::Change, PreparedInput::Change(body)) => {
             Ok(change(state_extract, caller, path, key, body)
                 .await?
@@ -1542,7 +1579,7 @@ async fn resolve_live_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await
@@ -1568,7 +1605,7 @@ async fn resolve_live_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await?
@@ -1605,7 +1642,7 @@ async fn resolve_left_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await?
@@ -1621,7 +1658,7 @@ async fn resolve_left_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await?

@@ -192,11 +192,26 @@ async fn record_out_of_date(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ProposalEnd {
+    Stale,
+    Withdrawn { cause: &'static str },
+}
+
+impl ProposalEnd {
+    fn status(self) -> &'static str {
+        match self {
+            Self::Stale => "stale",
+            Self::Withdrawn { .. } => "withdrawn",
+        }
+    }
+}
+
 pub(super) async fn stale_open_proposals(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    entry_id: Uuid,
+    (entry_id, end): (Uuid, ProposalEnd),
     exclude: Option<(Uuid, Uuid)>,
 ) -> Result<(), KnowledgeError> {
     let voided = RequestHoldRepository::builder()
@@ -245,6 +260,7 @@ pub(super) async fn stale_open_proposals(
         .stale_ids(
             &children.iter().map(|child| child.id).collect::<Vec<_>>(),
             now_millis()?,
+            end.status(),
         )
         .await?;
     let history = proposals
@@ -255,7 +271,7 @@ pub(super) async fn stale_open_proposals(
         if !affected.contains(&parent.id) || exclude.is_some_and(|(_, id)| parent.id == id) {
             continue;
         }
-        settle_stale_parent(write, caller, operation, parent, &history).await?;
+        settle_stale_parent(write, caller, operation, (parent, end), &history).await?;
     }
     Ok(())
 }
@@ -275,7 +291,7 @@ async fn settle_stale_parent(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    parent: request::Model,
+    (parent, end): (request::Model, ProposalEnd),
     history: &[(proposal::Model, Option<entry::Model>)],
 ) -> Result<(), KnowledgeError> {
     let children = history
@@ -291,6 +307,11 @@ async fn settle_stale_parent(
         .copied()
         .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
         .max_by_key(|child| (child.decided_at, child.id));
+    if last.is_none()
+        && let ProposalEnd::Withdrawn { cause } = end
+    {
+        return withdraw_erased_parent(write, caller, parent, cause).await;
+    }
     let kind = if last.is_some() {
         REQUEST_RESOLVED
     } else {
@@ -318,6 +339,28 @@ async fn settle_stale_parent(
         .update(model)
         .await?;
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
+    Ok(())
+}
+
+async fn withdraw_erased_parent(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: request::Model,
+    cause: &str,
+) -> Result<(), KnowledgeError> {
+    super::person_request_withdraw::apply_withdrawal(
+        write,
+        &caller.tenant_id,
+        parent,
+        (
+            cause,
+            &super::knowledge_erase::erased_reason(),
+            Some(super::stored::require_stored_id(caller.person_id())?),
+        ),
+        chrono::Utc::now(),
+    )
+    .await
+    .map_err(settle_error)?;
     Ok(())
 }
 

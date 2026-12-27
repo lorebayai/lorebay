@@ -4,7 +4,9 @@ use std::slice;
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -93,6 +95,9 @@ pub enum RequestWords {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ProposalWords {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased_at: Option<ApiTime>,
     pub proposals: Vec<ProposalWordItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -750,9 +755,6 @@ pub(super) async fn project_requests_at(
     rows: &[space_person_request::Model],
     (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(rows, &holds, &picks);
@@ -774,7 +776,9 @@ pub(super) async fn project_requests_at(
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
+    let erased = erased_requests(handle.transaction(), rows).await?;
     let projection = RequestProjection {
+        erased: &erased,
         relays: &relays,
         not_me: &not_me,
         settings: state.settings(),
@@ -939,6 +943,30 @@ type RequestExtras = (
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
 );
+
+async fn erased_requests(
+    tx: &DatabaseTransaction,
+    rows: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, DateTimeWithTimeZone>, PersonRequestError> {
+    let erased = covering_tombstones(
+        tx,
+        &rows
+            .iter()
+            .filter(|row| row.kind == "knowledge")
+            .map(|row| Scope {
+                kind: ScopeKind::Record,
+                id: row.id,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?
+    .into_iter()
+    .filter(|tombstone| tombstone.cause == ErasureCause::Erasure)
+    .map(|tombstone| (tombstone.scope.id, tombstone.created_at))
+    .collect::<HashMap<_, _>>();
+    Ok(erased)
+}
 
 async fn load_request_extras(
     (handle, state): (OperationHandle<'_>, &LibraryState),
@@ -1164,6 +1192,7 @@ type ReasonFields = (Option<String>, Option<String>, Option<Value>);
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
+    erased: &'a HashMap<Uuid, DateTimeWithTimeZone>,
     relays: &'a HashMap<Uuid, relay::Model>,
     not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
     settings: &'a LibrarySettings,
@@ -2300,6 +2329,7 @@ impl RequestProjection<'_> {
             "goal_proposal" => {
                 let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
                 RequestWords::Proposal(ProposalWords {
+                    erased_at: None,
                     proposals: vec![ProposalWordItem {
                         id: goal.id.to_string(),
                         goal: None,
@@ -2435,7 +2465,13 @@ impl RequestProjection<'_> {
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
+        let erased_at = if proposals.is_empty() {
+            self.erased.get(&row.id).map(|at| ApiTime(at.to_utc()))
+        } else {
+            None
+        };
         Ok(RequestWords::Proposal(ProposalWords {
+            erased_at,
             proposals,
             note: row.reverses_decision.and(row.prompt.clone()),
         }))

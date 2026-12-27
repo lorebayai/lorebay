@@ -386,3 +386,12 @@ export const EndOfBatchPhoneSummary: Story = {
   ...story("review-end", true),
   name: "End Of Batch Phone",
 };
+
+export const RequestErased: Story = {
+  ...story("request-erased"),
+  name: "Erased request",
+};
+export const RequestErasedPhone: Story = {
+  ...story("request-erased", true),
+  name: "Erased request on a phone",
+};

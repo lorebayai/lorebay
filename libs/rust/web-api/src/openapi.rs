@@ -121,6 +121,7 @@ use crate::{
     knowledge::change,
     knowledge::remove,
     knowledge::history,
+    knowledge::erase,
     knowledge::restore,
     knowledge::review_date,
     knowledge::rule,

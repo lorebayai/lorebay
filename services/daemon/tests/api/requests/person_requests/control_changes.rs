@@ -6,9 +6,11 @@ use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
-    named_agent_id, namespace_space_path, request, two_people, two_people_with_personal_spaces,
+    login, named_agent_id, namespace_space_path, request, two_people,
+    two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
+use crate::knowledge::helpers as knowledge;
 
 use super::helpers::*;
 
@@ -406,4 +408,68 @@ async fn waiting(response: Response) -> Value {
 
 fn approve_path(id: &str) -> String {
     by_key(&format!("{id}/approve"))
+}
+
+#[tokio::test]
+async fn erase_knowledge_waits_for_owner_browser_approval() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let entry = knowledge::seed(&server, &owner, "Discounts").await;
+    let path = knowledge::by_key(entry["key"].as_str().unwrap());
+    let erase = format!("{path}/history");
+    let id = raise_at(
+        &server,
+        &agent,
+        (Method::DELETE, &erase),
+        json!({"confirm":true,"name":"Discounts"}),
+    )
+    .await;
+    assert_eq!(
+        knowledge::read(&server, &owner, &path).await["content"],
+        entry["content"]
+    );
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    assert_eq!(
+        browser_request(&server, &browser, Method::POST, &approve_path(&id))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        request(&server, &owner, Method::GET, &path, Value::Null).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_eq!(read(&server, &owner, &id).await["status"], "resolved");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn erase_knowledge_refuses_agent_whose_person_is_admin() {
+    let (server, owner, _) = setup_member(two_people().await).await;
+    let entry = knowledge::seed(&server, &owner, "Discounts").await;
+    let member = format!("{}/members/bob", namespace_space_path("team"));
+    set_role(&server, &owner, &member, "admin").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Pricing agent").await;
+    let args = json!({"space_id":server.space_id(),"operation":"erase_knowledge","arguments":{"entry":entry["id"],"name":"Discounts"}});
+    let refused = call_error(&server, &agent, "ask_approval", args).await;
+    assert_eq!(refused["code"], "access.role_not_allowed");
+    assert_eq!(
+        refused["detail"],
+        "Only an Owner of Team can erase Knowledge."
+    );
+    assert_eq!(
+        knowledge::read(
+            &server,
+            &owner,
+            &knowledge::by_key(entry["key"].as_str().unwrap())
+        )
+        .await["content"],
+        entry["content"]
+    );
+    server.stop().await;
 }

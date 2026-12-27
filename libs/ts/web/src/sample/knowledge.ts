@@ -1559,6 +1559,14 @@ const proposalStates: Readonly<Record<string, ReviewProposal>> = {
   "proposal-comments-decided-viewer": { ...users, condition: "viewer" },
   "proposal-comments-batch": crew,
   "proposal-comments-rule": rule,
+  "request-erased": {
+    ...users,
+    title: "R-55",
+    rationale: "",
+    changes: [],
+    condition: "decided",
+    erasedAt: "2026-11-19T10:00:00.000Z",
+  },
   "proposal-erased": {
     ...users,
     age: "3 d",
@@ -1651,6 +1659,7 @@ export const reviewOptions = {
   "proposal-comments-batch": "R-34 · Comments on a batch",
   "proposal-comments-rule": "R-15 · Comments on a Rule change",
   "proposal-erased": "R-55 · erased",
+  "request-erased": "R-55 · erased request",
 };
 const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-rule": rule,

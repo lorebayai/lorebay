@@ -2,7 +2,7 @@ use lorebay_core::{
     AskApproval, AskControlOperation, AskQuestion, AskedRequest, CallTarget, Caller,
     DecidedRequest, KnowledgeChanges, LibraryState, OfferTask, PersonRequest, PersonRequestError,
     PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline,
-    SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
+    RequestWords, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
     answer_request_in_namespace, approval_words, ask_approval, ask_control_operation, ask_question,
     control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, offer_task,
     question_words, read_knowledge_entry, read_knowledge_entry_by_id,
@@ -229,7 +229,14 @@ pub(super) async fn person_request(
     let worded = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
-    let say = match worded {
+    let erased = match &request.details.words {
+        Some(RequestWords::Proposal(words)) => words
+            .erased_at
+            .as_ref()
+            .map(|at| format!("Erased · {}", at.0.format("%b %-d"))),
+        _ => None,
+    };
+    let say = match erased.or(worded) {
         Some(say) => Some(say),
         None => question_words(state, caller, &request).await?,
     };

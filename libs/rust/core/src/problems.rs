@@ -381,7 +381,8 @@ impl SpaceAccessError {
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
-            | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
+            | Self::CommentRemovalRoleRequired { .. }
+            | Self::KnowledgeEraseRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
             Self::RelayNotAllowed(_) => (self.code(), 403, "Relay not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             Self::StalePlan => return Some(server_timeout()),

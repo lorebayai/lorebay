@@ -542,6 +542,7 @@ fn request_and_join_codes_have_titles() {
         ("agent.sign_in_has_agent", "Agent operation refused"),
         ("agent_sign_in.ended", "Agent connection refused"),
         ("agent_sign_in.only_one", "Agent operation refused"),
+        ("knowledge.confirm_mismatch", "Name does not match"),
         ("knowledge.proposal_changed", "Proposal changed"),
         ("knowledge.proposal_out_of_date", "Proposal out of date"),
         ("knowledge.proposal_stale", "Proposal stale"),

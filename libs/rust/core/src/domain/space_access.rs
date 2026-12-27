@@ -63,6 +63,8 @@ pub enum SpaceAccessError {
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
+    KnowledgeEraseRoleRequired { space: String },
+    #[error("{}", self.message().english())]
     LayoutRoleRequired { space: String },
     /// An agent's person may not make this member change; `role` is the lowest that may.
     #[error("{}", self.message().english())]
@@ -107,6 +109,7 @@ impl SpaceAccessError {
             | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
+            | Self::KnowledgeEraseRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
             Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
@@ -143,6 +146,11 @@ impl SpaceAccessError {
             Self::CommentRemovalRoleRequired { space } => message!(
                 messages,
                 "core-access-role-not-allowed-comment-removal",
+                space = text(space)
+            ),
+            Self::KnowledgeEraseRoleRequired { space } => message!(
+                messages,
+                "knowledge-erase-role-required",
                 space = text(space)
             ),
             Self::LayoutRoleRequired { space } => message!(

@@ -83,12 +83,12 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .await
     }
 
-    pub async fn stale_ids(&self, ids: &[Uuid], at: i64) -> Result<(), DbErr> {
+    pub async fn stale_ids(&self, ids: &[Uuid], at: i64, status: &str) -> Result<(), DbErr> {
         if ids.is_empty() {
             return Ok(());
         }
         proposal::Entity::update_many()
-            .col_expr(proposal::Column::Status, Expr::value("stale"))
+            .col_expr(proposal::Column::Status, Expr::value(status))
             .col_expr(proposal::Column::DecidedAt, Expr::value(stored_time(at)?))
             .filter(proposal::Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)

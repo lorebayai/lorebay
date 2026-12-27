@@ -1618,6 +1618,9 @@ async fn authorize_repeat_target(
         ) {
             super::space_layout::require_lead(&authorized)?;
         }
+        if operation == WriteOperation::EraseKnowledge {
+            super::knowledge_erase::require_erase_owner(&authorized.space, authorized.role)?;
+        }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
@@ -2124,9 +2127,9 @@ fn repeat_roles(
         DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
         DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
         DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
-        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
-        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
+        EraseKnowledge, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner,
+        LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn,
+        MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
         PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
         RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
@@ -2206,10 +2209,11 @@ fn repeat_roles(
             caller.agent()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
-        MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
-        | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice | ChangeConnectTool
-        | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout
-        | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard | DismissSetupCard => {
+        MarkInboxRead | MarkSeen | EraseKnowledge | RemoveComment | SetGoal | AddHomeOpen
+        | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice
+        | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout
+        | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard
+        | DismissSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
