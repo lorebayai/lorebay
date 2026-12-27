@@ -3,9 +3,10 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallTarget, Caller, ConfirmGoalOutcome, Goal, GoalChanges, GoalCheckChange, GoalCheckKind,
-    GoalConfirm, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer, PursuedGoal,
-    PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
+    ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
+    GoalChanges, GoalCheckChange, GoalCheckKind, GoalConfirm, GoalDrop, GoalError, GoalGateChanges,
+    GoalGateEdit, GoalNotYetAnswer, PursuedGoal, PursuitTarget, StepUpWait, TargetKind, Write,
+    WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
@@ -597,6 +598,24 @@ pub(super) async fn goal_write_target<S: WebApiState>(
     ))
 }
 
+fn require_decision_caller<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    action: &GoalAction,
+) -> Result<(), CallerError> {
+    if matches!(action, GoalAction::Confirm(_) | GoalAction::NotYet(_))
+        && caller.is_agent()
+        && !state
+            .library()
+            .settings()
+            .released
+            .contains(ACHIEVEMENT_REQUESTS_SURFACE)
+    {
+        return Err(CallerError::PersonRequired);
+    }
+    Ok(())
+}
+
 async fn write_goal<S: WebApiState>(
     state: &S,
     caller: Caller,
@@ -604,6 +623,7 @@ async fn write_goal<S: WebApiState>(
     key: Option<IdempotencyKey>,
     action: GoalAction,
 ) -> Result<Response, ApiProblem> {
+    require_decision_caller(state, &caller, &action)?;
     let (space, goal, ids) = goal_write_target(state, &caller, &path, key).await?;
     let (method, route) = action.route();
     let body = action.body()?;
@@ -635,8 +655,7 @@ async fn write_goal<S: WebApiState>(
             .build();
         Ok::<_, GoalWriteExit>((applied, outcome))
     };
-    let written = write_once(state.library(), call, apply.clone()).await;
-    let written = match written {
+    let written = match write_once(state.library(), call, apply.clone()).await {
         Ok(value) => value,
         Err(error) => return Err(record_relay_opener(state, &caller, error).await),
     };

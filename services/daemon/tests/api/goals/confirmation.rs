@@ -381,6 +381,21 @@ async fn agents_cannot_decide_without_achievement_requests() {
             let refusal = call_error(&server, agent, tool, input).await;
             assert_eq!(refusal["code"], "caller.person_only", "{refusal}");
         }
+        for (action, input) in [
+            ("confirm", json!({})),
+            ("not-yet", json!({"reason":"Later"})),
+        ] {
+            for path in [
+                format!("{GOALS}/G-1/{action}"),
+                format!("{GOALS}/G-999/{action}"),
+                format!("/v1/namespaces/team/spaces/missing/goals/G-1/{action}"),
+            ] {
+                let key = Uuid::now_v7().to_string();
+                let response =
+                    send(&server, agent, (Method::POST, &path, &key), input.clone()).await;
+                assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
+            }
+        }
     }
     let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
     assert_eq!(read["state"], "active");
