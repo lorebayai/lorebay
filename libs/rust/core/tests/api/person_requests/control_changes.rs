@@ -232,6 +232,34 @@ async fn archives(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn read_request_names_space_as_renamed_when_archive_is_pending() {
+    with_postgres(async |fixture| renames_archive(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| renames_archive(fixture).await.unwrap()).await;
+}
+
+async fn renames_archive(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let changes = SpaceChanges::new(Some("Crew".into()), None, None, None, None)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let id = asked.request.details.id;
+    assert_eq!(asked_action(fixture, &id).await?, "Archive Crew");
+    let person = browser(&fixture.person);
+    assert_resolved(&approve(&fixture.state, &person, &id).await?);
+    assert_eq!(asked_action(fixture, &id).await?, "Archive Crew");
+    Ok(())
+}
+
+async fn asked_action(fixture: &Fixture, id: &str) -> anyhow::Result<Value> {
+    let read = request(fixture, id).await?;
+    Ok(serde_json::to_value(&read.details.words)?["action"].clone())
+}
+
+#[tokio::test]
 async fn approve_host_request_is_refused_for_a_control_approval() {
     with_postgres(async |fixture| server_refuses_change(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| server_refuses_change(fixture).await.unwrap()).await;
@@ -601,7 +629,7 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
         .unwrap_err();
     assert_eq!(error.code(), "validation.failed");
     for operation in ["restore_space", "delete_space"] {
-        let error = ask(fixture, &fixture.agent, operation, json!({}))
+        let error = ask(fixture, &contributor, operation, json!({}))
             .await
             .unwrap_err();
         assert_eq!(error.code(), "caller.person_only", "{operation}");

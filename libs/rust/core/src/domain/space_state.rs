@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::control_members::stored_member;
 use super::space_access::AuthorizedSpace;
 use super::spaces::{SpaceChangeArguments, SpaceChanges};
 use crate::domain::stored::stored_id;
@@ -75,6 +76,12 @@ impl HeldRequest {
         settings: &LibrarySettings,
         row: &space_person_request::Model,
     ) -> Option<Self> {
+        // Removing the person the agent asked for is their leaving, which a hold refuses.
+        if row.operation.as_deref() == Some("remove_member")
+            && stored_member(row).is_some_and(|member| member.person == row.requested_by)
+        {
+            return None;
+        }
         Self::of(
             settings,
             row.operation.as_deref(),

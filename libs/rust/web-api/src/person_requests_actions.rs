@@ -14,7 +14,7 @@ use lorebay_core::{
     WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
     approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
     check_archive_asker, control_wait, decline_request, decline_request_in_namespace, offer_task,
-    read_person_request, read_person_request_by_id, read_person_request_in_namespace,
+    read_person_request, read_person_request_by_id, read_person_request_in_namespace, read_space,
     resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
@@ -242,7 +242,7 @@ pub(crate) async fn ask<S: WebApiState>(
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "task.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "task.agent_only; caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
@@ -956,7 +956,13 @@ async fn prepare_action<S: WebApiState>(
     );
     match target {
         ActionTarget::Space { space, request } => {
-            let space = resolve_write_space(state.library(), caller, space, operation).await?;
+            let space = match &action {
+                // Any member's agent hears that only a person asks this, so it needs no writer role.
+                Action::AskControl(input) if input.is_person_only() => {
+                    read_space(state.library(), caller, space).await?.id
+                }
+                _ => resolve_write_space(state.library(), caller, space, operation).await?,
+            };
             let request = if asking {
                 String::new()
             } else {

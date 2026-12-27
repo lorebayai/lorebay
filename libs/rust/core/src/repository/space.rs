@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
@@ -303,7 +303,6 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         Ok(self
             .read_identities(None, &[id], None, catalogs)
             .await?
-            .0
             .remove(&id))
     }
 
@@ -313,18 +312,8 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         ids: &[Uuid],
         catalogs: &Catalogs,
     ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
-        Ok(self.identities_with_private(tenant, ids, catalogs).await?.0)
-    }
-
-    /// The identities, and which of those spaces are Private.
-    pub async fn identities_with_private(
-        &self,
-        tenant: &str,
-        ids: &[Uuid],
-        catalogs: &Catalogs,
-    ) -> Result<(HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>), DbErr> {
         let Some(tenant) = stored_id(tenant) else {
-            return Ok((HashMap::new(), HashSet::new()));
+            return Ok(HashMap::new());
         };
         self.read_identities(Some(tenant), ids, None, catalogs)
             .await
@@ -337,9 +326,9 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         ids: &[Uuid],
         active_agent: (Uuid, Uuid),
         catalogs: &Catalogs,
-    ) -> Result<(HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>), DbErr> {
+    ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
         let Some(tenant) = stored_id(tenant) else {
-            return Ok((HashMap::new(), HashSet::new()));
+            return Ok(HashMap::new());
         };
         self.read_identities(Some(tenant), ids, Some(active_agent), catalogs)
             .await
@@ -351,13 +340,12 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         ids: &[Uuid],
         active_agent: Option<(Uuid, Uuid)>,
         catalogs: &Catalogs,
-    ) -> Result<(HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>), DbErr> {
+    ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
         if ids.is_empty() {
-            return Ok((HashMap::new(), HashSet::new()));
+            return Ok(HashMap::new());
         }
         let mut query = current_identity_query()
             .columns([Column::State, Column::ArchivedAt, Column::TenantId])
-            .column(Column::Visibility)
             .column(space_person::Column::Name)
             .join(JoinType::LeftJoin, Relation::SpacePerson.def())
             .filter(Column::Id.is_in(ids.iter().copied()));
@@ -377,24 +365,18 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
                 Option<DateTimeWithTimeZone>,
                 Uuid,
                 Option<String>,
-                Option<String>,
             )>()
             .all(self.connection)
             .await?;
         let mut holds = super::space_hold::active_space_holds(
             self.connection,
             rows.iter()
-                .map(|(id, _, _, _, _, tenant, ..)| (*tenant, *id)),
+                .map(|(id, _, _, _, _, tenant, _)| (*tenant, *id)),
         )
         .await?;
-        let private = rows
-            .iter()
-            .filter(|row| row.6.as_deref() == Some(SpaceVisibility::Private.as_str()))
-            .map(|row| row.0)
-            .collect();
-        let identities = rows
+        Ok(rows
             .into_iter()
-            .map(|(id, name, slug, state, archived_at, _, _, archived_by)| {
+            .map(|(id, name, slug, state, archived_at, _, archived_by)| {
                 (
                     id,
                     SpaceIdentity {
@@ -410,8 +392,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
                     },
                 )
             })
-            .collect();
-        Ok((identities, private))
+            .collect())
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {

@@ -29,7 +29,8 @@ use super::request_routing::{
 };
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::{
-    AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person, check_space, tenant_space,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+    tenant_space,
 };
 use super::space_state::{HeldRequest, SpaceEntry, open_space};
 use super::spaces::space_address;
@@ -142,6 +143,13 @@ pub struct AskControlOperation {
     #[serde(default)]
     #[builder(default = Map::new())]
     pub arguments: Map<String, Value>,
+}
+
+impl AskControlOperation {
+    /// Whether only a person asks for this, so that any member's agent is refused.
+    pub fn is_person_only(&self) -> bool {
+        control_operations::is_person_only(&self.operation)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -501,7 +509,7 @@ pub async fn ask_control_operation(
     input: AskControlOperation,
 ) -> Result<AskedRequest, PersonRequestError> {
     caller.agent()?;
-    if control_operations::is_person_only(&input.operation) {
+    if input.is_person_only() {
         return refuse_person_only(write, caller, space).await;
     }
     let control = control_operations::asked(&input.operation)?;
@@ -537,7 +545,8 @@ async fn refuse_person_only(
             CallTarget::Space(space),
         )
         .await??;
-    lock_request_space(write, caller, space, WRITE_ROLES).await?;
+    // Any member hears that only a person asks this, as their direct call does.
+    lock_request_space(write, caller, space, READ_ROLES).await?;
     Err(CallerError::PersonRequired.into())
 }
 

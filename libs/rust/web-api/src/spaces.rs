@@ -1209,6 +1209,7 @@ pub(crate) struct ArchiveSpaceRequest {
         (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = WaitingApprovalResponse),
         (status = 403, description = "access.role_not_allowed: an agent's person isn't an Owner", body = ProblemDocument), (status = 404, body = ProblemDocument),
         (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 501, description = "server.feature_unsupported: no approval page for an agent's ask", body = ProblemDocument),
         (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]
 pub(crate) async fn archive<S: WebApiState>(
