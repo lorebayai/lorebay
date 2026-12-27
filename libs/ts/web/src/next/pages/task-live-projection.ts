@@ -441,7 +441,7 @@ function savedDeliverableVersions(
   return new Map(
     (result?.deliverables ?? []).flatMap((item) =>
       !("tombstone" in item) && item.version !== undefined
-        ? [[item.id, item.version] as const, [item.key, item.version] as const]
+        ? [[item.key, item.version] as const]
         : [],
     ),
   );
@@ -861,11 +861,9 @@ export function projectLiveScene({
             clock,
             agent.harness,
           ).map((item) => {
-            const evidenceVersion =
-              (item.evidenceFileKey
-                ? versions.get(item.evidenceFileKey)
-                : undefined) ??
-              (item.evidence ? versions.get(item.evidence) : undefined);
+            const evidenceVersion = item.evidenceFileKey
+              ? versions.get(item.evidenceFileKey)
+              : undefined;
             return evidenceVersion === undefined
               ? item
               : { ...item, evidenceVersion };

@@ -465,7 +465,13 @@ export function evidenceFile(
   if (!id || test?.evidenceTombstone || test?.evidenceVersion === undefined)
     return undefined;
   const file = files.get(id);
-  if (!file || file.version !== test.evidenceVersion) return undefined;
+  if (
+    !file ||
+    file.id !== id ||
+    file.id !== test.evidence ||
+    file.version !== test.evidenceVersion
+  )
+    return undefined;
   return file;
 }
 

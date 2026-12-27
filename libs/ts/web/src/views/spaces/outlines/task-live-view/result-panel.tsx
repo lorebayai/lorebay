@@ -271,7 +271,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                       onClick={
                         proof
                           ? () => {
-                              view.open({ kind: "file", id: proof.id });
+                              view.open({
+                                kind: "file",
+                                id: proof.id,
+                                version: proof.version,
+                              });
                             }
                           : record
                             ? () => {
