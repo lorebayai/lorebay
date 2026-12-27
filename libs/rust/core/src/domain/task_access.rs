@@ -525,14 +525,7 @@ fn check_party(
     role: SpaceRole,
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
-    if matches!(
-        action,
-        TaskAction::Accept
-            | TaskAction::AddFile
-            | TaskAction::Decline
-            | TaskAction::Return
-            | TaskAction::Verify
-    ) {
+    if space_writer_can_act(action) {
         return if role == SpaceRole::Viewer {
             Err(SpaceAccessError::PermissionRequired.into())
         } else {
@@ -590,6 +583,17 @@ fn check_party(
         return Err(TaskAccessError::PermissionRequired);
     }
     Ok(())
+}
+
+fn space_writer_can_act(action: TaskAction) -> bool {
+    matches!(
+        action,
+        TaskAction::Accept
+            | TaskAction::AddFile
+            | TaskAction::Decline
+            | TaskAction::Return
+            | TaskAction::Verify
+    )
 }
 
 fn check_review_party(
