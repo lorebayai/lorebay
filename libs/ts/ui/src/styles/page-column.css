@@ -1,0 +1,70 @@
+/* A page that is a column, not a surface: `data-page-column` names its width. */
+[data-page-column] {
+  inline-size: 100%;
+  max-inline-size: var(--page-column);
+  margin-inline: auto;
+}
+
+/* The shell's frame takes the outermost width too, so the path at the top can share its edges. */
+:where(
+  [data-page-column="reading"],
+  [data-page-frame]:has(
+    [data-page-column="reading"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--space-reading-max);
+}
+
+:where(
+  [data-page-column="settings"],
+  [data-page-frame]:has(
+    [data-page-column="settings"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--settings-layout-page-width);
+}
+
+:where(
+  [data-page-column="link"],
+  [data-page-frame]:has(
+    [data-page-column="link"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-link-width);
+}
+
+:where(
+  [data-page-column="record"],
+  [data-page-frame]:has(
+    [data-page-column="record"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-record-width);
+}
+
+:where(
+  [data-page-column="wide"],
+  [data-page-frame]:has(
+    [data-page-column="wide"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-wide-width);
+}
+
+:where(
+  [data-page-column="library"],
+  [data-page-frame]:has(
+    [data-page-column="library"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-library-width);
+}
+
+:where(
+  [data-page-column="editor"],
+  [data-page-frame]:has(
+    [data-page-column="editor"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-editor-width);
+}

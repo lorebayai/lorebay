@@ -21,12 +21,15 @@ export function useServerMarkup() {
 export function LoadingTask({
   phone,
   tight = false,
+  page = false,
   decision = true,
   headingLevel = 1,
   pageRef,
 }: {
   phone: boolean;
   tight?: boolean;
+  /** Takes a full page's column, at the width of a task with a result. */
+  page?: boolean;
   /** Reserves room for a decision card. */
   decision?: boolean;
   headingLevel?: 1 | 2;
@@ -43,7 +46,7 @@ export function LoadingTask({
       aria-busy="true"
       tabIndex={0}
       className={[pageCss.page, css.loading].join(" ")}
-      data-wide=""
+      data-page-column={page ? "wide" : undefined}
       data-server-markup={serverMarkup || undefined}
       data-phone-header-pending=""
       data-phone={phone || undefined}

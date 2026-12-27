@@ -920,6 +920,7 @@ function RegistryScope({
     <section
       className={styles.stage}
       aria-label={t("web.agents.registry.sectionTitle")}
+      data-page-empty={(noAgents && !agentRegistryTop) || undefined}
     >
       {agentRegistryTop}
       {stale ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}

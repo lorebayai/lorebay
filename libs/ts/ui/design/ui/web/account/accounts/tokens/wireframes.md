@@ -28,6 +28,14 @@ before a new token on a phone · Shown once on a phone · Token details on a
 phone · Revoke on a phone.
 
 
+## Nothing yet
+
+A person with no token and no command-line sign-in sees one empty page: the
+title, the reference link, both headings, their lines and New token are
+centered. With either one listed, the page keeps its normal layout.
+
+Stories: Nothing yet · Nothing yet on a phone.
+
 ## New token
 
 Expiry choices longer than the server allows are left out, and Read and write is

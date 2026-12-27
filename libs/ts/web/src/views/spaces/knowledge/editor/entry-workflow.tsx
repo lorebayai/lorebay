@@ -655,7 +655,7 @@ export function EntryEditorPage({
   return (
     <section className={css.page} data-workflow="editor">
       {spaceBanner}
-      <div className={css.editor}>{editor}</div>
+      <div data-page-column="editor">{editor}</div>
       {actions}
     </section>
   );
