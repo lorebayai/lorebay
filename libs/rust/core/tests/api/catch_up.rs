@@ -4773,7 +4773,7 @@ async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
         "timed out waiting for spend feed event with report_id or round_id {record_id}"
     );
     let events = result.unwrap();
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     apply_batch(&f.runtime, consumer.after_commit().unwrap(), &events)
         .await
         .unwrap();
