@@ -76,6 +76,30 @@ pub fn is_visible(character: char) -> bool {
         )
 }
 
+/// The characters without what shows as nothing: unseen ones, variation selectors other than one
+/// that picks how a visible character is drawn, and joiners that join no letters or emoji.
+pub fn shown_characters(characters: impl Iterator<Item = char>) -> String {
+    let mut kept = String::new();
+    let mut selectable = false;
+    for character in characters.filter(|&character| !is_unseen(character)) {
+        match character {
+            '\u{FE0E}' | '\u{FE0F}' if selectable => kept.push(character),
+            '\u{180B}'..='\u{180D}'
+            | '\u{180F}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{E0100}'..='\u{E01EF}' => {}
+            _ => kept.push(character),
+        }
+        selectable = is_visible(character);
+    }
+    // Judged after the removals, which can leave a joiner with nothing to join.
+    let hidden: Vec<_> = hidden_chars(&kept).map(|(range, _)| range).collect();
+    for range in hidden.into_iter().rev() {
+        kept.replace_range(range, "");
+    }
+    kept
+}
+
 /// How much of `body`, the text after a `<!--`, an HTML parser reads into the comment: through its first close, or all
 /// of it when unclosed.
 pub fn html_comment_length(body: &str) -> usize {

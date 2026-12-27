@@ -19,7 +19,7 @@ use super::request_decide::{
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, relay_words};
 use super::short_links::request_short_link;
-use super::task_leases::{DueVoids, reconcile_request_at};
+use super::task_leases::{DueVoids, reconcile_request_at, reopened_wait_start};
 use super::task_offers::taker;
 use super::{PersonRequestError, PersonRequestPerson, RequestHold};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -1195,6 +1195,8 @@ pub(super) async fn settle_void(
     let (decision, holder, at) = (relay.id, hold.holder_person_id, deadline.timestamp_millis());
     let before = row.clone();
     let knowledge = relay.operation == "decline_knowledge";
+    // Reopening clears the decision time used to detect a gap between blockers.
+    let wait_started_at = Box::pin(reopened_wait_start(write, row)).await?;
     let parent = if knowledge {
         let (proposal, entry) = declined_child(write, &relay).await?;
         reopen_decline(
@@ -1229,7 +1231,7 @@ pub(super) async fn settle_void(
     queue_offer_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
     if !knowledge {
-        reconcile_request_at(write, &parent, at, DueVoids::Leave).await?;
+        reconcile_request_at(write, &parent, at, DueVoids::Leave { wait_started_at }).await?;
     }
     *row = parent;
     Ok(())

@@ -59,6 +59,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "previous-verified-addresses-kept",
     "proposal-and-demotion-outcomes",
     "queued-email-and-scheduled-copies",
+    "relayed-decision-copies-and-agent-sentence",
     "relayed-decisions-in-your-name",
     "resolved-request-reply-updates-and-email",
     "setup-links-through-confirm-links",

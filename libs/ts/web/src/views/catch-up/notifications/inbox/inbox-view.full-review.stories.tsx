@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, within } from "storybook/test";
 import { InboxStory, type Scenario } from "../../../../sample/inbox-story";
 import {
   goalConfirmations,
@@ -124,6 +125,43 @@ export const KnowledgeChanges = {
 export const KnowledgeChangesPhone = {
   ...review("knowledge-review", "severalChanges", true),
   name: "Several Knowledge changes · phone",
+};
+
+async function assertNoOverlap(canvasElement: HTMLElement) {
+  const page = within(canvasElement.ownerDocument.body);
+  const trigger = await page.findByRole("button", {
+    name: /Update the Crew plan policy/,
+  });
+  const proposal = trigger.closest("h3")?.parentElement;
+  await expect(proposal).toBeInstanceOf(HTMLElement);
+  if (!(proposal instanceof HTMLElement)) return;
+  await expect(proposal.querySelector("[data-sticky]")).toBeNull();
+  const end = proposal.querySelector("[data-text-end]");
+  await expect(end).toBeInstanceOf(HTMLElement);
+  if (!(end instanceof HTMLElement)) return;
+  const endRect = end.getBoundingClientRect();
+  const showRest = await within(proposal).findByRole("button", {
+    name: "Show the rest",
+  });
+  await expect(showRest.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    endRect.top - 1,
+  );
+}
+
+export const BatchWithLongSecond: Story = {
+  ...review("knowledge-review", "longBatch"),
+  name: "Batch of two with long second item",
+  async play({ canvasElement }) {
+    await assertNoOverlap(canvasElement);
+  },
+};
+
+export const BatchWithLongSecondPhone: Story = {
+  ...review("knowledge-review", "longBatch", true),
+  name: "Batch of two with long second item · phone",
+  async play({ canvasElement }) {
+    await assertNoOverlap(canvasElement);
+  },
 };
 
 export const GoalTerms = {

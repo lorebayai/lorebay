@@ -458,6 +458,8 @@ follow practice 13.
   relay an acceptance of a result it made itself): Owners and Admins decide any
   result, Contributors accept only other parties' results (and return or decline
   own), and Viewers give none.
+  When the answer to a relay has `say`, tell your person that sentence as
+  written.
 - **`failed` (`finish_task`):** when it could not be done, with a one-line
   `reason`, and `tried`, `needs` and `next` where they apply.
 - **`canceled` (`cancel_task`):** when the work is dropped or duplicated, with

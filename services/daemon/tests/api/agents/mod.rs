@@ -2471,6 +2471,7 @@ async fn assert_quiet_and_request_waiting_statuses(server: &Server, alice: &Valu
         StatusCode::CREATED
     );
     age_task_last_write(server, quiet_task["task_id"].as_str().unwrap(), 5).await;
+    tasks::create(server, &q_quiet, "team", "Recent work").await;
     let quiet_page = wait_for_agent_status(server, alice, &[], ("Q-Quiet", "quiet")).await;
     assert_quiet_and_waiting_you_page(server, alice, &quiet_page, &q_quiet, &quiet_task).await;
 }
@@ -2500,6 +2501,7 @@ async fn assert_quiet_and_waiting_you_page(
     assert_eq!(quiet_page["counts"]["status"]["waiting_on_you"], 3);
     let q_row = find_agent_item(quiet_page, "Q-Quiet");
     assert_eq!(q_row["status"], "quiet");
+    assert_eq!(q_row["current_task"]["task_id"], quiet_task["task_id"]);
     assert!(q_row["last_write_at"].is_string());
     let only_quiet = list_page(server, alice, &agents_path(), &[("status", "quiet")]).await;
     assert_eq!(names(&only_quiet), json!(["Q-Quiet"]));
@@ -2847,7 +2849,7 @@ fn assert_status_fields(
     assert!(items[0].get("status_task").is_none());
     assert_eq!(items[1]["status"], "failed");
     assert_eq!(items[1]["status_task"], task_ref(team, failed_task));
-    assert_eq!(items[1].get("current_task"), Some(&Value::Null));
+    assert_eq!(items[1]["current_task"], task_ref(team, failed_task));
     assert!(items[1]["last_task_at"].is_string());
     assert_eq!(items[2]["status"], "working");
     assert_eq!(items[2]["spaces"], team_space);
