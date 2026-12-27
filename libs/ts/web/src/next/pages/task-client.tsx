@@ -424,13 +424,7 @@ export function TaskClient({
   const fullTaskHref = taskHref
     ? (URL.parse(taskHref, webBase)?.href ?? taskHref)
     : undefined;
-  const navigation =
-    cancel.held && !writable
-      ? {
-          ...scene.navigation,
-          permissions: new Set([...(permissions ?? []), "write_content"]),
-        }
-      : scene.navigation;
+  const navigation = scene.navigation;
   const downloadUrl = (fileId: string, version?: number) => {
     return version === undefined
       ? undefined
@@ -850,7 +844,7 @@ export function TaskClient({
         historyPage={historyPage}
         canAct={canAct}
         readOnly={Boolean(space.closed)}
-        canCancelTask={canCancel || (!space.closed && cancel.held)}
+        canCancelTask={canCancel}
         offer={{
           ...offer,
           people: offerPeople,
@@ -982,6 +976,7 @@ export function TaskClient({
         onTest={allowCheck ? review.onTest : undefined}
       />
       <FocusedRequestClient
+        key={focusedRequest?.id}
         variant="drawer"
         model={focusedRequest}
         closed={space.closed}
