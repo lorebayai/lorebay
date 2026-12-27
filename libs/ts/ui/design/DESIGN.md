@@ -438,7 +438,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
 - A page is either a surface that fills its panel (a board, a list with a
   pane, a canvas) or a column with a maximum width. A column is centered in
   its panel, and the path, title, content and actions share its edges. The
-  Inbox keeps its list and pane in a centered column too.
+  Inbox and Knowledge review keep their list and pane in a centered column
+  too.
 
   | Page | Maximum width |
   | --- | --- |
@@ -446,10 +447,11 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | A goal, and its history | `page-column-wide` |
   | A task | `page-column-record`; with a result, `page-column-wide` |
   | Knowledge | `page-column-wide` in a space, `page-column-library` otherwise |
+  | Knowledge review | `page-column-library` |
   | The Knowledge editor | `page-column-editor` |
   | A linked file | `page-column-link` |
   | Inbox | `page-column-record` |
-  | Personal updates, and a page that is wholly empty | `reading-max` |
+  | Personal updates, and a page outside Settings that is wholly empty | `reading-max` |
 
 - Home opens with a balanced display sentence whose clauses link to the
   request list, goal or changes they describe. The links use ink and a
@@ -2169,10 +2171,11 @@ here.
 - **Empty lists and list errors.** Keep the page title and tabs. Center the
   112px seal, a `headline-md` title, one sentence and a primary action, if
   available, under the line. When the whole page or tab is empty, center its
-  title, tabs or filters on the same line, in a `reading-max` column; Older
-  and Earlier stand under the words they belong to, and on a phone buttons
-  take the full width. The normal layout returns as soon as something
-  arrives, without a transition. A list error keeps the normal layout. On
+  title, tabs or filters on the same line, in a `reading-max` column, or in
+  the `settings-layout-page` column in Settings; Older and Earlier stand
+  under the words they belong to, and on a phone buttons take the full
+  width. The normal layout returns as soon as something arrives, without a
+  transition. A list error keeps the normal layout. On
   first use with a Sample preview, show the labeled preview, one sentence
   and one secondary action, left-aligned.
   In a dashboard widget, keep the heading and show a muted line with an icon
