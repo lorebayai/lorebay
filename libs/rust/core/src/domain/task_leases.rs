@@ -1579,28 +1579,39 @@ pub(in crate::domain) async fn finish_canceled_task(
     ended.extend(planned.iter().cloned());
     let ended_ids: Vec<Uuid> = ended.iter().map(|t| t.id).collect();
     withdraw_tasks_requests(write, (tenant, caller.map(Caller::person_id)), &ended).await?;
-    let told: Vec<(Uuid, Uuid)> = held
-        .iter()
-        .filter_map(|child| Some((child.id, cancel_target(child).0?)))
-        .collect();
-    queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
+    queue_upstream_canceled(write, tenant, &ended_ids, &held_child_recipients(&held)).await?;
     let stored_tenant = require_stored_id(tenant)?;
     queue_pursuer_cancellations(write, stored_tenant, caller, (roots, &ended), ended_at).await?;
-    for child in held {
-        if let (Some(parent_id), (Some(agent_id), session)) =
-            (child.parent_id, cancel_target(&child))
-        {
-            let target = (child.space_id, agent_id);
-            write.queue_arrival(
-                stored_tenant,
-                NewArrival::upstream_canceled(target, child.id, parent_id, session, ended_at),
-            );
-        }
-    }
+    queue_held_parent_cancellations(write, stored_tenant, &held, ended_at);
     for task in &planned {
         task_event(write, tenant, task, (TASK_CANCELED, "planned"), now_ms)?;
     }
     Ok(())
+}
+
+pub(super) fn held_child_recipients(held: &[task::Model]) -> Vec<(Uuid, Uuid)> {
+    held.iter()
+        .filter_map(|child| child.holder.map(|holder| (child.id, holder)))
+        .collect()
+}
+
+pub(super) fn queue_held_parent_cancellations(
+    write: &mut Write<'_>,
+    tenant: Uuid,
+    held: &[task::Model],
+    ended_at: DateTimeWithTimeZone,
+) {
+    for child in held {
+        if let (Some(parent_id), (Some(agent_id), session)) =
+            (child.parent_id, cancel_target(child))
+        {
+            let target = (child.space_id, agent_id);
+            write.queue_arrival(
+                tenant,
+                NewArrival::upstream_canceled(target, child.id, parent_id, session, ended_at),
+            );
+        }
+    }
 }
 
 async fn queue_pursuer_cancellations(
