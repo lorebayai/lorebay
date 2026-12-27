@@ -76,6 +76,7 @@ impl ControlOperation for EraseKnowledge {
                 .map_err(KnowledgeError::from)?;
             let entry = find_entry(write.transaction(), &space, &target)
                 .await?
+                .filter(|entry| entry.deleted_at.is_none())
                 .ok_or(KnowledgeError::NotFound)?;
             confirm_name(&entry, Some(&args.name))?;
             let preview = erase_preview(write.transaction(), &entry).await?;

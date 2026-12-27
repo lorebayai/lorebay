@@ -512,3 +512,26 @@ async fn erase_knowledge_waits_for_owner_approval_in_held_space() {
     assert_eq!(read(&server, &owner, &id).await["status"], "resolved");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn erase_knowledge_mcp_hides_removed_entry_from_agent_ask() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let entry = knowledge::seed(&server, &owner, "Discounts").await;
+    let path = knowledge::by_key(entry["key"].as_str().unwrap());
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::DELETE,
+            &format!("{path}?version=1"),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let args = json!({"space_id":server.space_id(),"operation":"erase_knowledge","arguments":{"entry":entry["id"],"name":"wrong"}});
+    let refused = call_error(&server, &agent, "ask_approval", args).await;
+    assert_eq!(refused["code"], "not_found.generic", "{refused}");
+    server.stop().await;
+}
