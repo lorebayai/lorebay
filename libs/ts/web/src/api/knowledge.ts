@@ -34,7 +34,11 @@ const listItem = z.object({
 
 const versionKind = z.enum(["content", "deletion"]);
 
-const named = z.object({ id: z.string(), name: z.string() });
+const named = z.object({
+  id: z.string(),
+  name: z.string(),
+  former: z.boolean().optional(),
+});
 
 const knowledgePutBack = z.object({
   change: z.enum(["restored", "taken_back"]),

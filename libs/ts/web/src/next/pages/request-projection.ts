@@ -31,6 +31,7 @@ import {
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
 import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
+import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
 
 const minute = 60_000;
 
@@ -327,15 +328,28 @@ function buildResolvedState(
   const res = req.resolution;
   if (!res) return {};
 
+  const batch = knowledgeBatchOutcome(t, req, res.decision);
   const isReader = Boolean(ctx.reader && res.by?.id === ctx.reader);
-  const verb = verbForRequest(req, res.decision) ?? "Resolved";
-  const outcome: Outcome = {
-    verb,
-    actor: isReader ? undefined : res.by?.name,
-    answer: res.outcome_bare ? "" : res.outcome,
-    channel: res.channel,
-    message: res.by ? undefined : res.outcome,
-  };
+  const verb = batch
+    ? "Resolved"
+    : (verbForRequest(req, res.decision) ?? "Resolved");
+  const outcome: Outcome = batch
+    ? {
+        verb,
+        actor: isReader ? undefined : res.by?.name,
+        answer: batch.summary,
+        channel: res.channel,
+        message: batch.summary,
+        knowledgeDecisions: batch.decisions,
+        closingKnowledgeDecision: batch.closing,
+      }
+    : {
+        verb,
+        actor: isReader ? undefined : res.by?.name,
+        answer: res.outcome_bare ? "" : res.outcome,
+        channel: res.channel,
+        message: res.by ? undefined : res.outcome,
+      };
   const when = clockAt(res.resolved_at, ctx);
   const stale = staleDecisionText(t, req, ctx);
   const who = resolutionActor(res, ctx.reader);
@@ -363,7 +377,9 @@ function buildResolvedState(
     outcome: isolate(res.outcome),
   };
   let words: string;
-  if (req.kind === "question" && res.decision !== "decline_request") {
+  if (batch) {
+    words = batch.closing;
+  } else if (req.kind === "question" && res.decision !== "decline_request") {
     words = t("web.requests.resolved.answered", values);
   } else if (req.kind !== "question" && res.decision === "decline_request") {
     words =
@@ -487,6 +503,7 @@ export function projectFocusedRequest(
     reader?: string;
     task?: { key: string; title: string };
     knowledge?: DecisionReview | { detail: string };
+    knowledgeEntries?: Request["knowledgeEntries"];
   },
 ): FocusedRequestModel {
   const createdMs = Date.parse(req.created_at);
@@ -735,6 +752,7 @@ export function projectFocusedRequest(
     targetRequestId: key,
     review,
     reviewError,
+    ...(ctx.knowledgeEntries ? { knowledgeEntries: ctx.knowledgeEntries } : {}),
   };
 
   const readOnlyHint =

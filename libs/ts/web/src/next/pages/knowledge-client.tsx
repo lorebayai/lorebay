@@ -794,15 +794,16 @@ function KnowledgeWorkspace({
     leaveWithConfirm(`${knowledgeBase}?view=review`);
   }
 
-  const changeHref =
-    wayToChange && wayToChange.entryId === currentEntry?.id
-      ? wayToChange.request && entryHref
-        ? `${entryHref}?request=${encodeURIComponent(wayToChange.request)}`
-        : `${knowledgeBase}?view=review`
-      : undefined;
+  const waitingChanges =
+    wayToChange?.entryId === currentEntry?.id ? wayToChange : undefined;
+  const changeHref = waitingChanges?.link
+    ? waitingChanges.link.request && entryHref
+      ? `${entryHref}?request=${encodeURIComponent(waitingChanges.link.request)}`
+      : `${knowledgeBase}?view=review`
+    : undefined;
   const changeLink = changeHref
     ? {
-        label: wayToChange?.approves
+        label: waitingChanges?.link?.approves
           ? t("web.library.client.review")
           : t("web.library.client.seeYourChange"),
         href: changeHref,
@@ -1307,6 +1308,7 @@ function KnowledgeWorkspace({
               1)
         }
         dialog={dialog}
+        waitingChanges={waitingChanges?.count}
         disabled={!canWrite && dialog !== "discard"}
         spaceName={spaceName}
         creating={editor?.creating}
