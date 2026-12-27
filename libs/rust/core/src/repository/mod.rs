@@ -102,7 +102,7 @@ pub(crate) use task_knowledge::TaskKnowledgeRepository;
 pub(crate) use task_outline::{OutlineChildRow, ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use task_result_decision::TaskResultDecisionRepository;
-pub(crate) use task_result_deliverable::TaskResultDeliverableRepository;
+pub(crate) use task_result_deliverable::{DeliverableTombstone, TaskResultDeliverableRepository};
 pub(crate) use task_result_open_note::TaskResultOpenNoteRepository;
 pub(crate) use task_verdict::TaskVerdictRepository;
 pub(crate) use task_verified_item::TaskVerifiedItemRepository;

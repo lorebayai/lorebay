@@ -472,14 +472,20 @@ async fn load_export_verdicts(
 }
 
 fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {
-    for deliverable in hydrated
-        .values_mut()
-        .flat_map(|result| &mut result.deliverables)
-    {
-        if let ResultDeliverable::Tombstone(deleted) = deliverable
-            && deleted.role == TombstoneDeliverableRole::Link
-        {
-            deleted.name = "Deleted link".to_owned();
+    for result in hydrated.values_mut() {
+        for deliverable in &mut result.deliverables {
+            if let ResultDeliverable::Tombstone(deleted) = deliverable
+                && deleted.role == TombstoneDeliverableRole::Link
+            {
+                deleted.name = "Deleted link".to_owned();
+            }
+        }
+        for item in &mut result.verified {
+            if let Some(deleted) = item.evidence_tombstone.as_mut()
+                && deleted.role == TombstoneDeliverableRole::Link
+            {
+                deleted.name = "Deleted link".to_owned();
+            }
         }
     }
 }

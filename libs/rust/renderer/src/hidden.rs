@@ -11,7 +11,10 @@ pub(crate) fn character_runs(text: &str) -> Vec<ExtractedRun> {
             end: run.end,
             kind: match run.kind {
                 TextHiddenKind::BidiControl => HiddenKind::BidiControl,
+                TextHiddenKind::HiddenStyle => HiddenKind::HiddenStyle,
                 TextHiddenKind::HtmlComment => HiddenKind::HtmlComment,
+                TextHiddenKind::OffPage => HiddenKind::OffPage,
+                TextHiddenKind::TinyFont => HiddenKind::TinyFont,
                 TextHiddenKind::ZeroWidth => HiddenKind::ZeroWidth,
             },
         })

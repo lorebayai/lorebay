@@ -1082,7 +1082,17 @@ fn format_verified(result: &Value) -> String {
                 display_value(&item["what"]),
                 display_value(&item["state_line"])
             );
-            if let Some(evidence) = item["evidence"].as_str() {
+            if let Some(tombstone) = item["evidence_tombstone"]["tombstone"].as_str() {
+                let key = item["evidence_file_key"]
+                    .as_str()
+                    .or_else(|| item["evidence_tombstone"]["key"].as_str())
+                    .unwrap_or_default();
+                if key.is_empty() {
+                    line.push_str(&format!(" — {tombstone}"));
+                } else {
+                    line.push_str(&format!(" — {key} — {tombstone}"));
+                }
+            } else if let Some(evidence) = item["evidence"].as_str() {
                 line.push_str(&format!(" — {evidence}"));
             }
             append_checkpoint(&mut line, item);

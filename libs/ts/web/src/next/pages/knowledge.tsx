@@ -312,6 +312,15 @@ async function KnowledgePage({
 
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
   const readOnly = space.state === "archived" || space.held === true;
+  const holdReason =
+    space.state !== "archived" ? space.hold?.sentence : undefined;
+  const readOnlyReason = !readOnly
+    ? undefined
+    : space.state === "archived"
+      ? t("web.library.client.archivedSpaceReason", {
+          space: `\u2068${space.name}\u2069`,
+        })
+      : (holdReason ?? t("web.library.client.readOnly"));
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
     namespace.person_id
@@ -329,9 +338,7 @@ async function KnowledgePage({
                 ? {
                     kind: "clear",
                     // The server refuses an archived space's writes before a hold's.
-                    reason:
-                      (space.state !== "archived" && space.hold?.sentence) ||
-                      t("web.library.client.readOnly"),
+                    reason: holdReason || t("web.library.client.readOnly"),
                   }
                 : { kind: "write" },
         }
@@ -353,7 +360,7 @@ async function KnowledgePage({
           webBase={webBase}
           spaceName={space.name}
           role={space.role}
-          readOnly={readOnly}
+          readOnlyReason={readOnlyReason}
           pin={pin}
           personalContext={personalContext}
           viewer={viewer}

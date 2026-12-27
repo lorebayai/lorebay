@@ -53,6 +53,7 @@ function fileLine(
   file: FileRecord,
   groupVersion: number | undefined,
 ) {
+  if (file.tombstone) return file.tombstone;
   return [
     file.preview === "none" ? t("web.tasks.taskPage.noPreview") : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
