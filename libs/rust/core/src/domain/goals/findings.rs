@@ -35,9 +35,10 @@ use super::{
 };
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::agent_file_stores::{
-    ExtractFence, PreparedVersion, check_scopes, check_store_owner_pub, end_store,
-    ended_store_error, goal_store_answer, new_multipart_json, part_open, person_store_sign_in,
-    preflight_store_hold, publish_goal_file, queue_version_bytes_for_deletion, received,
+    ExtractFence, PreparedVersion, check_extract_fence, check_scopes, check_store_owner_pub,
+    end_store, ended_store_error, goal_store_answer, new_multipart_json, part_open,
+    person_store_sign_in, preflight_store_hold, publish_goal_file,
+    queue_version_bytes_for_deletion, received,
 };
 use crate::domain::agent_files::{
     GoalFileRegistration, insert_goal_file_registration, numbered_file_name,
@@ -1551,6 +1552,11 @@ async fn complete_goal_file_body(
     let wording = match check_goal_commit_ready(write, caller, &row, &call).await {
         Ok(wording) => wording,
         Err(refusal) if goal_refusal_code(&refusal).is_some() => {
+            if let Some(fence) = fence
+                && !check_extract_fence(write.transaction(), version.id, fence).await?
+            {
+                return Err(AgentFileError::StoreEnded.into());
+            }
             return refuse_goal_store(write, caller, &version, refusal).await;
         }
         Err(error) => return Err(error),

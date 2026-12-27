@@ -1301,7 +1301,7 @@ fn same_authority(left: &Caller, right: &Caller) -> bool {
         && left.channel == right.channel
 }
 
-async fn check_extract_fence(
+pub(in crate::domain) async fn check_extract_fence(
     tx: &DatabaseTransaction,
     version_id: Uuid,
     fence: ExtractFence,

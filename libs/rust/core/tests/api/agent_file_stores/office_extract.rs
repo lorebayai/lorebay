@@ -8,14 +8,16 @@ use futures_util::future::BoxFuture;
 use futures_util::stream;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, AgentFile, AgentFileCompleted, AgentFileError, AgentFileStore, AllowAll,
-    Allowance, Caller, CallerError, CallerResolver, CreatedTask, EndAbandonedStoresJob,
-    Entitlements, EntitlementsCapabilities, FILE_UPLOADED, FileContentRead, FileDetailBody,
-    FileVersionState, FreedBytes, LibraryState, Limit, LimitSubject, OrgRole, PersonDetails,
-    PersonSignInLookup, Preview, Refusal, RefusalKind, SpaceRole, StartedAgentFile, StorageOrigin,
-    StoreAsk, StoreReport, TenantKind, WriteAsk, add_person, add_space_member, read_agent_file,
+    ActorChannel, AgentFile, AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore,
+    AllowAll, Allowance, AttachFindingInput, AttachedFindingFile, Caller, CallerError,
+    CallerResolver, CreatedTask, EndAbandonedStoresJob, Entitlements, EntitlementsCapabilities,
+    FILE_UPLOADED, FileAt, FileContentRead, FileDetailBody, FileVersionState, FindingFileCheck,
+    FreedBytes, GoalDrop, GoalVerdict, LibraryState, Limit, LimitSubject, NewFinding, OrgRole,
+    PersonDetails, PersonSignInLookup, Preview, PursuitTarget, Refusal, RefusalKind, SpaceRole,
+    StartedAgentFile, StorageOrigin, StoreAsk, StoreReport, TenantKind, WriteAsk, add_person,
+    add_space_member, drop_goal, prepare_agent_file_report, read_agent_file,
     read_agent_file_content, read_started_agent_file, read_store_render_source, read_task,
-    report_agent_file,
+    reopen_goal, report_agent_file, set_goal, start_finding_file,
 };
 use lorebay_messages::Message;
 use lorebay_renderer::{
@@ -1181,6 +1183,147 @@ async fn fenced_person_extract_rejects_expired_store_refusal_on_publish_and_clea
         );
         assert!(task_files(&state, &fixture.agent, &task).await.is_empty());
         reaper.stop().await;
+        runner.stop().await;
+    })
+    .await;
+}
+
+async fn start_goal_office_store(
+    store: &StoreFixture,
+    state: &LibraryState,
+    person: &Caller,
+    name: &str,
+) -> AgentFileStore {
+    let attach = AttachFindingInput {
+        finding: NewFinding {
+            verdict: Some(GoalVerdict::Pass),
+            wording_version: Some(1),
+            ..NewFinding::default()
+        },
+        file: AttachedFindingFile {
+            name: AgentFileName::try_from(name.to_owned()).unwrap(),
+            size: 2,
+        },
+    };
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: "G-1",
+    };
+    let file = state
+        .run_write(async |w| {
+            start_finding_file(
+                w,
+                &store.streams,
+                person,
+                FindingFileCheck {
+                    target,
+                    check: "C-1",
+                },
+                attach.clone(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    put_as(store, (person, SPACE), &file, 0, b"PK".to_vec())
+        .await
+        .unwrap();
+    let rep = StoreReport {
+        at: Some(FileAt {
+            space: SPACE,
+            file: &file.file_id,
+        }),
+        store: &file.id,
+        sent: 2,
+    };
+    assert_eq!(
+        prepare_agent_file_report(state, &store.streams, person, rep)
+            .await
+            .unwrap_err()
+            .code(),
+        "idempotency.in_progress"
+    );
+    file
+}
+
+async fn drop_and_reopen_goal(
+    plain: &LibraryState,
+    person: &Caller,
+    resolver: &TestCallerResolver,
+    reply1: oneshot::Sender<Result<RenderStream, RenderError>>,
+) {
+    let drop = GoalDrop {
+        reason: "Stopped".into(),
+        confirm: true,
+    };
+    plain
+        .run_write(async |w| drop_goal(w, person, SPACE, "G-1", drop.clone()).await)
+        .await
+        .unwrap();
+    reply1.send(extract_stream("Stale clean")).unwrap();
+    assert!(
+        eventually(TIMEOUT, async || {
+            resolver
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| s == "lock_sign_in")
+        })
+        .await
+    );
+    plain
+        .run_write(async |w| reopen_goal(w, person, SPACE, "G-1").await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn goal_check_stale_attempt_does_not_end_store_on_goal_refusal() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let person = signed_in_person_caller(fixture, ActorChannel::Web);
+        let resolver = Arc::new(TestCallerResolver::for_person(
+            person.clone(),
+            Some(OrgRole::Member),
+            true,
+        ));
+        let zero_state = office_state(fixture, false, Some(Duration::ZERO), Some(resolver.clone()));
+        let plain = fixture.state_on(&fixture.database, Gates::default());
+        plain
+            .run_write(async |w| set_goal(w, &fixture.person, SPACE, crate::goals::input()).await)
+            .await
+            .unwrap();
+        let file = start_goal_office_store(store, &zero_state, &person, "proof.docx").await;
+        let (renderer, mut rx) = ScriptedRenderer::channel(vec![PreviewKind::Office]);
+        let runner = dispatch_with(store, &zero_state, renderer).await;
+        let (req1, reply1) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
+        lapse_claim(fixture, &file, "extract", 1).await;
+        wait_grant_revoked(store, &zero_state, &file.id, &req1.grant).await;
+        let (req2, reply2) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
+        drop_and_reopen_goal(&plain, &fixture.person, &resolver, reply1).await;
+        let id = Uuid::parse_str(&file.id).unwrap();
+        assert!(
+            read_store_render_source(&zero_state, &store.streams, id, &req2.grant)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(matches!(
+            read_started_agent_file(&zero_state, &person, &file.id).await,
+            Ok(StartedAgentFile::Open(started)) if started.state == "scanning"
+        ));
+        reply2.send(extract_stream("Current clean")).unwrap();
+        assert!(
+            eventually(TIMEOUT, async || {
+                matches!(
+                    read_started_agent_file(&zero_state, &person, &file.id).await,
+                    Ok(StartedAgentFile::Finding(_))
+                )
+            })
+            .await
+        );
         runner.stop().await;
     })
     .await;
