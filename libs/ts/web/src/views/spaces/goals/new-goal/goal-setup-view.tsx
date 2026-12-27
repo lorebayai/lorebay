@@ -419,6 +419,7 @@ export function GoalSetupView({
         period: repeating ? periods[period] : undefined,
         checks: entries.map((check, index) => ({
           id: "C-" + String(initial ? check.key : index + 1),
+          number: "C-" + String(initial ? check.key : index + 1),
           title: check.wording.trim(),
           state: "unchecked",
           finding: check.proof.trim(),

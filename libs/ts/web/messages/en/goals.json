@@ -67,7 +67,17 @@
     "passedCount": "{count, plural, other {# passed}}",
     "notCheckedYet": "Not checked yet",
     "notCheckedYetDetail": "Not checked yet.",
-    "defaultFinding": "a link or a note"
+    "defaultFinding": "a link or a note",
+    "readingChecked": "<v>{author}</v> checked {value}, {terms}",
+    "readingReported": "<v>{author}</v> reports {value}, {terms}",
+    "passedLine": "{dated, select, yes {<v>{author}</v> checked this, {date}} other {<v>{author}</v> checked this}}",
+    "failedLine": "{dated, select, yes {<v>{author}</v> marked it failed, {date}} other {<v>{author}</v> marked it failed}}",
+    "claimedLine": "{dated, select, yes {<v>{author}</v> says it passes, {date}} other {<v>{author}</v> says it passes}}",
+    "claimedBare": "Claimed pass",
+    "clearedLine": "Cleared. Check again",
+    "passedBare": "Passed",
+    "failedBare": "Failed",
+    "decidesLine": "<v>{decider}</v> decides, not decided yet"
   },
   "setup": {
     "cadenceDaily": "Daily",

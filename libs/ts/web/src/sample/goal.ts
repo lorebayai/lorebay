@@ -249,6 +249,7 @@ export function goalSample(state: string) {
         : undefined;
     return {
       id: item.key,
+      number: item.key,
       title:
         state === "check-refused" && index === 1
           ? item.text + " against the revised launch checklist"
@@ -304,6 +305,7 @@ export function goalSample(state: string) {
       ...titles.map((title, index) => ({
         title,
         id: `C-${String(index + 4)}`,
+        number: `C-${String(index + 4)}`,
         state: "unchecked" as const,
         finding: "",
         defaultFinding: "not_checked_yet" as const,

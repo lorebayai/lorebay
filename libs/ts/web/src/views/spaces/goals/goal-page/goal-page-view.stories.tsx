@@ -500,6 +500,18 @@ export const TargetPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const CheckPhone: Story = {
+  name: "A check on a phone",
+  args: { state: "active", phone: true, initialCheck: "C-2" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const TargetCheckPhone: Story = {
+  name: "A target check on a phone",
+  args: { state: "target", phone: true, initialCheck: "C-4" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Judgment: Story = {
   name: "Judgment · named decider",
   args: { state: "judgment" },
