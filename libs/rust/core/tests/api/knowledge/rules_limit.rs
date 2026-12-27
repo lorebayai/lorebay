@@ -151,7 +151,8 @@ async fn confirm(f: &Fixture, caller: &Caller, proposed: &SubmittedPersonRequest
                 write,
                 caller,
                 CreateStepUpInput::builder()
-                    .request_id(request_id)
+                    .request_id(Some(request_id))
+                    .goal_id(None)
                     .target(StepUpTarget::Proposal {
                         proposal: proposal_id,
                         hash: hash.as_str(),

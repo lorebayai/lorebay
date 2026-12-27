@@ -26,9 +26,6 @@ pub(crate) struct RegisteredTool {
 impl RegisteredTool {
     pub(crate) fn surface(&self) -> Option<Surface> {
         match &self.handler {
-            ToolHandler::Core(ToolName::ConfirmGoal | ToolName::NotYetGoal) => {
-                Some(lorebay_core::ACHIEVEMENT_REQUESTS_SURFACE)
-            }
             ToolHandler::Core(_) => None,
             ToolHandler::Host(tool) => tool.surface,
         }

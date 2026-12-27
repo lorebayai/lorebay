@@ -88,14 +88,9 @@ pub async fn add_round(
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
     mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
-    let findings = record_findings(
-        write,
-        (caller, &space),
-        (&row, &pursuit.row),
-        round.id,
-        input.findings,
-    )
-    .await?;
+    let goal = (&row, &pursuit.row);
+    let (findings, synced) =
+        record_findings(write, (caller, &space), goal, round.id, input.findings).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
     // Refresh once after both inputs so one round emits only one crossing line.
     let updated = match input.spend {
@@ -103,14 +98,21 @@ pub async fn add_round(
             super::spend::record(
                 write,
                 caller,
-                &row,
+                (&row, synced.columns),
                 spend,
                 super::spend::SpendSource::Round(round.id),
             )
             .await?
             .1
         }
-        None => update_goal(write, &row, Some(&pursuit.row), now).await?,
+        None => match synced.columns {
+            Some(columns) => {
+                let (facts, active) = columns.apply(&row);
+                super::pursuit::apply_health(write, (&row, active, &facts), Some(&pursuit.row), now)
+                    .await?
+            }
+            None => update_goal(write, &row, Some(&pursuit.row), now).await?,
+        },
     };
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
     let at = (write.transaction(), write.state());
@@ -529,9 +531,9 @@ async fn record_findings(
     (row, pursuit): (&space_goal::Model, &space_goal_pursuit::Model),
     round_id: Uuid,
     items: Vec<NewRoundFinding>,
-) -> Result<Vec<space_goal_finding::Model>, GoalError> {
+) -> Result<(Vec<space_goal_finding::Model>, super::confirmation::Synced), GoalError> {
     if items.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), super::confirmation::Synced::default()));
     }
     let draft = draft(write, row).await?;
     let identities = GoalCheckRepository::builder()

@@ -112,12 +112,12 @@ import {
   withSettledProposals,
   type SettledProposals,
 } from "./inbox-projection";
+import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
 import { refreshErrorCodes } from "./request-decision";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
-const noHold = new Set<string>();
 const empty = {};
 const handOffReasonKeys = {
   role_changed: "web.catchUp.inbox.reasonRoleChanged",
@@ -355,7 +355,16 @@ type Accepted = {
   respond: (receipt: InboxReceipt) => void;
   execute?: () => Promise<InboxSubmission>;
   pending: boolean;
+  /** An answer sent while online whose reply never came. */
+  lost?: boolean;
 };
+
+/** An Undo of a held answer or of a held Not me. */
+function isUndo(intent: InboxIntent) {
+  return intent.kind === "decision"
+    ? intent.undo === true
+    : intent.kind === "not-me" && intent.phase === "undo";
+}
 
 function sameReversal(left: NotMe, right: NotMe) {
   const a = reversalBinding(left);
@@ -576,6 +585,8 @@ export function InboxClient({
   const [expiredPicks, setExpiredPicks] = useState<
     Readonly<Record<string, string>>
   >({});
+  const [takenBackRow, setTakenBackRow] = useState<string>();
+  const heldNotes = useHeldNotes();
   const [errorRows, setErrors] = useState<Readonly<Record<string, ClientText>>>(
     {},
   );
@@ -676,6 +687,37 @@ export function InboxClient({
     selectedRef.current = selected;
   }, [selected]);
 
+  // A row past the first page is not in the read, which then says nothing about its answer.
+  function settleAnswers(rows: readonly InboxRequest[]) {
+    const covered = new Set(rows.map(({ id }) => id));
+    const unanswered = new Set(
+      rows.flatMap((row) =>
+        row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
+      ),
+    );
+    setFailedWrites((previous) =>
+      previous.filter(
+        ({ accepted }) =>
+          !accepted.lost ||
+          !covered.has(accepted.row) ||
+          unanswered.has(accepted.row),
+      ),
+    );
+    heldNotes.read(
+      (id) => !unanswered.has(id),
+      (id) => unanswered.has(id),
+      (id) => covered.has(id),
+    );
+  }
+
+  // Only the record's own read reaches such a row; for the others the list read is the later word.
+  const settleFocused = useEffectEvent((row: InboxRequest) => {
+    const listed = requestRowsOf(latest.current.data).some(
+      ({ id }) => id === row.id,
+    );
+    if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
+  });
+
   const evictMention = useEffectEvent((id: string) => {
     const window = latest.current;
     publishWindow({
@@ -703,6 +745,10 @@ export function InboxClient({
             detail: result.value,
             receivedAt: Date.now(),
           });
+          if (result.value.kind === "request") settleFocused(result.value.row);
+          setTakenBackRow((row) =>
+            row === itemId(selected) ? undefined : row,
+          );
         } else {
           setFocus(undefined);
           const missing =
@@ -760,6 +806,16 @@ export function InboxClient({
     if (next.size) setAgentChoices(new Map([...agentChoices, ...next]));
   }
 
+  function readAnswers(read: Parameters<typeof requestRowsOf>[0]) {
+    // The open record's own read comes after the list's and says whether Not me still holds.
+    const open = selectedRef.current && itemId(selectedRef.current);
+    setTakenBackRow((row) => (row === open ? row : undefined));
+    setLocalDecision((before) =>
+      Object.fromEntries(Object.entries(before).filter(([, { held }]) => held)),
+    );
+    settleAnswers(requestRowsOf(read));
+  }
+
   async function refresh(
     next: InboxFilters,
     changeSource = false,
@@ -803,6 +859,7 @@ export function InboxClient({
     setHoldClocks((before) =>
       recordHoldClocks(before, requestRowsOf(result.value), Date.now(), true),
     );
+    readAnswers(result.value);
     publishWindow({ origin, data: result.value, filters: next, matches: true });
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
@@ -831,7 +888,9 @@ export function InboxClient({
     if (changedSelection) {
       select(addressedRecord(data, wanted.tab, addressed, linked));
     }
-    if (wanted.agent || wanted.unread) {
+    // The page an action sends back may predate a lost reply; only a new read settles one.
+    const unknown = Object.values(heldNotes.notes).includes("unknown");
+    if (wanted.agent || wanted.unread || unknown) {
       void refresh(wanted, changedSelection, data);
       return;
     }
@@ -845,6 +904,7 @@ export function InboxClient({
     setHoldClocks((before) =>
       recordHoldClocks(before, requestRowsOf(data), Date.now(), true),
     );
+    readAnswers(data);
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -888,6 +948,7 @@ export function InboxClient({
       deadline?: string;
     }
   >();
+  const lapsed = new Map<string, Outcome>();
   for (const row of rowRequests) {
     if (row.state !== "open") continue;
     const isFocused = focusedRequest?.row.id === row.id;
@@ -898,7 +959,7 @@ export function InboxClient({
         : undefined;
     if (row.hold && !serverHold) continue;
     if (!serverHold && !local?.held) continue;
-    if (serverHold && expiredPicks[row.id] === serverHold.deadline) continue;
+    const counted = serverHold && expiredPicks[row.id] === serverHold.deadline;
     const holdClock = Object.hasOwn(holdClocks, row.id)
       ? holdClocks[row.id]
       : undefined;
@@ -911,7 +972,16 @@ export function InboxClient({
             ? deadlineOf(serverHold, focus.receivedAt)
             : undefined
         : undefined);
-    if (until === undefined || until <= expiredHoldAt) continue;
+    if (counted || (until !== undefined && until <= expiredHoldAt)) {
+      // A read can still show the hold after its count; the answer stands.
+      if (serverHold)
+        lapsed.set(row.id, {
+          verb: "Answered",
+          answer: serverHold.option.label,
+        });
+      continue;
+    }
+    if (until === undefined) continue;
     const binding = (isFocused ? decisionPolicy : decisionActions(row))?.inline
       ?.Answered;
     if (!binding) continue;
@@ -960,7 +1030,8 @@ export function InboxClient({
 
   const refreshAtDeadline = useEffectEvent(() => {
     if (!latest.current.matches) return;
-    rerunFocus();
+    // Offline, the loaded record stays on screen.
+    if (navigator.onLine) rerunFocus();
     void refresh(latest.current.filters);
   });
 
@@ -968,13 +1039,14 @@ export function InboxClient({
     const expired = [...heldEntries.entries()].filter(
       ([, entry]) => entry.until <= now,
     );
-    const expiredLocalIds = Object.entries(localDecision)
-      .filter(([, entry]) => entry.held && entry.held.until <= now)
-      .map(([id]) => id);
-    const expiredIds = new Set([
-      ...expired.map(([id]) => id),
-      ...expiredLocalIds,
-    ]);
+    // The count's end records the answer, so it stands until a read says otherwise.
+    const recorded = [
+      ...Object.entries(localDecision).filter(
+        ([, { held }]) => held && held.until <= now,
+      ),
+      ...expired,
+    ].map(([id, { outcome }]) => [id, { outcome }] as const);
+    const expiredIds = new Set(recorded.map(([id]) => id));
     setExpiredHoldAt(now);
     const deadlines = expired.flatMap(([id, entry]) =>
       entry.deadline ? ([[id, entry.deadline]] as const) : [],
@@ -984,12 +1056,10 @@ export function InboxClient({
         ...before,
         ...Object.fromEntries(deadlines),
       }));
-    if (expiredLocalIds.length)
-      setLocalDecision((before) =>
-        Object.fromEntries(
-          Object.entries(before).filter(([id]) => !expiredIds.has(id)),
-        ),
-      );
+    setLocalDecision((before) => ({
+      ...before,
+      ...Object.fromEntries(recorded),
+    }));
     if (!expiredIds.size || !latest.current.matches) return;
     if (clockRow && expiredIds.has(clockRow)) refreshAtDeadline();
     else void refresh(latest.current.filters);
@@ -1083,6 +1153,7 @@ export function InboxClient({
       () => {
         if (generation !== focusSequence.current) return;
         setExpiredReversal(activeReversal);
+        setTakenBackRow(activeReversal.row);
         setReversalHold((before) =>
           before?.row === activeReversal.row &&
           before.target.hold.deadline === activeReversal.deadline &&
@@ -1211,18 +1282,44 @@ export function InboxClient({
     const { intent, key, row } = accepted;
     clearRefusal(row);
     try {
-      const response = await networkResult(
-        async (): Promise<InboxSubmission> => {
-          if (!accepted.execute) {
-            const prepared = await prepare(intent, key);
-            if (!prepared.ok) return prepared;
-            if ("kind" in prepared.value)
-              return { ok: true, value: prepared.value };
-            accepted.execute = prepared.value.execute;
-          }
-          return accepted.execute();
-        },
-      );
+      const deliver = async (): Promise<InboxSubmission> => {
+        if (!accepted.execute) {
+          const prepared = await prepare(intent, key);
+          if (!prepared.ok) return prepared;
+          if ("kind" in prepared.value)
+            return { ok: true, value: prepared.value };
+          accepted.execute = prepared.value.execute;
+        }
+        return accepted.execute();
+      };
+      let response: InboxSubmission | undefined;
+      if (isUndo(intent)) {
+        const notMe = intent.kind === "not-me";
+        // A new hold can be ahead of its row, which still shows the one taken back.
+        const until = notMe
+          ? activeReversal?.until
+          : (localDecision[row]?.held?.until ?? heldEntries.get(row)?.until);
+        const late = notMe ? "lateNotMe" : "late";
+        response = await heldNotes.undo(row, until ?? 0, deliver, late);
+      } else {
+        const sent = await answerResult(deliver);
+        response = sent.result;
+        // A drop while still preparing never sent the answer.
+        accepted.lost =
+          sent.lost &&
+          accepted.execute !== undefined &&
+          intent.kind === "decision" &&
+          intent.operation === "answer_request";
+        if (accepted.lost) {
+          heldNotes.note(row, "unknown");
+          void refresh(latest.current.filters);
+        }
+      }
+      if (!response) {
+        // The card's note says it, and nothing is left to send.
+        acceptedWrites.current.delete(accepted);
+        return true;
+      }
       if (!response.ok) {
         if (response.code === "unavailable") {
           const failure = {
@@ -1868,12 +1965,23 @@ export function InboxClient({
   const decisions: Record<string, InboxRequestActions> = {};
   for (const [id, entry] of heldEntries)
     decisions[id] = { inline: {}, changes: {}, undo: entry.undo };
+  const recordedRows = new Set<string>();
+  for (const [id, { outcome, held }] of Object.entries(localDecision))
+    if (!held) {
+      recordedRows.add(id);
+      outcomes[id] = outcome;
+    }
+  for (const [id, outcome] of lapsed) {
+    recordedRows.add(id);
+    outcomes[id] = outcome;
+  }
   if (focusedRequest && decisionPolicy) {
     const held = heldEntries.get(focusedRequest.row.id);
     decisions[focusedRequest.row.id] = held
       ? { ...decisionPolicy, undo: held.undo }
       : decisionPolicy;
   }
+  for (const id of recordedRows) decisions[id] = { inline: {}, changes: {} };
 
   const spaces = Object.fromEntries(
     frame.spaces.map(({ id, name, href }) => [id, { name, href }]),
@@ -2307,6 +2415,8 @@ export function InboxClient({
       : undefined;
   const writeRetries = failedWrites
     .filter((failure) => failure !== failedGoal && failure !== failedReversal)
+    // No retry until a read says whether the answer arrived.
+    .filter(({ accepted }) => heldNotes.notes[accepted.row] !== "unknown")
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
@@ -2455,7 +2565,7 @@ export function InboxClient({
       receiptTrails={receiptTrails}
       outcomes={outcomes}
       heldPicks={heldPicks}
-      recentOutcomes={noHold}
+      recentOutcomes={recordedRows}
       settledChanges={empty}
       unread={unread}
       spaces={spaces}
@@ -2469,6 +2579,10 @@ export function InboxClient({
       head={head}
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
+      heldNotes={Object.fromEntries(
+        Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
+      )}
+      lostReplies={heldNotes.lost}
       focusRetry={retryFocus || undefined}
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}
@@ -2537,7 +2651,10 @@ export function InboxClient({
         )
           throw new Error("Inbox write refused");
       }}
-      takenBack={activeReversal?.row}
+      takenBack={
+        activeReversal?.row ??
+        (reversalExpired ? timedReversal.row : takenBackRow)
+      }
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
       initiallyOpen={Boolean(addressed && selection)}
