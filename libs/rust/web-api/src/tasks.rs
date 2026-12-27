@@ -2478,12 +2478,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
-            .files(
-                read.files
-                    .into_iter()
-                    .map(AgentFileResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
+            .files(api_items(read.files)?)
             .outline(
                 page.map(TaskOutlineIncludeResponse::Page)
                     .or(preview.map(TaskOutlineIncludeResponse::Preview)),

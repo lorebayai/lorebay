@@ -221,26 +221,29 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
         );
 
         clock.advance(86_400);
-        let read = read_task(&state, &fixture.person, &overdue).await;
-        assert_eq!(read.task.state, TaskState::Working);
-        assert!(read.task.claim.unwrap().lapsed);
-        assert_eq!(read.offering, None);
-        let after_grace = state
-            .run_write(async |w| {
-                offer_task(
-                    w,
-                    &fixture.person,
-                    SPACE,
-                    offer_input(&overdue, &sam_id, None),
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(after_grace.code(), "task.state_invalid");
+        assert_offer_grace_ended(&state, &fixture.person, &overdue, &sam_id).await;
     };
     with_sqlite(async |fixture, _| run(fixture).await).await;
     with_postgres(run).await;
+}
+
+async fn assert_offer_grace_ended(
+    state: &LibraryState,
+    sponsor: &Caller,
+    task: &CreatedTask,
+    recipient: &str,
+) {
+    let read = read_task(state, sponsor, task).await;
+    assert_eq!(read.task.state, TaskState::Working);
+    assert!(read.task.claim.unwrap().lapsed);
+    assert_eq!(read.offering, None);
+    let after_grace = state
+        .run_write(async |w| {
+            offer_task(w, sponsor, SPACE, offer_input(task, recipient, None)).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(after_grace.code(), "task.state_invalid");
 }
 
 async fn answer_option(state: &LibraryState, caller: &Caller, request_id: &str, option: String) {
