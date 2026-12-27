@@ -16,6 +16,12 @@ pub struct Model {
     pub restored_from: Option<i64>,
     #[sea_orm(column_type = "Text")]
     pub kind: String,
+    #[sea_orm(column_type = "Text")]
+    pub path: String,
+    #[sea_orm(column_type = "Text")]
+    pub path_key: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub display_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub content: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

@@ -328,20 +328,20 @@ async fn history(
             .columns(vec![
                 "Version",
                 "Kind",
-                "Change",
                 "Written by",
                 "Approved by",
                 "At",
                 "Request",
+                "Change",
             ])
             .fields(vec![
                 "version",
                 "kind",
-                "change",
                 "written_by",
                 "approved_by",
                 "version_at",
                 "request_key",
+                "change",
             ])
             .display_field(version_field as fn(&Value, &str) -> String)
             .build(),
@@ -434,7 +434,7 @@ fn entry_outcome(body: Value) -> Outcome {
     .collect();
     push_outcome_extras(&body, removed, &mut values);
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
-    for field in ["effect", "rule_notice"] {
+    for field in ["effect", "rule_notice", "moved_notice"] {
         if let Some(line) = body[field].as_str() {
             outcome = outcome.with_human_footer(line.to_owned());
         }
@@ -496,11 +496,20 @@ fn version_field(body: &Value, field: &str) -> String {
 }
 
 fn version_change(body: &Value) -> String {
-    body["taken_back"]["line"]
+    let mut parts = Vec::new();
+    if let Some(line) = body["taken_back"]["line"]
         .as_str()
         .or_else(|| body["provenance"]["put_back"]["line"].as_str())
-        .unwrap_or_default()
-        .to_owned()
+    {
+        parts.push(line.to_owned());
+    }
+    if let Some(path) = body["previous_path"].as_str() {
+        parts.push(format!("Moved from {path}"));
+    }
+    if let Some(name) = body["previous_name"].as_str() {
+        parts.push(format!("Title was {name}"));
+    }
+    parts.join(" · ")
 }
 
 async fn approve_proposal(
