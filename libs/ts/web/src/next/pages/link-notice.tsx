@@ -3,6 +3,10 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
 import { headers } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
+import {
+  fileTombstoneText,
+  type GoneFileFields,
+} from "@lorebay/ui/file-tombstone";
 
 import {
   SettingsSection,
@@ -73,7 +77,10 @@ import {
   namespaceNotice,
   noticeWayBack,
 } from "./notice-namespace";
-import { isDeletedVersion } from "../handlers/file-content";
+import {
+  deletedVersionFields,
+  isDeletedVersion,
+} from "../handlers/file-content";
 import { DocumentRedirect } from "./document-redirect";
 import { FileNoticeClient } from "./file-notice-client";
 import { JoinSpaceClient } from "./join-space-client";
@@ -111,20 +118,30 @@ type Found = Omit<Notice, "back"> & {
   switchNamespace?: string;
 };
 
-function fileNotice(
-  file: { key: string; title?: string; name: string } | { tombstone: string },
+async function fileNotice(
+  file: { key: string; title?: string; name: string } | GoneFileFields,
   space: string,
-): Found {
-  return "tombstone" in file
-    ? { change: serverChange(file.tombstone) }
-    : {
-        object: {
-          kind: "file",
-          key: file.key,
-          title: file.title ?? file.name,
-          space,
-        },
-      };
+): Promise<Found> {
+  if (!("tombstone" in file)) {
+    return {
+      object: {
+        kind: "file",
+        key: file.key,
+        title: file.title ?? file.name,
+        space,
+      },
+    };
+  }
+  const [t, locale, timeZone] = await Promise.all([
+    getTranslations(),
+    getLocale(),
+    readFrameTimeZone(),
+  ]);
+  return {
+    change: serverChange(
+      fileTombstoneText(t, file, { locale, timeZone, now: Date.now() }),
+    ),
+  };
 }
 
 function numberParam(query: URLSearchParams, name: string): number | undefined {
@@ -645,10 +662,24 @@ export default async function LinkNoticePage() {
         access.kind === "open" && audience === "space_lead",
       ).catch(async (error: unknown) => {
         if (isDeletedVersion(error)) {
-          const t = await getTranslations();
+          const [t, locale, timeZone] = await Promise.all([
+            getTranslations(),
+            getLocale(),
+            readFrameTimeZone(),
+          ]);
+          const fields = deletedVersionFields(error);
           return {
             change: serverChange(
-              error.detail ?? t("web.account.linkChange.fileVersionDeleted"),
+              fileTombstoneText(
+                t,
+                {
+                  ...fields,
+                  tombstone:
+                    fields.tombstone ??
+                    t("web.account.linkChange.fileVersionDeleted"),
+                },
+                { locale, timeZone, now: Date.now() },
+              ),
             ),
           };
         }

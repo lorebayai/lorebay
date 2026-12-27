@@ -8,7 +8,7 @@ import {
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { browserRead } from "./browser-read";
-import { isDeletedVersion } from "./file-content";
+import { deletedVersionFields, isDeletedVersion } from "./file-content";
 
 const query = z.object({
   namespace: liveSlug,
@@ -19,7 +19,7 @@ const query = z.object({
 
 export async function readFileView(input: z.output<typeof query>) {
   const file = await call(getSpaceFile, input).catch((error: unknown) => {
-    if (isDeletedVersion(error)) return { tombstone: error.detail };
+    if (isDeletedVersion(error)) return deletedVersionFields(error);
     throw error;
   });
   if ("tombstone" in file) return { kind: "erased", ...file } as const;

@@ -1,6 +1,7 @@
 "use client";
 
 import { agentName } from "../../agent-name";
+import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
@@ -136,7 +137,12 @@ function versionCopy(
       date: "",
       size: "",
       author: { name: "" },
-      tombstone: version.tombstone,
+      tombstone: fileTombstoneText(
+        t,
+        version,
+        { locale, now: readAt, timeZone },
+        number,
+      ),
       href: address,
     };
   }
@@ -217,6 +223,8 @@ export function FileClient({
   timeZone: string;
   layout: "page" | "panel";
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const currentPath = usePathname();
   const selector = fileVersionParam(useSearchParams());
   const { panelOpen } = useSpacePanelKept();
@@ -250,7 +258,19 @@ export function FileClient({
       <FileUnavailable
         {...props}
         version={detail && "number" in detail ? String(detail.number) : version}
-        tombstone={detail?.tombstone}
+        tombstone={
+          detail?.tombstone !== undefined
+            ? fileTombstoneText(
+                t,
+                { ...detail, tombstone: detail.tombstone },
+                {
+                  locale,
+                  now: props.readAt,
+                  timeZone: props.timeZone,
+                },
+              )
+            : undefined
+        }
       />
     );
   }

@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -24,6 +25,7 @@ import {
   ClaudeConnect,
   type JoinTool,
 } from "../../../agents/join-prompt/join-view";
+import { inboxEmptyTitle } from "./inbox-view";
 
 type State =
   | "card"
@@ -97,19 +99,22 @@ function Steps({ tool, phone }: { tool: JoinTool; phone: boolean }) {
 }
 
 function Empty({ state, phone }: { state: State; phone: boolean }) {
+  const t = useTranslations();
+  const title = inboxEmptyTitle(t, world.org.name);
   const chosen = toolOf(state);
   const [open, setOpen] = useState(true);
   const [dismissed, setDismissed] = useState(false);
   if (state === "one-agent")
     return (
       <AgentsAtWork
+        title={title}
         agent="Harbor"
         space="Crew launch"
         href={routePath("space", { namespace: world.org.slug, space: "crew" })}
       />
     );
   if (state === "several-agents")
-    return <AgentsAtWork href={routePath("my_agents")} />;
+    return <AgentsAtWork title={title} href={routePath("my_agents")} />;
   const ways = { phone, tools, onChoose: () => undefined };
   if (state === "claude-code-connected")
     return (

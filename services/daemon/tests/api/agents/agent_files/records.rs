@@ -118,10 +118,16 @@ async fn assert_version_erasure(server: &Server, alice: &Value, task: &Value, er
     let path = format!("{space}/files/{key}%2Fnotes.md");
     let erased = list_page(server, alice, &path, &[("v", "2")]).await;
     assert_eq!(erased["number"], 2);
-    assert_eq!(erased["tombstone"], "File version deleted.");
+    assert!(
+        erased["tombstone"]
+            .as_str()
+            .unwrap()
+            .starts_with("v2 deleted · ")
+    );
     assert_eq!(erased["tombstone_code"], "file_gone.deleted");
+    assert_eq!(erased["tombstone_values"]["version"], 2);
     assert!(erased["tombstone_values"]["at"].is_string());
-    assert_eq!(erased["tombstone_values"].as_object().unwrap().len(), 1);
+    assert_eq!(erased["tombstone_values"].as_object().unwrap().len(), 2);
     assert_eq!(
         list_page(server, alice, &path, &[("v", "1")]).await["versions"][0],
         erased

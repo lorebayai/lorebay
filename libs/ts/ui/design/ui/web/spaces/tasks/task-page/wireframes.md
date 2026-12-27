@@ -81,13 +81,13 @@ Story: Tested open · an item open.
 
 ## Request changes
 
-The review sheet opens with Request changes chosen. Its row opens the tags Incomplete, Needs evidence and Has errors, the required words field and the hint `Harbor gets your words at its next call.`; `Send changes` stays disabled until the words are written.
+The review sheet opens with Request changes chosen. Its row opens the tags Incomplete, Needs evidence and Has errors, the required words field and the hint `Harbor gets your words at its next call.`; `Send changes` stays disabled until the words are written, with `Write what should change.` below it.
 
 Story: Request changes.
 
 ## Decline
 
-The review sheet opens with Decline chosen. Its row opens the reason chips Duplicate of…, Not needed and Wrong approach, and the duplicate task key when Duplicate of… is chosen. `Decline` is in the danger style and stays disabled until a reason is chosen (and, for a duplicate, another task key is valid).
+The review sheet opens with Decline chosen. Its row opens the reason chips Duplicate of…, Not needed and Wrong approach, and the duplicate task key when Duplicate of… is chosen. `Decline` is in the danger style and stays disabled until a reason is chosen (and, for a duplicate, another task key is valid), with `Choose why to decline this result.` below it while no reason is chosen and `Enter another task’s key, such as T-41.` below it while the duplicate key is empty (or under the field once an invalid key is typed).
 
 Story: Decline.
 

@@ -14,7 +14,7 @@ export function PageListState({
   actionContent,
   pose = "empty",
 }: {
-  title: string;
+  title: ReactNode;
   line: ReactNode;
   action?: { label: ReactNode } & ({ onClick: () => void } | { href: string });
   actionContent?: ReactNode;

@@ -2,21 +2,23 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
+use chrono::{DateTime, FixedOffset};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
-use super::agent_file_stores::cleanup_file_versions;
+use super::agent_file_stores::{cleanup_file_versions, file_scopes};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
-use super::file_gone::FILE_GONE_DELETED;
+use super::file_gone::{FILE_GONE_DELETED, erased_values};
 use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
@@ -24,6 +26,7 @@ use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
+use super::space_files::FileVisibility;
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task, check_task_party};
@@ -42,7 +45,8 @@ use crate::operation::{object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, CommentRecordKey, CommentRepository,
-    CommentTargetRepository, SpaceRepository, TaskRepository,
+    CommentTargetRepository, DeliverableTombstone, SpaceRepository, TaskRepository,
+    TaskResultDeliverableRepository,
 };
 use crate::{
     AgentFileRole, Caller, Entitlements, LibrarySettings, OperationHandle, TenantError,
@@ -106,7 +110,11 @@ pub enum AgentFileError {
         error: AgentFileTextError,
     },
     #[error("{}", tombstone.english())]
-    VersionDeleted { tombstone: Message },
+    VersionDeleted {
+        tombstone: Message,
+        tombstone_code: Option<String>,
+        tombstone_values: Option<Map<String, Value>>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -357,6 +365,8 @@ impl From<StorageError> for AgentFileError {
         match error {
             StorageError::ScopeErased(_) => Self::VersionDeleted {
                 tombstone: message!(messages, "file-version-deleted"),
+                tombstone_code: None,
+                tombstone_values: None,
             },
             error => Self::Storage(error),
         }
@@ -414,9 +424,9 @@ impl AgentFileError {
             Self::FileTooLarge { name, size, limit } => message!(
                 messages,
                 "file-too-large",
-                name = Value::Text(name.clone()),
-                size = Value::Text(format_decimal_mb(*size)),
-                limit = Value::Size(*limit)
+                name = MessageValue::Text(name.clone()),
+                size = MessageValue::Text(format_decimal_mb(*size)),
+                limit = MessageValue::Size(*limit)
             ),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter(field) => match *field {
@@ -443,7 +453,7 @@ impl AgentFileError {
             Self::StoreNameTaken => message!(messages, "file-store-name-taken"),
             Self::Tenant(error) => error.message(),
             Self::Text { error, .. } => error.message(),
-            Self::VersionDeleted { tombstone } => tombstone.clone(),
+            Self::VersionDeleted { tombstone, .. } => tombstone.clone(),
         }
     }
 
@@ -555,14 +565,14 @@ async fn delete_file_source(
     person_id: Uuid,
     at_millis: i64,
 ) -> Result<(), AgentFileError> {
-    if file.completed_at.is_some() || file.latest_version.is_some() {
-        tombstone_deleted_deliverable(tx, file, person_id, at_millis).await?;
-    }
     let versions = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
         .delete_for_file(file.id)
         .await?;
+    if file.completed_at.is_some() || file.latest_version.is_some() {
+        tombstone_deleted_deliverable(tx, file, &versions, person_id, at_millis).await?;
+    }
     AgentFileRepository::builder()
         .connection(tx)
         .build()
@@ -585,28 +595,81 @@ async fn delete_file_source(
 async fn tombstone_deleted_deliverable(
     tx: &DatabaseTransaction,
     file: &agent_file::Model,
+    versions: &[version::Model],
     person_id: Uuid,
     at_millis: i64,
 ) -> Result<(), AgentFileError> {
-    let person_id = person_id.to_string();
-    let names = people_names(tx, &file.tenant_id.to_string(), from_ref(&person_id)).await?;
-    let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
-    let mut values = serde_json::Map::new();
-    values.insert("at".to_owned(), serde_json::Value::String(at));
-    if let Some(person) = names.get(&person_id) {
-        values.insert("by".to_owned(), serde_json::Value::String(person.clone()));
-    }
-    crate::repository::TaskResultDeliverableRepository::builder()
+    let repo = TaskResultDeliverableRepository::builder()
         .connection(tx)
-        .build()
-        .tombstone_for_files(
-            from_ref(&file.id),
-            FILE_GONE_DELETED,
-            Some(serde_json::Value::Object(values)),
-            Some(&file_display_name(file)),
-        )
+        .build();
+    let parents = file_scopes(file.tenant_id, file);
+    // Already scrubbed versions had their deliverable references detached before scrubbing.
+    let pending = versions.iter().filter(|row| row.tombstone_code.is_none());
+    let scopes = parents
+        .iter()
+        .copied()
+        .chain(pending.clone().map(|row| Scope {
+            kind: ScopeKind::Version,
+            id: row.id,
+        }));
+    let covered = FileVisibility::load_covered(tx, scopes).await?;
+    if let Some((code, at)) = parents.iter().find_map(|scope| covered.get(scope).copied()) {
+        let tombstone = DeliverableTombstone {
+            code,
+            values: optional_erased_values(Some(at)),
+            deleted_name: None,
+        };
+        repo.tombstone_for_file(file.tenant_id, file.id, &tombstone)
+            .await?;
+        return Ok(());
+    }
+    for ((code, erased_at), numbers) in partition_covered_versions(pending, &covered) {
+        let tombstone = DeliverableTombstone {
+            code,
+            values: optional_erased_values(Some(erased_at)),
+            deleted_name: None,
+        };
+        repo.tombstone_for_file_versions((file.tenant_id, file.id), &numbers, &tombstone)
+            .await?;
+    }
+    let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
+    let mut values = Map::new();
+    values.insert("at".to_owned(), Value::String(at));
+    values.insert("by_id".to_owned(), Value::String(person_id.to_string()));
+    let name = file_display_name(file);
+    let tombstone = DeliverableTombstone {
+        code: FILE_GONE_DELETED,
+        values: Some(Value::Object(values)),
+        deleted_name: Some(&name),
+    };
+    repo.tombstone_for_file(file.tenant_id, file.id, &tombstone)
         .await?;
     Ok(())
+}
+
+fn partition_covered_versions<'a>(
+    versions: impl Iterator<Item = &'a version::Model>,
+    covered: &HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
+) -> BTreeMap<(&'static str, DateTime<FixedOffset>), Vec<i64>> {
+    let mut groups: BTreeMap<(&'static str, DateTime<FixedOffset>), Vec<i64>> = BTreeMap::new();
+    for row in versions {
+        let Some(number) = row.version_number else {
+            continue;
+        };
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: row.id,
+        };
+        if let Some(entry) = covered.get(&scope).copied() {
+            groups.entry(entry).or_default().push(number);
+        }
+    }
+    groups
+}
+
+fn optional_erased_values(at: Option<DateTime<FixedOffset>>) -> Option<Value> {
+    let values = erased_values(None, at);
+    (!values.is_empty()).then_some(Value::Object(values))
 }
 
 async fn delete_file_comments(
