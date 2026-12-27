@@ -1382,6 +1382,21 @@ async fn arrival_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 AgentArrival::Seq,
             ],
         ),
+        // Keep bound filters in the index key so generic Postgres plans can use it.
+        index(
+            "agent_arrival_pending_source_idx",
+            AgentArrival::Table,
+            [
+                AgentArrival::TenantId,
+                AgentArrival::AgentId,
+                AgentArrival::Route,
+                AgentArrival::Kind,
+                AgentArrival::Acknowledged,
+                AgentArrival::Seq,
+            ],
+        )
+        .and_where(Expr::col(AgentArrival::SourceId).is_not_null())
+        .to_owned(),
         index(
             "agent_arrival_tenant_person_seq_idx",
             AgentArrival::Table,
