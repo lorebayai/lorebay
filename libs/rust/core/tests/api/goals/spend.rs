@@ -5,10 +5,14 @@ use lorebay_core::{
 use tokio::sync::oneshot::{self, Sender};
 use tokio::task::JoinHandle;
 
+use serde_json::json;
+
 use super::pursuit::{at, clocked, pursue, read};
 use super::tasks::{ask, start};
 use super::{databases, input, member};
-use crate::helpers::{Fixture, SPACE, page, target, wait_for_database_lock_waiters, with_postgres};
+use crate::helpers::{
+    Fixture, Gates, Records, SPACE, page, target, wait_for_database_lock_waiters, with_postgres,
+};
 
 fn report(amount: f64, unit: &str) -> SpendInput {
     SpendInput::builder()
@@ -43,6 +47,65 @@ async fn send(
     state
         .run_write(async |w| add_spend_report(w, caller, at("G-1"), input).await)
         .await
+}
+
+#[tokio::test]
+async fn unicode_spend_units_match_budgets_and_replace_the_agents_previous_figure() {
+    databases(async |f| {
+        f.space().await;
+        check_unicode_spend(f, "G-1", &["ÖRE"]).await;
+        check_unicode_spend(f, "G-2", &["ÖRE", "öre"]).await;
+    })
+    .await;
+}
+
+async fn check_unicode_spend(f: &Fixture, key: &str, units: &[&str]) {
+    let records = Records::default();
+    let state = f.state_with(Gates {
+        clock: Some(super::health::clock()),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
+    let mut terms = input();
+    terms.budget = Some(NewGoalBudget {
+        amount: 400.0,
+        unit: "ÖRE".into(),
+        words: None,
+    });
+    state
+        .run_write(async |w| lorebay_core::set_goal(w, &f.person, SPACE, terms).await)
+        .await
+        .unwrap();
+    pursue(&state, &f.agent, key).await.unwrap();
+    for (index, unit) in units.iter().enumerate() {
+        let passed = index == units.len() - 1;
+        let amount = if passed { 410.0 } else { 390.0 };
+        let report = state
+            .run_write(async |w| add_spend_report(w, &f.agent, at(key), report(amount, unit)).await)
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, key).await;
+        assert_eq!(goal.spend.total.unwrap().amount, amount);
+        assert!(goal.spend.other_units.is_empty());
+        assert_eq!(goal.spend.figures.len(), 1);
+        assert_eq!(goal.spend.figures[0].unit, *unit);
+        if passed {
+            assert_eq!(goal.health.health, Some(GoalHealthValue::OffTrack));
+            assert_eq!(goal.health.reason, "Spend 103% of budget");
+        } else {
+            assert_ne!(goal.health.health, Some(GoalHealthValue::OffTrack));
+        }
+        let committed = records.lock().unwrap();
+        let event = committed
+            .iter()
+            .flatten()
+            .find(|r| {
+                r.event_kind == Some(lorebay_core::SPEND_REPORT_ADDED)
+                    && r.metadata["report_id"] == json!(report.id)
+            })
+            .unwrap();
+        assert_eq!(event.metadata["passed_budget"], json!(passed));
+    }
 }
 
 #[tokio::test]

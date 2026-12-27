@@ -260,11 +260,12 @@ async fn budget_total(
         .build()
         .totals(&[goal.id])
         .await?;
+    let unit_key = unit.to_lowercase();
     Ok(Some((
         budget,
         totals
             .into_iter()
-            .find(|(_, u, _)| u.eq_ignore_ascii_case(&unit))
+            .find(|(_, u, _)| u == &unit_key)
             .map_or(0.0, |(_, _, n)| n),
     )))
 }
@@ -276,6 +277,9 @@ async fn insert(
     input: SpendInput,
     source: SpendSource,
 ) -> Result<space_goal_spend_report::Model, GoalError> {
+    let unit = input
+        .unit
+        .ok_or_else(|| anyhow::anyhow!("Missing validated unit"))?;
     Ok(GoalSpendReportRepository::builder()
         .connection(write.transaction())
         .build()
@@ -289,9 +293,8 @@ async fn insert(
             amount: Set(input
                 .amount
                 .ok_or_else(|| anyhow::anyhow!("Missing validated amount"))?),
-            unit: Set(input
-                .unit
-                .ok_or_else(|| anyhow::anyhow!("Missing validated unit"))?),
+            unit_key: Set(unit.to_lowercase()),
+            unit: Set(unit),
             basis: Set(input
                 .basis
                 .ok_or_else(|| anyhow::anyhow!("Missing validated basis"))?),

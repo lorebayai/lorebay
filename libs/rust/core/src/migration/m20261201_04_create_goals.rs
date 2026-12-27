@@ -920,6 +920,7 @@ fn spend_report() -> TableCreateStatement {
         .col(uuid(SponsorPersonId))
         .col(double(Amount))
         .col(text(Unit))
+        .col(text(UnitKey))
         .col(text(Basis))
         .col(timestamp_with_time_zone(AsOf))
         .col(uuid_null(RoundId))

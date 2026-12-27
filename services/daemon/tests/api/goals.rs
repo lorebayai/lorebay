@@ -1621,7 +1621,7 @@ fn done_condition_checks(evidence: &str, wording: &str) -> Value {
 async fn spend_reports_answer_on_both_channels_and_set_health() {
     let (server, person, agent) = setup().await;
     let mut new_goal = input();
-    new_goal["budget"] = json!({"amount":400,"unit":"usd","words":"$400"});
+    new_goal["budget"] = json!({"amount":400,"unit":"ÖRE","words":"400 ÖRE"});
     let response = request(&server, &person, Method::POST, GOALS, new_goal).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let goal: Value = response.json().await.unwrap();
@@ -1633,7 +1633,7 @@ async fn spend_reports_answer_on_both_channels_and_set_health() {
     )
     .await;
     let path = format!("{GOALS}/G-1/spend-reports");
-    let spend = json!({"amount":410,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"});
+    let spend = json!({"amount":410,"unit":"ÖRE","basis":"metered","as_of":"2026-01-01T00:00:00Z"});
     let key = Uuid::now_v7().to_string();
     let response = send(&server, &agent, (Method::POST, &path, &key), spend.clone()).await;
     assert_eq!(response.status(), StatusCode::CREATED);
@@ -1650,6 +1650,15 @@ async fn spend_reports_answer_on_both_channels_and_set_health() {
     assert_eq!(read["spend"]["total"]["amount"], 410.0);
     assert_eq!(read["health"]["health"], "off_track");
     assert_eq!(read["health"]["reason"], "Spend 103% of budget");
+    let mcp = call(
+        &server, &agent, "add_spend_report",
+        json!({"goal_id":goal["id"],"amount":420,"unit":"öre","basis":"metered","as_of":"2026-01-02T00:00:00Z"}),
+    ).await;
+    assert_eq!(mcp["unit"], "öre");
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["spend"]["total"]["amount"], 420.0);
+    assert_eq!(read["spend"]["figures"].as_array().unwrap().len(), 1);
+    assert_eq!(read["health"]["reason"], "Spend 105% of budget");
     server.stop().await;
 }
 

@@ -17,6 +17,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub unit: String,
     #[sea_orm(column_type = "Text")]
+    pub unit_key: String,
+    #[sea_orm(column_type = "Text")]
     pub basis: String,
     pub as_of: DateTimeWithTimeZone,
     pub round_id: Option<Uuid>,

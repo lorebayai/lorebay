@@ -1248,4 +1248,5 @@ pub(super) enum SpaceGoalSpendReport {
     Table,
     TenantId,
     Unit,
+    UnitKey,
 }

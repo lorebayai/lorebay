@@ -121,7 +121,7 @@ pub(super) fn health(
                 .map_or_else(String::new, |(budget, unit)| {
                     let total = figures
                         .iter()
-                        .filter(|figure| figure.unit.eq_ignore_ascii_case(unit))
+                        .filter(|figure| figure.unit.to_lowercase() == unit.to_lowercase())
                         .map(|figure| figure.amount)
                         .sum();
                     super::spend_words::over_budget_words(total, budget, unit)

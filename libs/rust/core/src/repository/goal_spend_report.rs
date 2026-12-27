@@ -45,15 +45,14 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
         if goals.is_empty() {
             return Ok(Vec::new());
         }
-        let unit = Func::lower(Expr::col(Column::Unit));
         let query = Query::select()
             .column(Column::GoalId)
-            .expr_as(unit.clone(), Alias::new("unit"))
+            .column(Column::UnitKey)
             .expr_as(Func::sum(Expr::col(Column::Amount)), Alias::new("amount"))
             .from_subquery(ranked(goals), Alias::new("ranked"))
             .and_where(Expr::col(Alias::new("place")).eq(1))
             .group_by_col(Column::GoalId)
-            .add_group_by([unit.into()])
+            .group_by_col(Column::UnitKey)
             .to_owned();
         self.connection
             .query_all(&query)
@@ -74,11 +73,12 @@ fn ranked(goals: &[Uuid]) -> SelectStatement {
     let mut window = WindowStatement::partition_by(Column::GoalId);
     window
         .partition_by(Column::AgentId)
-        .add_partition_by(Func::lower(Expr::col(Column::Unit)).into());
+        .partition_by(Column::UnitKey);
     Query::select()
         .column(Column::Id)
         .column(Column::GoalId)
         .column(Column::Unit)
+        .column(Column::UnitKey)
         .column(Column::Amount)
         .expr_window_as(
             Func::cust(Alias::new("row_number")),
