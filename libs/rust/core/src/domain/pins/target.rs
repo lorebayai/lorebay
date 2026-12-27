@@ -229,7 +229,9 @@ impl Resolver<'_> {
         let version = if kind == "f" {
             address_version(query, version)?
         } else {
-            if version.is_some() {
+            if version.is_some()
+                || form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "v")
+            {
                 return Err(PinError::NotFound);
             }
             None

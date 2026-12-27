@@ -155,6 +155,7 @@ async fn pins_accept_record_short_links_and_hide_foreign_or_unknown() {
         "/k/00000000".to_owned(),
         format!("/f/{entry_tok}"),
         format!("/k/{file_tok}"),
+        format!("/k/{entry_tok}?v=1"),
         foreign_entry_link(&server, &bob, "Other").await,
         foreign_entry_link(&server, &owner, "Second").await,
     ] {
