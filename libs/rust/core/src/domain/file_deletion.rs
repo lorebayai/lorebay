@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::slice::from_ref;
-use std::time::SystemTime;
 
 use lorebay_http::ApiTime;
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
@@ -132,7 +131,7 @@ pub(super) async fn delete_file_version_locked(
         write.entitlements(),
         from_ref(&row),
         PurgeClass::Hour,
-        SystemTime::now(),
+        now.into(),
     )
     .await?;
     row.deleted_by = Some(require_stored_id(caller.person_id())?);
