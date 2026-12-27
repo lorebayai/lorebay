@@ -9,6 +9,7 @@ import {
   taskStates,
   type TaskSummary,
 } from "../../api/tasks";
+import { defaultWebSettings } from "../../web-settings";
 import type {
   Task,
   TaskGroup,
@@ -34,14 +35,17 @@ export function tasksQuery(search: TasksSearch) {
 
 export type TasksQuery = ReturnType<typeof tasksQuery>;
 
-export function apiInput({ q, agent, person, state, own }: TasksQuery) {
+export function apiInput(
+  { q, agent, person, state, own }: TasksQuery,
+  rows: number = defaultWebSettings.lists.rows,
+) {
   return {
     keyword: q,
     agent,
     person,
     state,
     own,
-    limit: 20 as const,
+    limit: rows,
   };
 }
 

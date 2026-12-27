@@ -2,9 +2,13 @@
 
 import { useTranslations } from "#translator";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
-import { createToaster, ToastRegion } from "@lorebay/ui/toast";
+import {
+  createToaster,
+  LongToastDuration,
+  ToastRegion,
+} from "@lorebay/ui/toast";
 import { useRouter } from "next/navigation";
-import { useOptimistic, useState, useTransition } from "react";
+import { useContext, useOptimistic, useState, useTransition } from "react";
 
 import type { RecordPinState } from "../../server/record-pin-read";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
@@ -46,7 +50,10 @@ export function useRecordPin({
   const [optimisticPin, setOptimisticPin] = useOptimistic(serverPin);
   const [, startPin] = useTransition();
   const pinFeedback = usePinUndoFeedback();
-  const [pinErrorToaster] = useState(() => createToaster({ duration: 10_000 }));
+  const longToastDuration = useContext(LongToastDuration);
+  const [pinErrorToaster] = useState(() =>
+    createToaster({ duration: longToastDuration }),
+  );
   const activePin =
     record && optimisticPin?.recordId === record.id ? optimisticPin : undefined;
   const canPin =

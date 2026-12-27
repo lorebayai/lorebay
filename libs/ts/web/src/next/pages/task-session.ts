@@ -12,7 +12,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
   taskOutlinePage,
@@ -135,7 +135,7 @@ export function useTaskOutline(
         const page: OutlineRead["first"] = await readPage(
           source,
           "task-outline",
-          taskOutlinePage,
+          taskOutlinePage.extend({ task_id: z.string().optional() }),
           cursor,
           t("web.tasks.taskPage.readRecordFailed"),
         );
@@ -405,7 +405,7 @@ export function useResultVersions(
     const page = await readPage(
       source,
       "task-results",
-      taskResultPage,
+      taskResultPage.extend({ task_id: z.string().optional() }),
       cursor,
       t("web.tasks.taskPage.readRecordFailed"),
     );
