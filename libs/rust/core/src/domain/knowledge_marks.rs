@@ -14,7 +14,7 @@ use super::id::primary_key;
 use super::key::ItemRef;
 use super::knowledge::{
     SpaceWriteLock, knowledge_write_entry, knowledge_write_space_with_lock, latest,
-    named_entries_bulk, named_entry, readable_entries, readable_entry,
+    named_entries_bulk, named_entry, readable_entries,
 };
 use super::knowledge_flags::{KnowledgeFlagCode, review_passed};
 use super::knowledge_provenance::{
@@ -188,6 +188,7 @@ pub async fn resolve_mark_target_ids(
                     handle.transaction(),
                     (space_access.space.tenant_id, space_access.space.id),
                     targets,
+                    false,
                 )
                 .await
             },
@@ -202,26 +203,29 @@ struct TargetLookupMaps {
     left_by_path: HashMap<String, entry::Model>,
 }
 
-async fn bulk_resolve_targets(
+pub(super) async fn bulk_resolve_targets(
     (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
     (tenant_id, space_id): (Uuid, Uuid),
     targets: &[KnowledgeTarget],
+    live_only: bool,
 ) -> Result<Vec<Option<Uuid>>, KnowledgeError> {
     let maps = load_target_maps(tx, (tenant_id, space_id), targets).await?;
-    let mut unique_live: HashMap<Uuid, entry::Model> = HashMap::new();
+    let mut unique: HashMap<Uuid, entry::Model> = HashMap::new();
     let mut chosen: Vec<Option<Uuid>> = Vec::with_capacity(targets.len());
     for target in targets {
         let row = pick_target_row(&maps, target);
-        let live_id = row
-            .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
+        let eligible_id = row
+            .filter(|entry| {
+                entry.latest_version.is_some() && (!live_only || entry.deleted_at.is_none())
+            })
             .map(|entry| {
-                unique_live.entry(entry.id).or_insert_with(|| entry.clone());
+                unique.entry(entry.id).or_insert_with(|| entry.clone());
                 entry.id
             });
-        chosen.push(live_id);
+        chosen.push(eligible_id);
     }
-    let candidates: Vec<entry::Model> = unique_live.into_values().collect();
+    let candidates: Vec<entry::Model> = unique.into_values().collect();
     let readable: HashSet<Uuid> = if candidates.is_empty() {
         HashSet::new()
     } else {
@@ -527,18 +531,31 @@ async fn lock_mark_entries(
         async |tx, id, _| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
             let space_id = require_stored_id(id)?;
-            let repo = KnowledgeRepository::builder().connection(tx).build();
+            let unresolved: Vec<KnowledgeTarget> = items
+                .iter()
+                .filter(|item| item.resolved_id.is_none())
+                .map(|item| item.target.clone())
+                .collect();
+            let maps = if unresolved.is_empty() {
+                None
+            } else {
+                Some(load_target_maps(tx, (tenant_id, space_id), &unresolved).await?)
+            };
+            let mut unresolved_iter = unresolved.iter();
             let mut resolved_ids = Vec::with_capacity(items.len());
             for item in items {
                 let resolved = match item.resolved_id {
                     Some(id) => id,
-                    None => readable_entry(&repo, &caller.tenant_id, id, &item.target, caller)
-                        .await?
-                        .filter(|row| row.deleted_at.is_none() && row.latest_version.is_some())
-                        .map(|row| row.id),
+                    None => match (maps.as_ref(), unresolved_iter.next()) {
+                        (Some(maps), Some(target)) => pick_target_row(maps, target)
+                            .filter(|row| row.deleted_at.is_none() && row.latest_version.is_some())
+                            .map(|row| row.id),
+                        _ => None,
+                    },
                 };
                 resolved_ids.push(resolved);
             }
+            let repo = KnowledgeRepository::builder().connection(tx).build();
             let ids: BTreeSet<Uuid> = resolved_ids.iter().copied().flatten().collect();
             let locked = repo.lock_space_ids(tenant_id, space_id, &ids).await?;
             Ok((resolved_ids, locked))

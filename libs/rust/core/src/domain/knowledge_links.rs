@@ -7,9 +7,11 @@ use sea_orm::DatabaseTransaction;
 use url::Url;
 use uuid::Uuid;
 
+use super::KnowledgeTarget;
 use super::knowledge_link_index::{
-    ExternalLinkResolver, SpaceEntryIndex, TargetResolution, load_left_paths, lookup_readable_ref,
+    ExternalLinkResolver, SpaceEntryIndex, TargetResolution, load_left_paths,
 };
+use super::knowledge_marks::bulk_resolve_targets;
 use crate::entity::space_knowledge as entry;
 use crate::{Caller, LibraryState};
 
@@ -41,7 +43,7 @@ pub(super) struct LinkContext {
     pub web_base: Option<Url>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 struct ExtractedLinks {
     bare: Vec<LinkTarget>,
     links: Vec<LinkTarget>,
@@ -97,15 +99,76 @@ pub(super) async fn count_entry_broken_links(
     }
     let refs: Vec<_> = found.links.iter().collect();
     let resolver = ExternalLinkResolver::load((state, tx, caller), context, &refs).await?;
+    let (batch, slots) = collect_local_batch(&resolver, &found.links);
+    let resolved = if batch.is_empty() {
+        Vec::new()
+    } else {
+        bulk_resolve_targets(
+            (state, caller),
+            tx,
+            (context.tenant_id, context.space_id),
+            &batch,
+            true,
+        )
+        .await?
+    };
     let (mut broken, mut seen) = (0_u64, HashSet::new());
-    for target in &found.links {
-        let resolved =
-            resolve_single_entry(&resolver, (state, tx, caller), context, target).await?;
-        if resolved == TargetResolution::Broken && seen.insert(broken_dedupe_key(target)) {
+    for (target, slot) in found.links.iter().zip(slots) {
+        let is_broken = match slot {
+            LocalSlot::Fixed(res) => res == TargetResolution::Broken,
+            LocalSlot::Range(start, end) => resolved[start..end].iter().all(Option::is_none),
+        };
+        if is_broken && seen.insert(broken_dedupe_key(target)) {
             broken += 1;
         }
     }
     Ok(broken)
+}
+
+enum LocalSlot {
+    Fixed(TargetResolution),
+    Range(usize, usize),
+}
+
+fn collect_local_batch(
+    resolver: &ExternalLinkResolver,
+    links: &[LinkTarget],
+) -> (Vec<KnowledgeTarget>, Vec<LocalSlot>) {
+    let mut batch = Vec::new();
+    let mut slots = Vec::with_capacity(links.len());
+    for target in links {
+        let slot = match target {
+            LinkTarget::Entry(raw) => {
+                let start = batch.len();
+                for candidate in entry_candidates(raw) {
+                    if let Ok(parsed) = KnowledgeTarget::from_reference(candidate) {
+                        batch.push(parsed);
+                    }
+                }
+                LocalSlot::Range(start, batch.len())
+            }
+            LinkTarget::Short(token) => LocalSlot::Fixed(resolver.resolve_short(token, None)),
+            LinkTarget::Page {
+                namespace,
+                space,
+                rest,
+            } => {
+                let path = rest.join("/");
+                match resolver.resolve_page((namespace, space, &path), None) {
+                    TargetResolution::SameSpace(_) => {
+                        let start = batch.len();
+                        if let Ok(parsed) = KnowledgeTarget::from_reference(path) {
+                            batch.push(parsed);
+                        }
+                        LocalSlot::Range(start, batch.len())
+                    }
+                    other => LocalSlot::Fixed(other),
+                }
+            }
+        };
+        slots.push(slot);
+    }
+    (batch, slots)
 }
 
 fn extract_links(body: &str, web_base: Option<&Url>) -> ExtractedLinks {
@@ -258,7 +321,13 @@ fn address_target(address: ParsedAddress) -> Option<LinkTarget> {
     let [namespace, space, section, rest @ ..] = address.segments.as_slice() else {
         return None;
     };
-    (section == "knowledge" && !rest.is_empty()).then(|| LinkTarget::Page {
+    if section != "knowledge" || rest.is_empty() {
+        return None;
+    }
+    if rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history") {
+        return None;
+    }
+    Some(LinkTarget::Page {
         namespace: namespace.clone(),
         rest: rest.to_vec(),
         space: space.clone(),
@@ -288,39 +357,4 @@ fn decode_percent(raw: &str) -> Option<String> {
         .decode_utf8()
         .ok()
         .map(|text| text.into_owned())
-}
-
-pub(super) async fn resolve_single_entry(
-    resolver: &ExternalLinkResolver,
-    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
-    context: &LinkContext,
-    target: &LinkTarget,
-) -> anyhow::Result<TargetResolution> {
-    match target {
-        LinkTarget::Entry(raw) => {
-            for candidate in entry_candidates(raw) {
-                if let Some(id) =
-                    lookup_readable_ref((state, tx, caller), context, &candidate).await?
-                {
-                    return Ok(TargetResolution::SameSpace(id));
-                }
-            }
-            Ok(TargetResolution::Broken)
-        }
-        LinkTarget::Short(token) => Ok(resolver.resolve_short(token, None)),
-        LinkTarget::Page {
-            namespace,
-            space,
-            rest,
-        } => {
-            let path = rest.join("/");
-            match resolver.resolve_page((namespace, space, &path), None) {
-                TargetResolution::SameSpace(_) => {
-                    let found = lookup_readable_ref((state, tx, caller), context, &path).await?;
-                    Ok(found.map_or(TargetResolution::Broken, TargetResolution::SameSpace))
-                }
-                other => Ok(other),
-            }
-        }
-    }
 }

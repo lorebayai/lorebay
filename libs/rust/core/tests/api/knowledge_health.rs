@@ -714,13 +714,16 @@ async fn assert_case_and_bare_urls(fixture: &Fixture) {
     let target = seed_entry(&fixture.state, &fixture.person, "guides/uuid-target", "T").await;
     let key_target = seed_entry(&fixture.state, &fixture.person, "guides/key-target", "K").await;
     let bare_target = seed_entry(&fixture.state, &fixture.person, "guides/bare-target", "B").await;
+    let hist_target = seed_entry(&fixture.state, &fixture.person, "guides/setup", "S").await;
     let short_url = bare_target.short_link.clone().unwrap();
-    let missing_url = format!(
-        "{}/{}/{}/knowledge/guides/does-not-exist",
+    let web_root = format!(
+        "{}/{}/{}/knowledge",
         fixture.state.settings().web_base.trim_end_matches('/'),
         fixture.person.tenant_id,
         SPACE
     );
+    let missing_url = format!("{web_root}/guides/does-not-exist");
+    let history_url = format!("{web_root}/guides/setup/history");
     let upper = target.id.to_uppercase();
     let lower_key = key_target.key.to_lowercase();
     let source = seed_entry(
@@ -728,7 +731,7 @@ async fn assert_case_and_bare_urls(fixture: &Fixture) {
         &fixture.person,
         "links",
         &format!(
-            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) **{short_url}** {missing_url}",
+            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) [Changes]({history_url}) **{short_url}** {missing_url}",
             target.id, key_target.key
         ),
     )
@@ -755,4 +758,5 @@ async fn assert_case_and_bare_urls(fixture: &Fixture) {
     assert_flag_state(&report, &target.id, false);
     assert_flag_state(&report, &key_target.id, false);
     assert_flag_state(&report, &bare_target.id, false);
+    assert_flag_state(&report, &hist_target.id, true);
 }

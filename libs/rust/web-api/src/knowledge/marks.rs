@@ -363,6 +363,7 @@ pub(crate) async fn up_to_date<S: WebApiState>(
 #[derive(Serialize)]
 struct BoundMarkItem {
     entry_id: Option<String>,
+    unresolved_ref: Option<String>,
     version: i64,
 }
 
@@ -393,6 +394,7 @@ fn mark_key_binding(
         }
         bound.push(BoundMarkItem {
             entry_id: bound_id.map(|id| id.to_string()),
+            unresolved_ref: bound_id.is_none().then(|| raw.clone()),
             version: item.version,
         });
     }

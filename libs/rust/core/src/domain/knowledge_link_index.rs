@@ -4,9 +4,8 @@ use lorebay_types::Reference;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
-use super::KnowledgeTarget;
 use super::key::{ItemRef, KeyKind, is_key_shaped};
-use super::knowledge::{readable_entries, readable_entry};
+use super::knowledge::readable_entries;
 use super::knowledge_links::{LinkContext, LinkTarget, entry_candidates};
 use super::space_access::{READ_ROLES, readable_space_roles};
 use super::tenants::resolve_tenant;
@@ -342,28 +341,4 @@ async fn load_other_spaces(
             (sid, SpaceEntryIndex::from_entries(&rows, left))
         })
         .collect())
-}
-
-pub(super) async fn lookup_readable_ref(
-    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
-    context: &LinkContext,
-    reference: &str,
-) -> anyhow::Result<Option<Uuid>> {
-    let Ok(target) = KnowledgeTarget::from_reference(reference.to_owned()) else {
-        return Ok(None);
-    };
-    let repo = KnowledgeRepository::builder().connection(tx).build();
-    let Some(row) = readable_entry(
-        &repo,
-        &context.tenant_id.to_string(),
-        &context.space_id.to_string(),
-        &target,
-        caller,
-    )
-    .await?
-    .filter(|row| row.latest_version.is_some() && row.deleted_at.is_none()) else {
-        return Ok(None);
-    };
-    let readable = readable_entries(state, tx, Some(caller), vec![row]).await?;
-    Ok(readable.into_iter().next().map(|row| row.id))
 }
