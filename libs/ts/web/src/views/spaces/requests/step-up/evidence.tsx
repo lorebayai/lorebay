@@ -6,11 +6,18 @@ import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPip } from "@lorebay/ui/check-pips";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { FactList } from "@lorebay/ui/fact-list";
 import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
-import { isolateValues } from "@lorebay/ui/ltr-value";
+import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -57,11 +64,14 @@ export function TargetLink({
   showKey?: boolean;
   navigation: RouteNavigation;
 }) {
-  const format = useFormats();
   const words =
-    showKey && target.objectKey
-      ? format.list([target.objectKey, target.title], "dot")
-      : target.title;
+    showKey && target.objectKey ? (
+      <DotValues
+        values={[<LtrValue>{target.objectKey}</LtrValue>, target.title]}
+      />
+    ) : (
+      target.title
+    );
   const href = target.href;
   return href ? (
     <Link
@@ -79,64 +89,84 @@ export function TargetLink({
 
 export function Provenance({
   request,
-  showOpening,
-  openingLine,
   showRequestKey = true,
   showTargetKey = true,
   navigation,
 }: {
   request: Pick<
     StepUpRequest | StepUpQuestion,
-    "asker" | "age" | "openedFrom" | "requestKey" | "target"
+    "asker" | "age" | "requestKey" | "target"
   >;
-  showOpening?: boolean;
-  openingLine?: string;
   showRequestKey?: boolean;
   showTargetKey?: boolean;
   navigation: RouteNavigation;
 }) {
   const t = useTranslations();
-  const { asker, age, openedFrom, requestKey, target } = request;
+  const { asker, age, requestKey, target } = request;
 
   return (
-    <div className={css.provenance}>
-      <div className={css.byline}>
-        <span className={css.author}>
-          {asker.kind === "agent" ? (
-            <AgentMark
-              name={asker.name}
-              bareName={asker.bareName}
-              harness={asker.harness}
-              tone={asker.tone}
-            />
-          ) : (
-            <>
-              <PersonMark person={asker} />
-              <strong>{asker.name}</strong>
-            </>
-          )}
-        </span>
-        {age && (
-          <span className={css.age}>
-            · <bdi>{age}</bdi>
-          </span>
-        )}
-      </div>
+    <div className={css.who}>
       <p className={css.context}>
-        {showRequestKey && requestKey && `${requestKey} · `}
-        {showOpening &&
-          (openingLine
-            ? `${openingLine} · `
-            : openedFrom &&
-              `${t("web.requestReview.shared.openedFrom", { from: openedFrom })} · `)}
-        {target.space && target.space !== target.title && `${target.space} · `}
+        {t.rich("web.requestReview.shared.asks", {
+          who: () => (
+            <span className={css.author}>
+              {asker.kind === "agent" ? (
+                <AgentMark
+                  name={asker.name}
+                  bareName={asker.bareName}
+                  harness={asker.harness}
+                  tone={asker.tone}
+                />
+              ) : (
+                <>
+                  <PersonMark person={asker} />
+                  <strong>{asker.name}</strong>
+                </>
+              )}
+            </span>
+          ),
+        })}
+        {showRequestKey && requestKey && (
+          <>
+            {" · "}
+            <LtrValue>{requestKey}</LtrValue>
+          </>
+        )}
+        {target.space && target.space !== target.title && (
+          <>
+            {" · "}
+            <bdi>{target.space}</bdi>
+          </>
+        )}{" "}
+        ·{" "}
         <TargetLink
           target={target}
           showKey={showTargetKey}
           navigation={navigation}
         />
       </p>
+      {age && (
+        <span className={css.age}>
+          <bdi>{age}</bdi>
+        </span>
+      )}
     </div>
+  );
+}
+
+/** A sheet's last row, for what a decision doesn't turn on. */
+export function SheetDetails({ children }: { children?: ReactNode }) {
+  const t = useTranslations();
+  if (!children) return null;
+  return (
+    <Disclosure>
+      <DisclosureTrigger>
+        {t("web.requestReview.shared.details")}
+      </DisclosureTrigger>
+      <DisclosurePanel>
+        <div className={css.details}>{children}</div>
+      </DisclosurePanel>
+    </Disclosure>
   );
 }
 
@@ -148,17 +178,15 @@ type GoalCheck = Extract<
 
 function ChangeWords({ before, after }: { before: string; after: string }) {
   return (
-    <div className={css.ruleWords}>
-      <DiffView
-        path=""
-        title=""
-        headingLevel={3}
-        header="legend"
-        surface="embedded"
-        context="full"
-        changes={[{ byline: null, body: { before, after } }]}
-      />
-    </div>
+    <DiffView
+      path=""
+      title=""
+      headingLevel={3}
+      header="legend"
+      surface="embedded"
+      context="full"
+      changes={[{ byline: null, body: { before, after } }]}
+    />
   );
 }
 
@@ -307,25 +335,24 @@ export function ProofCheck({
   );
 }
 
-function Facts({
+function Rows({
   rows,
-  twoColumns,
 }: {
   rows: readonly { id: string; label: string; value: string }[];
-  twoColumns?: boolean;
 }) {
   return (
-    <dl className={css.facts} data-two-columns={twoColumns || undefined}>
-      {rows.map(({ id, label, value }) => (
-        <div key={id}>
-          <dt>{label}</dt>
-          <dd dir="auto">{isolateValues(value)}</dd>
-        </div>
-      ))}
-    </dl>
+    <FactList
+      variant="sheet"
+      facts={rows.map(({ id, label, value }) => ({
+        id,
+        label,
+        value: <span dir="auto">{isolateValues(value)}</span>,
+      }))}
+    />
   );
 }
 
+/** What a request asks about, down to the sheet's Details row. */
 export function Evidence({
   request,
   phone,
@@ -335,6 +362,8 @@ export function Evidence({
   mayCheck,
   disabled,
   onCheck,
+  why,
+  details,
 }: {
   request: StepUpRequest;
   phone: boolean;
@@ -344,19 +373,29 @@ export function Evidence({
   mayCheck: boolean;
   disabled: boolean;
   onCheck: (id: string, checked: boolean) => void;
+  /** The asker's reason, drawn after what changes. */
+  why?: ReactNode;
+  details?: ReactNode;
 }) {
   const t = useTranslations();
   const format = useFormats();
   const { subject, target } = request;
   const { spaceId, section } = target;
+  const last = <SheetDetails>{details}</SheetDetails>;
   switch (subject.kind) {
     case "goal":
       if (!spaceId) return null;
       return (
         <>
+          <SheetBand>
+            {subject.preview.effects.map((effect, index) => (
+              <p key={index}>{effect}</p>
+            ))}
+          </SheetBand>
+          {why}
           <ul
             className={css.checks}
-            aria-label={t("web.requestPages.stepUpView.goalChecks")}
+            aria-label={t("web.stepUpView.stepUpView.goalChecks")}
             role="list"
           >
             {subject.preview.checks.map((check) => (
@@ -375,13 +414,8 @@ export function Evidence({
               />
             ))}
           </ul>
-          {subject.preview.effects.map((effect, index) => (
-            <p key={index}>{effect}</p>
-          ))}
           {!!subject.preview.spend.length && (
-            <section
-              aria-label={t("web.requestPages.stepUpView.reportedSpend")}
-            >
+            <section aria-label={t("web.stepUpView.stepUpView.reportedSpend")}>
               {subject.preview.spend.map((line, index) => (
                 <p key={index} className={css.policy}>
                   {line}
@@ -389,37 +423,45 @@ export function Evidence({
               ))}
             </section>
           )}
+          {last}
         </>
       );
     case "gate":
       return (
-        <PaymentEvidence
-          amount={subject.amount}
-          payee={subject.payee}
-          period={subject.period}
-          gate={subject.gate}
-          target={
-            spaceId && section ? { ...target, spaceId, section } : undefined
-          }
-          navigation={navigation}
-          focused
-        />
+        <>
+          <SheetBand>
+            <PaymentEvidence
+              amount={subject.amount}
+              payee={subject.payee}
+              period={subject.period}
+              gate={subject.gate}
+              target={
+                spaceId && section ? { ...target, spaceId, section } : undefined
+              }
+              navigation={navigation}
+              focused
+            />
+          </SheetBand>
+          {why}
+          {last}
+        </>
       );
     case "removal":
       return (
         <>
-          <div>
-            <h2>{t("web.requestPages.stepUpView.accessAndWork")}</h2>
+          <SheetBand>
+            <h2>{t("web.stepUpView.stepUpView.accessAndWork")}</h2>
             {subject.access.map((line) => (
               <p key={line}>{line}</p>
             ))}
+          </SheetBand>
+          {why}
+          <div>
+            <h2>{t("web.stepUpView.stepUpView.whatEnds")}</h2>
+            <Rows rows={subject.ends} />
           </div>
           <div>
-            <h2>{t("web.requestPages.stepUpView.whatEnds")}</h2>
-            <Facts rows={subject.ends} twoColumns />
-          </div>
-          <div>
-            <h2>{t("web.requestPages.stepUpView.whoTakesOver")}</h2>
+            <h2>{t("web.stepUpView.stepUpView.whoTakesOver")}</h2>
             <p className={css.successor}>
               <PersonMark person={subject.successor} />
               <span>
@@ -429,28 +471,44 @@ export function Evidence({
                 )}
               </span>
             </p>
-            <Facts rows={subject.takesOver} twoColumns />
+            <Rows rows={subject.takesOver} />
           </div>
+          {last}
         </>
       );
     case "result":
       if (!spaceId) return null;
       return (
-        <FrameWebBase.Provider value={base}>
-          <ResultReview
-            review={subject.result}
-            phone={phone}
-            navigation={navigation}
-            spaceId={spaceId}
-            headingLevel={2}
-          />
-        </FrameWebBase.Provider>
+        <>
+          <FrameWebBase.Provider value={base}>
+            <ResultReview
+              review={subject.result}
+              phone={phone}
+              navigation={navigation}
+              spaceId={spaceId}
+              headingLevel={2}
+              sheet={{ why }}
+            />
+          </FrameWebBase.Provider>
+          {last}
+        </>
       );
     case "goal-change": {
       const current = goalChangeFor(request);
-      return current ? (
-        <GoalProposal review={current.review} headingLevel={2} />
-      ) : null;
+      return (
+        <>
+          {current ? (
+            <GoalProposal
+              review={current.review}
+              headingLevel={2}
+              sheet={{ why, claim: request.claim }}
+            />
+          ) : (
+            why
+          )}
+          {last}
+        </>
+      );
     }
     case "rule": {
       const current = ruleReviewFor(request);
@@ -464,45 +522,48 @@ export function Evidence({
               proposal={current.proposal}
               entries={current.knowledge.review.entries}
               around={{ why: request.claim }}
+              sheet={{ why, details }}
               headingLevel={2}
             />
           </FrameWebBase.Provider>
         );
       return (
         <>
-          <Facts
+          <SheetBand>
+            <h2>{target.title}</h2>
+            <ChangeWords
+              before={subject.change.before}
+              after={subject.change.after}
+            />
+          </SheetBand>
+          {why}
+          <Rows
             rows={[
               {
                 id: "placement",
-                label: t("web.requestPages.stepUpView.placement"),
+                label: t("web.stepUpView.stepUpView.placement"),
                 value: subject.placement,
               },
               ...(subject.similar?.length
                 ? [
                     {
                       id: "similar",
-                      label: t("web.requestPages.stepUpView.similarEntries"),
+                      label: t("web.stepUpView.stepUpView.similarEntries"),
                       value: format.list(subject.similar, "dot"),
                     },
                   ]
                 : []),
             ]}
           />
-          <div className={css.rule}>
-            <h2>{target.title}</h2>
-            <ChangeWords
-              before={subject.change.before}
-              after={subject.change.after}
-            />
-          </div>
           <ul
             className={css.effects}
-            aria-label={t("web.requestPages.stepUpView.effects")}
+            aria-label={t("web.stepUpView.stepUpView.effects")}
           >
             {subject.effects.map((effect) => (
               <li key={effect}>{effect}</li>
             ))}
           </ul>
+          {last}
         </>
       );
     }

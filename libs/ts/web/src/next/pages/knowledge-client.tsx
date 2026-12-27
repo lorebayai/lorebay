@@ -29,12 +29,13 @@ import {
   DrawerContent,
   DrawerTitle,
 } from "@lorebay/ui/drawer";
+import { Banner } from "@lorebay/ui/banner";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link as UiLink } from "@lorebay/ui/link";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
-import { X } from "lucide-react";
+import { History, X } from "lucide-react";
 
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
@@ -48,7 +49,11 @@ import {
   refusalText,
   thrownWrite,
 } from "../../shell/action-result";
-import { leaveBackStep, useBackStep } from "../../shell/back-step";
+import {
+  clearBackTarget,
+  leaveBackStep,
+  useBackStep,
+} from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
@@ -185,6 +190,10 @@ type EditorSession = {
   draft: Draft;
   replacedRemoved?: { id: string; path?: string };
   pendingConflict?: KnowledgeConflict;
+  beforeUsingLatest?: Pick<
+    EditorSession,
+    "base" | "draft" | "version" | "pendingConflict"
+  >;
   pendingRemoved?: { who?: string; date?: string };
 };
 
@@ -644,6 +653,8 @@ function KnowledgeWorkspace({
   const contributor = role === "contributor";
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
+  const notKeptVersion =
+    resolved.mode === "entry" ? resolved.notKeptVersion : undefined;
   const canShowEntryPin =
     !gone &&
     resolved.mode === "entry" &&
@@ -795,9 +806,7 @@ function KnowledgeWorkspace({
           : t("web.library.client.seeYourChange"),
         href: changeHref,
         open: () => {
-          leaveEditorFor(() => {
-            navigate(changeHref);
-          });
+          leaveWithConfirm(changeHref);
         },
       }
     : undefined;
@@ -1313,6 +1322,7 @@ function KnowledgeWorkspace({
         contributor={contributor}
         ruleLimit={{ used: 0, max: 0 }}
         onClose={() => {
+          if (dialog === "discard") clearBackTarget();
           setDialog(undefined);
           setRemoveTarget(undefined);
           setPendingLeave(undefined);
@@ -1321,7 +1331,7 @@ function KnowledgeWorkspace({
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
-            await leaveBackStep();
+            await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
             setPendingLeave(undefined);
             setEditor(undefined);
@@ -1726,7 +1736,12 @@ function KnowledgeWorkspace({
               creating: submitted.creating,
               destination: closesEditor
                 ? submitted.creating
-                  ? { href: folderHref }
+                  ? {
+                      href: entryRouteHref(
+                        result.value.entry?.path ?? writePath,
+                      ),
+                      entryId: result.value.entry?.id,
+                    }
                   : submitted.base.path
                     ? { href: backHref, entryId: submitted.recordId }
                     : undefined
@@ -1791,12 +1806,29 @@ function KnowledgeWorkspace({
   );
 
   const hasPageNotice = Boolean(
-    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+    notKeptVersion ||
+    (olderVersion && entryHref) ||
+    receipt ||
+    copiedMessage ||
+    manualCopy,
   );
   const hasBanner = filled(hostBanner) || hasPageNotice;
   const spaceBanner = hasBanner ? (
     <>
       {hostBanner}
+      {notKeptVersion && (
+        <Banner
+          tone="neutral"
+          icon={History}
+          title={t("web.library.client.versionNotKept", {
+            version: notKeptVersion.requested,
+          })}
+        >
+          {t("web.library.client.readingCurrentVersion", {
+            version: notKeptVersion.current,
+          })}
+        </Banner>
+      )}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
           {t("web.library.client.viewingVersion", {
@@ -2284,9 +2316,31 @@ function KnowledgeWorkspace({
                       ),
                       version,
                       pendingConflict: undefined,
+                      beforeUsingLatest: keep
+                        ? undefined
+                        : {
+                            base: current.base,
+                            draft: current.draft,
+                            version: current.version,
+                            pendingConflict: current.pendingConflict,
+                          },
                     };
                   });
                 }}
+                onUndoUseLatest={
+                  editor.beforeUsingLatest &&
+                  (() => {
+                    setEditor((current) =>
+                      current?.beforeUsingLatest
+                        ? {
+                            ...current,
+                            ...current.beforeUsingLatest,
+                            beforeUsingLatest: undefined,
+                          }
+                        : current,
+                    );
+                  })
+                }
                 removed={removedEntry}
                 onKeepAsNew={() => {
                   setEditor((current) => {
@@ -2315,7 +2369,9 @@ function KnowledgeWorkspace({
                 }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
-                    current ? { ...current, draft } : current,
+                    current
+                      ? { ...current, draft, beforeUsingLatest: undefined }
+                      : current,
                   );
                 }}
                 folderOf={(id) => folderByEntryId.get(id) ?? rootName}

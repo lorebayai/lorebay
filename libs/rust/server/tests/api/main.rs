@@ -43,6 +43,7 @@ mod second_step;
 mod server_settings;
 mod sign_in_attempts;
 mod sign_in_cleanup;
+mod sign_up_links;
 mod task_list_prompt;
 mod web_proxy;
 mod writes;

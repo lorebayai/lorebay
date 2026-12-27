@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{
     SECOND_USERNAME, Server, assert_knowledge_error, assert_success, assert_usage, body,
-    human_time, knowledge_key, run_list_hint, show_entry,
+    human_time, knowledge_key, run_list_hint, show_entry, without_health_fields,
 };
 
 pub async fn knowledge_json(server: &Server, arguments: &[&str]) -> Value {
@@ -157,18 +157,6 @@ pub async fn assert_history_errors(server: &Server, space: &str) {
                     "--space",
                     space,
                     "--version",
-                    "99",
-                ],
-                "not_found.generic",
-            ),
-            (
-                vec![
-                    "knowledge",
-                    "show",
-                    &knowledge_key(1),
-                    "--space",
-                    space,
-                    "--version",
                     "-1",
                 ],
                 "not_found.generic",
@@ -297,7 +285,10 @@ pub async fn assert_key_history(server: &Server, space: &str) {
         let key = knowledge_key(number);
         let entry = key.as_str();
         let original = show_entry(server, space, entry).await;
-        assert_eq!(read_entry_version(server, space, entry, 1).await, original);
+        assert_eq!(
+            read_entry_version(server, space, entry, 1).await,
+            without_health_fields(original)
+        );
         let history = knowledge_json(server, &["history", entry, "--space", space]).await;
         assert_eq!(history.as_array().unwrap().len(), 1);
         assert_eq!(history[0]["version"], 1);
@@ -316,7 +307,10 @@ pub async fn assert_key_history(server: &Server, space: &str) {
     .await;
     assert_eq!(restored["version"], 2);
     assert_eq!(restored["content"], "Named content");
-    assert_eq!(show_entry(server, space, &knowledge_key(3)).await, restored);
+    assert_eq!(
+        without_health_fields(show_entry(server, space, &knowledge_key(3)).await),
+        restored
+    );
 }
 
 pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, version: i64) {

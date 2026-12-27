@@ -17,9 +17,12 @@ pub struct HostMail {
     /// Picks the sending identity.
     pub class: EmailClass,
     pub to: String,
-    /// The subject also heads the body; a link off the web base is dropped.
+    /// A link off the web base is dropped.
     pub text: RenderedText,
     pub footer: HostFooter,
+    /// Overrides the body heading; otherwise it uses the subject.
+    #[builder(default = None)]
+    pub title: Option<Message>,
 }
 
 /// What a Host's email says under its body.
@@ -80,6 +83,7 @@ pub fn render_host_mail(
     };
     let context = EmailContext {
         home: Some(web_base.clone()),
+        title: mail.title.as_ref(),
         ..EmailContext::default()
     };
     render_email(envelope, &text, &footer, &context, locale)

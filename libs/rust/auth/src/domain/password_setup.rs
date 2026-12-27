@@ -13,6 +13,7 @@ use super::password_change::{
     PasswordChangeError, ended_counts_of, password_refusal, session_refusal,
 };
 use super::session::{SessionCreated, SessionError, SessionStart, write_session_and_device};
+use super::sign_up::unconfirmed;
 use super::write::{PreparedWrite, finish_write};
 use crate::account_store::EndedCounts;
 use crate::database_accounts::{PasswordSet, PreparedPassword, prepare_password, set_password_in};
@@ -128,12 +129,15 @@ async fn set_in_write(
     device: &DeviceHeaders<'_>,
 ) -> Result<PreparedWrite<PasswordSetUp>, PasswordChangeError> {
     // The account is locked before its link, as giving a new link locks them.
-    AccountRepository::builder()
+    let account = AccountRepository::builder()
         .connection(transaction)
         .build()
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(PasswordChangeError::NotFound)?;
+    if unconfirmed(&account) {
+        return Err(PasswordChangeError::NotFound);
+    }
     // A link ended meanwhile is refused as ended, before a Host's rule can say more. The read
     // takes no lock: the Host's rule may lock the tenant, which comes before the link.
     let link = links(transaction).by_code_hash(code_hash).await?;

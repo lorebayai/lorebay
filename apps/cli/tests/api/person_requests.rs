@@ -20,7 +20,7 @@ use crate::helpers::{
     propose_rollback, read_entry_version, request_key, request_proposal_id, rule_approvals,
     rule_request, rule_request_on, run_list_hint, server_without_step_up, show_entry,
     show_person_request, space_path, step_up_line, submit_agent_person_request, team,
-    while_waiting,
+    while_waiting, without_health_fields,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
@@ -107,42 +107,55 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
     .into_iter()
     .enumerate()
     {
-        let mode = if index % 2 == 0 { "human" } else { "json" };
-        let mut arguments = vec!["request", "delete", entry, "--version", "1"];
-        if !entry.starts_with("team/") {
-            arguments.extend(["--space", &space]);
-        }
-        let output = server.run(&output_args(mode, &arguments)).await;
-        assert_success(&output);
-        assert!(output.stderr.is_empty());
-        let key = request_key(index + 1);
-        let person_request = show_person_request(&server, &space, &key).await;
-        assert_eq!(person_request["status"], "pending");
-        assert_eq!(person_request["proposals"][0]["action"], "delete");
-        assert_eq!(
-            person_request["target"],
-            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"short_link":expected["short_link"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
-        );
-        assert_eq!(
-            show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
-            while_waiting(expected)
-        );
-        if mode == "json" {
-            assert_eq!(parent_submission(done_body(&output)), person_request);
-        } else {
-            let target = format!(
-                "{} {}",
-                expected["key"].as_str().unwrap(),
-                expected["path"].as_str().unwrap()
-            );
-            assert_person_request_fields(&output, &person_request, &target);
-        }
+        assert_delete_request_case(&server, &space, index, entry, expected).await;
     }
     person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await["kind"],
         "deletion"
     );
+}
+
+async fn assert_delete_request_case(
+    server: &Server,
+    space: &str,
+    index: usize,
+    entry: &str,
+    expected: &Value,
+) {
+    let mode = if index.is_multiple_of(2) {
+        "human"
+    } else {
+        "json"
+    };
+    let mut arguments = vec!["request", "delete", entry, "--version", "1"];
+    if !entry.starts_with("team/") {
+        arguments.extend(["--space", space]);
+    }
+    let output = server.run(&output_args(mode, &arguments)).await;
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    let key = request_key(index + 1);
+    let person_request = show_person_request(server, space, &key).await;
+    assert_eq!(person_request["status"], "pending");
+    assert_eq!(person_request["proposals"][0]["action"], "delete");
+    assert_eq!(
+        person_request["target"],
+        json!({"kind":"entry","id":expected["id"],"key":expected["key"],"short_link":expected["short_link"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
+    );
+    let expected_key = expected["key"].as_str().unwrap_or_default();
+    let expected_path = expected["path"].as_str().unwrap_or_default();
+    assert!(!expected_key.is_empty() && !expected_path.is_empty());
+    assert_eq!(
+        without_health_fields(show_entry(server, space, expected_key).await),
+        while_waiting(expected)
+    );
+    if mode == "json" {
+        assert_eq!(parent_submission(done_body(&output)), person_request);
+    } else {
+        let target = format!("{expected_key} {expected_path}");
+        assert_person_request_fields(&output, &person_request, &target);
+    }
 }
 
 #[tokio::test]
@@ -186,7 +199,7 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
             propose_rollback(&server, &space, current["path"].as_str().unwrap()).await;
         assert_proposal_snapshot(&person_request, &prior, &current);
         assert_eq!(
-            show_entry(&server, &space, &knowledge_key(1)).await,
+            without_health_fields(show_entry(&server, &space, &knowledge_key(1)).await),
             while_waiting(&current)
         );
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
@@ -569,7 +582,10 @@ async fn assert_approved_entry_readback(
         .await;
     read["provenance"]["written_by"]["agent"]["name"] =
         json!(format!("{SECOND_USERNAME}'s Writer"));
-    assert_eq!(read, show_entry(server, space, &knowledge_key(1)).await);
+    assert_eq!(
+        read,
+        without_health_fields(show_entry(server, space, &knowledge_key(1)).await)
+    );
     assert_eq!(read["path"], person_request["proposals"][0]["new_path"]);
     assert_eq!(
         read["summary"],

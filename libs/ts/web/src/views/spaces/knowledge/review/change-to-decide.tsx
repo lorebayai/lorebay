@@ -8,6 +8,7 @@ import {
 } from "@lorebay/ui/disclosure";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import css from "./change-to-decide.module.css";
@@ -24,6 +25,8 @@ export interface ChangeFacts {
   rule?: "becomes" | "stops" | "changes";
   effects?: readonly string[];
   removes?: boolean;
+  /** The name and address the change replaces. */
+  was?: { title?: string; address?: string };
 }
 
 export function actText(t: Translate, act: ChangeAct) {
@@ -47,6 +50,7 @@ function Facts({
   rule,
   effects = [],
   removes,
+  was,
 }: ChangeFacts) {
   const t = useTranslations();
   const sentences = [
@@ -80,6 +84,17 @@ function Facts({
         </p>
       )}
       {title && <p dir="auto">{t("web.knowledge.newTitle", { title })}</p>}
+      {was?.title && (
+        <p dir="auto">{t("web.knowledge.oldTitle", { title: was.title })}</p>
+      )}
+      {was?.address && (
+        <p>
+          {t.rich("web.knowledge.oldAddress", {
+            path: was.address,
+            value: (path) => <LtrValue>{path}</LtrValue>,
+          })}
+        </p>
+      )}
       {summary && (
         <DiffView
           path=""
@@ -103,6 +118,7 @@ export function ChangeToDecide({
   facts,
   details,
   detailsOpen,
+  sheet,
   children,
 }: {
   context?: ReactNode;
@@ -112,21 +128,43 @@ export function ChangeToDecide({
   facts: ChangeFacts;
   details: ReactNode;
   detailsOpen?: boolean;
+  /** Fills a band with what changes, for a decision on its own sheet. */
+  sheet?: { heading?: ReactNode; why?: ReactNode; details?: ReactNode };
   children?: ReactNode;
 }) {
   const t = useTranslations();
+  const summaryLine = summary && <p dir="auto">{summary}</p>;
+  const quote = why && <q>{why}</q>;
   return (
     <div className={css.change}>
       {context && <p className={css.context}>{context}</p>}
       {notices}
-      {summary && <p dir="auto">{summary}</p>}
-      {why && <q>{why}</q>}
-      <Facts {...facts} />
-      {children}
+      {sheet ? (
+        <>
+          <SheetBand>
+            {sheet.heading}
+            {summaryLine}
+            <Facts {...facts} />
+            {children}
+          </SheetBand>
+          {sheet.why}
+          {quote}
+        </>
+      ) : (
+        <>
+          {summaryLine}
+          {quote}
+          <Facts {...facts} />
+          {children}
+        </>
+      )}
       <Disclosure defaultOpen={detailsOpen}>
         <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
         <DisclosurePanel>
-          <div className={css.details}>{details}</div>
+          <div className={css.details}>
+            {details}
+            {sheet?.details}
+          </div>
         </DisclosurePanel>
       </Disclosure>
     </div>

@@ -415,7 +415,7 @@ async function NamespacePage({
             "ui.files",
             "ui.goals",
             "web.knowledge",
-            "web.requestPages",
+            "web.focusedRequest",
             "web.requestReview",
             "requests",
           ]}
@@ -443,7 +443,7 @@ async function NamespacePage({
           "ui.goals",
           "web.home",
           "web.knowledge",
-          "web.requestPages",
+          "web.focusedRequest",
           "web.requestReview",
           "requests",
           "ui.spaces",

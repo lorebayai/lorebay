@@ -110,6 +110,7 @@ pub struct CallContext<'a> {
     /// The original call target. Reads can find its space with `space_of_target`.
     pub target: CallTarget<'a>,
     /// The space planned for a write, when the caller can see it.
+    /// A person's `JoinSpace` first asks with no resolved space.
     #[builder(default = None)]
     pub space: Option<&'a TargetSpace>,
     #[builder(default = None)]
@@ -287,8 +288,10 @@ impl Entitlements for AllowAll {
             | WriteOperation::ArchiveSpace
             | WriteOperation::ChangeSpaceHold
             | WriteOperation::RestoreSpace
+            | WriteOperation::ReviewDateKnowledge
             | WriteOperation::RotateJoinCode
             | WriteOperation::RuleKnowledge
+            | WriteOperation::UpToDateKnowledge
             | WriteOperation::WithdrawPersonRequest
             | WriteOperation::AddCheckpoint
             | WriteOperation::AddMember
@@ -320,6 +323,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
+            | WriteOperation::ApproveGoal
+            | WriteOperation::DeclineGoal
+            | WriteOperation::ProposeGoal
             | WriteOperation::ConfirmGoal
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
