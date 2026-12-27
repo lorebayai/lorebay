@@ -295,6 +295,7 @@ async fn finish_task_delivers_codex_offer_while_next_writer_is_held() {
         arrived,
         resume: released,
     });
+    // This chat has no earlier arrivals acknowledgement to write after delivery.
     let mut response = pin!(finish_codex_task(public, &tool, &task, Some("final-chat")));
     tokio::select! {
         result = &mut response => panic!("The task answered before reaching arrivals: {result}"),
@@ -307,7 +308,7 @@ async fn finish_task_delivers_codex_offer_while_next_writer_is_held() {
     let answer = response.await;
     held.rollback().await.unwrap();
     assert!(
-        answer["structuredContent"]["session_start"].is_object(),
+        answer["structuredContent"]["space_context"].is_object(),
         "{answer}"
     );
     assert!(
