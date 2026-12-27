@@ -351,7 +351,10 @@ async fn outer_id(
 ) -> Result<Uuid, CommentError> {
     match record {
         CommentRecordRef::Entry(key) => Ok(entry_in_space(tx, space.id, key).await?.id),
-        CommentRecordRef::File(key) => Ok(file_in_space(tx, space, key).await?.task_id),
+        CommentRecordRef::File(key) => file_in_space(tx, space, key)
+            .await?
+            .task_id
+            .ok_or(CommentError::NotFound),
         CommentRecordRef::Proposal(id) => {
             Ok(proposal_in_space(tx, space.id, id).await?.knowledge_id)
         }
@@ -390,10 +393,11 @@ async fn open_file(
     key: &str,
 ) -> Result<Record, CommentError> {
     let file = file_in_space(tx, space, key).await?;
+    let task_id = file.task_id.ok_or(CommentError::NotFound)?;
     let task = TaskRepository::builder()
         .connection(tx)
         .build()
-        .by_id(&file.task_id.to_string())
+        .by_id(&task_id.to_string())
         .await?
         .filter(|task| task.space_id == space.id)
         .ok_or(CommentError::NotFound)?;

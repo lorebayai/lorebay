@@ -8,15 +8,25 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key"
+        unique_key = "space_agent_file_tenant_id_space_id_goal_id_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key")]
+    #[sea_orm(unique_key = "space_agent_file_check_id_check_name_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key")]
+    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_goal_id_id_key")]
     pub space_id: Uuid,
     #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key")]
-    pub task_id: Uuid,
+    pub task_id: Option<Uuid>,
+    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_goal_id_id_key")]
+    pub goal_id: Option<Uuid>,
+    #[sea_orm(unique_key = "space_agent_file_check_id_check_name_key")]
+    pub check_id: Option<Uuid>,
+    #[sea_orm(
+        column_type = "Text",
+        nullable,
+        unique_key = "space_agent_file_check_id_check_name_key"
+    )]
+    pub check_name: Option<String>,
     pub agent_id: Option<Uuid>,
     pub recorded_for_person_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
@@ -69,8 +79,24 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
-    #[sea_orm(has_many = "super::space_agent_file_version::Entity")]
-    SpaceAgentFileVersion,
+    #[sea_orm(
+        belongs_to = "super::space_goal::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::GoalId)",
+        to = "(super::space_goal::Column::TenantId, super::space_goal::Column::SpaceId, super::space_goal::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoal,
+    #[sea_orm(
+        belongs_to = "super::space_goal_check::Entity",
+        from = "(Column::TenantId, Column::GoalId, Column::CheckId)",
+        to = "(super::space_goal_check::Column::TenantId, super::space_goal_check::Column::GoalId, super::space_goal_check::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoalCheck,
+    #[sea_orm(has_many = "super::space_goal_finding::Entity")]
+    SpaceGoalFinding,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::RecordedForPersonId)",
@@ -97,9 +123,21 @@ impl Related<super::space::Entity> for Entity {
     }
 }
 
-impl Related<super::space_agent_file_version::Entity> for Entity {
+impl Related<super::space_goal::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::SpaceAgentFileVersion.def()
+        Relation::SpaceGoal.def()
+    }
+}
+
+impl Related<super::space_goal_check::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalCheck.def()
+    }
+}
+
+impl Related<super::space_goal_finding::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalFinding.def()
     }
 }
 

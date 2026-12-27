@@ -163,6 +163,24 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn end_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::UsedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids))
+            .filter(Column::EmailKey.is_not_null())
+            .filter(Column::UsedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete_for_account(&self, account_id: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::AccountId.eq(account_id))

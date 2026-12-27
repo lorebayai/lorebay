@@ -412,6 +412,10 @@ pub struct PersonRequestEntry {
 pub struct PersonRequestPerson {
     pub id: String,
     pub name: String,
+    /// Present only when the person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -2566,6 +2570,7 @@ pub(super) fn person(
     Ok(PersonRequestPerson {
         id: id.to_string(),
         name: person_name(names, id)?,
+        former: false,
     })
 }
 fn proposal_action(action: &str) -> Result<PersonRequestAction, PersonRequestError> {
@@ -3038,6 +3043,7 @@ pub(super) fn build_request_relay(
         agent: PersonRequestPerson {
             id: relay.agent_id.to_string(),
             name: agent_name,
+            former: false,
         },
         sponsor,
         vendor: crate::RelayVendor {

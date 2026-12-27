@@ -18,7 +18,7 @@ import {
 import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
-import { LtrValue } from "@lorebay/ui/ltr-value";
+import { DotValues, LtrValue } from "@lorebay/ui/ltr-value";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -68,7 +68,7 @@ import { redoLine } from "../../knowledge/review/review-model";
 import { declineKnowledge, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
-import { markedRevision } from "./marked-difference";
+import { markedRevision, textChange } from "./marked-difference";
 import { usePressHold } from "../use-press-hold";
 import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
@@ -696,30 +696,6 @@ function LargeText({
   );
 }
 
-const oneSpace = (text: string) => text.replace(/\s+/gu, " ").trim();
-
-/** The body's marked rows as one comparison, and a change of spacing alone as the server's marks. */
-function textChange(difference: readonly string[]) {
-  const spacing: string[] = [];
-  const body: { before: string; after: string }[] = [];
-  for (const row of difference) {
-    const { before, after, marked } = markedRevision(row);
-    if (!marked) continue;
-    // DiffView drops line breaks, so a change of spacing alone keeps the server's marks.
-    if (oneSpace(before) === oneSpace(after)) spacing.push(row);
-    else body.push({ before, after });
-  }
-  return {
-    spacing,
-    body: body.length
-      ? {
-          before: body.map(({ before }) => before).join("\n\n"),
-          after: body.map(({ after }) => after).join("\n\n"),
-        }
-      : undefined,
-  };
-}
-
 type Proposal = Extract<
   DecisionReview,
   { kind: "knowledge" }
@@ -934,9 +910,16 @@ export function KnowledgeProposal({
   }
   const state = proposal.state !== "open" && (
     <span className={css.sectionMeta}>
-      {t("web.requestReview.evidence.proposalState", {
-        state: proposal.state,
-      })}
+      <DotValues
+        leads
+        values={[
+          t("web.requestReview.evidence.proposalState", {
+            state: proposal.state,
+          }),
+          proposal.decidedBy,
+          proposal.rejectReason,
+        ]}
+      />
     </span>
   );
   const facts = proposalFacts(proposal, {

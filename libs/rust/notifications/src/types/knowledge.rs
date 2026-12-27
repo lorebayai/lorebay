@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use lorebay_core::{Event, ProposalFacts};
+use lorebay_core::{Event, KNOWLEDGE_PROPOSAL_ENDED, ProposalFacts};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -35,6 +35,7 @@ pub(crate) fn readable_fields(
         "knowledge.approved",
         KNOWLEDGE_DECLINED,
         KNOWLEDGE_OUT_OF_DATE,
+        KNOWLEDGE_PROPOSAL_ENDED.name,
     ];
     if !notices.contains(&type_key) {
         return fields;
@@ -59,6 +60,7 @@ pub(crate) fn is_erased(fields: &Fields) -> bool {
 enum Outcome {
     Approved,
     Declined,
+    EntryRemoved,
     OutOfDate,
 }
 
@@ -68,11 +70,12 @@ enum Whose {
     Own,
 }
 
-pub(super) fn types() -> [NotificationType; 3] {
+pub(super) fn types() -> [NotificationType; 4] {
     [
         notice("knowledge.approved", Outcome::Approved),
         notice(KNOWLEDGE_DECLINED, Outcome::Declined),
         notice(KNOWLEDGE_OUT_OF_DATE, Outcome::OutOfDate),
+        notice(KNOWLEDGE_PROPOSAL_ENDED.name, Outcome::EntryRemoved),
     ]
 }
 
@@ -104,13 +107,14 @@ impl TypeHandler for Outcome {
         if *self == Self::Approved {
             fields.insert(PROPOSAL_ID.into(), event.metadata.get("request")?.clone());
         }
-        if *self == Self::OutOfDate {
+        if matches!(self, Self::OutOfDate | Self::EntryRemoved) {
             let metadata = |key| event.metadata.get(key).and_then(Value::as_str);
             if let Some((id, key)) = metadata("proposal_request").zip(metadata(PROPOSAL_KEY)) {
                 fields.insert(PROPOSAL_ID.into(), json!(id));
                 fields.insert(PROPOSAL_KEY.into(), json!(key));
             }
-        } else {
+        }
+        if *self != Self::OutOfDate {
             fields.insert(ACTOR_PERSON_ID.into(), json!(moments::actor_person(event)));
         }
         fields.insert(AGENT_ID.into(), json!(moments::agent(event)));
@@ -147,6 +151,7 @@ impl TypeHandler for Outcome {
                 declined(Whose::of(fields, context)?, why, [actor, entry, space])
             }
             Self::OutOfDate => out_of_date(Whose::of(fields, context)?, entry, space),
+            Self::EntryRemoved => entry_removed(Whose::of(fields, context)?, [actor, entry, space]),
         };
         let action = self.opening(fields, context, (space_id, &title))?;
         Some(RenderedText::sentence(words, Some(action)))
@@ -280,4 +285,24 @@ fn out_of_date(whose: Whose, title: MessageValue, space: MessageValue) -> Messag
 
 fn your_agent() -> MessageValue {
     MessageValue::Message(message!(messages, "notifications-your-agent"))
+}
+
+fn entry_removed(whose: Whose, [actor, title, space]: [MessageValue; 3]) -> Message {
+    match whose {
+        Whose::Agent(agent) => message!(
+            messages,
+            "notifications-change-ended-agent",
+            actor = actor,
+            agent = agent.unwrap_or_else(your_agent),
+            title = title,
+            space = space,
+        ),
+        Whose::Own => message!(
+            messages,
+            "notifications-change-ended",
+            actor = actor,
+            title = title,
+            space = space,
+        ),
+    }
 }

@@ -87,11 +87,18 @@
 
 .knowledgeDecisions {
   display: grid;
-  gap: var(--space-2xs);
+  gap: var(--space-md);
   margin: 0;
-  padding-inline-start: var(--space-lg);
+  padding: 0;
+  list-style: none;
   font: var(--type-body-sm);
   overflow-wrap: anywhere;
+}
+
+.knowledgeDecisions li {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
 }
 
 .answerTrail {

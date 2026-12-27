@@ -979,6 +979,7 @@ impl Records {
                 kind: "agent",
                 id,
                 name: self.agent_name(row.tenant_id, row.space_id, id)?,
+                former: false,
                 sponsor: row.actor_person_id.and_then(|id| self.person(id)),
                 vendor: self
                     .vendor_marks
@@ -991,6 +992,7 @@ impl Records {
             kind: "person",
             id: person.id,
             name: person.name,
+            former: person.former,
             sponsor: None,
             vendor: None,
         })
@@ -1024,6 +1026,7 @@ impl Records {
                 FeedPerson {
                     id,
                     name: row.name.clone(),
+                    former: row.removed_at.is_some(),
                 }
             })
     }
