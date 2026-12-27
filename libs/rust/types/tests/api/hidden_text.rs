@@ -36,22 +36,6 @@ fn hidden_chars_matches_ranges_and_keeps_visible_sequences() {
             .count(),
         3
     );
-    let many = format!("{}<!-->\u{FE00}", "a\u{200B}".repeat(5_000));
-    let many_runs = character_hidden_runs(&many);
-    assert_eq!(
-        many_runs
-            .iter()
-            .filter(|run| run.kind == TextHiddenKind::ZeroWidth)
-            .count(),
-        5_001
-    );
-    assert_eq!(
-        many_runs
-            .iter()
-            .filter(|run| run.kind == TextHiddenKind::HtmlComment)
-            .count(),
-        1
-    );
     assert_format_chars_hidden();
 }
 

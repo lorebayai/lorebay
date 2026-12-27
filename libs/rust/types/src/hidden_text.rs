@@ -107,61 +107,9 @@ pub fn html_comment_length(body: &str) -> usize {
 /// The bidi controls, zero-width characters and HTML comments in `text`, as runs sorted by start, then end.
 pub fn character_hidden_runs(text: &str) -> Vec<TextHiddenRun> {
     let mut runs = class_runs(text);
-    let comments = comment_runs(text);
-    if !comments.is_empty() {
-        let (stripped, pieces) = strip_byte_ranges(text, &comments);
-        let mut extra = Vec::new();
-        let (mut piece_idx, mut run_idx) = (0, 0);
-        for (range, kind) in hidden_chars(&stripped) {
-            while piece_idx + 1 < pieces.len() && pieces[piece_idx + 1].0 <= range.start {
-                piece_idx += 1;
-            }
-            let (stripped_base, orig_base) = pieces[piece_idx];
-            let start = byte_offset(orig_base + (range.start - stripped_base));
-            let end = byte_offset(orig_base + (range.end - stripped_base));
-            let kind = hidden_text_kind(kind);
-            while run_idx < runs.len() && runs[run_idx].end <= start {
-                run_idx += 1;
-            }
-            let covered = runs
-                .get(run_idx)
-                .is_some_and(|run| run.kind == kind && run.start <= start && end <= run.end);
-            if !covered {
-                extra.push(TextHiddenRun { start, end, kind });
-            }
-        }
-        runs.extend(extra);
-        runs.extend(comments);
-    }
+    runs.extend(comment_runs(text));
     runs.sort_by_key(|run| (run.start, run.end));
     runs
-}
-
-fn hidden_text_kind(kind: HiddenTextKind) -> TextHiddenKind {
-    match kind {
-        HiddenTextKind::BidiControl => TextHiddenKind::BidiControl,
-        HiddenTextKind::ZeroWidth => TextHiddenKind::ZeroWidth,
-    }
-}
-
-fn strip_byte_ranges(text: &str, runs: &[TextHiddenRun]) -> (String, Vec<(usize, usize)>) {
-    let mut stripped = String::with_capacity(text.len());
-    let mut pieces = Vec::with_capacity(runs.len() + 1);
-    let mut cursor = 0;
-    for run in runs {
-        let start = usize::try_from(run.start).unwrap_or(text.len());
-        let end = usize::try_from(run.end).unwrap_or(text.len());
-        if start > cursor {
-            pieces.push((stripped.len(), cursor));
-            stripped.push_str(&text[cursor..start]);
-        }
-        cursor = cursor.max(end);
-    }
-    if cursor < text.len() {
-        pieces.push((stripped.len(), cursor));
-        stripped.push_str(&text[cursor..]);
-    }
-    (stripped, pieces)
 }
 
 // Fillers that print as empty space but count as letters, marks or symbols.
@@ -280,7 +228,7 @@ fn takes_symbol_selector(text: &str, start: usize) -> bool {
         return true;
     }
     if is_emoji(previous)
-        || is_symbol(previous)
+        || (is_symbol(previous) && !previous.is_ascii())
         || matches!(previous, '\u{203C}' | '\u{2049}' | '\u{2139}' | '\u{3030}')
     {
         return true;

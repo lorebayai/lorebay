@@ -174,14 +174,8 @@ impl TextSanitizer {
 
     pub fn clean(&mut self, text: &mut String, location: &str) {
         let mut counts = RemovalCounts::default();
-        loop {
-            let before = (counts.bidi, counts.zero_width, counts.html_comments);
-            strip_hidden_chars(text, &mut counts);
-            strip_html_comments(text, &mut counts);
-            if before == (counts.bidi, counts.zero_width, counts.html_comments) {
-                break;
-            }
-        }
+        strip_hidden_chars(text, &mut counts);
+        strip_html_comments(text, &mut counts);
         let replaced = replace_secrets(text);
         counts.secrets += replaced;
         if replaced > 0 {
@@ -431,20 +425,10 @@ fn scan_text_removals(
         });
         *counts.entry((line, kind)).or_default() += 1;
     };
-    loop {
-        let mut removed_any = false;
-        strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
-            removed_any = true;
-            record(at, RemovedTextKind::Hidden);
-        });
-        strip_html_comments_with(&mut cleaned, Some(&mut orig), &mut |at, kind| {
-            removed_any = true;
-            record(at, kind);
-        });
-        if !removed_any {
-            break;
-        }
-    }
+    strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
+        record(at, RemovedTextKind::Hidden);
+    });
+    strip_html_comments_with(&mut cleaned, Some(&mut orig), &mut record);
     let replaced = replace_secrets_with(&mut cleaned, Some(&mut orig), |at| {
         record(at, RemovedTextKind::Secret);
     });
