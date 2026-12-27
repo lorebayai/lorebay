@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
@@ -19,7 +19,8 @@ use super::agent_file_stores::{cleanup_file_versions, file_scopes};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::file_gone::{FILE_GONE_DELETED, erased_values};
-use super::key::{ItemRef, KeyKind, format_key};
+use super::id::encode_task_id;
+use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
@@ -31,8 +32,8 @@ use super::task_access::{TaskAccessError, TaskAction, check_task, check_task_par
 use super::time::now_millis;
 use super::turned_down::TurnedDown;
 use super::{
-    AgentFileLink, AgentFileSummary, AgentFileTextError, AgentMark, CallerError, LinkRole,
-    NewAgentFile, TaskTarget,
+    AGENT_FILE_NAME_MAX_BYTES, AgentFileLink, AgentFileName, AgentFileSummary, AgentFileTextError,
+    AgentMark, CallerError, LinkRole, NewAgentFile, TaskTarget,
 };
 use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{
@@ -98,6 +99,8 @@ pub enum AgentFileError {
     StoreEnded,
     #[error("{}", self.message().english())]
     StoreIncomplete { received: u64 },
+    #[error("{}", self.message().english())]
+    StoreNameTaken,
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{error}")]
@@ -152,8 +155,13 @@ pub struct AgentFile {
     pub id: String,
     pub key: String,
     pub short_link: Option<String>,
-    pub agent_id: String,
-    pub agent_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<FileAdder>,
     /// The Web API's alone: MCP's answers and the export leave the tool out.
     #[serde(skip)]
     pub agent_mark: Option<Box<AgentMark>>,
@@ -181,6 +189,13 @@ pub struct AgentFile {
     pub completed_at: i64,
 }
 
+#[derive(Clone, Debug, Serialize, TypedBuilder, utoipa::ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct FileAdder {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentFileCompleted {
@@ -188,23 +203,30 @@ pub struct AgentFileCompleted {
     pub agent_file: AgentFile,
     pub task_id: Secret<String>,
     pub task_title: String,
+    #[serde(skip_serializing)]
+    pub space_id: String,
+    #[serde(skip_serializing)]
+    pub store_id: String,
+    #[serde(skip_serializing)]
+    pub namespace_id: String,
 }
 
 impl AgentFile {
     pub(super) fn from_row(
         model: agent_file::Model,
         stored: Option<&version::Model>,
-        agent_name: String,
+        agents: &HashMap<Uuid, String>,
         people: &HashMap<String, String>,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         if model.link_address.is_some() {
-            Self::link_from_row(model, agent_name, people, settings)
+            let name = agent_name(agents, file_agent(model.agent_id)?)?;
+            Self::link_from_row(model, name, people, settings)
         } else {
             Self::stored_from_row(
                 model,
                 stored.ok_or_else(|| DbErr::Type("Missing file version".into()))?,
-                agent_name,
+                (agents, people),
                 settings,
             )
         }
@@ -272,7 +294,7 @@ impl AgentFile {
     fn stored_from_row(
         model: agent_file::Model,
         stored: &version::Model,
-        agent_name: String,
+        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let file_name = model
@@ -292,12 +314,22 @@ impl AgentFile {
                 .completed_at
                 .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?,
         );
+        let name = stored
+            .agent_id
+            .map(|id| agent_name(agents, id))
+            .transpose()?;
+        let added_by = if stored.agent_id.is_none() {
+            Some(file_adder(stored.person_id, people)?)
+        } else {
+            None
+        };
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
             .short_link(short_link(settings, LinkKind::File, &model.link_token))
-            .agent_id(file_agent(stored.agent_id)?.to_string())
-            .agent_name(agent_name)
+            .agent_id(stored.agent_id.map(|id| id.to_string()))
+            .agent_name(name)
+            .added_by(added_by)
             .agent_mark(None)
             .file_name(Some(file_name))
             .summary(stored.summary.clone())
@@ -369,6 +401,7 @@ impl AgentFileError {
             Self::Storage(_) => "server.internal",
             Self::StoreEnded => "file.store_ended",
             Self::StoreIncomplete { .. } => "file.store_incomplete",
+            Self::StoreNameTaken => "file.store_name_taken",
             Self::VersionDeleted { .. } => "file.version_deleted",
             Self::NotFound => "agent_file.not_found",
             Self::NotUploaded => "agent_file.not_uploaded",
@@ -408,6 +441,7 @@ impl AgentFileError {
             }
             Self::StoreEnded => message!(messages, "file-store-ended"),
             Self::StoreIncomplete { .. } => message!(messages, "file-store-incomplete"),
+            Self::StoreNameTaken => message!(messages, "file-store-name-taken"),
             Self::Tenant(error) => error.message(),
             Self::Text { error, .. } => error.message(),
             Self::VersionDeleted { tombstone, .. } => tombstone.clone(),
@@ -667,49 +701,154 @@ pub(super) async fn record_file_work(
     Ok(title)
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct RegisteredFile {
+    pub file: agent_file::Model,
+    pub version: version::Model,
+    pub task: (String, String),
+    pub removed: Vec<String>,
+}
+
 pub(super) async fn insert_registration(
     write: &mut Write<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,
     input: NewAgentFile,
-    mut store: version::ActiveModel,
-) -> Result<(agent_file::Model, version::Model, String, Vec<String>), AgentFileError> {
-    let mut task = check_task(
-        write.access(),
-        caller,
-        target.check(TaskAction::RegisterAgentFile),
-    )
-    .await?;
-    super::task_leases::renew(write, caller, &mut task).await?;
+    store: version::ActiveModel,
+) -> Result<RegisteredFile, AgentFileError> {
+    let (task, agent) = registration_task(write, caller, target).await?;
+    if agent.is_some() && input.summary.is_none() {
+        return Err(AgentFileError::Text {
+            field: "description",
+            error: AgentFileTextError::Empty,
+        });
+    }
     let transaction = write.transaction();
-    let file = open_store_admission(transaction, &task, input.file_name.into()).await?;
+    let name = input.file_name.into();
+    let file = if agent.is_some() {
+        open_store_admission(transaction, &task, name).await?
+    } else {
+        open_person_store(transaction, &task, name).await?
+    };
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::File, file.number);
-    let summary = clean_file_summary(input.summary, &key, &mut sanitizer)?;
+    let summary = input
+        .summary
+        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer))
+        .transpose()?;
     let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
-    store.tenant_id = Set(task.tenant_id);
-    store.space_id = Set(task.space_id);
-    store.task_id = Set(task.id);
-    store.file_id = Set(file.id);
-    store.agent_id = Set(Some(require_stored_id(caller.agent()?)?));
-    store.person_id = Set(Some(require_stored_id(caller.person_id())?));
-    store.summary = Set(Some(summary));
-    store.role = Set(Some(input.role.as_str().to_owned()));
-    store.text = Set(text);
-    store.created_at = Set(Some(stored_time(now_millis()?)?));
-    store.scanned = Set(Some(false));
-    let store = AgentFileVersionRepository::builder()
+    let role = if agent.is_some() {
+        input.role
+    } else {
+        AgentFileRole::Supporting
+    };
+    let version = AgentFileVersionRepository::builder()
         .connection(transaction)
         .build()
-        .insert(store)
+        .insert(version::ActiveModel {
+            tenant_id: Set(task.tenant_id),
+            space_id: Set(task.space_id),
+            task_id: Set(task.id),
+            file_id: Set(file.id),
+            agent_id: Set(agent),
+            person_id: Set(Some(require_stored_id(caller.person_id())?)),
+            summary: Set(summary),
+            role: Set(Some(role.as_str().to_owned())),
+            text: Set(text),
+            created_at: Set(Some(stored_time(now_millis()?)?)),
+            scanned: Set(Some(false)),
+            ..store
+        })
         .await?;
     write.record(
         WriteOperation::RegisterAgentFile,
         &caller.tenant_id,
         vec![agent_file_refs(&file)],
     );
-    Ok((file, store, task.title, sanitizer.into_removals()))
+    Ok(RegisteredFile::builder()
+        .file(file)
+        .version(version)
+        .task((encode_task_id(task.random_id), task.title))
+        .removed(sanitizer.into_removals())
+        .build())
+}
+
+async fn registration_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+) -> Result<(task::Model, Option<Uuid>), AgentFileError> {
+    let action = if caller.is_agent() {
+        TaskAction::RegisterAgentFile
+    } else {
+        TaskAction::AddFile
+    };
+    let mut task = check_task(write.access(), caller, target.check(action)).await?;
+    let agent = if caller.is_agent() {
+        super::task_leases::renew(write, caller, &mut task).await?;
+        Some(require_stored_id(caller.agent()?)?)
+    } else {
+        None
+    };
+    Ok((task, agent))
+}
+
+async fn open_person_store(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+    requested: String,
+) -> Result<agent_file::Model, AgentFileError> {
+    let names = AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .task_file_names((task.tenant_id, task.space_id, task.id))
+        .await?
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let name = available_file_name(&names, requested)?;
+    create_file_parent(transaction, task, name).await
+}
+
+fn available_file_name(names: &HashSet<String>, name: String) -> Result<String, AgentFileError> {
+    if !names.contains(&name) {
+        return Ok(name);
+    }
+    let (stem, extension) = name
+        .rmatch_indices('.')
+        .next()
+        .filter(|(dot, _)| *dot > 0 && !name[*dot..].contains('/') && !name[..*dot].ends_with('/'))
+        .map_or((name.as_str(), ""), |(dot, _)| name.split_at(dot));
+    for number in 2..=names.len() + 1 {
+        let suffix = format!("-{number}");
+        let (stem, extension) =
+            if extension.len() + suffix.len() >= AGENT_FILE_NAME_MAX_BYTES - "file-".len() {
+                (name.as_str(), "")
+            } else {
+                (stem, extension)
+            };
+        let limit = AGENT_FILE_NAME_MAX_BYTES - suffix.len() - extension.len();
+        let trimmed = &stem[..stem.floor_char_boundary(limit)];
+        let mut candidate = format!("{trimmed}{suffix}{extension}");
+        if candidate
+            .split('/')
+            .next()
+            .is_some_and(|level| is_key_shaped(KeyKind::File, level))
+        {
+            let trimmed = &stem[..stem.floor_char_boundary(limit - "file-".len())];
+            candidate = format!("file-{trimmed}{suffix}{extension}");
+        }
+        if !names.contains(&candidate) {
+            return AgentFileName::try_from(candidate)
+                .map(String::from)
+                .map_err(|error| AgentFileError::Text {
+                    field: "name",
+                    error,
+                });
+        }
+    }
+    Err(anyhow::anyhow!("No free file name").into())
 }
 
 async fn open_store_admission(
@@ -765,11 +904,14 @@ pub(super) async fn completed(
     (task_id, task_title): (String, String),
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let names = agent_names_for_caller(transaction, &[file.space_id], caller).await?;
-    let name = agent_name(&names, file_agent(stored.agent_id)?)?;
+    let people = file_person_names(transaction, &caller.tenant_id, &[], [stored]).await?;
     Ok(AgentFileCompleted {
-        agent_file: AgentFile::from_row(file, Some(stored), name, &HashMap::new(), settings)?,
+        agent_file: AgentFile::from_row(file, Some(stored), &names, &people, settings)?,
         task_id: task_id.into(),
         task_title,
+        space_id: stored.space_id.to_string(),
+        store_id: stored.id.to_string(),
+        namespace_id: stored.tenant_id.to_string(),
     })
 }
 
@@ -792,19 +934,41 @@ pub(super) fn file_agent(agent: Option<Uuid>) -> Result<Uuid, DbErr> {
     agent.ok_or_else(|| DbErr::Type("Missing file author".into()))
 }
 
-pub(super) async fn link_person_names(
+pub(super) async fn file_person_names<'a>(
     connection: &impl ConnectionTrait,
     tenant: &str,
     rows: &[agent_file::Model],
+    versions: impl IntoIterator<Item = &'a version::Model>,
 ) -> Result<HashMap<String, String>, DbErr> {
     let ids: Vec<String> = rows
         .iter()
-        .filter_map(|row| row.recorded_for_person_id.map(|id| id.to_string()))
+        .filter_map(|row| row.recorded_for_person_id)
+        .chain(
+            versions
+                .into_iter()
+                .filter(|row| row.agent_id.is_none())
+                .filter_map(|row| row.person_id),
+        )
+        .map(|id| id.to_string())
         .collect();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
     people_names(connection, tenant, &ids).await
+}
+
+pub(super) fn file_adder(
+    person: Option<Uuid>,
+    people: &HashMap<String, String>,
+) -> Result<FileAdder, DbErr> {
+    let id = person
+        .ok_or_else(|| DbErr::Type("Missing file author".into()))?
+        .to_string();
+    let name = people
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| DbErr::Type("Missing file author name".into()))?;
+    Ok(FileAdder::builder().id(id).name(name).build())
 }
 
 pub(crate) fn file_display_name(model: &agent_file::Model) -> String {

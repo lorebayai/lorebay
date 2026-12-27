@@ -1145,10 +1145,14 @@ fn append_checkpoint(line: &mut String, item: &Value) {
 }
 
 fn task_files(files: &Value) -> String {
+    let files = files.as_array().map(Vec::as_slice).unwrap_or_default();
+    let author_column = if files.iter().any(|file| file["added_by"].is_object()) {
+        "Author"
+    } else {
+        "Agent name"
+    };
     let rows: Vec<_> = files
-        .as_array()
-        .into_iter()
-        .flatten()
+        .iter()
         .map(|file| {
             let link = &file["link"];
             let (name, size) = if link.is_object() {
@@ -1169,7 +1173,10 @@ fn task_files(files: &Value) -> String {
                 name,
                 size,
                 display_value(&file["summary"]),
-                display_value(&file["agent_name"]),
+                file["added_by"]["name"].as_str().map_or_else(
+                    || display_value(&file["agent_name"]),
+                    |name| format!("Added by {name}"),
+                ),
                 display_time(&file["created_at"]),
                 display_time(&file["completed_at"]),
                 display_value(&file["short_link"]),
@@ -1185,7 +1192,7 @@ fn task_files(files: &Value) -> String {
             "Name",
             "Size",
             "Summary",
-            "Agent name",
+            author_column,
             "Created at",
             "Completed at",
             "Short link",

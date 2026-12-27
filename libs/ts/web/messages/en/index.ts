@@ -8,6 +8,7 @@ import catchUp from "./catch-up.json";
 import comments from "./comments.json";
 import connectAi from "./connect-ai.json";
 import dataExport from "./data-export.json";
+import fileAttribution from "./file-attribution.json";
 import files from "./files.json";
 import goalOutlines from "./goal-outlines.json";
 import goalPages from "./goal-pages.json";
@@ -42,6 +43,7 @@ export default {
   comments,
   connectAi,
   dataExport,
+  fileAttribution,
   files,
   goalOutlines,
   goalPages,

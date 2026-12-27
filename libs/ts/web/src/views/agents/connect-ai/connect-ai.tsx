@@ -319,10 +319,12 @@ export function ConnectedNextCard(
 
 /** An empty Inbox once an agent works in a space. */
 export function AgentsAtWork({
+  title,
   agent,
   space,
   href,
 }: {
+  title?: ReactNode;
   /** Absent where several agents or spaces share the line. */
   agent?: string;
   space?: string;
@@ -333,7 +335,7 @@ export function AgentsAtWork({
   const one = agent !== undefined && space !== undefined;
   return (
     <PageListState
-      title={t("web.connectAi.card.nothingWaiting")}
+      title={title ?? t("web.connectAi.card.nothingWaiting")}
       line={
         one
           ? t.rich("web.connectAi.card.agentWorksIn", {

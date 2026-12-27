@@ -17,15 +17,18 @@ use lorebay_core::{
     AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
     CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams,
     FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
-    NewAgentFileLink, NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions,
-    ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart,
-    StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat,
-    change_tenant, create_space, create_space_as_owner, create_task, delete_agent_file,
+    NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput, PART_MIN_SIZE,
+    PART_SIZE_LIMIT, PageOptions, ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters,
+    StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput,
+    TaskOutlineInput, TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TenantDetails,
+    TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant,
+    complete_agent_file, create_space, create_space_as_owner, create_task, delete_agent_file,
     delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments,
-    list_space_files, list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
-    read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
-    read_started_agent_file, read_task, report_agent_file, start_agent_file_store, tenants_by_id,
+    list_space_files, list_task_files, parse_link_status_at, prepare_agent_file_report,
+    put_agent_file_part, read_agent_file, read_agent_file_content, read_linked_agent_file,
+    read_space, read_space_file, read_started_agent_file, read_task, read_task_outline,
+    read_task_outline_text, report_agent_file, resolve_result_passages, start_agent_file_store,
+    tenants_by_id,
 };
 use lorebay_http::MemoryRateLimitStore;
 use lorebay_http::PageSizes;
@@ -46,7 +49,8 @@ use uuid::Uuid;
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
     change_space_member_role, new_task, new_task_in_space, page, target, test_comment_count,
-    wait_for_events, with_blob_stores, with_postgres, with_postgres_blob_store, with_sqlite,
+    wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres,
+    with_postgres_blob_store, with_sqlite,
 };
 use super::task_claims::StepClock;
 use crate::space_hold::{hold_for_review, review_hold};
@@ -1703,6 +1707,199 @@ async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
 }
 
 #[tokio::test]
+async fn person_file_stays_out_of_the_done_result() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Reference notes").await;
+        let person = signed_in_person(fixture);
+        let file = open_person_notes(store, &person, &task, "notes.txt").await;
+        report_as(store, &fixture.state, (&person, SPACE), &file, 4)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.read(&task).await.files[0].state,
+            Some(FileVersionState::Draft)
+        );
+        finish_with_deliverables(fixture, &task).await;
+        let read = fixture.read(&task).await;
+        assert_eq!(read.files[0].id, file.file_id);
+        assert_eq!(read.files[0].state, Some(FileVersionState::Final));
+        assert!(read.task.result.unwrap().deliverables.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn person_file_cannot_supply_a_result_passage() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Reference notes").await;
+        let person = signed_in_person(fixture);
+        let file = open_person_notes(store, &person, &task, "notes.txt").await;
+        report_as(store, &fixture.state, (&person, SPACE), &file, 4)
+            .await
+            .unwrap();
+        let mut result = TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .open(vec![
+                    OpenNoteInput::builder()
+                        .text("Follow up")
+                        .passage(
+                            NotePassageInput::builder()
+                                .file(file.file_id)
+                                .quote("note")
+                                .build(),
+                        )
+                        .build(),
+                ])
+                .build(),
+        )
+        .unwrap();
+        let error = resolve_result_passages(
+            (&fixture.state, &store.streams),
+            &fixture.agent,
+            WriteOperation::AddCheckpoint,
+            target(&task),
+            &mut result,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code(), "task.passage_not_deliverable");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn person_report_refuses_a_name_taken_during_publication() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Reference notes").await;
+        let person = signed_in_person(fixture);
+        let file = open_person_notes(store, &person, &task, "notes.txt").await;
+        let prepared = prepare_agent_file_report(
+            &fixture.state,
+            &store.streams,
+            &person,
+            StoreReport {
+                at: None,
+                store: &file.id,
+                sent: 4,
+            },
+        )
+        .await
+        .unwrap();
+        let published = uploaded_named(store, &task, "notes.txt", b"Agent notes").await;
+        let error = fixture
+            .state
+            .run_write(async |write| complete_agent_file(write, &person, prepared).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "file.store_name_taken");
+        let retry = open_person_notes(store, &person, &task, "notes.txt").await;
+        let added = report_as(store, &fixture.state, (&person, SPACE), &retry, 4)
+            .await
+            .unwrap();
+        assert_eq!(added.agent_file.file_name.as_deref(), Some("notes-2.txt"));
+        let read = fixture.read(&task).await;
+        assert!(read.files.iter().any(|file| {
+            file.id == published.file_id && file.version == Some(1) && file.agent_id.is_some()
+        }));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn planned_task_outlines_show_person_files_before_the_first_chapter() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let parent = fixture.task("Parent task").await;
+        let task = super::task_outline::plan_child(fixture, &fixture.state, &parent).await;
+        let person = signed_in_person(fixture);
+        let file = open_person_notes(store, &person, &task, "notes.txt").await;
+        report_as(store, &fixture.state, (&person, SPACE), &file, 4)
+            .await
+            .unwrap();
+        let outline = read_task_outline(
+            &fixture.state,
+            &fixture.agent,
+            SPACE,
+            &task.key,
+            TaskOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert!(outline.chapters.is_empty());
+        let files = outline.header.unwrap().files;
+        assert_eq!(files[0].file.id, file.file_id);
+        let text = read_task_outline_text(
+            &fixture.state,
+            &fixture.agent,
+            target(&task),
+            TaskOutlineTextInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert!(text.chapters.is_empty());
+        assert!(text.text.contains("notes.txt"));
+    })
+    .await;
+}
+
+fn signed_in_person(fixture: &Fixture) -> Caller {
+    let mut person = fixture.person.clone();
+    person.person_sign_in_id = Some(Uuid::now_v7().to_string());
+    person
+}
+
+async fn open_person_notes(
+    store: &StoreFixture,
+    person: &Caller,
+    task: &CreatedTask,
+    name: &str,
+) -> AgentFileStore {
+    let file = start_named_as(store, (&store.fixture.state, person), task, name, 4)
+        .await
+        .unwrap();
+    put_as(store, (person, SPACE), &file, 0, b"note".to_vec())
+        .await
+        .unwrap();
+    file
+}
+
+#[tokio::test]
+async fn version_purge_scrubs_person_uploaded_file() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Person file cleanup").await;
+        let person = signed_in_person(fixture);
+        let file = open_person_notes(store, &person, &task, "notes.txt").await;
+        report_as(store, &fixture.state, (&person, SPACE), &file, 4)
+            .await
+            .unwrap();
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: file.id.parse().unwrap(),
+        };
+        erase_with_cause(store, scope, ErasureCause::Removal).await;
+        let entitlements = Arc::new(StoresRecorded::default());
+        purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
+        let stub = erased_detail(store, &file).await;
+        assert!(stub["tombstone"].is_string());
+        assert!(fixture.read(&task).await.files.is_empty());
+        assert_eq!(
+            entitlements.freed.lock().unwrap()[0].person_id,
+            person.person_id
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn version_purge_scrubs_payload_and_releases_quota_once() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -2481,7 +2678,7 @@ async fn assert_completed_file_order(fixture: &Fixture) {
             })
             .await
             .unwrap();
-        expected.push((linked.file.id, "research".to_owned()));
+        expected.push((linked.file.id, Some("research".to_owned())));
         rate_clock.advance(AGENT_WRITE_WINDOW.as_secs());
     }
 
@@ -2653,7 +2850,7 @@ async fn record_initial_link(
     assert_eq!(first.version_prompt, None);
     let link = first.file.link.as_ref().unwrap();
     assert_eq!(link.recorded_for_name, "alice");
-    assert_eq!(first.file.agent_name, "research");
+    assert_eq!(first.file.agent_name.as_deref(), Some("research"));
     let task_after = read_task(state, &fixture.person, SPACE, task.task_id.expose(), None)
         .await
         .unwrap();

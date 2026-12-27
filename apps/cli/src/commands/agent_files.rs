@@ -343,7 +343,12 @@ fn file_output(body: Value) -> Outcome {
     }
     let mut values: Vec<_> = FILE_FIELDS
         .into_iter()
-        .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
+        .map(
+            |(label, field)| match (field, body["added_by"]["name"].as_str()) {
+                ("agent_name", Some(name)) => Field::SingleLine("Added by", name.to_owned()),
+                _ => Field::SingleLine(label, display_field(&body, field)),
+            },
+        )
         .collect();
     insert_short_link(&body, &mut values);
     values.push(Field::SingleLine(

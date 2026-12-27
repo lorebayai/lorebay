@@ -10,8 +10,8 @@ use url::Url;
 use uuid::Uuid;
 
 use super::agent_file_stores::unknown_file;
-use super::agent_files::{agent_file_refs, link_person_names, record_file_work};
-use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_files::{agent_file_refs, file_person_names, record_file_work};
+use super::agent_names::agent_names_for_caller;
 use super::key::{KeyKind, format_key};
 use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
@@ -576,11 +576,10 @@ async fn build_link_outcome(
     context: LinkOutcomeContext,
 ) -> Result<AgentFileLinkOutcome, AgentFileError> {
     let names = agent_names_for_caller(transaction, &[row.space_id], caller).await?;
-    let agent = agent_name(&names, super::agent_files::file_agent(row.agent_id)?)?;
-    let people = link_person_names(transaction, &caller.tenant_id, from_ref(&row)).await?;
+    let people = file_person_names(transaction, &caller.tenant_id, from_ref(&row), []).await?;
     let omitted = omitted_fields(&row);
     let version_prompt = row.link_version.is_none().then_some(VERSION_PROMPT);
-    let file = AgentFile::from_row(row, None, agent, &people, settings)?;
+    let file = AgentFile::from_row(row, None, &names, &people, settings)?;
     Ok(AgentFileLinkOutcome {
         file,
         task_title: context.task_title,

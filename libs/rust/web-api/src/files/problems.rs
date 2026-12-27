@@ -48,7 +48,7 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
             return ApiProblem::invalid("sent", "invalid", sent_below_received(*received));
         }
         AgentFileError::VersionDeleted { .. } => return version_deleted_problem(error),
-        AgentFileError::StoreEnded => (409, 1, error.message()),
+        AgentFileError::StoreEnded | AgentFileError::StoreNameTaken => (409, 1, error.message()),
         AgentFileError::Storage(StorageError::KeysUnavailable { retry_after, .. }) => {
             return keys_unavailable(error.message(), *retry_after);
         }

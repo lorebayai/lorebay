@@ -60,6 +60,10 @@ pub(super) enum UploadCaller {
 #[builder(field_defaults(setter(into)))]
 struct UploadProgress {
     outcome: WriteOutcome,
+    namespace_id: String,
+    space_id: String,
+    file_id: String,
+    store_id: String,
     received: u64,
 }
 
@@ -109,7 +113,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
     operation_id = "upload_file_content",
-    description = "Sends parts, reads progress, or reports completion of an upload_file. Supply exactly one of offset or sent. With offset, the key in the upload address stands in for a bearer token; a report takes the token.",
+    description = "Sends parts, reads progress, or reports completion of an upload_file. Supply exactly one of offset or sent. A person's store takes a bearer token from the sign-in that started it. For an agent's store, the upload address key can send parts or read progress; a report takes the token.",
     security(("bearer" = []), ()),
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
@@ -124,7 +128,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
         description = "With offset, send an empty body to read progress or send raw part bytes as application/octet-stream. A part can be up to 8 MiB. Before the last part, send whole frames and at least 5 MiB. With sent, send an empty body and omit Content-Length or set it to the literal 0."
     ),
     responses(
-        (status = 200, description = "The bytes received so far.", body = UploadProgress),
+        (status = 200, description = "The store's IDs and bytes received so far.", body = UploadProgress),
         (status = 201, description = "The completed file after reporting the sent bytes.", body = FileAnswer),
         (status = 400, description = "validation.malformed (invalid query, a nonempty report body, or a report Content-Length other than 0)", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized (also an upload address that no longer works); caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
@@ -133,7 +137,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.version_deleted; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.store_name_taken; file.version_deleted; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -181,6 +185,10 @@ pub(super) async fn upload<S: WebApiState>(
             .map_err(|error| sender.refusal(error))?;
             Ok(Json(UploadProgress {
                 outcome: WriteOutcome::Done,
+                namespace_id: caller.tenant_id.clone(),
+                space_id: progress.space_id,
+                file_id: progress.file_id,
+                store_id: progress.store_id,
                 received: progress.received,
             })
             .into_response())
@@ -264,7 +272,6 @@ async fn report<S: WebApiState>(
         .await
         .unwrap_or_else(|never| match never {});
     empty_report(Request::from_parts(parts, body)).await?;
-    caller.agent()?;
     let (space, file) = resolve_report_target(state, caller, path, key.is_some()).await?;
     let call = (
         "POST",
