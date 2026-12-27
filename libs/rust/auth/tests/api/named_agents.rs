@@ -206,7 +206,7 @@ async fn get_link_answers_hand_off_as_unknown_when_caller_is_agent() -> Result<(
     .await
 }
 
-async fn share_connection(
+pub(super) async fn share_connection(
     auth: &AuthState,
     (sponsor, tool): (&str, &Value),
     prompt: &SpaceJoinPrompt,
@@ -889,7 +889,7 @@ async fn assert_binding_limits(
     Ok(())
 }
 
-async fn set_org_person_role(
+pub(super) async fn set_org_person_role(
     accounts: &lorebay_auth::AuthState,
     actor: &str,
     people_path: &str,
@@ -4499,7 +4499,10 @@ async fn concurrent_agent_and_sign_in_disconnects_preserve_other_identity() -> R
     .await
 }
 
-async fn verified(auth: &lorebay_auth::AuthState, bearer: &str) -> Result<VerifiedCaller> {
+pub(super) async fn verified(
+    auth: &lorebay_auth::AuthState,
+    bearer: &str,
+) -> Result<VerifiedCaller> {
     let (mut parts, ()) = Request::builder()
         .uri("/namespaces/org-a/session-start")
         .extension(ListenerKind::Internal)

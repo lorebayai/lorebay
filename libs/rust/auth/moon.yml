@@ -14,6 +14,7 @@ dependsOn:
   - "lorebay-storage"
   - "lorebay-testkit"
   - "lorebay-types"
+  - "lorebay-web-api"
 
 tasks:
   integration:

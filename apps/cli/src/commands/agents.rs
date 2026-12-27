@@ -407,10 +407,20 @@ async fn control(
     yes: bool,
 ) -> Result<Outcome> {
     let http = Http::new()?;
-    let mut request = json!({"confirm":false});
+    let mut request = json!({});
     if let Some(sponsor) = sponsor {
         request["sponsor"] = json!(sponsor);
     }
+    if session.store.agent.is_some() {
+        let body = http
+            .authorized(session, method, path, Some(&request))
+            .await?;
+        return Ok(Outcome::completion_with_body(
+            body,
+            "Agent change complete.",
+        ));
+    }
+    request["confirm"] = json!(false);
     if !yes {
         let preview = http
             .authorized(session, method.clone(), path, Some(&request))

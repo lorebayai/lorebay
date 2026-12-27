@@ -64,3 +64,5 @@ mod view_choices;
 mod web_api_state;
 
 mod person_requests_actions;
+
+pub use person_requests_actions::ask_for_change;

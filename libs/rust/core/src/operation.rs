@@ -562,6 +562,8 @@ pub struct LibrarySettings {
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
     pub request_kinds: RequestKinds,
+    #[builder(default = crate::ControlOperations::default())]
+    pub control_operations: crate::ControlOperations,
     #[builder(default = crate::WidgetKinds::default())]
     pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
@@ -694,6 +696,7 @@ impl<E> From<anyhow::Error> for ReadFailure<E> {
 
 impl LibraryState {
     pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> InterfaceResult<Self> {
+        settings.control_operations.check()?;
         let clock = interfaces.clock;
         let rate_limits = interfaces
             .rate_limits
@@ -3236,7 +3239,7 @@ impl<'a> Write<'a> {
         self.finish_without_record();
     }
 
-    pub(crate) fn state(&self) -> &LibraryState {
+    pub fn state(&self) -> &LibraryState {
         self.state
     }
 
