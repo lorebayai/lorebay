@@ -598,8 +598,8 @@ async fn assert_declined_entry_probes(
             (
                 Method::DELETE,
                 format!("{probe_path}/history"),
-                StatusCode::BAD_REQUEST,
-                "validation.malformed",
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
             ),
         ] {
             let response = request(server, owner, method, &url, Value::Null).await;
