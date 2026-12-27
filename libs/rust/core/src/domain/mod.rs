@@ -442,6 +442,7 @@ mod knowledge_hash;
 mod knowledge_health;
 mod knowledge_history;
 mod knowledge_input;
+mod knowledge_link_index;
 mod knowledge_links;
 mod knowledge_list;
 mod knowledge_marks;

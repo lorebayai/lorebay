@@ -1563,8 +1563,7 @@ async fn enrich_live_entry(
             web_base: Url::parse(&state.settings().web_base).ok(),
         };
         let body = version.content.as_deref().unwrap_or_default();
-        let broken_links =
-            count_entry_broken_links((state, tx, caller), &context, entry.id, body).await?;
+        let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
         let review_date_passed = overdue_review_date(entry, version, &marks, now.date_naive());
         named.flags = Some(derive_entry_flags(FlagInputs {
             open_proposals,

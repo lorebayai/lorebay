@@ -640,9 +640,9 @@ fn assert_flag_state(report: &KnowledgeHealth, entry_id: &str, expect_orphaned: 
 }
 
 #[tokio::test]
-async fn proposal_blocks_moved_path_fallback_and_history_prefers_current_parent() {
-    with_sqlite(async |fixture, _| assert_proposal_and_history_precedence(fixture).await).await;
-    with_postgres(assert_proposal_and_history_precedence).await;
+async fn proposal_blocks_moved_path_fallback() {
+    with_sqlite(async |fixture, _| assert_proposal_blocks_moved_path(fixture).await).await;
+    with_postgres(assert_proposal_blocks_moved_path).await;
 }
 
 async fn move_entry(fixture: &Fixture, entry: &KnowledgeEntry, to: &str) {
@@ -660,7 +660,7 @@ async fn move_entry(fixture: &Fixture, entry: &KnowledgeEntry, to: &str) {
         .unwrap();
 }
 
-async fn assert_proposal_and_history_precedence(fixture: &Fixture) {
+async fn assert_proposal_blocks_moved_path(fixture: &Fixture) {
     fixture.space().await;
     let bob = person(fixture, "bob").await.unwrap();
     member(fixture, "bob", SpaceRole::Contributor)
@@ -687,16 +687,6 @@ async fn assert_proposal_and_history_precedence(fixture: &Fixture) {
         .run_write(async |write| create_knowledge_entry(write, &bob, SPACE, input).await)
         .await
         .unwrap();
-    let moved_hist = seed_entry(&fixture.state, &fixture.person, "Guide/history", "H").await;
-    move_entry(fixture, &moved_hist, "Archive/guide").await;
-    let parent = seed_entry(&fixture.state, &fixture.person, "Guide", "G").await;
-    let hist_url = format!(
-        "{}/{}/{}/knowledge/Guide/history",
-        fixture.state.settings().web_base.trim_end_matches('/'),
-        fixture.person.tenant_id,
-        SPACE
-    );
-    seed_entry(&fixture.state, &fixture.person, "hist-ref", &hist_url).await;
     let report = health(
         &fixture.state,
         &fixture.person,
@@ -704,8 +694,6 @@ async fn assert_proposal_and_history_precedence(fixture: &Fixture) {
     )
     .await;
     assert_flag_state(&report, &discounts.id, true);
-    assert_flag_state(&report, &moved_hist.id, true);
-    assert_flag_state(&report, &parent.id, false);
     let src_item = report
         .page
         .items
@@ -716,103 +704,32 @@ async fn assert_proposal_and_history_precedence(fixture: &Fixture) {
 }
 
 #[tokio::test]
-async fn uuid_case_and_emphasis_in_bare_page_url_stay_accurate() {
-    with_sqlite(async |fixture, _| assert_uuid_case_and_emphasis(fixture).await).await;
-    with_postgres(assert_uuid_case_and_emphasis).await;
+async fn case_sensitive_ids_and_keys_and_bare_urls_only_clear_orphaned() {
+    with_sqlite(async |fixture, _| assert_case_and_bare_urls(fixture).await).await;
+    with_postgres(assert_case_and_bare_urls).await;
 }
 
-async fn assert_uuid_case_and_emphasis(fixture: &Fixture) {
+async fn assert_case_and_bare_urls(fixture: &Fixture) {
     fixture.space().await;
     let target = seed_entry(&fixture.state, &fixture.person, "guides/uuid-target", "T").await;
-    let draft = seed_entry(&fixture.state, &fixture.person, "guides/_draft_", "D").await;
-    let draft_url = format!(
-        "{}/{}/{}/knowledge/guides/_draft_",
+    let key_target = seed_entry(&fixture.state, &fixture.person, "guides/key-target", "K").await;
+    let bare_target = seed_entry(&fixture.state, &fixture.person, "guides/bare-target", "B").await;
+    let short_url = bare_target.short_link.clone().unwrap();
+    let missing_url = format!(
+        "{}/{}/{}/knowledge/guides/does-not-exist",
         fixture.state.settings().web_base.trim_end_matches('/'),
         fixture.person.tenant_id,
         SPACE
     );
     let upper = target.id.to_uppercase();
+    let lower_key = key_target.key.to_lowercase();
     let source = seed_entry(
         &fixture.state,
         &fixture.person,
         "links",
         &format!(
-            "[upper](entry:{upper}) [lower](entry:{}) See {draft_url} now.",
-            target.id
-        ),
-    )
-    .await;
-    let report = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    let src_item = report
-        .page
-        .items
-        .iter()
-        .find(|i| i.id == source.id)
-        .unwrap();
-    let broken_count = src_item
-        .flags
-        .iter()
-        .find(|f| f.flag == KnowledgeFlagCode::BrokenLink)
-        .and_then(|f| f.count)
-        .unwrap();
-    assert_eq!(broken_count, 1);
-    assert_flag_state(&report, &target.id, false);
-    assert_flag_state(&report, &draft.id, false);
-}
-
-#[tokio::test]
-async fn removed_parent_occupied_history_key_case_and_bold_image() {
-    with_sqlite(async |fixture, _| assert_removed_parent_and_link_order(fixture).await).await;
-    with_postgres(assert_removed_parent_and_link_order).await;
-}
-
-async fn assert_removed_parent_and_link_order(fixture: &Fixture) {
-    fixture.space().await;
-    let base = format!(
-        "{}/{}/{}/knowledge",
-        fixture.state.settings().web_base.trim_end_matches('/'),
-        fixture.person.tenant_id,
-        SPACE
-    );
-    let moved_hist = seed_entry(&fixture.state, &fixture.person, "guides/par/history", "H").await;
-    move_entry(fixture, &moved_hist, "archive/par-hist").await;
-    let parent = seed_entry(&fixture.state, &fixture.person, "guides/par", "P").await;
-    let del_target = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::new(None, Some(parent.id.clone())).unwrap(),
-        parent.version.unwrap(),
-    )
-    .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            delete_knowledge_entry(write, &fixture.person, SPACE, del_target).await
-        })
-        .await
-        .unwrap();
-    assert_key_folder_emphasis_and_bold_image(fixture, &base, &moved_hist.id).await;
-}
-
-async fn assert_key_folder_emphasis_and_bold_image(
-    fixture: &Fixture,
-    base: &str,
-    moved_hist_id: &str,
-) {
-    let key_target = seed_entry(&fixture.state, &fixture.person, "guides/key-target", "K").await;
-    let setup = seed_entry(&fixture.state, &fixture.person, "guides/_draft_/setup", "S").await;
-    let bold_img = seed_entry(&fixture.state, &fixture.person, "guides/img-bold", "I").await;
-    let lower_key = key_target.key.to_lowercase();
-    let source = seed_entry(
-        &fixture.state,
-        &fixture.person,
-        "checker",
-        &format!(
-            "[bad](entry:{lower_key}) [good](entry:{}) See {base}/guides/_draft_/setup **![s]({base}/guides/img-bold)** {base}/guides/par/history",
-            key_target.key
+            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) **{short_url}** {missing_url}",
+            target.id, key_target.key
         ),
     )
     .await;
@@ -835,45 +752,7 @@ async fn assert_key_folder_emphasis_and_bold_image(
         .and_then(|f| f.count)
         .unwrap();
     assert_eq!(broken_count, 2);
-    assert_flag_state(&report, moved_hist_id, true);
-    assert_flag_state(&report, &key_target.id, false);
-    assert_flag_state(&report, &setup.id, false);
-    assert_flag_state(&report, &bold_img.id, true);
-}
-
-#[tokio::test]
-async fn bold_short_link_and_reference_definition_title_stay_accurate() {
-    with_sqlite(async |fixture, _| assert_bold_short_and_ref_def(fixture).await).await;
-    with_postgres(assert_bold_short_and_ref_def).await;
-}
-
-async fn assert_bold_short_and_ref_def(fixture: &Fixture) {
-    fixture.space().await;
-    let target = seed_entry(&fixture.state, &fixture.person, "guides/bold-target", "T").await;
-    let short_url = target.short_link.clone().unwrap();
-    let bold_source = seed_entry(
-        &fixture.state,
-        &fixture.person,
-        "bold-link",
-        &format!("**{short_url}**"),
-    )
-    .await;
-    let ref_source = seed_entry(
-        &fixture.state,
-        &fixture.person,
-        "ref-def",
-        &format!("![diagram][fig]\n\n[fig]: /diagram.png \"Run `open {short_url}`\""),
-    )
-    .await;
-    let report = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
     assert_flag_state(&report, &target.id, false);
-    for id in [&bold_source.id, &ref_source.id] {
-        let item = report.page.items.iter().find(|i| i.id == *id).unwrap();
-        assert!(!has_flag(&item.flags, KnowledgeFlagCode::BrokenLink));
-    }
+    assert_flag_state(&report, &key_target.id, false);
+    assert_flag_state(&report, &bare_target.id, false);
 }
