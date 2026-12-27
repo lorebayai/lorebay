@@ -1,5 +1,6 @@
 pub(crate) mod agent_files;
 mod agent_headers;
+mod control_changes;
 mod mcp;
 mod task_status;
 mod unattended_runs;
@@ -548,10 +549,6 @@ async fn disconnect_agent_ends_agent_sign_in() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API flow includes malformed identities and caller-kind refusal"
-)]
 async fn disconnect_agent_fails_when_name_is_not_utf8() {
     let server = Server::start().await;
     let person = server.tokens().await;
@@ -568,54 +565,6 @@ async fn disconnect_agent_fails_when_name_is_not_utf8() {
     let sp = create_space(&server, &person, "S").await;
     let sid = sp["id"].as_str().unwrap();
     api_helpers::join_agent_in_space(&server, &person, &agent.tokens, sid, "Build agent").await;
-    let (_, person_key) = idempotency::replay(
-        &server,
-        &person,
-        (Method::POST, &namespace_path("/spaces")),
-        (json!({"name":"Person key"}), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    let mut observed = Vec::new();
-    for id in ["not-a-uuid", "01900000-0000-7000-8000-000000000000"] {
-        let path = format!("{}/disconnect", agent_path(id));
-        let response = idempotency::send(
-            &server,
-            &agent.tokens,
-            (Method::POST, &path, &person_key),
-            json!({"confirm":true}),
-        )
-        .await;
-        let status = response.status();
-        let problem = response.json::<Value>().await.unwrap();
-        observed.push((id, status, problem["code"].clone()));
-    }
-    assert_eq!(
-        observed,
-        [
-            (
-                "not-a-uuid",
-                StatusCode::FORBIDDEN,
-                json!("caller.person_only")
-            ),
-            (
-                "01900000-0000-7000-8000-000000000000",
-                StatusCode::FORBIDDEN,
-                json!("caller.person_only")
-            ),
-        ]
-    );
-    let removal = namespace_path(&format!("/spaces/{sid}/agents/not-a-uuid"));
-    assert_contract_person_required(
-        idempotency::send(
-            &server,
-            &agent.tokens,
-            (Method::DELETE, &removal, &Uuid::now_v7().to_string()),
-            json!({"confirm":true}),
-        )
-        .await,
-    )
-    .await;
     let tok = person["access_token"].as_str();
     for id in ["not-a-uuid", "00000000000000000000000000000001"] {
         let rm = namespace_path(&format!("/spaces/{sid}/agents/{id}"));
@@ -715,15 +664,6 @@ async fn list_agents_fails_when_caller_is_agent() {
             &server,
             &agent.tokens,
             &[("all", "true"), ("sponsor", "alice")],
-        )
-        .await,
-    )
-    .await;
-    assert_contract_person_required(
-        revoke(
-            &server,
-            "Build agent",
-            agent.tokens["access_token"].as_str(),
         )
         .await,
     )

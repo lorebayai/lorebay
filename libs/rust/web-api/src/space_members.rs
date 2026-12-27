@@ -34,7 +34,7 @@ use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::page_options;
 use crate::person_requests::WaitingApprovalResponse;
-use crate::person_requests_actions::{ask_for_change, ask_for_member_change};
+use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
 use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
@@ -393,7 +393,15 @@ pub(crate) async fn add<S: WebApiState>(
     if caller.is_agent() {
         let route = (path.space.as_str(), key, MEMBERS_ROUTE);
         let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
-        return ask_for_change(&state, &caller, route, ("add_member", arguments)).await;
+        return ask_for_change(
+            state.library(),
+            &caller,
+            ("POST", Some(route.0), route.1, route.2),
+            Vec::new(),
+            ("add_member", arguments),
+        )
+        .await
+        .map_err(ApiProblem::from);
     }
     let added = retry_stale_plan(
         || add_attempt(state.library(), &caller, (&path.space, key), &request, role),
@@ -558,7 +566,15 @@ async fn member_as_agent<S: WebApiState>(
     let mut arguments = member_arguments(&path.member, body)?;
     if key.is_none() {
         let route = (path.space.as_str(), key, MEMBER_ROUTE);
-        return ask_for_change(state, caller, route, (operation, arguments)).await;
+        return ask_for_change(
+            state.library(),
+            caller,
+            (method, Some(route.0), route.1, route.2),
+            Vec::new(),
+            (operation, arguments),
+        )
+        .await
+        .map_err(ApiProblem::from);
     }
     let ask_args = arguments
         .as_object()
@@ -573,7 +589,15 @@ async fn member_as_agent<S: WebApiState>(
     let space = space_id.to_string();
     let extra_ids = set_member_ask_ids(&mut arguments, person_id, agent_id)?;
     let route = (method, space.as_str(), key, MEMBER_ROUTE);
-    ask_for_member_change(state, caller, route, extra_ids, (operation, arguments)).await
+    ask_for_change(
+        state.library(),
+        caller,
+        (route.0, Some(route.1), route.2, route.3),
+        extra_ids,
+        (operation, arguments),
+    )
+    .await
+    .map_err(ApiProblem::from)
 }
 
 /// Replaces name references in a member approval ask with their resolved IDs.
@@ -837,7 +861,15 @@ pub(crate) async fn leave<S: WebApiState>(
     if caller.is_agent() {
         let route = (path.space.as_str(), key, LEAVE_ROUTE);
         let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
-        return ask_for_change(&state, &caller, route, ("leave_space", arguments)).await;
+        return ask_for_change(
+            state.library(),
+            &caller,
+            ("POST", Some(route.0), route.1, route.2),
+            Vec::new(),
+            ("leave_space", arguments),
+        )
+        .await
+        .map_err(ApiProblem::from);
     }
     let library = state.library();
     let (space, ids) = if key.is_some() {

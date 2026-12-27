@@ -1691,7 +1691,7 @@ pub(super) async fn lock_decision_target(
     if operation == WriteOperation::ApproveRequest
         && let Some((row, role)) = control_operations::lock_for_click(write, caller, target).await?
     {
-        return Ok((row, Some(role)));
+        return Ok((row, role));
     }
     match target {
         PersonRequestTarget::Space { space, request } => {
@@ -2402,7 +2402,7 @@ async fn resolve_immediate(
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
-        control_operations::make_change(write, (control, approver), row).await?;
+        control_operations::make_change(write, (control.as_ref(), approver), row).await?;
         reload_leave_row(write, row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;

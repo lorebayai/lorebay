@@ -75,8 +75,12 @@ pub(crate) struct JoinPath {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ControlRequest {
-    #[serde(default)]
-    confirm: bool,
+    #[serde(
+        default,
+        deserialize_with = "lorebay_http::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    confirm: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -940,8 +944,12 @@ pub(crate) async fn list(
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AgentControlRequest {
-    #[serde(default)]
-    confirm: bool,
+    #[serde(
+        default,
+        deserialize_with = "lorebay_http::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    confirm: Option<bool>,
     sponsor: Option<String>,
 }
 
@@ -954,33 +962,56 @@ pub(crate) struct DisconnectedAgentResponse {
     effects: Option<AgentEffectsResponse>,
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse),(status=202,description="An agent asks its person to approve; nothing changes yet")))]
 pub(crate) async fn disconnect(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<AgentPath>, PathRejection>,
     key: Option<IdempotencyKey>,
     Json(input): Json<AgentControlRequest>,
-) -> Result<Json<DisconnectedAgentResponse>, AuthProblem> {
+) -> Result<Response, AuthProblem> {
     let Path(path) = path.map_err(|_| not_found_problem())?;
     let namespace =
         read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
+    if caller.library_caller().is_agent() {
+        return ask_agent_disconnect(
+            &state,
+            &caller,
+            key,
+            (
+                "/v1/namespaces/{namespace}/agents/{agent}/disconnect",
+                "disconnect_agent",
+            ),
+            ("agent", &path.agent, &input),
+        )
+        .await;
+    }
+    disconnect_agent_as_person(&state, &caller, (&namespace, &path.agent), key, input).await
+}
+
+async fn disconnect_agent_as_person(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    (namespace, agent_ref): (&lorebay_core::Namespace, &str),
+    key: Option<IdempotencyKey>,
+    input: AgentControlRequest,
+) -> Result<Response, AuthProblem> {
     caller.person()?;
     let can_manage = namespace
         .permissions
         .iter()
         .any(|permission| permission == "manage_agents");
     let agent_id = agents::find_agent_id(
-        &state,
-        &caller,
-        (&path.agent, input.sponsor.as_deref()),
+        state,
+        caller,
+        (agent_ref, input.sponsor.as_deref()),
         (can_manage, &namespace.name),
     )
     .await
     .map_err(agent_problem)?;
     let keyed = agent_write_key(
-        &state,
-        &caller,
+        state,
+        caller,
         key,
         RouteCall::builder()
             .method("POST")
@@ -994,28 +1025,49 @@ pub(crate) async fn disconnect(
                 Vec::new()
             })
             .build(),
-        &input,
+        &serde_json::json!({"confirm":input.confirm.unwrap_or_default(), "sponsor":input.sponsor}),
     )?;
     let result = named_agents::disconnect_agent_keyed(
-        &state,
-        &caller,
+        state,
+        caller,
         &agent_id,
-        (input.confirm, input.sponsor.as_deref()),
+        (input.confirm.unwrap_or_default(), input.sponsor.as_deref()),
         keyed.as_ref(),
     )
     .await
     .map_err(named_problem)?;
-    let agent = agents::read_written_agent(&state, &caller, &agent_id)
+    let agent = agents::read_written_agent(state, caller, &agent_id)
         .await
         .map_err(agent_problem)?;
-    let result = readable_control(&state, &caller, result).await?;
+    let result = readable_control(state, caller, result).await?;
     let effects = AgentControlResponse::from(result.clone()).effects;
     Ok(Json(DisconnectedAgentResponse {
         outcome: result.outcome,
         agent,
         connections: result.connections,
         effects,
-    }))
+    })
+    .into_response())
+}
+
+async fn ask_agent_disconnect(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    key: Option<IdempotencyKey>,
+    (route, operation): (&'static str, &'static str),
+    (field, target, input): (&'static str, &str, &impl Serialize),
+) -> Result<Response, AuthProblem> {
+    let mut arguments = serde_json::to_value(input).map_err(anyhow::Error::from)?;
+    arguments[field] = serde_json::json!(target);
+    lorebay_web_api::ask_for_change(
+        &state.library,
+        &caller.library_caller(),
+        ("POST", None, key, route),
+        Vec::new(),
+        (operation, arguments),
+    )
+    .await
+    .map_err(AuthProblem::from)
 }
 
 #[utoipa::path(
@@ -1026,6 +1078,7 @@ pub(crate) async fn disconnect(
     request_body = ControlRequest,
     responses(
         (status = 200, body = AgentControlResponse),
+        (status = 202, description = "An agent asks its person to approve; nothing changes yet"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "agent_sign_in.only_one", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1039,15 +1092,28 @@ pub(crate) async fn disconnect_sign_in(
     Path((namespace, sign_in)): Path<(String, String)>,
     key: Option<IdempotencyKey>,
     Json(input): Json<ControlRequest>,
-) -> Result<Json<AgentControlResponse>, AuthProblem> {
+) -> Result<Response, AuthProblem> {
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    if caller.library_caller().is_agent() {
+        return ask_agent_disconnect(
+            &state,
+            &caller,
+            key,
+            (
+                "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+                "disconnect_sign_in",
+            ),
+            ("sign_in", &sign_in, &input),
+        )
+        .await;
+    }
     let keyed = key
         .map(|key| {
             named_agents::disconnect_sign_in_key(
                 &state,
                 &caller,
                 (&tenant.id, &sign_in),
-                &input,
+                &serde_json::json!({"confirm":input.confirm.unwrap_or_default()}),
                 key,
             )
         })
@@ -1057,14 +1123,15 @@ pub(crate) async fn disconnect_sign_in(
         &state,
         &caller,
         &sign_in,
-        input.confirm,
+        input.confirm.unwrap_or_default(),
         keyed.as_ref(),
     )
     .await
     .map_err(named_problem)?;
-    Ok(Json(
-        readable_control(&state, &caller, result).await?.into(),
+    Ok(Json(AgentControlResponse::from(
+        readable_control(&state, &caller, result).await?,
     ))
+    .into_response())
 }
 
 async fn readable_control(

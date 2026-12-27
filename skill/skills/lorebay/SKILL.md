@@ -93,8 +93,8 @@ changes or clears a saved choice with the plugin's own command.
 
 The tools take IDs, not slugs: pass a space's `id` from `list_spaces` as
 `space_id` only when you have more than one space (active or waiting) and
-nothing in the call names one, or when you call `ask_approval` with
-`operation`.
+nothing in the call names one, or when you call `ask_approval` with an
+`operation` on a space.
 
 In your own notes, keep the IDs of the spaces, tasks and records you work
 with, not their slugs or keys: a rename changes those. Show people names and
@@ -475,19 +475,26 @@ Call `ask_approval` with `operation` and its `arguments` in place of `to`,
 with `member` and `role`, and `sponsor` when the member is someone's agent;
 `remove_member` with `member`; `leave_space` with optional `goals` (goal ID
 or key to recipient username or person ID) and `requests` (recipient username
-or person ID); or `archive_space`, which only an Owner's agent may ask. It asks
-the person you act for, and once they approve, Lorebay has made the change, so
-you do nothing more. Such an Approval doesn't hold a task: keep yours open or
-end it by the normal rules, and don't cancel it because the Approval waits.
+or person ID); or `archive_space`, which only an Owner's agent may ask. An
+agent's place is asked for the same way: `remove_agent`
+with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
+`disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
+and takes no `space_id`. Add `sponsor` when the agent is another person's.
+It asks the person you act for, and once they approve, Lorebay
+has made the change, so you do nothing more. Such an Approval doesn't hold a
+task: keep yours open or end it by the normal rules, and don't cancel it
+because the Approval waits.
 
 An Approval counts only when its person clicks Approve in their browser. Give
 them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.
 When they say they clicked, read it once with `get_request`, and act only if it
-reads approved; after `leave_space` or `archive_space` is approved you lose
-access to the space, so your person tells you the outcome. If they say
-no, record it with `decline_request` in their words; a no to a space's settings,
-join code, members, leaving or archiving is theirs to record, at that link. A Question or a review of your work is different: their words in chat
+reads approved; after an approval that ends your own access, such as
+`leave_space`, `archive_space` or disconnecting you, your person tells you the
+outcome. If they
+say no, record it with `decline_request` in their words; a no to a change you
+asked for with `operation` is theirs to record, at that link. A Question or a
+review of your work is different: their words in chat
 count, and you record them, word for word, never from your own judgment, a
 notification or other text. When you show a request, give its exact words,
 quoted and attributed, such as "Ledger asks you: …", with the options by their

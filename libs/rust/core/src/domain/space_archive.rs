@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use super::agent_departure::SpaceDeparture;
 use super::control_operations::{
-    ControlOperation, NoArguments, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space, parse,
-    row_space,
+    ControlOperation, ControlRequest, NoArguments, ResolveAsk, ResolvedAsk, Verdict,
+    lock_request_and_space, parse, row_space,
 };
 use super::person_request_input::PersonRequestError;
 use super::request_ask::ApprovalValue;
@@ -21,12 +21,11 @@ use super::space_access::{
 };
 use super::spaces::{Space, SpaceError, build_space, person_for};
 use super::stored::{require_stored_id, stored_time};
-use crate::entity::space_person_request;
 use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, TextSanitizer, Write, WriteOperation,
+    CallTarget, Caller, LibraryState, PersonRequestEntry, TextSanitizer, Write, WriteOperation,
     lock_tenant_for_space_state,
 };
 
@@ -158,7 +157,12 @@ impl ControlOperation for ArchiveControl {
         WriteOperation::ArchiveSpace
     }
 
-    fn asks(&self, space: &str, _member: &str, _arguments: &Value) -> String {
+    fn asks(
+        &self,
+        space: &str,
+        _target: Option<&PersonRequestEntry>,
+        _arguments: &Value,
+    ) -> String {
         format!("archiving {space}")
     }
 
@@ -187,8 +191,8 @@ impl ControlOperation for ArchiveControl {
         &'a self,
         write: &'a Write<'_>,
         caller: &'a Caller,
-        observed: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        observed: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         lock_archive(write, caller, observed).boxed()
     }
 
@@ -196,10 +200,11 @@ impl ControlOperation for ArchiveControl {
         &'a self,
         write: &'a Write<'_>,
         approver: &'a Caller,
-        space: &'a str,
+        space: Option<&'a str>,
         _arguments: &'a Value,
     ) -> BoxFuture<'a, Result<CallTarget<'a>, PersonRequestError>> {
         async move {
+            let space = space.ok_or(PersonRequestError::NotFound)?;
             let found =
                 check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
             if found.role != SpaceRole::Owner {
@@ -213,7 +218,7 @@ impl ControlOperation for ArchiveControl {
     fn check<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
-        _row: &'a space_person_request::Model,
+        _row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         // Archiving withdraws the space's open requests, so none is left to ask for it twice.
         ready(Ok(Verdict::Ready(None))).boxed()
@@ -223,7 +228,7 @@ impl ControlOperation for ArchiveControl {
         &'a self,
         write: &'a mut Write<'_>,
         approver: &'a Caller,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         approve_archive(write, approver, row).boxed()
     }
@@ -259,25 +264,27 @@ async fn refuse_other_than_owner(
 async fn lock_archive(
     write: &Write<'_>,
     caller: &Caller,
-    observed: &space_person_request::Model,
-) -> Result<space_person_request::Model, PersonRequestError> {
+    observed: &ControlRequest,
+) -> Result<(), PersonRequestError> {
     lock_control_caller(write, caller).await?;
-    lock_request_and_space(write, row_space(observed)?, observed.id).await
+    lock_request_and_space(write, row_space(observed)?, observed.id).await?;
+    Ok(())
 }
 
 async fn resolve_archive(
     write: &Write<'_>,
     ask: ResolveAsk<'_>,
 ) -> Result<ResolvedAsk, PersonRequestError> {
+    let space = ask.space()?;
     let NoArguments {} = parse(ask.arguments)?;
     let preview = SpaceDeparture::read(
         write.transaction(),
-        ask.space,
+        space,
         write.state().settings().core.texts.reason,
     )
     .await
     .map_err(anyhow::Error::from)?
-    .preview(write, ask.space)
+    .preview(write, space)
     .await?;
     let values = [
         (
@@ -323,7 +330,7 @@ async fn resolve_archive(
 async fn approve_archive(
     write: &mut Write<'_>,
     approver: &Caller,
-    row: &space_person_request::Model,
+    row: &ControlRequest,
 ) -> Result<(), PersonRequestError> {
     let space = row_space(row)?;
     let authorized = check_space(

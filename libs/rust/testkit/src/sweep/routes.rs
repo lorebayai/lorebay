@@ -174,6 +174,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
     ),
+    ("POST", "/v1/namespaces/{namespace}/requests/ask-approval"),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",

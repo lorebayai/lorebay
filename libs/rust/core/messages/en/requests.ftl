@@ -241,6 +241,8 @@ request-version-changed-answer = Nothing was recorded. { $request } is at v{ $la
 
 work-end-space-archived = { $space } was archived
 work-end-target-gone = The member is no longer in this space.
+work-end-agent-gone = The agent no longer exists.
+work-end-control-target-gone = The target no longer exists.
 
 request-stale-goal-dropped = { $goal } was dropped
 request-stale-check-lost-pass = { $goal }'s { $check } lost its pass
