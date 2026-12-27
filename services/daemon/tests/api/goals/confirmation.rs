@@ -4,6 +4,41 @@ use crate::requests::person_requests::helpers::body;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
 #[tokio::test]
+async fn proposal_relay_and_keyed_replay_work_without_achievement_requests() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let space = list_page(&server, &person, "/v1/namespaces/team/spaces/team", &[]).await;
+    let goal = call(
+        &server,
+        &agent,
+        "propose_goal",
+        json!({"space_id":space["id"],"title":"Launch plan",
+            "outcome":{"parts":[{"quoted":"Ship the release"}]},
+            "checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],
+            "due":"2099-12-31"}),
+    )
+    .await;
+    let refused = call_error(
+        &server,
+        &agent,
+        "approve_goal",
+        json!({"goal_id":goal["id"],"version":1,"quote":"Approved",
+            "idempotency_key":Uuid::now_v7()}),
+    )
+    .await;
+    assert_eq!(refused["code"], "request.relay_not_allowed");
+    let answer = json!({"goal_id":goal["id"],"version":1,"reason":"Not now",
+        "quote":"Not now","idempotency_key":Uuid::now_v7()});
+    let declined = call(&server, &agent, "decline_goal", answer.clone()).await;
+    assert_eq!(declined["state"], "declined", "{declined}");
+    let repeated = call(&server, &agent, "decline_goal", answer).await;
+    assert_eq!(repeated["state"], declined["state"]);
+    assert_eq!(repeated["revision"], declined["revision"]);
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["state"], "declined");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn round_spend_keeps_goal_confirmation_wait() {
     let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let mut terms = input();

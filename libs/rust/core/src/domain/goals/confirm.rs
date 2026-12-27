@@ -283,7 +283,10 @@ pub(crate) async fn authorize_decision_repeat(
     operation: WriteOperation,
     target: CallTarget<'_>,
 ) -> Result<(), SpaceError> {
-    if caller.is_agent()
+    if matches!(
+        operation,
+        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal
+    ) && caller.is_agent()
         && !state
             .settings()
             .released
@@ -692,7 +695,10 @@ pub(super) async fn lock_decided_goal(
     write
         .begin_operation(caller, operation, target.into())
         .await??;
-    if caller.is_agent()
+    if matches!(
+        operation,
+        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal
+    ) && caller.is_agent()
         && !write
             .state()
             .settings()
