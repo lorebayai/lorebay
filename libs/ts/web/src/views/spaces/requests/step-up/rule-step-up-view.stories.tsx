@@ -301,7 +301,9 @@ export const PasswordEnterBlocked: Story = {
   },
   async play({ canvasElement, args }) {
     const canvas = within(canvasElement);
-    const input = await canvas.findByLabelText(/password/i);
+    const input = await canvas.findByLabelText(/password/i, {
+      selector: "input",
+    });
     await userEvent.type(input, "example-pass{Enter}");
     await expect(args.onApprove).not.toHaveBeenCalled();
   },

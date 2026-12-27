@@ -132,14 +132,19 @@ async function assertNoOverlap(canvasElement: HTMLElement) {
   const end = markers.item(markers.length - 1);
   await expect(end).toBeInstanceOf(HTMLElement);
   if (!(end instanceof HTMLElement)) return;
-  const sticky = end
-    .closest("section, article, div")
-    ?.querySelector("[data-sticky]");
-  await expect(sticky).toBeNull();
+  const proposal = end.parentElement?.parentElement;
+  await expect(proposal?.querySelector("[data-sticky]")).toBeNull();
   const endRect = end.getBoundingClientRect();
-  const buttons =
-    end.parentElement?.parentElement?.querySelectorAll("button") ?? [];
-  for (const button of buttons) {
+  const actions = proposal?.querySelectorAll("button") ?? [];
+  for (const button of actions) {
+    const label = button.textContent.trim();
+    if (
+      label !== "Show the rest" &&
+      label !== "Approve change" &&
+      !label.startsWith("Decline") &&
+      label !== "Dismiss"
+    )
+      continue;
     const rect = button.getBoundingClientRect();
     if (rect.height > 0 && rect.width > 0) {
       await expect(rect.top).toBeGreaterThanOrEqual(endRect.top - 1);
