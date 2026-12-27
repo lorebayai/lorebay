@@ -1,16 +1,34 @@
 use chrono::DateTime;
-use sea_orm::{IntoActiveModel, Set};
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
+use lorebay_messages::{Value as MessageValue, message};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
+use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_departure::SpaceDeparture;
-use super::space_access::{AuthorizedSpace, SpaceRole, check_space};
+use super::control_operations::{
+    ControlOperation, NoArguments, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space, parse,
+    row_space,
+};
+use super::person_request_input::PersonRequestError;
+use super::request_ask::ApprovalValue;
+use super::request_routing::lock_control_caller;
+use super::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, check_space_membership,
+};
 use super::spaces::{Space, SpaceError, build_space, person_for};
 use super::stored::{require_stored_id, stored_time};
-use crate::operation::object_refs;
+use crate::entity::space_person_request;
+use crate::messages;
+use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{MemberRepository, SpaceRepository};
-use crate::{CallTarget, Caller, LibraryState, Write, WriteOperation, lock_tenant_for_space_state};
+use crate::{
+    CallTarget, Caller, LibraryState, TextSanitizer, Write, WriteOperation,
+    lock_tenant_for_space_state,
+};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -40,41 +58,19 @@ pub async fn archive_space_in(
     target: &str,
     confirm: bool,
 ) -> Result<Space, SpaceError> {
-    let mut authorized =
-        lock_space_state(write, caller, target, WriteOperation::ArchiveSpace).await?;
+    let authorized = lock_space_state(write, caller, target, WriteOperation::ArchiveSpace).await?;
     let id = authorized.space.id;
     if authorized.space.state == "archived" {
         write.finish_without_record();
         return read_result(write, caller, authorized).await;
     }
-    let now = write.now_millis()?;
-    let at = DateTime::from_timestamp_millis(now)
-        .ok_or_else(|| anyhow::anyhow!("Invalid archive time"))?;
-    let mut plan = SpaceDeparture::read(write.transaction(), id)
+    let plan = SpaceDeparture::read(write.transaction(), id)
         .await
         .map_err(anyhow::Error::from)?;
     if !confirm {
         return Err(SpaceError::ArchiveConfirm(plan.preview(write, id).await?));
     }
-    plan.lock(write.transaction()).await?;
-    let effects = plan.end(write, caller, at, &authorized.space.name).await?;
-    let mut model = authorized.space.into_active_model();
-    model.state = Set("archived".into());
-    model.archived_by = Set(Some(require_stored_id(caller.person_id())?));
-    model.archived_at = Set(Some(stored_time(now)?));
-    model.join_code = Set(Uuid::now_v7().simple().to_string());
-    model.updated_at = Set(stored_time(now)?);
-    authorized.space = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(model)
-        .await?;
-    write.record(
-        WriteOperation::ArchiveSpace,
-        &caller.tenant_id,
-        vec![object_refs("space", id, Some(id))],
-    );
-    write.record_departure(&effects)?;
+    let authorized = archive_locked(write, caller, authorized, plan).await?;
     read_result(write, caller, authorized).await
 }
 
@@ -124,6 +120,260 @@ pub async fn restore_space_in(
         vec![object_refs("space", id, Some(id))],
     );
     read_result(write, caller, authorized).await
+}
+
+/// Refuses an agent's archive ask where its person isn't an Owner by their own role, naming who may.
+pub async fn check_archive_asker(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), SpaceError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::AskApproval,
+            CallTarget::Space(space),
+            async |handle| {
+                refuse_other_than_owner(OperationAccess::Read(handle), caller, space)
+                    .await
+                    .map_err(SpaceError::from)
+            },
+        )
+        .await
+}
+
+/// The catalog's `archive_space`, which an agent asks for and an Owner's approval makes.
+pub(super) struct ArchiveControl;
+
+impl ControlOperation for ArchiveControl {
+    fn name(&self) -> &'static str {
+        "archive_space"
+    }
+
+    fn operation(&self) -> WriteOperation {
+        WriteOperation::ArchiveSpace
+    }
+
+    fn asks(&self, space: &str, _member: &str, _arguments: &Value) -> String {
+        format!("archiving {space}")
+    }
+
+    fn refuse_asker<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        space: &'a str,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            refuse_other_than_owner(write.access(), caller, space).await?;
+            Ok(())
+        }
+        .boxed()
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        ask: ResolveAsk<'a>,
+    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
+        resolve_archive(write, ask).boxed()
+    }
+
+    fn lock<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        observed: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        lock_archive(write, caller, observed).boxed()
+    }
+
+    fn rights<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        space: &'a str,
+        _arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<CallTarget<'a>, PersonRequestError>> {
+        async move {
+            let found =
+                check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
+            if found.role != SpaceRole::Owner {
+                return Err(owner_required(found.space.name).into());
+            }
+            Ok(CallTarget::Space(space))
+        }
+        .boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
+        // Archiving withdraws the space's open requests, so none is left to ask for it twice.
+        ready(Ok(Verdict::Ready(None))).boxed()
+    }
+
+    fn change<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        approver: &'a Caller,
+        row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        approve_archive(write, approver, row).boxed()
+    }
+}
+
+fn owner_required(space: String) -> SpaceAccessError {
+    SpaceAccessError::MemberRoleRequired {
+        role: SpaceRole::Owner,
+        space,
+    }
+}
+
+async fn refuse_other_than_owner(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), SpaceAccessError> {
+    // Opens nothing: a hold is judged later, by what the ask carries.
+    let found = check_space_membership(access, caller, space, READ_ROLES, false).await?;
+    let person = MemberRepository::builder()
+        .connection(access.handle().transaction())
+        .build()
+        .by_space_and_account(&found.space.id.to_string(), caller.person_id())
+        .await?;
+    // An Owner capped below their own role keeps the general refusal, as an archived space does.
+    if found.space.state != "archived" && person.is_some_and(|row| row.own_role != "owner") {
+        return Err(owner_required(found.space.name));
+    }
+    Ok(())
+}
+
+async fn resolve_archive(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<ResolvedAsk, PersonRequestError> {
+    let NoArguments {} = parse(ask.arguments)?;
+    let preview = SpaceDeparture::read(write.transaction(), ask.space)
+        .await
+        .map_err(anyhow::Error::from)?
+        .preview(write, ask.space)
+        .await?;
+    let values = [
+        (
+            message!(messages, "request-archive-label-agents"),
+            preview.agents_disconnected,
+        ),
+        (
+            message!(messages, "request-archive-label-tasks"),
+            preview.tasks_canceled,
+        ),
+        (
+            message!(messages, "request-archive-label-planned"),
+            preview.planned_tasks_returned,
+        ),
+        (
+            message!(messages, "request-archive-label-requests"),
+            preview.requests_withdrawn,
+        ),
+        (
+            message!(messages, "request-archive-label-goals"),
+            preview.goals_frozen,
+        ),
+    ]
+    .into_iter()
+    .map(|(label, count)| {
+        ApprovalValue::builder()
+            .name(label.english())
+            .value(count.to_string())
+            .build()
+    })
+    .collect::<Vec<_>>();
+    let prompt = message!(
+        messages,
+        "request-archive-prompt",
+        space = MessageValue::Text(ask.space_name.to_owned())
+    );
+    Ok(ResolvedAsk::builder()
+        .prompt(prompt.english())
+        .values(values)
+        .subject(None)
+        .arguments(json!({}))
+        .removed(TextSanitizer::new())
+        .build())
+}
+
+/// Takes the departure's locks, the approved request among its requests, before the space's.
+async fn lock_archive(
+    write: &Write<'_>,
+    caller: &Caller,
+    observed: &space_person_request::Model,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let space = row_space(observed)?;
+    // Holds every other writer of the tenant off, so the planned rows can't change under the lock.
+    lock_control_caller(write, caller).await?;
+    SpaceDeparture::read(write.transaction(), space)
+        .await
+        .map_err(anyhow::Error::from)?
+        .lock(write.transaction())
+        .await
+        .map_err(anyhow::Error::from)?;
+    lock_request_and_space(write, space, observed.id).await
+}
+
+async fn approve_archive(
+    write: &mut Write<'_>,
+    approver: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let space = row_space(row)?;
+    let authorized = check_space(
+        write.access(),
+        approver,
+        &space.to_string(),
+        &[SpaceRole::Owner],
+    )
+    .await?;
+    let plan = SpaceDeparture::read(write.transaction(), space)
+        .await
+        .map_err(anyhow::Error::from)?;
+    archive_locked(write, approver, authorized, plan).await?;
+    Ok(())
+}
+
+/// Ends what the space holds and marks it archived, under the tenant's space-state lock.
+async fn archive_locked(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut authorized: AuthorizedSpace,
+    mut plan: SpaceDeparture,
+) -> Result<AuthorizedSpace, SpaceError> {
+    let id = authorized.space.id;
+    let now = write.now_millis()?;
+    let at = DateTime::from_timestamp_millis(now)
+        .ok_or_else(|| anyhow::anyhow!("Invalid archive time"))?;
+    plan.lock(write.transaction()).await?;
+    let effects = plan.end(write, caller, at, &authorized.space.name).await?;
+    let mut model = authorized.space.into_active_model();
+    model.state = Set("archived".into());
+    model.archived_by = Set(Some(require_stored_id(caller.person_id())?));
+    model.archived_at = Set(Some(stored_time(now)?));
+    model.join_code = Set(Uuid::now_v7().simple().to_string());
+    model.updated_at = Set(stored_time(now)?);
+    authorized.space = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(model)
+        .await?;
+    write.record(
+        WriteOperation::ArchiveSpace,
+        &caller.tenant_id,
+        vec![object_refs("space", id, Some(id))],
+    );
+    write.record_departure(&effects)?;
+    Ok(authorized)
 }
 
 async fn lock_space_state(

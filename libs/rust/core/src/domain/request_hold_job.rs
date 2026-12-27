@@ -9,6 +9,7 @@ use super::request_decide::{
     HoldAction, live_database_now, lock_request_in_tenant, lock_request_with,
     settle_or_take_back_hold,
 };
+use super::space_state::{carry_request, open_job_space};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space_person_request, space_request_hold};
 use crate::repository::{MemberRepository, PersonRequestRepository, RequestHoldRepository};
@@ -97,8 +98,10 @@ async fn lock_held_request(
         .await?;
     let voids_knowledge =
         hold.kind == "not_me" && observed.as_ref().is_some_and(|row| row.kind == "knowledge");
+    // A pick that may lift a hold names no space of its own, so the request's is locked.
+    let space_id = observed.as_ref().and_then(|row| row.space_id);
     if (voids_knowledge || observed.is_some_and(|row| row.host_kind.is_some()))
-        && let Some(space_id) = hold.space_id
+        && let Some(space_id) = space_id
     {
         MemberRepository::builder()
             .connection(write.transaction())
@@ -115,7 +118,7 @@ async fn lock_held_request(
     } else {
         BTreeSet::new()
     };
-    let locked = match hold.space_id {
+    let locked = match space_id {
         Some(space) => lock_request_with(write, &space.to_string(), &request, &entries).await,
         None => lock_request_in_tenant(write, &hold.tenant_id.to_string(), &request).await,
     };
@@ -137,8 +140,9 @@ async fn settle_hold(
         return Ok(false);
     };
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-    if let Some(space) = hold.space_id
-        && !super::space_state::open_job_space(write, space).await?
+    carry_request(write, &row);
+    if let Some(space) = row.space_id
+        && !open_job_space(write, space).await?
     {
         write.finish_without_record();
         return Ok(false);

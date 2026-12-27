@@ -9,13 +9,13 @@ use lorebay_core::{
     EntitlementsCapabilities, Event, FreedBytes, HostReason, LibraryState, Limit, LimitSubject,
     NewSpace, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, Preview, Refusal, RefusalKind, RemovalConfirmation, RequestApproval,
-    RequestDecline, RequestNotificationRead, SpaceChanges, SpaceError, SpaceHoldScope,
-    SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TenantKind,
-    WriteAsk, WriteOperation, WriteSubject, agent_join_code, approve_host_request,
-    approve_request_in_namespace, archive_space, ask_approval, ask_control_operation,
-    change_agent_member_role, change_space, create_space, decline_request, end_agent_work,
-    list_arrivals, list_person_requests, read_person_request_by_id, read_space, remove_agent,
-    remove_space_member,
+    RequestDecline, RequestNotificationRead, SpaceAccessError, SpaceChanges, SpaceError,
+    SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk,
+    StoredReason, TenantKind, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
+    approve_host_request, approve_request_in_namespace, archive_space, ask_approval,
+    ask_control_operation, change_agent_member_role, change_space, create_space, decline_request,
+    end_agent_work, list_arrivals, list_person_requests, read_person_request_by_id, read_space,
+    remove_agent, remove_space_member,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -210,6 +210,24 @@ async fn rotates_code(fixture: &Fixture) -> anyhow::Result<()> {
         serde_json::to_string(&arrivals)?
     );
     assert!(!told.contains(&after), "{told}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_archives_space_when_agent_asked() {
+    with_postgres(async |fixture| archives(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archives(fixture).await.unwrap()).await;
+}
+
+async fn archives(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "active");
+    assert_resolved(&approve(&fixture.state, &browser(&fixture.person), &id).await?);
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "archived");
     Ok(())
 }
 
@@ -559,6 +577,16 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
     .await
     .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
+    for role in [SpaceRole::Contributor, SpaceRole::Viewer] {
+        change_space_member_role(&fixture.state, &fixture.person, SPACE, "bob", role).await?;
+        let error = ask(fixture, &contributor, "archive_space", json!({})).await;
+        let owners = SpaceRole::Owner;
+        assert!(
+            matches!(&error, Err(PersonRequestError::Access(
+                SpaceAccessError::MemberRoleRequired { role, .. })) if *role == owners),
+            "{error:?}"
+        );
+    }
     let hidden = json!({"visibility": "private"});
     let error = ask(fixture, &personal, "change_space", hidden)
         .await

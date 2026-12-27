@@ -50,7 +50,7 @@ use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, HeldRequest, Limit, LimitSubject,
     OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
     SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
     VendorStrength, WriteAsk, WriteOutcome, WriteSubject, lock_tenant_for_person_change,
@@ -1122,6 +1122,7 @@ impl LibraryState {
             current_operation: None,
             planned_space: None,
             stale_plan: AtomicBool::new(false),
+            held_request: None,
             task_time: OnceLock::new(),
             pick_clock: OnceCell::new(),
             first_authorized_caller: None,
@@ -1599,6 +1600,8 @@ pub struct Write<'a> {
     current_operation: Option<WriteOperation>,
     planned_space: Option<Option<Uuid>>,
     stale_plan: AtomicBool,
+    /// The space a held request may pass in, with what it carries.
+    held_request: Option<(Uuid, HeldRequest)>,
     task_time: OnceLock<i64>,
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
@@ -3192,6 +3195,16 @@ impl<'a> Write<'a> {
             return Err(SpaceAccessError::StalePlan);
         }
         Ok(())
+    }
+
+    pub(crate) fn carry_request(&mut self, space: Uuid, request: Option<HeldRequest>) {
+        self.held_request = request.map(|request| (space, request));
+    }
+
+    pub(crate) fn carried_request(&self, space: Uuid) -> Option<HeldRequest> {
+        self.held_request
+            .filter(|(carried, _)| *carried == space)
+            .map(|(_, request)| request)
     }
 
     /// Records that running the whole write again can clear the stale plan it is about to return.

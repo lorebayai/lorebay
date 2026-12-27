@@ -31,6 +31,7 @@ use super::request_reads::conceals_request_details;
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::space_hold::EffectivePick;
+use super::space_state::HeldRequest;
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{
     TaskVerdict, VerdictRelayContext, readable_duplicates, verdict_from_row,
@@ -742,7 +743,8 @@ pub(super) async fn project_requests_at(
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
-    let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
+    let ((spaces, private), roles, tasks, attached) =
+        projection_context(handle, caller, rows).await?;
     let goals = request_goals(handle, rows).await?;
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
@@ -765,6 +767,7 @@ pub(super) async fn project_requests_at(
         names: &names,
         roles: &roles,
         spaces: &spaces,
+        private: &private,
         attached: &attached,
         tasks: &tasks,
         goals: &goals,
@@ -1074,6 +1077,7 @@ struct RequestProjection<'a> {
     names: &'a HashMap<String, String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
+    private: &'a HashSet<Uuid>,
     attached: &'a HashMap<Uuid, Vec<Uuid>>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
     goals: &'a HashMap<Uuid, space_goal::Model>,
@@ -1225,9 +1229,14 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> impl Iterator<Item = (Uuid, &crate::SpaceHold)> {
+        let passing = row.space_id.filter(|id| {
+            HeldRequest::of_row(self.settings, row)
+                .is_some_and(|request| request.passes(self.private.contains(id)))
+        });
         row.space_id
             .into_iter()
             .chain(self.attached.get(&row.id).into_iter().flatten().copied())
+            .filter(move |id| Some(*id) != passing)
             .filter_map(|id| Some((id, self.spaces.get(&id)?.hold.as_ref()?)))
     }
 
@@ -2389,7 +2398,7 @@ fn request_cursor(
 }
 
 type ProjectionContext = (
-    HashMap<Uuid, SpaceIdentity>,
+    (HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>),
     HashMap<Uuid, Option<SpaceRole>>,
     HashMap<Uuid, space_task::Model>,
     HashMap<Uuid, Vec<Uuid>>,
@@ -2447,14 +2456,14 @@ async fn projection_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let spaces = if let Some(row) = rows.first() {
+    let (spaces, private) = if let Some(row) = rows.first() {
         SpaceRepository::builder()
             .connection(handle.transaction())
             .build()
-            .identities(&row.tenant_id.to_string(), &space_ids, handle.catalogs())
+            .identities_with_private(&row.tenant_id.to_string(), &space_ids, handle.catalogs())
             .await?
     } else {
-        HashMap::new()
+        Default::default()
     };
     if spaces.len() != space_ids.len() {
         return Err(anyhow::anyhow!("Space has no current identity").into());
@@ -2471,7 +2480,7 @@ async fn projection_context(
         _ => space_ids.iter().map(|id| (*id, None)).collect(),
     };
     let tasks = request_tasks(handle, rows).await?;
-    Ok((spaces, roles, tasks, attached))
+    Ok(((spaces, private), roles, tasks, attached))
 }
 
 async fn space_roles(

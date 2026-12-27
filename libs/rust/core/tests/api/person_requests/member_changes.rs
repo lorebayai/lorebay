@@ -21,6 +21,7 @@ use super::super::helpers::{
     notification_reads, rm_person, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::pins::RefuseWrite;
+use super::super::space_hold::hold_for_review;
 use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
 use super::writes::{member, person};
 
@@ -722,7 +723,7 @@ async fn leave_refusals(fixture: &Fixture) -> anyhow::Result<()> {
 
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
-    super::super::space_hold::hold_for_review(&fixture.state, TENANT_ID, scope).await?;
+    hold_for_review(&fixture.state, TENANT_ID, scope).await?;
     let held = ask_on(
         &fixture.state,
         &fixture.agent,
@@ -731,6 +732,45 @@ async fn leave_refusals(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await;
     assert_eq!(held.unwrap_err().code(), "space.held");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_approval_passes_hold_only_toward_lifting_it() {
+    with_postgres(async |fixture| asks_held(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| asks_held(fixture).await.unwrap()).await;
+}
+
+async fn asks_held(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    contributors(fixture, &["lee"]).await?;
+    let owner = browser(&fixture.person);
+    let private = ask(fixture, "change_space", json!({"visibility": "private"})).await?;
+    approve(&fixture.state, &owner, &private).await?;
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
+    hold_for_review(&fixture.state, TENANT_ID, scope).await?;
+
+    for (operation, arguments, code) in [
+        ("change_space", json!({"name": "Crew"}), "space.held"),
+        ("remove_member", json!({"member": "alice"}), "space.held"),
+        ("delete_space", json!({}), "caller.person_only"),
+    ] {
+        let asked = (operation, arguments);
+        let refused = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await;
+        assert_eq!(refused.unwrap_err().code(), code, "{operation}");
+    }
+    for (operation, arguments) in [
+        ("change_space", json!({"visibility": "open"})),
+        ("remove_member", json!({"member": "lee"})),
+        ("archive_space", json!({})),
+    ] {
+        let id = ask(fixture, operation, arguments).await?;
+        let read = request(fixture, &id).await?.details;
+        assert_eq!(read.held_space_detail, None, "{operation}");
+        assert_eq!(read.decisions.len(), 2, "{operation}");
+        assert_resolved(&approve(&fixture.state, &owner, &id).await?);
+    }
     Ok(())
 }
 

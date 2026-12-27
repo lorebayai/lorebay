@@ -14,10 +14,10 @@ use lorebay_core::{
     KindOperation, KindReadAsk, LibraryState, PageOptions, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal,
     RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
-    RouteAsk, SpaceRole, StoredReason, TaskCancelReason, TaskGroup, TaskGroupQuery, TaskState,
-    TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member, answer_request,
-    approve_request, approve_request_in_namespace, archive_space, ask_approval, ask_request,
-    cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
+    RouteAsk, SpaceHoldScope, SpaceRole, StoredReason, TaskCancelReason, TaskGroup, TaskGroupQuery,
+    TaskState, TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member,
+    answer_request, approve_request, approve_request_in_namespace, archive_space, ask_approval,
+    ask_request, cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
     list_task_groups, list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
     preview_agent_departure, preview_person_departure, read_person_request,
     read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
@@ -36,6 +36,7 @@ use super::super::helpers::{
     change_space_member_role, filters, messages, next_pid, rm_person, space_uuid, target,
     wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
 use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
@@ -54,6 +55,7 @@ struct HostKind {
     /// Changes people and keeps details, as an invitation does.
     people: bool,
     pause: Option<Arc<Gate>>,
+    lifts: bool,
 }
 
 impl HostKind {
@@ -63,6 +65,7 @@ impl HostKind {
             counts: Arc::default(),
             people: false,
             pause: None,
+            lifts: false,
         }
     }
 }
@@ -79,6 +82,9 @@ impl HostRequestKind for HostKind {
     }
     fn changes_people(&self) -> bool {
         self.people
+    }
+    fn lifts_hold(&self) -> bool {
+        self.lifts
     }
     fn details<'a>(
         &'a self,
@@ -856,6 +862,37 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
         1
     );
     answers_after_refused_hold(&state, fixture, &caller).await
+}
+
+#[tokio::test]
+async fn held_pick_settles_in_held_space_when_kind_lifts_hold() {
+    with_postgres(async |fixture| settles_held(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| settles_held(fixture).await.unwrap()).await;
+}
+
+async fn settles_held(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (plain, _) = registered(fixture, RequestForm::Question);
+    let kind = HostKind {
+        lifts: true,
+        ..HostKind::new(RequestForm::Question)
+    };
+    let (state, counts) = registered_kind(fixture, kind, Gates::default());
+    let caller = browser(&fixture.person);
+    let space = space_uuid(&state, &caller, SPACE).await;
+    hold_for_review(&state, TENANT_ID, SpaceHoldScope::Space(space)).await?;
+    let asked = input(&caller, RequestForm::Question);
+    let refused = ask(&plain, &fixture.agent, asked).await;
+    assert_eq!(refused.unwrap_err().code(), "space.held");
+
+    let id = hold(&state, fixture, &caller, None).await?;
+    backdate(fixture, &id).await?;
+    let jobs = settlement_job_with(fixture, state.clone()).await?;
+    let settled = settled_read(&state, &caller, &id, "settled").await?;
+    jobs.stop().await;
+    assert_eq!(settled["status"], "resolved");
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 async fn answers_after_refused_hold(
