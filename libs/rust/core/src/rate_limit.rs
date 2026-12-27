@@ -155,8 +155,10 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ArchiveSpace
         | WriteOperation::ChangeSpaceHold
         | WriteOperation::RestoreSpace
+        | WriteOperation::ReviewDateKnowledge
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
+        | WriteOperation::UpToDateKnowledge
         | WriteOperation::WithdrawPersonRequest => false,
     }
 }

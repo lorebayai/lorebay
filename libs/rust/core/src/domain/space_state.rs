@@ -373,12 +373,14 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | RemoveAgent
         | RemoveMember
         | ReturnTask
+        | ReviewDateKnowledge
         | ReviewTask
         | RevisePersonRequest
         | RollBackKnowledgeEntry
         | RotateJoinCode
         | RuleKnowledge
         | StartTask
+        | UpToDateKnowledge
         | VerifyTask
         | WithdrawPersonRequest
         | WithdrawRequest => ArchiveRule::Refuse,
@@ -549,12 +551,14 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DismissSetupCard
         | RestoreSpace
         | ReturnTask
+        | ReviewDateKnowledge
         | ReviewTask
         | RevisePersonRequest
         | RollBackKnowledgeEntry
         | RotateJoinCode
         | RuleKnowledge
         | StartTask
+        | UpToDateKnowledge
         | VerifyTask
         | WithdrawPersonRequest
         | WithdrawRequest => HoldRule::Refuse,

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
@@ -13,7 +13,10 @@ use super::key::{KeyKind, format_key};
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
 use super::knowledge_links::{LinkContext, count_entry_broken_links};
-use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
+use super::knowledge_marks::{can_mark_entry, load_mark_summaries, overdue_review_date};
+use super::knowledge_provenance::{
+    ProvenanceSource, read_audience, read_provenance, version_parties,
+};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
 use super::person_requests::submit_in_space;
@@ -31,9 +34,9 @@ use crate::entity::{space, space_knowledge as entry, space_knowledge_version as 
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, MemberRepository,
-    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
-    TenantRepository, folded_entry_name,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, MemberRepository, PersonRequestRepository, RequestHoldRepository,
+    SpaceRepository, TaskRepository, TenantRepository, folded_entry_name,
 };
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
@@ -83,6 +86,14 @@ pub struct KnowledgeEntry {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flags: Option<Vec<KnowledgeFlag>>,
+    /// ISO review date (YYYY-MM-DD), populated only when a person reads the version in force.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_date: Option<String>,
+    /// Whether the calling person may mark the version in force up to date.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_mark: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -541,6 +552,8 @@ pub(super) async fn named_entry(
         provenance,
         removed,
         flags: None,
+        review_date: None,
+        can_mark: None,
     })
 }
 
@@ -660,6 +673,9 @@ pub(super) async fn insert_entry(
         derived_display_name,
         path_key: Some(path.to_lowercase()),
         latest_version,
+        review_date: None,
+        review_date_version: None,
+        review_date_id: None,
         rule: false,
         deleted_at: None,
         created_at: stored_time(now)?,
@@ -1185,36 +1201,86 @@ async fn entry_in_space(
             provenance: None,
             removed: None,
             flags: None,
+            review_date: None,
+            can_mark: None,
         });
     }
+    let role = space.role;
     let version = latest(handle.transaction(), &entry).await?;
-    let entry_id = entry.id;
-    let tenant_id = entry.tenant_id;
-    let space_id = entry.space_id;
     let is_live = entry.deleted_at.is_none();
-    let body = version.content.clone().unwrap_or_default();
+    let entry_snapshot = entry.clone();
+    let version_snapshot = version.clone();
     let mut named = named_entry((state, caller), handle, entry, version).await?;
-    if !caller.is_agent() && is_live {
-        let open_proposals = open_proposal_count(handle.transaction(), space_id, entry_id).await?;
-        let context = LinkContext {
-            tenant_id,
-            space_id,
-            web_base: Url::parse(&state.settings().web_base).ok(),
-        };
-        let broken_links = count_entry_broken_links(
-            (state, handle.transaction(), caller),
-            &context,
-            entry_id,
-            &body,
+    if is_live {
+        enrich_live_entry(
+            (state, caller),
+            handle,
+            role,
+            &entry_snapshot,
+            &version_snapshot,
+            &mut named,
         )
         .await?;
+    }
+    Ok(named)
+}
+
+async fn enrich_live_entry(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    role: SpaceRole,
+    entry: &entry::Model,
+    version: &version::Model,
+    named: &mut KnowledgeEntry,
+) -> Result<(), KnowledgeError> {
+    let tx = handle.transaction();
+    let marks = KnowledgeMarkRepository::builder()
+        .connection(tx)
+        .build()
+        .for_entries(entry.tenant_id, &[entry.id])
+        .await?;
+    let source = ProvenanceSource::from(version);
+    let party = version_parties(tx, &[source])
+        .await?
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let pair = (entry.id, version.version);
+    let parties = HashMap::from([(pair, party.clone())]);
+    let summaries = load_mark_summaries(tx, entry.tenant_id, &marks, &parties).await?;
+    if let Some(provenance) = named.provenance.as_mut() {
+        provenance.marked_up_to_date = summaries.get(&pair).cloned();
+    }
+    if !caller.is_agent() {
+        let now = live_database_now(tx).await?;
+        let open_proposals = KnowledgeProposalRepository::builder()
+            .connection(tx)
+            .build()
+            .open_entry_counts(entry.space_id, Some(entry.id), now)
+            .await?
+            .get(&entry.id)
+            .copied()
+            .unwrap_or(0);
+        let context = LinkContext {
+            tenant_id: entry.tenant_id,
+            space_id: entry.space_id,
+            web_base: Url::parse(&state.settings().web_base).ok(),
+        };
+        let body = version.content.as_deref().unwrap_or_default();
+        let broken_links =
+            count_entry_broken_links((state, tx, caller), &context, entry.id, body).await?;
+        let review_date_passed = overdue_review_date(entry, version, &marks, now.date_naive());
         named.flags = Some(derive_entry_flags(FlagInputs {
             open_proposals,
             broken_links,
+            review_date_passed,
             ..FlagInputs::default()
         }));
+        named.review_date = entry.review_date.map(|date| date.to_string());
+        let person_id = Uuid::parse_str(&caller.person_id).ok();
+        named.can_mark = Some(can_mark_entry(role, person_id, &party));
     }
-    Ok(named)
+    Ok(())
 }
 
 pub(super) async fn find_entry_in_space(

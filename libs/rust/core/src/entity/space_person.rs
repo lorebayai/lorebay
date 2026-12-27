@@ -62,6 +62,8 @@ pub enum Relation {
     SpaceGoalTerms,
     #[sea_orm(has_many = "super::space_goal_verifier::Entity")]
     SpaceGoalVerifier,
+    #[sea_orm(has_many = "super::space_knowledge_mark::Entity")]
+    SpaceKnowledgeMark,
     #[sea_orm(has_many = "super::space_knowledge_proposal_revision::Entity")]
     SpaceKnowledgeProposalRevision,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
@@ -171,6 +173,12 @@ impl Related<super::space_goal_terms::Entity> for Entity {
 impl Related<super::space_goal_verifier::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalVerifier.def()
+    }
+}
+
+impl Related<super::space_knowledge_mark::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeMark.def()
     }
 }
 

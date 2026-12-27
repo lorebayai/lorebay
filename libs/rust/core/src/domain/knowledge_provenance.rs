@@ -24,7 +24,33 @@ use crate::{Caller, CallerError, LibraryState, OperationHandle, RequestAudience}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct VersionParty {
+    pub authors: BTreeSet<Uuid>,
+    pub author_agents: HashMap<Uuid, BTreeSet<Uuid>>,
     pub second_party: bool,
+}
+
+impl VersionParty {
+    pub fn contains_person(&self, person_id: Uuid) -> bool {
+        self.authors.contains(&person_id)
+    }
+
+    pub fn person_has_agent(&self, person_id: Uuid) -> bool {
+        self.author_agents
+            .get(&person_id)
+            .is_some_and(|agents| !agents.is_empty())
+    }
+}
+
+/// Who last marked the version in force up to date and when.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeMarkSummary {
+    pub by: PersonRequestPerson,
+    /// When the mark was recorded, in milliseconds since the epoch.
+    pub at: i64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_party_mark: Option<String>,
 }
 
 /// Who wrote a version, who approved it and how.
@@ -44,6 +70,10 @@ pub struct KnowledgeProvenance {
     pub channel_values: Map<String, Value>,
     /// Says that the approver approved their own or their own agent's change.
     pub mark: Option<String>,
+    /// Latest up-to-date mark on this version, populated on current-version entry reads.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marked_up_to_date: Option<KnowledgeMarkSummary>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -169,6 +199,7 @@ impl Lookups {
                 channel_code: None,
                 channel_values: Map::new(),
                 mark: None,
+                marked_up_to_date: None,
             });
         };
         let applied = self.applied(request.id, source);
@@ -196,6 +227,7 @@ impl Lookups {
                 .map(DecisionChannel::values)
                 .unwrap_or_default(),
             mark,
+            marked_up_to_date: None,
         })
     }
 
@@ -437,15 +469,33 @@ fn party_for_source(
         .filter(|_| source.takes_back.is_none());
     let Some(request) = request else {
         return VersionParty {
+            authors: BTreeSet::from([source.applied_by]),
+            author_agents: HashMap::new(),
             second_party: false,
         };
     };
     if request.reverses_decision.is_some() {
-        return VersionParty { second_party: true };
+        return VersionParty {
+            authors: BTreeSet::new(),
+            author_agents: HashMap::new(),
+            second_party: true,
+        };
     }
     let applied = applied_proposals(proposals, relays, request.id, source);
-    let authors: BTreeSet<Uuid> = applied.iter().map(|row| row.requested_by).collect();
+    let mut authors = BTreeSet::new();
+    let mut author_agents: HashMap<Uuid, BTreeSet<Uuid>> = HashMap::new();
+    for row in applied {
+        authors.insert(row.requested_by);
+        if let Some(agent_id) = row.requester_agent_id {
+            author_agents
+                .entry(row.requested_by)
+                .or_default()
+                .insert(agent_id);
+        }
+    }
     VersionParty {
         second_party: !authors.contains(&source.applied_by),
+        authors,
+        author_agents,
     }
 }

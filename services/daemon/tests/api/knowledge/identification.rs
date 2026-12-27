@@ -109,9 +109,12 @@ async fn assert_tree_refusals(server: &Server, alice: &Value) {
             "knowledge.path_taken",
         )
         .await;
-        assert_eq!(read(server, alice, &format!("{root}/source")).await, source);
         assert_eq!(
-            read(server, alice, &format!("{root}/occupied")).await,
+            without_health_fields(read(server, alice, &format!("{root}/source")).await),
+            source
+        );
+        assert_eq!(
+            without_health_fields(read(server, alice, &format!("{root}/occupied")).await),
             existing
         );
     }

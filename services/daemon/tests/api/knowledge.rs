@@ -19,6 +19,7 @@ use task_helpers::space_member;
 
 use helpers::*;
 
+mod health;
 pub(crate) mod helpers;
 mod identification;
 
@@ -466,7 +467,7 @@ async fn read_knowledge_version_returns_prior_content() {
     )
     .await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         second
     );
 }
@@ -528,7 +529,10 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     assert_eq!(rolled["provenance"]["written_by"]["person"]["name"], "bob");
     let at = |entry: &Value| entry["provenance"]["at"].as_str().unwrap().to_owned();
     assert!(at(&rolled) >= at(&third));
-    assert_eq!(read(&server, &owner, &by_key(&key)).await, rolled);
+    assert_eq!(
+        without_health_fields(read(&server, &owner, &by_key(&key)).await),
+        rolled
+    );
     for (version, expected) in [(1, first.clone()), (2, second), (3, third)] {
         assert_eq!(
             read(&server, &owner, &format!("{}?r={version}", by_key(&key))).await,
@@ -1620,7 +1624,10 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
     assert_eq!(created["path"], "\u{1f680}".repeat(200));
     assert_eq!(created["summary"], "\u{1f680}".repeat(120));
     assert_eq!(created["content"], "a".repeat(CONTENT_LIMIT));
-    assert_eq!(read(&server, &owner, &path).await, created);
+    assert_eq!(
+        without_health_fields(read(&server, &owner, &path).await),
+        created
+    );
     let body = format!(
         "{{\"version\":1,\"content\":\"{}\"}}",
         "\\u0062".repeat(CONTENT_LIMIT)
@@ -1628,7 +1635,10 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
     let response = raw(&server, &owner, Method::PATCH, &path, body).await;
     let changed = helpers::body(response, StatusCode::OK).await;
     assert_eq!(changed["content"], "b".repeat(CONTENT_LIMIT));
-    assert_eq!(read(&server, &owner, &path).await, changed);
+    assert_eq!(
+        without_health_fields(read(&server, &owner, &path).await),
+        changed
+    );
     let clean = format!("{}—", "b".repeat(1024));
     let block = format!("{clean}<!-<!--x-->- y -->");
     let non_ascii = format!("{}a", "\u{754C}".repeat(CONTENT_LIMIT - 1));
@@ -1652,7 +1662,10 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
                 "🚀".repeat(200)
             )]))
         );
-        assert_eq!(read(&server, &owner, &path).await, changed);
+        assert_eq!(
+            without_health_fields(read(&server, &owner, &path).await),
+            changed
+        );
     }
     assert_knowledge_text_limits(&server, &owner).await;
 }
@@ -1777,7 +1790,7 @@ async fn change_knowledge_entry_keeps_field_left_out() {
     assert_eq!(second["version"], 3);
     assert_invalid_change_requests(&server, &owner).await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         second
     );
 }
@@ -2655,7 +2668,10 @@ async fn assert_knowledge_text_limits(server: &Server, owner: &Value) {
         assert_eq!(created["summary"], ch);
         assert_eq!(created["content"], content);
         let path = by_key(created["key"].as_str().unwrap());
-        assert_eq!(read(server, owner, &path).await, created);
+        assert_eq!(
+            without_health_fields(read(server, owner, &path).await),
+            created
+        );
         let summary = ch.repeat(120);
         let content = format!("{replacement}{}", ch.repeat(CONTENT_LIMIT - 1));
         let changed = change(
@@ -2667,7 +2683,10 @@ async fn assert_knowledge_text_limits(server: &Server, owner: &Value) {
         .await;
         assert_eq!(changed["summary"], summary);
         assert_eq!(changed["content"], content);
-        assert_eq!(read(server, owner, &path).await, changed);
+        assert_eq!(
+            without_health_fields(read(server, owner, &path).await),
+            changed
+        );
     }
 }
 

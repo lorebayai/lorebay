@@ -42,6 +42,12 @@ knowledge-flag-broken-link =
     }
 knowledge-flag-changed-since-marked-up-to-date = Changed since marked up to date
 knowledge-flag-orphaned = Orphaned
+knowledge-flag-review-date-passed = Review date passed · { $date }
+knowledge-own-version-mark = An owner or admin may mark this up to date.
+knowledge-invalid-mark-batch = Send between 1 and { $limit } entries to mark up to date.
+knowledge-invalid-mark-version-conflict = Each entry in one request may only carry one version.
+knowledge-invalid-review-date = Provide a calendar date as YYYY-MM-DD, or null to clear it.
+knowledge-mark-up-to-date-not-allowed = You need write access to mark Knowledge entries up to date.
 
 core-access-role-not-allowed-personal-context-viewer = Viewer in { $space } · set by { $space }. You can only read Personal context.
 core-not-found-generic-personal-context-proposal = This private proposal doesn't exist or you don't have access.

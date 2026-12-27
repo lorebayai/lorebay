@@ -31,6 +31,8 @@ space_connect_tool
 space_checkpoint
 space_hold
 space_knowledge
+space_knowledge_mark
+space_knowledge_mark_outcome
 space_knowledge_proposal
 space_knowledge_proposal_revision
 space_knowledge_version

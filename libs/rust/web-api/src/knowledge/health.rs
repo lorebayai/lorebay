@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
+use super::KnowledgeMarkSummaryResponse;
 use super::proposals::KnowledgeProposalWaitsResponse;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
@@ -104,6 +105,11 @@ pub(crate) struct KnowledgeHealthItemResponse {
     rule: bool,
     version: i64,
     changed_at: ApiTime,
+    #[schema(required = true)]
+    review_date: Option<String>,
+    #[schema(required = true)]
+    marked_up_to_date: Option<KnowledgeMarkSummaryResponse>,
+    can_mark: bool,
     flags: Vec<KnowledgeFlagResponse>,
 }
 
@@ -120,6 +126,12 @@ impl TryFrom<KnowledgeHealthItem> for KnowledgeHealthItemResponse {
             rule: item.rule,
             version: item.version,
             changed_at: api_time(item.changed_at)?,
+            review_date: item.review_date,
+            marked_up_to_date: item
+                .marked_up_to_date
+                .map(KnowledgeMarkSummaryResponse::try_from)
+                .transpose()?,
+            can_mark: item.can_mark,
             flags: item.flags.into_iter().map(Into::into).collect(),
         })
     }

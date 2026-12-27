@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use lorebay_messages::{Value, message};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -85,9 +86,27 @@ pub struct KnowledgeFlag {
 pub(super) struct FlagInputs {
     pub open_proposals: u64,
     pub broken_links: u64,
+    pub review_date_passed: Option<NaiveDate>,
     pub second_party_reviewed: bool,
     pub nested: bool,
     pub inbound_links: u64,
+}
+
+/// Returns true when a review date is strictly before `today_utc` and has neither a change
+/// nor a matching mark for that assignment on or after the review date.
+pub(super) fn review_passed(
+    date: NaiveDate,
+    today_utc: NaiveDate,
+    changed_day: Option<NaiveDate>,
+    marked_on_or_after: bool,
+) -> bool {
+    if date >= today_utc {
+        return false;
+    }
+    if changed_day.is_some_and(|day| day >= date) {
+        return false;
+    }
+    !marked_on_or_after
 }
 
 /// Builds every flag raised by `inputs` in severity order.
@@ -104,6 +123,9 @@ pub(super) fn derive_flags(inputs: FlagInputs, role: SpaceRole) -> Vec<Knowledge
             KnowledgeFlagCode::BrokenLink,
             inputs.broken_links,
         ));
+    }
+    if let Some(date) = inputs.review_date_passed {
+        flags.push(review_date_flag(date));
     }
     if !inputs.second_party_reviewed
         && KnowledgeFlagCode::ChangedSinceMarkedUpToDate.visible_to(role)
@@ -131,7 +153,24 @@ pub(super) fn derive_entry_flags(inputs: FlagInputs) -> Vec<KnowledgeFlag> {
             inputs.broken_links,
         ));
     }
+    if let Some(date) = inputs.review_date_passed {
+        flags.push(review_date_flag(date));
+    }
     flags
+}
+
+fn review_date_flag(date: NaiveDate) -> KnowledgeFlag {
+    let formatted = date.format("%b %-d").to_string();
+    KnowledgeFlag {
+        flag: KnowledgeFlagCode::ReviewDatePassed,
+        count: None,
+        label: message!(
+            messages,
+            "knowledge-flag-review-date-passed",
+            date = Value::Text(formatted),
+        )
+        .english(),
+    }
 }
 
 fn counted_flag(code: KnowledgeFlagCode, count: u64) -> KnowledgeFlag {
@@ -166,5 +205,26 @@ fn plain_flag(code: KnowledgeFlagCode) -> KnowledgeFlag {
         flag: code,
         count: None,
         label,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_passed_respects_day_change_and_mark() {
+        let nov1 = NaiveDate::from_ymd_opt(2026, 11, 1).expect("valid date");
+        let nov2 = NaiveDate::from_ymd_opt(2026, 11, 2).expect("valid date");
+        assert!(!review_passed(nov1, nov1, None, false));
+        assert!(review_passed(nov1, nov2, None, false));
+        assert!(!review_passed(nov1, nov2, None, true));
+        assert!(!review_passed(nov1, nov2, Some(nov1), false));
+        assert!(review_passed(
+            nov1,
+            nov2,
+            Some(NaiveDate::from_ymd_opt(2026, 10, 31).expect("valid date")),
+            false,
+        ));
     }
 }

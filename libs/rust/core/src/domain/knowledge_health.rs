@@ -13,8 +13,14 @@ use super::knowledge::{display_name_or_derived, readable_entries};
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, KnowledgeFlagCode, derive_flags};
 use super::knowledge_input::{derive_knowledge_display_name, validate_knowledge_path};
 use super::knowledge_links::{EntryLinkStats, LinkContext, analyze_space_links};
+use super::knowledge_marks::{
+    can_mark_entry, entry_mark_parties_map, has_second_party_mark, load_mark_summaries,
+    overdue_review_date,
+};
 use super::knowledge_proposals::{KnowledgeProposalWaits, build_waits};
-use super::knowledge_provenance::{ProvenanceSource, VersionParty, version_parties};
+use super::knowledge_provenance::{
+    KnowledgeMarkSummary, ProvenanceSource, VersionParty, version_parties,
+};
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
@@ -22,10 +28,13 @@ use super::short_links::{LinkKind, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::wire_time;
 use super::{KnowledgeError, Page, PageOptions};
-use crate::entity::{space_knowledge as entry, space_knowledge_version as version};
+use crate::entity::{
+    space_knowledge as entry, space_knowledge_mark as mark, space_knowledge_version as version,
+};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, OpenProposalMeta,
 };
 use crate::{CallTarget, Caller, LibraryState, TargetKind};
 
@@ -119,6 +128,11 @@ pub struct KnowledgeHealthItem {
     pub rule: bool,
     pub version: i64,
     pub changed_at: i64,
+    #[builder(default = None)]
+    pub review_date: Option<String>,
+    #[builder(default = None)]
+    pub marked_up_to_date: Option<KnowledgeMarkSummary>,
+    pub can_mark: bool,
     pub flags: Vec<KnowledgeFlag>,
 }
 
@@ -151,6 +165,10 @@ struct ComputedHealth {
 struct AssemblyData<'a> {
     versions: HashMap<(Uuid, i64), &'a version::Model>,
     parties: &'a [VersionParty],
+    marks: &'a [mark::Model],
+    summaries: HashMap<(Uuid, i64), KnowledgeMarkSummary>,
+    person_id: Option<Uuid>,
+    today_utc: chrono::NaiveDate,
     link_stats: HashMap<Uuid, EntryLinkStats>,
     proposal_counts: HashMap<Uuid, u64>,
 }
@@ -200,6 +218,7 @@ pub async fn read_knowledge_health(
                     (tenant_id, space_id, role),
                     &readable,
                     &proposals,
+                    now,
                 )
                 .await?;
                 let page = paginate_items(computed.ranked, &filters, &options, &binding, after);
@@ -259,6 +278,7 @@ async fn compute_health(
     (tenant_id, space_id, role): (Uuid, Uuid, SpaceRole),
     entries: &[entry::Model],
     proposals: &[OpenProposalMeta],
+    now: DateTime<Utc>,
 ) -> anyhow::Result<ComputedHealth> {
     if entries.is_empty() {
         return Ok(ComputedHealth {
@@ -297,6 +317,14 @@ async fn compute_health(
         })
         .collect();
     let parties = version_parties(tx, &sources).await?;
+    let entry_ids: Vec<Uuid> = entries.iter().map(|row| row.id).collect();
+    let marks = KnowledgeMarkRepository::builder()
+        .connection(tx)
+        .build()
+        .for_entries(tenant_id, &entry_ids)
+        .await?;
+    let parties_map = entry_mark_parties_map(entries, &parties);
+    let summaries = load_mark_summaries(tx, tenant_id, &marks, &parties_map).await?;
     let link_context = LinkContext {
         tenant_id,
         space_id,
@@ -305,9 +333,14 @@ async fn compute_health(
     let link_stats =
         analyze_space_links((state, tx, caller), &link_context, entries, &bodies).await?;
     let proposal_counts = count_proposals_by_entry(proposals);
+    let person_id = Uuid::parse_str(&caller.person_id).ok();
     let data = AssemblyData {
         versions,
         parties: &parties,
+        marks: &marks,
+        summaries,
+        person_id,
+        today_utc: now.date_naive(),
         link_stats,
         proposal_counts,
     };
@@ -345,11 +378,15 @@ fn assemble_health(
         };
         let stats = data.link_stats.get(&row.id).copied().unwrap_or_default();
         let nested = row.path.contains('/');
+        let review_date_passed = overdue_review_date(row, version, data.marks, data.today_utc);
+        let second_party_reviewed =
+            party.second_party || has_second_party_mark(data.marks, row.id, version_number);
         let flags = derive_flags(
             FlagInputs {
                 open_proposals: data.proposal_counts.get(&row.id).copied().unwrap_or(0),
                 broken_links: stats.broken,
-                second_party_reviewed: party.second_party,
+                review_date_passed,
+                second_party_reviewed,
                 nested,
                 inbound_links: stats.inbound,
             },
@@ -365,7 +402,15 @@ fn assemble_health(
         for flag in &flags {
             counts.record(flag.flag);
         }
-        ranked.push(build_ranked_item(state, row, version, flags));
+        let summary = data.summaries.get(&(row.id, version_number)).cloned();
+        let can_mark = can_mark_entry(role, data.person_id, party);
+        ranked.push(build_ranked_item(
+            state,
+            row,
+            version,
+            (summary, can_mark),
+            flags,
+        ));
     }
     ranked.sort_by(|left, right| {
         left.sort_key
@@ -422,6 +467,7 @@ fn build_ranked_item(
     state: &LibraryState,
     row: &entry::Model,
     version: &version::Model,
+    (marked_up_to_date, can_mark): (Option<KnowledgeMarkSummary>, bool),
     flags: Vec<KnowledgeFlag>,
 ) -> RankedItem {
     let path_key = row
@@ -445,6 +491,9 @@ fn build_ranked_item(
             rule: row.rule,
             version: version.version,
             changed_at: wire_time(version.created_at),
+            review_date: row.review_date.map(|date| date.to_string()),
+            marked_up_to_date,
+            can_mark,
             flags,
         },
     }

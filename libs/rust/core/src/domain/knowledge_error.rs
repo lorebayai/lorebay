@@ -26,12 +26,20 @@ pub enum KnowledgeError {
     InvalidHealthFlag,
     #[error("{}", self.message().english())]
     InvalidHealthFolder,
+    #[error("{}", self.message().english())]
+    InvalidMarkBatch { limit: u64 },
+    #[error("{}", self.message().english())]
+    InvalidMarkVersionConflict,
+    #[error("{}", self.message().english())]
+    InvalidReviewDate,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
     #[error("{}", self.message().english())]
     NotFound,
+    #[error("{}", self.message().english())]
+    OwnVersionMark,
     #[error("{}", self.message().english())]
     RulesLimitReached { needed: u64, left: u64 },
     #[error("{}", self.message().english())]
@@ -57,12 +65,22 @@ impl KnowledgeError {
             Self::InvalidHealthFolder => {
                 message!(messages, "request-invalid-query-knowledge-health-folder")
             }
+            Self::InvalidMarkBatch { limit } => message!(
+                messages,
+                "knowledge-invalid-mark-batch",
+                limit = count(*limit),
+            ),
+            Self::InvalidMarkVersionConflict => {
+                message!(messages, "knowledge-invalid-mark-version-conflict")
+            }
+            Self::InvalidReviewDate => message!(messages, "knowledge-invalid-review-date"),
             Self::InvalidPageSize(error) => error.message(),
             Self::NameTaken { deleted: true } => {
                 message!(messages, "knowledge-name-taken-deleted")
             }
             Self::NameTaken { deleted: false } => message!(messages, "knowledge-name-taken"),
             Self::NotFound => message!(messages, "knowledge-not-found"),
+            Self::OwnVersionMark => message!(messages, "knowledge-own-version-mark"),
             Self::RulesLimitReached { needed, left } => message!(
                 messages,
                 "knowledge-rules-limit-reached",
@@ -89,8 +107,12 @@ impl KnowledgeError {
             | Self::InvalidHealthFlag
             | Self::InvalidHealthFolder
             | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::InvalidMarkBatch { .. }
+            | Self::InvalidMarkVersionConflict
+            | Self::InvalidReviewDate => "validation.failed",
             Self::NameTaken { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
+            Self::OwnVersionMark => "access.role_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::VersionChanged { .. } => "knowledge.version_changed",
             Self::VersionNotFound => "knowledge.version_not_found",

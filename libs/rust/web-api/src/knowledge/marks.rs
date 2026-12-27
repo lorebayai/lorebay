@@ -1,0 +1,403 @@
+use axum::Json;
+use axum::extract::State;
+use chrono::NaiveDate;
+use lorebay_core::{
+    CallTarget, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode, KnowledgeMarkBatchResult,
+    KnowledgeMarkCleared, KnowledgeMarkOutcome, KnowledgeMarkRefused, KnowledgeMarkTarget,
+    KnowledgeTarget, WriteCall, WriteOperation, Written, authorize_repeat,
+    mark_knowledge_up_to_date, read_knowledge_entry_by_id, read_knowledge_mark_run, read_space,
+    resolve_knowledge_target_id, set_knowledge_review_date, write_once,
+};
+use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, present};
+use lorebay_problem::ProblemDocument;
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::{EntryPath, KnowledgeEntryResponse};
+use crate::WebApiState;
+use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
+use crate::idempotency::keyed_write;
+use crate::problems::ApiProblem;
+
+/// Request body for setting or clearing a Knowledge entry's review date.
+/// `on` must be present; explicit `null` clears the date.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReviewDateRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, format = Date, example = "2026-11-01")]
+    on: Option<Option<String>>,
+}
+
+/// Response for setting or clearing a review date.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ReviewDateResponse {
+    outcome: WriteOutcome,
+    #[serde(flatten)]
+    entry: KnowledgeEntryResponse,
+}
+
+impl TryFrom<KnowledgeEntry> for ReviewDateResponse {
+    type Error = ApiProblem;
+
+    fn try_from(entry: KnowledgeEntry) -> Result<Self, Self::Error> {
+        Ok(Self {
+            outcome: WriteOutcome::Done,
+            entry: entry.try_into()?,
+        })
+    }
+}
+
+/// One additional entry to mark up to date alongside the path entry.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpToDateExtraEntry {
+    entry: String,
+    #[schema(minimum = 1)]
+    version: i64,
+}
+
+/// Request body for marking one or several Knowledge entries up to date.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpToDateRequest {
+    #[schema(minimum = 1)]
+    version: i64,
+    #[serde(default)]
+    #[builder(default = Vec::new())]
+    entries: Vec<UpToDateExtraEntry>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiUpToDateOutcome {
+    Done,
+    PartlyDone,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct UpToDateClearedEntryResponse {
+    #[serde(flatten)]
+    entry: KnowledgeEntryResponse,
+    cleared: Vec<String>,
+}
+
+impl TryFrom<KnowledgeMarkCleared> for UpToDateClearedEntryResponse {
+    type Error = ApiProblem;
+
+    fn try_from(item: KnowledgeMarkCleared) -> Result<Self, Self::Error> {
+        Ok(Self {
+            entry: item.entry.try_into()?,
+            cleared: item
+                .cleared
+                .into_iter()
+                .map(KnowledgeFlagCode::as_str)
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct UpToDateRefusedEntryResponse {
+    index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    entry_id: Option<String>,
+    code: String,
+    message: String,
+}
+
+impl From<KnowledgeMarkRefused> for UpToDateRefusedEntryResponse {
+    fn from(item: KnowledgeMarkRefused) -> Self {
+        Self {
+            index: item.index,
+            entry_id: item.entry_id,
+            code: item.code,
+            message: item.message,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct UpToDateResponse {
+    outcome: ApiUpToDateOutcome,
+    entries: Vec<UpToDateClearedEntryResponse>,
+    refused: Vec<UpToDateRefusedEntryResponse>,
+}
+
+impl TryFrom<KnowledgeMarkBatchResult> for UpToDateResponse {
+    type Error = ApiProblem;
+
+    fn try_from(result: KnowledgeMarkBatchResult) -> Result<Self, Self::Error> {
+        let outcome = match result.outcome {
+            KnowledgeMarkOutcome::Done => ApiUpToDateOutcome::Done,
+            KnowledgeMarkOutcome::PartlyDone => ApiUpToDateOutcome::PartlyDone,
+        };
+        let entries = result
+            .entries
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<Vec<_>, ApiProblem>>()?;
+        let refused = result.refused.into_iter().map(Into::into).collect();
+        Ok(Self {
+            outcome,
+            entries,
+            refused,
+        })
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date",
+    operation_id = "review_date_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's key, ID or path"),
+    ),
+    request_body = ReviewDateRequest,
+    responses(
+        (status = 200, body = ReviewDateResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn review_date<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<ReviewDateRequest>,
+) -> Result<Json<ReviewDateResponse>, ApiProblem> {
+    let Some(on) = body.on.as_ref() else {
+        return Err(KnowledgeError::InvalidReviewDate.into());
+    };
+    let parsed_date = parse_review_date(on.as_deref())?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let target = path.target()?;
+    let ids = if key.is_some() {
+        let mut bound = vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?];
+        if let Some(entry_id) = resolve_knowledge_target_id(
+            state.library(),
+            &caller,
+            &space,
+            WriteOperation::ReviewDateKnowledge,
+            &target,
+        )
+        .await?
+        {
+            bound.push(entry_id);
+        }
+        bound
+    } else {
+        Vec::new()
+    };
+    let keyed = keyed_write(
+        &caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date",
+            ids,
+        ),
+        Some(&body),
+    )?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ReviewDateKnowledge,
+        target: CallTarget::Space(&space),
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let entry = set_knowledge_review_date(write, &caller, &space, target, parsed_date).await?;
+        let entry_id = Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?;
+        let outcome = RecordedOutcome::builder()
+            .status(200_u16)
+            .result_ids(vec![entry_id])
+            .build();
+        Ok::<_, ApiProblem>((entry, outcome))
+    })
+    .await?;
+    let entry = match written {
+        Written::First(entry) => entry,
+        Written::Repeated(outcome) => {
+            authorize_repeat(
+                state.library(),
+                &caller,
+                WriteOperation::ReviewDateKnowledge,
+                CallTarget::Space(&space),
+            )
+            .await?;
+            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
+                .await?
+        }
+    };
+    Ok(Json(entry.try_into()?))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
+    operation_id = "up_to_date_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's key, ID or path"),
+    ),
+    request_body = UpToDateRequest,
+    responses(
+        (status = 200, body = UpToDateResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.version_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn up_to_date<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<UpToDateRequest>,
+) -> Result<Json<UpToDateResponse>, ApiProblem> {
+    let items = build_mark_targets(&path.entry, &body)?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let (ids, digest_items) = if key.is_some() {
+        resolve_key_binding(&state, &caller, &space, &items).await?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let keyed = keyed_write(
+        &caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
+            ids,
+        ),
+        Some(&digest_items),
+    )?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::UpToDateKnowledge,
+        target: CallTarget::Space(&space),
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let result = mark_knowledge_up_to_date(write, &caller, &space, items).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(200_u16)
+            .result_ids(vec![result.run_id])
+            .build();
+        Ok::<_, ApiProblem>((result, outcome))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            authorize_repeat(
+                state.library(),
+                &caller,
+                WriteOperation::UpToDateKnowledge,
+                CallTarget::Space(&space),
+            )
+            .await?;
+            read_knowledge_mark_run(state.library(), &caller, &space, outcome.result_ids[0]).await?
+        }
+    };
+    Ok(Json(result.try_into()?))
+}
+
+#[derive(Serialize)]
+struct BoundMarkItem {
+    entry_id: Option<String>,
+    version: i64,
+}
+
+async fn resolve_key_binding<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    space: &str,
+    items: &[KnowledgeMarkTarget],
+) -> Result<(Vec<Uuid>, Vec<BoundMarkItem>), ApiProblem> {
+    let mut ids = vec![Uuid::parse_str(space).map_err(anyhow::Error::from)?];
+    let mut bound = Vec::with_capacity(items.len());
+    for item in items {
+        let resolved = resolve_knowledge_target_id(
+            state.library(),
+            caller,
+            space,
+            WriteOperation::UpToDateKnowledge,
+            &item.target,
+        )
+        .await?;
+        if let Some(id) = resolved {
+            ids.push(id);
+        }
+        bound.push(BoundMarkItem {
+            entry_id: resolved.map(|id| id.to_string()),
+            version: item.version,
+        });
+    }
+    Ok((ids, bound))
+}
+
+fn parse_review_date(raw: Option<&str>) -> Result<Option<NaiveDate>, ApiProblem> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| KnowledgeError::InvalidReviewDate.into())
+}
+
+fn build_mark_targets(
+    first_entry: &str,
+    body: &UpToDateRequest,
+) -> Result<Vec<KnowledgeMarkTarget>, ApiProblem> {
+    let mut items = Vec::with_capacity(1 + body.entries.len());
+    items.push(KnowledgeMarkTarget {
+        target: KnowledgeTarget::from_reference(first_entry.to_owned())?,
+        version: body.version,
+    });
+    for extra in &body.entries {
+        items.push(KnowledgeMarkTarget {
+            target: KnowledgeTarget::from_reference(extra.entry.clone())?,
+            version: extra.version,
+        });
+    }
+    Ok(items)
+}

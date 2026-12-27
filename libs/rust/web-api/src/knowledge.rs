@@ -7,15 +7,15 @@ use axum::{Json, Router};
 use lorebay_core::{
     CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
     KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
-    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeProposalVendor,
-    KnowledgeProvenance, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
-    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
-    PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
-    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version,
-    read_space, read_submitted_person_requests, resolve_knowledge_target_id,
-    roll_back_knowledge_entry,
+    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
+    KnowledgeProposalVendor, KnowledgeProvenance, KnowledgeRemoval, KnowledgeTarget,
+    KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome, KnowledgeWriter,
+    KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry, PROPOSAL_RATIONALE_MAX_CHARACTERS,
+    PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
+    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
+    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
+    read_knowledge_entry_by_id, read_knowledge_version, read_space, read_submitted_person_requests,
+    resolve_knowledge_target_id, roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -40,8 +40,10 @@ use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
 mod health;
+mod marks;
 mod not_me;
 pub(crate) use health::{__path_health, KnowledgeFlagResponse, health};
+pub(crate) use marks::{__path_review_date, __path_up_to_date, review_date, up_to_date};
 pub(crate) use not_me::{__path_not_me, not_me};
 
 pub(crate) use proposals::{__path_list_proposals, list_proposals};
@@ -153,6 +155,28 @@ pub(crate) struct KnowledgeListItemResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeMarkSummaryResponse {
+    by: PersonRequestPerson,
+    at: ApiTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    own_party_mark: Option<String>,
+}
+
+impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
+    type Error = ApiProblem;
+
+    fn try_from(summary: KnowledgeMarkSummary) -> Result<Self, Self::Error> {
+        Ok(Self {
+            by: summary.by,
+            at: api_time(summary.at)?,
+            own_party_mark: summary.own_party_mark,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeProvenanceResponse {
     #[schema(required = true)]
     written_by: Option<KnowledgeWriterResponse>,
@@ -166,6 +190,9 @@ pub(crate) struct KnowledgeProvenanceResponse {
     channel_values: serde_json::Map<String, serde_json::Value>,
     #[schema(required = true)]
     mark: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    marked_up_to_date: Option<KnowledgeMarkSummaryResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -224,6 +251,12 @@ pub(crate) struct KnowledgeEntryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     flags: Option<Vec<KnowledgeFlagResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    review_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    can_mark: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -306,6 +339,12 @@ impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
             .channel_code(provenance.channel_code)
             .channel_values(provenance.channel_values)
             .mark(provenance.mark)
+            .marked_up_to_date(
+                provenance
+                    .marked_up_to_date
+                    .map(KnowledgeMarkSummaryResponse::try_from)
+                    .transpose()?,
+            )
             .build())
     }
 }
@@ -380,6 +419,8 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
                     .flags
                     .map(|flags| flags.into_iter().map(Into::into).collect()),
             )
+            .review_date(entry.review_date)
+            .can_mark(entry.can_mark)
             .build())
     }
 }
@@ -1009,7 +1050,9 @@ enum EntryOperation {
     Move,
     NotMe,
     Restore,
+    ReviewDate,
     Rule,
+    UpToDate,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1021,7 +1064,9 @@ enum EntryAction {
     Read,
     Remove,
     Restore,
+    ReviewDate,
     Rule,
+    UpToDate,
 }
 
 impl EntryOperation {
@@ -1029,7 +1074,12 @@ impl EntryOperation {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
             Self::History => "GET, HEAD",
-            Self::Move | Self::NotMe | Self::Restore | Self::Rule => "POST",
+            Self::Move
+            | Self::NotMe
+            | Self::Restore
+            | Self::ReviewDate
+            | Self::Rule
+            | Self::UpToDate => "POST",
         }
     }
 }
@@ -1049,7 +1099,9 @@ impl EntryAction {
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
+            (EntryOperation::ReviewDate, Method::POST) => Some(Self::ReviewDate),
             (EntryOperation::Rule, Method::POST) => Some(Self::Rule),
+            (EntryOperation::UpToDate, Method::POST) => Some(Self::UpToDate),
             _ => None,
         }
     }
@@ -1066,7 +1118,9 @@ enum PreparedInput {
     Read(ApiQuery<ReadQuery>),
     Remove(ApiQuery<RemoveQuery>),
     Restore(ApiJson<RestoreRequest>),
+    ReviewDate(ApiJson<marks::ReviewDateRequest>),
     Rule(ApiJson<rules::RuleRequest>),
+    UpToDate(ApiJson<marks::UpToDateRequest>),
 }
 
 fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
@@ -1076,8 +1130,10 @@ fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
             "history" => Some((prefix, EntryOperation::History)),
             "not-me" => Some((prefix, EntryOperation::NotMe)),
             "restore" => Some((prefix, EntryOperation::Restore)),
+            "review-date" => Some((prefix, EntryOperation::ReviewDate)),
             "move" => Some((prefix, EntryOperation::Move)),
             "rule" => Some((prefix, EntryOperation::Rule)),
+            "up-to-date" => Some((prefix, EntryOperation::UpToDate)),
             _ => None,
         })
 }
@@ -1093,7 +1149,9 @@ fn call_operation(action: EntryAction, has_version: bool) -> CallOperation {
         EntryAction::NotMe => CallOperation::Write(WriteOperation::NotMeKnowledge),
         EntryAction::Remove => CallOperation::Write(WriteOperation::DeleteKnowledgeEntry),
         EntryAction::Restore => CallOperation::Write(WriteOperation::RollBackKnowledgeEntry),
+        EntryAction::ReviewDate => CallOperation::Write(WriteOperation::ReviewDateKnowledge),
         EntryAction::Rule => CallOperation::Write(WriteOperation::RuleKnowledge),
+        EntryAction::UpToDate => CallOperation::Write(WriteOperation::UpToDateKnowledge),
     }
 }
 
@@ -1147,8 +1205,16 @@ async fn prepare_input<S: WebApiState>(
             PreparedInput::Restore(ApiJson::from_request(request, state).await?),
             false,
         )),
+        EntryAction::ReviewDate => Ok((
+            PreparedInput::ReviewDate(ApiJson::from_request(request, state).await?),
+            false,
+        )),
         EntryAction::Rule => Ok((
             PreparedInput::Rule(ApiJson::from_request(request, state).await?),
+            false,
+        )),
+        EntryAction::UpToDate => Ok((
+            PreparedInput::UpToDate(ApiJson::from_request(request, state).await?),
             false,
         )),
         EntryAction::NotMe => Ok((
@@ -1212,6 +1278,22 @@ async fn dispatch_entry<S: WebApiState>(
     }
     let (prepared, has_version) =
         prepare_input(&state, primary_action, secondary_action, request).await?;
+    // Marking several entries up to date lets a later item succeed when the first entry is missing.
+    if let (Some(EntryAction::UpToDate), Some((prefix, _))) =
+        (secondary_action, suffix_pair(&entry_path.entry))
+    {
+        let path = EntryPath {
+            space: entry_path.space,
+            entry: prefix.to_owned(),
+        };
+        return execute_operation(
+            state,
+            caller,
+            (path, EntryAction::UpToDate),
+            (prepared, key),
+        )
+        .await;
+    }
     let (path, operation) = resolve_operation(
         &state,
         &caller,
@@ -1278,8 +1360,18 @@ async fn execute_operation<S: WebApiState>(
                 .await?
                 .into_response())
         }
+        (EntryAction::ReviewDate, PreparedInput::ReviewDate(body)) => {
+            Ok(review_date(state_extract, caller, path, key, body)
+                .await?
+                .into_response())
+        }
         (EntryAction::Rule, PreparedInput::Rule(body)) => {
             Ok(rule(state_extract, caller, path, key, body)
+                .await?
+                .into_response())
+        }
+        (EntryAction::UpToDate, PreparedInput::UpToDate(body)) => {
+            Ok(up_to_date(state_extract, caller, path, key, body)
                 .await?
                 .into_response())
         }
