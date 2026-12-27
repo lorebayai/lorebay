@@ -178,7 +178,8 @@ async function TasksPage({
   if (result.kind === "failed")
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
-  const { namespace, space, query, answer, navigation, readAt } = result.value;
+  const { namespace, space, closed, query, answer, navigation, readAt } =
+    result.value;
   const { chosenPerson, unopened, moreUnopened, discovery } = result.value;
   const locale = await getLocale();
   redirectToCurrentSpace(address, "tasks", await params, space);
@@ -213,10 +214,11 @@ async function TasksPage({
             ),
           )
         }
+        readOnly={Boolean(closed)}
         canConnect={
           namespace.permissions.has("write_content") &&
           space.role !== "viewer" &&
-          space.state !== "archived"
+          !closed
         }
       />
     </>

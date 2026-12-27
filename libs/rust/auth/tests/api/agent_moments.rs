@@ -566,6 +566,7 @@ async fn own_agent_work(auth: &AuthState, agent: &Caller) -> Result<(String, Str
         .headline(Some("Done".into()))
         .build();
     let input = TaskFinishInput {
+        spend: None,
         title: None,
         result: Some(TaskResultInput::try_new(result)?),
         review: None,

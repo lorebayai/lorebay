@@ -817,7 +817,10 @@ impl ControlOperation for MemberChange {
             if matches!(self, Self::Change) && held.is_none() {
                 return Ok(Verdict::Gone {
                     cause: SpaceMemberError::NotFound.code(),
-                    words: message!(messages, "work-end-target-gone").english(),
+                    words: crate::StoredReason::coded(
+                        "work_end.target_gone",
+                        message!(messages, "work-end-target-gone"),
+                    ),
                 });
             }
             // Named as stored, like the Approval's own words.

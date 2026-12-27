@@ -86,10 +86,12 @@ async function readSpaceMembers(
   }
 
   const personal = page.namespace.kind === "personal";
-  const availableRoles = addRolesFor(page.space.role, {
-    personal,
-    adders: page.space.settings?.adders,
-  });
+  const availableRoles = page.closed
+    ? undefined
+    : addRolesFor(page.space.role, {
+        personal,
+        adders: page.space.settings?.adders,
+      });
   const spaceScope = {
     namespace: page.namespace.slug,
     space: page.space.slug,
@@ -212,7 +214,7 @@ async function SpaceMembersPage({
           id: space.id,
           slug: space.slug,
           name: space.name,
-          held: space.held ?? false,
+          closed: result.value.closed,
           holdSentence: space.hold?.sentence,
           visibility:
             space.visibility === "private"
@@ -239,8 +241,14 @@ async function SpaceMembersPage({
             : undefined
         }
         spaceBanner={host.slots.spaceBanner?.(ctx)}
-        addPeopleOutside={host.slots.addPeopleOutside?.(ctx)}
-        spaceMembersEnd={host.slots.spaceMembersEnd?.(ctx)}
+        addPeopleOutside={
+          result.value.closed ? undefined : host.slots.addPeopleOutside?.(ctx)
+        }
+        spaceMembersEnd={
+          result.value.closed === "archived"
+            ? undefined
+            : host.slots.spaceMembersEnd?.(ctx)
+        }
         personalSpaceLineEnd={host.slots.personalSpaceLineEnd?.(ctx)}
       />
     </>

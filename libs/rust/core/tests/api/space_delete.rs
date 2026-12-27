@@ -847,6 +847,14 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
 
 async fn seed_round(f: &Fixture, at: PursuitTarget<'_>) {
     let round = NewRound {
+        spend: Some(
+            lorebay_core::SpendInput::builder()
+                .amount(Some(12.0))
+                .unit(Some("usd".to_owned()))
+                .basis(Some("metered".to_owned()))
+                .as_of(Some("2026-01-01T00:00:00Z".to_owned()))
+                .build(),
+        ),
         headline: "Checked launch steps".into(),
         decisions: vec![DecisionInput::builder().choice("Hold launch email").build()],
         found: vec![NewRoundFound {

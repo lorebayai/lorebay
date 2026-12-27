@@ -383,6 +383,7 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
                         &fixture.agent,
                         target(&task),
                         TaskFinishInput {
+                            spend: None,
                             title: None,
                             result: Some(TaskResultInput::try_new(
                                 TaskResultDraft::builder()
@@ -402,6 +403,7 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
                         &fixture.agent,
                         target(&task),
                         TaskFinishInput {
+                            spend: None,
                             title: None,
                             result: None,
                             review: None,
@@ -657,6 +659,7 @@ async fn nonholding_asks(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> 
                         &fixture.agent,
                         target(&task),
                         TaskFinishInput {
+                            spend: None,
                             title: None,
                             result: Some(TaskResultInput::try_new(
                                 TaskResultDraft::builder()
@@ -2557,6 +2560,7 @@ async fn finish_task_rewriting_result_keeps_questions_answerable_and_dismissable
 async fn finished_questions(fixture: &Fixture) -> anyhow::Result<()> {
     let (task, q1, q2) = draft_and_ask_questions(fixture).await?;
     let done = TaskFinishInput {
+        spend: None,
         title: None,
         result: Some(TaskResultInput::try_new(
             TaskResultDraft::builder()
@@ -2726,6 +2730,7 @@ async fn departure_withdraws_finished(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     let done = TaskFinishInput {
+        spend: None,
         title: None,
         result: Some(TaskResultInput::try_new(
             TaskResultDraft::builder()

@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{Event, RecordRef};
 use sea_orm::Set;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::notification::ActiveModel;
@@ -9,6 +10,8 @@ use crate::{EventPolicy, NotificationObject, NotificationRefs, NotificationType}
 
 use super::Recipient;
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct Projection {
     pub(super) type_key: String,
     pub(super) agent_id: Option<Uuid>,

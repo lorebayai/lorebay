@@ -121,6 +121,7 @@ interface TasksListCommonProps extends SceneNavigation {
     | "offline-empty"
     | "unknown"
     | "no-access";
+  readOnly?: boolean;
   blockedReason?: string;
   readOnlyNotice?: ReactNode;
   spaceBanner?: ReactNode;
@@ -867,6 +868,7 @@ function ScopedTasksList(props: TasksListViewProps) {
 
   const unavailable =
     state !== "ready" ||
+    props.readOnly ||
     !!blockedReason ||
     !navigation.permissions?.has("write_content");
   const canOpen = (key: string) =>
