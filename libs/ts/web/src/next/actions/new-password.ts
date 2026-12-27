@@ -62,10 +62,7 @@ export async function newPasswordAction(
   if (!mode) return { ok: false, code: "unavailable", key: previous?.key };
   const input = await passwordPair(form, mode);
   if (!input.success)
-    return {
-      ...validationFailure(input.error, await getLocale()),
-      key: previous?.key,
-    };
+    return { ...validationFailure(input.error), key: previous?.key };
   const result = await savePassword(
     form,
     input.data.password,
@@ -92,10 +89,7 @@ export async function recoveryLinkAction(
     return { ok: false, code: "unavailable", key: previous?.key };
   const input = await passwordPair(form, mode);
   if (!input.success)
-    return {
-      ...validationFailure(input.error, await getLocale()),
-      key: previous?.key,
-    };
+    return { ...validationFailure(input.error), key: previous?.key };
 
   // A refused password leaves the link used, so an earlier press's session serves again.
   let opened: readonly CookieChange[] | undefined = heldRecovery(

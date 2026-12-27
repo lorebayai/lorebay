@@ -42,11 +42,13 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
   const access = await gate("setup_link");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
+  const holdsCode =
+    url.searchParams.has("code") || url.searchParams.has("email");
   const code = readSetupCode(url.searchParams);
   const signInHref = access.viewer ? undefined : entryAddress("sign_in");
   if (!code)
     return (
-      <SignedOutLanguage show={!access.viewer}>
+      <SignedOutLanguage show={!access.viewer} holdsCode={holdsCode}>
         <SetupLinkRefused state="ended" signInHref={signInHref} />
       </SignedOutLanguage>
     );
@@ -81,7 +83,7 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
       />
     );
   return (
-    <SignedOutLanguage show holdsCode>
+    <SignedOutLanguage show holdsCode={holdsCode}>
       {body}
     </SignedOutLanguage>
   );

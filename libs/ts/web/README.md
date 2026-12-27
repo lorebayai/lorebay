@@ -24,7 +24,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 | Address | Page export |
 | --- | --- |
 | `/sign-in?next=…` | `sign-in` |
-| `/sign-in/second-step` | `second-step` |
+| `/sign-in/second-step` | `second-step` (plus `GET /sign-in/second-step/done` from `@lorebay/web/next/handlers/second-step-done`) |
 | `/sign-in/username` | `sign-in-username` |
 | `/sign-in/download?next=…` | `sign-in-download` |
 | `/sign-in/code?code=…` | `cli-code` |

@@ -7,6 +7,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
 } from "react";
 import type { Capabilities } from "../../api/discovery";
 import { languageVendorCodes } from "../../language-options";
@@ -116,8 +119,24 @@ type BotCheckProps = {
 
 export function BotCheck(props: BotCheckProps) {
   const locale = useLocale();
-  // Remounting resets widget state, timers, and held presses when the page language changes.
-  return <BotCheckWidget key={locale} {...props} locale={locale} />;
+  const [waiting, setWaiting] = useState<{ answer: unknown }>();
+  const heldRef = useRef<HeldPress>(null);
+  const drop = useCallback(() => {
+    heldRef.current = null;
+    setWaiting(undefined);
+  }, []);
+  // Remounting resets widget state and timers while keeping a held press across locale switches.
+  return (
+    <BotCheckWidget
+      key={locale}
+      {...props}
+      locale={locale}
+      waiting={waiting}
+      setWaiting={setWaiting}
+      heldRef={heldRef}
+      drop={drop}
+    />
+  );
 }
 
 function BotCheckWidget({
@@ -129,7 +148,17 @@ function BotCheckWidget({
   onChallenge,
   onFail,
   locale,
-}: BotCheckProps & { locale: string }) {
+  waiting,
+  setWaiting,
+  heldRef,
+  drop,
+}: BotCheckProps & {
+  locale: string;
+  waiting: { answer: unknown } | undefined;
+  setWaiting: Dispatch<SetStateAction<{ answer: unknown } | undefined>>;
+  heldRef: RefObject<HeldPress | null>;
+  drop: () => void;
+}) {
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -141,12 +170,6 @@ function BotCheckWidget({
     asking?: boolean;
   }>();
   const [interactive, setInteractive] = useState<{ answer: unknown }>();
-  const [waiting, setWaiting] = useState<{ answer: unknown }>();
-  const held = useRef<HeldPress>(null);
-  const drop = useCallback(() => {
-    held.current = null;
-    setWaiting(undefined);
-  }, []);
 
   const { nonce, softNavigation = false } = delivery ?? {};
 
@@ -290,26 +313,37 @@ function BotCheckWidget({
           : undefined,
         hold: running
           ? (form, submitter) => {
-              held.current = { answer, form, submitter };
+              heldRef.current = { answer, form, submitter };
               setWaiting({ answer });
               setSettled({ answer });
             }
           : undefined,
       },
     );
-  }, [answer, canRun, drop, failed, onChallenge, onFail, running, state]);
+  }, [
+    answer,
+    canRun,
+    drop,
+    failed,
+    heldRef,
+    onChallenge,
+    onFail,
+    running,
+    setWaiting,
+    state,
+  ]);
 
   useLayoutEffect(() => {
-    const press = held.current;
+    const press = heldRef.current;
     if (!press || press.answer !== answer) return;
     // No press is kept for a box to tick: it goes as it is, and is refused with Try again.
     if (!passed && interactive?.answer !== answer) return;
-    held.current = null;
+    heldRef.current = null;
     // The page learns the new state in this commit; until then "Send it again" is not a submit button.
     queueMicrotask(() => {
       if (press.form.isConnected) press.form.requestSubmit(press.submitter);
     });
-  }, [answer, interactive, passed, waiting]);
+  }, [answer, heldRef, interactive, passed, waiting]);
 
   useLayoutEffect(
     () => () => {

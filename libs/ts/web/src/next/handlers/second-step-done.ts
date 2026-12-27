@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { NextResponse } from "next/server";
 
+import { readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gate, withEndedNotice } from "../../server/gate";
 import { languageCookie } from "../../server/locale";
@@ -21,13 +22,15 @@ export async function GET(request: Request): Promise<Response> {
     if (access.kind === "notice" || !access.viewer) {
       const target =
         access.kind === "notice"
-          ? new URL(access.address, host.bases.web)
+          ? new URL(entryAddress("second_step", next))
           : await withEndedNotice(signInAddress(next));
       const response = NextResponse.redirect(target, { status: 303 });
       response.headers.set("Location", target.href);
       response.headers.set("Cache-Control", privateHeaders["Cache-Control"]);
       return response;
     }
+    if (!(await readDiscovery()).capabilities.account.includes("second_step"))
+      return new NextResponse(null, { status: 404, headers: privateHeaders });
     const step = await host.auth.resumeSecondStep();
     const target =
       step === "next"

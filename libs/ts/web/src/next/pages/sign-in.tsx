@@ -1,9 +1,16 @@
 import { host } from "@host";
+import { headers } from "next/headers";
 import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
+import {
+  appearanceHeader,
+  type AppearanceSnapshot,
+} from "../../server/appearance";
+import { WebApiError } from "../../server/caller";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
-import { gate } from "../../server/gate";
+import { gate, getAcceptedViewer } from "../../server/gate";
+import { refusesSignIn, type Viewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { signInAction } from "../actions/sign-in";
 import {
@@ -46,6 +53,21 @@ function exportAsking(
     return "download";
 }
 
+async function showsLanguagePicker(viewer: Viewer | null): Promise<boolean> {
+  if (!viewer) return true;
+  const header = (await headers()).get(appearanceHeader);
+  if (header) {
+    const snapshot = JSON.parse(
+      decodeURIComponent(header),
+    ) as AppearanceSnapshot;
+    if (snapshot.viewerId === viewer.userId && "refusal" in snapshot) {
+      const { status, code, kind } = snapshot.refusal;
+      if (refusesSignIn(new WebApiError(status, code, kind))) return true;
+    }
+  }
+  return !(await getAcceptedViewer());
+}
+
 const Page = withAuthPageRetry(async function SignInPage() {
   const access = await gate("sign_in");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
@@ -59,7 +81,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
   const { bot_check: config } = discovery.capabilities;
   const botCheck = await documentBotCheck(methods.password ? config : null);
   return (
-    <SignedOutLanguage show={!access.viewer}>
+    <SignedOutLanguage show={await showsLanguagePicker(access.viewer)}>
       <SignInClient
         action={signInAction.bind(null, next, fresh)}
         entry={{ returnTo: next }}

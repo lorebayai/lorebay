@@ -29,7 +29,6 @@ export const validation = {
 export type FieldRefusal = {
   messageKey?: WebMessageKey;
   detail?: string;
-  detailLocale?: string;
   /** True when the refusal repeats the field's rule hint without comparing translated text. */
   isRule?: boolean;
 };

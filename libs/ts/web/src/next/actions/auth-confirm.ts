@@ -62,8 +62,7 @@ export async function confirmAuthAction(
     name: name ?? "",
     password: formText(form, "password") ?? "",
   });
-  if (!account.success)
-    return { ...validationFailure(account.error, locale), draft };
+  if (!account.success) return { ...validationFailure(account.error), draft };
   const languages = await signInLanguages();
   const result = await localAuthAction(
     () =>

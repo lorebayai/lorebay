@@ -3,10 +3,12 @@ import "server-only";
 import { z } from "zod";
 
 import {
+  changeAppearance,
   changePassword,
   createAccount,
   createSession,
   createRecoveryLink,
+  getAppearance,
   resendConfirmation,
 } from "../api/accounts";
 import type { Endpoint } from "../api/endpoint";
@@ -174,7 +176,13 @@ export type AuthRefusal = {
 
 /** An account flow's sign-in, next page, or refusal to show on the form. */
 export type AuthAnswer =
-  | { kind: "signed_in"; changes: CookieChanges; next: string }
+  | {
+      kind: "signed_in";
+      changes: CookieChanges;
+      next: string;
+      /** Set when a post-setup language save failed, so the signed-out cookie stays. */
+      keepLanguage?: boolean;
+    }
   | ({ kind: "next_page"; address: string; changes?: CookieChanges } & (
       | { page: "second_step" | "username" | "oidc" | "hosted" }
       | { page: "check_email"; signUp?: string }
@@ -345,6 +353,26 @@ function recoveryRefusal(error: unknown): AuthRefusal {
   };
 }
 
+/** Saves the cookie language after a setup flow opens a session; returns true to keep the cookie on failure. */
+async function adoptSetupLanguage(
+  accessToken: string | undefined,
+  languages: SignInLanguages | undefined,
+): Promise<boolean> {
+  if (!languages?.language || !accessToken) return false;
+  try {
+    const appearance = await call(getAppearance, {}, { token: accessToken });
+    if (appearance.language !== null) return false;
+    await call(
+      changeAppearance,
+      { language: languages.language },
+      { token: accessToken, idempotencyKey: newIdempotencyKey() },
+    );
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** Sets the password of the account a setup link names, which also signs this browser in. */
 async function setUpPassword({
   code,
@@ -355,7 +383,7 @@ async function setUpPassword({
     try {
       return await call(
         changePassword,
-        { password, code, ...languageFields(languages) },
+        { password, code },
         {
           token: null,
           idempotencyKey: newIdempotencyKey(),
@@ -367,7 +395,11 @@ async function setUpPassword({
     }
   });
   if ("kind" in result) return result;
-  return signedIn(result.session ?? {}, change, undefined);
+  const keepLanguage = await adoptSetupLanguage(
+    result.session?.access_token,
+    languages,
+  );
+  return signedIn(result.session ?? {}, change, undefined, keepLanguage);
 }
 
 /** Auth adapter for self-hosted `lorebayd` deployments. */
@@ -426,7 +458,6 @@ export const ossAuth: WebAuth = {
             bot_check: form.botCheck,
             code: setup?.code,
             replaces: form.replaces,
-            ...languageFields(form.languages),
           },
           { token: null, idempotencyKey: newIdempotencyKey() },
         ),
@@ -444,7 +475,11 @@ export const ossAuth: WebAuth = {
           signUp: result.sign_up,
         };
       }
-      return signedIn(result, change, form.next);
+      const keepLanguage = await adoptSetupLanguage(
+        result.access_token,
+        form.languages,
+      );
+      return signedIn(result, change, form.next, keepLanguage);
     } catch (error) {
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
@@ -587,6 +622,7 @@ function signedIn(
   >,
   change: CookieChange | null,
   next: string | undefined,
+  keepLanguage = false,
 ): AuthAnswer {
   const expiresAt =
     result.expires_at === undefined
@@ -612,5 +648,6 @@ function signedIn(
       headers: {},
     },
     next: safeNext(next, getConfig().bases.web),
+    ...(keepLanguage && { keepLanguage: true }),
   };
 }

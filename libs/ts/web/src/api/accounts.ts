@@ -245,7 +245,6 @@ export const createAccount = {
     bot_check: z.string().optional(),
     code: z.string().optional(),
     replaces: z.string().optional(),
-    ...sessionLanguageFields,
   }),
   answer: z.object({
     email: z.string(),
@@ -290,7 +289,6 @@ export const changePassword = {
     password: z.string(),
     code: z.string().optional(),
     recovery_reference: z.string().optional(),
-    ...sessionLanguageFields,
   }),
   answer: z.object({
     outcome: done,

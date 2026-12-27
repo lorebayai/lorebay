@@ -643,6 +643,18 @@ export function NewAccountNotice({ children }: { children?: ReactNode }) {
   ) : null;
 }
 
+function combineFooter(footer: ReactNode, language: ReactNode) {
+  if (footer == null && language == null) return undefined;
+  return (
+    <>
+      {footer}
+      {language != null && (
+        <div className={styles.languageFooter}>{language}</div>
+      )}
+    </>
+  );
+}
+
 export function AccountAuthPanel({
   title,
   description,
@@ -703,15 +715,7 @@ export function AccountAuthPanel({
   const needsCheck = challenge !== undefined && showsCheckNotice(challenge);
   const alertFirst = noticeBeforeProviders || needsCheck || !providers;
   const disabled = busy !== undefined || offline || submitDisabled;
-  const combinedFooter =
-    footer != null || language != null ? (
-      <>
-        {footer}
-        {language != null && (
-          <div className={styles.languageFooter}>{language}</div>
-        )}
-      </>
-    ) : undefined;
+  const combinedFooter = combineFooter(footer, language);
   const alert = (
     <AccountAlert
       notice={challengeNotice(challenge, {
@@ -778,15 +782,7 @@ export function AccountFocused({
   ...props
 }: Omit<ComponentProps<typeof FocusedPage>, "brand" | "fullScreen">) {
   const language = useContext(LanguageSlotContext);
-  const combinedFooter =
-    footer != null || language != null ? (
-      <>
-        {footer}
-        {language != null && (
-          <div className={styles.languageFooter}>{language}</div>
-        )}
-      </>
-    ) : undefined;
+  const combinedFooter = combineFooter(footer, language);
   return (
     <FocusedPage
       {...props}
