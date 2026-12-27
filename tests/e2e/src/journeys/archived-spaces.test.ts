@@ -59,8 +59,9 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   if (test.needs("surface.space_pages")) {
     const directory = owner.page.url();
     await openSpace.click();
+    const section = test.needs("surface.overview") ? "Overview" : "Tasks";
     await expect(
-      owner.page.getByRole("link", { name: "Overview", exact: true }).first(),
+      owner.page.getByRole("link", { name: section, exact: true }).first(),
     ).toBeVisible();
     if (test.needs("surface.space_settings")) {
       await expect(
@@ -85,6 +86,66 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
     .getByRole("option", { name: "All visibility", exact: true })
     .click();
   await expect(row()).toBeVisible();
+});
+
+test("web/spaces/spaces: Restore again after a lost reply and a new archive", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+      "surface.space_settings",
+    ))
+  )
+    return;
+
+  const owner = await signIn(org, personAt(org, 0));
+  const space = await spaceWith(owner, "Handoff notes");
+  const archiveSpace = async () =>
+    cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await archiveSpace();
+  const settings = at(
+    org.web ?? discovery.bases.web,
+    `${org.slug}/${space.slug}/settings`,
+  );
+  // Keep the first archive on screen until the retry reads the newer one.
+  await owner.page.route("**/web/live?*", () => {});
+  await owner.page.goto(settings.href);
+  const restore = owner.page.getByRole("button", {
+    name: "Restore",
+    exact: true,
+  });
+  const submitted: string[] = [];
+  await owner.page.route(
+    (url) => url.pathname === settings.pathname,
+    async (route) => {
+      const request = route.request();
+      if (request.method() !== "POST") return route.continue();
+      submitted.push(request.postData() ?? "");
+      if (submitted.length !== 1) return route.continue();
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await archiveSpace();
+      await route.abort("connectionreset");
+    },
+  );
+  await restore.click();
+  await expect.poll(() => submitted.length).toBe(1);
+  await expect(restore).toBeEnabled();
+  await restore.click();
+  await expect.poll(() => submitted.length).toBe(2);
+  expect(submitted[0]).toBe(submitted[1]);
+  await expect(restore).toBeEnabled();
+  await restore.click();
+  await expect(restore).toHaveCount(0);
+  expect(submitted).toHaveLength(3);
+  expect(submitted[2]).not.toBe(submitted[1]);
 });
 
 test("web/spaces/spaces: Read Members and restore the space from its archive banner", async ({
