@@ -1,7 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useRef, type ReactNode } from "react";
+import { useRef } from "react";
+import { Button } from "../../primitives/button";
 import { CopyButton } from "../../primitives/copy-button";
 import { cx } from "../../styles/cx";
 import css from "./unsent-words.module.css";
@@ -11,8 +12,8 @@ export type UnsentWordsProps = {
   words: string;
   /** Optional question label when more than one unsent answer is shown. */
   title?: string;
-  /** Optional secondary control shown beside Copy. */
-  action?: ReactNode;
+  /** Optional dismiss handler shown beside Copy. */
+  onDismiss?: () => void;
   phone?: boolean;
   className?: string;
 };
@@ -21,7 +22,7 @@ export type UnsentWordsProps = {
 export function UnsentWords({
   words,
   title,
-  action,
+  onDismiss,
   phone,
   className,
 }: UnsentWordsProps) {
@@ -50,7 +51,15 @@ export function UnsentWords({
           size={phone ? "touch" : "sm"}
           variant="secondary"
         />
-        {action}
+        {onDismiss && (
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "sm"}
+            onClick={onDismiss}
+          >
+            {t("ui.patterns.unsentWords.dismiss")}
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -195,6 +195,7 @@
     "done": "Done"
   },
   "unsentWords": {
-    "notSent": "Not sent from this page"
+    "notSent": "Not sent from this page",
+    "dismiss": "Dismiss"
   }
 }
