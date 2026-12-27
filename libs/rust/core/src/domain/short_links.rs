@@ -34,8 +34,8 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState,
-    ListedSpace, PersonRequestError, SHORT_LINKS_SURFACE, Space, SpaceAccessError, SpaceError,
-    SpaceNamespace, TargetKind, TenantKind, WriteOperation,
+    ListedSpace, OperationHandle, PersonRequestError, SHORT_LINKS_SURFACE, Space, SpaceAccessError,
+    SpaceError, SpaceNamespace, TargetKind, TenantKind, WriteOperation,
 };
 
 /// Detail string returned for every unknown, foreign, hand-off or unreadable link.
@@ -820,9 +820,9 @@ fn link_read_error(code: &str, error: anyhow::Error) -> LinkReadError {
 
 enum ReadOutcome {
     Found(Value),
+    NotFound,
     /// Missing space membership from an authorized read, carrying the space ID.
     NotMember(String),
-    NotFound,
 }
 
 /// Reads a record short link for a verified browser navigation expecting `expected`.
@@ -960,6 +960,22 @@ async fn read_knowledge_or_miss(
     Ok(ReadOutcome::Found(value))
 }
 
+async fn request_space_or_not_found(
+    handle: OperationHandle<'_>,
+    tenant_id: &str,
+    request_id: &str,
+) -> Result<ReadOutcome, PersonRequestError> {
+    let space = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .space_of(tenant_id, request_id)
+        .await?;
+    Ok(match space {
+        Some(id) => ReadOutcome::NotMember(id.to_string()),
+        None => ReadOutcome::NotFound,
+    })
+}
+
 async fn read_request_or_miss(
     state: &LibraryState,
     reader: &Caller,
@@ -968,25 +984,18 @@ async fn read_request_or_miss(
     let target = CallTarget::Object(TargetKind::Request, request_id);
     let result: Result<ReadOutcome, PersonRequestError> = state
         .run_read(reader, "get_link", target, async |handle| {
-            let (request, space) =
-                match read_request_in_tenant((handle, state), reader, request_id).await {
-                    Ok(pair) => pair,
-                    Err(PersonRequestError::Access(SpaceAccessError::NotFound)) => {
-                        let space = PersonRequestRepository::builder()
-                            .connection(handle.transaction())
-                            .build()
-                            .space_of(&reader.tenant_id, request_id)
-                            .await?;
-                        return Ok(match space {
-                            Some(id) => ReadOutcome::NotMember(id.to_string()),
-                            None => ReadOutcome::NotFound,
-                        });
-                    }
-                    Err(PersonRequestError::NotFound | PersonRequestError::Caller(_)) => {
-                        return Ok(ReadOutcome::NotFound);
-                    }
-                    Err(error) => return Err(error),
-                };
+            let (request, space) = match read_request_in_tenant((handle, state), reader, request_id)
+                .await
+            {
+                Ok(pair) => pair,
+                Err(PersonRequestError::Access(SpaceAccessError::NotFound)) => {
+                    return request_space_or_not_found(handle, &reader.tenant_id, request_id).await;
+                }
+                Err(PersonRequestError::NotFound | PersonRequestError::Caller(_)) => {
+                    return Ok(ReadOutcome::NotFound);
+                }
+                Err(error) => return Err(error),
+            };
             if let Some(identity) = &space {
                 match check_space(
                     OperationAccess::Read(handle),

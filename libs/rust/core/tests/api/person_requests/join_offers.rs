@@ -199,6 +199,8 @@ async fn check_outside_request(fixture: &Fixture) {
         .await
         .unwrap();
     assert_eq!(direct["kind"], "request");
+    assert_eq!(direct["id"], id);
+    assert!(direct["space"].is_null());
     assert!(direct.get("join_offer").is_none());
     let refused = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {

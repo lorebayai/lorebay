@@ -262,42 +262,48 @@ async fn get_link_hides_request_of_archived_space_from_its_agent() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn get_link_hides_approved_agent_join_from_removed_lead() {
-    let server = two_people().await;
-    let alice = server.tokens().await;
-    create_space(&server, &alice, "Team").await;
+async fn setup_agent_join_lead(server: &Server, alice: &Value) -> (String, String) {
+    create_space(server, alice, "Team").await;
     let gate = request(
-        &server,
-        &alice,
+        server,
+        alice,
         Method::PATCH,
         &namespace_space_path("team"),
         json!({"agent_ok":true}),
     )
     .await;
     assert_eq!(gate.status(), StatusCode::OK);
-    let bob_login = login(&server, "bob").await;
-    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
     let add_bob = format!("{}/members", namespace_space_path("team"));
     let added = request(
-        &server,
-        &alice,
+        server,
+        alice,
         Method::POST,
         &add_bob,
         json!({"person":"bob","role":"admin"}),
     )
     .await;
     assert_eq!(added.status(), StatusCode::CREATED);
-    pending_member_join(&server, &alice, "Newcomer").await;
-    let rows = list(&server, &alice, &requests_path()).await;
+    pending_member_join(server, alice, "Newcomer").await;
+    let rows = list(server, alice, &requests_path()).await;
     let join = rows
         .as_array()
         .unwrap()
         .iter()
         .find(|row| row["agent_join"].is_object())
         .unwrap();
-    let req_id = join["id"].as_str().unwrap();
-    let tok = token(&join["short_link"]);
+    (
+        join["id"].as_str().unwrap().to_owned(),
+        token(&join["short_link"]).to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn get_link_hides_approved_agent_join_from_removed_lead() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let (req_id, tok) = setup_agent_join_lead(&server, &alice).await;
+    let bob_login = login(&server, "bob").await;
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
     let approve = format!("{}/requests/{req_id}/approve", namespace_space_path("team"));
     let approved = browser_request(&server, &bob_browser, Method::POST, &approve)
         .json(&json!({}))
@@ -326,10 +332,10 @@ async fn get_link_hides_approved_agent_join_from_removed_lead() {
     )
     .await;
     assert_eq!(renamed.status(), StatusCode::OK);
-    assert_answers_as_unknown(&server, &bob_login, tok).await;
+    assert_answers_as_unknown(&server, &bob_login, &tok).await;
     let query = "?expect=r&offer_join=true";
     assert_eq!(
-        browser_link_answer(&server, &bob_browser, tok, query).await,
+        browser_link_answer(&server, &bob_browser, &tok, query).await,
         browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
     );
     server.stop().await;

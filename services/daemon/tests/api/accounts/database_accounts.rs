@@ -182,7 +182,6 @@ pub(crate) async fn sign_in_ren(server: &Server) -> Response {
         .unwrap()
 }
 
-/// Signs Ren up through a setup link and joins them to Team; answers the browser session and person ID.
 pub(crate) async fn sign_up_outsider(server: &Server) -> Value {
     let link = seed_link(server, "team").await;
     let response = create_account(server, Some(&link.code)).await;
@@ -190,6 +189,7 @@ pub(crate) async fn sign_up_outsider(server: &Server) -> Value {
     response.json().await.unwrap()
 }
 
+/// Signs Ren up through a setup link and joins them to Team; answers the browser session and person ID.
 pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
     use crate::helpers::namespace_path;
 
