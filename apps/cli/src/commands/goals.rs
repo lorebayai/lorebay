@@ -14,9 +14,10 @@ use crate::args::{
     GoalSet, GoalSpendOptions, OutputMode, Page,
 };
 use crate::constants::{
-    CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, VALIDATION_FAILED,
+    CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
+    VALIDATION_FAILED,
 };
-use crate::credentials::{Store, WriteTarget};
+use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
@@ -840,6 +841,15 @@ async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Ou
         "note": options.note, "wording_version": options.wording_version});
     let path = space.path(&[GOALS, &goal, "checks", &options.check, "findings"])?;
     let body = if let Some(file_path) = options.file {
+        if matches!(space.session.sign_in.credential, Credential::Agent(_)) {
+            return Err(Failure::server(json!({
+                "code": VALIDATION_FAILED,
+                "detail": "Only a person can attach a file.",
+                "errors": [{"field": "file", "code": "invalid", "detail": "Only a person can attach a file."}],
+                "status": 422,
+                "exit_code": USAGE_EXIT,
+            })));
+        }
         check_with_file(
             store,
             &space,

@@ -9,9 +9,10 @@ use tempfile::NamedTempFile;
 use url::form_urlencoded;
 
 use crate::addressing::Space;
+use crate::agent_shell;
 use crate::args::{AgentFileCommand, OutputMode, Page};
 use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
-use crate::credentials::{Store, WriteTarget};
+use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Field, Fields, Outcome};
@@ -44,6 +45,9 @@ pub(super) async fn run(
         }
         AgentFileCommand::Remove { space, file, yes } => {
             let (space, file, _) = locate(store, space.as_deref(), &file).await?;
+            if let Credential::Agent(agent) = &space.session.sign_in.credential {
+                return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
+            }
             remove(&space, store, &file, (yes, mode)).await
         }
         AgentFileCommand::Show { space, file } => {
