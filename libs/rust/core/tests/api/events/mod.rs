@@ -44,8 +44,8 @@ use self::harness::{
 use super::agent_file_stores::support::StoresRecorded;
 use super::helpers::{
     Fixture, Gates, RefuseRead, RefuseReadForPerson, SPACE, TestCallerResolver, add_test_comment,
-    complete_registered_file, delete_file_version, org_member, page, put, state, target,
-    wait_for_events, with_postgres, with_sqlite,
+    complete_registered_file, delete_file_version, org_member, page, put,
+    register as register_file, state, target, wait_for_events, with_postgres, with_sqlite,
 };
 
 pub(crate) use self::harness::{WAIT, eventually};
@@ -281,8 +281,7 @@ async fn read_replayed_file(
 }
 
 async fn store_replay_file(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {
-    let store =
-        super::helpers::register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
+    let store = register_file(&fixture.state, &fixture.streams, &fixture.agent, task).await;
     put(fixture, &store, b"result").await;
     complete_registered_file(&fixture.state, &fixture.streams, &fixture.agent, &store).await;
     store

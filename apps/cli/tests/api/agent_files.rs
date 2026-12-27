@@ -15,7 +15,7 @@ use crate::helpers::{
     body, create, create_task, file_key, list_items, output_args, space_path,
     task_with_agent_files,
 };
-use crate::network::Proxy;
+use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, Proxy};
 
 #[tokio::test]
 async fn agent_file_download_saves_authenticated_uploaded_bytes() {
@@ -936,6 +936,10 @@ async fn open_deleted_file_versions_uses_newest_kept_version() {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Completed upload fixtures must include the file keys and links used by this scenario."
+)]
 async fn assert_deleted_cli_links(
     server: &Server,
     (space, file): (&str, &Value),
@@ -968,6 +972,10 @@ async fn assert_deleted_cli_links(
     assert_kept_cli_links(server, (space, file), current).await;
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Completed upload fixtures must include the file keys and links used by this scenario."
+)]
 async fn assert_kept_cli_links(server: &Server, (space, file): (&str, &Value), current: i64) {
     for link in [
         &format!(
@@ -990,6 +998,10 @@ async fn assert_kept_cli_links(server: &Server, (space, file): (&str, &Value), c
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Completed upload fixtures must include the file keys and links used by this scenario."
+)]
 async fn delete_link_version(server: &Server, space: &str, file: &Value, version: i64) {
     let output = server
         .run(&[
@@ -1019,10 +1031,9 @@ async fn file_delete_refuses_success_without_preview() {
     let task =
         task_with_agent_files(server, &space, &agent, "Release report", "Report ready").await;
     let file = &task["files"][0];
-    proxy.fault.store(
-        crate::network::FILE_DELETE_WITHOUT_PREVIEW,
-        Ordering::SeqCst,
-    );
+    proxy
+        .fault
+        .store(FILE_DELETE_WITHOUT_PREVIEW, Ordering::SeqCst);
     let output = server
         .run(&[
             "file",
