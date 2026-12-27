@@ -67,9 +67,8 @@ async fn returned_history(fixture: &Fixture) {
     let figure = read_returned_failed(&state, &fixture.person, space, (Some("UTC"), page()))
         .await
         .unwrap();
-    let [unfiled] = figure.page.items.as_slice() else {
-        panic!("expected Unfiled")
-    };
+    assert_eq!(figure.page.items.len(), 1, "expected one Unfiled series");
+    let unfiled = &figure.page.items[0];
     assert!(unfiled.goal.is_none());
     assert_eq!(unfiled.periods[1].results_returned, 1);
     assert_eq!(unfiled.periods[0].results_returned, 0);
