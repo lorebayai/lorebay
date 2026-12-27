@@ -675,6 +675,27 @@ async fn uuid_shaped_token_name_conflicts_on_duplicate_and_revokes_by_name() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn token_cannot_bypass_sign_in_security_gate_on_session_delete() {
+    let (server, browser) = fresh().await;
+    let created = token(&server, &browser, json!({"name":"release-bot"})).await;
+    let server = Server::restart_configured(server.stop().await, |c| {
+        c["release"]["sign_in_security"] = json!(false)
+    })
+    .await;
+    let path = format!("/v1/me/sessions/{}", created["id"].as_str().unwrap());
+    let response = server
+        .json(Method::DELETE, &path, json!({}), created["secret"].as_str())
+        .await;
+    assert_problem(
+        response,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
+    server.stop().await;
+}
+
 async fn assert_security_hidden(server: &Server, token: &Value, notice: &Value) {
     let path = namespace_path("/inbox");
     let page = list_page(server, token, &path, &[]).await;

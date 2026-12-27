@@ -384,7 +384,10 @@ async fn check_other_session(
             .is_some_and(|id| id == verified.session);
         if request.method() == Method::DELETE
             && own
-            && !matches!(verified.method.as_str(), "cli_sign_in" | "agent_sign_in")
+            && !matches!(
+                verified.method.as_str(),
+                "cli_sign_in" | "agent_sign_in" | "personal_token"
+            )
         {
             return next.run(request).await;
         }
