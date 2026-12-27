@@ -941,7 +941,7 @@ async fn savable(store: &StoreFixture, caller: &Caller, id: Uuid) -> bool {
     found.contains_key(&id)
 }
 
-fn fresh_state(store: &StoreFixture, gates: Gates) -> LibraryState {
+pub(crate) fn fresh_state(store: &StoreFixture, gates: Gates) -> LibraryState {
     store.fixture.state_with(Gates {
         caller: Some(Arc::new(FreshResolver)),
         ..gates
@@ -995,7 +995,7 @@ async fn wait_ready(state: &LibraryState, caller: &Caller, id: Uuid) -> Export {
     .unwrap()
 }
 
-async fn build_export(
+pub(crate) async fn build_export(
     store: &StoreFixture,
     state: &LibraryState,
     caller: &Caller,

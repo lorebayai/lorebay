@@ -126,7 +126,7 @@ export function ChangeToDecide({
   summary?: string;
   why?: string;
   facts: ChangeFacts;
-  details: ReactNode;
+  details?: ReactNode;
   detailsOpen?: boolean;
   /** Fills a band with what changes, for a decision on its own sheet. */
   sheet?: { heading?: ReactNode; why?: ReactNode; details?: ReactNode };
@@ -158,15 +158,17 @@ export function ChangeToDecide({
           {children}
         </>
       )}
-      <Disclosure defaultOpen={detailsOpen}>
-        <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
-        <DisclosurePanel>
-          <div className={css.details}>
-            {details}
-            {sheet?.details}
-          </div>
-        </DisclosurePanel>
-      </Disclosure>
+      {(details || sheet?.details) && (
+        <Disclosure defaultOpen={detailsOpen}>
+          <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
+          <DisclosurePanel>
+            <div className={css.details}>
+              {details}
+              {sheet?.details}
+            </div>
+          </DisclosurePanel>
+        </Disclosure>
+      )}
     </div>
   );
 }
