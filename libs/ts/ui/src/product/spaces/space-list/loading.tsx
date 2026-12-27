@@ -89,6 +89,9 @@ export function SpacePageLoading({
       className={css.loading}
       data-page={page}
       data-inline={!showTitle || undefined}
+      data-page-column={
+        showTitle && page === "knowledge-entry" ? "wide" : undefined
+      }
       data-phone={phone || undefined}
       role="status"
       aria-busy="true"

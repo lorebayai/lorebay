@@ -441,9 +441,6 @@
 }
 .shell {
   container: settings-page / inline-size;
-  inline-size: 100%;
-  max-inline-size: var(--settings-layout-page-width);
-  margin-inline: auto;
   padding-block: var(--space-lg) var(--space-2xl);
   overflow-wrap: anywhere;
 }
@@ -503,6 +500,20 @@
   flex: 0 1 auto;
 }
 
+/* A page that is wholly empty centers its title over the message. */
+.shell:has([data-page-empty]) :is(.shellTitle, .description) {
+  text-align: center;
+}
+
+.shell[data-compact]:has([data-page-empty]) .shellHeading:has(.shellBack) {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+
+.shell[data-compact]:has([data-page-empty]) .shellBack {
+  justify-self: start;
+}
+
 @container settings-page (width < 16rem) {
   .shell .shellTitle {
     min-inline-size: 0;
@@ -518,10 +529,6 @@
   .shell[data-compact] .shellAction {
     flex-basis: 100%;
   }
-}
-
-.shell[data-composition="organization"] {
-  max-inline-size: var(--settings-layout-page-width);
 }
 
 :global(
