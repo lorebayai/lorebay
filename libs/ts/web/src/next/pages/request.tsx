@@ -168,6 +168,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         key={viewStateKey(page.namespace.id, page.space.id, req.id)}
         variant="page"
         model={model}
+        viewer={page.namespace.person_id}
         navigation={page.navigation}
         back={{
           href: backHref,

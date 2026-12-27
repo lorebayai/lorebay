@@ -38,6 +38,7 @@ import { withAreas } from "../messages";
 import { readConnect } from "./connect-ai-data";
 import { attempt, readLostAccessNotice } from "./home-data";
 import { InboxClient } from "./inbox-client";
+import { ClearMemoryDrafts } from "./unsent-draft-memory";
 import {
   type InboxFilters,
   readInbox,
@@ -108,7 +109,12 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
     readInboxDocumentRestriction(),
   ]);
   if (restriction === "denied" || restriction === "scope-denied")
-    return <ShellNotFoundPage />;
+    return (
+      <>
+        <ClearMemoryDrafts />
+        <ShellNotFoundPage />
+      </>
+    );
   const result =
     restriction === "unavailable"
       ? { kind: "failed" as const, detail: undefined }

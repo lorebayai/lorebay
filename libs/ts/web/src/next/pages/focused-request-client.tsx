@@ -34,6 +34,11 @@ import { mergeKnowledgeEntries } from "./inbox-projection";
 import { HoldMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 import {
+  clearMemoryDraft,
+  readMemoryDrafts,
+  writeMemoryDraft,
+} from "./unsent-draft-memory";
+import {
   clientHold,
   clientNotMeHold,
   decisionIntent,
@@ -185,6 +190,7 @@ export function FocusedRequestClient({
   variant,
   model,
   failure,
+  viewer,
   navigation,
   phone: phoneOverride,
   back,
@@ -195,6 +201,7 @@ export function FocusedRequestClient({
   model: FocusedRequestModel | undefined;
   /** The request couldn't be read, so the drawer offers to read it again. */
   failure?: { detail?: string };
+  viewer?: string;
   navigation: RouteNavigation;
   phone?: boolean;
   back?: { href: string; label: string };
@@ -210,6 +217,7 @@ export function FocusedRequestClient({
   const phone = phoneOverride ?? mediaPhone;
 
   const [tracked, setTracked] = useState(model);
+  const [lastModelId, setLastModelId] = useState(model?.id);
   const [leaving, startLeaving] = useTransition();
   const [hold, setHold] = useState<ClientHold | undefined>(() =>
     clientHold(model?.hold),
@@ -224,7 +232,11 @@ export function FocusedRequestClient({
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(() =>
+    viewer && model
+      ? readMemoryDrafts(viewer, model.writeTarget.namespace)
+      : {},
+  );
   const [acceptedAnswer, setAcceptedAnswer] = useState<{
     requestId: string;
     text?: string;
@@ -239,21 +251,26 @@ export function FocusedRequestClient({
 
   if (tracked !== model) {
     setTracked(model);
-    if (model && tracked && tracked.id !== model.id) {
-      setError(undefined);
-      setErrorCode(undefined);
-      setFailedWrite(undefined);
-      setAcceptedAnswer(undefined);
-      setDrafts((prior) =>
-        tracked.id in prior
-          ? Object.fromEntries(
-              Object.entries(prior).filter(([id]) => id !== tracked.id),
-            )
-          : prior,
-      );
-      setSettled({});
-    } else if (model && model.status !== "pending") {
-      setFailedWrite(undefined);
+    if (model) {
+      if (lastModelId && lastModelId !== model.id) {
+        setError(undefined);
+        setErrorCode(undefined);
+        setFailedWrite(undefined);
+        setAcceptedAnswer(undefined);
+        if (viewer)
+          clearMemoryDraft(viewer, model.writeTarget.namespace, lastModelId);
+        setDrafts((prior) =>
+          lastModelId in prior
+            ? Object.fromEntries(
+                Object.entries(prior).filter(([id]) => id !== lastModelId),
+              )
+            : prior,
+        );
+        setSettled({});
+      } else if (model.status !== "pending") {
+        setFailedWrite(undefined);
+      }
+      if (lastModelId !== model.id) setLastModelId(model.id);
     }
     setHold(clientHold(model?.hold));
     setNotMeHold(clientNotMeHold(model?.notMeHold));
@@ -293,8 +310,11 @@ export function FocusedRequestClient({
   }, [notMeHold, refresh]);
 
   const closeDrawer = useCallback(() => {
-    if (latestModel.current) {
-      const closingId = latestModel.current.id;
+    const closingModel = latestModel.current;
+    if (closingModel) {
+      const closingId = closingModel.id;
+      if (viewer)
+        clearMemoryDraft(viewer, closingModel.writeTarget.namespace, closingId);
       setDrafts((prior) =>
         closingId in prior
           ? Object.fromEntries(
@@ -303,6 +323,12 @@ export function FocusedRequestClient({
           : prior,
       );
     }
+    setError(undefined);
+    setErrorCode(undefined);
+    setFailedWrite(undefined);
+    setAcceptedAnswer(undefined);
+    setSettled({});
+    setLastModelId(undefined);
     startLeaving(() => {
       if (onClose) {
         onClose();
@@ -315,7 +341,7 @@ export function FocusedRequestClient({
         scroll: false,
       });
     });
-  }, [onClose, pathname, router]);
+  }, [onClose, pathname, router, viewer]);
 
   if (!model) {
     if (!failure) return null;
@@ -413,6 +439,12 @@ export function FocusedRequestClient({
             return;
           }
           setAcceptedAnswer({ requestId: targetId });
+          if (viewer)
+            clearMemoryDraft(
+              viewer,
+              currentModel.writeTarget.namespace,
+              targetId,
+            );
           setDrafts((prior) =>
             targetId in prior
               ? Object.fromEntries(
@@ -427,13 +459,18 @@ export function FocusedRequestClient({
         case "text": {
           const sentText = intent.text.trim();
           setAcceptedAnswer({ requestId: targetId, text: sentText });
-          setDrafts((prior) =>
-            prior[targetId]?.trim() === sentText
-              ? Object.fromEntries(
-                  Object.entries(prior).filter(([id]) => id !== targetId),
-                )
-              : prior,
-          );
+          setDrafts((prior) => {
+            if (prior[targetId]?.trim() !== sentText) return prior;
+            if (viewer)
+              clearMemoryDraft(
+                viewer,
+                currentModel.writeTarget.namespace,
+                targetId,
+              );
+            return Object.fromEntries(
+              Object.entries(prior).filter(([id]) => id !== targetId),
+            );
+          });
           setOptimisticOutcome({ verb: "Answered", answer: intent.text });
           router.refresh();
           return;
@@ -708,6 +745,13 @@ export function FocusedRequestClient({
       }
       written={drafts[currentModel.id]}
       onWrite={(text) => {
+        if (viewer)
+          writeMemoryDraft(
+            viewer,
+            currentModel.writeTarget.namespace,
+            currentModel.id,
+            text,
+          );
         setDrafts((prior) =>
           prior[currentModel.id] === text
             ? prior

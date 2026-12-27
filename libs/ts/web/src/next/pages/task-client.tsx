@@ -43,6 +43,11 @@ import type {
 } from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import { isSameSpacePanelHref, spaceFileHref } from "./files-data";
+import {
+  clearMemoryDraft,
+  readMemoryDrafts,
+  writeMemoryDraft,
+} from "./unsent-draft-memory";
 import { FocusedRequestClient } from "./focused-request-client";
 import type { FocusedRequestModel } from "./request-projection";
 import {
@@ -129,6 +134,7 @@ export function TaskClient({
   waitingRequest,
   waitingRequests,
   focusedRequest,
+  focusedFailure,
   verdictNotMe,
   filingGoals = [],
   offerPeople,
@@ -146,6 +152,7 @@ export function TaskClient({
   waitingRequest?: TaskRequestDetail;
   waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
   focusedRequest?: FocusedRequestModel;
+  focusedFailure?: { detail?: string };
   verdictNotMe?: { requestId: string; decisionId: string };
   filingGoals?: readonly TaskGoalOption[];
   offerPeople?: readonly OfferPerson[];
@@ -185,7 +192,7 @@ export function TaskClient({
   const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
   const [answerDrafts, setAnswerDrafts] = useState<
     Readonly<Record<string, string>>
-  >({});
+  >(() => (reader ? readMemoryDrafts(reader, namespaceId) : {}));
   const [sentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -364,7 +371,7 @@ export function TaskClient({
         ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(
             ({ id }) => {
               const req = waitingRequests?.[id];
-              if (!req) return [id];
+              if (!req) return [];
               return req.kind === "question" &&
                 req.status === "pending" &&
                 req.decisions.some(
@@ -906,10 +913,21 @@ export function TaskClient({
         openRequestIds={openRequestIds}
         answerDrafts={answerDrafts}
         sentAnswerIds={sentAnswerIds}
-        onAnswerDraftChange={(id, text) => {
-          setAnswerDrafts((prior) =>
-            prior[id] === text ? prior : { ...prior, [id]: text },
-          );
+        onAnswerDraftChange={(id, text, _title, sentText) => {
+          setAnswerDrafts((prior) => {
+            if (sentText !== undefined && (prior[id] ?? "").trim() !== sentText)
+              return prior;
+            if (prior[id] === text) return prior;
+            if (reader) {
+              if (text) writeMemoryDraft(reader, namespaceId, id, text);
+              else clearMemoryDraft(reader, namespaceId, id);
+            }
+            return text
+              ? { ...prior, [id]: text }
+              : Object.fromEntries(
+                  Object.entries(prior).filter(([entry]) => entry !== id),
+                );
+          });
         }}
         onAnswerSent={(id) => {
           setSentAnswerIds((prior) => new Set(prior).add(id));
@@ -925,6 +943,8 @@ export function TaskClient({
       <FocusedRequestClient
         variant="drawer"
         model={focusedRequest}
+        failure={focusedFailure}
+        viewer={reader}
         navigation={navigation}
         phone={phone}
       />

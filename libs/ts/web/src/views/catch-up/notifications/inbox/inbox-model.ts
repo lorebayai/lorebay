@@ -156,6 +156,7 @@ interface InboxContentProps {
   errors?: Readonly<Record<string, string | undefined>>;
   unavailable?: Readonly<Record<string, Receipt | undefined>>;
   answerSent?: Readonly<Record<string, { text?: string } | undefined>>;
+  initialWritten?: Readonly<Record<string, string>>;
   onDraft?: (id: string, text: string) => void;
   receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
   notes?: Readonly<Record<string, string | undefined>>;

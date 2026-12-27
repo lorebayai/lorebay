@@ -114,6 +114,11 @@ import {
 import { networkResult } from "./network-result";
 import { refreshErrorCodes } from "./request-decision";
 import { closedRequestNotice } from "./request-projection";
+import {
+  clearMemoryDraft,
+  readMemoryDrafts,
+  writeMemoryDraft,
+} from "./unsent-draft-memory";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -594,11 +599,12 @@ export function InboxClient({
   const selectedId = selected ? itemId(selected) : undefined;
   const selectedSpace =
     selected && "row" in selected ? selected.row.space : null;
-  const lostSelectedSpace =
+  const spaceMissingFromDirectory =
     selectedSpace !== null &&
-    (!permissions.has("read_content") ||
-      (spacesComplete &&
-        !frame.spaces.some(({ id }) => id === selectedSpace.id)));
+    spacesComplete &&
+    !frame.spaces.some(({ id }) => id === selectedSpace.id);
+  const lostSelectedSpace =
+    selectedSpace !== null && !permissions.has("read_content");
   if (
     lostSelectedSpace &&
     focus?.detail.kind === "request" &&
@@ -614,6 +620,9 @@ export function InboxClient({
     samePayload(decidedOn(focus.source), decidedOn(selected))
       ? focus.detail
       : undefined;
+  const confirmedReadable =
+    detail?.kind === "request" || detail?.kind === "closed_request";
+  const hideUnverifiedSpace = spaceMissingFromDirectory && !confirmedReadable;
 
   function publishWindow(next: typeof windowState) {
     latest.current = next;
@@ -657,6 +666,8 @@ export function InboxClient({
           const missing =
             result.code.startsWith("not_found.") ||
             result.code === "access.denied";
+          if (missing && "row" in selected)
+            clearMemoryDraft(scope.viewer, scope.namespaceId, selected.row.id);
           if (
             missing &&
             "update" in selected &&
@@ -1483,13 +1494,15 @@ export function InboxClient({
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
       } else {
-        if (intent.operation === "answer_request")
+        if (intent.operation === "answer_request") {
+          const sentText = details?.pickedOptionId ? undefined : answer.trim();
+          if (sentText === undefined)
+            clearMemoryDraft(scope.viewer, scope.namespaceId, subject.id);
           setAnswerSent((before) => ({
             ...before,
-            [subject.id]: {
-              text: details?.pickedOptionId ? undefined : answer.trim(),
-            },
+            [subject.id]: { text: sentText },
           }));
+        }
         const taskDecision =
           intent.operation === "accept_task" ||
           intent.operation === "return_task" ||
@@ -2043,6 +2056,7 @@ export function InboxClient({
     editorRow?.state === "open" &&
     windowState.matches &&
     !lostSelectedSpace &&
+    !hideUnverifiedSpace &&
     !(focusError?.source === selected && focusError?.missing) &&
     (focusedRow === undefined || focusedRequest?.canDecide) &&
     (!editorRow.space || permissions.has("read_content")) && {
@@ -2065,6 +2079,7 @@ export function InboxClient({
   const focusedActivity =
     !matched &&
     !lostSelectedSpace &&
+    !hideUnverifiedSpace &&
     selection &&
     selected &&
     !(focusError?.source === selected && focusError.missing)
@@ -2246,6 +2261,9 @@ export function InboxClient({
         retryWrite(accepted);
       },
     }));
+  const [initialWritten] = useState(() =>
+    readMemoryDrafts(scope.viewer, scope.namespaceId),
+  );
   const orgActor: KindActor = useMemo(
     () => ({
       name: frame.namespace.name,
@@ -2385,7 +2403,9 @@ export function InboxClient({
       heldPicks={heldPicks}
       unavailable={closedUnavailable}
       answerSent={answerSent}
+      initialWritten={initialWritten}
       onDraft={(id, text) => {
+        writeMemoryDraft(scope.viewer, scope.namespaceId, id, text);
         if (
           text.trim() &&
           selection?.position.id !== id &&

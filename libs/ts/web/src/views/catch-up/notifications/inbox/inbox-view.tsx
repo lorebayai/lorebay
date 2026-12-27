@@ -370,7 +370,9 @@ function InboxContent(projection: InboxViewProps) {
     Readonly<Record<string, readonly string[]>>
   >({});
   // Half-written answers outlive the record, which Back closes.
-  const [written, setWritten] = useState<Readonly<Record<string, string>>>({});
+  const [written, setWritten] = useState<Readonly<Record<string, string>>>(
+    () => projection.initialWritten ?? {},
+  );
   const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
   const queueList = useRef<HTMLDivElement>(null);
   const allList = useRef<HTMLDivElement>(null);
@@ -823,7 +825,7 @@ function InboxContent(projection: InboxViewProps) {
   }, [vanished]);
 
   function dropIfClosed(id: string | undefined) {
-    if (!id || !written[id] || heldPicks[id]) return;
+    if (!recordVisible || !id || !written[id] || heldPicks[id]) return;
     const closedRow =
       Boolean(view.unavailable?.[id]) ||
       (Boolean(outcomes[id]) && !view.answerSent?.[id]);
@@ -835,6 +837,7 @@ function InboxContent(projection: InboxViewProps) {
           )
         : prior,
     );
+    view.onDraft?.(id, "");
   }
 
   function pick(
@@ -1089,6 +1092,7 @@ function InboxContent(projection: InboxViewProps) {
     const newIndex = listStep(index, key, rowNavigation.length);
     target ??= rowNavigation[newIndex];
     if (!target) return false;
+    if (currentId && currentId !== target.id) dropIfClosed(currentId);
     setCues(new Set());
     view.onSelect(target);
     focusRow(target.id);
@@ -1178,6 +1182,7 @@ function InboxContent(projection: InboxViewProps) {
       focusPane={focusPane}
       written={written}
       onWrite={(id, text) => {
+        if (text.trim() && !open) setOpen(true);
         setWritten((prior) => ({ ...prior, [id]: text }));
         view.onDraft?.(id, text);
       }}
@@ -1472,6 +1477,7 @@ function InboxContent(projection: InboxViewProps) {
           }
           onChange={(value) => {
             if (value !== "waiting" && value !== "all") return;
+            dropIfClosed(currentId);
             setOpen(false);
             view.onTabChange(value);
           }}

@@ -336,6 +336,7 @@ export interface TaskPageViewProps extends SceneNavigation {
     requestId: string,
     text: string,
     title?: string,
+    sentText?: string,
   ) => void;
   onAnswerSent?: (requestId: string, text?: string) => void;
   sentAnswerIds?: ReadonlySet<string>;
@@ -533,11 +534,7 @@ export function useTask(
   };
   const dropAnswerDraft = (requestId: string, sentText?: string) => {
     if (props.onAnswerDraftChange) {
-      if (
-        sentText === undefined ||
-        (answerDrafts[requestId] ?? "").trim() === sentText
-      )
-        props.onAnswerDraftChange(requestId, "");
+      props.onAnswerDraftChange(requestId, "", undefined, sentText);
       return;
     }
     setOwnAnswerDrafts((current) => {

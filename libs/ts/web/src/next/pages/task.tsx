@@ -6,6 +6,7 @@ import { pageTitleMetadata } from "../page-metadata";
 import {
   getNamespacePersonRequest,
   getPersonRequest,
+  type PersonRequestDetail,
 } from "../../api/requests";
 import { listSpaceGoals } from "../../api/objects";
 import { getTaskRequest, readTask } from "../../api/tasks";
@@ -77,6 +78,50 @@ async function readActiveGoals(namespace: string, space: string) {
   return options;
 }
 
+type FocusedRead =
+  | { kind: "ok"; value: PersonRequestDetail | null }
+  | { kind: "failed"; detail?: string };
+
+async function readTaskFocusedRequest(
+  namespace: string,
+  space: string,
+  request: string,
+): Promise<FocusedRead> {
+  try {
+    return {
+      kind: "ok",
+      value: await call(getPersonRequest, { namespace, space, request }),
+    };
+  } catch (error: unknown) {
+    if (
+      error instanceof WebApiError &&
+      error.kind === "problem" &&
+      (error.code === "not_found.generic" ||
+        error.status === 404 ||
+        error.status === 403)
+    ) {
+      return {
+        kind: "ok",
+        value: await call(getNamespacePersonRequest, {
+          namespace,
+          request,
+        }).catch(() => null),
+      };
+    }
+    if (
+      error instanceof WebApiError &&
+      error.kind === "problem" &&
+      error.status < 500 &&
+      error.status !== 429
+    )
+      throw error;
+    return {
+      kind: "failed",
+      detail: error instanceof WebApiError ? error.detail : undefined,
+    };
+  }
+}
+
 async function readTaskPage(
   { namespace, space, key }: TaskParams,
   focusedParam: string | undefined,
@@ -117,7 +162,7 @@ async function readTaskPage(
     task.offer.to.id === reader;
   const [
     { waitingRequest, waitingRequests },
-    focusedRaw,
+    focusedRead,
     filingGoals,
     offerPeople,
     offerTaker,
@@ -133,25 +178,7 @@ async function readTaskPage(
       (input) => call(getTaskRequest, input).catch(() => undefined),
     ),
     focusedKey
-      ? call(getPersonRequest, {
-          namespace: page.namespace.slug,
-          space: task.space.slug,
-          request: focusedKey,
-        }).catch((error: unknown) => {
-          if (
-            error instanceof WebApiError &&
-            error.kind === "problem" &&
-            (error.code === "not_found.generic" ||
-              error.status === 404 ||
-              error.status === 403)
-          ) {
-            return call(getNamespacePersonRequest, {
-              namespace: page.namespace.slug,
-              request: focusedKey,
-            }).catch(() => null);
-          }
-          throw error;
-        })
+      ? readTaskFocusedRequest(page.namespace.slug, task.space.slug, focusedKey)
       : undefined,
     (page.navigation.permissions?.has("write_content") ?? false) &&
     canFileTask(task, page.namespace.person_id, { role: page.space.role })
@@ -166,7 +193,10 @@ async function readTaskPage(
       : undefined,
     taking ? readOfferTaker(address, page.namespace, task.space) : undefined,
   ]);
-  if (focusedKey && !focusedRaw) notFound();
+  const focusedRaw = focusedRead?.kind === "ok" ? focusedRead.value : undefined;
+  const focusedFailure =
+    focusedRead?.kind === "failed" ? { detail: focusedRead.detail } : undefined;
+  if (focusedKey && focusedRead?.kind === "ok" && !focusedRaw) notFound();
   if (
     focusedRaw &&
     ((focusedRaw.space && focusedRaw.space.id !== task.space.id) ||
@@ -250,6 +280,7 @@ async function readTaskPage(
     waitingRequest,
     waitingRequests,
     focusedRequest,
+    focusedFailure,
     verdictNotMe,
     filingGoals,
     offerPeople,
@@ -314,6 +345,7 @@ export async function TaskRoute({
     waitingRequest,
     waitingRequests,
     focusedRequest,
+    focusedFailure,
     verdictNotMe,
     filingGoals,
     offerPeople,
@@ -351,6 +383,7 @@ export async function TaskRoute({
         waitingRequest={waitingRequest}
         waitingRequests={waitingRequests}
         focusedRequest={focusedRequest}
+        focusedFailure={focusedFailure}
         verdictNotMe={verdictNotMe}
         filingGoals={filingGoals}
         offerPeople={offerPeople}
