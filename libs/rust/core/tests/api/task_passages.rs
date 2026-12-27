@@ -197,7 +197,7 @@ async fn unchanged_quote_after_limit_drops(f: &Fixture) {
     let task = f.task("Lowered passage limit").await;
     let quote = "q".repeat(120);
     let file = upload_content(f, &task, format!("{quote}\n").as_bytes()).await;
-    let mut initial = quote_result(&file.key, std::slice::from_ref(&quote), None);
+    let mut initial = quote_result_with(&file.key, Some("Done"), ".", &quote);
     resolve_result_passages(
         (&f.state, &f.streams),
         &f.agent,
