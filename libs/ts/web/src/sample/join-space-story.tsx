@@ -50,6 +50,20 @@ export function JoinSpaceStory({
     ...(Object.hasOwn(variants, state) &&
       variants[state as keyof typeof variants]),
   };
+  if (state === "request-link") {
+    return (
+      <JoinSpaceView
+        space={space}
+        linked
+        frame="standalone"
+        outcome={outcome}
+        phone={phone}
+        onJoin={() => {
+          setOutcome({ kind: "pending" });
+        }}
+      />
+    );
+  }
   return (
     <SampleAppFrame
       {...sharedFrame}

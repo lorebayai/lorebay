@@ -396,6 +396,48 @@ async fn list_arrivals_gives_return_and_decline_with_reviewer_reason() {
 }
 
 #[tokio::test]
+async fn get_session_start_keeps_resumed_returns_in_tasks() {
+    let (server, owner, agent) = fixture().await;
+    session_start(&server, &agent, "sess-a").await;
+    let question = ask_question(&server, &agent, "sess-a", None, "alice").await;
+    let returned = create_task(&server, &agent, "team", "Returned work").await;
+    let declined = create_task(&server, &agent, "team", "Declined work").await;
+    finish_result(&server, &agent, &returned).await;
+    finish_result(&server, &agent, &declined).await;
+    return_result(&server, &owner, &returned).await;
+    decline_result(&server, &owner, &declined, &returned).await;
+    answer_question(&server, &owner, &question).await;
+    let args = json!({"session_id":"sess-a"});
+    let start = call(&server, &agent, "get_session_start", args.clone()).await;
+    assert_eq!(start["tasks"].as_array().unwrap().len(), 2, "{start}");
+    let items = start["arrived"]["items"].as_array().unwrap();
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item["kind"].as_str(), Some("return" | "decline")))
+    );
+    assert!(items.iter().any(|item| item["kind"] == "answer"), "{start}");
+    let repeated = call(&server, &agent, "get_session_start", args).await;
+    assert_eq!(repeated["tasks"], start["tasks"]);
+    let read = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":returned["task_id"],"session_id":"sess-a"}),
+    )
+    .await;
+    assert!(
+        read["arrived"]["items"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "{read}"
+    );
+    let later = session_start(&server, &agent, "sess-a").await;
+    assert_eq!(later["tasks"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn get_session_start_names_returned_and_declined_tasks_once() {
     let (server, owner, agent) = fixture().await;
     session_start(&server, &agent, "sess-a").await;

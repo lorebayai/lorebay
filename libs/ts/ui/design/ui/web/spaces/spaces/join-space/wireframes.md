@@ -34,6 +34,21 @@ Stories in Storybook
 - A link into the space
 - A link into the space · phone
 
+## A request link
+
+A request short link into an Open space the person hasn't joined opens outside
+the app shell in a centered card under the wordmark: the space's tile, its
+name, its About, its counts of people and agents, “You can join this space.”,
+Join, and any outcome line directly under Join. Nothing of the request shows,
+and opening the link decides nothing. On a phone the card fills the width and
+Join spans the card at touch size. After joining, the same link opens the
+request.
+
+Stories in Storybook
+
+- A request link
+- A request link on a phone
+
 ## Joining
 
 Join keeps its place and shows it is working, and can’t be pressed again.

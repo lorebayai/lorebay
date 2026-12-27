@@ -1163,7 +1163,7 @@ pub async fn add_checkpoint(
         task
     };
     let marks = (write.state(), caller);
-    let mut added = checkpoint_added(marks, write.transaction(), &task, checkpoint.clone()).await?;
+    let mut added = checkpoint_added(marks, write.handle(), &task, checkpoint.clone()).await?;
     added.removed = sanitizer.into_removals();
     let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
     refs.outermost = Some(object_ref("task", task.id));
@@ -1773,7 +1773,7 @@ pub async fn read_checkpoint(
                     .await?
                     .ok_or(TaskError::CheckpointNotFound)?;
                 let marks = (state, caller);
-                checkpoint_added(marks, handle.transaction(), &task, checkpoint).await
+                checkpoint_added(marks, handle, &task, checkpoint).await
             },
         )
         .await
@@ -2537,7 +2537,18 @@ pub(super) fn full_task(
     checkpoints: Option<Page<Checkpoint>>,
     time: (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> impl Future<Output = Result<TaskRead, TaskError>> {
-    boxed(move || read_full_task(reader, handle, task, checkpoints, time))
+    boxed(async move || {
+        let mut read = read_full_task(reader, handle, task, checkpoints, time).await?;
+        filter_task_files(
+            (reader.0, reader.1),
+            handle,
+            &read.space.id,
+            &mut read.files,
+            read.task.result.iter_mut(),
+        )
+        .await?;
+        Ok(read)
+    })
 }
 
 async fn read_full_task(
@@ -3179,10 +3190,11 @@ const ALL_RESULT_SECTIONS: [ResultSection; 7] = [
 
 async fn checkpoint_added(
     (state, caller): (&LibraryState, &Caller),
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     task: &task::Model,
     checkpoint: checkpoint::Model,
 ) -> Result<CheckpointAdded, TaskError> {
+    let transaction = handle.transaction();
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
     let cp_id = checkpoint.id;
     let mut checkpoint = named_checkpoint(&names, checkpoint)?;
@@ -3195,14 +3207,18 @@ async fn checkpoint_added(
     )
     .await?;
     checkpoint.result = snapshots.remove(&cp_id);
-    let lacks = checkpoint_lacks(
-        transaction,
-        state.settings(),
-        caller,
-        task,
-        checkpoint.result.as_ref(),
+    filter_task_files(
+        (state, caller),
+        handle,
+        &task.space_id.to_string(),
+        &mut Vec::new(),
+        checkpoint
+            .result
+            .iter_mut()
+            .map(|snapshot| &mut snapshot.result),
     )
     .await?;
+    let lacks = checkpoint_lacks(handle, (state, caller), task, checkpoint.result.as_ref()).await?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
@@ -3217,21 +3233,33 @@ async fn checkpoint_added(
 }
 
 async fn checkpoint_lacks(
-    transaction: &DatabaseTransaction,
-    settings: &LibrarySettings,
-    caller: &Caller,
+    handle: OperationHandle<'_>,
+    (state, caller): (&LibraryState, &Caller),
     task: &task::Model,
     snapshot: Option<&CheckpointResult>,
 ) -> Result<Vec<CheckpointLack>, TaskError> {
     if let Some(snapshot) = snapshot {
         return Ok(lacks_from_result(&snapshot.result));
     }
-    if let Some(current) = load_single_task_result(transaction, (caller, settings), task).await? {
+    let (transaction, settings) = (handle.transaction(), state.settings());
+    let mut current = load_single_task_result(transaction, (caller, settings), task).await?;
+    let mut files = if current.is_none() {
+        completed_agent_files(transaction, settings, caller, task).await?
+    } else {
+        Vec::new()
+    };
+    filter_task_files(
+        (state, caller),
+        handle,
+        &task.space_id.to_string(),
+        &mut files,
+        current.iter_mut(),
+    )
+    .await?;
+    if let Some(current) = current {
         return Ok(lacks_from_result(&current));
     }
-    let has_files = !completed_agent_files(transaction, settings, caller, task)
-        .await?
-        .is_empty();
+    let has_files = !files.is_empty();
     Ok(ALL_RESULT_SECTIONS
         .into_iter()
         .filter(|section| !(has_files && *section == ResultSection::Deliverables))
@@ -3412,13 +3440,11 @@ async fn task_with(
         (state, caller),
         handle,
         &read.space.id,
-        &mut read.files,
-        read.task.result.iter_mut().chain(
-            read.results
-                .iter_mut()
-                .flat_map(|page| &mut page.items)
-                .map(|version| &mut version.result),
-        ),
+        &mut Vec::new(),
+        read.results
+            .iter_mut()
+            .flat_map(|page| &mut page.items)
+            .map(|version| &mut version.result),
     )
     .await?;
     let slots = read_slots(&mut read);

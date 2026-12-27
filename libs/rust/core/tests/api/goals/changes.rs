@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::time::SystemTime;
+use uuid::Uuid;
 
 use lorebay_core::{
     CallTarget, GoalChanges, GoalCheckChange, GoalDrop, GoalGateChanges, GoalGateEdit, TargetKind,
@@ -726,6 +727,14 @@ async fn assert_reopened(f: &Fixture) {
         .await
         .unwrap();
     assert!(events.iter().any(|event| event.kind == "goal.dropped"));
+    for kind in ["goal.dropped", "goal.reopened"] {
+        let event = events.iter().find(|event| event.kind == kind).unwrap();
+        assert_eq!(
+            event.recipients,
+            [f.person.person_id().parse::<Uuid>().unwrap()]
+        );
+        assert!(!event.metadata.contains_key("recipients"));
+    }
 }
 
 async fn assert_finished_pages(state: &lorebay_core::LibraryState, caller: &Caller) {
