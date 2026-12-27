@@ -184,7 +184,7 @@
     "keepEntry": "Keep entry",
     "removeTitle": "Remove this entry?",
     "discardTitle": "Discard unsaved changes?",
-    "removeDescription": "The entry leaves Knowledge. Its History stays at this address.",
+    "removeDescription": "{count, plural, =0 {} one {# change is waiting and will end. } other {# changes are waiting and will end. }}The entry leaves Knowledge. Its History stays at this address.",
     "discardDescription": "Your edits have not been saved.",
     "removeVerb": "Remove",
     "discardVerb": "Discard changes",

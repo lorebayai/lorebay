@@ -402,6 +402,69 @@ async fn assert_proposer_told_once(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn remove_knowledge_entry_tells_writers_of_pending_changes_once_per_request() {
+    with_postgres(async |fixture| assert_removal_notices(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_removal_notices(fixture).await.unwrap()).await;
+}
+
+async fn assert_removal_notices(fixture: &Fixture) -> anyhow::Result<()> {
+    let (bob, key) = waiting_change(fixture).await?;
+    let owner = &fixture.person;
+    let KnowledgeWriteOutcome::Proposed(decided) =
+        change_summary(fixture, &bob, &key, 1, "Decided").await?
+    else {
+        anyhow::bail!("expected a Contributor's proposed change");
+    };
+    let decided = &decided.person_request.details.id;
+    decline(&fixture.state, owner, SPACE, decided).await;
+    let task = fixture.task("Improve the guide").await;
+    let changes = vec![
+        summary_change(&key, "First")?,
+        summary_change(&key, "Second")?,
+    ];
+    let batch = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(&task)),
+                changes,
+            )
+            .await
+        })
+        .await?;
+    let remover = person(fixture, "chris").await?;
+    member(fixture, "chris", SpaceRole::Admin).await?;
+    let removal = VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(key)?, 1)?;
+    fixture
+        .state
+        .run_write(async |write| delete_knowledge_entry(write, &remover, SPACE, removal).await)
+        .await?;
+
+    let events = wait_for_events(&fixture.database, 1, |e| e.kind == "knowledge.removed").await?;
+    let mut notices: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == "knowledge.proposal_ended")
+        .collect();
+    notices.sort_by_key(|event| event.metadata.contains_key("agent"));
+    assert_eq!(notices.len(), 2);
+    assert_eq!(notices[0].recipients, [Uuid::parse_str(&bob.person_id)?]);
+    assert_eq!(notices[1].recipients, [Uuid::parse_str(&owner.person_id)?]);
+    assert_ne!(notices[0].metadata["proposal_request"], json!(decided));
+    assert_eq!(
+        notices[1].metadata["proposal_request"],
+        json!(batch[0].person_request.details.id)
+    );
+    assert!(
+        notices
+            .iter()
+            .all(|event| event.actor.as_ref().unwrap().person_id.to_string() == remover.person_id)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn delete_knowledge_entry_keeps_web_channel_when_last_change_goes_stale() {
     with_postgres(async |fixture| assert_stale_close_channel(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| assert_stale_close_channel(fixture).await.unwrap()).await;

@@ -426,7 +426,7 @@ async function readPendingChanges(namespace: string, space: string) {
   return pending.filter(isKnowledgeRequest);
 }
 
-/** Where an entry's waiting line leads this reader; `request` is set when there is one. */
+/** The entry's pending count and where its waiting line can take this reader. */
 export async function readWayToChange({
   namespace,
   space,
@@ -453,13 +453,18 @@ export async function readWayToChange({
     ? approvable
     : open.filter((row) => whoseChange(row, viewerPersonId));
   const [first] = shown;
-  if (!first) return undefined;
   return {
     entryId,
-    approves: approvable.length > 0,
-    ...(opensRequest && shown.length === 1
-      ? { request: first.key ?? first.id }
-      : {}),
+    count: open.reduce(
+      (count, row) => count + row.proposals.filter(here).length,
+      0,
+    ),
+    link: first && {
+      approves: approvable.length > 0,
+      ...(opensRequest && shown.length === 1
+        ? { request: first.key ?? first.id }
+        : {}),
+    },
   };
 }
 
