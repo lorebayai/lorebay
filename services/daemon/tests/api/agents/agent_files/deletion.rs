@@ -184,14 +184,7 @@ async fn delete_file_version_refusals() {
         space_member(&server, &owner, Method::POST, role).await;
         let bob = login(&server, "bob").await;
         assert_problem(
-            delete(
-                &server,
-                &bob,
-                &file,
-                1,
-                json!({"reason":"Outdated", "confirm":true}),
-            )
-            .await,
+            delete(&server, &bob, &file, 1, json!({})).await,
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
         )

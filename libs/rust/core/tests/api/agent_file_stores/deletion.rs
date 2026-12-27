@@ -60,3 +60,36 @@ async fn deleted_latest_version_reads_current() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn deletion_checks_space_access_before_reason() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Private report").await;
+        let file = uploaded(store, &task, b"Report").await;
+        let (outsider, _) = super::member(fixture, "visitor", &[]).await;
+        let refused = fixture
+            .state
+            .run_write(async |write| {
+                delete_file_version(
+                    write,
+                    &outsider,
+                    FileAt {
+                        space: SPACE,
+                        file: &file.key,
+                    },
+                    FileVersionDeletion {
+                        version: 1,
+                        reason: String::new(),
+                        confirm: true,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "space.not_found");
+    })
+    .await;
+}

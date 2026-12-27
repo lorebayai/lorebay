@@ -66,7 +66,6 @@ pub async fn delete_file_version(
         .await??;
     caller.person()?;
     // TODO(#720): Refuse personal tokens for the DeleteFile control operation.
-    input.reason = deletion_reason(input.reason)?;
     let observed = space_file_at(write.handle(), caller, at.clone()).await?;
     let task = TaskRepository::builder()
         .connection(write.transaction())
@@ -86,6 +85,7 @@ pub async fn delete_file_version(
     }
     let space = check_space(write.access(), caller, at.space, READ_ROLES).await?;
     require_lead(&space)?;
+    input.reason = deletion_reason(input.reason)?;
     delete_file_version_locked(write, caller, observed.id, &input).await
 }
 
