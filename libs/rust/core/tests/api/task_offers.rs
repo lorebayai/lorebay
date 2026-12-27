@@ -171,6 +171,7 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
         let (clock, state) = clock_state(fixture);
         let other_agent = fixture.agent_named(&fixture.person, "Second agent").await;
         let task = new_task(&state, &fixture.agent, "Draft").await;
+        let overdue = new_task(&state, &other_agent, "Overdue draft").await;
 
         assert_eq!(
             read_task(&state, &fixture.person, &task).await.offering,
@@ -218,6 +219,25 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
             read_task(&state, &fixture.person, &task).await.task.state,
             TaskState::Planned
         );
+
+        clock.advance(86_400);
+        let read = read_task(&state, &fixture.person, &overdue).await;
+        assert_eq!(read.task.state, TaskState::Working);
+        assert!(read.task.claim.unwrap().lapsed);
+        assert_eq!(read.offering, None);
+        let after_grace = state
+            .run_write(async |w| {
+                offer_task(
+                    w,
+                    &fixture.person,
+                    SPACE,
+                    offer_input(&overdue, &sam_id, None),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(after_grace.code(), "task.state_invalid");
     };
     with_sqlite(async |fixture, _| run(fixture).await).await;
     with_postgres(run).await;

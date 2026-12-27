@@ -358,7 +358,7 @@ pub(super) async fn summaries(
         .map(|record| {
             let id = record.id;
             let pause = episodes.get(&record.space_id).unwrap_or(&empty);
-            let mut task = named_task(
+            let (mut task, _) = named_task(
                 record,
                 &names,
                 (now, pause, timers, state.settings()),
