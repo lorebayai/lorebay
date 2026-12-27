@@ -288,8 +288,10 @@ impl Entitlements for AllowAll {
             | WriteOperation::ArchiveSpace
             | WriteOperation::ChangeSpaceHold
             | WriteOperation::RestoreSpace
+            | WriteOperation::ReviewDateKnowledge
             | WriteOperation::RotateJoinCode
             | WriteOperation::RuleKnowledge
+            | WriteOperation::UpToDateKnowledge
             | WriteOperation::WithdrawPersonRequest
             | WriteOperation::AddCheckpoint
             | WriteOperation::AddMember

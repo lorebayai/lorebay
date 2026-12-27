@@ -119,9 +119,9 @@ pub async fn approve_person_request(
                 entry,
                 spent_step_up,
                 before_rule,
-            } => (entry, spent_step_up, before_rule),
+            } => (*entry, spent_step_up, before_rule),
             BoundProposalApply::Waiting(wait) => {
-                return Ok(ApprovePersonRequestOutcome::Waiting(wait));
+                return Ok(ApprovePersonRequestOutcome::Waiting(*wait));
             }
         };
     let (decision, removed_words) = persist_approval(
@@ -1206,11 +1206,11 @@ async fn apply_delete(
 
 enum BoundProposalApply {
     Applied {
-        entry: entry::Model,
+        entry: Box<entry::Model>,
         spent_step_up: bool,
         before_rule: bool,
     },
-    Waiting(StepUpWait),
+    Waiting(Box<StepUpWait>),
 }
 
 pub(super) async fn waiting_person_name(
@@ -1251,7 +1251,7 @@ async fn apply_bound_proposal(
     let mut spent_step_up = false;
     if super::knowledge_rules::is_rule_change(&entry, model) {
         if let Some(wait) = try_spend_rule_step_up(write, caller, parent, model, hash).await? {
-            return Ok(BoundProposalApply::Waiting(wait));
+            return Ok(BoundProposalApply::Waiting(Box::new(wait)));
         }
         spent_step_up = true;
     }
@@ -1287,7 +1287,7 @@ async fn apply_bound_proposal(
         .await?;
     }
     Ok(BoundProposalApply::Applied {
-        entry,
+        entry: Box::new(entry),
         spent_step_up,
         before_rule,
     })

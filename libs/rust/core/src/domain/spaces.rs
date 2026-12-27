@@ -2132,9 +2132,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
         RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
-        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask, RevisePersonRequest,
+        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
+        SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2166,6 +2167,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
+        ReviewDateKnowledge => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(CHANGE_ROLES))
+        }
         AddComment
         | DismissKnowledge
         | ChangeKnowledgeEntry
@@ -2177,7 +2182,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | EditComment
         | OkAgent
         | RollBackKnowledgeEntry
-        | RuleKnowledge => {
+        | RuleKnowledge
+        | UpToDateKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }

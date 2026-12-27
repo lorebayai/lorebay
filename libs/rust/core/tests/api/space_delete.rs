@@ -7,17 +7,18 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer,
     DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict,
-    LibraryState, LinkAddress, NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewPlanItem,
-    NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewSpace, NewTask,
+    KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress,
+    NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
+    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewSpace, NewTask,
     PersonRequestRevision, PersonStorage, PursuitTarget, RecordedPlanRevision, SPACE_DELETED,
     Space, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
     StorageTotals, TaskAccessError, TaskError, TaskTarget, add_finding, add_round, archive_space,
     change_goal, change_space, change_space_template, claim_task, create_knowledge_entry,
     create_space_as_owner, create_task, decide_agent_join, delete_space, drop_goal,
     get_personal_context, join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
-    plan_task, pursue_goal, read_agent_admissions, read_person_request, read_plan_revision,
-    read_space, read_space_link, read_task, remove_agent, restore_space, revise_person_request,
-    revise_plan, set_goal, space_storage_in,
+    mark_knowledge_up_to_date, plan_task, pursue_goal, read_agent_admissions, read_person_request,
+    read_plan_revision, read_space, read_space_link, read_task, remove_agent, restore_space,
+    revise_person_request, revise_plan, set_goal, space_storage_in,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
@@ -1449,10 +1450,28 @@ async fn seed_goal_and_knowledge(f: &Fixture) {
         "Review the changes.".into(),
     )
     .unwrap();
-    f.state
+    let created = f
+        .state
         .run_write(async |write| create_knowledge_entry(write, &f.person, SPACE, entry).await)
         .await
         .unwrap();
+    if let KnowledgeWriteOutcome::Direct(written) = created {
+        f.state
+            .run_write(async |write| {
+                mark_knowledge_up_to_date(
+                    write,
+                    &f.person,
+                    SPACE,
+                    vec![KnowledgeMarkTarget::new(
+                        KnowledgeTarget::new(None, Some(written.entry.id)).unwrap(),
+                        1,
+                    )],
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
 }
 
 async fn restore_before_deletion(f: &Fixture, space: &Space, erasure: &ErasureRecord) {

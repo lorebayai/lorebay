@@ -253,6 +253,9 @@ pub(super) enum SpaceKnowledge {
     Number,
     Path,
     PathKey,
+    ReviewDate,
+    ReviewDateId,
+    ReviewDateVersion,
     Rule,
     SpaceId,
     Table,
@@ -280,6 +283,37 @@ pub(super) enum SpaceKnowledgeVersion {
     TakesBack,
     TenantId,
     Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceKnowledgeMark {
+    ClearedChanged,
+    ClearedReviewDate,
+    CreatedAt,
+    Id,
+    KnowledgeId,
+    MarkedBy,
+    OwnParty,
+    ReviewDate,
+    ReviewDateId,
+    SpaceId,
+    Table,
+    TenantId,
+    Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceKnowledgeMarkOutcome {
+    CreatedAt,
+    EntryId,
+    Id,
+    MarkId,
+    Position,
+    RefusalCode,
+    RunId,
+    SpaceId,
+    Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
