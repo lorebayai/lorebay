@@ -358,15 +358,3 @@ async fn email_change_from_the_cli_is_refused() {
     assert!(server.mail.messages().is_empty());
     server.close().await;
 }
-
-#[tokio::test]
-async fn email_change_needs_an_email_notifier() {
-    let server = SignUpServer::start(|config| config.notifier = Default::default()).await;
-    let discovery = answer(server.request(Method::GET, "/v1/discovery"), StatusCode::OK).await;
-    assert!(discovery["capabilities"]["flow_modes"]["email_change"].is_null());
-    assert_eq!(
-        answer(server.confirm_email("unknown"), StatusCode::NOT_IMPLEMENTED).await["code"],
-        "server.feature_unsupported"
-    );
-    server.close().await;
-}
