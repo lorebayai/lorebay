@@ -28,6 +28,7 @@ import {
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useWebSettings } from "../../../../shell/web-settings";
 import {
   cleanPaste,
   customFolderPathSegments,
@@ -141,10 +142,13 @@ function ConflictSection({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const diffCells = useWebSettings().forms.diffCells;
   const size = phone ? "page-action" : "lg";
   const fields = conflictFields(t, initial, latest);
   const marked = (before: string, after: string) =>
-    diffMarkdown(before, after).some(({ kind }) => kind !== "unchanged");
+    diffMarkdown(before, after, diffCells).some(
+      ({ kind }) => kind !== "unchanged",
+    );
   const bodyChanged = marked(initial.body, latest.body);
   const kept = rebaseDraft(draft, initial, latest, true);
   const theirs = draftChanges(kept.base, initial);

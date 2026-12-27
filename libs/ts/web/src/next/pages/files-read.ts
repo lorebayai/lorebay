@@ -2,6 +2,7 @@ import "server-only";
 
 import { listNamespaceResults, listSpaceFiles } from "../../api/files";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 
 type Params = { namespace: string; space: string };
 
@@ -16,7 +17,7 @@ export async function readFiles({
 }) {
   const { namespace, space } = query;
   const [answer, results] = await Promise.all([
-    call(listSpaceFiles, { ...query, limit: 50 }),
+    call(listSpaceFiles, { ...query, limit: getConfig().lists.largeRows }),
     latest
       ? call(listNamespaceResults, {
           namespace,

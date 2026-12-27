@@ -3,6 +3,7 @@ import { Column, type TrailItem } from "@lorebay/ui/column";
 import { useFormats } from "@lorebay/ui/format";
 import { PathBar } from "@lorebay/ui/spine";
 import type { ReactNode } from "react";
+import { useWebSettings } from "../../../../shell/web-settings";
 import {
   compareNames,
   countsFor,
@@ -146,6 +147,7 @@ export function KnowledgeColumn({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const pageSize = useWebSettings().lists.knowledgeRows;
   const atEnd = depth === path.length;
   const { folders, entries } = knowledgeItems(
     folder,
@@ -162,6 +164,7 @@ export function KnowledgeColumn({
       name={folder.name}
       items={[...folders, ...entries]}
       letterHeadings={order === "name"}
+      pageSize={pageSize}
       tight={tight}
       phone={phone}
       chosen={path[depth] ?? (atEnd ? entry?.id : undefined)}
