@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::Duration;
 
@@ -730,10 +730,17 @@ pub(super) async fn file_person_names<'a>(
         .chain(
             versions
                 .into_iter()
-                .filter(|row| row.agent_id.is_none())
-                .filter_map(|row| row.person_id),
+                .flat_map(|row| {
+                    [
+                        row.person_id.filter(|_| row.agent_id.is_none()),
+                        row.deleted_by,
+                    ]
+                })
+                .flatten(),
         )
         .map(|id| id.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
     if ids.is_empty() {
         return Ok(HashMap::new());

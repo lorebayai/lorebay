@@ -111,7 +111,7 @@ async fn delete_file_version_leaves_its_tombstone() {
         &agent,
         Method::POST,
         &finish,
-        json!({"state":"done", "result":{"headline":"Verified"}}),
+        json!({"state":"done", "result":{"headline":"Verified", "verified":[{"what":"Report checked", "outcome":"pass", "evidence":file["id"]}]}}),
     )
     .await;
     assert_eq!(finished.status(), StatusCode::OK);
@@ -342,6 +342,15 @@ async fn assert_deleted_references(server: &Server, owner: &Value, task: &Value,
         result["result"]["deliverables"][0]["tombstone_code"],
         "file_gone.deleted"
     );
+    for tombstone in [
+        &result["result"]["deliverables"][0],
+        &result["result"]["verified"][0]["evidence_tombstone"],
+    ] {
+        assert_eq!(tombstone["name"], "report.txt");
+        assert_eq!(tombstone["tombstone_values"]["by"], "alice");
+        assert_eq!(tombstone["tombstone_values"]["reason"], "No longer needed");
+        assert_eq!(tombstone["tombstone_values"]["version"], 1);
+    }
     let goal = list_page(
         server,
         owner,
