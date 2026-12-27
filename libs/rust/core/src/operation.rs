@@ -260,7 +260,7 @@ impl TaskPluginOfferHint {
 #[builder(field_defaults(setter(into)))]
 pub struct TaskPluginOfferRequest<'a> {
     pub space: &'a str,
-    #[builder(default)]
+    #[builder(default = None)]
     pub deadline: Option<&'a ResponseDeadline>,
 }
 

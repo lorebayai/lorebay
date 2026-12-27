@@ -113,6 +113,13 @@ pub struct ArrivalsList {
     pub notice: Option<String>,
 }
 
+/// Whether to include others' work in an MCP tool response's arrivals.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolArrivalNews {
+    Include,
+    Omit,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct NewArrival {
     pub space_id: Option<Uuid>,
@@ -513,13 +520,6 @@ pub async fn deliver_ordinary_arrivals_with_news(
 ) -> Result<ArrivalsList, PersonRequestError> {
     let moment = Some(NewsMoment::Answer);
     read_session_arrivals(state, caller, (ArrivalDelivery::Ordinary, moment)).await
-}
-
-/// Whether to include others' work in an MCP tool response's arrivals.
-#[derive(Clone, Copy, Debug)]
-pub enum ToolArrivalNews {
-    Include,
-    Omit,
 }
 
 /// Delivers ordinary arrivals and claims an eligible offer on the same writer.
