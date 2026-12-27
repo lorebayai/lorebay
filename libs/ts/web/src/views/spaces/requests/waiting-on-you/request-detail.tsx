@@ -27,6 +27,7 @@ import { requestTargetHref } from "../request-target";
 import type { RequestReviewDecisions } from "./request-review";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -91,6 +92,8 @@ export function RequestDetail({
   initialWriteAnswer,
   written,
   onWrite,
+  answerSent,
+  sending,
   notice,
   management,
   actionOverride,
@@ -135,6 +138,10 @@ export function RequestDetail({
   /** A half-written answer to start the box with. */
   written?: string;
   onWrite?: (text: string) => void;
+  /** Whether a send from this component was accepted. */
+  answerSent?: boolean;
+  /** Whether a send for this request is currently in flight. */
+  sending?: boolean;
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
@@ -175,12 +182,19 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const [declineDraft, setDeclineDraft] = useState(emptyReason);
-  // A recorded answer ends the draft; a held pick can still be undone.
-  if (draft && outcome && !held && !writesClosed) setDraft("");
+  // Clear only once a send from this component was accepted.
+  if (draft && answerSent) setDraft("");
   if (declineDraft.text && outcome && !writesClosed)
     setDeclineDraft(emptyReason);
   const keptAnswer = Boolean(
-    writesClosed && draft && request.kind === "Question",
+    draft.trim() &&
+    !answerSent &&
+    !sending &&
+    !stepUp &&
+    request.kind === "Question" &&
+    !request.optionOnly &&
+    !held &&
+    (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
   const approval = request.kind === "Approval" && !stepUp;
   const keptDecline = Boolean(
@@ -433,9 +447,18 @@ export function RequestDetail({
   const chat = !actionOverride && !currentReceipt && !outcome && (
     <WaitingHint>{chatHint}</WaitingHint>
   );
+  const shownActions =
+    keptAnswer && !actionOverride ? (
+      <div className={css.questionActions}>
+        {resolved}
+        <UnsentWords words={draft} phone={phone} />
+      </div>
+    ) : (
+      actions
+    );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || blocked || actions || afterActions) ? (
+    (error || blocked || shownActions || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -453,7 +476,7 @@ export function RequestDetail({
           </CapabilityLine>
         )}
         {keptDecline && resolved}
-        {actions}
+        {shownActions}
         {chat}
         {afterActions}
       </>
