@@ -7,8 +7,8 @@ use lorebay_core::{
     CallerError, CheckpointStepsError, CommentError, HomeError, KnowledgeError,
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
-    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
-    TaskTextError, TenantError, ViewChoiceError, mark_general_role_refusal,
+    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskPassageError,
+    TaskStateError, TaskTextError, TenantError, ViewChoiceError, mark_general_role_refusal,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -667,18 +667,7 @@ impl From<TaskError> for ApiProblem {
             TaskError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, error.message()),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.message()),
             TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.message()),
-            TaskError::Passage(error) => {
-                let code = match error.code() {
-                    "task.passage_not_deliverable" => TASK_PASSAGE_NOT_DELIVERABLE,
-                    "task.passage_not_text" => TASK_PASSAGE_NOT_TEXT,
-                    "task.passage_version_mismatch" => TASK_PASSAGE_VERSION_MISMATCH,
-                    "task.passage_out_of_range" => TASK_PASSAGE_OUT_OF_RANGE,
-                    "task.passage_quote_missing" => TASK_PASSAGE_QUOTE_MISSING,
-                    "task.passage_ambiguous" => TASK_PASSAGE_AMBIGUOUS,
-                    _ => return Self::internal(&error),
-                };
-                Self::new(code, error.message())
-            }
+            TaskError::Passage(error) => task_passage_problem(&error),
             TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.message()),
             TaskError::CheckpointTooLong { .. } => {
                 Self::invalid("body", "too_long", error.message())
@@ -699,6 +688,19 @@ impl From<TaskError> for ApiProblem {
             error => Self::internal(&error),
         }
     }
+}
+
+fn task_passage_problem(error: &TaskPassageError) -> ApiProblem {
+    let code = match error.code() {
+        "task.passage_not_deliverable" => TASK_PASSAGE_NOT_DELIVERABLE,
+        "task.passage_not_text" => TASK_PASSAGE_NOT_TEXT,
+        "task.passage_version_mismatch" => TASK_PASSAGE_VERSION_MISMATCH,
+        "task.passage_out_of_range" => TASK_PASSAGE_OUT_OF_RANGE,
+        "task.passage_quote_missing" => TASK_PASSAGE_QUOTE_MISSING,
+        "task.passage_ambiguous" => TASK_PASSAGE_AMBIGUOUS,
+        _ => return ApiProblem::internal(error),
+    };
+    ApiProblem::new(code, error.message())
 }
 
 impl From<KnowledgeInputError> for ApiProblem {
