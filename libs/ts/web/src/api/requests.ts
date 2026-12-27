@@ -525,7 +525,9 @@ const requestAssignment = z.object({
   cause: z.string(),
   at: time,
 });
-const requestDetailResolution = resolution.extend({ by: personRef.nullable() });
+export const requestDetailResolution = resolution.extend({
+  by: personRef.nullable(),
+});
 
 const stepUpOpener = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cli") }),

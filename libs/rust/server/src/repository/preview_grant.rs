@@ -70,7 +70,7 @@ impl<C: ConnectionTrait> PreviewGrantRepository<'_, C> {
         let column = match scope.kind {
             ScopeKind::Tenant => Column::TenantId,
             ScopeKind::Space => Column::SpaceId,
-            ScopeKind::Record => Column::TaskId,
+            ScopeKind::Record => Column::RecordId,
             ScopeKind::File => Column::FileId,
             ScopeKind::Version => Column::VersionId,
             ScopeKind::Account => Column::AccountId,

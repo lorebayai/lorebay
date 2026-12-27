@@ -533,7 +533,7 @@ impl Records {
         let file = self
             .files
             .get(&source.target.record_id)
-            .filter(|file| file.space_id == source.space && file.task_id == source.outer)?;
+            .filter(|file| file.space_id == source.space && file.task_id == Some(source.outer))?;
         let visible = if file.link_address.is_some() {
             file.completed_at.is_some()
                 && source.target.version_id.is_none()

@@ -436,6 +436,10 @@ function ScopedGoalsList({
     goal: string;
     id?: string;
   }>();
+  const [openCheckKey, setOpenCheckKey] = useState<{
+    goalId: string;
+    checkId: string;
+  }>();
   const returnFocus = useRef<HTMLElement>(null);
   const {
     list: orderList,
@@ -572,8 +576,22 @@ function ScopedGoalsList({
   const size = phone ? "touch" : "lg";
   const findCheck =
     selected && dialog?.kind === "check"
-      ? selected.checks.find(({ id, canCheck }) => canCheck && id === dialog.id)
+      ? selected.checks.find(
+          ({ id, canCheck }) =>
+            id === dialog.id &&
+            (canCheck ||
+              (openCheckKey?.goalId === selected.id &&
+                openCheckKey.checkId === id)),
+        )
       : undefined;
+  if (
+    findCheck &&
+    selected &&
+    (openCheckKey?.goalId !== selected.id ||
+      openCheckKey.checkId !== findCheck.id)
+  )
+    setOpenCheckKey({ goalId: selected.id, checkId: findCheck.id });
+  if (!findCheck && openCheckKey) setOpenCheckKey(undefined);
   const checkId =
     selected && chosenCheck?.goal === selected.key
       ? chosenCheck.id
@@ -586,7 +604,11 @@ function ScopedGoalsList({
   function readCheck({ goalId, checkId }: { goalId: string; checkId: string }) {
     const goal = eligible.find(({ id }) => id === goalId);
     const check = goal?.checks.find(
-      ({ id, canCheck }) => id === checkId && canCheck,
+      ({ id, canCheck }) =>
+        id === checkId &&
+        (canCheck ||
+          (openCheckKey?.goalId === goalId &&
+            openCheckKey.checkId === checkId)),
     );
     return goal && check?.wordingVersion
       ? { goal, check, wordingVersion: check.wordingVersion }
@@ -1191,11 +1213,12 @@ function ScopedGoalsList({
               wordingVersion={record.wordingVersion}
               canDecide={check.mayDecide}
               decider={check.decider}
+              readOnly={!check.canCheck}
               onClose={() => {
                 onDialog();
               }}
               onSave={(finding) => {
-                if (lifecycle.open) onCheck(goal, finding);
+                if (lifecycle.open && check.canCheck) onCheck(goal, finding);
               }}
             />
           );

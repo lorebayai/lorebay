@@ -3,7 +3,13 @@ import { TaskPageView, type TaskPageViewProps } from "./task-page-view";
 import type { Scene } from "./model";
 import type { AnswerRecord, TaskRequestOutcome } from "./use-task";
 import { taskSample } from "../../../../sample/task";
-import { useRef, useState } from "react";
+import {
+  createRef,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
 import { SampleAppFrame } from "../../../../sample/frame-search";
@@ -3663,4 +3669,103 @@ export const GoalPickerPhone: Story = {
   name: "Task page, working, goal picker on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <GoalPickerStory phone />,
+};
+
+function ReviewFormsLoseAccessStory({
+  phone = false,
+  loseAccess,
+}: {
+  phone?: boolean;
+  loseAccess?: Ref<() => void>;
+}) {
+  const sample = taskSample("review-sheet", phone, false, false, []);
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
+  const [dialog, setDialog] = useState<TaskPageViewProps["dialog"]>("changes");
+  const [lost, setLost] = useState(false);
+  useImperativeHandle(
+    loseAccess,
+    () => () => {
+      setLost(true);
+    },
+    [],
+  );
+  const base = baseTaskProps(sample, tab, setTab);
+  const permissions = new Set(base.navigation.permissions);
+  if (lost) permissions.delete("write_content");
+  return (
+    <StoryAppFrame spaceId={sample.scene.spaceId} title={sample.scene.title}>
+      <TaskPageView
+        {...base}
+        navigation={{ ...base.navigation, permissions }}
+        canAct={!lost}
+        canAccept={!lost}
+        canDecideResult={!lost}
+        liveResult={{
+          spaceId: sample.scene.spaceId,
+          taskId: sample.scene.id,
+          version: sample.version,
+          reviewRevision: 0,
+        }}
+        dialog={dialog}
+        onDialogChange={setDialog}
+        onTest={lost ? undefined : () => ({ ok: true as const })}
+        onVerdict={() => true}
+      />
+    </StoryAppFrame>
+  );
+}
+
+function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
+  return async ({ mount, canvasElement }) => {
+    const loseAccess = createRef<() => void>();
+    await mount(
+      <ReviewFormsLoseAccessStory phone={phone} loseAccess={loseAccess} />,
+    );
+    const page = within(canvasElement.ownerDocument.body);
+    const submit = await page.findByRole("button", { name: "Send changes" });
+    const sheet = within(submit.closest("[role='dialog']") ?? canvasElement);
+    const changeBox = await sheet.findByRole("textbox", {
+      name: "What should change?",
+    });
+    await userEvent.type(changeBox, "Clarify the rollout check.");
+    await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
+    await userEvent.click(
+      await sheet.findByRole("button", { name: /Reads clearly/u }),
+    );
+    await userEvent.click(
+      await sheet.findByRole("button", { name: "Check this" }),
+    );
+    await userEvent.click(await sheet.findByRole("button", { name: "Fail" }));
+    const checkBox = await sheet.findByRole("textbox", {
+      name: "What did you see?",
+    });
+    await userEvent.type(checkBox, "Too much jargon.");
+    loseAccess.current?.();
+    await waitFor(async () => {
+      await expect(
+        sheet.getByRole("button", { name: "Send changes" }),
+      ).toBeDisabled();
+      await expect(
+        sheet.getByRole("button", { name: "Record failure" }),
+      ).toBeDisabled();
+    });
+    await expect(changeBox).toHaveValue("Clarify the rollout check.");
+    await expect(changeBox).toHaveAttribute("readonly");
+    await expect(checkBox).toHaveValue("Too much jargon.");
+    await expect(checkBox).toHaveAttribute("readonly");
+    await expect(
+      sheet.getAllByText("This space is read-only.").length,
+    ).toBeGreaterThanOrEqual(2);
+  };
+}
+
+export const ReviewFormsKeepWordsOnAccessLoss: Story = {
+  name: "Review sheet · keeps typed words when access is lost",
+  play: playReviewFormsLoseAccess(false),
+};
+
+export const ReviewFormsKeepWordsOnAccessLossPhone: Story = {
+  name: "Phone · review sheet keeps typed words when access is lost",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: playReviewFormsLoseAccess(true),
 };

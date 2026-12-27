@@ -506,7 +506,7 @@ fn version_scopes(version: &PreviewVersion) -> [Scope; 5] {
     [
         (ScopeKind::Tenant, version.tenant_id),
         (ScopeKind::Space, version.space_id),
-        (ScopeKind::Record, version.task_id),
+        (ScopeKind::Record, version.record_id),
         (ScopeKind::File, version.file_id),
         (ScopeKind::Version, version.version_id),
     ]
@@ -555,7 +555,7 @@ fn build_grant_models(
             id: Set(id),
             tenant_id: Set(version.tenant_id),
             space_id: Set(version.space_id),
-            task_id: Set(version.task_id),
+            record_id: Set(version.record_id),
             file_id: Set(version.file_id),
             version_id: Set(version.version_id),
             person_id: Set(ids.person_id),

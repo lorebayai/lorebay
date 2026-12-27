@@ -142,40 +142,48 @@ async fn asking(server: &Server, args: &[&str]) -> (Child, File, Lines<BufReader
 
 #[tokio::test]
 async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
-    for offer in [false, true] {
-        let (server, space) = knowledge_context().await;
-        let team = Team::new(&server, space).await;
-        let key = if offer {
-            contributor(&server, &team.space).await;
-            let harbor = server.agent_as("Offerer", SECOND_USERNAME).await;
-            let task = create_task(&server, &team.space, &harbor, "Handed over").await;
-            let path = format!("tasks/{}/offer", task["task_id"].as_str().unwrap());
-            let input = json!({"to":team.person(&server.username).await});
-            let asked = team.post(&harbor, &path, input).await;
-            let key = asked["key"].as_str().unwrap();
-            let input = json!({"option":asked["words"]["take_option_id"],"quote":"Take it."});
-            team.post(&team.juno, &format!("requests/{key}/answer"), input)
-                .await;
-            key.to_owned()
-        } else {
-            team.relayed_answer().await
-        };
-        let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let key = team.relayed_answer().await;
+    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
 
-        let output = server.run(&args).await;
+    let output = server.run(&args).await;
 
-        assert_success(&output);
-        assert!(output.stderr.is_empty());
-        assert_eq!(body(&output)["key"], key.as_str());
-        let shown = team.shown(&key).await;
-        if offer {
-            assert_eq!(body(&output)["status"], "withdrawn");
-            assert_eq!(shown["cause"], "not_me");
-        } else {
-            assert_eq!(body(&output)["status"], "pending");
-            assert_eq!(shown["waits_on"]["id"], team.person(&server.username).await);
-        }
-    }
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    assert_eq!(body(&output)["key"], key.as_str());
+    let shown = team.shown(&key).await;
+    assert_eq!(body(&output)["status"], "pending");
+    assert_eq!(shown["waits_on"]["id"], team.person(&server.username).await);
+}
+
+#[tokio::test]
+async fn request_not_me_previews_and_withdraws_a_relayed_offer() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    contributor(&server, &team.space).await;
+    let harbor = server.agent_as("Offerer", SECOND_USERNAME).await;
+    let task = create_task(&server, &team.space, &harbor, "Handed over").await;
+    let path = format!("tasks/{}/offer", task["task_id"].as_str().unwrap());
+    let input = json!({"to":team.person(&server.username).await});
+    let asked = team.post(&harbor, &path, input).await;
+    let key = asked["key"].as_str().unwrap().to_owned();
+    let input = json!({"option":asked["words"]["take_option_id"],"quote":"Take it."});
+    team.post(&team.juno, &format!("requests/{key}/answer"), input)
+        .await;
+    let args = ["request", "not-me", &key, "--space", &team.space];
+
+    let output = terminal_answer(&server, &args, b"y\n").await;
+
+    assert_success(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("Withdraws {key} instead of reopening it")),
+        "{stderr}"
+    );
+    let shown = team.shown(&key).await;
+    assert_eq!(shown["status"], "withdrawn");
+    assert_eq!(shown["cause"], "not_me");
 }
 
 #[tokio::test]
