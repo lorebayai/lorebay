@@ -33,7 +33,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
             &["goal_id", "goal_mode"],
             false,
         ),
-        add_finding(texts),
+        add_finding(),
         add_round(texts),
         add_spend_report(texts),
         revise_plan(limits, texts),
@@ -99,7 +99,7 @@ pub(super) fn release_goal(texts: &TextSettings) -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn add_finding(texts: &TextSettings) -> (ToolName, Tool) {
+pub(super) fn add_finding() -> (ToolName, Tool) {
     tool(
         ToolName::AddFinding,
         "Record what you found on a check of a goal you pursue or verify, by goal_id and check_id. Send verdict, pass or fail, or on a target check reading with value and unit, in the check's own unit. evidence is an http or https link; a pass without one counts as no pass. wording_version is the check's wording_version as you read it; a check reworded since is refused with goal.check_changed. Your pass is a claim until someone else checks it, unless you verify the goal and neither you nor the person you work for ever worked on it through any agent; your failure marks the check failed. Returns outcome done and the finding, the check and say, a sentence on what it means.",
