@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 use super::add_person::{add_in, authorize_org_admin};
 use crate::domain::primary_key;
+use crate::domain::sign_up::address_conflict;
+use crate::domain::sign_up_discard;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::inbound::ensure_account::link_identity;
 use crate::repository::account::AccountRepository;
@@ -69,7 +71,27 @@ where
         return Ok(person);
     }
     let outside = provision().await?;
-    let result = invite_write(state, &invitation, Some(outside.clone())).await;
+    let result = async {
+        let result = invite_write(state, &invitation, Some(outside.clone())).await;
+        if matches!(
+            &result,
+            Err(InviteOrgPersonError::Inbound(InboundError::Internal(error)))
+                if address_conflict(error)
+        ) {
+            let key = address_key(&state.identity.hash_key, &invitation.email);
+            sign_up_discard::discard(state, Some(&key), None, None).await?;
+            return match invite_write(state, &invitation, Some(outside.clone())).await {
+                Err(InviteOrgPersonError::Inbound(InboundError::Internal(error)))
+                    if address_conflict(&error) =>
+                {
+                    Err(InboundError::EmailUnavailable.into())
+                }
+                result => result,
+            };
+        }
+        result
+    }
+    .await;
     match result {
         Ok(Some(person)) => Ok(person),
         result => {

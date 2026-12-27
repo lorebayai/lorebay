@@ -528,6 +528,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  onUndoUseLatest?: () => void;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   onUpdate: (draft: Draft) => void;
@@ -561,6 +562,7 @@ export function EntryEditorPage({
   removedSecrets,
   conflict,
   onResolveConflict,
+  onUndoUseLatest,
   removed,
   onKeepAsNew,
   onUpdate,
@@ -606,6 +608,7 @@ export function EntryEditorPage({
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
+      onUndoUseLatest={onUndoUseLatest}
       removed={removed}
       onKeepAsNew={onKeepAsNew}
       today={today}
@@ -652,7 +655,7 @@ export function EntryEditorPage({
   return (
     <section className={css.page} data-workflow="editor">
       {spaceBanner}
-      <div className={css.editor}>{editor}</div>
+      <div data-page-column="editor">{editor}</div>
       {actions}
     </section>
   );

@@ -373,6 +373,7 @@ fn lookup_by_folded_name_select(org_tenant_id: Uuid, folded_name: &str) -> Selec
     query
         .and_where(Expr::col((deletion, account_change::Column::Id)).is_null())
         .and_where(not_unfinished_account())
+        .and_where(not_unconfirmed_sign_up())
         .and_where(
             Expr::expr(Func::coalesce([
                 Expr::col((org_person, SpacePerson::NameFolded)),
@@ -415,6 +416,13 @@ fn not_unfinished_account() -> Expr {
             account_identity::Column::AccountId,
         )))
         .add(Expr::exists(has_other_link))
+        .into()
+}
+
+fn not_unconfirmed_sign_up() -> Expr {
+    Cond::any()
+        .add(Expr::col((account::Entity, account::Column::EmailKey)).is_null())
+        .add(Expr::col((account::Entity, account::Column::EmailVerifiedAt)).is_not_null())
         .into()
 }
 

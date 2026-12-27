@@ -1,23 +1,23 @@
-.cards {
-  display: grid;
+.change {
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
   gap: var(--space-md);
 }
 
-.card {
-  display: grid;
-  min-inline-size: 0;
-  gap: var(--space-md);
-  padding: var(--space-md);
+.change + .change {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-lg);
 }
 
-.cardTitle {
+.changeTitle {
   margin: 0;
   font: var(--type-headline-sm);
 }
 
 .confirmForm {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
   gap: var(--space-sm);
 }
@@ -31,10 +31,15 @@
   margin: 0;
 }
 
-@media (width <= 640px) {
-  /* Keep the programmatic focus ring inside the phone viewport where FocusedPage removes card padding. */
-  .refreshNotice {
-    padding: var(--space-2xs);
-    outline-offset: calc(-1 * var(--space-focus-ring));
+@container (width <= 640px) {
+  .change:last-child,
+  .change:last-child > .confirmForm {
+    flex: 1 0 auto;
+  }
+
+  .change:last-child > [data-decision-reason] {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
   }
 }

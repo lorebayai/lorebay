@@ -48,7 +48,11 @@ import {
   refusalText,
   thrownWrite,
 } from "../../shell/action-result";
-import { leaveBackStep, useBackStep } from "../../shell/back-step";
+import {
+  clearBackTarget,
+  leaveBackStep,
+  useBackStep,
+} from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
@@ -185,6 +189,10 @@ type EditorSession = {
   draft: Draft;
   replacedRemoved?: { id: string; path?: string };
   pendingConflict?: KnowledgeConflict;
+  beforeUsingLatest?: Pick<
+    EditorSession,
+    "base" | "draft" | "version" | "pendingConflict"
+  >;
   pendingRemoved?: { who?: string; date?: string };
 };
 
@@ -795,9 +803,7 @@ function KnowledgeWorkspace({
           : t("web.library.client.seeYourChange"),
         href: changeHref,
         open: () => {
-          leaveEditorFor(() => {
-            navigate(changeHref);
-          });
+          leaveWithConfirm(changeHref);
         },
       }
     : undefined;
@@ -1313,6 +1319,7 @@ function KnowledgeWorkspace({
         contributor={contributor}
         ruleLimit={{ used: 0, max: 0 }}
         onClose={() => {
+          if (dialog === "discard") clearBackTarget();
           setDialog(undefined);
           setRemoveTarget(undefined);
           setPendingLeave(undefined);
@@ -1321,7 +1328,7 @@ function KnowledgeWorkspace({
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
-            await leaveBackStep();
+            await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
             setPendingLeave(undefined);
             setEditor(undefined);
@@ -1726,7 +1733,12 @@ function KnowledgeWorkspace({
               creating: submitted.creating,
               destination: closesEditor
                 ? submitted.creating
-                  ? { href: folderHref }
+                  ? {
+                      href: entryRouteHref(
+                        result.value.entry?.path ?? writePath,
+                      ),
+                      entryId: result.value.entry?.id,
+                    }
                   : submitted.base.path
                     ? { href: backHref, entryId: submitted.recordId }
                     : undefined
@@ -2284,9 +2296,31 @@ function KnowledgeWorkspace({
                       ),
                       version,
                       pendingConflict: undefined,
+                      beforeUsingLatest: keep
+                        ? undefined
+                        : {
+                            base: current.base,
+                            draft: current.draft,
+                            version: current.version,
+                            pendingConflict: current.pendingConflict,
+                          },
                     };
                   });
                 }}
+                onUndoUseLatest={
+                  editor.beforeUsingLatest &&
+                  (() => {
+                    setEditor((current) =>
+                      current?.beforeUsingLatest
+                        ? {
+                            ...current,
+                            ...current.beforeUsingLatest,
+                            beforeUsingLatest: undefined,
+                          }
+                        : current,
+                    );
+                  })
+                }
                 removed={removedEntry}
                 onKeepAsNew={() => {
                   setEditor((current) => {
@@ -2315,7 +2349,9 @@ function KnowledgeWorkspace({
                 }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
-                    current ? { ...current, draft } : current,
+                    current
+                      ? { ...current, draft, beforeUsingLatest: undefined }
+                      : current,
                   );
                 }}
                 folderOf={(id) => folderByEntryId.get(id) ?? rootName}

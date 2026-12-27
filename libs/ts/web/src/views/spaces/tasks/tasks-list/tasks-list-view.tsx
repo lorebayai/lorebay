@@ -972,10 +972,15 @@ function ScopedTasksList(props: TasksListViewProps) {
   }
   function taskRecordRow(task: Task) {
     const reason = rowReason(t, task);
+    const openable = canOpen(task.key);
     return (
       <Row
         key={task.key}
-        leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
+        leading={
+          phone && openable ? null : (
+            <TaskAgent name={task.agent} {...task.agentInfo} />
+          )
+        }
         title={
           <>
             <RecordTitle task={task} />
@@ -997,7 +1002,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         kept={selected?.key !== task.key && keptTask === task.key}
         href={sceneRouteHref(webBase, props, "task", task.key)}
         onOpen={
-          canOpen(task.key)
+          openable
             ? () => {
                 open(task.key);
               }
@@ -1247,10 +1252,14 @@ function ScopedTasksList(props: TasksListViewProps) {
             <Row
               key={task.key}
               leading={
-                <TaskAgent name={task.agent} {...task.agentInfo} small />
+                phone ? null : (
+                  <TaskAgent name={task.agent} {...task.agentInfo} small />
+                )
               }
               title={task.title}
               reason={task.reason}
+              wrapReason={phone}
+              wholeReason={phone}
               status={
                 viewedResult(task)
                   ? t("web.tasks.list.viewed")
@@ -1262,6 +1271,7 @@ function ScopedTasksList(props: TasksListViewProps) {
                 open(task.key);
               }}
               figure={
+                !phone &&
                 states && (
                   <span className={css.foldTested}>
                     <CheckPipsTrack states={states} variant="compact" />

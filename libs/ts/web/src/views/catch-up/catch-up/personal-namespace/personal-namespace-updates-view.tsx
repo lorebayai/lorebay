@@ -48,7 +48,12 @@ export type PersonalNamespaceUpdatesViewProps = {
 export function PersonalUpdatesLoading() {
   const t = useTranslations();
   return (
-    <div className={styles.page} aria-busy="true" role="status">
+    <div
+      className={styles.page}
+      data-page-column="reading"
+      aria-busy="true"
+      role="status"
+    >
       <VisuallyHidden>
         {t("web.catchUp.personalUpdates.loading")}
       </VisuallyHidden>
@@ -98,7 +103,12 @@ function PersonalUpdatesBody({
       </div>
     ) : undefined;
   return (
-    <section className={styles.page} data-phone={phone || undefined}>
+    <section
+      className={styles.page}
+      data-page-column="reading"
+      data-empty={rows.length === 0 || undefined}
+      data-phone={phone || undefined}
+    >
       <PageHeader title={title} />
       <FrameOfflineNotice />
       <section className={styles.section} aria-labelledby={headingId}>

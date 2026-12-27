@@ -144,6 +144,36 @@
   align-self: end;
 }
 
+.indexEntry[data-phone]:not([data-variant="compact"]) .indexWords {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.indexEntry[data-phone]:not([data-variant="compact"]) .indexTarget {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.indexEntry[data-phone]:not([data-variant="compact"])
+  .indexTarget[data-has-suffix] {
+  display: block;
+}
+
+.indexEntry[data-phone]:not([data-variant="compact"])
+  .indexTarget[data-has-suffix]
+  > span {
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.indexEntry[data-phone]:not([data-variant="compact"]) .quietSuffix,
+.inlineAge {
+  white-space: normal;
+}
+
 .indexEntry[data-variant="compact"] {
   border-block-end: 0;
 }

@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { foldLetters, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Input } from "@lorebay/ui/input";
@@ -339,6 +340,7 @@ export function EntryEditor({
   removedSecrets = 0,
   conflict,
   onResolveConflict,
+  onUndoUseLatest,
   removed,
   onKeepAsNew,
   availableFolders,
@@ -365,6 +367,7 @@ export function EntryEditor({
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  onUndoUseLatest?: () => void;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
@@ -882,6 +885,17 @@ export function EntryEditor({
             onResolveConflict?.(keep);
           }}
         />
+      )}
+      {onUndoUseLatest && (
+        <Notice
+          role="status"
+          action={{
+            label: t("web.library.editor.undoUseLatest"),
+            onClick: onUndoUseLatest,
+          }}
+        >
+          {t("web.library.editor.usingLatestVersion")}
+        </Notice>
       )}
       <MarkdownEditor
         value={draft.body}

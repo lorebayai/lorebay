@@ -160,6 +160,17 @@ Stories in Storybook
 - No space yet · Codex connected, invitation waiting
 - No space yet · Codex connected, invitation waiting on a phone
 
+## A personal namespace with no space
+
+The page says there are no spaces yet and offers to create one. With
+nothing else on it, the whole page is empty and centered. A banner, a
+Connect your AI card or what a server adds below keeps the normal layout.
+
+Stories in Storybook
+
+- A personal namespace with no space and nothing else
+- A personal namespace with no space and nothing else on a phone
+
 ## Phone, Home
 
 The heading and compact widgets follow the single ordered layout under
