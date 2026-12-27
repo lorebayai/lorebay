@@ -145,7 +145,7 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     assert!(canceled_at >= changed["state_changed_at"].as_str().unwrap());
     assert_peer_reads_canceled_task(&server, &peer, &task, &canceled).await;
     assert_eq!(
-        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        super::helpers::without_reader_hints(read(&server, &person, &task_key(1)).await),
         canceled
     );
     server.stop().await;

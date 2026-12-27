@@ -65,10 +65,10 @@ async fn create_task_returns_task_id_and_key() {
     assert_eq!(task["result"], Value::Null);
     assert_eq!(task["files"], json!([]));
     assert!(task.get("outline").is_none());
-    assert_eq!(
-        read(&server, &agent, &task_key(1)).await,
-        without_next_chat_hint(task.clone())
-    );
+    let agent_task = read(&server, &agent, &task_key(1)).await;
+    assert_eq!(task["offering"], "by_agent");
+    assert!(agent_task.get("offering").is_none());
+    assert_eq!(agent_task, without_reader_hints(task.clone()));
     assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     assert_task_paths(&server, &[&person, &agent], &task).await;
     let renamed = request(
@@ -374,8 +374,8 @@ async fn create_task_fails_when_person_is_viewer() {
     let mut bob_expected = original.clone();
     bob_expected["agent_name"] = json!("Bob agent");
     assert_eq!(
-        without_next_chat_hint(read(&server, &bob, &task_key(1)).await),
-        bob_expected
+        without_reader_hints(read(&server, &bob, &task_key(1)).await),
+        without_reader_hints(bob_expected)
     );
     assert_eq!(outline(&server, &bob, &task_key(1)).await, json!([]));
     server.stop().await;
@@ -565,7 +565,7 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
     let missing = assert_problem(
         checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
         StatusCode::FORBIDDEN,
-        "agent.no_space",
+        "space.sponsor_removed",
     )
     .await;
     assert_eq!(
@@ -579,14 +579,14 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
             )
             .await,
             StatusCode::FORBIDDEN,
-            "agent.no_space"
+            "space.sponsor_removed"
         )
         .await,
         missing
     );
     for (caller, status, code) in [
         (&bob, StatusCode::NOT_FOUND, "not_found.generic"),
-        (&agent, StatusCode::FORBIDDEN, "agent.no_space"),
+        (&agent, StatusCode::FORBIDDEN, "space.sponsor_removed"),
     ] {
         let refusal = assert_problem(
             request(
@@ -1077,7 +1077,7 @@ async fn assert_namespace_task_spaceless(server: &Server, person: &Value, reader
     assert_problem(
         list_response(&namespace_path("/tasks"), server, reader, &[]).await,
         StatusCode::FORBIDDEN,
-        "agent.no_space",
+        "agent.disconnected",
     )
     .await;
 }

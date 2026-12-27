@@ -1,9 +1,87 @@
+import { discoverySchema } from "@lorebay/web/api";
+import type { BrowserContext } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import { browserSignInNeeds, needsWithRefusals, personAt } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { SecuritySettingsPage } from "../pages/security-settings";
+import { SignInPage } from "../pages/sign-in";
+import { loginOf, type Person } from "../target";
+
+async function verifyPasswordChangeEndsOtherBrowser(
+  openContext: () => Promise<BrowserContext>,
+  dbWeb: string,
+  person: Person,
+) {
+  const response = await fetch(new URL("/v1/discovery", dbWeb));
+  expect(
+    response.ok,
+    `discovery at ${dbWeb} returned ${String(response.status)}`,
+  ).toBe(true);
+  const dbDiscovery = discoverySchema.parse(await response.json());
+  const sessionMode = dbDiscovery.capabilities.flow_modes.session_token;
+  const hasPasswordFlow =
+    dbDiscovery.surfaces.includes("sign_in") &&
+    dbDiscovery.surfaces.includes("web_api") &&
+    dbDiscovery.surfaces.includes("sign_in_security") &&
+    dbDiscovery.capabilities.account.includes("password") &&
+    (sessionMode === "run" || sessionMode === "hosted");
+
+  const contextA = await openContext();
+  const contextB = await openContext();
+  const pageA = await contextA.newPage();
+  const pageB = await contextB.newPage();
+  const signInA = new SignInPage(pageA, dbWeb);
+  const signInB = new SignInPage(pageB, dbWeb);
+  const login = loginOf(person);
+  await signInA.signIn(login, person.password);
+  const secA = new SecuritySettingsPage(pageA, dbWeb);
+  if (!hasPasswordFlow) {
+    if (!dbDiscovery.surfaces.includes("sign_in_security")) {
+      await secA.visit();
+      await expectLinkNotice(pageA);
+    } else {
+      await secA.open();
+      await expect(
+        pageA.getByRole("button", { name: "Change password" }),
+      ).toHaveCount(0);
+    }
+    return;
+  }
+
+  await signInB.signIn(login, person.password);
+  const secB = new SecuritySettingsPage(pageB, dbWeb);
+  const nextPassword = `${person.password}-updated`;
+
+  await secA.open();
+  await pageA.getByRole("button", { name: "Change password" }).click();
+  const dialogA = pageA.getByRole("dialog");
+  await dialogA.getByLabel("New password").fill(nextPassword);
+  await dialogA
+    .getByRole("button", { name: "Change password", exact: true })
+    .click();
+  await expect(pageA).toHaveURL(/\/sign-in/u);
+
+  await secB.open();
+
+  await signInA.submit(login, person.password);
+  const resumedDialog = pageA.getByRole("dialog");
+  await expect(resumedDialog.getByLabel("New password")).toHaveValue("");
+  await resumedDialog.getByLabel("New password").fill(nextPassword);
+  await resumedDialog
+    .getByRole("button", { name: "Change password", exact: true })
+    .click();
+  const doneText = "Password changed. Other browsers are signed out.";
+  await expect(
+    pageA.getByRole("status").filter({ hasText: doneText }),
+  ).toHaveText(doneText);
+
+  await secB.visit();
+  await expect(pageB).toHaveURL(/\/sign-in/u);
+}
 
 test("web/account/accounts: Change how I sign in", async ({
+  openContext,
   target,
   discovery,
   page,
@@ -52,5 +130,17 @@ test("web/account/accounts: Change how I sign in", async ({
         0,
       );
     }
+  });
+
+  await test.step("changing the password asks for a fresh sign-in and signs out other browsers", async () => {
+    const dbOrg = await target.makeOrg(1, {
+      own: true,
+      databaseAccounts: true,
+    });
+    await verifyPasswordChangeEndsOtherBrowser(
+      openContext,
+      dbOrg.web ?? web,
+      personAt(dbOrg, 0),
+    );
   });
 });

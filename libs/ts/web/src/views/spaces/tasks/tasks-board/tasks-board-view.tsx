@@ -41,7 +41,7 @@ const lanes: readonly {
   },
   {
     id: "agents",
-    label: (t) => t("web.tasks.board.laneAgents"),
+    label: (t) => t("web.taskBoard.board.laneAgents"),
     groups: ["failed", "returned", "working"],
   },
   {

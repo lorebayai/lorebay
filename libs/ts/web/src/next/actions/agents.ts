@@ -208,7 +208,7 @@ async function runGatedAgentAction<T>(
           "problem",
           "Agents are unavailable here.",
         );
-        err.messageKey = "web.agents.disconnect.unavailable";
+        err.messageKey = "web.agentPages.disconnect.unavailable";
         throw err;
       }
       const record = await call(getNamespace, { namespace });
@@ -225,7 +225,7 @@ async function runGatedAgentAction<T>(
           "problem",
           "Agents are unavailable here.",
         );
-        err.messageKey = "web.agents.disconnect.unavailable";
+        err.messageKey = "web.agentPages.disconnect.unavailable";
         throw err;
       }
     } catch (error) {
@@ -265,7 +265,7 @@ export async function disconnectAgentAction(
     entries,
     {
       detail: "Couldn’t disconnect. Try again.",
-      messageKey: "web.agents.disconnect.failed",
+      messageKey: "web.agentPages.disconnect.failed",
     },
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });
@@ -311,7 +311,7 @@ export async function removeAgentFromSpaceAction(
     [{ surface: "agent_view", entryId: "agent" }],
     {
       detail: "Couldn’t remove the agent. Try again.",
-      messageKey: "web.agents.disconnect.removeActionFailed",
+      messageKey: "web.agentPages.disconnect.removeActionFailed",
     },
     async () => {
       const response = await call(removeAgentFromSpace, payload, {
@@ -383,7 +383,7 @@ export async function disconnectSignInAction(
     [{ surface: "agent_view", entryId: "agent" }],
     {
       detail: "Couldn’t disconnect this sign-in. Try again.",
-      messageKey: "web.agents.disconnect.signInActionFailed",
+      messageKey: "web.agentPages.disconnect.signInActionFailed",
     },
     async () => {
       const response = await call(

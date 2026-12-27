@@ -36,6 +36,8 @@ import type {
 } from "./history/history";
 import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
+import type { OfferControls } from "./offer-dialog";
+import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
 import { requiresInboxHandoff } from "../../../../api/requests";
@@ -225,6 +227,9 @@ export interface TaskPageViewProps extends SceneNavigation {
   canRequestReview?: boolean;
   canAct?: boolean;
   canCancelTask?: boolean;
+  offer?: OfferControls;
+  claimOffer?: WaitingAction;
+  offerConnect?: ReactNode;
   isSponsor?: boolean;
   hearsNextChat?: boolean;
   ownAgentWork?: boolean;
@@ -439,7 +444,13 @@ function displayScene(
       why: reviewer,
       statusBy: reviewer,
     };
-  if (answer && !held && !hasOtherWaiting && answer.id === base.ask?.id)
+  if (
+    answer &&
+    !held &&
+    !hasOtherWaiting &&
+    answer.id === base.ask?.id &&
+    !base.ask.optionOnly
+  )
     return {
       ...base,
       status: "working",

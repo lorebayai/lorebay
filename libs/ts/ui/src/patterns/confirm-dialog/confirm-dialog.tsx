@@ -71,6 +71,8 @@ export interface ConfirmDialogSection {
 interface TypedConfirmation {
   confirmationText: string;
   exactConfirmation?: boolean;
+  normalizeValue?: (value: string) => string | null;
+  onValueChange?: (value: string) => void;
   confirmationLabel: ReactNode;
   mismatchMessage: ReactNode;
   blockedLabel: ReactNode;
@@ -404,21 +406,30 @@ function ConfirmDialogBody(
       : props.variant === "counted-effects"
         ? props.confirmation
         : undefined;
-  const normalize = (value: string) =>
-    confirmation?.exactConfirmation
-      ? value
-      : confirmation?.inputMode === "email"
-        ? value.trim()
-        : value.trim().toLowerCase();
+  const normalize = (value: string): string | null =>
+    confirmation?.normalizeValue
+      ? confirmation.normalizeValue(value)
+      : confirmation?.exactConfirmation
+        ? value
+        : confirmation?.inputMode === "email"
+          ? value.trim()
+          : value.trim().toLowerCase();
   const expected = normalize(confirmation?.confirmationText ?? "");
   const normalized = normalize(typed);
-  const prefixMatches = expected.startsWith(normalized);
+  const prefixMatches =
+    expected !== null &&
+    (normalized === null
+      ? typed.length === 0
+      : expected.startsWith(normalized));
   const blockedLabel =
     props.variant === "required-reason"
       ? props.blockedLabel
       : confirmation?.blockedLabel;
   const blocked = confirmation
-    ? expected.length === 0 || normalized !== expected
+    ? expected === null ||
+      expected.length === 0 ||
+      normalized === null ||
+      normalized !== expected
     : props.variant === "required-reason" && !props.reasonFilled;
   const showMismatch = blurred && !prefixMatches;
   const hasDescription = confirmation?.confirmationDescription != null;
@@ -569,7 +580,9 @@ function ConfirmDialogBody(
                   aria-invalid={showMismatch || undefined}
                   aria-describedby={describedBy}
                   onChange={(event) => {
-                    setTyped(event.currentTarget.value);
+                    const next = event.currentTarget.value;
+                    setTyped(next);
+                    confirmation.onValueChange?.(next);
                     setBlurred(false);
                   }}
                   onBlur={() => {

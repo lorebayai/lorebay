@@ -21,6 +21,7 @@ use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, MethodSurface, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
@@ -289,15 +290,14 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 }
 
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
-    sign_in sign_up recovery social_sign_in second_step sign_in_security
+    sign_in sign_up recovery social_sign_in second_step sign_in_security account_deletion
     profile appearance single_key_shortcuts notifications unsubscribe server_settings inbox me_tab
     live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview suggestions previews rich_previews opened_signal
     achievement_requests step_up";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
-const ABSENT_SURFACES: &str = "account_deletion
-    webhooks track_record lenses layout_versions quick_cards
+const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     knowledge_search file_search space_looks
     knowledge_view library_view web_uploads trim
@@ -583,6 +583,41 @@ async fn callback_signature_is_checked_before_the_release_gate() {
 }
 
 #[tokio::test]
+async fn callback_closes_http_connection_before_oversized_body_arrives() {
+    let fixture = Fixture::new().await;
+    let (router, _) = callback_router(&fixture).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::builder().http1_only().build().unwrap();
+    let url = format!("http://{address}/api/v1/ref/callbacks");
+    let response = client
+        .post(&url)
+        .header("content-length", "10")
+        .header("content-type", "application/json")
+        .body(reqwest::Body::wrap_stream(stream::pending::<
+            Result<Bytes, Infallible>,
+        >()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.headers()["connection"], "close");
+    let response = client
+        .post(&url)
+        .header("ref-signature", "signed:{\"ref\":1}")
+        .header("content-type", "application/json")
+        .body("{\"ref\":1}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn callback_refuses_oversized_body_before_checking_signature() {
     let fixture = Fixture::new().await;
     let limits = RouteLimits::builder().body_limit(9_usize).build();
@@ -603,6 +638,7 @@ async fn callback_refuses_oversized_body_before_checking_signature() {
     for request in [declared, chunked] {
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(response.headers()["connection"], "close");
         assert_eq!(
             response_json(response).await["code"],
             "validation.payload_too_large"
@@ -620,6 +656,12 @@ async fn callback_refuses_oversized_body_before_checking_signature() {
     );
     assert_eq!(checks.load(Ordering::SeqCst), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn callback_bounds_body_and_handler_waits() {
+    let fixture = Fixture::new().await;
     assert_callback_timeouts(&fixture).await;
     fixture.close().await;
 }
@@ -634,19 +676,36 @@ async fn assert_callback_timeouts(fixture: &Fixture) {
             .body_whole(body_whole)
             .build();
         let (router, calls, checks) = callback_router_with(fixture, limits, false).await;
-        let stalled = Request::builder()
-            .method(Method::POST)
-            .uri("/api/v1/ref/callbacks")
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder().http1_only().build().unwrap();
+        let url = format!("http://{address}/api/v1/ref/callbacks");
+        let response = client
+            .post(&url)
             .header("content-type", "application/json")
-            .body(Body::from_stream(stream::pending::<
+            .body(reqwest::Body::wrap_stream(stream::pending::<
                 Result<Bytes, Infallible>,
             >()))
+            .send()
+            .await
             .unwrap();
-        let response = router.oneshot(stalled).await.unwrap();
-        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
-        assert_eq!(response_json(response).await["code"], "request.timeout");
+        assert_eq!(response.status(), reqwest::StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(response.headers()["connection"], "close");
+        let body: serde_json::Value =
+            serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["code"], "request.timeout");
         assert_eq!(checks.load(Ordering::SeqCst), 0);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let next = client
+            .post(&url)
+            .header("ref-signature", "signed:")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(next.status(), reqwest::StatusCode::OK);
+        serving.abort();
+        let _ = serving.await;
     }
     let limits = RouteLimits::builder()
         .body_limit(9_usize)

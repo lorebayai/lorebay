@@ -105,6 +105,10 @@ pub struct ArrivalsList {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub news: Option<SpaceNews>,
+    /// The agent's last-space departure reason, where the endpoint asks for it.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -673,11 +677,11 @@ async fn read_session_arrivals(
                 repo.audience_rows(key, person_id, bounds, ack.request_floor_seq)
                     .await?,
             );
-            rows.sort_by_key(|row| row.seq);
+            let named_seq = omit_start_named(&mut rows, ack.start_named.as_ref(), delivery)?;
             let rendered =
                 render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
             if matches!(delivery, ArrivalDelivery::Ordinary)
-                && let Some(seq) = rendered.max_seq
+                && let Some(seq) = rendered.max_seq.max(named_seq)
             {
                 ack = repo.advance_ack(ack, seq, now).await?;
                 repo.acknowledge_ids(key, &rendered.session_row_ids).await?;
@@ -694,7 +698,33 @@ async fn read_session_arrivals(
         Some(moment) => Box::pin(answer_space_news(state, caller, &ack, (moment, began))).await,
         None => None,
     };
-    Ok(ArrivalsList { items, news })
+    Ok(ArrivalsList {
+        items,
+        news,
+        notice: None,
+    })
+}
+
+fn omit_start_named(
+    rows: &mut Vec<agent_arrival::Model>,
+    named: Option<&serde_json::Value>,
+    delivery: ArrivalDelivery,
+) -> Result<Option<i64>, PersonRequestError> {
+    rows.sort_by_key(|row| row.seq);
+    let named = named.filter(|_| matches!(delivery, ArrivalDelivery::Ordinary));
+    let Some(named) = named else { return Ok(None) };
+    let named: HashSet<Uuid> =
+        serde_json::from_value(named.clone()).map_err(anyhow::Error::from)?;
+    let mut max_seq = None;
+    rows.retain(|row| {
+        if named.contains(&row.id) {
+            max_seq = max_seq.max(Some(row.seq));
+            false
+        } else {
+            true
+        }
+    });
+    Ok(max_seq)
 }
 
 /// An answer that isn't a start shows that the agent read what its last MCP start named.
@@ -1037,7 +1067,8 @@ async fn load_lookups(
     let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
     let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
-    let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
+    let space_slugs =
+        load_space_slugs((tx, &caller.tenant_id), context, rows, (&requests, &tasks)).await?;
     let names = load_people_names(
         tx,
         &caller.tenant_id,
@@ -1438,7 +1469,7 @@ async fn load_projected_requests(
         &caller.tenant_id,
         Some(caller),
         &readable_rows,
-        (RequestProjectionMode::Summary, context.now),
+        (RequestProjectionMode::ActiveAgentSummary, context.now),
     )
     .await?
     .into_iter()
@@ -1540,23 +1571,28 @@ async fn load_pending_approvals(
 }
 
 async fn load_space_slugs(
-    tx: &DatabaseTransaction,
+    (tx, tenant): (&DatabaseTransaction, &str),
+    context: &ArrivalContext,
     rows: &[agent_arrival::Model],
-    requests: &HashMap<Uuid, space_person_request::Model>,
-    tasks: &HashMap<Uuid, space_task::Model>,
+    (requests, tasks): (
+        &HashMap<Uuid, space_person_request::Model>,
+        &HashMap<Uuid, space_task::Model>,
+    ),
 ) -> Result<HashMap<Uuid, String>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter_map(|row| row.space_id)
         .chain(requests.values().filter_map(|req| req.space_id))
         .chain(tasks.values().map(|task| task.space_id))
+        .filter(|id| context.allowed_agent_spaces.contains(id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let tenant = require_stored_id(tenant)?;
     Ok(SpaceSlugRepository::builder()
         .connection(tx)
         .build()
-        .current_of(&ids)
+        .current_of_agent_active(&ids, (tenant, context.person_id, context.agent_id))
         .await?
         .into_iter()
         .map(|slug| (slug.space_id, slug.slug))
@@ -1717,7 +1753,7 @@ fn space_reaches_non_request(
     row: &agent_arrival::Model,
     space: Uuid,
 ) -> bool {
-    if context.allowed_agent_spaces.contains(&space) {
+    if lookups.space_slugs.contains_key(&space) {
         return true;
     }
     if row.agent_id != Some(context.agent_id) {

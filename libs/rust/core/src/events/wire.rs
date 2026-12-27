@@ -1646,7 +1646,9 @@ fn take_recipients(event: &mut Event) -> Result<()> {
 fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if !matches!(
         kind,
-        REQUEST_CREATED
+        GOAL_DROPPED
+            | GOAL_REOPENED
+            | REQUEST_CREATED
             | REQUEST_DECISION_VOIDED
             | REQUEST_REMINDER_DUE
             | REQUEST_RESOLVED

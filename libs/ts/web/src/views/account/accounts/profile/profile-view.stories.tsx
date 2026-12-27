@@ -405,10 +405,10 @@ function DeletionScopeStory() {
           setReceipt("Returned to Profile");
         }}
         onSubmit={() => {
-          setReceipt(opening.email);
+          setReceipt(opening.confirmation);
         }}
         onProvider={() => {
-          setReceipt(opening.email);
+          setReceipt(opening.confirmation);
         }}
       />
     </>

@@ -5,4 +5,4 @@ function AgentLoadingPage() {
   return <AgentPageLoadingClient />;
 }
 
-export default withAreas(["web.agents"], AgentLoadingPage);
+export default withAreas(["web.agentPages", "web.agents"], AgentLoadingPage);

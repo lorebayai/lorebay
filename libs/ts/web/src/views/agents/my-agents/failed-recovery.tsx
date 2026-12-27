@@ -73,22 +73,22 @@ export function FailedRecovery({
           disabled={offline}
           loading={state?.kind === "pending"}
           successful={copied}
-          successLabel={t("web.agents.agent.retryPromptCopied")}
+          successLabel={t("web.agentPages.agent.retryPromptCopied")}
           onClick={() => void copy()}
         >
           {t("web.agents.myAgents.copyRetryPrompt")}
         </Button>
       )}
       {state?.kind === "failed" && (
-        <p role="alert">{t("web.agents.agent.promptLoadFailed")}</p>
+        <p role="alert">{t("web.agentPages.agent.promptLoadFailed")}</p>
       )}
       <VisuallyHidden role="status">
-        {copied && t("web.agents.agent.retryPromptCopied")}
+        {copied && t("web.agentPages.agent.retryPromptCopied")}
       </VisuallyHidden>
       {state?.kind === "manual" && (
         <ManualCopy
           value={state.prompt}
-          label={t("web.agents.join.textToCopyByHand")}
+          label={t("web.agents.myAgents.retryPromptToCopy")}
         />
       )}
     </>

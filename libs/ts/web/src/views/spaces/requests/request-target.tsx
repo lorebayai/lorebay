@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ObjectRef } from "@lorebay/ui/object-ref";
 import { useContext } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
@@ -39,6 +40,7 @@ export function RequestTarget({
   target: Target;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   const base = useContext(FrameWebBase);
   if (!shownTarget(target)) return null;
   const href = requestTargetHref(base, navigation, target);
@@ -53,6 +55,11 @@ export function RequestTarget({
       }}
     />
   ) : (
-    [target.objectKey, target.title].filter(Boolean).join(" ")
+    t("web.requests.target.plain", {
+      hasKey: target.objectKey ? "yes" : "no",
+      key: target.objectKey ?? "",
+      hasTitle: target.title ? "yes" : "no",
+      title: target.title,
+    })
   );
 }

@@ -39,7 +39,7 @@ const pickHold = history.safeExtend({
   kind: z.literal("pick"),
   option,
 });
-const decisionChannel = {
+export const decisionChannel = {
   channel: z.string(),
   channel_code: z.string().nullish(),
   channel_values: z.record(z.string(), z.unknown()).optional(),

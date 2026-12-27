@@ -1,13 +1,14 @@
 use lorebay_core::{
-    Caller, CreatedTask, DecisionBound, DisplayNameChange, Event, KnowledgeChanges,
+    ActorChannel, Caller, CreatedTask, DecisionBound, DisplayNameChange, Event, KnowledgeChanges,
     KnowledgeEntryState, KnowledgeFilters, KnowledgeInputError, KnowledgeProposalFilters,
     KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, PageOptions,
     PersonRequestContent, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
     PersonRequestStatus, SpaceRole, SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind,
-    VersionedKnowledgeTarget, change_knowledge_entry, change_lapsed_claims, claim_task,
-    create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_knowledge,
-    list_knowledge_proposals, list_person_requests, plan_task, read_knowledge_entry,
-    read_person_request, revise_person_request, submit_person_request, submit_person_requests,
+    VersionedKnowledgeTarget, approve_person_request, change_knowledge_entry, change_lapsed_claims,
+    claim_task, create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_knowledge,
+    list_knowledge_proposals, list_knowledge_versions, list_person_requests, plan_task,
+    read_knowledge_entry, read_person_request, revise_person_request, submit_person_request,
+    submit_person_requests,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -120,6 +121,74 @@ async fn assert_entry_link_access(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(entry.short_link.is_some());
     assert_eq!(link(&fixture.state).await?, entry.short_link);
     assert_eq!(link(&denied).await?, None);
+    let listed = async |state: &LibraryState| -> anyhow::Result<Option<String>> {
+        let found = list_person_requests(
+            state,
+            &fixture.person,
+            SPACE,
+            page(),
+            PersonRequestFilters::new(None, None)?,
+        )
+        .await?;
+        Ok(found.items[0]
+            .target
+            .as_ref()
+            .and_then(|t| t.short_link.clone()))
+    };
+    assert_eq!(listed(&fixture.state).await?, entry.short_link);
+    assert_eq!(listed(&denied).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_knowledge_versions_keeps_channel_per_batch_proposal() {
+    with_postgres(async |f| assert_batch_channels(f).await.unwrap()).await;
+    with_sqlite(async |f, _| assert_batch_channels(f).await.unwrap()).await;
+}
+
+async fn assert_batch_channels(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = new_task(&fixture.state, &fixture.agent, "Batch").await;
+    let batch = vec![create("First")?, create("Second")?];
+    let submitted = fixture
+        .state
+        .run_write(async |w| {
+            submit_person_requests(
+                w,
+                &fixture.agent,
+                PersonRequestSource::Task(target(&task)),
+                batch,
+            )
+            .await
+        })
+        .await?;
+    let first = &submitted[0].person_request.details.proposals[0];
+    let second = &submitted[0].person_request.details.proposals[1];
+    let web = browser(&fixture.person);
+    let mut cli = fixture.person.clone();
+    cli.channel = Some(ActorChannel::Cli);
+    for (actor, prop) in [(&web, first), (&cli, second)] {
+        fixture
+            .state
+            .run_write(async |w| {
+                approve_person_request(w, actor, SPACE, &prop.id, (prop.hash.clone(), None)).await
+            })
+            .await?;
+    }
+    for (prop, expected) in [(first, "web"), (second, "cli_sign_in")] {
+        let versions = list_knowledge_versions(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            KnowledgeTarget::new(None, prop.target.key.clone())?,
+            page(),
+        )
+        .await?;
+        assert_eq!(
+            versions.items[0].provenance.channel_code.as_deref(),
+            Some(expected)
+        );
+    }
     Ok(())
 }
 

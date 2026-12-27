@@ -238,6 +238,8 @@ export interface Ask {
   short: string;
   act: string;
   options?: { id: string; label: string; recommended?: boolean }[];
+  optionOnly?: boolean;
+  note?: string;
   answerer?: string;
   chatHint?: string;
   meanwhile?: string;

@@ -1,10 +1,15 @@
 import { host } from "@host";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
-import { requestAddress, webAddress } from "../../server/address";
+import {
+  accountDeletedHeader,
+  requestAddress,
+  webAddress,
+} from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readDiscovery } from "../../server/discovery";
 import {
@@ -26,6 +31,9 @@ import { StandaloneNoticeClient } from "./standalone-notice-client";
 
 async function StartPage() {
   const address = await requestAddress();
+  if ((await headers()).has(accountDeletedHeader)) {
+    redirect(webAddress(host.bases, routePath("account_deleted")).href);
+  }
   const start = webAddress(host.bases, routePath("start"));
   const query = new URL(address, start).searchParams;
   const viewer = await getAcceptedViewer();

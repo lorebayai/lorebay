@@ -5,7 +5,9 @@ import type { Endpoint } from "./endpoint";
 import { fileStateSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
 import {
+  decisionChannel,
   getPersonRequest,
+  requestDetail,
   requestRelay,
   type PersonRequestDetail,
 } from "./requests";
@@ -84,7 +86,7 @@ export const taskVerdict = z.object({
   verdict: z.enum(taskReviewStates),
   by: z.object({ id: z.string(), name: z.string() }),
   at: z.string(),
-  channel: z.string(),
+  ...decisionChannel,
   own_party: z.boolean(),
   words: z.string(),
   reason: z.string().nullable(),
@@ -404,6 +406,16 @@ const taskLink = z.object({
 const taskDetail = z.object({
   ...taskSummaryFields,
   waiting_requests: z.array(taskWaitingRequest),
+  offer: z
+    .object({
+      request_id: z.string(),
+      key: z.string(),
+      to: z.object({ id: z.string(), name: z.string() }),
+      taken: z.boolean(),
+    })
+    .nullish(),
+  offering: z.enum(["by_agent", "by_hand"]).optional(),
+  short_link: z.string().nullish(),
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
   person_id: z.string(),
@@ -540,6 +552,23 @@ export const cancelTask = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const offerTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer",
+  input: taskPath
+    .extend({ task: taskRef, to: z.uuidv7(), note: z.string().optional() })
+    .strict(),
+  answer: requestDetail
+    .pick({ id: true, key: true, task: true, space: true, waits_on: true })
+    .extend({
+      outcome: z.enum(["done", "partly_done", "waiting"]),
+    }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type TaskOfferAnswer = z.output<typeof offerTask.answer>;
 
 export const verifyTask = {
   method: "POST",
