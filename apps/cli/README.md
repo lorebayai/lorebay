@@ -11,8 +11,8 @@ From the repo root (installed `lorebay` replaces `cargo run -p lorebay-cli --`):
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status # or: profile show --json
-cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York --email sam@example.com
-cargo run -p lorebay-cli -- namespace join-prompt acme --tool codex --prompt-only
+cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
+cargo run -p lorebay-cli -- namespace list # or: namespace join-prompt acme --tool codex --prompt-only
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team

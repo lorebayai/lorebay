@@ -14,6 +14,7 @@ use crate::messages;
 
 fn purpose(kind: AccountEmailKind) -> &'static str {
     match kind {
+        AccountEmailKind::EmailChange => "email_change",
         AccountEmailKind::Recovery => "recovery",
         AccountEmailKind::SignUp => "sign_up",
         AccountEmailKind::ExistingAccount => "existing_account",
@@ -89,6 +90,12 @@ impl ServerAccountMail {
 
 fn mail_text(kind: AccountEmailKind, time: Value, url: Url) -> (RenderedText, Option<Message>) {
     let (subject, body, action, title) = match kind {
+        AccountEmailKind::EmailChange => (
+            message!(messages, "server-email-change-subject"),
+            message!(messages, "server-email-change-body", time = time),
+            message!(messages, "server-confirmation-action"),
+            None,
+        ),
         AccountEmailKind::Recovery => (
             message!(messages, "server-recovery-subject"),
             message!(messages, "server-recovery-body", time = time),

@@ -243,6 +243,10 @@ impl From<EmailChangeError> for AuthProblem {
             EmailChangeError::AccountStopped => account_stopped().into(),
             EmailChangeError::Caller(error) => error.into(),
             EmailChangeError::Idempotency(error) => idempotency_problem(error),
+            EmailChangeError::Locked {
+                retry_after,
+                retry_at,
+            } => AuthProblem::locked(retry_after, retry_at),
             EmailChangeError::NotFound => not_found_problem().into(),
             EmailChangeError::Store(error) => {
                 account_change_problem(error, "email_change", "email change")

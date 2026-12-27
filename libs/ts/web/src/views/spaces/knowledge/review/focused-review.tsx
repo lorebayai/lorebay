@@ -59,7 +59,10 @@ import {
 } from "../../comments/comments-panel";
 import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
 import { knowledgeLinks } from "../library/model";
-import { knowledgeReceipt, knowledgeReceiptValues } from "./receipt";
+import {
+  knowledgeReceipt,
+  knowledgeReceiptValues,
+} from "../../requests/knowledge-batch-receipt";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,

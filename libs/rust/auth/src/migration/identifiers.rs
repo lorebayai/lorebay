@@ -435,6 +435,7 @@ pub(crate) enum AccountLink {
     CodeHash,
     CreatedAt,
     ExpiresAt,
+    NewAddress,
     Purpose,
     SignUpHash,
     Table,

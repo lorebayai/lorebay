@@ -12,6 +12,7 @@ use super::preview_passing_goals;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
 use super::space_state::{SpaceEntry, open_locked_space};
 use super::stored::stored_time;
+use super::task_offers::end_lost_keeping;
 use crate::entity::{member, space, space_person};
 use crate::members::{PersonMemberRoles, assign_owners, parse_role, successor_people};
 use crate::messages;
@@ -539,9 +540,27 @@ async fn apply_change(
     }
     let departures = end_sponsored_work_in_spaces(write, tenant, person, &viewer_spaces).await?;
     write.record_member_departures(person.id, departures)?;
+    pass_capped_requests(write, tenant, person.id, change, &lowered).await
+}
+
+async fn pass_capped_requests(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: Uuid,
+    change: &CapChange,
+    lowered: &[Uuid],
+) -> Result<(), SpaceRoleCapError> {
     if !lowered.is_empty() {
-        pass_ineligible_requests(write, tenant, &lowered, person.id, ("role_changed", None))
-            .await?;
+        pass_ineligible_requests(write, tenant, lowered, person, ("role_changed", None)).await?;
     }
+    let archived: Vec<_> = change
+        .spaces
+        .iter()
+        .filter(|space| {
+            space.archived && space.lowered() && space.roles.authorized() == SpaceRole::Viewer
+        })
+        .map(|space| space.member.space_id)
+        .collect();
+    end_lost_keeping(write, tenant, &archived, person).await?;
     Ok(())
 }

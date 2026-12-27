@@ -288,6 +288,11 @@ pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
     version: 1,
 };
+/// An open Knowledge proposal ended when its entry was removed.
+pub const KNOWLEDGE_PROPOSAL_ENDED: EventKind = EventKind {
+    name: "knowledge.proposal_ended",
+    version: 1,
+};
 /// `SubmitPersonRequest`: proposals opened on a new parent or appended to an already open parent.
 pub const KNOWLEDGE_PROPOSED: EventKind = EventKind {
     name: "knowledge.proposed",
@@ -579,6 +584,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_OUT_OF_DATE,
+    KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
@@ -1293,7 +1299,8 @@ async fn complete(
         | GOAL_HEALTH_CHANGED
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
-        | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
+        | KNOWLEDGE_OUT_OF_DATE
+        | KNOWLEDGE_PROPOSAL_ENDED => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
@@ -1535,7 +1542,11 @@ fn keep_names(
         keep_reference_name(rows.0, outermost, scopes, &mut names);
     }
     // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
-    let notice = [KNOWLEDGE_APPROVED.name, KNOWLEDGE_OUT_OF_DATE.name];
+    let notice = [
+        KNOWLEDGE_APPROVED.name,
+        KNOWLEDGE_OUT_OF_DATE.name,
+        KNOWLEDGE_PROPOSAL_ENDED.name,
+    ];
     if let Some(record) = &event.refs.record
         && !notice.contains(&event.kind.as_str())
     {

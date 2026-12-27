@@ -262,10 +262,20 @@ async fn recovery_needs_an_email_notifier() {
         );
         assert!(capabilities["flow_modes"][flow].is_null());
     }
-    for path in ["/v1/me/recovery-links", "/v1/me/account/confirmation-links"] {
+    for (path, body) in [
+        (
+            "/v1/me/recovery-links",
+            json!({"email":"alice@example.com"}),
+        ),
+        (
+            "/v1/me/account/confirmation-links",
+            json!({"email":"alice@example.com"}),
+        ),
+        ("/v1/me/email-changes/confirm", json!({"code":"unknown"})),
+    ] {
         let response = server
             .internal(Method::POST, path, "127.0.0.1")
-            .json(&json!({"email":"alice@example.com"}))
+            .json(&body)
             .send()
             .await
             .unwrap();
