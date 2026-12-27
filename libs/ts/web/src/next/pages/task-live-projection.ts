@@ -546,6 +546,20 @@ function sceneChapters(
   ];
 }
 
+function liveRequestKind(request: OutlineRequest): TaskLiveQuestion["kind"] {
+  if (
+    request.kind === "approval" ||
+    (request.words && "action" in request.words)
+  )
+    return "approval";
+  if (
+    request.kind === "question" ||
+    (request.words && "question" in request.words)
+  )
+    return "question";
+  return "request";
+}
+
 function questions(
   t: Translate,
   reader: string,
@@ -584,6 +598,7 @@ function questions(
         words && "if_no_answer" in words ? words.if_no_answer?.text : undefined,
       chat: false,
       reviewHref: isReview(request) ? taskHref : undefined,
+      kind: liveRequestKind(request),
       options: words && "options" in words ? words.options : [],
     };
   });

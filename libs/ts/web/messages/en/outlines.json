@@ -157,6 +157,10 @@
   "bar": {
     "viewQuestion": "View question",
     "openQuestion": "Open question",
+    "viewApproval": "View approval",
+    "openApproval": "Open approval",
+    "viewRequest": "View request",
+    "openRequest": "Open request",
     "review": "Review",
     "reviewOnTask": "Review on the task",
     "answersHere": "Answers here",
