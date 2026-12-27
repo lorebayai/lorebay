@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
-use super::agent_file_stores::{cleanup_file_versions, file_scopes, version_scopes};
+use super::agent_file_stores::{cleanup_file_versions, file_scopes};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::file_gone::{FILE_GONE_DELETED, erased_values};
@@ -565,7 +565,10 @@ async fn tombstone_deleted_deliverable(
     let scopes = parents
         .iter()
         .copied()
-        .chain(pending.clone().flat_map(version_scopes));
+        .chain(pending.clone().map(|row| Scope {
+            kind: ScopeKind::Version,
+            id: row.id,
+        }));
     let covered = FileVisibility::load_covered(tx, scopes).await?;
     if let Some((code, at)) = parents.iter().find_map(|scope| covered.get(scope).copied()) {
         let tombstone = DeliverableTombstone {

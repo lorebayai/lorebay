@@ -563,16 +563,8 @@ async fn record_verified_outcome(
         load_target_item(write.transaction(), task, &key, item_key, input.version).await?;
     let agents = agent_names_for_caller(write.transaction(), &[task.space_id], caller).await?;
     let people = load_verify_people(write.transaction(), caller, &outcome_rows).await?;
-    let existing_for_item: Vec<&outcome::Model> = outcome_rows
-        .iter()
-        .filter(|row| row.verified_item_id == item_row.id)
-        .collect();
-    let before_state =
-        item_state_from_models(&item_row, &result_row, &existing_for_item, &agents, &people)?;
-    let last_at = existing_for_item
-        .last()
-        .map_or(0, |row| wire_time(row.created_at));
-    let next_sequence = existing_for_item.last().map_or(1, |row| row.sequence + 1);
+    let (before_state, last_at, next_sequence) =
+        prior_item_state(&item_row, &result_row, &outcome_rows, (&agents, &people))?;
     let created_at = stored_time(write.now_millis()?.max(last_at))?;
     let independent =
         !caller.is_agent() || stored_id(caller.person_id()) != Some(result_row.person_id);
@@ -622,6 +614,25 @@ async fn record_verified_outcome(
         .item_id(item_row.id)
         .removed(sanitizer.into_removals())
         .build())
+}
+
+fn prior_item_state(
+    item_row: &item::Model,
+    result_row: &result::Model,
+    outcome_rows: &[outcome::Model],
+    (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+) -> Result<(VerifiedItemState, i64, i64), TaskError> {
+    let existing_for_item: Vec<&outcome::Model> = outcome_rows
+        .iter()
+        .filter(|row| row.verified_item_id == item_row.id)
+        .collect();
+    let before_state =
+        item_state_from_models(item_row, result_row, &existing_for_item, agents, people)?;
+    let last_at = existing_for_item
+        .last()
+        .map_or(0, |row| wire_time(row.created_at));
+    let next_sequence = existing_for_item.last().map_or(1, |row| row.sequence + 1);
+    Ok((before_state, last_at, next_sequence))
 }
 
 fn clean_outcome_inputs(
