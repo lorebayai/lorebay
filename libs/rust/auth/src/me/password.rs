@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::sessions::EndedCounts;
 use crate::account_store::{AccountFeature, AccountFlow, FlowMode, PasswordChangeReason};
 use crate::caller::{SignedInAccount, bearer};
+use crate::domain::appearance::drain_display_hints;
 use crate::domain::password_change::{PasswordChange, change_password};
 use crate::domain::password_setup::{PasswordSetup, set_up_password};
 use crate::domain::person_sign_in::holds_passwords;
@@ -32,7 +33,7 @@ use crate::problem::{
     string_field_message,
 };
 use crate::repository::session::SessionRepository;
-use crate::routes::sessions::{SignedInSession, device_headers};
+use crate::routes::sessions::{SignedInSession, device_headers, parse_sign_in_languages};
 use crate::{AuthState, SecondStepRoute, account_store, messages, verify_web_api_bearer};
 
 /// The documented body; the handler reads it by member to tell the branches apart.
@@ -49,6 +50,12 @@ pub(crate) struct ChangePasswordRequest {
     /// Reference from the sign-in that recovered the account.
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     recovery_reference: Option<Secret<String>>,
+    /// Offered language chosen before signing in; accepted only with a setup code.
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    language: Option<String>,
+    /// Offered language matched from the browser's Accept-Language header; accepted only with a setup code.
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    language_detected: Option<String>,
 }
 
 /// What `change_password` answers: a setup code also signs the browser in.
@@ -156,13 +163,25 @@ async fn change_by_code(
     let device = device_headers(headers)?;
     let code = code_field(code)?;
     let password = string_field("password", body.remove("password"))?;
+    let language = body.remove("language");
+    let detected = body.remove("language_detected");
     refuse_other_fields(&body)?;
+    let languages = parse_sign_in_languages(
+        state,
+        language.as_ref().map(Secret::expose),
+        detected.as_ref().map(Secret::expose),
+    )?;
+    let drain = languages.language.is_some();
     let setup = PasswordSetup::builder()
         .code(code)
         .password(password)
         .device(device)
+        .languages(languages)
         .build();
     let set_up = set_up_password(state, setup).await?;
+    if drain {
+        drain_display_hints(state).await;
+    }
     let body = PasswordChanged::builder()
         .ended(ended_record(set_up.ended))
         .session(Some(SignedInSession::from(set_up.session)))

@@ -9,7 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, TenantKind, TenantSlug, tenant_slug_availability};
 use lorebay_database::begin_read;
 use lorebay_http::{
-    ClientIp, RequestLanguage, check_idempotency_headers, feature_unsupported, malformed,
+    ClientIp, RequestLanguage, check_idempotency_headers, feature_unsupported, malformed, present,
     validation_failed,
 };
 use lorebay_messages::{Message, message};
@@ -21,10 +21,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use utoipa::ToSchema;
 
-use super::sessions::{CreateSessionResponse, device_headers};
+use super::sessions::{CreateSessionResponse, device_headers, parse_sign_in_languages};
 use crate::PasswordSettings;
 use crate::bot_check::verify_bot_check;
 use crate::database_accounts::{password_rule, prepare_password};
+use crate::domain::appearance::drain_display_hints;
 use crate::domain::profile::{validate_name, validate_time_zone};
 use crate::domain::session::retry_at;
 use crate::domain::sign_up::{
@@ -60,6 +61,14 @@ pub(crate) struct CreateAccountRequest {
     #[serde(rename = "replaces")]
     #[schema(value_type = Option<String>)]
     _replaces: Option<Secret<String>>,
+    /// Offered language chosen before signing in; adopted by the new account.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    language: Option<serde_json::Value>,
+    /// Offered language matched from the browser's Accept-Language header.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    language_detected: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +126,11 @@ pub(crate) async fn create(
     let headers = request.headers().clone();
     let request = read_sign_up_request(&state, address, &headers, request).await?;
     let code = request.code.as_ref().ok_or_else(sign_up_not_allowed)?;
+    let languages = parse_sign_in_languages(
+        &state,
+        request.language.as_ref(),
+        request.language_detected.as_ref(),
+    )?;
     limit_sign_up(&state, address).await?;
 
     let code_hash = state
@@ -134,6 +148,7 @@ pub(crate) async fn create(
         .map_err(anyhow::Error::from)?;
     let mut receipt = [0; 32];
     getrandom::fill(&mut receipt).map_err(anyhow::Error::from)?;
+    let drain = languages.language.is_some();
     let signup = SignUp {
         details,
         code,
@@ -141,10 +156,14 @@ pub(crate) async fn create(
         password,
         device,
         language_detected: language.and_then(|Extension(language)| language.asked),
+        languages,
     };
     let session = sign_up(&state, &signup)
         .await
         .map_err(|error| sign_up_problem(error, &state, signup.details.username.as_str()))?;
+    if drain {
+        drain_display_hints(&state).await;
+    }
     Ok((
         StatusCode::CREATED,
         no_store_headers(),

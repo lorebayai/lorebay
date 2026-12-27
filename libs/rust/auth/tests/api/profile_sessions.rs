@@ -477,7 +477,7 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
         let started = auth_json(
             auth,
             (Method::POST, "/me/sessions"),
-            json!({"method":"hosted", "provider":"google"}),
+            json!({"method":"hosted", "provider":"google", "language":"en", "language_detected":"en"}),
             Some(bearer.expose()),
             StatusCode::CREATED,
         )
@@ -485,15 +485,42 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
 
         assert_eq!(started["session"]["method"], "google");
         assert_eq!(listed_method(auth, bearer.expose()).await?, "google");
+        let appearance = auth_json(
+            auth,
+            (Method::GET, "/me/appearance"),
+            Value::Null,
+            Some(bearer.expose()),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(appearance["language"], "en");
+        assert_eq!(appearance["revision"], 1);
+        auth_json(
+            auth,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"hosted", "language":"zz"}),
+            Some(bearer.expose()),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
         let repeated = auth_json(
             auth,
             (Method::POST, "/me/sessions"),
-            json!({"method":"hosted"}),
+            json!({"method":"hosted", "language":"en"}),
             Some(bearer.expose()),
             StatusCode::OK,
         )
         .await?;
         assert_eq!(repeated["session"]["method"], "google");
+        let after_repeat = auth_json(
+            auth,
+            (Method::GET, "/me/appearance"),
+            Value::Null,
+            Some(bearer.expose()),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(after_repeat["revision"], 1);
         account.guard.finish().await
     })
     .await

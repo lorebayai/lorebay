@@ -14,7 +14,9 @@ use crate::repository::setup_link::SetupLinkRepository;
 use crate::sign_up_policy::{SignUpError as PolicyError, check_sign_up};
 
 use super::account::{NewAccountRow, account_scoped_record, create_database_account};
-use super::session::{SessionCreated, SessionError, SessionStart, write_session_and_device};
+use super::session::{
+    SessionCreated, SessionError, SessionStart, SignInLanguages, write_session_and_device,
+};
 use super::write::{PreparedWrite, finish_write};
 
 pub(crate) struct SignUp<'a> {
@@ -24,6 +26,7 @@ pub(crate) struct SignUp<'a> {
     pub password: PreparedPassword,
     pub device: DeviceHeaders<'a>,
     pub language_detected: Option<Locale>,
+    pub languages: SignInLanguages,
 }
 
 pub(crate) struct SignUpDetails {
@@ -163,7 +166,9 @@ async fn write_sign_up(
         transaction,
         account.value,
         &sign_up.device,
-        SessionStart::builder().build(),
+        SessionStart::builder()
+            .languages(sign_up.languages.clone())
+            .build(),
     )
     .await?;
     account.records.push(account_scoped_record(
