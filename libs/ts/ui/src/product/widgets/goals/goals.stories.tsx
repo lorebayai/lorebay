@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
+import { EnlargedText } from "../../story-data/enlarged-text";
+import { rightToLeft } from "../../story-data/right-to-left";
 import { space, world } from "../../story-data/world";
 import { HomeGoals } from "./home-content";
 
@@ -98,6 +100,65 @@ function OverviewGoalsAggregate({
     </main>
   );
 }
+
+function PhoneGoals({ arabic = false }: { arabic?: boolean }) {
+  const names = [
+    rightToLeft.titles.short,
+    rightToLeft.titles.long,
+    rightToLeft.titles.withQuote,
+  ];
+  return (
+    <main>
+      <h1>Goals</h1>
+      <HomeGoals
+        phone
+        day="2026-11-25"
+        spaces={world.spaces.map(({ id, name }) => ({
+          id,
+          name,
+          href: `/${world.org.slug}/${id}`,
+        }))}
+        goals={world.goals
+          .filter((goal) => goal.state !== "achieved")
+          .slice(0, arabic ? names.length : 5)
+          .map((goal, index) => ({
+            key: goal.key,
+            name: arabic ? (names[index] ?? goal.name) : goal.name,
+            space: goal.space,
+            state: goal.state,
+            passed: goal.passed,
+            total: goal.total,
+            due: "due" in goal ? goal.due : undefined,
+            reason: arabic
+              ? rightToLeft.quotes[index % rightToLeft.quotes.length]
+              : "reason" in goal
+                ? goal.reason
+                : undefined,
+          }))}
+        onOpen={() => undefined}
+      />
+    </main>
+  );
+}
+
+const phone = { viewport: { value: "phone", isRotated: false } };
+
+export const PhoneRows: Story = {
+  render: () => <PhoneGoals />,
+  globals: phone,
+};
+export const PhoneRightToLeft: Story = {
+  render: () => <PhoneGoals arabic />,
+  globals: { ...phone, direction: "rtl" },
+};
+export const PhoneLargeText: Story = {
+  render: () => (
+    <EnlargedText>
+      <PhoneGoals />
+    </EnlargedText>
+  ),
+  globals: phone,
+};
 
 export const AggregateChecks: Story = {
   render: () => <OverviewGoalsAggregate />,
