@@ -4,7 +4,7 @@ use std::slice::from_ref;
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -24,14 +24,16 @@ use super::task_offers::taker;
 use super::{PersonRequestError, PersonRequestPerson, RequestHold};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
-    member, space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
+    space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
     space_person_request as request, space_request_hold, space_request_relay as relay, space_task,
+    space_task_result as task_result,
 };
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository, TenantRepository,
+    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository,
+    TaskResultRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
 use crate::{LibrarySettings, RelaySignIn, WriteOperation};
@@ -85,16 +87,19 @@ pub struct NotMeEntry {
 
 const APPROVE_KNOWLEDGE: &str = "approve_knowledge";
 
-/// The tasks and agent memberships that decide whether a request's asker is still there.
+/// The tasks, results and agents that decide whether anybody still waits on a request.
 struct Askers {
     tasks: HashMap<Uuid, space_task::Model>,
-    members: HashMap<(Uuid, Uuid), member::Model>,
+    results: HashMap<Uuid, task_result::Model>,
+    /// Agents that may still work, by space.
+    agents: HashSet<(Uuid, Uuid)>,
 }
 
 impl Askers {
-    /// A task must still wait on this result; without a task, the asking agent must still be in the space.
+    /// Nobody waits for a new answer: the asking agent may no longer work in the space, or its task
+    /// no longer waits on this result. A Not me then closes the request instead of reopening it.
     fn gone(&self, row: &request::Model) -> bool {
-        // Offers close on Not me instead of reopening, so the answer can always be struck.
+        // Offers close on Not me whoever waits.
         if row.take_option_id.is_some() {
             return false;
         }
@@ -119,26 +124,51 @@ impl Askers {
                                 .zip(task.ended_at)
                                 .is_some_and(|(decided, ended)| decided > ended))
                 });
-            if !after_done {
-                return task.is_none_or(|task| {
-                    task.ended_at.is_some() || row.target_version < task.result_revision
-                });
+            if !after_done
+                && task.is_none_or(|task| {
+                    // A returned task's new attempt did not ask what an earlier one was answered.
+                    task.ended_at.is_some()
+                        || row.target_version < task.result_revision
+                        || self.results.get(&task.id).is_some_and(|result| {
+                            result.version > 0
+                                && row.decided_at.is_some_and(|at| at <= result.created_at)
+                        })
+                })
+            {
+                return true;
             }
         }
         row.space_id
             .zip(row.requester_agent_id)
-            .is_some_and(|asker| {
-                self.members
-                    .get(&asker)
-                    .is_none_or(|member| member.state != "active")
-            })
+            .is_some_and(|asker| !self.agents.contains(&asker))
     }
+
+    /// A deleted task's decisions stay closed to Not me once nobody waits.
+    fn refuses_not_me(&self, row: &request::Model) -> bool {
+        row.from_task_deleted && self.gone(row)
+    }
+}
+
+/// The IDs of `rows` that a Not me closes rather than reopens.
+pub(super) async fn closing_voids(
+    c: &impl ConnectionTrait,
+    rows: &[&request::Model],
+) -> Result<HashSet<Uuid>, DbErr> {
+    if rows.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let askers = askers(c, rows.iter().copied()).await?;
+    Ok(rows
+        .iter()
+        .filter(|row| askers.gone(row))
+        .map(|row| row.id)
+        .collect())
 }
 
 async fn askers<'a>(
     c: &impl ConnectionTrait,
     rows: impl IntoIterator<Item = &'a request::Model>,
-) -> Result<Askers, PersonRequestError> {
+) -> Result<Askers, DbErr> {
     let rows: Vec<_> = rows
         .into_iter()
         .filter(|row| matches!(row.kind.as_str(), "question" | "approval"))
@@ -150,17 +180,33 @@ async fn askers<'a>(
         .by_ids(&task_ids)
         .await?;
     let spaces: Vec<_> = rows.iter().filter_map(|row| row.space_id).collect();
-    let members = MemberRepository::builder()
+    let results = TaskResultRepository::builder()
         .connection(c)
         .build()
-        .agents_in_spaces(&spaces)
+        .latest_for_tasks(&task_ids)
         .await?;
+    let repo = MemberRepository::builder().connection(c).build();
+    let members = repo.agents_in_spaces(&spaces).await?;
+    let sponsors: BTreeSet<_> = members.iter().map(|row| row.account_id).collect();
+    let sponsors: Vec<_> = sponsors.into_iter().collect();
+    // A Viewer sponsor caps each of their agents at Viewer.
+    let viewers: HashSet<_> = repo
+        .active_sponsors_in_spaces(&spaces, &sponsors)
+        .await?
+        .into_iter()
+        .filter(|row| row.role == "viewer")
+        .map(|row| (row.space_id, row.account_id))
+        .collect();
+    let agents = members
+        .into_iter()
+        .filter(|row| row.state == "active" && row.role != "viewer")
+        .filter(|row| !viewers.contains(&(row.space_id, row.account_id)))
+        .filter_map(|row| Some((row.space_id, row.agent_id?)))
+        .collect();
     Ok(Askers {
         tasks: tasks.into_iter().map(|task| (task.id, task)).collect(),
-        members: members
-            .into_iter()
-            .filter_map(|row| Some(((row.space_id, row.agent_id?), row)))
-            .collect(),
+        results,
+        agents,
     })
 }
 
@@ -408,7 +454,8 @@ impl NotMeReadContext {
             || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()
                 && (!matches!(request.status.as_str(), "pending" | "resolved")
-                    || self.askers.gone(request)))
+                    || (!self.holds.contains_key(&relay.id)
+                        && self.askers.refuses_not_me(request))))
         {
             return Ok(NotMeRead::Hidden);
         }
@@ -894,7 +941,7 @@ async fn not_me_decision(
     }
     let relay = locked_relay(write, caller, row.id, recorded).await?;
     let asker = askers(write.transaction(), [&row]).await?;
-    if row.status != "resolved" || row.decision_id != Some(relay.id) || asker.gone(&row) {
+    if row.status != "resolved" || row.decision_id != Some(relay.id) || asker.refuses_not_me(&row) {
         return Err(PersonRequestError::NotFound);
     }
     if step == NotMeStep::Hold {
@@ -1599,7 +1646,8 @@ pub(super) async fn reopen_parent(
         .await?)
 }
 
-/// Puts a Question or plain Approval back to its decider, or closes an offer with `not_me`.
+/// Puts a Question or plain Approval back to its decider, or closes it with `not_me`: an offer, or
+/// one nobody waits on.
 /// No `open_task_id`: only a Knowledge batch takes the task's later proposals.
 async fn reopen_request(
     write: &crate::Write<'_>,
@@ -1607,10 +1655,13 @@ async fn reopen_request(
     person: Uuid,
     at: i64,
 ) -> Result<request::Model, PersonRequestError> {
+    let closing = closing_voids(write.transaction(), &[&row]).await?;
     apply_due_void(&mut row, person);
-    if row.take_option_id.is_some() {
-        let holder = row.decided_by.unwrap_or(person);
-        let id = holder.to_string();
+    if closing.contains(&row.id) {
+        close_void(&mut row, person);
+    }
+    if row.status == "withdrawn" {
+        let id = person.to_string();
         let name = people_names(
             write.transaction(),
             &row.tenant_id.to_string(),
@@ -1618,7 +1669,7 @@ async fn reopen_request(
         )
         .await?
         .remove(&id)
-        .ok_or_else(|| anyhow::anyhow!("Offer holder name is missing"))?;
+        .ok_or_else(|| anyhow::anyhow!("Not me holder name is missing"))?;
         apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
     }
     if row.kind == "question" && row.blocking {
@@ -1648,7 +1699,7 @@ fn queue_offer_void_withdrawal(
     parent: &request::Model,
     at: i64,
 ) -> Result<(), PersonRequestError> {
-    if parent.take_option_id.is_some() && parent.status == "withdrawn" {
+    if parent.status == "withdrawn" {
         queue_withdrawal(write, parent, stored_time(at)?);
     }
     Ok(())
@@ -1662,9 +1713,7 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
         return;
     }
     if row.take_option_id.is_some() {
-        row.status = "withdrawn".into();
-        row.cause = Some("not_me".into());
-        row.decided_by = Some(holder);
+        close_void(row, holder);
     } else {
         row.status = "pending".into();
         row.waits_on = Some(holder);
@@ -1681,15 +1730,19 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     row.picked_up_at = None;
 }
 
+/// Closes a row that a Not me by `holder` voided.
+pub(super) fn close_void(row: &mut request::Model, holder: Uuid) {
+    row.status = "withdrawn".into();
+    row.cause = Some("not_me".into());
+    row.decided_by = Some(holder);
+}
+
 pub(super) fn apply_offer_void_meta(
     row: &mut request::Model,
     at: DateTime<Utc>,
     holder_name: Option<&str>,
 ) {
-    if row.take_option_id.is_some()
-        && row.status == "withdrawn"
-        && row.cause.as_deref() == Some("not_me")
-    {
+    if row.status == "withdrawn" && row.cause.as_deref() == Some("not_me") {
         row.decided_at = Some(at.fixed_offset());
         if let Some(name) = holder_name {
             let reason = crate::StoredReason::coded(

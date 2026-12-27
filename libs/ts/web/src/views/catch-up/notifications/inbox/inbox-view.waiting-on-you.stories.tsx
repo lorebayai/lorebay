@@ -101,6 +101,36 @@ export const HeldPhone = {
   name: "Held pick · phone",
 };
 
+export const UndoOffline = {
+  ...scenario("undo-offline"),
+  name: "Held pick · Undo offline",
+};
+
+export const UndoOfflinePhone = {
+  ...scenario("undo-offline", true),
+  name: "Held pick · Undo offline · phone",
+};
+
+export const UndoLate = {
+  ...scenario("undo-late"),
+  name: "Held pick · Undo too late",
+};
+
+export const UndoLatePhone = {
+  ...scenario("undo-late", true),
+  name: "Held pick · Undo too late · phone",
+};
+
+export const AnswerUnknown = {
+  ...scenario("answer-unknown"),
+  name: "Held pick · reply lost",
+};
+
+export const AnswerUnknownPhone = {
+  ...scenario("answer-unknown", true),
+  name: "Held pick · reply lost · phone",
+};
+
 export const Lost = { ...scenario("lost"), name: "Lost pick" };
 
 export const LostPhone = {

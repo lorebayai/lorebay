@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldDescription, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
@@ -25,6 +26,7 @@ import {
   OverlayPresence,
   type OverlayLifecycle,
 } from "../../../../shell/overlay-presence";
+import { ownAgentReadKey } from "../read-first-keys";
 import { SheetActions } from "../step-up/step-up-shell";
 import { usePressHold } from "../use-press-hold";
 import { ActionRow } from "../waiting-on-you/action-row";
@@ -255,24 +257,26 @@ export function OwnAgentApprovalView({
   }, [closed, heading]);
 
   const Actions = stepUp ? SheetActions : ActionRow;
+  const readKey = ownAgentReadKey(approval);
   const actions = (onApprove || onDecline) && (
     <Actions>
       {onApprove && (
-        <Button
+        <ReadFirstButton
+          textKey={readKey}
           size="page-action"
           variant="primary"
           disabled={disabled || deciding || !!approveBlocked}
           focusableWhenDisabled={deciding}
           aria-label={approveAccessibleName}
           onClick={(event) => {
-            if (tooSoon(event.detail > 0)) return;
+            if (!isTextRead(readKey) || tooSoon(event.detail > 0)) return;
             decided.current = true;
             onApprove();
           }}
         >
           {approveLabel ??
             approval.verb.charAt(0).toUpperCase() + approval.verb.slice(1)}
-        </Button>
+        </ReadFirstButton>
       )}
       {onDecline && (
         <Button
@@ -340,6 +344,7 @@ export function OwnAgentApprovalView({
       <>
         <Facts approval={approval} />
         {details}
+        <TextEnd textKey={readKey} />
         {blocked}
         <div className={css.foot} data-phone={phone || undefined}>
           {footer}
@@ -369,6 +374,7 @@ export function OwnAgentApprovalView({
         <OwnAgentByline approval={approval} />
         <Facts approval={approval} />
         {details}
+        <TextEnd textKey={readKey} />
       </div>
       {blocked}
     </RequestPane>

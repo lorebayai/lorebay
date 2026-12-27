@@ -671,7 +671,8 @@ async fn verdict(
         }
         _ => return Err(ToolError::internal()),
     };
-    let call = arguments.write_call(caller, input.operation(), target(&task_id));
+    let operation = input.operation();
+    let call = arguments.write_call(caller, operation, target(&task_id));
     let written = write_once(state, call, async |write| {
         let outcome = match input {
             VerdictCall::Accept(input) => {
@@ -694,7 +695,12 @@ async fn verdict(
             read_task_verdict(state, caller, &task_id, first_id(&recorded)?).await?
         }
     };
-    value(outcome)
+    let say = lorebay_core::relay_copy_say(state, caller, operation, &outcome.verdict.id).await?;
+    let mut body = value(outcome)?;
+    if let Some(say) = say {
+        body["say"] = serde_json::json!(say);
+    }
+    Ok(body)
 }
 
 fn target(task_id: &str) -> TaskTarget<'_> {
