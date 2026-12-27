@@ -85,10 +85,10 @@ Stories in Storybook
 ## Rule step-up: one change
 
 When `step_up` and `short_links` are released and a request read carries
-`step_up`, `/r/<token>` renders each Rule change in its own card in the
-focused page frame, with its claim separated from the evidence, who hears
-about the decision when someone else does, and quiet Decline or Dismiss
-beside Continue to approval.
+`step_up`, `/r/<token>` renders the request on one sheet: who asks, a title
+that names the change, what changes in a band, the claim, Details with where
+it was opened, Decline or Dismiss and Continue to approval sharing the width,
+and who hears about the decision.
 
 Stories in Storybook
 
@@ -127,8 +127,8 @@ Stories in Storybook
 
 ## Rule step-up: two changes
 
-Two pending Rule changes in one request, each decided independently on its
-own card.
+Two pending Rule changes in one request share the sheet, divided by a line,
+each under its own name and decided on its own.
 
 Stories in Storybook
 
@@ -185,8 +185,8 @@ Stories in Storybook
 ## Rule step-up: no longer a Rule
 
 A change whose entry stopped being a Rule while the page was open keeps its
-card with its title and one line saying it isn’t decided on this page, with
-no evidence and no actions.
+title and one line saying it isn’t decided on this page, with no evidence and
+no actions.
 
 Stories in Storybook
 
@@ -207,7 +207,7 @@ Stories in Storybook
 ## Rule step-up: card refresh failed
 
 Where a decision was refused or an expired retry could not reread the request,
-the affected card keeps its controls disabled and shows a warning notice with
+the affected change keeps its controls disabled and shows a warning notice with
 a Reload action. The notice takes focus when it appears so the next Tab reaches
 Reload.
 
@@ -219,10 +219,10 @@ Stories in Storybook
 ## Rule step-up: signed in again, nothing recorded
 
 A person without a password signs in again to approve. Where that clearly
-records nothing, one danger alert above the cards says why and takes focus:
+records nothing, one danger alert above the changes says why and takes focus:
 the sign-in was left, took too long before anything was sent, was someone
-else's, or couldn't be shown to be new. The cards keep their actions, so the
-change can still be declined.
+else's, or couldn't be shown to be new. The changes keep their actions, so
+they can still be declined.
 
 Stories in Storybook
 
@@ -238,7 +238,7 @@ Stories in Storybook
 ## Rule step-up: signed in again, check request
 
 Where the browser already sent the approval and cannot confirm its outcome, or
-the held entry is missing, one warning alert above the cards asks the person
+the held entry is missing, one warning alert above the changes asks the person
 to check the request instead of claiming nothing was recorded.
 
 Stories in Storybook
@@ -252,6 +252,24 @@ Stories in Storybook
 - Sign In Missing
 - Sign In Missing Phone
 
+## Rule step-up: offline
+
+A notice says to reconnect, and both actions stay unavailable.
+
+Stories in Storybook
+
+- Blocked
+
+## Rule step-up: long text
+
+A long name, claim and new text wrap on the sheet, with nothing cut and
+nothing to scroll sideways.
+
+Stories in Storybook
+
+- Long Text
+- Long Text Phone
+
 ## Rule step-up: signed in as an account without access
 
 Where the person comes back signed in as an account that cannot open the
@@ -261,11 +279,11 @@ with one sentence in its lead slot and reveals nothing about the request. See
 
 ## Goal step-up: review checks & confirm
 
-The goal's owner reviews the checks and their evidence in the decision card,
-under “Confirm {goal}?”. Only a claimed check has a Pass box. Confirm achieved
-stays disabled until each is ticked; the number left sits beside it. The effects
-and any spend follow the checks. Confirm achieved and Not yet… stack below them.
-The asker, opener and who hears use the Rule step-up's frame.
+The goal's owner reviews the sheet under “Confirm {goal}?”. The effects are in
+the band, then the checks with their evidence and any spend. Only a claimed
+check has a Pass box. Confirm achieved stays disabled until each is ticked; the
+number left sits above the actions. Not yet… and Confirm achieved share the
+width. The asker, opener and who hears use the Rule step-up's sheet.
 
 Stories in Storybook, under Goal step-up
 
@@ -283,6 +301,14 @@ Stories in Storybook, under Goal step-up
 
 - Password step
 - Password step on a phone
+
+## Goal step-up: wrong password
+
+The server's sentence sits above the cleared password field and the actions.
+
+Stories in Storybook, under Goal step-up
+
+- Wrong password
 
 ## Goal step-up: revised checks
 

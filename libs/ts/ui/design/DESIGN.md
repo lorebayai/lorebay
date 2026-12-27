@@ -874,9 +874,19 @@ here.
   size on Confirm and on its form. The wider card holds the connector
   values and instructions. Embedded prompts can use a leading title.
   On a phone the standalone card hugs its content. Stack full-width actions
-  beneath it with a compact gap. For Step-up, center the wordmark inside
-  the decision card. On a phone the decision sits directly on the page
-  surface. A focused Goal confirmation uses the record appearance with a
+  beneath it with a compact gap.
+  A page opened to approve with a fresh sign-in is one sheet 600px wide,
+  with its content on one edge. Above it, one line holds Back at the start
+  and the wordmark at the end. It reads who asks, with the place and age,
+  a title that names the change, what changes, why, fact rows, Details, the
+  actions and a closing line. What changes is the only colored band, the
+  full width of the sheet. A changed value shows both readings. Facts are
+  rows with the label at the start and the value at the end, divided by
+  thin lines. The sheet holds no card or tinted box. Two actions share its
+  width, the other choice first and the main action last, and one takes all
+  of it; three stack full width, main first. Answers to a question are full
+  width, the recommended one first. On a phone the page is the sheet: the
+  actions stack full width at the foot, main first, the second outlined. A focused Goal confirmation uses the record appearance with a
   content-height card up to 620px wide, including on a phone. Put Back to
   goal with the brand and retain the checks, evidence and consequences
   above the actions.
@@ -1646,7 +1656,8 @@ here.
 - **FactList.** Put a label beside each reading in a rail and above it in
   columns. Record facts keep their label and value beside one another on a
   phone. Keep a figure with its note on one line where they fit. Align the
-  label with the first line of a wrapping value. Use plain body text for
+  label with the first line of a wrapping value. The rows of a sheet put the
+  label at the start and the value at the end, with a thin line above each. Use plain body text for
   values in member records. Credential summaries keep labels and values
   compact without ruled rows. A compact meter or pips sit beside the words
   for their reading. A set of more than six checks uses a compact segment
@@ -1995,8 +2006,10 @@ here.
   form. Three or more actions, or a tool beside them, keep their own row.
   Decision blocks and inline editors in a page align their actions to the
   content's start edge, main action first. They include a request in chat,
-  in the Inbox, in a record pane or on step-up, and a settings row's field
-  editor. A decision block under 480px wide, as in a page's side column,
+  in the Inbox or in a record pane, and a settings row's field editor. A
+  page opened to approve with a fresh sign-in ends like a dialog instead,
+  as [FocusedPage](#components) says; where its actions stack, the main one
+  comes first. A decision block under 480px wide, as in a page's side column,
   may stack its actions at full width. Headers, toolbars, rows and banners
   keep their actions at the trailing end. Every stack in a decision block
   or on a phone puts the main action first. A decision shown inside a dialog
@@ -3475,6 +3488,9 @@ components:
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
   focused-page: {width: 460px, height: "{spacing.dialog-max}"}
+  focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
+  focused-page-sheet-phone: {padding: "{spacing.md}"}
+  sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}
   focused-page-stack-action: {height: 36px}
   focused-page-phone: {height: 600px}
