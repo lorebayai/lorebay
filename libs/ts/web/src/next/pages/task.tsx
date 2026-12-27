@@ -18,6 +18,7 @@ import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
+import { getViewer } from "../../server/session";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { Messages, withAreas } from "../messages";
@@ -127,7 +128,7 @@ async function readTaskPage(
   focusedParam: string | undefined,
   address: string,
 ) {
-  const [page, task, timeZone] = await Promise.all([
+  const [page, task, timeZone, viewer] = await Promise.all([
     readSpacePage({ namespace, space }),
     call(readTask, {
       namespace,
@@ -137,6 +138,7 @@ async function readTaskPage(
       limit: getConfig().lists.rows,
     }),
     readFrameTimeZone(),
+    getViewer(),
   ]);
   if (task.space.id !== page.space.id) notFound();
   const focusedKey =
@@ -286,6 +288,7 @@ async function readTaskPage(
     filingGoals,
     offerPeople,
     offerTaker,
+    accountId: viewer?.userId,
     clock: { locale, now, timeZone },
   } as const;
 }
@@ -352,6 +355,7 @@ export async function TaskRoute({
     filingGoals,
     offerPeople,
     offerTaker,
+    accountId,
     clock,
   } = result.value;
   redirectToCurrentSpace(address, "task", await params, space);
@@ -361,9 +365,10 @@ export async function TaskRoute({
         <DrawnNamespace id={namespace.id} address={address} />
       )}
       <TaskClient
-        key={viewStateKey(namespace.id, space.id, task.task_id)}
+        key={viewStateKey(namespace.id, space.id, task.task_id, accountId)}
         layout={layout}
         namespaceId={namespace.id}
+        accountId={accountId}
         scene={{
           namespace: namespace.slug,
           spaceId: space.id,
@@ -425,6 +430,7 @@ export default withAreas(
     "requests",
     "web.spaces",
     "tasks",
+    "web.taskFiles",
     "web.taskOffer",
   ],
   TaskPage,

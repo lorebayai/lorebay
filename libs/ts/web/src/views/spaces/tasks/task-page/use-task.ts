@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { HoldMove } from "../../../../shell/hold-move";
+import type { TaskFileAdding } from "./add-file";
 import type { FileRecord } from "./files-model";
 import type {
   HistoryChapter,
@@ -353,6 +354,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   verifiedCount?: string;
   documents: readonly Doc[];
   files: readonly FileRecord[];
+  adding?: TaskFileAdding;
   planSheet: string;
   details?: {
     next: string;
@@ -1629,6 +1631,7 @@ export function useTask(
     },
     previewFile,
     resultFile,
+    adding: props.adding,
     hasResultDocument,
     onResultPage,
     openFilePreview,

@@ -74,6 +74,7 @@ export type Activity = {
     text: string;
     channel: string;
     channelCode?: "web";
+    closingDecision?: string;
     reply?: string;
     replyBy?: string;
     attribution?: string;
@@ -158,6 +159,7 @@ export function requestActivity(
             text: outcome.answer,
             channel: outcome.channel ?? "On the web",
             channelCode: outcome.channel === undefined ? "web" : undefined,
+            closingDecision: outcome.closingKnowledgeDecision,
           }
         : undefined,
   };

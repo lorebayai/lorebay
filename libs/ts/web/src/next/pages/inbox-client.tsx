@@ -1998,6 +1998,7 @@ export function InboxClient({
       time,
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
       reader,
+      displayTimeZone,
     );
   const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>

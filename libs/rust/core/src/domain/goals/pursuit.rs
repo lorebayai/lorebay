@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::slice;
+use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{TimeStyle, Value as MessageValue, message};
@@ -10,7 +11,6 @@ use uuid::Uuid;
 
 use super::bearings::{GoalBearings, bearings};
 use super::change::{goal_key, require_state};
-use super::confirmation::waiting_goals;
 use super::findings::readable_goal;
 use super::health;
 use super::input::invalid;
@@ -37,10 +37,7 @@ use crate::domain::task_input::{
 };
 use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
 use crate::operation::object_refs;
-use crate::repository::{
-    GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalTermsRepository,
-    MemberRepository, unique_uuids,
-};
+use crate::repository::{GoalPursuitRepository, GoalRepository, MemberRepository, unique_uuids};
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
     SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation,
@@ -712,20 +709,9 @@ pub(super) async fn apply_health(
     latest: Option<&space_goal_pursuit::Model>,
     now: DateTime<Utc>,
 ) -> Result<space_goal::Model, GoalError> {
-    let terms = GoalTermsRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .at_version(facts.id, facts.terms_version)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    let standings = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&[(facts.id, facts.terms_version)])
-        .await?;
-    let waiting = waiting_goals(write, &[facts.id]).await?.contains(&facts.id);
+    let loaded = health::load_facts(write, from_ref(facts)).await?;
     let at = (now, write.task_settings().stalled_after);
-    let derived = health::for_goal(facts, &terms, (latest, waiting), &standings, at);
+    let derived = loaded.derive(facts, latest, at)?;
     active.revision = Set(before.revision + 1);
     active.updated_at = Set(now.fixed_offset());
     health::apply(write, before, &mut active, derived)?;
@@ -883,39 +869,12 @@ async fn refresh_goals_health(
         .build()
         .by_ids(ids)
         .await?;
-    let pairs: Vec<_> = goals
-        .iter()
-        .map(|goal| (goal.id, goal.terms_version))
-        .collect();
-    let terms: HashMap<_, _> = GoalTermsRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .current_for(&pairs)
-        .await?
-        .into_iter()
-        .map(|terms| (terms.goal_id, terms))
-        .collect();
-    let mut standings = HashMap::<Uuid, Vec<_>>::new();
-    for check in GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&pairs)
-        .await?
-    {
-        standings.entry(check.goal_id).or_default().push(check);
-    }
-    let ids: Vec<_> = goals.iter().map(|goal| goal.id).collect();
-    let waiting = waiting_goals(write, &ids).await?;
+    let loaded = health::load_facts(write, &goals).await?;
     let operation = release_operation(write);
     let at = (now, write.task_settings().stalled_after);
     let mut updates: HashMap<health::Derived, Vec<Uuid>> = HashMap::new();
     for goal in &goals {
-        let terms = terms
-            .get(&goal.id)
-            .ok_or_else(|| DbErr::RecordNotFound("Missing current goal terms".into()))?;
-        let checks = standings.get(&goal.id).map_or(&[][..], Vec::as_slice);
-        let pursuit = (pursuits.get(&goal.id), waiting.contains(&goal.id));
-        let derived = health::for_goal(goal, terms, pursuit, checks, at);
+        let derived = loaded.derive(goal, pursuits.get(&goal.id), at)?;
         if goal.health != derived.health() {
             health::record_change(write, operation, goal, &derived);
         }

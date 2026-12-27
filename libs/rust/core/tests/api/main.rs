@@ -400,6 +400,7 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
             appender
                 .run_write(async |write| {
                     let content = NewCheckpoint {
+                        spend: None,
                         headline: "After closure".to_owned().try_into().unwrap(),
                         body: None,
                         steps: None,
@@ -2074,6 +2075,7 @@ async fn assert_draft_refusals(
         }
     ));
     let no_headline = TaskFinishInput {
+        spend: None,
         title: None,
         result: Some(
             TaskResultInput::try_new(
@@ -2129,6 +2131,7 @@ async fn assert_done_finish_and_post_end(
     records: &Records,
 ) {
     let bare_done = TaskFinishInput {
+        spend: None,
         title: None,
         result: None,
         review: None,
@@ -2338,6 +2341,7 @@ async fn assert_partial_results_on_failed_and_canceled(
                 &fixture.agent,
                 target(&failed_task),
                 TaskFinishInput {
+                    spend: None,
                     title: None,
                     result: None,
                     review: None,
@@ -2453,6 +2457,7 @@ async fn assert_planned_finish_refused(
                 &fixture.agent,
                 target(&planned),
                 TaskFinishInput {
+                    spend: None,
                     title: None,
                     result: None,
                     review: None,
@@ -2543,6 +2548,7 @@ fn assert_consecutive(keys: impl IntoIterator<Item = String>, prefix: &str) {
 #[expect(clippy::unwrap_used, reason = "valid test result fixture")]
 fn ended() -> TaskFinishInput {
     TaskFinishInput {
+        spend: None,
         title: None,
         result: Some(
             TaskResultInput::try_new(

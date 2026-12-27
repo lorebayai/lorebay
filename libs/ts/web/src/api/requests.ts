@@ -621,6 +621,17 @@ export type RequestKnowledgeProposal = z.output<
   typeof requestKnowledgeProposal
 >;
 
+export const inboxKnowledgeProposals = z.array(
+  requestKnowledgeProposal.pick({
+    id: true,
+    status: true,
+    proposed_title: true,
+    decided_by: true,
+    decided_at: true,
+    reject_reason: true,
+  }),
+);
+
 export const requestDetail = z.object({
   id: z.string(),
   key: z.string().nullable(),

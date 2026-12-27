@@ -167,6 +167,7 @@ async function readWaiting(context: OverviewContext) {
       context.nowMs,
       undefined,
       context.readerPersonId,
+      timeZone,
     );
     // A row names its target beside these words, so they must not repeat it.
     const question =

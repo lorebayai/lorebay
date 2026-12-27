@@ -82,6 +82,7 @@ export function receiptOf(
   });
   return {
     words:
+      receipt.closingDecision ??
       outcome?.rich ??
       (verdict &&
         [verdict.decision, verdict.reason].filter(Boolean).join(" · ")) ??

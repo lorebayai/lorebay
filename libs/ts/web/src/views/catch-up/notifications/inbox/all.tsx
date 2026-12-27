@@ -64,7 +64,7 @@ function taskRequestParts(t: Translate, item: Activity, actor: string) {
       });
     return [note, words];
   }
-  const { text, attribution } = item.receipt;
+  const { text, attribution, closingDecision } = item.receipt;
   const verb = item.outcomeVerb ?? item.receipt.verb;
   const verdict = taskVerdict(t, {
     version: request.submittedVersion,
@@ -86,7 +86,15 @@ function taskRequestParts(t: Translate, item: Activity, actor: string) {
     t("web.catchUp.inbox.requestAskedBy", {
       asker: `\u2068${task.asker}\u2069`,
     });
-  return [decision, asker, words, answer, item.after, attribution];
+  return [
+    decision,
+    asker,
+    words,
+    answer,
+    item.after,
+    attribution && closingDecision,
+    attribution,
+  ];
 }
 
 function Sentence({ item }: { item: Activity }) {
