@@ -9,6 +9,7 @@ use lorebay_core::{
     Allowance, CallContext, CallOperation, CallTarget, CallerPolicy, HeldJoin, HostRequestKind,
     Refusal, RefusalKind,
 };
+use lorebay_database::begin_read;
 use lorebay_messages::message;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -264,7 +265,7 @@ async fn finish_task_keeps_codex_offer_on_the_original_live_sign_in() {
 }
 
 #[tokio::test]
-async fn finish_task_delivers_codex_offer_while_next_writer_is_held() {
+async fn finish_task_delivers_codex_offer_while_next_connection_is_held() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.capacity.database_connections = Some(1);
@@ -301,10 +302,11 @@ async fn finish_task_delivers_codex_offer_while_next_writer_is_held() {
         result = &mut response => panic!("The task answered before reaching arrivals: {result}"),
         result = waiting => result.unwrap(),
     }
-    let mut next_writer = pin!(database.begin_write());
-    assert!(poll!(next_writer.as_mut()).is_pending());
+    // Hold the only connection without the write transaction's expiry.
+    let mut next_connection = pin!(begin_read(database.connection()));
+    assert!(poll!(next_connection.as_mut()).is_pending());
     resume.send(()).unwrap();
-    let held = next_writer.await.unwrap();
+    let held = next_connection.await.unwrap();
     let answer = response.await;
     held.rollback().await.unwrap();
     assert!(
