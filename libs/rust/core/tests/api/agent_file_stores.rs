@@ -3029,9 +3029,11 @@ async fn assert_renamed_deliverable_tombstone(fixture: &Fixture, task_key: &str)
         .unwrap();
     let deliverables = &read.task.result.as_ref().unwrap().deliverables;
     assert_eq!(deliverables.len(), 1);
-    let ResultDeliverable::Tombstone(tombstone) = &deliverables[0] else {
-        panic!("expected tombstone deliverable");
-    };
+    let tombstone = match &deliverables[0] {
+        ResultDeliverable::Tombstone(tombstone) => Some(tombstone),
+        ResultDeliverable::File(_) => None,
+    }
+    .unwrap();
     let at = DateTime::parse_from_rfc3339(tombstone.tombstone_values["at"].as_str().unwrap())
         .unwrap()
         .with_timezone(&Utc);
