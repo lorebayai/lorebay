@@ -558,6 +558,7 @@ struct RawPage {
     id: ObjectId,
     text: String,
     decoded: Option<PdfPage>,
+    projection_has_secret: bool,
 }
 
 fn extract_raw_pages(
@@ -572,15 +573,21 @@ fn extract_raw_pages(
             used = used.saturating_add(1);
         }
         let remaining = text_limit.checked_sub(used).ok_or(TEXT_UNREADABLE)?;
-        let (text, decoded) = match legacy_cmap::read_page(document, page_id, remaining)? {
-            Some(reading) => (reading.raw, Some(reading.page)),
-            None => (
-                document
-                    .extract_text_with_limit(&[page_num], remaining)
-                    .map_err(|_| TEXT_UNREADABLE)?,
-                None,
-            ),
-        };
+        let (text, decoded, projection_has_secret) =
+            match legacy_cmap::read_page(document, page_id, remaining)? {
+                Some(reading) => (
+                    reading.raw,
+                    Some(reading.page),
+                    reading.projection_has_secret,
+                ),
+                None => (
+                    document
+                        .extract_text_with_limit(&[page_num], remaining)
+                        .map_err(|_| TEXT_UNREADABLE)?,
+                    None,
+                    false,
+                ),
+            };
         if text.len() > remaining {
             return Err(TEXT_UNREADABLE);
         }
@@ -590,6 +597,7 @@ fn extract_raw_pages(
             id: page_id,
             text,
             decoded,
+            projection_has_secret,
         });
     }
     Ok(result)
@@ -612,9 +620,7 @@ fn check_raw_secrets(raw_pages: &[RawPage]) -> Result<(), Verdict> {
         ))));
     }
     for (index, raw) in raw_pages.iter().enumerate() {
-        if let Some(page) = &raw.decoded
-            && legacy_cmap::check_secrets(&raw.text, page)
-        {
+        if raw.projection_has_secret {
             return Err(Verdict::Secret(Place::Page(index + 1)));
         }
     }
@@ -1117,6 +1123,11 @@ mod tests {
             ("90ms-RKSJ-H", "<93FA967B> Tj", "日本\n"),
             ("EUC-V", "<C6FCCBDC> Tj", "日本\n"),
             ("KSCms-UHC-H", "<C7D1B1DB> Tj", "한글\n"),
+            (
+                "GBK-EUC-H",
+                "[<D6D0CEC4>] TJ (Example) Tj",
+                "中文 Example\n",
+            ),
             ("GBK-EUC-H", "() Tj", "\n"),
         ] {
             let page = format!("BT /F1 12 Tf {shows} ET");
@@ -1136,6 +1147,7 @@ mod tests {
         for shows in [
             "<D6D0CEC4> Tj (password=secret12) Tj",
             "<D6D0CEC4> Tj [(pass)] TJ /F2 12 Tf (word=secret12) Tj",
+            "<D6D0CEC4> Tj [(Summary)] TJ (Bearer secret12secret12) Tj",
             "<D6D0CEC4> Tj 3 Tr (password=secret12) Tj",
             "<D6D0CEC4> Tj (pass) Tj 3 Tr (hidden) Tj 0 Tr (word=secret12) Tj",
         ] {

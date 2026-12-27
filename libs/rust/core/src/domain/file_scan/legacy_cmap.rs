@@ -13,6 +13,7 @@ use crate::text_safety::find_first_secret;
 pub(super) struct Reading {
     pub(super) raw: String,
     pub(super) page: PdfPage,
+    pub(super) projection_has_secret: bool,
 }
 
 pub(super) fn read_page(
@@ -88,15 +89,43 @@ pub(super) fn check_other_page_graphics(
     )
 }
 
-pub(super) fn check_secrets(raw: &str, page: &PdfPage) -> bool {
+fn check_secrets(raw: &str, page: &PdfPage, array_spaces: &[(usize, usize)]) -> bool {
     let mut hidden = page.hidden_runs.clone();
     hidden.extend(character_hidden_runs(&page.text));
-    let visible = strip_hidden(&page.text, &hidden);
-    has_secret_at_script_boundary(raw)
+    if has_secret_at_script_boundary(raw)
         || has_secret_at_script_boundary(&page.text)
-        || visible.as_ref().is_some_and(|(text, _)| {
-            find_first_secret(text).is_some() || has_secret_at_script_boundary(text)
-        })
+        || projection_has_secret(&page.text, &hidden)
+    {
+        return true;
+    }
+    if array_spaces.is_empty() {
+        return false;
+    }
+    // Array-end spaces keep word boundaries in the displayed text but can also split a key.
+    let raw_spaces: Vec<_> = array_spaces
+        .iter()
+        .map(|&(raw, _)| array_space(raw))
+        .collect();
+    hidden.extend(
+        array_spaces
+            .iter()
+            .map(|&(_, visible)| array_space(visible)),
+    );
+    projection_has_secret(raw, &raw_spaces) || projection_has_secret(&page.text, &hidden)
+}
+
+fn projection_has_secret(text: &str, omitted: &[TextHiddenRun]) -> bool {
+    strip_hidden(text, omitted).is_some_and(|(text, _)| {
+        find_first_secret(&text).is_some() || has_secret_at_script_boundary(&text)
+    })
+}
+
+fn array_space(offset: usize) -> TextHiddenRun {
+    TextHiddenRun {
+        start: offset as u64,
+        end: offset as u64 + 1,
+        kind: TextHiddenKind::HiddenStyle,
+    }
 }
 
 fn has_secret_at_script_boundary(text: &str) -> bool {
@@ -546,6 +575,7 @@ struct Reader {
     page: PdfPage,
     limit: usize,
     scratch: String,
+    array_spaces: Vec<(usize, usize)>,
 }
 
 impl Reader {
@@ -559,6 +589,7 @@ impl Reader {
             },
             limit,
             scratch: String::new(),
+            array_spaces: Vec::new(),
         }
     }
 
@@ -601,6 +632,9 @@ impl Reader {
                 _ => return None,
             }
         }
+        self.array_spaces
+            .push((self.raw.len(), self.page.text.len()));
+        self.separator(' ', state.invisible)?;
         Some(())
     }
 
@@ -639,6 +673,7 @@ impl Reader {
     }
 
     fn finish(mut self) -> Reading {
+        let projection_has_secret = check_secrets(&self.raw, &self.page, &self.array_spaces);
         if self.page.gap == Gap::Part && !has_non_whitespace(&self.page.text) {
             self.page.gap = Gap::Whole;
             self.page.text.clear();
@@ -647,6 +682,7 @@ impl Reader {
         Reading {
             raw: self.raw,
             page: self.page,
+            projection_has_secret,
         }
     }
 }
