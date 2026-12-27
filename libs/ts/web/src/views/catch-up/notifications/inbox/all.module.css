@@ -387,7 +387,27 @@
 }
 
 [data-phone] .activityRow {
+  block-size: auto;
+  padding-block: var(--space-xs);
   padding-inline: var(--space-2xs);
+}
+
+[data-phone] .activityRow .activitySentence {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+[data-phone] .activityRow .activityContext {
+  flex-wrap: wrap;
+}
+
+[data-phone] .activityRow .activitySpace {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 [data-phone] .activityRead {

@@ -2,7 +2,7 @@ import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { rightToLeft, world } from "@lorebay/ui/story-data";
+import { EnlargedText, rightToLeft, world } from "@lorebay/ui/story-data";
 import {
   serverTaskResults,
   type InboxStoryState,
@@ -63,6 +63,16 @@ export const AllPhone = {
   tags: ["rtl"],
   ...scenario("all", true),
   name: "The All tab on a phone",
+};
+
+export const AllLargeTextPhone: Story = {
+  ...scenario("all", true),
+  name: "The All tab large text on a phone",
+  render: (args) => (
+    <EnlargedText>
+      <InboxStory {...args} />
+    </EnlargedText>
+  ),
 };
 
 export const AllRead = {

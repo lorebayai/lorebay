@@ -90,7 +90,7 @@ export function WaitingList({
         phone={phone}
         actor={requestActor(row, actors)}
         when={row.age}
-        words={requestWords(t, row, viewed[row.id]?.length)}
+        words={requestWords(t, row, viewed[row.id]?.length, phone)}
         detail={
           error ??
           (outcome
@@ -103,7 +103,7 @@ export function WaitingList({
           pick(row.id, "queue", keyboard);
         }}
         outcomeCue={view.recentOutcomes.has(row.id) && cues.has(row.id)}
-        onUndo={undo(row)}
+        onUndo={phone ? undefined : undo(row)}
       />
     );
   }
@@ -156,8 +156,15 @@ export function WaitingList({
                       row,
                       <RequestByline
                         request={row}
+                        wrap={phone}
                         note={
                           [
+                            phone &&
+                              row.changes &&
+                              t("web.catchUp.inbox.changesViewed", {
+                                count: row.changes.length,
+                                viewed: viewed[row.id]?.length ?? 0,
+                              }),
                             row.taskFinished &&
                               t("web.catchUp.inbox.taskFinished"),
                             notes?.[row.id] ?? row.note,
@@ -197,6 +204,7 @@ export function WaitingList({
                     bareName={request.asker}
                     harness={request.askerHarness}
                     after={request.note}
+                    wrap={phone}
                   />,
                 ),
               ),
@@ -225,7 +233,12 @@ export function WaitingList({
                     phone={phone}
                     actor={requestActor(request, actors)}
                     when={snapshot.when}
-                    words={requestWords(t, request, viewed[item.id]?.length)}
+                    words={requestWords(
+                      t,
+                      request,
+                      viewed[item.id]?.length,
+                      phone,
+                    )}
                     detail={
                       takenBack === item.id ? (
                         t("web.catchUp.inbox.takenBack")
@@ -261,7 +274,9 @@ export function WaitingList({
                       pick(item.id, "resolved", keyboard);
                     }}
                     onUndo={
-                      takenBack === item.id ? undoTakeBack(item) : undefined
+                      !phone && takenBack === item.id
+                        ? undoTakeBack(item)
+                        : undefined
                     }
                   />
                 );

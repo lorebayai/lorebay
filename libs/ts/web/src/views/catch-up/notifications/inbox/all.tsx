@@ -252,6 +252,7 @@ export function ActivityRow({
   href,
   onNavigate,
   titleTask,
+  phone,
 }: {
   item: Activity;
   actors: Readonly<Record<string, KindActor>>;
@@ -268,6 +269,7 @@ export function ActivityRow({
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
   titleTask?: boolean;
+  phone?: boolean;
 }) {
   const t = useTranslations();
   const time = readTime(item.minutes);
@@ -336,13 +338,20 @@ export function ActivityRow({
   const rowState =
     (taskRequest && item.receipt) || verdict ? undefined : shownState;
   const heading =
-    taskTitle || (item.title ?? item.text ?? capital(requestObject(t, item)));
+    phone && item.request?.question
+      ? item.request.question
+      : taskTitle ||
+        (item.title ?? item.text ?? capital(requestObject(t, item)));
   const undoName = item.request?.question.trim() || heading.trim();
   const hasContext = Boolean(subline.length || rowState);
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
-      {taskTitle ? (
+      {phone && item.request?.question ? (
+        <>
+          <bdi>{isolateValues(item.request.question)}</bdi> ·{" "}
+        </>
+      ) : taskTitle ? (
         <>
           <bdi>{taskTitle}</bdi> ·{" "}
         </>
@@ -372,6 +381,7 @@ export function ActivityRow({
       data-selected={selected || undefined}
       data-task-title={taskTitle ? "" : undefined}
       data-task-request={taskRequest ? "" : undefined}
+      data-phone={phone || undefined}
       data-layout-columns
     >
       <span className={css.activityDot} aria-hidden="true" />
@@ -453,7 +463,7 @@ export function ActivityRow({
       ) : (
         words
       )}
-      {undo && (
+      {undo && !(phone && choose && !href) && (
         <Button
           className={css.allUndo}
           variant="ghost"
@@ -468,7 +478,10 @@ export function ActivityRow({
           {t("web.catchUp.inbox.undo")}
         </Button>
       )}
-      {mark && item.updateId && !isOpenRequest(item) && (
+      {mark &&
+        item.updateId &&
+        !isOpenRequest(item) &&
+        !(phone && choose && !href) && (
         <IconButton
           icon={unread ? MailOpen : BellRing}
           label={
@@ -559,6 +572,7 @@ export function AllList({
                 href={rowHref?.(item)}
                 onNavigate={onNavigate}
                 titleTask
+                phone={phone}
               />
             ))}
           </ul>
