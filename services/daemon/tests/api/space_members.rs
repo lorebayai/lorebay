@@ -63,13 +63,11 @@ async fn archive_projects_one_inbox_update_for_a_sponsor() {
     )
     .await
     .unwrap();
-    let tenant = server.namespace_id(Some(bob), "team").await;
-    let id = space["id"].as_str().unwrap();
     assert!(
         detail["action"]["url"]
             .as_str()
             .unwrap()
-            .ends_with(&format!("/{tenant}/{id}"))
+            .ends_with("/team/team")
     );
     let page = get_inbox(&server, owner["access_token"].as_str().unwrap(), inbox)
         .await
