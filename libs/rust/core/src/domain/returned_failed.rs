@@ -6,12 +6,13 @@ use jiff::{Timestamp, ToSpan};
 use lorebay_storage::{
     ErasureCause, Scope, ScopeKind, covering_tombstones, non_removal_tombstones,
 };
-use lorebay_types::SortKey;
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::{Alias, CaseStatement, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseTransaction, EntityTrait, FromQueryResult, JoinType,
     QueryFilter, QuerySelect, RelationTrait, Select,
 };
+use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -24,6 +25,7 @@ use crate::entity::{
     space_goal as goal, space_goal_finding as finding, space_request_relay as relay,
     space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
+use crate::repository::RESULT_BATCH;
 use crate::{
     AgentFileError, CallTarget, Caller, LibraryState, NamedSpace, Page, PageOptions,
     SpaceAccessError, SpaceIdentity, TargetKind, encode_task_id,
@@ -37,6 +39,8 @@ pub struct ReturnedFailed {
     /// Previous and current starts, in Unix milliseconds.
     pub starts: [i64; 2],
     pub end: i64,
+    /// The visible counts and calendar periods, shared by every page of the same comparison.
+    pub version: String,
     pub page: Page<ReturnedFailedSeries>,
 }
 
@@ -48,7 +52,7 @@ pub struct ReturnedFailedSeries {
     pub periods: [ReturnedFailedCounts; 2],
 }
 
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ReturnedFailedCounts {
     pub checks_failed: u64,
@@ -93,26 +97,20 @@ pub async fn read_returned_failed(
             };
             let rows = scope.rows().await?;
             let series = counts(&scope, (state, caller), rows).await?;
-            let mut items: Vec<_> = series
-                .into_iter()
-                .filter(|item| {
-                    after.is_none_or(|id| item.goal.as_ref().is_none_or(|(goal, _)| *goal > id))
-                })
-                .take(page.page_size as usize + 1)
-                .collect();
-            let more = items.len() > page.page_size as usize;
-            items.truncate(page.page_size as usize);
-            let next_cursor = items.last().filter(|_| more).and_then(|item| {
-                item.goal
-                    .as_ref()
-                    .map(|(id, _)| encode_keyset(&binding, SortKey::Integer(0), *id))
-            });
+            // The wall-clock end moves even when both periods and every visible count are unchanged.
+            let version = sha256_hex(
+                &serde_json::to_string(&(scope.space, &window.zone, window.starts, &series))
+                    .map_err(anyhow::Error::from)?,
+            );
+            let page =
+                series_page(&scope, &binding, series, (after, page.page_size as usize)).await?;
             Ok(ReturnedFailed {
                 space,
                 time_zone: window.zone,
                 starts: window.starts,
                 end: window.end,
-                page: Page { items, next_cursor },
+                version,
+                page,
             })
         })
         .await
@@ -326,11 +324,13 @@ fn live_record(column: impl ColumnTrait) -> Expr {
     ))
 }
 
+type SeriesCounts = (Option<Uuid>, [ReturnedFailedCounts; 2]);
+
 async fn counts(
     scope: &ScopeRead<'_>,
     (state, caller): (&LibraryState, &Caller),
     rows: Vec<Outcome>,
-) -> Result<Vec<ReturnedFailedSeries>, AgentFileError> {
+) -> Result<Vec<SeriesCounts>, AgentFileError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -352,8 +352,8 @@ async fn counts(
     )
     .await?;
     let agents = agent_names_for_caller(scope.tx, from_ref(&scope.space), caller).await?;
-    let titles = goal_titles(scope, &goals, state.settings().core.pages.list).await?;
-    let mut series = BTreeMap::<(bool, Option<Uuid>), ReturnedFailedSeries>::new();
+    let tombstones = goal_tombstones(scope, &goals).await?;
+    let mut series = BTreeMap::<_, [ReturnedFailedCounts; 2]>::new();
     for row in rows {
         if row.task.is_some_and(|id| !tasks.contains(&id))
             || row.agent.is_some_and(|id| !agents.contains_key(&id))
@@ -362,26 +362,19 @@ async fn counts(
         }
         let goal = match row.goal {
             None => None,
-            Some(id) if matches!(titles.get(&id), Some(GoalTitle::Visible(_))) => Some(id),
-            Some(id)
-                if matches!(titles.get(&id), Some(GoalTitle::Removed)) && row.task.is_some() =>
-            {
-                None
-            }
-            Some(_) => continue,
+            Some(id) if goals.contains(&id) => match tombstones.get(&id) {
+                None => Some(id),
+                Some(ErasureCause::Deletion | ErasureCause::Removal) if row.task.is_some() => None,
+                _ => continue,
+            },
+            _ => continue,
         };
-        let series = series
-            .entry((goal.is_none(), goal))
-            .or_insert_with(|| ReturnedFailedSeries {
-                goal: goal.and_then(|id| match titles.get(&id) {
-                    Some(GoalTitle::Visible(title)) => Some((id, title.clone())),
-                    _ => None,
-                }),
-                periods: Default::default(),
-            });
-        series.periods[usize::from(row.current)].add(row)?;
+        series.entry((goal.is_none(), goal)).or_default()[usize::from(row.current)].add(row)?;
     }
-    Ok(series.into_values().collect())
+    Ok(series
+        .into_iter()
+        .map(|((_, goal), counts)| (goal, counts))
+        .collect())
 }
 
 fn policy_records(scope: &ScopeRead<'_>, rows: &[Outcome]) -> (Vec<ReadRecord>, Vec<ReadRecord>) {
@@ -402,16 +395,10 @@ fn policy_records(scope: &ScopeRead<'_>, rows: &[Outcome]) -> (Vec<ReadRecord>, 
     (goals, tasks)
 }
 
-enum GoalTitle {
-    Removed,
-    Visible(String),
-}
-
-async fn goal_titles(
+async fn goal_tombstones(
     scope: &ScopeRead<'_>,
     allowed: &HashSet<Uuid>,
-    batch_size: u16,
-) -> Result<HashMap<Uuid, GoalTitle>, AgentFileError> {
+) -> Result<HashMap<Uuid, ErasureCause>, AgentFileError> {
     let scopes = allowed
         .iter()
         .map(|&id| Scope {
@@ -426,31 +413,64 @@ async fn goal_titles(
             *cause = entry.cause;
         }
     }
-    let ids = allowed
-        .iter()
-        .filter(|id| !tombstones.contains_key(*id))
-        .copied()
-        .collect::<Vec<_>>();
-    let mut titles = tombstones
+    Ok(tombstones)
+}
+
+async fn series_page(
+    scope: &ScopeRead<'_>,
+    binding: &CursorBinding,
+    series: Vec<SeriesCounts>,
+    (after, limit): (Option<Uuid>, usize),
+) -> Result<Page<ReturnedFailedSeries>, AgentFileError> {
+    let mut selected = series
         .into_iter()
-        .filter_map(|(id, cause)| {
-            (cause != ErasureCause::Erasure).then_some((id, GoalTitle::Removed))
+        .filter(|(goal, _)| after.is_none_or(|id| goal.is_none_or(|goal| goal > id)))
+        .take(limit + 1)
+        .collect::<Vec<_>>();
+    let more = selected.len() > limit;
+    selected.truncate(limit);
+    let next_cursor = selected
+        .last()
+        .filter(|_| more)
+        .and_then(|(goal, _)| goal.map(|id| encode_keyset(binding, SortKey::Integer(0), id)));
+    let ids = selected
+        .iter()
+        .filter_map(|(goal, _)| *goal)
+        .collect::<Vec<_>>();
+    let mut titles = goal_titles(scope, &ids).await?;
+    let items = selected
+        .into_iter()
+        .map(|(id, periods)| {
+            let goal = id
+                .map(|id| {
+                    titles
+                        .remove(&id)
+                        .map(|title| (id, title))
+                        .ok_or(AgentFileError::NotFound)
+                })
+                .transpose()?;
+            Ok(ReturnedFailedSeries { goal, periods })
         })
-        .collect::<HashMap<_, _>>();
-    for ids in ids.chunks(usize::from(batch_size)) {
-        let visible = goal::Entity::find()
-            .select_only()
-            .columns([goal::Column::Id, goal::Column::Title])
-            .filter(goal::Column::TenantId.eq(scope.tenant))
-            .filter(goal::Column::SpaceId.eq(scope.space))
-            .filter(goal::Column::Id.is_in(ids.iter().copied()))
-            .into_tuple::<(Uuid, String)>()
-            .all(scope.tx)
-            .await?;
+        .collect::<Result<_, AgentFileError>>()?;
+    Ok(Page { items, next_cursor })
+}
+
+async fn goal_titles(
+    scope: &ScopeRead<'_>,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, AgentFileError> {
+    let mut titles = HashMap::new();
+    for ids in ids.chunks(RESULT_BATCH) {
         titles.extend(
-            visible
-                .into_iter()
-                .map(|(id, title)| (id, GoalTitle::Visible(title))),
+            goal::Entity::find()
+                .select_only()
+                .columns([goal::Column::Id, goal::Column::Title])
+                .filter(goal::Column::TenantId.eq(scope.tenant))
+                .filter(goal::Column::SpaceId.eq(scope.space))
+                .filter(goal::Column::Id.is_in(ids.iter().copied()))
+                .into_tuple::<(Uuid, String)>()
+                .all(scope.tx)
+                .await?,
         );
     }
     Ok(titles)

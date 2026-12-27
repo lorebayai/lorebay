@@ -482,6 +482,35 @@ async fn returned_failed_off_refuses_the_matched_route_on_both_listeners() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn returned_failed_refuses_invalid_paging_by_field() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "figure-users.json",
+        &["alice"],
+    ));
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let figure = "/v1/namespaces/team/figures/returned-failed?space=operations";
+    for (query, field) in [("limit=-1", "limit"), ("cursor=one&cursor=two", "cursor")] {
+        let refusal = json_call(
+            internal,
+            ("GET", &format!("{figure}&{query}")),
+            &alice,
+            Value::Null,
+            422,
+        )
+        .await;
+        assert_eq!(refusal["code"], "validation.failed");
+        assert_eq!(refusal["errors"][0]["field"], field);
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
 async fn assert_closed_identity_routes(router: &Router, config: &ServerConfig) {
     for (method, path) in [
         ("GET", "/api/v1/me/identities"),

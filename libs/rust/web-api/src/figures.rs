@@ -1,10 +1,10 @@
 use axum::routing::get;
 use axum::{Json, Router, extract::State};
 use lorebay_core::{
-    AgentFileError, DoneLately, DoneLatelyGoals, NamedSpace, PageOptions, RETURNED_FAILED_SURFACE,
+    AgentFileError, DoneLately, DoneLatelyGoals, NamedSpace, RETURNED_FAILED_SURFACE,
     ReturnedFailed, ReturnedFailedCounts, SpaceIdentity, read_done_lately, read_returned_failed,
 };
-use lorebay_http::{ApiTime, feature_unsupported};
+use lorebay_http::{ApiTime, PageQuery, feature_unsupported};
 use lorebay_messages::{Value, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Reference;
@@ -15,6 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::messages;
+use crate::pagination::page_options;
 use crate::problems::{ApiProblem, FIGURES_SUBJECT_NOT_OFFERED};
 use crate::times::api_time;
 
@@ -298,10 +299,13 @@ pub(crate) struct ReturnedQuery {
     space: Option<String>,
     /// The space's ID; beside `space`, both must name the same space.
     space_id: Option<String>,
-    /// The number of goal series in a page.
-    limit: Option<u64>,
-    /// Continue a page of goal series.
-    cursor: Option<String>,
+    // `PageQuery` reads these two; naming them lets every other parameter be refused.
+    #[param(ignore)]
+    #[serde(rename = "limit")]
+    _limit: Option<String>,
+    #[param(ignore)]
+    #[serde(rename = "cursor")]
+    _cursor: Option<String>,
     agent: Option<String>,
     agents: Option<String>,
     goal: Option<String>,
@@ -313,6 +317,8 @@ pub(crate) struct ReturnedQuery {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ReturnedResponse {
     figure: &'static str,
+    /// Changes when the visible counts or their calendar periods change.
+    version: String,
     subject: FigureSubject,
     #[schema(required = true)]
     agent: Option<()>,
@@ -357,6 +363,7 @@ struct ReturnedReason {
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ReturnedQuery,
+        PageQuery,
     ),
     responses(
         (status = 200, body = ReturnedResponse),
@@ -374,6 +381,7 @@ struct ReturnedReason {
 pub(crate) async fn read_returned<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
+    page: PageQuery,
     ApiQuery(query): ApiQuery<ReturnedQuery>,
 ) -> Result<Json<ReturnedResponse>, ApiProblem> {
     let library = state.library();
@@ -405,12 +413,7 @@ pub(crate) async fn read_returned<S: WebApiState>(
         ));
     }
     let named = space_names(query.space.as_deref(), query.space_id.as_deref())?;
-    let page = PageOptions {
-        page_size: query
-            .limit
-            .unwrap_or(u64::from(library.settings().core.pages.list)),
-        cursor: query.cursor,
-    };
+    let page = page_options(&page);
     let zone = state
         .caller_time_zone(caller.person_id())
         .await
@@ -462,6 +465,7 @@ fn returned_failed(figure: ReturnedFailed) -> Result<ReturnedResponse, ApiProble
         .collect();
     Ok(ReturnedResponse {
         figure: RETURNED_FAILED,
+        version: figure.version,
         subject: subject(figure.space),
         agent: None,
         window: FigureWindow {

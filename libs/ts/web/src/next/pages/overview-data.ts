@@ -571,13 +571,16 @@ const sources = {
 >;
 
 async function readReturned({ namespaceId, space, t }: OverviewContext) {
-  const rows = await walk((cursor) =>
+  const read = (cursor?: string) =>
     call(getReturnedFailed, {
       namespace: namespaceId,
       space_id: space.id,
       cursor,
-    }),
-  );
+    });
+  const rows =
+    (await readReturnedPages(read)) ?? (await readReturnedPages(read));
+  if (rows === null)
+    throw new Error("Returned and failed changed during both reads");
   return rows.map<ReturnedAndFailedRecord>(({ refs, points, reasons }) => {
     const kinds = (point: (typeof points)[number]) => ({
       checksFailed: point.checks_failed,
@@ -602,6 +605,25 @@ async function readReturned({ namespaceId, space, t }: OverviewContext) {
       ),
     };
   });
+}
+
+async function readReturnedPages<T>(
+  read: (cursor?: string) => Promise<{
+    items: T[];
+    next_cursor: string | null;
+    version: string;
+  }>,
+) {
+  const first = await read();
+  const items = [...first.items];
+  let cursor = first.next_cursor;
+  while (cursor !== null) {
+    const next = await read(cursor);
+    if (next.version !== first.version) return null;
+    items.push(...next.items);
+    cursor = next.next_cursor;
+  }
+  return items;
 }
 
 export type OverviewAnswers = {

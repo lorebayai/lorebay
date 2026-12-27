@@ -57,6 +57,7 @@ export const getReturnedFailed = endpoint({
     cursor: z.string().optional(),
   }),
   answer: z.object({
+    version: z.string(),
     items: z.array(
       z.object({
         refs: z.array(z.object({ id: z.uuid(), name: z.string() })),
