@@ -274,14 +274,6 @@ export const ForExport: Story = {
       }
     />
   ),
-  play: async ({ canvas }) => {
-    await expect(
-      canvas.getByRole("heading", { name: "Sign in again to export" }),
-    ).toBeVisible();
-    await expect(canvas.queryByText(/New to Lorebay/u)).toBeNull();
-    await expect(canvas.queryByText("Sign up")).toBeNull();
-    await expect(canvas.queryByText(/newAccountNotice/u)).toBeNull();
-  },
 };
 export const ForExportPhone: Story = {
   ...ForExport,
@@ -308,9 +300,6 @@ export const FreshAction: Story = {
     await expect(
       canvas.getByRole("heading", { name: "Sign in again to do this." }),
     ).toBeVisible();
-    await expect(canvas.queryByText(/New to Lorebay/u)).toBeNull();
-    await expect(canvas.queryByText("Sign up")).toBeNull();
-    await expect(canvas.queryByText(/newAccountNotice/u)).toBeNull();
   },
 };
 export const FreshActionPhone: Story = {

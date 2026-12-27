@@ -351,25 +351,25 @@ export function SignInView({
         </>
       }
       footer={
-        !signInAgain &&
-        (signUpHref || onSignUp) &&
-        t.rich("web.account.signIn.newToBrand", {
-          brand: t("brand"),
-          link: (children) => (
-            <AccountLink
-              href={signUpHref}
-              onClick={
-                onSignUp &&
-                (() => {
-                  onSignUp(currentEntry);
-                })
-              }
-              disabled={busy !== undefined}
-            >
-              {children}
-            </AccountLink>
-          ),
-        })
+        signInAgain || !(signUpHref || onSignUp)
+          ? undefined
+          : t.rich("web.account.signIn.newToBrand", {
+              brand: t("brand"),
+              link: (children) => (
+                <AccountLink
+                  href={signUpHref}
+                  onClick={
+                    onSignUp &&
+                    (() => {
+                      onSignUp(currentEntry);
+                    })
+                  }
+                  disabled={busy !== undefined}
+                >
+                  {children}
+                </AccountLink>
+              ),
+            })
       }
     >
       <AccountTextField
