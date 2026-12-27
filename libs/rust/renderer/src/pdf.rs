@@ -234,7 +234,7 @@ fn push_pdf_char(
             return;
         };
         match char::decode_utf16([high, raw as u16]).next() {
-            Some(Ok(mapped)) => push_mapped(mapped, high_hidden.or(hidden), state),
+            Some(Ok(mapped)) => push_mapped(ch, mapped, high_hidden.or(hidden), state),
             _ => *state.unread = true,
         }
         return;
@@ -247,18 +247,25 @@ fn push_pdf_char(
         return;
     }
     match char::from_u32(raw) {
-        Some(mapped) => push_mapped(mapped, hidden, state),
+        Some(mapped) => push_mapped(ch, mapped, hidden, state),
         None => *state.unread = true,
     }
 }
 
-fn push_mapped(mapped: char, hidden: Option<HiddenKind>, state: &mut TextState<'_>) {
+fn push_mapped(
+    ch: &PdfPageTextChar<'_>,
+    mapped: char,
+    hidden: Option<HiddenKind>,
+    state: &mut TextState<'_>,
+) {
     if mapped.is_control() && !matches!(mapped, '\n' | '\t') {
         return;
     }
     let start = state.text.len() as u64;
     state.text.push(mapped);
-    if let Some(kind) = hidden {
+    if !matches!(ch.is_generated(), Ok(true))
+        && let Some(kind) = hidden
+    {
         push_merged(state.hidden_runs, start, state.text.len() as u64, kind);
     }
 }

@@ -128,20 +128,15 @@ async fn render_pdf_pages_give_each_page_text() -> Result<()> {
         .context("pages pack includes the text part")?;
     let pages: Vec<PageText> = serde_json::from_slice(text_part.bytes)?;
     assert_eq!(pages.len(), 5);
-    assert!(
-        !pages[0].unread && !pages[0].text.trim().is_empty(),
-        "{:?}",
-        pages[0]
-    );
-    assert_eq!(pages[1].text.trim(), "あ");
+    assert_eq!(pages[0].text.trim(), "炎");
+    assert!(!pages[0].unread);
+    assert_eq!(pages[1].text.trim(), "あいう");
     assert!(!pages[1].unread);
-    assert!(
-        !pages[2].unread && !pages[2].text.trim().is_empty(),
-        "{:?}",
-        pages[2]
-    );
+    assert_eq!(pages[2].text.trim(), "가각간");
+    assert!(!pages[2].unread);
     assert!(pages[3].unread, "{:?}", pages[3]);
     assert!(pages[3].text.contains("Page four"), "{:?}", pages[3]);
+    assert!(pages[3].hidden_runs.is_empty(), "{:?}", pages[3]);
     assert_eq!(pages[4].text.trim(), "Clean page");
     assert!(!pages[4].unread);
     app.stop().await

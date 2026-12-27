@@ -3964,7 +3964,7 @@ async fn read_agent_file_reports_unread_pdf_pages() {
             "[Page 1: its text can't be read]\n\
              [Page 2: its text can't be read]\n\
              [Page 3: its text can't be read]\n\
-             [Page 4: some of its text can't be read]\nPage four\n\n\
+             [Page 4: some of its text can't be read]\n\nPage four\n\n\
              Clean page\n"
         );
         assert_eq!(read.hidden_runs, Some(0));

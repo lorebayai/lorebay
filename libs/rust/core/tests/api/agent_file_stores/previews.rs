@@ -6,9 +6,9 @@ use futures_util::future::BoxFuture;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
-    FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob,
-    PreviewError, PreviewText, delete_agent_file, get_file_preview, get_file_preview_text,
-    read_agent_file, read_events, read_render_source,
+    FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
+    PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_agent_file,
+    read_events, read_render_source,
 };
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
