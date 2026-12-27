@@ -123,6 +123,7 @@ async function Spaces({
   const archivedSpaces = archived.map((space) => ({
     ...directorySpace(space, 0, href(space)),
     archived: {
+      at: space.archived_at ?? undefined,
       by: space.archived_by ?? undefined,
       date: space.archived_at
         ? format.date(space.archived_at, readAt)

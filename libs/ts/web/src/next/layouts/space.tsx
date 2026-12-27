@@ -142,7 +142,7 @@ async function SpaceLayout({
           {read?.archive && (
             <div className={css.banner}>
               <SpaceArchiveBannerClient
-                key={read.archive.space}
+                key={`${read.archive.space}/${read.archive.dateTime ?? ""}`}
                 {...read.archive}
               />
             </div>

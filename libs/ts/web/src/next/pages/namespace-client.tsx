@@ -125,12 +125,17 @@ export function NamespaceClient({
     }
   }
 
+  const rearchived = spaces.find(({ id, archived }) => {
+    const attempt = restore.attempts[id];
+    return archived && attempt && attempt.at !== archived.at;
+  });
+  if (rearchived) restore.clear(rearchived.id);
   const restored = spaces.find(
     ({ id, archived, joined }) =>
       joined &&
       !archived &&
-      (restore.outcomes[id]?.kind === "pending" ||
-        restore.outcomes[id]?.kind === "unknown"),
+      (restore.attempts[id]?.outcome.kind === "pending" ||
+        restore.attempts[id]?.outcome.kind === "unknown"),
   );
   if (restored) {
     restore.clear(restored.id);
@@ -313,7 +318,13 @@ export function NamespaceClient({
           canJoin
           canJoinAsOwner={false}
           restorable={restorable}
-          restores={restore.outcomes}
+          restores={Object.fromEntries(
+            spaces.flatMap(({ id, archived }) =>
+              archived
+                ? [[id, restore.attemptFor(id, archived.at)?.outcome]]
+                : [],
+            ),
+          )}
           create={canCreate ? create : undefined}
           onQuery={(value) => {
             const draft = Array.from(value.replaceAll("\0", ""))
@@ -337,9 +348,10 @@ export function NamespaceClient({
             void handleJoin(space);
           }}
           onRestore={(space) => {
-            if (!restorable.has(space.id) || offlineRetry) return;
+            if (!space.archived || !restorable.has(space.id) || offlineRetry)
+              return;
             setReceipt(undefined);
-            void restore.run(space.id);
+            void restore.run(space.id, space.archived.at);
           }}
           onCreate={(draft) => {
             void createSpace.handleCreate(draft);

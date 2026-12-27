@@ -29,7 +29,7 @@ export function SpaceArchiveBannerClient({
   const t = useTranslations();
   const offline = useContext(FrameOfflineRetry);
   const restore = useRestoreSpace(namespace);
-  const outcome = restore.outcomes[space];
+  const outcome = restore.attemptFor(space, dateTime)?.outcome;
   const actor = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   const time = (chunks: ReactNode) => <time dateTime={dateTime}>{chunks}</time>;
   const title = by
@@ -60,7 +60,7 @@ export function SpaceArchiveBannerClient({
               loading={outcome?.kind === "pending"}
               focusableWhenDisabled
               onClick={() => {
-                void restore.run(space);
+                void restore.run(space, dateTime);
               }}
             >
               {t("web.spaces.archiveBanner.restore")}
