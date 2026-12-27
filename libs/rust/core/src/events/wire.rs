@@ -1252,6 +1252,7 @@ async fn complete(
     (members, roles): (&Members, &Roles),
 ) -> Result<()> {
     request_moment(kind, event)?;
+    recorded_for_moment(kind, event)?;
     match kind {
         COMMENT_ADDED
         | COMMENT_EDITED
@@ -1660,6 +1661,25 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
 fn take_owner(event: &mut Event) -> Result<()> {
     if let Some(owner) = event.metadata.get("to") {
         event.recipients = vec![serde_json::from_value(owner.clone())?];
+    }
+    Ok(())
+}
+
+fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
+    if matches!(
+        kind,
+        REQUEST_RESOLVED
+            | TASK_ACCEPTED
+            | TASK_DECLINED
+            | TASK_RETURNED
+            | KNOWLEDGE_APPROVED
+            | KNOWLEDGE_DECLINED
+    ) && let Some(person) = event.metadata.get("recorded_for").and_then(Value::as_str)
+    {
+        let person = Uuid::parse_str(person)?;
+        if !event.recipients.contains(&person) {
+            event.recipients.push(person);
+        }
     }
     Ok(())
 }

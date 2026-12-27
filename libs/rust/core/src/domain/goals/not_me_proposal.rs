@@ -196,7 +196,7 @@ async fn apply(
                 write,
                 caller,
                 achievement,
-                format!("{} returned to Proposed", goal_key(&goal)),
+                confirmation::returned_to_proposed_reason(&goal),
             )
             .await
             .map_err(anyhow::Error::from)?;

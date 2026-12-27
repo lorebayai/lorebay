@@ -4,6 +4,7 @@ use crate::domain::person_request_list::request_wire_kind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -35,6 +36,7 @@ use crate::{
     ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, REQUEST_CREATED,
     REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, Write,
 };
+use crate::{StoredReason, messages};
 
 /// What an Achievement request keeps in its `values`.
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -398,9 +400,16 @@ pub(super) async fn sync(
         && let Some(open) = open
     {
         let reason = if goal.state == "proposed" {
-            format!("{} returned to Proposed", goal_key(goal))
+            returned_to_proposed_reason(goal)
         } else {
-            format!("{} was dropped", goal_key(goal))
+            StoredReason::coded(
+                "request_stale.goal_dropped",
+                message!(
+                    messages,
+                    "request-stale-goal-dropped",
+                    goal = MessageValue::Text(goal_key(goal))
+                ),
+            )
         };
         stale(write, caller, open, reason).await?;
         return Ok(false);
@@ -508,14 +517,32 @@ pub(super) fn lost_reason(
     goal: &space_goal::Model,
     open: &space_person_request::Model,
     check: &str,
-) -> Result<String, GoalError> {
+) -> Result<StoredReason, GoalError> {
     let listed = AchievementValues::read(open)?;
-    let lost = if listed.checks.iter().any(|listed| listed.key == check) {
-        "lost its pass"
+    let goal = MessageValue::Text(goal_key(goal));
+    let check_value = MessageValue::Text(check.into());
+    let (code, reason) = if listed.checks.iter().any(|listed| listed.key == check) {
+        (
+            "request_stale.check_lost_pass",
+            message!(
+                messages,
+                "request-stale-check-lost-pass",
+                goal = goal,
+                check = check_value
+            ),
+        )
     } else {
-        "has no pass"
+        (
+            "request_stale.check_has_no_pass",
+            message!(
+                messages,
+                "request-stale-check-has-no-pass",
+                goal = goal,
+                check = check_value
+            ),
+        )
     };
-    Ok(format!("{}'s {check} {lost}", goal_key(goal)))
+    Ok(StoredReason::coded(code, reason))
 }
 
 async fn open_request(
@@ -635,14 +662,25 @@ async fn refresh(
     save(write, caller, &row, REQUEST_REVISED).await
 }
 
+pub(super) fn returned_to_proposed_reason(goal: &space_goal::Model) -> StoredReason {
+    StoredReason::coded(
+        "request_stale.goal_returned_to_proposed",
+        message!(
+            messages,
+            "request-stale-goal-returned-to-proposed",
+            goal = MessageValue::Text(goal_key(goal))
+        ),
+    )
+}
+
 pub(super) async fn stale(
     write: &mut Write<'_>,
     caller: &Caller,
     mut row: space_person_request::Model,
-    reason: String,
+    reason: StoredReason,
 ) -> Result<(), GoalError> {
     row.status = "stale".into();
-    row.reason = Some(reason);
+    StoredReason::set_request(&reason, &mut row);
     row.decided_at = Some(stored_time(write.now_millis()?)?);
     save(write, caller, &row, REQUEST_STALE).await
 }
@@ -671,7 +709,7 @@ pub(super) async fn save(
         && row.decided_channel.as_deref() == Some("relay")
         && let Some(decider) = row.decided_by
     {
-        metadata.insert("recipients".into(), json!([decider]));
+        metadata.insert("recorded_for".into(), json!(decider));
     }
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(())

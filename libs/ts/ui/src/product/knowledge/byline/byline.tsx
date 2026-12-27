@@ -56,6 +56,7 @@ export interface ProvenanceRow extends ProvenanceFact {
 export interface BylineProps {
   author?: ProvenanceFact;
   approver?: ProvenanceFact;
+  putBack?: string;
   provenance: readonly ProvenanceRow[];
   proposer?: {
     actor: string;
@@ -200,6 +201,7 @@ function ReadCount({
 export function Byline({
   author,
   approver,
+  putBack,
   provenance,
   proposer,
   activity,
@@ -227,6 +229,10 @@ export function Byline({
       }
     : (approver ?? provenance[0]);
   if (!visible && !activity && !actions) return null;
+  const onlyPutBack = Boolean(
+    putBack && !approver && !proposer && provenance.length === 1,
+  );
+  const soleRow = onlyPutBack ? provenance[0] : undefined;
   const identity = visible && (
     <>
       <span
@@ -237,7 +243,15 @@ export function Byline({
         {approver && !proposer && <Icon icon={Check} />}
       </span>
       <span className={styles.credit}>
-        <strong>{actorName(visible)}</strong>
+        <strong>
+          {soleRow ? (
+            <>
+              {soleRow.label} {actorName(visible)}
+            </>
+          ) : (
+            actorName(visible)
+          )}
+        </strong>
         <small className={approver && !proposer ? styles.approval : undefined}>
           {proposer
             ? t("ui.knowledge.byline.proposedAgo", { age: proposer.age })
@@ -245,6 +259,14 @@ export function Byline({
               ? t("ui.knowledge.byline.approvedOn", { date: approver.date })
               : provenance[0]?.date}
         </small>
+        {putBack && !proposer && !onlyPutBack && (
+          <small
+            className={styles.putBack}
+            aria-hidden={provenance.length > 0 || undefined}
+          >
+            {putBack}
+          </small>
+        )}
       </span>
     </>
   );
@@ -262,10 +284,12 @@ export function Byline({
           >
             <PopoverTrigger className={styles.identity}>
               {identity}
-              <VisuallyHidden>
-                {" "}
-                · {provenanceLabel(t, provenance)}
-              </VisuallyHidden>
+              {!onlyPutBack && (
+                <VisuallyHidden>
+                  {" "}
+                  · {provenanceLabel(t, provenance)}
+                </VisuallyHidden>
+              )}
             </PopoverTrigger>
             <PopoverContent className={styles.provenance}>
               <div className={styles.provenanceHeader}>

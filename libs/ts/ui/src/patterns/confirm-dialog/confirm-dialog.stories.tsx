@@ -73,6 +73,7 @@ function AlertControllerStory(args: ConfirmDialogProps) {
 }
 
 export const AlertController: Story = {
+  tags: ["rtl"],
   args: { ...removeMember, defaultOpen: true },
   render: (args) => <AlertControllerStory {...args} />,
 };
@@ -114,6 +115,7 @@ export const Failed: Story = {
 };
 
 export const OnPhone: Story = {
+  tags: ["rtl"],
   args: { ...removeMember, defaultOpen: true, presentation: "sheet" },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

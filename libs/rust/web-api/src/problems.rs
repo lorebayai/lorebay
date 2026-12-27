@@ -296,9 +296,12 @@ impl IntoResponse for ApiProblem {
     fn into_response(self) -> Response {
         let mut response = self.0.into_response();
         if let Some(notice) = self.2 {
-            response
-                .extensions_mut()
-                .insert(ProblemNotice(notice.into()));
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Departure notices are agent-only text outside the catalogs"
+            )]
+            let notice = Message::verbatim(notice);
+            response.extensions_mut().insert(ProblemNotice(notice));
         }
         if response.status() == StatusCode::UNAUTHORIZED {
             response

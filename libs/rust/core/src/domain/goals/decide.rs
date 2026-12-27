@@ -296,10 +296,7 @@ async fn request(
         {
             Ok(row)
         }
-        "stale" => Err(stale_request_error(
-            &request_label(&row),
-            row.reason.as_deref(),
-        )),
+        "stale" => Err(stale_request_error(write, &request_label(&row), &row)),
         "withdrawn" => Err(withdrawn(write, caller, &row).await?),
         "pending" => Err(no_proposal(goal)),
         _ => Err(decided(write, caller, &row).await?),

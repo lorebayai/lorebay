@@ -175,6 +175,17 @@ export function KnowledgeReading({
           ...approved,
           date: displayDate(locale, approved.isoDate ?? approved.date),
         },
+        putBack: entry.putBack
+          ? t(
+              entry.putBack.change === "taken_back"
+                ? "web.library.reading.takenBackBy"
+                : "web.library.reading.restoredBy",
+              {
+                person: `\u2068${entry.putBack.name}\u2069`,
+                date: displayDate(locale, entry.putBack.date),
+              },
+            )
+          : undefined,
         provenance: provenanceFor(t, locale, entry),
         defaultProvenanceOpen: provenanceOpen,
         activity:

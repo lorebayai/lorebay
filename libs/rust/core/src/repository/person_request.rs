@@ -670,13 +670,10 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         ids: &[Uuid],
         actor: Option<Uuid>,
         at: i64,
-        (cause, reason): (&str, Option<&str>),
+        (cause, reason): (&str, Option<&StoredReason>),
     ) -> Result<(), DbErr> {
-        let reason = [
-            Expr::value(reason),
-            Expr::value(Option::<String>::None),
-            Expr::value(Option::<serde_json::Value>::None),
-        ];
+        let (words, code, values) = reason.map(StoredReason::columns).unwrap_or_default();
+        let reason = [Expr::value(words), Expr::value(code), Expr::value(values)];
         Self::withdraw_query(actor, at, cause, reason)?
             .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)

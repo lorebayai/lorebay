@@ -733,19 +733,7 @@ fn knowledge_version() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeVersion::KnowledgeId))
         .col(big_integer(SpaceKnowledgeVersion::Version))
         .col(big_integer_null(SpaceKnowledgeVersion::TakesBack))
-        .check((
-            "space_knowledge_version_takes_back_check",
-            Cond::any()
-                .add(Expr::col(SpaceKnowledgeVersion::TakesBack).is_null())
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::TakesBack).gte(1))
-                        .add(
-                            Expr::col(SpaceKnowledgeVersion::TakesBack)
-                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
-                        ),
-                ),
-        ))
+        .col(big_integer_null(SpaceKnowledgeVersion::RestoredFrom))
         .col(text(SpaceKnowledgeVersion::Kind))
         .col(text(SpaceKnowledgeVersion::Path))
         .col(text(SpaceKnowledgeVersion::PathKey))
@@ -821,6 +809,32 @@ fn knowledge_version_foreign_keys(table: &mut TableCreateStatement) {
 
 fn knowledge_version_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_knowledge_version_takes_back_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::TakesBack).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::TakesBack).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::TakesBack)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
+        .check((
+            "space_knowledge_version_restored_from_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::RestoredFrom)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
         .check((
             "space_knowledge_version_path_check",
             length(SpaceKnowledgeVersion::Path).between(1, INDEXED_LINE_CEILING),
@@ -1427,6 +1441,21 @@ async fn arrival_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 AgentArrival::Seq,
             ],
         ),
+        // Keep bound filters in the index key so generic Postgres plans can use it.
+        index(
+            "agent_arrival_pending_source_idx",
+            AgentArrival::Table,
+            [
+                AgentArrival::TenantId,
+                AgentArrival::AgentId,
+                AgentArrival::Route,
+                AgentArrival::Kind,
+                AgentArrival::Acknowledged,
+                AgentArrival::Seq,
+            ],
+        )
+        .and_where(Expr::col(AgentArrival::SourceId).is_not_null())
+        .to_owned(),
         index(
             "agent_arrival_tenant_person_seq_idx",
             AgentArrival::Table,

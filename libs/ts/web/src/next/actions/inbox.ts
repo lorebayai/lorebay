@@ -2,7 +2,7 @@ import "server-only";
 
 import { host } from "@host";
 import { z } from "zod";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { getProfile } from "../../api/accounts";
 import type { Endpoint } from "../../api/endpoint";
@@ -18,7 +18,12 @@ import {
   type InboxWriteResult,
 } from "../../api/inbox-decisions";
 import { getInboxUpdate, markInboxRead } from "../../api/notifications";
-import { notMe, requiresInboxHandoff, type NotMe } from "../../api/requests";
+import {
+  notMe,
+  requiresInboxHandoff,
+  type InboxRequestDetail,
+  type NotMe,
+} from "../../api/requests";
 import { withdrawKnowledgeProposal } from "../../api/knowledge";
 import { getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
@@ -32,6 +37,7 @@ import {
 } from "../../server/address";
 import { call, WebApiError, type WebApiFieldError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
+import { readFrameTimeZone } from "../../server/frame";
 import { inboxNavigation } from "../../server/gate";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
@@ -55,6 +61,7 @@ import {
   type InboxFilters,
   type InboxRequestAddress,
 } from "../pages/inbox-data";
+import { staleDecisionText } from "../pages/request-projection";
 
 const scopeSchema = z.object({
   namespace: z.string().min(1),
@@ -165,11 +172,30 @@ function localError(
   status: number,
   code: string,
   detail: string,
-  messageKey: NonNullable<WebApiError["messageKey"]>,
+  messageKey?: NonNullable<WebApiError["messageKey"]>,
 ): WebApiError {
   const error = new WebApiError(status, code, "problem", detail);
   error.messageKey = messageKey;
   return error;
+}
+
+async function alreadyDecided(
+  row: Extract<InboxRequestDetail, { state: "resolved" }>,
+  reader?: string,
+): Promise<never> {
+  const [t, locale, timeZone] = await Promise.all([
+    getTranslations(),
+    getLocale(),
+    readFrameTimeZone(),
+  ]);
+  const detail = staleDecisionText(t, row, {
+    locale,
+    timeZone,
+    now: Date.now(),
+    reader,
+  });
+  if (!detail) changed();
+  throw localError(409, "request.already_decided", detail);
 }
 
 function changed(): never {
@@ -517,9 +543,11 @@ function sameBinding(
 async function prepareGoal(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "goal-preview" | "goal-confirm" }>,
+  reader?: string,
 ): Promise<PreparedWrite | { kind: "goal-changed" }> {
   const { request, revision, goal } = intent;
   const row = await readFocusedRequest(scope.namespaceId, request);
+  if (row.state === "resolved") await alreadyDecided(row, reader);
   if (
     !row.target ||
     row.target.id !== goal ||
@@ -569,10 +597,12 @@ async function prepareGoal(
 async function prepareDecision(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "decision" }>,
+  reader?: string,
 ): Promise<PreparedWrite> {
   const { request, targetId, operation, bound, fields, undo } = intent;
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespaceId, request);
+  if (row.state === "resolved") await alreadyDecided(row, reader);
   const taskDecision =
     operation === "accept_task" ||
     operation === "return_task" ||
@@ -1063,10 +1093,11 @@ async function currentWriteScope(
   space: InboxRequestAddress["space"],
 ) {
   const access = await authorize(scope);
-  if (!space) return;
+  if (!space) return access;
   if (!access.namespace.permissions.includes("read_content")) changed();
   const navigation = await targetNavigation(scope, access, space);
   if (!routeIsVisible(navigation, "inbox")) changed();
+  return access;
 }
 
 export async function deliverInboxSubmission(
@@ -1184,7 +1215,7 @@ export async function prepareInboxSubmission(
     if (!intent.success || !idempotencyKey.success) changed();
     const write = intent.data;
     const acceptedKey = idempotencyKey.data;
-    await currentWriteScope(scope, intentSpace(write));
+    const access = await currentWriteScope(scope, intentSpace(write));
     let prepared: PreparedWrite | { kind: "goal-changed" };
     try {
       switch (write.kind) {
@@ -1195,14 +1226,22 @@ export async function prepareInboxSubmission(
           });
           break;
         case "decision":
-          prepared = await prepareDecision(scope, write);
+          prepared = await prepareDecision(
+            scope,
+            write,
+            access.namespace.person_id,
+          );
           break;
         case "not-me":
           prepared = await prepareReversal(scope, write);
           break;
         case "goal-preview":
         case "goal-confirm":
-          prepared = await prepareGoal(scope, write);
+          prepared = await prepareGoal(
+            scope,
+            write,
+            access.namespace.person_id,
+          );
           break;
       }
     } catch (error) {

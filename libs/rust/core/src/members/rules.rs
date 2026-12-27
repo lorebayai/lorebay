@@ -39,13 +39,12 @@ use crate::repository::{
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallOperation,
     CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason,
-    KnowledgeProposalVendor, LibraryState, OperationHandle, PERSON_REQUEST_REASON_MAX_CHARACTERS,
-    PageOptions, PageSizeError, Preview, Refs, SpaceAccessError, SpaceAdders, SpaceEntry,
-    SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TargetSpace, TaskKeyword,
-    TenantError, TenantKind, TextSanitizer, Write, WriteAsk, WriteOperation, WriteSubject,
-    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work, folded_words,
-    lock_tenant_for_person_change, lock_tenant_for_write, open_space, require_live_tenant,
-    resolve_space, retry_stale_plan,
+    KnowledgeProposalVendor, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
+    Refs, SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
+    SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, Write, WriteAsk,
+    WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
+    end_locked_space_sponsored_agent_work, folded_words, lock_tenant_for_person_change,
+    lock_tenant_for_write, open_space, require_live_tenant, resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -1351,7 +1350,7 @@ pub async fn remove_space_member_for_host(
     reason: HostReason,
 ) -> Result<(), SpaceMemberError> {
     write.begin_task_time(WriteOperation::RemoveMember)?;
-    let reason = clean_host_reason(reason)?;
+    let reason = clean_host_reason(write, reason)?;
     let Some(target) = lock_host_removal_target(write, tenant, space, person).await? else {
         write.finish_without_record();
         return Ok(());
@@ -1373,7 +1372,10 @@ async fn remove_for_host(
     apply_member_removal(write, tenant, target, Remover::Host(reason)).await
 }
 
-fn clean_host_reason(mut reason: HostReason) -> Result<HostReason, SpaceMemberError> {
+fn clean_host_reason(
+    write: &Write<'_>,
+    reason: HostReason,
+) -> Result<HostReason, SpaceMemberError> {
     if !valid_host_reason_code(reason.code) {
         return Err(SpaceMemberError::InvalidInput {
             field: "code",
@@ -1381,18 +1383,8 @@ fn clean_host_reason(mut reason: HostReason) -> Result<HostReason, SpaceMemberEr
             detail: message!(messages, "core-validation-failed-host-reason-code"),
         });
     }
-    TextSanitizer::new().clean(&mut reason.words, "member removal");
-    let words = &reason.words;
-    if words.trim().is_empty()
-        || words.contains('\0')
-        || words.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
-    {
-        return Err(SpaceMemberError::InvalidInput {
-            field: "words",
-            code: "invalid",
-            detail: message!(messages, "core-validation-failed-member-words"),
-        });
-    }
+    crate::host_reason_values(write.handle().catalogs(), reason.code, &reason.words)
+        .ok_or_else(|| anyhow::anyhow!("Unregistered Host reason: {}", reason.code))?;
     Ok(reason)
 }
 
@@ -1579,7 +1571,7 @@ fn record_removal(
             id,
         });
         let words = FactName {
-            name: reason.words,
+            name: reason.words.english(),
             scopes: scopes.into_iter().collect(),
         };
         names.insert(HOST_WORDS_FACT, words);

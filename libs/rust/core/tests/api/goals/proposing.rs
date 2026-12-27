@@ -247,10 +247,13 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
         let achievement = read_person_request(&r.state, &r.sam, SPACE, &achievement)
             .await
             .unwrap();
+        let achievement = serde_json::to_value(achievement).unwrap();
+        assert_eq!(achievement["status"], "stale");
         assert_eq!(
-            serde_json::to_value(achievement).unwrap()["status"],
-            "stale"
+            achievement["reason_code"],
+            "request_stale.goal_returned_to_proposed"
         );
+        assert_eq!(achievement["reason_values"], json!({"goal":goal.key}));
         assert_previous_version_refused(&r, &read).await;
         assert_returned_notice(&r, &read).await;
     })
