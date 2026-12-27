@@ -164,6 +164,7 @@ fn terms() -> TableCreateStatement {
         .col(json_binary(Gates))
         .col(boolean(ReopenedFromAchieved).default(false))
         .col(uuid(MadeByPersonId))
+        .col(uuid_null(DecisionId))
         .col(text(MadeChannel))
         .col(timestamp_with_time_zone(MadeAt))
         .col(timestamp_with_time_zone(CreatedAt))
@@ -710,7 +711,7 @@ fn terms_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_terms_made_channel_check",
-            Expr::col(MadeChannel).is_in(["web", "cli", "chat"]),
+            Expr::col(MadeChannel).is_in(["web", "cli", "chat", "step_up"]),
         ))
         .check(("space_goal_terms_deadline_check", length(Deadline).eq(10)))
         .check((

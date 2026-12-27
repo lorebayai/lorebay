@@ -216,6 +216,15 @@ pub(crate) struct FeedList {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Approve the exact version of a proposed goal.
+    Approve {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        version: Option<i64>,
+        #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Read a goal's compact bearings.
     Bearings(GoalReference),
     /// Record the goal mode running toward a goal you pursue.
@@ -246,6 +255,17 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         part: Option<i64>,
+    },
+    /// Decline a proposed goal with a reason.
+    Decline {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        version: Option<i64>,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
+        quote: Option<String>,
     },
     /// Read the goal's current done condition.
     DoneCondition(GoalReference),
@@ -282,6 +302,8 @@ pub(crate) enum GoalCommand {
     },
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
+    /// Propose a goal when asked; quote your person and mark inferred fields with --inferred.
+    Propose(GoalPropose),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
@@ -470,6 +492,17 @@ pub(crate) struct GoalFilters {
     pub pursuer: Option<String>,
     #[arg(long, help = "Order: health or deadline")]
     pub order: Option<String>,
+}
+
+#[derive(Clone, Debug, Args)]
+pub(crate) struct GoalPropose {
+    #[command(flatten)]
+    pub goal: GoalSet,
+    #[arg(
+        long,
+        help = "Mark a field inferred: outcome, constraints, budget, check:N, evidence:N, or gate:N"
+    )]
+    pub inferred: Vec<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

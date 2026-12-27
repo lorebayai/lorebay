@@ -8,6 +8,7 @@ work-end-duplicate = [qaa] duplicate of { $task }
 work-end-goal-achieved = [qaa] not needed: { $goal } was achieved
 work-end-goal-dropped = [qaa] not needed: { $goal } was dropped by { $name }
 work-end-goal-dropped-by-former-member = [qaa] not needed: { $goal } was dropped by a former member
+work-end-goal-returned-to-proposed = [qaa] not needed: { $goal } returned to Proposed
 work-end-not-needed = [qaa] not needed
 work-end-claim-lapsed = [qaa] { $agent } recorded nothing for { $count } { $unit }
 work-end-stopped = [qaa] stopped by { $name }

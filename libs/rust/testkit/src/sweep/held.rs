@@ -169,6 +169,8 @@ async fn refused_person_writes(
                 | "DismissSetupCard"
                 | "NotMeKnowledge"
                 | "DismissKnowledge"
+                | "ApproveGoal"
+                | "DeclineGoal"
                 | "SetGoal"
                 | "ChangeGoal"
                 | "ChangeGoalGates"
@@ -251,6 +253,9 @@ async fn refused_mcp(
         ("add_round", "AddRound"),
         ("add_spend_report", "AddSpendReport"),
         ("revise_plan", "RevisePlan"),
+        ("approve_goal", "ApproveGoal"),
+        ("decline_goal", "DeclineGoal"),
+        ("propose_goal", "ProposeGoal"),
         ("confirm_goal", "ConfirmGoal"),
         ("join_goal", "JoinGoal"),
         ("not_yet_goal", "NotYetGoal"),

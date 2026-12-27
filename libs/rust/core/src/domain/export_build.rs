@@ -1799,7 +1799,10 @@ fn request_data(
     if let Some(task_key) = task_key {
         data["from_task_key"] = json!(task_key);
     }
-    if matches!(row.kind.as_str(), "achievement" | "result") {
+    if matches!(
+        row.kind.as_str(),
+        "achievement" | "goal_proposal" | "result"
+    ) {
         data["target_version"] = json!(row.target_version);
     }
     data

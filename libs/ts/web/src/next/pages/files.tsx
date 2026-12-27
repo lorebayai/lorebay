@@ -85,6 +85,7 @@ export default withAreas(
     "comments",
     "web.fileAttribution",
     "files",
+    "ui.fileWidgets",
     "ui.goals",
     "ui.knowledge",
     "requests",

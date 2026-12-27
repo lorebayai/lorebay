@@ -213,11 +213,13 @@ function PinTile({
   pin,
   context,
   detailed,
+  phoneFiles,
   onLink,
 }: {
   pin: OpenPin;
   context: PinnedContext;
   detailed: boolean;
+  phoneFiles: boolean;
   onLink: (link: HTMLAnchorElement | null) => void;
 }) {
   const t = useTranslations();
@@ -253,9 +255,13 @@ function PinTile({
         <span>
           {label}
           {space && ` · ${space}`}
+          {phoneFiles && version && ` · ${version.label}`}
+          {phoneFiles &&
+            newer &&
+            ` · ${t("ui.widgets.versionIsNewer", { version: newer.label })}`}
         </span>
       </span>
-      {version && (
+      {version && !phoneFiles && (
         <span className={styles.meta}>
           <span>
             {version.label}
@@ -468,6 +474,11 @@ export function Pinned({
                 pin={pin}
                 context={context}
                 detailed={detailed}
+                phoneFiles={
+                  size === "phone" &&
+                  context.page === "space" &&
+                  context.view === "files"
+                }
                 onLink={(link) => {
                   focusRestored(pin.id, link);
                 }}

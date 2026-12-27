@@ -240,6 +240,7 @@ export function FileShelf({
 }
 
 export type FileReviewQueueProps = Pick<WidgetFrameProps, "size" | "menu"> & {
+  count?: number;
   summary?: string;
   cards: readonly FileShelfItem[];
   rows: readonly FileListRowProps[];
@@ -247,6 +248,7 @@ export type FileReviewQueueProps = Pick<WidgetFrameProps, "size" | "menu"> & {
 };
 
 export function FileReviewQueue({
+  count,
   summary,
   cards,
   rows,
@@ -258,7 +260,11 @@ export function FileReviewQueue({
   const empty = !summary && !cards.length && !rows.length;
   return (
     <WidgetFrame
-      title={t("ui.files.fileReviewQueue.title")}
+      title={
+        size === "phone" && count !== undefined
+          ? t("ui.files.fileReviewQueue.titleWithCount", { count })
+          : t("ui.files.fileReviewQueue.title")
+      }
       headingLevel={2}
       size={size}
       cardClassName={empty ? undefined : css.reviewQueue}
@@ -285,7 +291,13 @@ export function FileReviewQueue({
               aria-label={t("ui.files.fileReviewQueue.resultsLabel")}
             >
               {rows.map((row) => (
-                <FileListRow key={row.id} {...row} phone />
+                <FileListRow
+                  key={row.id}
+                  {...row}
+                  action={undefined}
+                  secondaryLink={undefined}
+                  phone
+                />
               ))}
             </ul>
           )

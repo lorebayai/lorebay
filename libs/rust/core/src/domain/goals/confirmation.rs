@@ -1,5 +1,6 @@
 //! The Achievement request through which a finite goal waits for its owner's confirmation.
 
+use crate::domain::person_request_list::request_wire_kind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
@@ -346,7 +347,7 @@ pub(super) fn view(
                     .map(|number| format_key(KeyKind::Request, number))
                     .unwrap_or_default(),
             },
-            kind: request.kind.clone(),
+            kind: request_wire_kind(request).into(),
             waits_on: words::person(names, request.waits_on.unwrap_or(goal.owner_person_id))?,
             since: words::api_time(request.created_at),
         };
@@ -427,17 +428,21 @@ pub(super) async fn sync(
         Some(row) if row.status == "pending" => (Some(row), None),
         row => (None, row),
     };
-    if goal.state == "dropped"
+    if matches!(goal.state.as_str(), "dropped" | "proposed")
         && let Some(open) = open
     {
-        let reason = StoredReason::coded(
-            "request_stale.goal_dropped",
-            message!(
-                messages,
-                "request-stale-goal-dropped",
-                goal = MessageValue::Text(goal_key(goal))
-            ),
-        );
+        let reason = if goal.state == "proposed" {
+            returned_to_proposed_reason(goal)
+        } else {
+            StoredReason::coded(
+                "request_stale.goal_dropped",
+                message!(
+                    messages,
+                    "request-stale-goal-dropped",
+                    goal = MessageValue::Text(goal_key(goal))
+                ),
+            )
+        };
         stale(write, caller, open, reason).await?;
         return Ok(false);
     }
@@ -606,7 +611,7 @@ async fn open_request(
     Ok(())
 }
 
-async fn new_request(
+pub(super) async fn new_request(
     write: &Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
@@ -689,7 +694,18 @@ async fn refresh(
     save(write, caller, &row, REQUEST_REVISED).await
 }
 
-async fn stale(
+pub(super) fn returned_to_proposed_reason(goal: &space_goal::Model) -> StoredReason {
+    StoredReason::coded(
+        "request_stale.goal_returned_to_proposed",
+        message!(
+            messages,
+            "request-stale-goal-returned-to-proposed",
+            goal = MessageValue::Text(goal_key(goal))
+        ),
+    )
+}
+
+pub(super) async fn stale(
     write: &mut Write<'_>,
     caller: &Caller,
     mut row: space_person_request::Model,
@@ -715,7 +731,12 @@ pub(super) async fn save(
     let operation = write
         .current_operation()
         .ok_or_else(|| anyhow::anyhow!("Missing goal operation"))?;
-    let (refs, mut metadata) = event_parts(row, "pending");
+    let before = if kind == REQUEST_CREATED {
+        ""
+    } else {
+        "pending"
+    };
+    let (refs, mut metadata) = event_parts(row, before);
     if kind == REQUEST_RESOLVED
         && row.decided_channel.as_deref() == Some("relay")
         && let Some(decider) = row.decided_by

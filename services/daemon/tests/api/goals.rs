@@ -1231,6 +1231,208 @@ async fn assert_mcp_plan_and_takeover(
 }
 
 #[tokio::test]
+async fn agent_proposes_goal_and_owner_approves_it() {
+    let (server, person, agent) = setup().await;
+    let proposed = json!({
+        "title":"Launch plan", "outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},
+        "checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}], "due":"2099-12-31", "budget":{"amount":400,"unit":"usd"}
+    });
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/propose"),
+        proposed,
+    )
+    .await;
+    let status = response.status();
+    let goal: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{goal}");
+    assert_eq!(goal["state"], "proposed");
+    assert_eq!(
+        goal["terms"]["outcome"]["parts"][1]["inferred"],
+        " for the team"
+    );
+    assert_eq!(
+        goal["terms"]["budget"]["words"]["parts"][0]["inferred"],
+        "400 usd"
+    );
+    assert_proposal_search(&server, &person, &goal).await;
+    let request_id = &goal["proposed"]["request"]["id"];
+    let approved = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"request":request_id,"version":1}),
+    )
+    .await;
+    let status = approved.status();
+    let approved: Value = approved.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "active");
+    assert_eq!(
+        approved["revision"].as_i64(),
+        goal["revision"].as_i64().map(|revision| revision + 1)
+    );
+    let pursued = call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    assert_eq!(pursued["outcome"], "done", "{pursued}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_proposal_answers_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let space = list_page(&server, &person, "/v1/namespaces/team/spaces/team", &[]).await;
+    let proposed = json!({"space_id":space["id"],"title":"Launch plan", "outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],"due":"2099-12-31"});
+    let goal = call(&server, &agent, "propose_goal", proposed).await;
+    assert_eq!(goal["outcome"], "done", "{goal}");
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(read, mcp);
+    let refused = call_error(
+        &server,
+        &agent,
+        "approve_goal",
+        json!({"goal_id":goal["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    assert_eq!(refused["code"], "request.relay_not_allowed");
+    let declined = call(
+        &server,
+        &agent,
+        "decline_goal",
+        json!({"goal_id":goal["id"],"version":1,"reason":"Not now","quote":"Not now"}),
+    )
+    .await;
+    assert_eq!(declined["state"], "declined", "{declined}");
+    assert_eq!(
+        declined["revision"].as_i64(),
+        read["revision"].as_i64().map(|revision| revision + 1)
+    );
+    let proposal = list_page(
+        &server,
+        &person,
+        &format!(
+            "/v1/namespaces/team/spaces/team/requests/{}",
+            read["proposed"]["request"]["key"].as_str().unwrap()
+        ),
+        &[],
+    )
+    .await;
+    assert!(
+        proposal.to_string().contains("which proposed it"),
+        "{proposal}"
+    );
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["state"], "declined");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_views_separate_active_proposed_and_declined() {
+    let (server, person, agent) = setup().await;
+    let proposed = json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],"due":"2099-12-31"});
+    for _ in 0..2 {
+        let response = request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{GOALS}/propose"),
+            proposed.clone(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-2/decline"),
+        json!({"version":1,"reason":"Not now"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = request(&server, &person, Method::POST, GOALS, input()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let active = list_page(&server, &person, GOALS, &[("view", "active")]).await;
+    let declined = list_page(&server, &person, GOALS, &[("state", "declined")]).await;
+    let keys = |page: &Value| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|goal| goal["key"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (keys(&active), keys(&declined)),
+        (vec![json!("G-3")], vec![json!("G-2")])
+    );
+    server.stop().await;
+}
+
+async fn assert_proposal_search(server: &Server, person: &Value, goal: &Value) {
+    let key = goal["proposed"]["request"]["key"].as_str().unwrap();
+    let proposal = list_page(
+        server,
+        person,
+        &format!("/v1/namespaces/team/spaces/team/requests/{key}"),
+        &[],
+    )
+    .await;
+    assert!(proposal["achievement_title"].is_null());
+    let matches = list_page(server, person, "/v1/namespaces/team/search", &[("q", key)]).await;
+    assert_eq!(matches["groups"][0]["kind"], "request", "{matches}");
+    assert_eq!(
+        matches["groups"][0]["items"][0]["name"], "Launch plan",
+        "{matches}"
+    );
+}
+
+#[tokio::test]
+async fn person_cannot_propose_goal_with_or_without_a_key() {
+    let (server, person, _) = setup().await;
+    for key in [None, Some(Uuid::now_v7().to_string())] {
+        let proposed = json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"}]},
+            "checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],"due":"2099-12-31"});
+        let response = if let Some(key) = key {
+            send(
+                &server,
+                &person,
+                (Method::POST, &format!("{GOALS}/propose"), &key),
+                proposed,
+            )
+            .await
+        } else {
+            request(
+                &server,
+                &person,
+                Method::POST,
+                &format!("{GOALS}/propose"),
+                proposed,
+            )
+            .await
+        };
+        let refused =
+            assert_problem(response, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+        assert_eq!(
+            refused["detail"],
+            "Only agents propose goals. Set yours with lorebay goal set."
+        );
+    }
+    let goals = list_page(&server, &person, GOALS, &[]).await;
+    assert!(goals["items"].as_array().unwrap().is_empty());
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn shared_channel_goal_decision_refusals_link_request() {
     let (server, person, agent) = setup().await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;

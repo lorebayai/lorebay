@@ -110,7 +110,12 @@ Stories in Storybook, under Full review
 The Resolved band opens a selected decision in the same pane as an open
 request. The outcome shows who decided, when and through which channel.
 For a decision made in the person's name, the pane shows Not me.
-A one-step take-back puts "Taken back · Undo" on the row for ten seconds.
+On a computer, a one-step take-back puts "Taken back · Undo" on the row for
+ten seconds; on a phone it sits in the opened record.
+
+On a phone, each row shows its ask in full without ellipsis, puts its kind
+before the words for screen readers, and shows its asker, target and age on
+one wrapping line with no Undo button.
 
 Stories in Storybook
 
