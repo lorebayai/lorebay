@@ -15,12 +15,14 @@ const DEFAULT_PRESS_DELAY_MS = 600;
 const SCROLL_STEP_RATIO = 0.7;
 const MIN_SCROLL_STEP_PX = 48;
 const VISIBLE_OPACITY_FLOOR = 0.99;
+const RAPID_SCROLL_WINDOW_MS = 500;
 
 export const ReadFirstPressDelay = createContext(DEFAULT_PRESS_DELAY_MS);
 
 const readState = new Map<string, boolean>();
 const mounted = new Map<string, Set<HTMLElement>>();
 const listeners = new Set<() => void>();
+let lastShowRestAt = 0;
 let currentScope = "";
 let version = 0;
 
@@ -203,7 +205,10 @@ export function showRest(textKey: string): boolean {
   const reduced =
     (win?.matchMedia("(prefers-reduced-motion: reduce)").matches ?? false) ||
     el.ownerDocument.documentElement.dataset.motion === "reduce";
-  const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
+  const now = performance.now();
+  const rapid = now - lastShowRestAt < RAPID_SCROLL_WINDOW_MS;
+  lastShowRestAt = now;
+  const behavior: ScrollBehavior = reduced || rapid ? "auto" : "smooth";
   const rect = el.getBoundingClientRect();
   if (rect.top < 0) {
     el.scrollIntoView({ block: "center", behavior });
