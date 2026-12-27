@@ -1,3 +1,4 @@
+import { isKnowledgeProposal } from "../tables/request-notice";
 import "server-only";
 
 import { agentName } from "../agent-name";
@@ -409,7 +410,8 @@ async function safeGet<T>(fn: () => Promise<T>): Promise<T | undefined> {
 const isKnowledgeRequest = (row: {
   kind: string;
   proposals: readonly unknown[];
-}) => row.kind === "proposal" || row.proposals.length > 0;
+  target: { kind: string } | null;
+}) => isKnowledgeProposal(row) || row.proposals.length > 0;
 
 async function readPendingChanges(namespace: string, space: string) {
   const pending = await collectPages((cursor) =>

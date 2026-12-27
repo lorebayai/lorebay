@@ -122,4 +122,12 @@ export const InboxUpdatesPhone: Story = {
 export const Empty: Story = {
   name: "No updates yet",
   args: { rows: [], unread: new Set(), hasMore: false },
+  tags: ["rtl"],
+};
+
+export const EmptyPhone: Story = {
+  name: "No updates yet on a phone",
+  args: { ...Empty.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  tags: ["rtl"],
 };

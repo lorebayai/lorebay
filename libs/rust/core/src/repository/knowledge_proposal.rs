@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -10,7 +10,9 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::request_hold::{RequestHoldRepository, due_voided_decisions, effective_waits_on};
+use super::request_hold::{
+    PickDeadlines, RequestHoldRepository, due_voided_decisions, effective_waits_on,
+};
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::{
@@ -238,19 +240,9 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .filter(request::Column::SpaceId.eq(space))
             .filter(request::Column::Kind.eq("knowledge"));
         let picks = holds.deadlines(scope, now).await?;
-        // A proposal a due Not me put back lists before the settle writes it.
-        let reopened = proposal::Column::DecisionId.in_subquery(due_voided_decisions(now, &picks));
         let mut query = proposals_in_space(space)
             .column_as(effective_waits_on(now, &picks), "request_waits_on")
-            .filter(
-                Condition::any()
-                    .add(
-                        Condition::all()
-                            .add(proposal::Column::Status.eq("pending"))
-                            .add(request::Column::Status.eq("pending")),
-                    )
-                    .add(reopened),
-            );
+            .filter(effective_open_condition(now, &picks));
         if let Some(batch) = batch {
             let Some(condition) = batch.condition(request::Column::Number, request::Column::Id)
             else {
@@ -277,6 +269,53 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .one(self.connection)
             .await
     }
+
+    pub async fn open_entry_counts(
+        &self,
+        space: Uuid,
+        entry: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Result<HashMap<Uuid, u64>, DbErr> {
+        let holds = RequestHoldRepository::builder()
+            .connection(self.connection)
+            .build();
+        let scope = request::Entity::find()
+            .filter(request::Column::SpaceId.eq(space))
+            .filter(request::Column::Kind.eq("knowledge"));
+        let picks = holds.deadlines(scope, now).await?;
+        let mut query = proposal::Entity::find()
+            .select_only()
+            .columns([proposal::Column::Id, proposal::Column::KnowledgeId])
+            .join(
+                JoinType::InnerJoin,
+                proposal::Relation::SpacePersonRequest.def(),
+            )
+            .filter(proposal::Column::SpaceId.eq(space))
+            .filter(request::Column::SpaceId.eq(space))
+            .filter(request::Column::Kind.eq("knowledge"))
+            .filter(effective_open_condition(now, &picks));
+        if let Some(entry_id) = entry {
+            query = query.filter(proposal::Column::KnowledgeId.eq(entry_id));
+        }
+        let rows: Vec<(Uuid, Uuid)> = query.into_tuple().all(self.connection).await?;
+        let mut counts = HashMap::new();
+        for (_, knowledge_id) in rows {
+            *counts.entry(knowledge_id).or_insert(0) += 1;
+        }
+        Ok(counts)
+    }
+}
+
+fn effective_open_condition(now: DateTime<Utc>, picks: &PickDeadlines) -> Condition {
+    // A proposal a due Not me put back lists before the settle writes it.
+    let reopened = proposal::Column::DecisionId.in_subquery(due_voided_decisions(now, picks));
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(proposal::Column::Status.eq("pending"))
+                .add(request::Column::Status.eq("pending")),
+        )
+        .add(reopened)
 }
 
 fn open_in_space(space: Uuid) -> Select<proposal::Entity> {

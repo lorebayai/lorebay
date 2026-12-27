@@ -5,7 +5,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::knowledge::helpers::text_refusals;
+use crate::knowledge::helpers::{text_refusals, without_health_fields};
 use api_helpers::{
     Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for, call,
     call_error, create_space, knowledge_key, list_page, list_response, login, millis,
@@ -1001,7 +1001,10 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
         );
         let mut waiting = original.clone();
         waiting["state"] = json!("change_waiting");
-        assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, waiting);
+        assert_eq!(
+            without_health_fields(entry(&server, &owner, &knowledge_key(1)).await),
+            waiting
+        );
     }
 }
 

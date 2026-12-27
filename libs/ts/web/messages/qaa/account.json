@@ -12,6 +12,8 @@
       "withdrawnRequests": "[qaa] {count, plural, one {# request withdrawn in {space}} other {# requests withdrawn in {space}}}",
       "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
       "hostHeading": "[qaa] From your server",
+      "members": "[qaa] Members ›",
+      "membersLabel": "[qaa] Members of {name}",
       "inspectAction": "[qaa] See details…",
       "close": "[qaa] Close",
       "confirmUsernameLabel": "[qaa] Type your username",

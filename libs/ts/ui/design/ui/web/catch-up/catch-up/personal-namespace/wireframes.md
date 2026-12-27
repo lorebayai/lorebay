@@ -67,6 +67,7 @@ empty state under "Inbox updates" ("No Inbox updates yet.").
 Stories in Storybook:
 
 - No updates yet
+- No updates yet on a phone
 
 ## Another reader
 

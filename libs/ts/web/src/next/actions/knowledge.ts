@@ -10,6 +10,7 @@ import {
   dismissKnowledge,
   withdrawKnowledgeProposal,
   editKnowledge,
+  getKnowledgeRequest,
   moveKnowledge,
   notMeKnowledge,
   proposeKnowledge,
@@ -137,7 +138,12 @@ export type KnowledgeActionAnswer =
       version: number;
       removed: readonly string[];
     }
-  | { kind: "proposed"; requestKey: string | null; removed: readonly string[] }
+  | {
+      kind: "proposed";
+      requestKey: string | null;
+      removed: readonly string[];
+      entry?: { id: string; path: string };
+    }
   | ({ kind: "conflict" } & KnowledgeConflict)
   | {
       kind: "removed";
@@ -302,8 +308,24 @@ export async function writeEntryAction(input: z.input<typeof writeSchema>) {
       detail: "Lorebay couldn’t get the result of this change. Try again.",
       messageKey: "web.knowledge.refusal.write",
     },
-    async ({ idempotencyKey, ...body }) =>
-      summarizeWrite(await call(writeKnowledge, body, { idempotencyKey })),
+    async ({ idempotencyKey, ...body }): Promise<KnowledgeActionAnswer> => {
+      const result = summarizeWrite(
+        await call(writeKnowledge, body, { idempotencyKey }),
+      );
+      if (result.kind !== "proposed" || !result.requestKey) return result;
+      // A receipt can use the entry ID even when the proposal is approved before navigation.
+      const request = await call(getKnowledgeRequest, {
+        namespace: body.namespace,
+        space: body.space,
+        request: result.requestKey,
+      }).catch(() => undefined);
+      const target = request?.proposals.find(
+        ({ action }) => action === "create",
+      )?.target;
+      return target?.path
+        ? { ...result, entry: { id: target.id, path: target.path } }
+        : result;
+    },
   );
 }
 

@@ -161,7 +161,6 @@ export function Verdict({
                 error={mode ? view.decisionError : undefined}
                 onClearError={view.clearDecisionError}
                 stacked={!inline}
-                fill={inline}
                 compactTaskKey={view.embedded ? scene.key : undefined}
                 alternate={
                   !!(

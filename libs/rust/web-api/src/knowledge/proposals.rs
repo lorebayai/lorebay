@@ -63,7 +63,7 @@ pub(crate) struct KnowledgeProposalWaitBucketResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct KnowledgeProposalWaitsResponse {
+pub(super) struct KnowledgeProposalWaitsResponse {
     total: u64,
     #[schema(required = true)]
     oldest_at: Option<ApiTime>,

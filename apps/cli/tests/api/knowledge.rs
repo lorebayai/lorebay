@@ -15,7 +15,7 @@ use crate::helpers::{
     content_input, create, create_entry, knowledge_context, knowledge_json, knowledge_key,
     list_items, next_command, output_args, pages, piped_yes, read_entry_version, request_key,
     rollback_second_version, run_in_home, run_list_hint, save_agent_credentials, show_entry,
-    space_path, team, while_waiting,
+    space_path, team, while_waiting, without_health_fields,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -37,7 +37,7 @@ async fn knowledge_write_then_show_prints_content() {
     assert_eq!(provenance["written_by"]["person"]["name"], server.username);
     assert!(provenance["at"].as_str().unwrap().ends_with('Z'));
     assert_eq!(
-        show_entry(&server, &space, entry["id"].as_str().unwrap()).await,
+        without_health_fields(show_entry(&server, &space, entry["id"].as_str().unwrap()).await),
         entry
     );
     let shown = server
@@ -118,7 +118,7 @@ async fn knowledge_edit_adds_version_shown_in_history() {
                 changed.as_object_mut().unwrap().remove("removed_text"),
                 Some(json!(["1 secret removed from guide.md; rotate it."]))
             );
-            assert_eq!(changed, latest);
+            assert_eq!(changed, without_health_fields(latest.clone()));
             assert!(output.stderr.is_empty());
         } else {
             assert_eq!(
@@ -300,7 +300,10 @@ async fn knowledge_move_changes_path_and_keeps_field_edits_separate() {
     for field in ["id", "key", "summary", "content"] {
         assert_eq!(moved[field], entry[field]);
     }
-    assert_eq!(show_entry(&server, &space, name).await, moved);
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, name).await),
+        moved
+    );
     let renamed = server
         .run(&[
             "knowledge",
@@ -326,7 +329,10 @@ async fn knowledge_move_changes_path_and_keeps_field_edits_separate() {
     assert_eq!(moved["version"], 3);
     assert_eq!(moved["summary"], "Moved summary");
     assert_eq!(moved["content"], entry["content"]);
-    assert_eq!(show_entry(&server, &space, name).await, moved);
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, name).await),
+        moved
+    );
 }
 
 async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &Value, path: &str) {
@@ -361,7 +367,10 @@ async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &V
     let mut taken = base;
     taken[6] = "taken.md";
     assert_knowledge_error(&server.run(&taken).await, "json", "knowledge.path_taken");
-    assert_eq!(show_entry(server, space, &key).await, *entry);
+    assert_eq!(
+        without_health_fields(show_entry(server, space, &key).await),
+        *entry
+    );
 }
 
 #[tokio::test]
@@ -445,7 +454,9 @@ async fn knowledge_remove_cancels_without_yes() {
         ] {
             assert_cancelled(&output, mode);
             assert_eq!(
-                show_entry(&server, &space, entry["key"].as_str().unwrap()).await,
+                without_health_fields(
+                    show_entry(&server, &space, entry["key"].as_str().unwrap()).await
+                ),
                 entry
             );
         }
@@ -481,10 +492,22 @@ async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
         }
     }
     let waiting = while_waiting(&entry);
-    assert_eq!(show_entry(&server, &space, &key).await, waiting);
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, &key).await),
+        waiting
+    );
     assert_single_knowledge_entry(&server, &space).await;
     assert_viewer_reads_knowledge(&server, &space, &waiting).await;
+    assert_viewer_blocked_and_approve(&server, &space, &key, edit_json_key.as_deref().unwrap())
+        .await;
+}
 
+async fn assert_viewer_blocked_and_approve(
+    server: &Server,
+    space: &str,
+    key: &str,
+    request_key: &str,
+) {
     let blocked = server
         .run_as(
             SECOND_USERNAME,
@@ -493,7 +516,7 @@ async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
                 "write",
                 "viewer-blocked.md",
                 "--space",
-                &space,
+                space,
                 "--summary",
                 "Blocked",
                 "--content",
@@ -503,18 +526,11 @@ async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
         )
         .await;
     assert_knowledge_error(&blocked, "json", "access.role_not_allowed");
-
     let approve = server
-        .run(&[
-            "request",
-            "approve",
-            edit_json_key.as_deref().unwrap(),
-            "--space",
-            &space,
-        ])
+        .run(&["request", "approve", request_key, "--space", space])
         .await;
     assert_success(&approve);
-    let updated = show_entry(&server, &space, &key).await;
+    let updated = show_entry(server, space, key).await;
     assert_eq!(updated["version"], 2);
     assert_eq!(updated["content"], "password=[secret removed by Lorebay]");
 }
@@ -688,7 +704,7 @@ async fn knowledge_edit_reads_content_from_standard_input() {
     .await;
     assert_success(&output);
     let latest = show_entry(&server, &space, &knowledge_key(1)).await;
-    assert_eq!(done_body(&output), latest);
+    assert_eq!(done_body(&output), without_health_fields(latest.clone()));
     assert_eq!(latest["content"], content);
     assert_eq!(latest["summary"], "Keep summary");
     assert_eq!(latest["version"], 2);
@@ -776,31 +792,19 @@ async fn knowledge_show_reads_key_form_as_key() {
     let (server, space) = knowledge_context().await;
     let first = create_entry(&server, &space, "guide.md", "First", "First content").await;
     let second = create_entry(&server, &space, "K-1_", "Key-shaped name", "Second content").await;
-    assert_eq!(show_entry(&server, &space, &key_1).await, first);
-    assert_eq!(show_entry(&server, &space, &key_2).await, second);
     assert_eq!(
-        show_entry(&server, &space, second["id"].as_str().unwrap()).await,
+        without_health_fields(show_entry(&server, &space, &key_1).await),
+        first
+    );
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, &key_2).await),
         second
     );
-    for name in [
-        "K-01",
-        "K-0",
-        "K-+1",
-        "K-1.md",
-        "K-1a",
-        "K-9223372036854775808",
-        "folder/rules",
-    ] {
-        let entry = create_entry(&server, &space, name, "Name", "Named content").await;
-        assert_eq!(
-            show_entry(&server, &space, entry["key"].as_str().unwrap()).await,
-            entry
-        );
-    }
     assert_eq!(
-        show_entry(&server, &space, "folder/rules").await["path"],
-        "folder/rules"
+        without_health_fields(show_entry(&server, &space, second["id"].as_str().unwrap()).await),
+        second
     );
+    assert_key_shaped_names(&server, &space).await;
     assert_key_history(&server, &space).await;
     let changed = server
         .run(&[
@@ -817,12 +821,39 @@ async fn knowledge_show_reads_key_form_as_key() {
         ])
         .await;
     assert_success(&changed);
-    assert_eq!(show_entry(&server, &space, &key_1).await, first);
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, &key_1).await),
+        first
+    );
     assert_eq!(
         show_entry(&server, &space, &key_2).await["summary"],
         "Updated"
     );
     assert_key_deletion(&server, &space).await;
+}
+
+async fn assert_key_shaped_names(server: &Server, space: &str) {
+    for name in [
+        "K-01",
+        "K-0",
+        "K-+1",
+        "K-1.md",
+        "K-1a",
+        "K-9223372036854775808",
+        "folder/rules",
+    ] {
+        let entry = create_entry(server, space, name, "Name", "Named content").await;
+        let key = entry["key"].as_str().unwrap_or_default();
+        assert!(!key.is_empty());
+        assert_eq!(
+            without_health_fields(show_entry(server, space, key).await),
+            entry
+        );
+    }
+    assert_eq!(
+        show_entry(server, space, "folder/rules").await["path"],
+        "folder/rules"
+    );
 }
 
 #[tokio::test]
@@ -853,7 +884,10 @@ async fn knowledge_show_prints_prior_version() {
     )
     .await;
     assert_eq!(read_entry_version(&server, &space, &key, 1).await, original);
-    assert_eq!(show_entry(&server, &space, &key).await, changed);
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, &key).await),
+        changed
+    );
 
     assert_prior_knowledge_version(&server, &space, original, changed).await;
 }
@@ -899,7 +933,7 @@ async fn knowledge_restore_restores_prior_content() {
     assert_rollback_content(&restored, &original, name, 4);
     assert_restored_removal_version(&server, &space, &deleted).await;
     assert_eq!(
-        show_entry(&server, &space, &knowledge_key(1)).await,
+        without_health_fields(show_entry(&server, &space, &knowledge_key(1)).await),
         restored
     );
     rollback_second_version(&server, &space).await;
@@ -959,7 +993,7 @@ async fn knowledge_restore_fails_with_server_error_when_caller_is_viewer() {
         assert_knowledge_error(&output, mode, "access.role_not_allowed");
     }
     assert_eq!(
-        show_entry(&server, &space, &knowledge_key(1)).await,
+        without_health_fields(show_entry(&server, &space, &knowledge_key(1)).await),
         original
     );
     let history = knowledge_json(&server, &["history", &knowledge_key(1), "--space", &space]).await;
@@ -1430,6 +1464,77 @@ async fn open_removed_entry_link_says_removed() {
     let text = String::from_utf8_lossy(&human.stdout);
     assert!(text.contains("Removed by"), "{text}");
     assert!(!text.contains("A later version exists"), "{text}");
+}
+
+#[tokio::test]
+async fn show_entry_explains_version_not_kept() {
+    let (server, space) = knowledge_context().await;
+    let original = create_entry(&server, &space, "guide.md", "Summary", "Current text").await;
+    let short = format!("{}?r=99", original["short_link"].as_str().unwrap());
+    let web = server.credentials()["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let address = format!("{web}/team/{space}/knowledge/guide.md?r=99");
+    let key = original["key"].as_str().unwrap();
+    for args in [
+        vec!["knowledge", "show", &short],
+        vec!["knowledge", "show", &address],
+        vec![
+            "knowledge",
+            "show",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "99",
+        ],
+    ] {
+        let shown = server.run(&args).await;
+        assert_success(&shown);
+        let text = String::from_utf8_lossy(&shown.stdout);
+        assert!(text.contains("Current text"), "{text}");
+        assert_eq!(
+            text.matches("Version 99 isn't kept. This is version 1.")
+                .count(),
+            1,
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn open_entry_returns_current_text_when_version_not_kept() {
+    let (server, space) = knowledge_context().await;
+    let original = create_entry(&server, &space, "guide.md", "Summary", "Current text").await;
+    let short = format!("{}?r=99", original["short_link"].as_str().unwrap());
+    let web = server.credentials()["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let address = format!("{web}/team/{space}/knowledge/guide.md?r=99");
+    for link in [&address, &short] {
+        let opened = server.run(&["open", link]).await;
+        assert_success(&opened);
+        let text = String::from_utf8_lossy(&opened.stdout);
+        assert!(text.contains("Current text"), "{text}");
+        assert_eq!(
+            text.matches("Version 99 isn't kept. This is version 1.")
+                .count(),
+            1,
+            "{text}"
+        );
+    }
+    confirm_deletion(&server, &space, "human", &original).await;
+    let opened = server.run(&["open", &short]).await;
+    assert_success(&opened);
+    let text = String::from_utf8_lossy(&opened.stdout);
+    assert_eq!(
+        text.matches("Version 99 isn't kept. This is version 2.")
+            .count(),
+        1,
+        "{text}"
+    );
 }
 
 #[tokio::test]

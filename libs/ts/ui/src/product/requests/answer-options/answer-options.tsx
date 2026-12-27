@@ -18,6 +18,7 @@ import {
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
+import { DialogFooter } from "../../../primitives/dialog";
 import { Input } from "../../../primitives/input";
 import { isolateValues } from "../../../primitives/ltr-value";
 import { Kbd } from "../../../primitives/kbd";
@@ -674,22 +675,27 @@ export function AnswerOptions({
             />
           )}
           {stackedOwn ? (
-            <div className={styles.editorActions}>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={disabled || !canSendWrittenAnswer}
+            <div className={styles.editorRow}>
+              <DialogFooter
+                className={styles.editorActions}
+                data-ends-as-dialog=""
               >
-                {editor.submitLabel}
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  restoreOptions(option);
-                }}
-              >
-                {t("ui.requests.answerOptions.cancel")}
-              </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={disabled || !canSendWrittenAnswer}
+                >
+                  {editor.submitLabel}
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    restoreOptions(option);
+                  }}
+                >
+                  {t("ui.requests.answerOptions.cancel")}
+                </Button>
+              </DialogFooter>
             </div>
           ) : (
             <Button

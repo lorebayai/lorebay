@@ -3,15 +3,9 @@
   display: grid;
   align-content: start;
   gap: var(--space-lg);
-  inline-size: 100%;
-  max-inline-size: 1640px;
   min-inline-size: 0;
   box-sizing: border-box;
   padding-block: var(--space-lg) var(--space-3xl);
-}
-
-.page[data-space-page] {
-  max-inline-size: 1280px;
 }
 
 .header {
@@ -216,6 +210,11 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   overflow-wrap: anywhere;
+}
+
+.folderFacts {
+  padding: var(--space-sm) var(--space-md);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .limit[data-phone] {

@@ -57,12 +57,8 @@
     "visibilityOpen": "Open",
     "visibilityPrivate": "Private"
   },
-  "spaceFront": {
-    "backToOverview": "Back to Overview"
-  },
   "spaceLayout": {
     "unavailableOnServer": "This isn’t available on this server.",
-    "layoutChanged": "Somebody else changed the layout.",
     "saveFailed": "Couldn't save the layout. Try again.",
     "showGetStartedFailed": "Couldn't show Get started. Try again.",
     "hideGetStartedFailed": "Couldn't hide Get started. Try again."

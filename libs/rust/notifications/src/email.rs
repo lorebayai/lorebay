@@ -54,6 +54,7 @@ impl DigestRow {
 
 #[derive(Default)]
 pub(crate) struct EmailContext<'a> {
+    pub(crate) title: Option<&'a Message>,
     /// The footer's page for turning off the category the email belongs to.
     pub(crate) unsubscribe_page: Option<(Category, Url)>,
     pub(crate) settings: Option<Url>,
@@ -201,7 +202,9 @@ pub(crate) fn render_email(
         rendered,
         title: context
             .digest
-            .map_or(&rendered.subject, |digest| &digest.title),
+            .map_or(context.title.unwrap_or(&rendered.subject), |digest| {
+                &digest.title
+            }),
         logo: LOGO.name,
         home: context.home.as_ref(),
         footer,

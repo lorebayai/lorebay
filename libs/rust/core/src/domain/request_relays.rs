@@ -40,10 +40,12 @@ pub(super) enum RelayAct {
     AcceptTask,
     Answer,
     Approve,
+    ApproveGoal,
     ApproveRequest,
     ConfirmGoal,
     Decide,
     Decline,
+    DeclineGoal,
     DeclineRequest,
     DeclineTask,
     NotYetGoal,
@@ -61,10 +63,12 @@ impl RelayAct {
         match self {
             Self::AcceptTask => "accepts it",
             Self::Answer | Self::NotYetGoal => "answers it",
-            Self::Approve | Self::ApproveRequest => "approves it",
+            Self::Approve | Self::ApproveGoal | Self::ApproveRequest => "approves it",
             Self::ConfirmGoal => "confirms it",
             Self::Decide => "decides it",
-            Self::Decline | Self::DeclineRequest | Self::DeclineTask => "declines it",
+            Self::Decline | Self::DeclineGoal | Self::DeclineRequest | Self::DeclineTask => {
+                "declines it"
+            }
             Self::ReturnTask => "returns it",
             Self::TakeBack => "takes it back",
         }
@@ -78,10 +82,12 @@ impl RelayAct {
         match self {
             Self::AcceptTask => "accepted",
             Self::Answer | Self::NotYetGoal => "answered",
-            Self::Approve | Self::ApproveRequest => "approved",
+            Self::Approve | Self::ApproveGoal | Self::ApproveRequest => "approved",
             Self::ConfirmGoal => "confirmed",
             Self::Decide => "decided",
-            Self::Decline | Self::DeclineRequest | Self::DeclineTask => "declined",
+            Self::Decline | Self::DeclineGoal | Self::DeclineRequest | Self::DeclineTask => {
+                "declined"
+            }
             Self::ReturnTask => "returned",
             Self::TakeBack => "taken back",
         }
@@ -91,6 +97,8 @@ impl RelayAct {
             Self::AcceptTask => Some("accept_task"),
             Self::Answer => Some("answer_request"),
             Self::Approve => Some("approve_knowledge"),
+            Self::ApproveGoal => Some("approve_goal"),
+            Self::DeclineGoal => Some("decline_goal"),
             Self::ApproveRequest => Some("approve_request"),
             Self::ConfirmGoal => Some("confirm_goal"),
             Self::Decline => Some("decline_knowledge"),

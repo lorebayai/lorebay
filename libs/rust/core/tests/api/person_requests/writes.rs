@@ -1427,7 +1427,7 @@ async fn concurrent_batch(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Caller> {
+pub(crate) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Caller> {
     let id = Uuid::now_v7().to_string();
     fixture
         .state
@@ -1447,7 +1447,7 @@ pub(super) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Call
         ..fixture.person.clone()
     })
 }
-pub(super) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> anyhow::Result<()> {
+pub(crate) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> anyhow::Result<()> {
     member_as(fixture, &fixture.person, name, role).await
 }
 pub(super) fn new_entry(
@@ -3173,7 +3173,14 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
     .await?;
     let mut waiting = serde_json::to_value(&restored)?;
     waiting["state"] = json!("change_waiting");
-    assert_eq!(serde_json::to_value(current)?, waiting);
+    let mut current_json = serde_json::to_value(current)?;
+    if let Some(obj) = current_json.as_object_mut() {
+        obj.remove("flags");
+        obj.remove("review_date");
+        obj.remove("can_mark");
+        obj.remove("linked_from");
+    }
+    assert_eq!(current_json, waiting);
     let current_deleted = read_knowledge_entry(
         &fixture.state,
         &fixture.person,

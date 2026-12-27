@@ -77,6 +77,18 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/propose",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
@@ -236,6 +248,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}/figures/{figure}"),
     ("GET", RETURNED_FAILED),
+    ("GET", AGENT_SPEND),
     ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
@@ -257,6 +270,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/health",
+    ),
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
@@ -383,7 +400,15 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
     (
@@ -550,6 +575,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
 ];
 
 const RETURNED_FAILED: &str = "/v1/namespaces/{namespace}/figures/returned-failed";
+const AGENT_SPEND: &str = "/v1/namespaces/{namespace}/figures/agent-spend";
 const MISSING_NAMESPACE_ID: &str = "019b0200-0000-7000-8000-000000000098";
 
 const COMMENT_COLLECTIONS: [&str; 4] = [
@@ -768,7 +794,7 @@ pub async fn namespace_routes(
     };
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
-        if *template == RETURNED_FAILED {
+        if matches!(*template, RETURNED_FAILED | AGENT_SPEND) {
             path.push_str(&format!("?space_id={}", text(&target.space, "id")?));
         }
         if *method == "GET" && template.ends_with("/exports") {
@@ -935,6 +961,12 @@ fn namespace_payload(
         request.json(&spend_body())
     } else if template.ends_with("/rounds") {
         request.json(&round_body())
+    } else if *method == Method::POST && template.ends_with("/goals/propose") {
+        request.json(&proposal_body())
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/approve") {
+        request.json(&json!({"version":1}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/decline") {
+        request.json(&json!({"version":1,"reason":"Not needed"}))
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {
@@ -1214,7 +1246,8 @@ fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<b
 /// Whether the route's surface is one this server hasn't released.
 fn switched_off(template: &str, config: SweepSurfaces<'_>) -> bool {
     !config.has("feed") && template.ends_with("/feed")
-        || !config.has("figures") && template.ends_with("/figures/{figure}")
+        || !config.has("figures")
+            && (template.ends_with("/figures/{figure}") || template == AGENT_SPEND)
         || !config.has("returned_failed") && template == RETURNED_FAILED
         || !config.has("inbox") && template.starts_with("/v1/namespaces/{namespace}/inbox")
         || !config.has("step_up") && template.ends_with("/step-ups")
@@ -1300,4 +1333,8 @@ async fn provision_goal(server: &RunningServer, owner: &TokenHandle, base: &str)
             .await?,
     )
     .await
+}
+
+pub(super) fn proposal_body() -> Value {
+    json!({"title":"Proposed goal","outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The release works"}]}}],"due":"2099-12-31"})
 }

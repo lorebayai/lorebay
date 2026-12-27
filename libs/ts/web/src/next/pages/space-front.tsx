@@ -19,7 +19,7 @@ import {
   routeIsVisible,
   viewStateKey,
 } from "../../shell/route-navigation";
-import { withAreas } from "../messages";
+import { Messages, withAreas } from "../messages";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
@@ -177,22 +177,24 @@ async function SpaceFrontPage({
           />
         )}
         {asked && (
-          <FocusedRequestClient
-            key={viewStateKey(page.namespace.id, page.space.id, asked.ref)}
-            variant="drawer"
-            model={asked.model}
-            closed={page.closed}
-            failure={asked.failure}
-            navigation={navigation}
-            // The row was drawn again on the way here, so focus returns to it by address.
-            finalFocus={`a[href$="/requests/${asked.ref}"]`}
-            back={{
-              href:
-                basedRouteHref(host.bases.web, "space", scope) ??
-                routePath("space", scope),
-              label: t("web.spaces.spaceFront.backToOverview"),
-            }}
-          />
+          <Messages areas={["web.focusedRequest"]}>
+            <FocusedRequestClient
+              key={viewStateKey(page.namespace.id, page.space.id, asked.ref)}
+              variant="drawer"
+              model={asked.model}
+              closed={page.closed}
+              failure={asked.failure}
+              navigation={navigation}
+              // The row was drawn again on the way here, so focus returns to it by address.
+              finalFocus={`a[href$="/requests/${asked.ref}"]`}
+              back={{
+                href:
+                  basedRouteHref(host.bases.web, "space", scope) ??
+                  routePath("space", scope),
+                label: t("web.pageServer.overview.backToOverview"),
+              }}
+            />
+          </Messages>
         )}
       </>
     );

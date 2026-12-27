@@ -53,6 +53,16 @@ pub async fn show_entry(server: &Server, space: &str, entry: &str) -> Value {
     body(&output).clone()
 }
 
+pub fn without_health_fields(mut value: Value) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        object.remove("flags");
+        object.remove("review_date");
+        object.remove("can_mark");
+        object.remove("linked_from");
+    }
+    value
+}
+
 pub fn while_waiting(entry: &Value) -> Value {
     let mut entry = entry.clone();
     entry["state"] = json!("change_waiting");
@@ -178,18 +188,20 @@ pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: 
         )
         .await;
     assert_success(&shown);
-    assert_eq!(&body(&shown), entry);
+    assert_eq!(&without_health_fields(body(&shown).clone()), entry);
     let full = format!("team/{space}#{}", entry["key"].as_str().unwrap());
     let output = server.run(&["knowledge", "show", &full, "--json"]).await;
     assert_success(&output);
-    assert_eq!(&body(&output), entry);
+    assert_eq!(&without_health_fields(body(&output).clone()), entry);
     assert_eq!(
-        show_entry(
-            server,
-            space,
-            &format!("#{}", entry["key"].as_str().unwrap())
-        )
-        .await,
+        without_health_fields(
+            show_entry(
+                server,
+                space,
+                &format!("#{}", entry["key"].as_str().unwrap())
+            )
+            .await
+        ),
         *entry
     );
 }
@@ -411,9 +423,11 @@ pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {
         assert_knowledge_error(&server.run(&arguments).await, "json", "not_found.generic");
     }
     assert_eq!(
-        server
-            .internal_json(Method::GET, &format!("{path}/{id}"), Value::Null, token)
-            .await,
+        without_health_fields(
+            server
+                .internal_json(Method::GET, &format!("{path}/{id}"), Value::Null, token)
+                .await
+        ),
         foreign
     );
 }

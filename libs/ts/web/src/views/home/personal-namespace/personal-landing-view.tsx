@@ -90,8 +90,18 @@ function PersonalContent(props: PersonalLandingProps) {
 
   const offline = props.state === "offline-cached";
   const personalSpaces = isReleased("personal_spaces", navigation.released);
+  // Anything beside the message, such as a banner or a Host's offer, keeps the normal layout.
+  const emptyPage =
+    !(props.hasBanner ?? Boolean(props.inboxBanner)) &&
+    !filled(location === "home" ? props.homeEmpty : props.spacesTabEmpty) &&
+    (personalSpaces ? !filled(props.emptyCard) : !props.updates?.length);
   return (
-    <section className={css.landing} data-phone={phone || undefined}>
+    <section
+      className={css.landing}
+      data-page-column={emptyPage ? "reading" : undefined}
+      data-empty={emptyPage || undefined}
+      data-phone={phone || undefined}
+    >
       {personalSpaces ? (
         <PageHeader
           className={css.header}

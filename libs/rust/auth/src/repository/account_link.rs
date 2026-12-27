@@ -6,7 +6,6 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::account_link::RECOVERY;
 use crate::domain::stored::stored_time;
 use crate::entity::account_link::{Column, Entity, Model};
 
@@ -27,6 +26,24 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
             .await
     }
 
+    pub async fn by_sign_up_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SignUpHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn by_accounts(&self, accounts: &[Uuid], purpose: &str) -> Result<Vec<Model>, DbErr> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::AccountId.is_in(accounts.iter().copied()))
+            .filter(Column::Purpose.eq(purpose))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn expired_page(
         &self,
         now: i64,
@@ -36,9 +53,7 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
         expired_owner_page::<Entity, Uuid>(
             self.connection,
             (Column::AccountId, Column::AccountId),
-            Condition::all()
-                .add(Column::Purpose.eq(RECOVERY))
-                .add(Column::ExpiresAt.lte(stored_time(now)?)),
+            Condition::all().add(Column::ExpiresAt.lte(stored_time(now)?)),
             after,
             limit,
         )
@@ -50,9 +65,7 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
             self.connection,
             Column::AccountId,
             &[account],
-            Condition::all()
-                .add(Column::Purpose.eq(RECOVERY))
-                .add(Column::ExpiresAt.lte(stored_time(now)?)),
+            Condition::all().add(Column::ExpiresAt.lte(stored_time(now)?)),
             |row| row.account_id,
         )
         .await
@@ -65,10 +78,13 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
     }
 
     pub async fn take(&self, model: &Model, now: DateTimeWithTimeZone) -> Result<bool, DbErr> {
+        let Some(code_hash) = model.code_hash.as_deref() else {
+            return Ok(false);
+        };
         Ok(Entity::delete_many()
             .filter(Column::AccountId.eq(model.account_id))
             .filter(Column::Purpose.eq(&model.purpose))
-            .filter(Column::CodeHash.eq(&model.code_hash))
+            .filter(Column::CodeHash.eq(code_hash))
             .filter(Column::ExpiresAt.gt(now))
             .exec(self.connection)
             .await?

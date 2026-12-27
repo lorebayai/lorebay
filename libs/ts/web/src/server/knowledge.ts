@@ -47,6 +47,7 @@ export interface ResolvedKnowledgeEntry {
   key: string;
   version: number | undefined;
   olderVersion?: { viewing: number; latest: number; removal?: string };
+  notKeptVersion?: { requested: number; current: number };
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -247,6 +248,9 @@ export function projectEntry(
     rule: entry.rule,
     proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
+    linkedFrom: entry.linked_from,
+    brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
+      ?.count,
     ...entryCredit(t, locale, entry, timeZone),
     dailyReads: [],
   };
@@ -379,7 +383,9 @@ async function readVersionSafely(
       entry: entryPath,
       r: version,
     });
-    return { status: "ok", value };
+    return value.not_kept_notice !== undefined
+      ? { status: "erased" }
+      : { status: "ok", value };
   } catch (error) {
     if (error instanceof WebApiError && error.code === "not_found.generic") {
       return { status: "erased" };
@@ -652,13 +658,25 @@ async function resolveEntryAddress(
             timeZone,
           ).detail
         : undefined;
+    const notKeptVersion =
+      requestedEntry.not_kept_notice !== undefined && viewing !== undefined
+        ? { requested: requestedVersion, current: viewing }
+        : undefined;
     const olderVersion =
-      viewing !== undefined && latest !== undefined && viewing !== latest
+      !notKeptVersion &&
+      viewing !== undefined &&
+      latest !== undefined &&
+      viewing !== latest
         ? { viewing, latest, removal }
         : undefined;
     const { root, entry } = mergeEntry(
       tree,
-      projectEntry(t, locale, requestedEntry, timeZone),
+      projectEntry(
+        t,
+        locale,
+        viewing === latest ? latestEntry : requestedEntry,
+        timeZone,
+      ),
     );
     return {
       mode: "entry",
@@ -666,8 +684,9 @@ async function resolveEntryAddress(
       path: entry.canonicalPath ?? [],
       entry,
       key: latestEntry.key,
-      version: latest,
+      version: notKeptVersion?.current ?? latest,
       olderVersion,
+      notKeptVersion,
     };
   }
 

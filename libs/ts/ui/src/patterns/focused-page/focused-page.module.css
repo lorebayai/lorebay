@@ -345,6 +345,114 @@
   }
 }
 
+.page[data-appearance="sheet"] {
+  --focused-page-width: var(--focused-page-sheet-width);
+  --sheet-pad: var(--focused-page-sheet-padding);
+}
+
+/* The safe areas move inside the layout, so a phone's sheet covers them. */
+.page[data-appearance="sheet"][data-full-screen] {
+  padding-block: 0;
+}
+
+.page[data-appearance="sheet"] .layout {
+  grid-template-columns: minmax(0, 1fr);
+  /* The head's minimum height must not squeeze it when the sheet scrolls. */
+  grid-template-rows: max-content 1fr;
+  gap: var(--space-md);
+  padding: max(var(--space-xl), env(safe-area-inset-top))
+    max(var(--space-md), env(safe-area-inset-right))
+    max(var(--space-xl), env(safe-area-inset-bottom))
+    max(var(--space-md), env(safe-area-inset-left));
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-self: center;
+  gap: var(--space-xs);
+  box-sizing: border-box;
+  inline-size: min(var(--focused-page-width), 100%);
+  min-block-size: var(--space-control-lg);
+}
+
+.headBrand {
+  margin-inline-start: auto;
+}
+
+.page[data-appearance="sheet"] .center {
+  padding: 0;
+}
+
+.page[data-appearance="sheet"] .tray {
+  padding: 0;
+  background: transparent;
+}
+
+.page[data-appearance="sheet"] .card {
+  /* `hidden` would make the card a scroll box, and pinned actions inside it couldn't stick. */
+  overflow: clip;
+  padding: var(--space-lg) var(--sheet-pad) var(--space-sm);
+  border-radius: var(--radius-xl);
+  overflow-wrap: anywhere;
+}
+
+.page[data-appearance="sheet"] .card:not(:has(> .footer)) {
+  padding-block-end: var(--sheet-pad);
+}
+
+.page[data-appearance="sheet"] .trust {
+  justify-items: stretch;
+}
+
+.page[data-appearance="sheet"] .title {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.page[data-appearance="sheet"] .footer {
+  justify-items: center;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: center;
+}
+
+@container (width <= 640px) {
+  .page[data-appearance="sheet"] .layout {
+    --sheet-pad: var(--focused-page-sheet-phone-padding);
+
+    gap: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--color-surface-raised);
+  }
+
+  .head {
+    inline-size: 100%;
+    padding: var(--space-2xs) var(--focused-page-sheet-phone-padding);
+    border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  }
+
+  .page[data-appearance="sheet"] .center {
+    align-items: stretch;
+  }
+
+  .page[data-appearance="sheet"] .tray {
+    inline-size: 100%;
+  }
+
+  .page[data-appearance="sheet"] .card {
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .page[data-appearance="sheet"] .footer {
+    margin-block-start: auto;
+  }
+}
+
 .lead {
   margin: 0;
   color: var(--color-on-surface-muted);
