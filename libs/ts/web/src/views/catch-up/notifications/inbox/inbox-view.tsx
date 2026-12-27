@@ -11,6 +11,7 @@ import { EmptyState } from "@lorebay/ui/empty-state";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import {
   Tabs,
   TabsIndicator,
@@ -371,6 +372,27 @@ function InboxContent(projection: InboxViewProps) {
   >({});
   // Half-written answers outlive the record, which Back closes.
   const [written, setWritten] = useState<Readonly<Record<string, string>>>({});
+  const [writtenTitles, setWrittenTitles] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const [sentDrafts, setSentDrafts] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [writtenScope, setWrittenScope] = useState(namespaceId);
+  if (writtenScope !== namespaceId) {
+    setWrittenScope(namespaceId);
+    setWritten({});
+    setWrittenTitles({});
+    setSentDrafts(new Set());
+  }
+  const dropWritten = (id: string) => {
+    const without = (map: Readonly<Record<string, string>>) =>
+      id in map
+        ? Object.fromEntries(Object.entries(map).filter(([key]) => key !== id))
+        : map;
+    setWritten(without);
+    setWrittenTitles(without);
+  };
   const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
   const queueList = useRef<HTMLDivElement>(null);
   const allList = useRef<HTMLDivElement>(null);
@@ -446,16 +468,21 @@ function InboxContent(projection: InboxViewProps) {
       window.removeEventListener("beforeunload", ask);
     };
   }, [holdDraft]);
-  // A recorded answer ends its draft, so a reversed one opens empty.
+  // Only a send accepted from this page clears its draft.
+  const sentHere = (id: string) =>
+    sentDrafts.has(id) ||
+    Object.values(localDecisions).some((entry) => entry.requestId === id);
   const spent = Object.keys(written).filter(
-    (id) => written[id] && outcomes[id] && !heldPicks[id],
+    (id) => written[id] && sentHere(id) && !heldPicks[id],
   );
-  if (spent.length)
-    setWritten((prior) =>
+  if (spent.length) {
+    const without = (map: Readonly<Record<string, string>>) =>
       Object.fromEntries(
-        Object.entries(prior).filter(([id]) => !spent.includes(id)),
-      ),
-    );
+        Object.entries(map).filter(([id]) => !spent.includes(id)),
+      );
+    setWritten(without);
+    setWrittenTitles(without);
+  }
   const orgActor: KindActor | undefined =
     projection.org ??
     (projection.frame && {
@@ -882,6 +909,10 @@ function InboxContent(projection: InboxViewProps) {
       run: async () => {
         const result = await send(subject, action, answer, details);
         if (!active.current || !result) return;
+        if (!willHold && action.operation === "answer_request") {
+          dropWritten(subject.id);
+          setSentDrafts((prior) => new Set(prior).add(subject.id));
+        }
         if (
           !isCurrent(committedReady.current) ||
           !inboxRequests(committedReady.current).some(
@@ -1155,8 +1186,22 @@ function InboxContent(projection: InboxViewProps) {
       answerScope={phone ? detail : answerScope}
       focusPane={focusPane}
       written={written}
+      answerSent={Boolean(
+        current && sentHere(current.id) && !heldPicks[current.id],
+      )}
       onWrite={(id, text) => {
         setWritten((prior) => ({ ...prior, [id]: text }));
+        const source =
+          current?.id === id
+            ? current
+            : current?.fold?.find((child) => child.id === id);
+        if (text.trim() && source) {
+          const label = requestWords(t, source);
+          if (label)
+            setWrittenTitles((prior) =>
+              prior[id] === label ? prior : { ...prior, [id]: label },
+            );
+        } else if (!text) dropWritten(id);
       }}
       viewed={viewed}
       onView={(id, changes) => {
@@ -1299,6 +1344,23 @@ function InboxContent(projection: InboxViewProps) {
   const markAllError = tab === "all" ? view.errors?.["mark-all"] : undefined;
   const { receipt } = view;
   const refusedRow = receipt?.refused ? receipt.row : undefined;
+  const collectOpen = (list: readonly Request[]): string[] =>
+    list.flatMap((r) => [
+      ...(isPending(r) ? [r.id] : []),
+      ...(r.fold ? collectOpen(r.fold) : []),
+    ]);
+  const openIds = new Set([
+    ...collectOpen(rows),
+    ...collectOpen(also),
+    ...collectOpen(
+      allRows.flatMap(({ request }) => (request ? [request] : [])),
+    ),
+  ]);
+  const leftList = Object.entries(written).flatMap(([id, text]) =>
+    text.trim() && !openIds.has(id) && current?.id !== id
+      ? [{ id, text, title: writtenTitles[id] }]
+      : [],
+  );
   const receiptShown =
     refusedRow !== undefined &&
     projection.errors?.[refusedRow] !== undefined &&
@@ -1441,6 +1503,21 @@ function InboxContent(projection: InboxViewProps) {
           </Notice>
         )}
         {view.inboxBanner}
+        {leftList.length > 0 && (
+          <div className={css.unsentBlock}>
+            {leftList.map(({ id, text, title }) => (
+              <UnsentWords
+                key={id}
+                title={title}
+                words={text}
+                phone={phone}
+                onDismiss={() => {
+                  dropWritten(id);
+                }}
+              />
+            ))}
+          </div>
+        )}
         <InboxTabs
           allTab={allTab}
           tab={tab}
@@ -1690,6 +1767,7 @@ function InboxContent(projection: InboxViewProps) {
         onConfirm={async () => {
           setDiscardOpen(false);
           setWritten({});
+          setWrittenTitles({});
           await leaveBackStep();
           window.history.back();
         }}

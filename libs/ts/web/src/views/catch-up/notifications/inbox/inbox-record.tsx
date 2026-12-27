@@ -134,6 +134,7 @@ export function InboxRecord({
   focusPane,
   written,
   onWrite,
+  answerSent,
   viewed,
   onView,
   undo,
@@ -154,6 +155,7 @@ export function InboxRecord({
   focusPane: () => void;
   written: Readonly<Record<string, string>>;
   onWrite: (id: string, text: string) => void;
+  answerSent?: boolean;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
   undo: (request: Request) => (() => void) | undefined;
@@ -677,6 +679,7 @@ export function InboxRecord({
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
         written={written[id]}
+        answerSent={answerSent}
         onWrite={(text) => {
           onWrite(id, text);
         }}
