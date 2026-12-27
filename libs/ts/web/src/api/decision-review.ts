@@ -256,6 +256,8 @@ export type DecisionReview =
       proposals: (KnowledgeReview & {
         complete: boolean;
         previousBody?: string;
+        decidedBy?: string;
+        rejectReason?: string;
       })[];
       entries?: Readonly<
         Record<string, { readonly href: string; readonly title: string }>

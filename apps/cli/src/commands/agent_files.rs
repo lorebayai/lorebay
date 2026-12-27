@@ -9,17 +9,25 @@ use tempfile::NamedTempFile;
 use url::form_urlencoded;
 
 use crate::addressing::Space;
-use crate::args::{AgentFileCommand, Page};
+use crate::agent_shell;
+use crate::args::{AgentFileCommand, OutputMode, Page};
 use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
-use crate::credentials::Store;
+use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Field, Fields, Outcome};
+use crate::writes::WriteKey;
+use serde_json::json;
+use uuid::Uuid;
 
 use super::records::{self, RecordKind};
 use super::{Listing, display_field, display_time, display_value, page_outcome, read_page};
 
-pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(
+    command: AgentFileCommand,
+    store: &Store,
+    mode: OutputMode,
+) -> Result<Outcome> {
     match command {
         AgentFileCommand::Download {
             space,
@@ -35,11 +43,229 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         AgentFileCommand::List { space, task, page } => {
             list(store, space.as_deref(), task, page).await
         }
+        AgentFileCommand::Remove { space, file, yes } => {
+            let (space, file, _) = locate(store, space.as_deref(), &file).await?;
+            if let Credential::Agent(agent) = &space.session.sign_in.credential {
+                return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
+            }
+            remove(&space, store, &file, (yes, mode)).await
+        }
         AgentFileCommand::Show { space, file } => {
             let (space, file, version) = locate(store, space.as_deref(), &file).await?;
             read(&space, &file, version).await
         }
         AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
+    }
+}
+
+async fn remove(
+    space: &Space,
+    store: &Store,
+    file: &str,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let http = Http::new()?;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let result = async {
+        let target = resolve_remove_target(&http, space, store, &write, file).await?;
+        let path = target.path.as_deref().ok_or_else(invalid_response)?;
+        if !yes {
+            let label = target.label.as_deref().unwrap_or(file);
+            confirm_remove(&http, space, path, label, mode).await?;
+        }
+        let body = http
+            .authorized_write(
+                &space.session,
+                (Method::DELETE, path),
+                &json!({"confirm": true}),
+                &write,
+            )
+            .await?;
+        let line = format!(
+            "{} · {}",
+            display_value(&body["name"]),
+            display_value(&body["tombstone"])
+        );
+        Ok(Outcome::new(
+            body,
+            Fields::builder()
+                .values(vec![Field::SingleLine("Removed", line)])
+                .build(),
+        ))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+async fn resolve_remove_target(
+    http: &Http,
+    space: &Space,
+    store: &Store,
+    write: &WriteKey,
+    file: &str,
+) -> Result<WriteTarget> {
+    if let Some(target) = write.target(store).await? {
+        return Ok(target);
+    }
+    let lookup_path = space.path(&[FILES, file])?;
+    let current = http
+        .authorized(&space.session, Method::GET, &lookup_path, None)
+        .await?;
+    let (namespace_id, space_id, file_id, label) = if let (Some(space_id), Some(file_id)) =
+        (current["space"]["id"].as_str(), current["id"].as_str())
+    {
+        let ns = space
+            .session
+            .sign_in
+            .namespace_id()
+            .ok_or_else(invalid_response)?;
+        let label = format!(
+            "{} {}",
+            display_value(&current["key"]),
+            display_value(&current["name"])
+        );
+        (
+            ns.to_owned(),
+            space_id.to_owned(),
+            file_id.to_owned(),
+            label,
+        )
+    } else {
+        resolve_erased_remove_target(http, space, &lookup_path).await?
+    };
+    let uuid = Uuid::parse_str(&file_id).map_err(|_| invalid_response())?;
+    let path = format!("/v1/namespaces/{namespace_id}/spaces/{space_id}/files/{file_id}");
+    write
+        .bind_target(
+            store,
+            WriteTarget::builder()
+                .id(uuid)
+                .path(Some(path))
+                .label(Some(label))
+                .build(),
+        )
+        .await
+}
+
+async fn resolve_erased_remove_target(
+    http: &Http,
+    space: &Space,
+    lookup_path: &str,
+) -> Result<(String, String, String, String)> {
+    // An erased tombstone omits space/id on GET; resolve IDs via the authorized preview.
+    let preview_err = http
+        .authorized_without_key(
+            &space.session,
+            Method::DELETE,
+            lookup_path,
+            Some(&json!({"confirm": false})),
+        )
+        .await
+        .err()
+        .ok_or_else(invalid_response)?;
+    let Some(item) = remove_preview_file(&preview_err) else {
+        return Err(preview_err);
+    };
+    let ns = item["namespace_id"]
+        .as_str()
+        .or_else(|| space.session.sign_in.namespace_id())
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    let space_id = item["space_id"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    let file_id = item["id"].as_str().ok_or_else(invalid_response)?.to_owned();
+    let label = format!(
+        "{} {}",
+        display_value(&item["key"]),
+        display_value(&item["name"])
+    );
+    Ok((ns, space_id, file_id, label))
+}
+
+async fn confirm_remove(
+    http: &Http,
+    space: &Space,
+    path: &str,
+    label: &str,
+    mode: OutputMode,
+) -> Result<()> {
+    let preview_err = http
+        .authorized_without_key(
+            &space.session,
+            Method::DELETE,
+            path,
+            Some(&json!({"confirm": false})),
+        )
+        .await
+        .err()
+        .ok_or_else(invalid_response)?;
+    let Some(preview) = confirm_required_preview(&preview_err) else {
+        return Err(preview_err);
+    };
+    if matches!(mode, OutputMode::Json) {
+        return Err(preview_err);
+    }
+    let prompt = format_remove_label(&preview, label);
+    output::confirm("Remove", &prompt).map_err(|error| {
+        if error.exit_code() == 2 {
+            Failure::local(
+                CLI_USAGE,
+                "Pass --yes to remove this file without a prompt.",
+            )
+        } else {
+            error
+        }
+    })
+}
+
+fn confirm_required_preview(error: &Failure) -> Option<Vec<Value>> {
+    let body = error.body();
+    if body["status"] != 422 {
+        return None;
+    }
+    let needs_confirm = body["errors"]
+        .as_array()?
+        .iter()
+        .any(|field| field["field"] == "confirm" && field["code"] == "required");
+    if !needs_confirm {
+        return None;
+    }
+    let items = body["preview"].as_array()?;
+    let has_file = items.iter().any(|item| item["kind"] == "file");
+    (has_file && !items.is_empty()).then(|| items.clone())
+}
+
+fn remove_preview_file(error: &Failure) -> Option<Value> {
+    confirm_required_preview(error)?
+        .into_iter()
+        .find(|item| item["kind"] == "file")
+}
+
+fn format_remove_label(preview: &[Value], fallback: &str) -> String {
+    let file = preview.iter().find(|item| item["kind"] == "file");
+    let finding = preview.iter().find(|item| item["kind"] == "finding");
+    let base = file.map_or_else(
+        || fallback.to_owned(),
+        |item| {
+            format!(
+                "{} {}",
+                display_value(&item["key"]),
+                display_value(&item["name"])
+            )
+        },
+    );
+    match finding {
+        Some(item) => format!(
+            "{base} (finding on {} · {})",
+            display_value(&item["goal_key"]),
+            display_value(&item["check_key"])
+        ),
+        None => base,
     }
 }
 
@@ -341,10 +567,22 @@ fn file_output(body: Value) -> Outcome {
         )
         .collect();
     insert_short_link(&body, &mut values);
-    values.push(Field::SingleLine(
-        "Task",
-        display_value(&body["task"]["key"]),
-    ));
+    if body["attached_to"].is_object() {
+        let attached = &body["attached_to"];
+        let line = format!(
+            "{} · {} by {} · {}",
+            display_value(&attached["goal"]["key"]),
+            display_value(&attached["check"]["key"]),
+            display_value(&attached["attached_by"]["name"]),
+            display_time(&attached["attached_at"])
+        );
+        values.push(Field::SingleLine("Attached to", line));
+    } else {
+        values.push(Field::SingleLine(
+            "Task",
+            display_value(&body["task"]["key"]),
+        ));
+    }
     values.push(Field::SingleLine(
         "Created at",
         display_time(&body["created_at"]),

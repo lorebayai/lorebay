@@ -37,7 +37,7 @@ import { Pips } from "./frame";
 import { acceptWords } from "./model";
 import { TestedContent } from "./tested-popover";
 import { isOtherTaskKey } from "./task-verdict-reason";
-import { checkedWords, type TaskView } from "./use-task";
+import { checkedWords, type ReviewDraft, type TaskView } from "./use-task";
 import css from "./review-sheet.module.css";
 
 export interface ReviewChecks {
@@ -56,7 +56,8 @@ export interface ReviewSheetBodyProps {
   version: number;
   agent: string;
   hearsNextChat?: boolean;
-  chosen?: ResultVerdict | null;
+  draft: ReviewDraft;
+  onDraftChange: (draft: ReviewDraft) => void;
   mayAccept: boolean;
   mayRequestChanges?: boolean;
   authority?: string;
@@ -79,6 +80,19 @@ export interface ReviewSheetBodyProps {
 
 const blankReason: ReasonFieldValue = { selectedId: null, text: "" };
 
+export function blankReviewDraft(
+  key: string,
+  picked: ResultVerdict | null,
+): ReviewDraft {
+  return {
+    key,
+    picked,
+    changes: blankReason,
+    decline: blankReason,
+    duplicateKey: "",
+  };
+}
+
 function verdictValue(value: unknown): ResultVerdict | null {
   return value === "accepted" || value === "changes" || value === "declined"
     ? value
@@ -89,7 +103,8 @@ export function ReviewSheetBody({
   version,
   agent,
   hearsNextChat,
-  chosen = null,
+  draft,
+  onDraftChange,
   mayAccept,
   mayRequestChanges = true,
   authority,
@@ -105,17 +120,18 @@ export function ReviewSheetBody({
   onCancel,
 }: ReviewSheetBodyProps) {
   const t = useTranslations();
-  const [pickedState, setPicked] = useState<ResultVerdict | null>(chosen);
+  const {
+    picked: pickedState,
+    changes: changeValue,
+    decline: declineValue,
+    duplicateKey,
+  } = draft;
   const picked = readOnly
     ? pickedState
     : (pickedState === "accepted" && !mayAccept) ||
         (pickedState === "changes" && !mayRequestChanges)
       ? null
       : pickedState;
-  const [changeValue, setChangeValue] = useState<ReasonFieldValue>(blankReason);
-  const [declineValue, setDeclineValue] =
-    useState<ReasonFieldValue>(blankReason);
-  const [duplicateKey, setDuplicateKey] = useState("");
   const [testedOpen, setTestedOpen] = useState(false);
   const duplicateId = useId();
   const blockedId = useId();
@@ -307,7 +323,7 @@ export function ReviewSheetBody({
             layout="inline"
             value={picked}
             onValueChange={(value) => {
-              setPicked(verdictValue(value));
+              onDraftChange({ ...draft, picked: verdictValue(value) });
             }}
           >
             {mayAccept && (
@@ -357,7 +373,9 @@ export function ReviewSheetBody({
                       maxLength={2_000}
                       disabled={pending || readOnly}
                       value={changeValue}
-                      onValueChange={setChangeValue}
+                      onValueChange={(changes) => {
+                        onDraftChange({ ...draft, changes });
+                      }}
                     />
                   ) : undefined
                 }
@@ -380,7 +398,9 @@ export function ReviewSheetBody({
                       written={false}
                       disabled={pending || readOnly}
                       value={declineValue}
-                      onValueChange={setDeclineValue}
+                      onValueChange={(decline) => {
+                        onDraftChange({ ...draft, decline });
+                      }}
                     />
                     {duplicate && (
                       <Field
@@ -399,7 +419,10 @@ export function ReviewSheetBody({
                           )}
                           value={duplicateKey}
                           onChange={(event) => {
-                            setDuplicateKey(event.target.value);
+                            onDraftChange({
+                              ...draft,
+                              duplicateKey: event.target.value,
+                            });
                           }}
                         />
                         {duplicateInvalid && (
@@ -523,13 +546,19 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     ),
   };
   const stale = view.readOnly ? undefined : reviewStale(t, view);
+  const reviewKey = `${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`;
+  const draft =
+    view.reviewDraft?.key === reviewKey
+      ? view.reviewDraft
+      : blankReviewDraft(reviewKey, view.verdictDialog);
   const body = (
     <ReviewSheetBody
-      key={`${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`}
+      key={reviewKey}
       version={version}
       agent={view.scene.agent}
       hearsNextChat={view.hearsNextChat}
-      chosen={view.verdictDialog}
+      draft={draft}
+      onDraftChange={view.setReviewDraft}
       mayAccept={view.canAccept}
       mayRequestChanges={view.canRequestChanges}
       authority={view.acceptanceAuthority}
@@ -567,7 +596,15 @@ export function ReviewSheet({ view }: { view: TaskView }) {
   return (
     <Popover
       open={anchor !== null}
-      onOpenChange={(next) => {
+      onOpenChange={(next, details) => {
+        // A side panel goes full screen and takes focus before this view hears of the phone width.
+        if (
+          details.reason === "focus-out" &&
+          document.querySelector("[data-side-panel-screen]")
+        ) {
+          details.cancel();
+          return;
+        }
         if (!next) view.closeVerdictDialog();
       }}
       presentation="popover"

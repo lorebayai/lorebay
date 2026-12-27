@@ -54,6 +54,10 @@
   gap: var(--space-sm);
 }
 
+.historyDate {
+  white-space: nowrap;
+}
+
 .historyPaper {
   display: grid;
   min-inline-size: 0;

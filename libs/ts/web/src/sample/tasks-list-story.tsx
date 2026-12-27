@@ -70,7 +70,9 @@ import { ConfirmDialogPresence } from "../shell/confirm-dialog-presence";
 import { viewStateKey } from "../shell/route-navigation";
 import { PromptCopyAction } from "../views/spaces/prompt-copy-action";
 import {
+  blankReviewDraft,
   ReviewSheetBody,
+  type ReviewSheetBodyProps,
   type ReviewStale,
 } from "../views/spaces/tasks/task-page/review-sheet";
 import reviewSheetCss from "../views/spaces/tasks/task-page/review-sheet.module.css";
@@ -179,6 +181,16 @@ export type TaskListOrigin = TasksListAddress & {
   folds?: FoldPreference;
   viewedVersions?: ReadonlyMap<string, number | undefined>;
 };
+
+function SampleReviewBody({
+  chosen,
+  ...props
+}: Omit<ReviewSheetBodyProps, "draft" | "onDraftChange"> & {
+  chosen: Verdict;
+}) {
+  const [draft, setDraft] = useState(() => blankReviewDraft("", chosen));
+  return <ReviewSheetBody {...props} draft={draft} onDraftChange={setDraft} />;
+}
 
 interface TaskStoryData {
   tasks: readonly Task[];
@@ -1496,7 +1508,7 @@ function TasksListScenario({
                     ? "changes"
                     : "declined";
               const body = (
-                <ReviewSheetBody
+                <SampleReviewBody
                   key={`${pending.key}:${String(decision.version)}:${decision.move}`}
                   version={decision.version}
                   agent={pending.agent}

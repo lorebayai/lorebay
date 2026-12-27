@@ -86,7 +86,7 @@ impl TurnedDown {
         tx: &impl ConnectionTrait,
         files: &[space_agent_file::Model],
     ) -> Result<Self, DbErr> {
-        let tasks: Vec<_> = files.iter().map(|file| file.task_id).collect();
+        let tasks: Vec<_> = files.iter().filter_map(|file| file.task_id).collect();
         let tasks: HashMap<_, _> = TaskRepository::builder()
             .connection(tx)
             .build()
@@ -105,7 +105,7 @@ impl TurnedDown {
             .collect();
         let files = files
             .iter()
-            .filter_map(|file| Some((file.id, *tasks.get(&file.task_id)?)))
+            .filter_map(|file| Some((file.id, *tasks.get(&file.task_id?)?)))
             .collect();
         Ok(Self {
             accepted: HashSet::new(),
