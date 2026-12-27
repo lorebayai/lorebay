@@ -653,6 +653,10 @@ fn merged_secret_ranges(text: &str) -> Vec<(Range<usize>, usize)> {
     ranges
 }
 
+pub(crate) fn strip_hidden_text(text: &mut String) {
+    strip_hidden_chars(text, &mut RemovalCounts::default());
+}
+
 fn strip_hidden_chars(text: &mut String, counts: &mut RemovalCounts) {
     strip_hidden_chars_with(text, None, |_, kind| match kind {
         HiddenTextKind::BidiControl => counts.bidi += 1,

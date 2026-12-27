@@ -25,6 +25,7 @@ use super::{
 use crate::entity::{space, space_agent_file as agent_file, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{AgentFileRepository, SpaceRepository};
+use crate::text_safety::strip_hidden_text;
 use crate::{
     CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
     find_first_secret,
@@ -132,7 +133,7 @@ impl TryFrom<String> for LinkAddress {
     type Error = AgentFileTextError;
 
     fn try_from(mut value: String) -> Result<Self, Self::Error> {
-        TextSanitizer::new().clean(&mut value, "the link's address");
+        strip_hidden_text(&mut value);
         super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
@@ -163,8 +164,7 @@ impl From<LinkText> for String {
 impl TryFrom<String> for LinkText {
     type Error = AgentFileTextError;
 
-    fn try_from(mut value: String) -> Result<Self, Self::Error> {
-        TextSanitizer::new().clean(&mut value, "the link's address");
+    fn try_from(value: String) -> Result<Self, Self::Error> {
         super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);

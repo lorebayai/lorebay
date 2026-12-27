@@ -10,10 +10,10 @@ use lorebay_core::{
     PersonRequestSource, RelaySignIn, RelayVendor, RequestAnswer, RequestApproval, SpaceChanges,
     SpaceRole, TaskChanges, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
     WriteOperation, add_checkpoint, add_comment, add_space_member, answer_request,
-    approve_request_in_namespace, ask_approval, ask_control_operation, ask_question, change_task,
-    create_space, create_task, link_agent_file, list_comments, plan_task, prepare_comment_call,
-    read_person_request, read_task, revise_person_request_by_id, set_goal, start_agent_file_store,
-    submit_person_request,
+    approve_request_in_namespace, ask_approval, ask_control_operation, ask_question, change_space,
+    change_task, create_space, create_task, link_agent_file, list_comments, plan_task,
+    prepare_comment_call, read_person_request, read_task, revise_person_request_by_id, set_goal,
+    start_agent_file_store, submit_person_request,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -179,16 +179,21 @@ async fn create_and_poison_space(f: &Fixture, space_name: &str, secret: &str) ->
             .name(),
         "Ops"
     );
-    assert!(
-        SpaceChanges::with_access(
-            Some(space_name.to_owned()),
-            Some(Some(poisoned("About", secret))),
-            None,
-            (None, None),
-            (None, None, None),
-        )
-        .is_ok()
-    );
+    let changes = SpaceChanges::with_access(
+        Some(space_name.to_owned()),
+        Some(Some(poisoned("About", secret))),
+        None,
+        (None, None),
+        (None, None, None),
+    )
+    .unwrap();
+    let renamed = f
+        .state
+        .run_write(async |w| change_space(w, &f.person, &hidden_space.slug, changes).await)
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Ops");
+    assert_eq!(renamed.about.as_deref(), Some("About"));
     // Simulate a pre-existing space row carrying a hidden sentence in its stored name.
     f.database
         .execute(
@@ -572,6 +577,7 @@ async fn run_leave(
 }
 
 async fn run_link(f: &Fixture, state: &LibraryState, ctx: &Ctx, s: &str) -> (String, Vec<String>) {
+    assert!(LinkAddress::try_from(format!("https://user:secret{s}12@example.com/p")).is_err());
     let input = NewAgentFileLink::builder()
         .address(LinkAddress::try_from(poisoned("https://example.com/a", s)).unwrap())
         .source(Some(LinkText::try_from(poisoned("docs", s)).unwrap()))
@@ -594,6 +600,8 @@ async fn run_link(f: &Fixture, state: &LibraryState, ctx: &Ctx, s: &str) -> (Str
         .run_write(async |w| link_agent_file(w, &f.agent, target, input).await)
         .await
         .unwrap();
+    assert!(linked.removed.iter().any(|w| w.contains("title")));
+    assert!(linked.removed.iter().any(|w| w.contains("source")));
     let body = json!(linked.file).to_string();
     assert!(body.contains("https://example.com/a"), "{body}");
     (body, linked.removed)
