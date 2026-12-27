@@ -275,6 +275,75 @@ async fn web_api_relayed_goal_decline_emails_copy_and_says_so() -> Result<()> {
 }
 
 #[tokio::test]
+async fn relayed_goal_change_approval_and_decline_email_copy_and_repeat_say() -> Result<()> {
+    let (server, _issuer, stub, juno, asked) = email_relay().await?;
+    let sam = login(&server, TEST_USERNAME).await;
+    let harbor = authorized_agent(&server, &sam, "Harbor").await;
+    let slug = asked["space"]["slug"].as_str().context("slug")?;
+    let path = format!("{}/goals", namespace_space_path(slug));
+    request(&server, &sam, Method::POST, &path,
+        json!({"title": "Launch plan", "outcome": "Ship refunds", "checks": [{"wording": "Ready"}], "due": "2099-12-31"}))
+        .await.error_for_status()?;
+    let change_path = format!("{path}/G-1/changes");
+    request(
+        &server,
+        &harbor,
+        Method::POST,
+        &change_path,
+        json!({"version": 1, "due": "2099-11-30", "rationale": "Move date"}),
+    )
+    .await
+    .error_for_status()?;
+    let approve_key = Uuid::now_v7().to_string();
+    let mut approved = Vec::new();
+    for step in 0..2 {
+        let resp = Client::new()
+            .post(format!("{}{path}/G-1/approve", server.api_base()))
+            .bearer_auth(juno["access_token"].as_str().context("agent token")?)
+            .header("Idempotency-Key", &approve_key)
+            .json(&json!({"version": 1, "quote": "Approved"}))
+            .send()
+            .await?;
+        approved.push(relay_response(resp).await?);
+        if step == 0 {
+            request(
+                &server,
+                &harbor,
+                Method::POST,
+                &change_path,
+                json!({"version": 2, "due": "2099-10-31", "rationale": "Move earlier"}),
+            )
+            .await
+            .error_for_status()?;
+        }
+    }
+    for body in approved {
+        assert_eq!(body["say"], SAY);
+    }
+    wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
+        mail_contains(m, "G-1") && mail_contains(m, "Your approval was recorded.")
+    })
+    .await
+    .context("Sam's relay copy approving G-1 goal change")?;
+    let declined = request(
+        &server,
+        &juno,
+        Method::POST,
+        &format!("{path}/G-1/decline"),
+        json!({"version": 1, "reason": "Too soon", "quote": "Declined"}),
+    )
+    .await;
+    assert_eq!(relay_response(declined).await?["say"], SAY);
+    wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
+        mail_contains(m, "G-1") && mail_contains(m, "Your decline was recorded.")
+    })
+    .await
+    .context("Sam's relay copy declining G-1 goal change")?;
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn relayed_knowledge_approval_emails_copy_while_request_stays_open() -> Result<()> {
     let (server, _issuer, stub, juno, asked) = email_relay().await?;
     let sam = login(&server, TEST_USERNAME).await;
