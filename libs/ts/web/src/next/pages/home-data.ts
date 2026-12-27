@@ -348,9 +348,19 @@ function homeAgent(
         taskTitleKey(item.current_task.space.id, item.current_task.key)
       ]
     : undefined;
+  const nameLooksLikeId = /^[0-9a-f]{32}$/iu.test(
+    item.name.replace(/^urn:uuid:/iu, "").replace(/[-{}]/gu, ""),
+  );
+  const href = routePath("agent", {
+    name:
+      item.sponsor === context.personId && !nameLooksLikeId
+        ? item.name
+        : item.id,
+  });
   const agent: ProjectedAgent = {
     id: item.id,
     name: item.name,
+    href,
     space: space ?? "",
     spaceIds: [
       ...new Set([
@@ -433,9 +443,9 @@ async function readAgents(context: HomeContext) {
       ),
     ),
     contributors: Object.fromEntries(
-      agents.map(({ id, name, harness, tint }) => [
+      agents.map(({ id, name, href, harness, tint }) => [
         id,
-        { name, harness, tint },
+        { name, href, harness, tint },
       ]),
     ),
   };

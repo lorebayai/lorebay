@@ -18,6 +18,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,6 +44,7 @@ import {
 import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
 import { AgentPromptCopy } from "../../views/agents/join-prompt/join-view";
+import { AgentPanelName } from "../layouts/agent-panel";
 import { agentDetail, type AgentPageFacts } from "./agents-data";
 import { fetchAgentPrompt } from "./agent-prompt-read";
 import { useAgentDisconnect } from "./use-agent-disconnect";
@@ -138,6 +140,12 @@ export default function AgentClient({
   const pagePhone = usePhone();
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
+  const setPanelName = useContext(AgentPanelName);
+  useLayoutEffect(() => {
+    if (layout !== "panel") return;
+    setPanelName(detail.name);
+    return () => setPanelName();
+  }, [detail.name, layout, setPanelName]);
   const frameContext = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);
   const formId = useId();
