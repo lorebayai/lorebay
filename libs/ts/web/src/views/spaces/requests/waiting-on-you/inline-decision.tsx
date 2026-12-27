@@ -7,6 +7,7 @@ import {
 } from "@lorebay/ui/answer-options";
 import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
+import { TextEnd } from "@lorebay/ui/read-first";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import { useRef, useState, type ReactNode } from "react";
@@ -39,6 +40,7 @@ interface InlineDecisionProps {
   answerLayout?: AnswerOptionsProps["layout"];
   chatHint?: string;
   dialog?: boolean;
+  textKey?: string;
   navigation: RouteNavigation;
 }
 
@@ -61,6 +63,7 @@ function RequestDecision({
   chatHint,
   holdKeyboardPicks = false,
   dialog,
+  textKey,
   navigation,
 }: InlineDecisionProps) {
   const t = useTranslations();
@@ -154,6 +157,7 @@ function RequestDecision({
       <div className={css.actionRegion} data-phone={phone || undefined}>
         <DecisionActions
           request={request}
+          textKey={textKey}
           phone={phone}
           stacked
           initialForm={initialForm}
@@ -176,9 +180,11 @@ function RequestDecision({
 
 export function InlineDecisionEvidence({
   request,
+  textKey,
   navigation,
 }: {
   request: Request;
+  textKey?: string;
   navigation: RouteNavigation;
 }) {
   const { list } = useFormats();
@@ -192,6 +198,7 @@ export function InlineDecisionEvidence({
         <DecisionEvidence request={request} navigation={navigation} />
       )}
       {request.amount && <span>{list(terms, "dot")}</span>}
+      {textKey && <TextEnd textKey={textKey} />}
     </>
   );
 }

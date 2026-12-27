@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import {
   CheckPip,
   CheckPipsTrack,
@@ -69,6 +70,7 @@ import { declineKnowledge, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
 import { markedRevision, textChange } from "./marked-difference";
+import { opensWhole, proposalReadKey } from "../read-first-keys";
 import { usePressHold } from "../use-press-hold";
 import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
@@ -327,6 +329,7 @@ export function ResultReview({
   headingLevel = 3,
   label,
   sheet,
+  textKey,
   ...context
 }: ReviewNavigation & {
   headingLevel?: EvidenceHeadingLevel;
@@ -336,6 +339,7 @@ export function ResultReview({
   label?: string;
   review: ResultRead;
   phone: boolean;
+  textKey?: string;
   renderCheckpoint?: (checkpoint: string) => ReactNode;
 }) {
   const t = useTranslations();
@@ -623,6 +627,7 @@ export function ResultReview({
           )}
         </EvidenceSection>
       </div>
+      {textKey && <TextEnd textKey={textKey} />}
     </section>
   );
 }
@@ -845,6 +850,7 @@ export function KnowledgeProposal({
   const root = useRef<HTMLDivElement>(null);
   const { change, proposed_by: proposer, before } = proposal;
   const { entry } = change;
+  const readKey = proposalReadKey(proposal);
   const byHand = proposal.mine === "person";
   const open = proposal.state === "open";
   const outdated = proposal.out_of_date || proposal.unfit;
@@ -1094,11 +1100,16 @@ export function KnowledgeProposal({
             entries={entries}
             changes={[{ byline: null, body }]}
             surface="embedded"
-            context={proposal.rule_change ? "full" : "folded"}
+            context={
+              opensWhole(body.before, body.after, proposal.rule_change)
+                ? "full"
+                : "folded"
+            }
             header="legend"
             headingLevel={sub === 2 ? 1 : sub === 3 ? 2 : 3}
           />
         )}
+        <TextEnd textKey={readKey} />
       </ChangeToDecide>
       {declining && decline ? (
         <div inert={suspended}>
@@ -1132,18 +1143,20 @@ export function KnowledgeProposal({
           <div
             className={decisionCss.actions}
             data-stacked={phone || undefined}
-            data-sticky={around ? true : undefined}
+            data-sticky={around && around.named !== false ? true : undefined}
           >
             {approve && (
-              <Button
+              <ReadFirstButton
+                textKey={readKey}
                 size={actionSize}
                 onClick={(event) => {
-                  if (!tooSoon(event.detail > 0)) approve();
+                  if (!isTextRead(readKey) || tooSoon(event.detail > 0)) return;
+                  approve();
                 }}
                 disabled={suspended}
               >
                 {t("web.requestReview.evidence.approveChange")}
-              </Button>
+              </ReadFirstButton>
             )}
             {takeBack && (
               <TakeBack

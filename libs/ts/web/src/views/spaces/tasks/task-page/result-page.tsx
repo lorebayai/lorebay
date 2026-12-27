@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { Badge } from "@lorebay/ui/badge";
 import { Button } from "@lorebay/ui/button";
+import { TextEnd } from "@lorebay/ui/read-first";
 import { CommentThread } from "@lorebay/ui/comment-thread";
 import {
   ResultReader,
@@ -22,6 +23,7 @@ import {
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
 import type { ReactNode } from "react";
+import { resultReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { CommentsPanel } from "../../comments/comments-panel";
 import { CompareView } from "./compare-view";
@@ -460,7 +462,13 @@ export function ResultPage({ view }: { view: TaskView }) {
           phone={view.phone}
           navigation={view.navigation}
           spaceId={view.spaceId}
+          textKey={resultReadKey(view.spaceId, view.scene.id, view.version)}
           renderCheckpoint={renderTaskCheckpoint(view)}
+        />
+      )}
+      {!view.compareOpen && barShown && (
+        <TextEnd
+          textKey={resultReadKey(view.spaceId, view.scene.id, view.version)}
         />
       )}
       {!view.compareOpen && view.resultComments && (

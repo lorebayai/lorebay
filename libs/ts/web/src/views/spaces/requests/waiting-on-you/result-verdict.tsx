@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
+import { isTextRead, ReadFirstButton } from "@lorebay/ui/read-first";
 import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   ActionRow,
@@ -35,6 +36,9 @@ interface ResultVerdictProps extends DialogPlacement {
   disabled?: boolean;
   focused?: FocusedReason;
   canAccept?: boolean;
+  /** Key of the text marker that must be shown before Accept unlocks. */
+  textKey?: string;
+  onShowRest?: () => void;
   /** Takes Accept’s place when accepting needs a fresh sign-in. */
   handoff?: ReactNode;
   acceptLabel?: string;
@@ -74,6 +78,8 @@ export function ResultVerdictActions({
   disabled,
   focused,
   canAccept = true,
+  textKey,
+  onShowRest,
   handoff,
   acceptLabel,
   canRequestChanges = true,
@@ -253,17 +259,20 @@ export function ResultVerdictActions({
     >
       {handoff}
       {canAccept && (
-        <Button
+        <ReadFirstButton
+          textKey={textKey}
+          onShowRest={onShowRest}
           variant={alternate ? "secondary" : "primary"}
           size={size}
           density={actionDensity}
           disabled={actionsDisabled}
           onClick={(event) => {
+            if (!isTextRead(textKey)) return;
             onDecide("accepted", undefined, event.detail > 0);
           }}
         >
           {acceptLabel ?? t("web.requests.resultVerdict.acceptResult")}
-        </Button>
+        </ReadFirstButton>
       )}
       {canRequestChanges && (
         <Button

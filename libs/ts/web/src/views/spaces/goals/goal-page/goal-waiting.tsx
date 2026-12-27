@@ -3,6 +3,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import type { ReactNode } from "react";
 import type { Decide, Outcome, Request } from "../../requests/request";
+import { requestReadKey } from "../../requests/read-first-keys";
 import {
   InlineDecision,
   InlineDecisionEvidence,
@@ -103,13 +104,22 @@ export function waitingRequest(
     detail:
       detail ??
       (!onReview && (
-        <InlineDecisionEvidence request={request} navigation={navigation} />
+        <InlineDecisionEvidence
+          request={request}
+          textKey={!request.options ? requestReadKey(request) : undefined}
+          navigation={navigation}
+        />
       )),
     actions: (
       <InlineDecision
         navigation={navigation}
         key={request.id}
         request={payment ? { ...request, payee: undefined } : request}
+        textKey={
+          !onReview && !detail && !request.options
+            ? requestReadKey(request)
+            : undefined
+        }
         phone={phone}
         shortcuts={shortcuts}
         onDecision={onDecision}

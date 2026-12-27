@@ -5,6 +5,12 @@ import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  readFirstKey,
+  TextEnd,
+} from "@lorebay/ui/read-first";
 import { Card } from "@lorebay/ui/card";
 import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Logo } from "@lorebay/ui/logo";
@@ -356,6 +362,19 @@ function DecisionScreen({
   const { subject } = request;
   const rule = ruleReviewFor(request);
   const goalChange = goalChangeFor(request);
+  const readKey = readFirstKey(
+    "step-up",
+    request.target.spaceId,
+    request.id,
+    subject.kind,
+    subject.kind === "result"
+      ? `${subject.taskId}:${String(subject.result.task.result.version)}`
+      : subject.kind === "rule"
+        ? (rule?.knowledge.binding.hash ?? subject.title)
+        : subject.kind === "goal-change"
+          ? subject.proposalId
+          : (request.claim ?? subject.title),
+  );
   function permits(action: "confirm" | "declined" | "changes") {
     switch (subject.kind) {
       case "result": {
@@ -622,6 +641,7 @@ function DecisionScreen({
             )
           }
         />
+        <TextEnd textKey={readKey} />
       </section>
       {receipt ? (
         <Receipt receipt={receipt} />
@@ -655,6 +675,7 @@ function DecisionScreen({
               onModeChange={setForm}
               acceptLabel={subject.confirm}
               canAccept={mayConfirm}
+              textKey={readKey}
               canRequestChanges={mayReturn}
               canDecline={mayDecline}
               editorKeys={{
@@ -705,16 +726,18 @@ function DecisionScreen({
               )}
               <SheetActions>
                 {mayConfirm && (
-                  <Button
+                  <ReadFirstButton
+                    textKey={readKey}
                     variant="primary"
                     size="page-action"
                     disabled={disabled || outstanding > 0}
                     onClick={() => {
+                      if (!isTextRead(readKey)) return;
                       decide("confirm");
                     }}
                   >
                     {subject.confirm}
-                  </Button>
+                  </ReadFirstButton>
                 )}
                 {mayDecline && (
                   <Button

@@ -3,6 +3,12 @@
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  showRest,
+  useTextRead,
+} from "@lorebay/ui/read-first";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
@@ -27,6 +33,7 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from "react";
+import { resultReadKey } from "../../requests/read-first-keys";
 import {
   changeTags,
   declineResult,
@@ -63,6 +70,7 @@ export interface ReviewSheetBodyProps {
   authority?: string;
   hiddenText?: number;
   currentTaskKey?: string;
+  readKey?: string;
   checks?: ReviewChecks;
   stale?: ReviewStale;
   pending?: boolean;
@@ -110,6 +118,7 @@ export function ReviewSheetBody({
   authority,
   hiddenText = 0,
   currentTaskKey,
+  readKey,
   checks,
   stale,
   pending = false,
@@ -157,11 +166,13 @@ export function ReviewSheetBody({
     picked === "declined" &&
     Boolean(declineTag) &&
     (!duplicate || (Boolean(duplicateTrimmed) && duplicateIsOther));
+  const readState = useTextRead(readKey);
+  const acceptBlocked = picked === "accepted" && readState !== true;
   const canSubmit =
     !pending &&
     !readOnly &&
     !stale &&
-    ((picked === "accepted" && mayAccept) ||
+    ((picked === "accepted" && mayAccept && !acceptBlocked) ||
       (picked === "changes" && mayRequestChanges && Boolean(changeWords)) ||
       canDecline);
   const submitLabel =
@@ -186,7 +197,15 @@ export function ReviewSheetBody({
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!picked || !canSubmit) return;
+    if (!picked) return;
+    if (picked === "accepted" && !isTextRead(readKey)) {
+      if (readKey) {
+        onCancel();
+        requestAnimationFrame(() => showRest(readKey));
+      }
+      return;
+    }
+    if (!canSubmit) return;
     const pointer =
       event.nativeEvent instanceof MouseEvent && event.nativeEvent.detail > 0;
     if (picked === "accepted") {
@@ -282,7 +301,16 @@ export function ReviewSheetBody({
             </Button>
           )}
           {picked && submitLabel && (
-            <Button
+            <ReadFirstButton
+              textKey={picked === "accepted" ? readKey : undefined}
+              onShowRest={
+                picked === "accepted" && readKey
+                  ? () => {
+                      onCancel();
+                      requestAnimationFrame(() => showRest(readKey));
+                    }
+                  : undefined
+              }
               type="submit"
               form={formId}
               variant={picked === "declined" ? "danger" : "primary"}
@@ -293,7 +321,7 @@ export function ReviewSheetBody({
               className={css.submit}
             >
               {submitLabel}
-            </Button>
+            </ReadFirstButton>
           )}
         </div>
         {blockedReason && (
@@ -564,6 +592,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       authority={view.acceptanceAuthority}
       hiddenText={hiddenTextCount(view)}
       currentTaskKey={view.scene.key}
+      readKey={resultReadKey(view.spaceId, view.scene.id, version)}
       checks={checks}
       stale={stale}
       pending={view.pendingVerdict}

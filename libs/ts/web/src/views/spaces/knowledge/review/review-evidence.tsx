@@ -2,6 +2,7 @@
 
 import { useFormats } from "@lorebay/ui/format";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { TextEnd } from "@lorebay/ui/read-first";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -28,6 +29,7 @@ import {
   type ReviewChange as Change,
   type ReviewProposal as Proposal,
 } from "./review-model";
+import { opensWhole } from "../../requests/read-first-keys";
 import { ChangeToDecide, type ChangeFacts } from "./change-to-decide";
 import css from "./focused-review.module.css";
 
@@ -121,6 +123,7 @@ export function ChangeEvidence({
   drafts,
   links,
   onViewed,
+  textKey,
   context,
   why,
   tools,
@@ -136,6 +139,7 @@ export function ChangeEvidence({
   drafts: ReviewDrafts;
   links: Readonly<Record<string, MarkdownEntryLink>>;
   onViewed: (id: string, revision: string) => void;
+  textKey?: string;
   why?: string;
   /** Controls that stand right above the text. */
   tools?: ReactNode;
@@ -283,7 +287,9 @@ export function ChangeEvidence({
               ]}
               entries={links}
               surface="embedded"
-              context={rule ? "full" : "folded"}
+              context={
+                opensWhole(change.before, after, rule) ? "full" : "folded"
+              }
               header="legend"
               headingLevel={titleLevel}
               layout={layout}
@@ -292,6 +298,7 @@ export function ChangeEvidence({
         )}
         {/* In flow after the text, so it is seen only once the text's end was. */}
         <div ref={end} className={css.textEnd} aria-hidden="true" />
+        {textKey && <TextEnd textKey={textKey} />}
       </ChangeToDecide>
     </div>
   );

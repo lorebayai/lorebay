@@ -724,6 +724,7 @@ export function projectFocusedRequest(
   const asker = bareName ?? requesterName;
   const request: Request = {
     id: key ?? req.id,
+    recordId: req.id,
     kind,
     asker,
     askerLabel: requesterName,

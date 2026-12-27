@@ -73,6 +73,7 @@ import {
 } from "../../../shell/app-frame";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
+import { requestReadKey } from "../../spaces/requests/read-first-keys";
 import {
   InlineDecision,
   InlineDecisionEvidence,
@@ -561,10 +562,13 @@ function RosterDecision({
   if (!request) return null;
   const outcome = held?.outcome;
   const inline = inlineAgentRequest(request);
+  const readKey =
+    inline && !inline.options ? requestReadKey(inline) : undefined;
   return (
     <div className={styles.decision} ref={region}>
       <InlineDecisionEvidence
         request={request}
+        textKey={readKey}
         navigation={inline ? navigation : { ...navigation, restrictedTo: [] }}
       />
       {outcome ? (
@@ -588,6 +592,7 @@ function RosterDecision({
       ) : inline ? (
         <InlineDecision
           request={inline}
+          textKey={readKey}
           phone={phone}
           shortcuts={false}
           holdKeyboardPicks
