@@ -302,9 +302,6 @@ class Harness:
                 if stream:
                     stream.close()
 
-    def _run_claude_stream(self, command, text):
-        return self._run_stream(command, text)
-
     def _run_codex_app_turn(self, text):
         """Run a new thread's first turn where hook runs are reported: `exec --json` and rollouts drop them."""
         with _CodexAppSession(
@@ -619,7 +616,7 @@ class Harness:
                 "--print", "--verbose", "--output-format", "stream-json",
                 "--include-hook-events", "--permission-mode", "auto", "--resume", self.session,
             ]
-            events = self._run_claude_stream(command, "/compact")
+            events = self._run_stream(command, "/compact")
             compacted = any(
                 ev.get("type") == "system" and ev.get("subtype") == "compact_boundary"
                 for ev in events
