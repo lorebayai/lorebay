@@ -58,6 +58,7 @@ import {
   type LiveTaskResultBinding,
   type QuestionBinding,
 } from "./model";
+import { listUnsentAnswers } from "./unsent-drafts";
 import type {
   CanceledContent,
   DeliveredContent,
@@ -331,8 +332,14 @@ export interface TaskPageViewProps extends SceneNavigation {
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
   answerDrafts?: Readonly<Record<string, string>>;
-  onAnswerDraftChange?: (requestId: string, text: string) => void;
+  onAnswerDraftChange?: (
+    requestId: string,
+    text: string,
+    title?: string,
+  ) => void;
   onAnswerSent?: (requestId: string, text?: string) => void;
+  sentAnswerIds?: ReadonlySet<string>;
+  reconcilingAnswerIds?: ReadonlySet<string>;
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
@@ -502,13 +509,24 @@ export function useTask(
   const [ownAnswerDrafts, setOwnAnswerDrafts] = useState<
     Record<string, string>
   >({});
+  const [ownAnswerTitles, setOwnAnswerTitles] = useState<
+    Record<string, string>
+  >({});
   const answerDrafts = props.answerDrafts ?? ownAnswerDrafts;
-  const [sentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
+  const [ownSentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const sentAnswerIds = props.sentAnswerIds ?? ownSentAnswerIds;
   const updateAnswerDraft = (requestId: string, text: string) => {
+    const title = decisionAsk?.id === requestId ? decisionAsk.title : undefined;
+    if (title)
+      setOwnAnswerTitles((current) =>
+        current[requestId] === title
+          ? current
+          : { ...current, [requestId]: title },
+      );
     if (props.onAnswerDraftChange) {
-      props.onAnswerDraftChange(requestId, text);
+      props.onAnswerDraftChange(requestId, text, title);
       return;
     }
     setOwnAnswerDrafts((current) =>
@@ -911,17 +929,15 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
-  const openAnswerSet = new Set(openAnswerIds);
-  const unsentAnswers = Object.entries(answerDrafts)
-    .filter(
-      ([id, text]) =>
-        text.trim() !== "" &&
-        !openAnswerSet.has(id) &&
-        id !== pendingAnswerId &&
-        !(held && answerRecord?.id === id) &&
-        !sentAnswerIds.has(id),
-    )
-    .map(([id, words]) => ({ id, words }));
+  const unsentAnswers = listUnsentAnswers({
+    drafts: answerDrafts,
+    titles: ownAnswerTitles,
+    activeIds: new Set(openAnswerIds),
+    pendingId: pendingAnswerId,
+    heldId: held ? answerRecord?.id : undefined,
+    sentIds: sentAnswerIds,
+    reconcilingIds: props.reconcilingAnswerIds,
+  });
   const holdMove = useContext(HoldMove);
   const hasDraft =
     openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "") ||

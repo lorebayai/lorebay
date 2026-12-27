@@ -381,24 +381,46 @@ export async function readLinkedRequest(
   });
 }
 
+async function fetchInboxRequest<
+  T extends { id: string; space: { id: string } | null },
+>(
+  subject: InboxRequestAddress,
+  run: (input: {
+    namespace: string;
+    space?: string;
+    request: string;
+    inbox?: true;
+  }) => Promise<T>,
+  namespace: string,
+  includeTitle: boolean,
+) {
+  const { id: request, space } = subject;
+  const inbox = includeTitle ? true : undefined;
+  const row = await run({
+    namespace,
+    ...(space ? { space: space.id } : {}),
+    request,
+    inbox,
+  });
+  if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
+    invalidProjection();
+  return row;
+}
+
 export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
   includeTitle = true,
 ) {
-  const { id: request, space } = subject;
-  const inbox = includeTitle ? true : undefined;
-  const row = space
-    ? await call(getInboxRequest, {
-        namespace,
-        space: space.id,
-        request,
-        inbox,
-      })
-    : await call(getInboxNamespaceRequest, { namespace, request, inbox });
-  if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
-    invalidProjection();
-  return row;
+  return fetchInboxRequest(
+    subject,
+    ({ space, ...rest }) =>
+      space
+        ? call(getInboxRequest, { ...rest, space })
+        : call(getInboxNamespaceRequest, rest),
+    namespace,
+    includeTitle,
+  );
 }
 
 export async function readFocusedInboxRequest(
@@ -406,18 +428,15 @@ export async function readFocusedInboxRequest(
   subject: InboxRequestAddress,
   includeTitle = true,
 ) {
-  const { id: request, space } = subject;
-  const inbox = includeTitle ? true : undefined;
-  const row = space
-    ? await call(getInboxFocusRequest, {
-        namespace,
-        space: space.id,
-        request,
-        inbox,
-      })
-    : await call(getInboxFocusNamespaceRequest, { namespace, request, inbox });
-  if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
-    invalidProjection();
+  const row = await fetchInboxRequest(
+    subject,
+    ({ space, ...rest }) =>
+      space
+        ? call(getInboxFocusRequest, { ...rest, space })
+        : call(getInboxFocusNamespaceRequest, rest),
+    namespace,
+    includeTitle,
+  );
   if (row.state === "withdrawn" || row.state === "stale")
     return { kind: "closed" as const, row };
   return { kind: "detail" as const, row: getInboxRequest.answer.parse(row) };

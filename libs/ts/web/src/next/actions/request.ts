@@ -6,6 +6,7 @@ import {
   requestWrites,
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
+import { getTaskRequest } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -270,4 +271,41 @@ export async function decideApprovalAction(
     },
   );
   return normalizeWriteResult(result);
+}
+
+const taskRequestReadSchema = z.strictObject({
+  namespace: liveSlug,
+  space: liveSlug,
+  request: requestRef,
+});
+
+/** Reads a disappeared task question's status and resolution to reconcile an unsent draft. */
+export async function readTaskRequestResolutionAction(input: {
+  namespace: string;
+  space: string;
+  request: string;
+}) {
+  const checked = taskRequestReadSchema.safeParse(input);
+  if (!checked.success) return { ok: false as const, code: "invalid" as const };
+  const { namespace, space, request } = checked.data;
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      const detail = await call(getTaskRequest, { namespace, space, request });
+      return {
+        status: detail.status,
+        resolution: detail.resolution
+          ? {
+              by: detail.resolution.by ? { id: detail.resolution.by.id } : null,
+              decision: detail.resolution.decision,
+              outcome: detail.resolution.outcome,
+            }
+          : null,
+      };
+    },
+    {
+      detail: "Lorebay couldn’t read this request.",
+      messageKey: "web.requests.actions.unavailable",
+    },
+  );
 }

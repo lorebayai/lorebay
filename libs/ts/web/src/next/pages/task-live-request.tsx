@@ -64,7 +64,7 @@ export function LiveRequest({
   variant: "dock" | "card";
   requestHref?: string;
   /** Unsent drafts from requests no longer shown on this card. */
-  extraUnsent?: readonly { id: string; words: string }[];
+  extraUnsent?: readonly { id: string; words: string; title?: string }[];
   /** Set once the open request stops waiting under the reader. */
   closed?: {
     id: string;
@@ -78,6 +78,21 @@ export function LiveRequest({
   const view = useTask({ ...unused, ...props }, useDecisionCapture());
   const t = useTranslations();
   const receipt = decisionReceipt(view);
+  const visibleExtra =
+    view.requestPending && view.decisionAsk?.id
+      ? extraUnsent?.filter(({ id }) => id !== view.decisionAsk?.id)
+      : extraUnsent;
+  const extraUnsentBlock =
+    visibleExtra && visibleExtra.length > 0 ? (
+      <>
+        {visibleExtra.map(({ id, title, words }) => (
+          <div key={id}>
+            {title && <p dir="auto">{title}</p>}
+            <UnsentWords words={words} phone={variant === "dock"} />
+          </div>
+        ))}
+      </>
+    ) : undefined;
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
   if (closed && !view.requestPending && !view.answerRecord && !receipt) {
@@ -100,9 +115,18 @@ export function LiveRequest({
       subtitle: said,
       // The sheet shows no heading, so it says it here too.
       hint: variant === "dock" ? said : undefined,
-      detail: closed.unsentWords ? (
-        <UnsentWords words={closed.unsentWords} phone={variant === "dock"} />
-      ) : undefined,
+      detail:
+        closed.unsentWords || extraUnsentBlock ? (
+          <>
+            {closed.unsentWords && (
+              <UnsentWords
+                words={closed.unsentWords}
+                phone={variant === "dock"}
+              />
+            )}
+            {extraUnsentBlock}
+          </>
+        ) : undefined,
       openLabel: t("web.tasks.taskPage.viewAction"),
       actions:
         variant === "dock" ? (
@@ -134,13 +158,18 @@ export function LiveRequest({
       <TaskRequestPager {...view.requestPager} phone={view.phone} />
     ) : undefined;
   if (!waiting && !receipt)
-    return variant === "card" && requestHref ? (
-      <p>
-        <PageLink href={requestHref} navigate={props.navigate}>
-          {t("web.tasks.taskPage.openRequestOnTask")}
-        </PageLink>
-      </p>
-    ) : null;
+    return (
+      <>
+        {extraUnsentBlock}
+        {variant === "card" && requestHref ? (
+          <p>
+            <PageLink href={requestHref} navigate={props.navigate}>
+              {t("web.tasks.taskPage.openRequestOnTask")}
+            </PageLink>
+          </p>
+        ) : null}
+      </>
+    );
   return (
     <>
       {view.taskConflictNotice && (
@@ -151,9 +180,7 @@ export function LiveRequest({
           }}
         />
       )}
-      {extraUnsent?.map(({ id, words }) => (
-        <UnsentWords key={id} words={words} phone={variant === "dock"} />
-      ))}
+      {extraUnsentBlock}
       {variant === "dock" ? (
         <WaitingDock
           view={view}

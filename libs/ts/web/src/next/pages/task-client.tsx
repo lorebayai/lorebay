@@ -6,7 +6,14 @@ import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type {
   TaskDetail,
@@ -16,8 +23,12 @@ import type {
 import { isReleased } from "../../capabilities";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import type { Translate } from "@lorebay/ui/messages";
-import { notMeRequestAction } from "../actions/request";
+import {
+  notMeRequestAction,
+  readTaskRequestResolutionAction,
+} from "../actions/request";
 import { markTaskOpenedAction } from "../actions/task";
+import { matchesOwnAnswerResolution } from "../../views/spaces/tasks/task-page/unsent-drafts";
 import {
   TakeBackDialog,
   useNotMeMessages,
@@ -183,6 +194,16 @@ export function TaskClient({
   const [checkedDetailsDecisionId, setCheckedDetailsDecisionId] =
     useState<string>();
   const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
+  const [answerDrafts, setAnswerDrafts] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const [sentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [reconcilingIds, setReconcilingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const reconciledRef = useRef(new Set<string>());
   const [notMePending, setNotMePending] = useState(false);
   const [notMeError, setNotMeError] = useState<{
     messageKey?: Parameters<Translate>[0];
@@ -352,6 +373,96 @@ export function TaskClient({
           },
         }
       : undefined;
+  const openRequestIds = useMemo(
+    () =>
+      canAct && !completed
+        ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(
+            ({ id }) => {
+              const req = waitingRequests?.[id];
+              if (!req) return [id];
+              return req.kind === "question" &&
+                req.status === "pending" &&
+                req.decisions.some(
+                  ({ operation }) => operation === "answer_request",
+                )
+                ? [req.id]
+                : [];
+            },
+          )
+        : [],
+    [canAct, completed, task.waiting_requests, reader, waitingRequests],
+  );
+  const draftSnapshotRef = useRef(answerDrafts);
+  useLayoutEffect(() => {
+    draftSnapshotRef.current = answerDrafts;
+  }, [answerDrafts]);
+  useEffect(() => {
+    const openSet = new Set(openRequestIds);
+    const toCheck = Object.entries(answerDrafts).filter(
+      ([id, text]) =>
+        text.trim() !== "" &&
+        !openSet.has(id) &&
+        !sentAnswerIds.has(id) &&
+        !reconciledRef.current.has(id),
+    );
+    if (toCheck.length === 0) return;
+    for (const [id] of toCheck) {
+      reconciledRef.current.add(id);
+      setReconcilingIds((prior) => new Set(prior).add(id));
+      void readTaskRequestResolutionAction({
+        namespace: scene.namespace,
+        space: scene.spaceSlug,
+        request: id,
+      }).then((result) => {
+        setReconcilingIds((prior) => {
+          if (!prior.has(id)) return prior;
+          const next = new Set(prior);
+          next.delete(id);
+          return next;
+        });
+        if (!result.ok) {
+          if (
+            result.code.startsWith("not_found.") ||
+            result.code === "access.denied"
+          ) {
+            setAnswerDrafts((prior) =>
+              id in prior
+                ? Object.fromEntries(
+                    Object.entries(prior).filter(([entry]) => entry !== id),
+                  )
+                : prior,
+            );
+          }
+          return;
+        }
+        const currentDraft = draftSnapshotRef.current[id] ?? "";
+        if (
+          result.value.status === "resolved" &&
+          matchesOwnAnswerResolution(
+            result.value.resolution,
+            reader,
+            currentDraft,
+          )
+        ) {
+          setSentAnswerIds((prior) => new Set(prior).add(id));
+          setAnswerDrafts((prior) =>
+            prior[id]?.trim() === currentDraft.trim()
+              ? Object.fromEntries(
+                  Object.entries(prior).filter(([entry]) => entry !== id),
+                )
+              : prior,
+          );
+        }
+      });
+    }
+  }, [
+    answerDrafts,
+    openRequestIds,
+    sentAnswerIds,
+    scene.namespace,
+    scene.spaceSlug,
+    reader,
+  ]);
   const initialHolds = useMemo(() => {
     const seen = new Set<string>();
     const items: InitialHold[] = [];
@@ -878,23 +989,19 @@ export function TaskClient({
         }}
         onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}
-        openRequestIds={
-          canAct
-            ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(
-                ({ id }) => {
-                  const req = waitingRequests?.[id];
-                  if (!req) return [id];
-                  return req.kind === "question" &&
-                    req.status === "pending" &&
-                    req.decisions.some(
-                      ({ operation }) => operation === "answer_request",
-                    )
-                    ? [req.id]
-                    : [];
-                },
-              )
-            : []
-        }
+        openRequestIds={openRequestIds}
+        answerDrafts={answerDrafts}
+        sentAnswerIds={sentAnswerIds}
+        reconcilingAnswerIds={reconcilingIds}
+        onAnswerDraftChange={(id, text) => {
+          reconciledRef.current.delete(id);
+          setAnswerDrafts((prior) =>
+            prior[id] === text ? prior : { ...prior, [id]: text },
+          );
+        }}
+        onAnswerSent={(id) => {
+          setSentAnswerIds((prior) => new Set(prior).add(id));
+        }}
         requestPager={requestPager}
         onAnswer={decision.onAnswer}
         onApproval={decision.onApproval}

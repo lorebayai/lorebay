@@ -181,6 +181,20 @@ function withSettledProposals(
   };
 }
 
+function canRetryWrite(
+  target: FocusedRequestModel | undefined,
+  intent: WriteIntent,
+) {
+  if (!target || target.status !== "pending") return false;
+  if (intent.kind === "text" || intent.kind === "option") {
+    return (
+      target.allowedVerbs.includes("Answered") &&
+      target.decisionVersions.answer === intent.version
+    );
+  }
+  return true;
+}
+
 export function FocusedRequestClient({
   variant,
   model,
@@ -225,6 +239,7 @@ export function FocusedRequestClient({
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [answerPending, setAnswerPending] = useState(false);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [acceptedAnswer, setAcceptedAnswer] = useState<{
     requestId: string;
     text?: string;
@@ -239,13 +254,20 @@ export function FocusedRequestClient({
 
   if (tracked !== model) {
     setTracked(model);
-    if (tracked?.id !== model?.id) {
+    if (model && tracked && tracked.id !== model.id) {
       setError(undefined);
       setErrorCode(undefined);
       setFailedWrite(undefined);
       setAcceptedAnswer(undefined);
+      setDrafts((prior) =>
+        tracked.id in prior
+          ? Object.fromEntries(
+              Object.entries(prior).filter(([id]) => id !== tracked.id),
+            )
+          : prior,
+      );
       setSettled({});
-    } else if (model?.status !== "pending") {
+    } else if (model && model.status !== "pending") {
       setFailedWrite(undefined);
     }
     setHold(clientHold(model?.hold));
@@ -286,6 +308,16 @@ export function FocusedRequestClient({
   }, [notMeHold, refresh]);
 
   const closeDrawer = useCallback(() => {
+    if (latestModel.current) {
+      const closingId = latestModel.current.id;
+      setDrafts((prior) =>
+        closingId in prior
+          ? Object.fromEntries(
+              Object.entries(prior).filter(([id]) => id !== closingId),
+            )
+          : prior,
+      );
+    }
     startLeaving(() => {
       if (onClose) {
         onClose();
@@ -347,13 +379,13 @@ export function FocusedRequestClient({
       const result = await networkResult(() =>
         sendDecision(currentModel.writeTarget, intent, idempotencyKey),
       );
-      const stillPending =
+      const canRetry =
         latestModel.current?.id === targetId &&
-        latestModel.current.status === "pending";
+        canRetryWrite(latestModel.current, intent);
 
       if (!result.ok) {
         if (result.code === "unavailable") {
-          if (stillPending)
+          if (canRetry)
             setFailedWrite({
               intent,
               idempotencyKey,
@@ -402,18 +434,31 @@ export function FocusedRequestClient({
             return;
           }
           setAcceptedAnswer({ requestId: targetId });
+          setDrafts((prior) =>
+            targetId in prior
+              ? Object.fromEntries(
+                  Object.entries(prior).filter(([id]) => id !== targetId),
+                )
+              : prior,
+          );
           setOptimisticOutcome({ verb: "Answered", answer: intent.label });
           router.refresh();
           return;
         }
-        case "text":
-          setAcceptedAnswer({
-            requestId: targetId,
-            text: intent.text.trim(),
-          });
+        case "text": {
+          const sentText = intent.text.trim();
+          setAcceptedAnswer({ requestId: targetId, text: sentText });
+          setDrafts((prior) =>
+            prior[targetId]?.trim() === sentText
+              ? Object.fromEntries(
+                  Object.entries(prior).filter(([id]) => id !== targetId),
+                )
+              : prior,
+          );
           setOptimisticOutcome({ verb: "Answered", answer: intent.text });
           router.refresh();
           return;
+        }
         case "approve":
           setOptimisticOutcome({
             verb: "Approved",
@@ -596,7 +641,7 @@ export function FocusedRequestClient({
       : undefined;
 
   const recovery =
-    failedWrite && currentModel.status === "pending" ? (
+    failedWrite && canRetryWrite(currentModel, failedWrite.intent) ? (
       <FocusedRequestRecovery
         detail={showClientError(t, failedWrite.error) ?? requestUnavailable(t)}
         unsentLabel={
@@ -616,7 +661,8 @@ export function FocusedRequestClient({
         busy={busy}
         phone={phone}
         onRetry={() => {
-          if (busy || latestModel.current?.status !== "pending") return;
+          if (busy || !canRetryWrite(latestModel.current, failedWrite.intent))
+            return;
           void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
         }}
       />
@@ -685,6 +731,14 @@ export function FocusedRequestClient({
           : undefined
       }
       answerPending={answerPending}
+      written={drafts[currentModel.id]}
+      onWrite={(text) => {
+        setDrafts((prior) =>
+          prior[currentModel.id] === text
+            ? prior
+            : { ...prior, [currentModel.id]: text },
+        );
+      }}
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
       error={displayedError}

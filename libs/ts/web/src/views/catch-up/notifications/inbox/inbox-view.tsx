@@ -450,7 +450,7 @@ function InboxContent(projection: InboxViewProps) {
   const spent = Object.keys(written).filter((id) => {
     const draft = written[id];
     if (!draft || heldPicks[id]) return false;
-    const sent = view.answerSent?.[id];
+    const sent = projection.answerSent?.[id];
     if (sent && (sent.text === undefined || sent.text === draft.trim()))
       return true;
     const outcome = outcomes[id];

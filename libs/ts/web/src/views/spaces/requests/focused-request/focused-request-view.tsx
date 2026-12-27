@@ -52,6 +52,8 @@ export interface FocusedRequestViewProps {
   answerSent?: boolean;
   sentAnswerText?: string;
   answerPending?: boolean;
+  written?: string;
+  onWrite?: (text: string) => void;
   navigation: RouteNavigation;
   phone: boolean;
   offline?: boolean;
@@ -249,6 +251,8 @@ export function FocusedRequestView({
   answerSent,
   sentAnswerText,
   answerPending,
+  written,
+  onWrite,
   navigation,
   phone,
   offline = false,
@@ -293,6 +297,8 @@ export function FocusedRequestView({
       answerSent={answerSent}
       sentAnswerText={sentAnswerText}
       answerPending={answerPending}
+      written={written}
+      onWrite={onWrite}
       navigation={navigation}
       viewed={viewed}
       onView={(changes) => {

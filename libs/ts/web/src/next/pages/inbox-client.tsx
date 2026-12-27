@@ -663,6 +663,24 @@ export function InboxClient({
                 ? before.filter((item) => item.accepted.row !== closedId)
                 : before,
             );
+          } else if (
+            result.value.kind === "request" &&
+            result.value.row.state === "resolved"
+          ) {
+            const resolvedId = result.value.row.id;
+            setFailedWrites((before) =>
+              before.some(
+                (item) =>
+                  item.accepted.row === resolvedId &&
+                  isAnswerWrite(item.accepted.intent),
+              )
+                ? before.filter(
+                    (item) =>
+                      item.accepted.row !== resolvedId ||
+                      !isAnswerWrite(item.accepted.intent),
+                  )
+                : before,
+            );
           }
           setFocus({
             source: selected,
@@ -818,6 +836,27 @@ export function InboxClient({
         : undefined,
     [detail, settledProposals],
   );
+  const nonAnswerableIds = useMemo(() => {
+    const ids = new Set(closedRequests);
+    for (const row of waiting?.resolved ?? []) ids.add(row.id);
+    for (const item of allRows) {
+      if ("row" in item && item.row.state === "resolved") ids.add(item.row.id);
+    }
+    if (
+      focusedRequest &&
+      (focusedRequest.row.state !== "open" ||
+        !focusedRequest.row.decisions.some(
+          ({ operation }) => operation === "answer_request",
+        ))
+    ) {
+      ids.add(focusedRequest.row.id);
+    }
+    return ids;
+  }, [closedRequests, waiting, allRows, focusedRequest]);
+  const nonAnswerableRef = useRef(nonAnswerableIds);
+  useLayoutEffect(() => {
+    nonAnswerableRef.current = nonAnswerableIds;
+  }, [nonAnswerableIds]);
   const currentHold = focusedRequest?.row.hold;
   const activeClock = currentHold?.state === "held" ? currentHold : undefined;
   const clockRow = focusedRequest?.row.id;
@@ -1101,10 +1140,13 @@ export function InboxClient({
 
   const isAnswerWrite = (intent: InboxIntent) =>
     intent.kind === "decision" && intent.operation === "answer_request";
+  const answerBlocked = (accepted: Accepted) =>
+    closedRequests.has(accepted.row) ||
+    (isAnswerWrite(accepted.intent) &&
+      nonAnswerableRef.current.has(accepted.row));
 
   async function send(accepted: Accepted) {
-    if (accepted.pending) return false;
-    if (closedRequests.has(accepted.row)) return false;
+    if (accepted.pending || answerBlocked(accepted)) return false;
     accepted.pending = true;
     const { intent, key, row } = accepted;
     if (isAnswerWrite(intent))
@@ -1125,6 +1167,13 @@ export function InboxClient({
       );
       if (!response.ok) {
         if (response.code === "unavailable") {
+          if (answerBlocked(accepted)) {
+            acceptedWrites.current.delete(accepted);
+            setFailedWrites((previous) =>
+              previous.filter((item) => item.accepted !== accepted),
+            );
+            return false;
+          }
           const failure = {
             accepted,
             detail: {
@@ -1585,7 +1634,7 @@ export function InboxClient({
   }
 
   function retryWrite(accepted: Accepted) {
-    if (sendingPreview || closedRequests.has(accepted.row)) return;
+    if (sendingPreview || answerBlocked(accepted)) return;
     setSendingPreview(true);
     void send(accepted).finally(() => {
       setSendingPreview(false);
@@ -2264,7 +2313,16 @@ export function InboxClient({
         }
       : undefined;
   const writeRetries = failedWrites
-    .filter((failure) => failure !== failedGoal && failure !== failedReversal)
+    .filter(
+      (failure) =>
+        failure !== failedGoal &&
+        failure !== failedReversal &&
+        !closedRequests.has(failure.accepted.row) &&
+        !(
+          isAnswerWrite(failure.accepted.intent) &&
+          nonAnswerableIds.has(failure.accepted.row)
+        ),
+    )
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
