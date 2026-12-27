@@ -781,7 +781,7 @@ export function KnowledgeProposal({
   entries,
   phone,
   approve,
-  approvable,
+  decidable,
   decline,
   canDecline = false,
   takeBack,
@@ -797,8 +797,8 @@ export function KnowledgeProposal({
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
   phone: boolean;
   approve?: () => void;
-  /** The changes listed with this one that can be approved: when one goes, the rest move up. */
-  approvable?: string;
+  /** The changes listed with this one that can be decided: when one goes, the rest move up. */
+  decidable?: string;
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
   /** Tells the outdated notice that the parent offers Decline without rendering a button here. */
   canDecline?: boolean;
@@ -808,7 +808,7 @@ export function KnowledgeProposal({
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
-  const tooSoon = usePressHold(approvable ?? proposal.id);
+  const tooSoon = usePressHold(decidable ?? proposal.id);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -1101,9 +1101,9 @@ export function KnowledgeProposal({
                 ref={declineButton}
                 size={actionSize}
                 disabled={suspended}
-                onClick={() => {
-                  if (proposer.kind === "lorebay") declines("");
-                  else setDeclining(true);
+                onClick={(event) => {
+                  if (proposer.kind !== "lorebay") setDeclining(true);
+                  else if (!tooSoon(event.detail > 0)) declines("");
                 }}
               >
                 {proposer.kind !== "lorebay"
@@ -1545,8 +1545,12 @@ export function SelectedReview({
     case "goal-terms":
       return <GoalProposal review={review} />;
     case "knowledge": {
-      const approvable = review.proposals
-        .filter(({ id, state }) => state === "open" && knowledge?.approve(id))
+      const decidable = review.proposals
+        .filter(
+          ({ id, state }) =>
+            state === "open" &&
+            (knowledge?.approve(id) || knowledge?.decline(id)),
+        )
         .map(({ id }) => id)
         .join();
       return review.proposals.map((proposal) => (
@@ -1562,7 +1566,7 @@ export function SelectedReview({
               : undefined
           }
           approve={knowledge?.approve(proposal.id)}
-          approvable={approvable}
+          decidable={decidable}
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
           suspended={knowledgeSuspended}
