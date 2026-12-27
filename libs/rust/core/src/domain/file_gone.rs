@@ -38,8 +38,50 @@ pub(super) fn tombstone_rank(cause: ErasureCause) -> u8 {
     }
 }
 
-pub(super) fn erased_values(erased_at: Option<DateTime<FixedOffset>>) -> Map<String, JsonValue> {
+macro_rules! actor_line {
+    ($code:expr, $values:expr, $plain:literal, $at:literal, $by:literal, $version:literal, $version_at:literal, $version_by:literal) => {{
+        let (Ok(version), Ok(at), Ok(by)) =
+            (parse_version($values), parse_at($values), parse_by($values))
+        else {
+            return stored_unknown($code);
+        };
+        match (version, at, by) {
+            (Some(version), Some(at), Some(by)) => message!(
+                messages,
+                $version_by,
+                version = Value::Text(version.to_string()),
+                by = Value::Text(by),
+                at = date_value(at),
+            ),
+            (None, Some(at), Some(by)) => {
+                message!(messages, $by, by = Value::Text(by), at = date_value(at))
+            }
+            (Some(version), Some(at), None) => message!(
+                messages,
+                $version_at,
+                version = Value::Text(version.to_string()),
+                at = date_value(at),
+            ),
+            (None, Some(at), None) => message!(messages, $at, at = date_value(at)),
+            (Some(version), None, None) => message!(
+                messages,
+                $version,
+                version = Value::Text(version.to_string()),
+            ),
+            (None, None, None) => message!(messages, $plain),
+            (_, None, Some(_)) => stored_unknown($code),
+        }
+    }};
+}
+
+pub(super) fn erased_values(
+    version: Option<u64>,
+    erased_at: Option<DateTime<FixedOffset>>,
+) -> Map<String, JsonValue> {
     let mut values = Map::new();
+    if let Some(version) = version.filter(|number| *number > 0) {
+        values.insert("version".to_owned(), JsonValue::Number(version.into()));
+    }
     if let Some(at) = erased_at {
         values.insert(
             "at".to_owned(),
@@ -51,39 +93,82 @@ pub(super) fn erased_values(erased_at: Option<DateTime<FixedOffset>>) -> Map<Str
 
 pub(super) fn gone_line(code: &str, values: &Map<String, JsonValue>) -> Message {
     match code {
-        FILE_GONE_ERASED => message!(messages, "file-gone-erased"),
-        FILE_GONE_REMOVED => message!(messages, "file-gone-removed"),
-        FILE_GONE_DELETED => deleted_line(code, values),
+        FILE_GONE_ERASED => erased_line(code, values),
+        FILE_GONE_REMOVED => actor_line!(
+            code,
+            values,
+            "file-gone-removed",
+            "file-gone-removed-at",
+            "file-gone-removed-by",
+            "file-gone-removed-version",
+            "file-gone-removed-version-at",
+            "file-gone-removed-version-by"
+        ),
+        FILE_GONE_DELETED => actor_line!(
+            code,
+            values,
+            "file-gone-deleted",
+            "file-gone-deleted-at",
+            "file-gone-deleted-by",
+            "file-gone-deleted-version",
+            "file-gone-deleted-version-at",
+            "file-gone-deleted-version-by"
+        ),
         _ => stored_unknown(code),
     }
 }
 
-fn deleted_line(code: &str, values: &Map<String, JsonValue>) -> Message {
-    let at = match values.get("at") {
-        None => None,
-        Some(JsonValue::String(text)) => match DateTime::parse_from_rfc3339(text) {
-            Ok(at) => Some(at.with_timezone(&Utc)),
-            Err(_) => return stored_unknown(code),
-        },
-        Some(_) => return stored_unknown(code),
+fn erased_line(code: &str, values: &Map<String, JsonValue>) -> Message {
+    let (Ok(version), Ok(at)) = (parse_version(values), parse_at(values)) else {
+        return stored_unknown(code);
     };
-    let by = match values.get("by") {
-        None => None,
-        Some(JsonValue::String(text)) => Some(text.clone()),
-        Some(_) => return stored_unknown(code),
-    };
-    match (at, by) {
-        (Some(at), Some(by)) => message!(
+    match (version, at) {
+        (Some(version), Some(at)) => message!(
             messages,
-            "file-gone-deleted-by",
-            by = Value::Text(by),
-            at = Value::Time {
-                at,
-                zone: None,
-                style: TimeStyle::Date,
-            },
+            "file-gone-erased-version-at",
+            version = Value::Text(version.to_string()),
+            at = date_value(at),
         ),
-        (Some(_), None) | (None, None) => message!(messages, "file-gone-deleted"),
-        (None, Some(_)) => stored_unknown(code),
+        (None, Some(at)) => message!(messages, "file-gone-erased-at", at = date_value(at)),
+        (Some(version), None) => message!(
+            messages,
+            "file-gone-erased-version",
+            version = Value::Text(version.to_string()),
+        ),
+        (None, None) => message!(messages, "file-gone-erased"),
+    }
+}
+
+fn parse_version(values: &Map<String, JsonValue>) -> Result<Option<u64>, ()> {
+    match values.get("version") {
+        None => Ok(None),
+        Some(JsonValue::Number(number)) => number.as_u64().filter(|v| *v > 0).map(Some).ok_or(()),
+        Some(_) => Err(()),
+    }
+}
+
+fn parse_at(values: &Map<String, JsonValue>) -> Result<Option<DateTime<Utc>>, ()> {
+    match values.get("at") {
+        None => Ok(None),
+        Some(JsonValue::String(text)) => DateTime::parse_from_rfc3339(text)
+            .map(|at| Some(at.with_timezone(&Utc)))
+            .map_err(|_| ()),
+        Some(_) => Err(()),
+    }
+}
+
+fn parse_by(values: &Map<String, JsonValue>) -> Result<Option<String>, ()> {
+    match values.get("by") {
+        None => Ok(None),
+        Some(JsonValue::String(text)) => Ok((!text.is_empty()).then(|| text.clone())),
+        Some(_) => Err(()),
+    }
+}
+
+fn date_value(at: DateTime<Utc>) -> Value {
+    Value::Time {
+        at,
+        zone: None,
+        style: TimeStyle::Date,
     }
 }

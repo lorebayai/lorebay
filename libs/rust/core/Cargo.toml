@@ -33,7 +33,7 @@ lorebay-config.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
-lorebay-messages = { workspace = true, features = ["untranslated"] }
+lorebay-messages = { workspace = true }
 lorebay-problem.workspace = true
 lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
@@ -62,6 +62,7 @@ uuid = { workspace = true, features = ["serde", "v7"] }
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 opentelemetry.workspace = true

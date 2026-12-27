@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
@@ -23,11 +25,29 @@ pub(crate) struct KnowledgeVersionRow {
     pub rule: bool,
     pub version: i64,
     pub takes_back: Option<i64>,
+    pub restored_from: Option<i64>,
     pub kind: String,
+    pub path: String,
+    pub path_key: String,
+    pub display_name: Option<String>,
+    pub content: Option<String>,
     pub applied_by: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub person_request_id: Option<Uuid>,
     pub person_request_number: Option<i64>,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeVersionMark {
+    pub knowledge_id: Uuid,
+    pub version: i64,
+    pub kind: String,
+    pub takes_back: Option<i64>,
+    pub restored_from: Option<i64>,
+    pub applied_by: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub person_request_id: Option<Uuid>,
 }
 
 impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
@@ -105,7 +125,12 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             .columns([
                 Column::Version,
                 Column::TakesBack,
+                Column::RestoredFrom,
                 Column::Kind,
+                Column::Path,
+                Column::PathKey,
+                Column::DisplayName,
+                Column::Content,
                 Column::Rule,
                 Column::AppliedBy,
                 Column::CreatedAt,
@@ -123,5 +148,40 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             .into_model()
             .all(self.connection)
             .await
+    }
+
+    pub async fn marks(
+        &self,
+        tenant_id: Uuid,
+        entry_ids: &[Uuid],
+    ) -> Result<Vec<KnowledgeVersionMark>, DbErr> {
+        let unique: BTreeSet<Uuid> = entry_ids.iter().copied().collect();
+        if unique.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<Uuid> = unique.into_iter().collect();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .columns([
+                        Column::KnowledgeId,
+                        Column::Version,
+                        Column::Kind,
+                        Column::TakesBack,
+                        Column::RestoredFrom,
+                        Column::AppliedBy,
+                        Column::CreatedAt,
+                        Column::PersonRequestId,
+                    ])
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(Column::KnowledgeId.is_in(chunk.iter().copied()))
+                    .into_model::<KnowledgeVersionMark>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 }

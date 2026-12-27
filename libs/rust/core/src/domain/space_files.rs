@@ -266,6 +266,42 @@ pub async fn read_space_file_detail(
     Ok(detail)
 }
 
+/// Reads a file link, falling back to the current version when the requested version isn't kept.
+pub async fn read_linked_file(
+    state: &LibraryState,
+    caller: &Caller,
+    at: FileAt<'_>,
+    version: Option<i64>,
+) -> Result<(FileDetailBody, Option<u64>), AgentFileError> {
+    state
+        .run_read(
+            caller,
+            "get_file",
+            CallTarget::Space(at.space),
+            async |handle| {
+                let file = space_file_at(handle, caller, at).await?;
+                let out_of_range = version.is_some_and(|number| {
+                    number > 0 && file.latest_version.is_some_and(|latest| number > latest)
+                });
+                let selected = if out_of_range { None } else { version };
+                let tx = handle.transaction();
+                let (mut detail, _) = read_file_detail(state, tx, caller, &file, selected).await?;
+                let not_kept = out_of_range
+                    || (version.is_some() && matches!(detail, FileDetailBody::Erased(_)));
+                if not_kept && !out_of_range {
+                    (detail, _) = read_file_detail(state, tx, caller, &file, None).await?;
+                }
+                let asked = if not_kept && matches!(detail, FileDetailBody::Live(_)) {
+                    version.and_then(|number| u64::try_from(number).ok())
+                } else {
+                    None
+                };
+                Ok((detail, asked))
+            },
+        )
+        .await
+}
+
 pub async fn read_space_file(
     state: &LibraryState,
     streams: &FileStreams,
@@ -484,7 +520,7 @@ impl FileVersion {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
-            let mut tombstone_values = erased_values(erased_at);
+            let mut tombstone_values = erased_values(Some(number), erased_at);
             if let Some(by) = row.deleted_by.and_then(|id| people.get(&id.to_string())) {
                 tombstone_values.insert("by".into(), Value::String(by.clone()));
             }

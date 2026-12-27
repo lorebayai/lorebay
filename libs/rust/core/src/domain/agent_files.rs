@@ -7,6 +7,7 @@ use lorebay_storage::{Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -101,7 +102,11 @@ pub enum AgentFileError {
         error: AgentFileTextError,
     },
     #[error("{}", tombstone.english())]
-    VersionDeleted { tombstone: Message },
+    VersionDeleted {
+        tombstone: Message,
+        tombstone_code: Option<String>,
+        tombstone_values: Option<Map<String, Value>>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -352,6 +357,8 @@ impl From<StorageError> for AgentFileError {
         match error {
             StorageError::ScopeErased(_) => Self::VersionDeleted {
                 tombstone: message!(messages, "file-version-deleted"),
+                tombstone_code: None,
+                tombstone_values: None,
             },
             error => Self::Storage(error),
         }
@@ -433,7 +440,7 @@ impl AgentFileError {
             Self::StoreNameTaken => message!(messages, "file-store-name-taken"),
             Self::Tenant(error) => error.message(),
             Self::Text { error, .. } => error.message(),
-            Self::VersionDeleted { tombstone } => tombstone.clone(),
+            Self::VersionDeleted { tombstone, .. } => tombstone.clone(),
         }
     }
 

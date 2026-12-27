@@ -54,6 +54,16 @@ impl MigrationTrait for Migration {
                 [SpaceTaskResultDeliverable::FileId],
             ))
             .await?;
+        manager
+            .create_index(index(
+                "space_task_result_deliverable_tenant_id_file_id_idx",
+                SpaceTaskResultDeliverable::Table,
+                [
+                    SpaceTaskResultDeliverable::TenantId,
+                    SpaceTaskResultDeliverable::FileId,
+                ],
+            ))
+            .await?;
         Ok(())
     }
 }
@@ -720,9 +730,7 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
         .check(
             Expr::col(SpaceTaskResultDeliverable::FileVersionNumber)
                 .is_null()
-                .or(Expr::col(SpaceTaskResultDeliverable::FileId)
-                    .is_not_null()
-                    .and(Expr::col(SpaceTaskResultDeliverable::FileVersionNumber).gte(1))),
+                .or(Expr::col(SpaceTaskResultDeliverable::FileVersionNumber).gte(1)),
         )
         .check((
             "space_task_result_deliverable_tombstone_pair_check",

@@ -17,16 +17,17 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
-use super::super::agent_file_stores::scope_chain;
+use super::super::agent_file_stores::{PreparedText, scope_chain};
 use super::super::id::random_secret_hex;
 use super::super::request_decide::database_now;
 use super::csv_table;
 use super::image_process;
 use super::kinds::{PreviewFileKind, Reason, renderer_pairs, rendition_name, renditions};
 use super::outage::Outage;
+use super::page_text;
 use super::plain_text;
 use super::renditions::{
-    Failing, MAX_JOB_ATTEMPTS, RenditionStream, fail_job, hand_back, record_rendition,
+    Failing, MAX_JOB_ATTEMPTS, RecordError, RenditionStream, fail_job, hand_back, record_rendition,
     reserve_rendition,
 };
 use super::rich;
@@ -172,11 +173,78 @@ impl Attempt {
             Some(Err(failure)) => return self.settle(failure).await,
             Some(Ok(facts)) => facts,
         };
-        self.context
-            .step(self.state.run_write(async |write| {
-                record_rendition(write, &self.job, attempt, (size, parts, &facts)).await
-            }))
+        let new_text = match self
+            .recover_pdf_text(deadline, &version, (size, parts))
             .await
+        {
+            Some(text) => text,
+            None => return Ok(()),
+        };
+        self.record_attempt(attempt, (size, parts, &facts), new_text.as_ref())
+            .await
+    }
+
+    async fn record_attempt(
+        &self,
+        attempt: (Uuid, &Location),
+        rendition: (u64, u32, &Facts),
+        new_text: Option<&PreparedText>,
+    ) -> Result<()> {
+        let recorded = self
+            .context
+            .step(self.state.run_write(async |write| {
+                record_rendition(write, &self.job, attempt, rendition, new_text).await
+            }))
+            .await;
+        match recorded {
+            Ok(()) => Ok(()),
+            Err(RecordError::Text(error)) => {
+                tracing::warn!(
+                    %error,
+                    job = %self.job.id,
+                    version = %self.job.version_id,
+                    "could not store recovered PDF text with rendition; recording without text"
+                );
+                self.context
+                    .step(self.state.run_write(async |write| {
+                        record_rendition(write, &self.job, attempt, rendition, None)
+                            .await
+                            .map_err(|error| match error {
+                                RecordError::Rendition(error) | RecordError::Text(error) => error,
+                            })
+                    }))
+                    .await
+            }
+            Err(RecordError::Rendition(error)) => Err(error),
+        }
+    }
+
+    /// Reads optional PDF text from the stored `pages` pack; `None` when the job is stopping.
+    async fn recover_pdf_text(
+        &self,
+        deadline: Instant,
+        version: &version::Model,
+        (size, parts): (u64, u32),
+    ) -> Option<Option<PreparedText>> {
+        if self.job.file_kind != "pdf" || self.job.rendition_kind != "pages" || parts == 0 {
+            return Some(None);
+        }
+        let work = page_text::reread(
+            (&self.state, &self.streams),
+            version,
+            (self.location.clone(), size),
+        );
+        match self.until(deadline, async { Ok(work.await) }).await? {
+            Ok(prepared) => Some(prepared),
+            Err(_) => {
+                tracing::warn!(
+                    job = %self.job.id,
+                    version = %self.job.version_id,
+                    "recovered PDF text timed out; recording without text"
+                );
+                Some(None)
+            }
+        }
     }
 
     /// Tells the outage what the attempt found out about the renderer.

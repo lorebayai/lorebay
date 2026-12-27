@@ -1329,7 +1329,13 @@ async fn finish_task_with_link(server: &Server, agent: &Value, address: &str) ->
         server,
         agent,
         (Method::POST, &format!("{task_path}/finish")),
-        json!({"state":"done","result":{"headline":"Report ready"}}),
+        json!({
+            "state":"done",
+            "result":{
+                "headline":"Report ready",
+                "verified":[{"what":"Link resolves","outcome":"pass","evidence":link["id"]}]
+            }
+        }),
         StatusCode::OK,
     )
     .await;
@@ -1359,6 +1365,12 @@ async fn assert_exported_deleted_link(server: &Server, browser: &Value, path: &s
         &result["results"][0]["result"]["deliverables"][0],
     ] {
         assert_eq!(deliverable["name"], "Deleted link");
+    }
+    for verified in [
+        &result["task"]["result"]["verified"][0],
+        &result["results"][0]["result"]["verified"][0],
+    ] {
+        assert_eq!(verified["evidence_tombstone"]["name"], "Deleted link");
     }
     assert!(!result.to_string().contains(address));
     assert!(markdown.contains("Deliverable: Deleted link"));

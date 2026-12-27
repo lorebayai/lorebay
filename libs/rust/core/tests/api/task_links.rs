@@ -1,13 +1,21 @@
 use lorebay_core::{
-    CancelTaskInput, CreatedTask, LibraryState, NewTask, TaskCancelCode, TaskCancelReason,
-    TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskRead, TaskState, cancel_task,
-    claim_task, list_namespace_tasks, list_task_groups, plan_task, read_space, read_task,
-    read_task_by_id, read_task_outline,
+    AgentFileError, Caller, CancelTaskInput, CreatedTask, FileAt, FoundLink, LibraryState,
+    LinkAddress, LinkKind, LinkReadError, NewAgentFileLink, NewTask, PersonDetails, TaskCancelCode,
+    TaskCancelReason, TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskRead,
+    TaskState, add_person, cancel_task, claim_task, link_agent_file, list_namespace_tasks,
+    list_task_groups, plan_task, read_browser_link, read_item_link, read_linked_file, read_space,
+    read_task, read_task_by_id, read_task_outline,
 };
-use lorebay_storage::{Scope, ScopeKind};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind};
+use serde_json::json;
+use uuid::Uuid;
 
+use super::agent_file_stores::support::{erase_with_cause, put, report, start};
 use super::declined_duplicates::{refused_state, task_id};
-use super::helpers::{Fixture, SPACE, filters, page, target, title, with_postgres, with_sqlite};
+use super::helpers::{
+    Fixture, OTHER_TENANT_ID, SPACE, filters, page, spawn_tenant, target, title,
+    with_local_blob_stores, with_postgres, with_sqlite,
+};
 use super::pins::{space_id, tombstone};
 use super::space_target;
 
@@ -428,4 +436,116 @@ fn assert_invalid_duplicate(error: &TaskError) {
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn linked_version_not_kept_opens_current() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Linked versions").await;
+        let mut versions = Vec::new();
+        for _ in 0..2 {
+            let file = start(store, &fixture.state, &task, 4).await.unwrap();
+            put(store, &task, &file, 0, b"note".to_vec()).await.unwrap();
+            report(store, &fixture.state, &task, &file, 4)
+                .await
+                .unwrap();
+            versions.push(file);
+        }
+        let first = &versions[0];
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: first.id.parse().unwrap(),
+        };
+        erase_with_cause(store, scope, ErasureCause::Erasure).await;
+        let link = first.short_link.as_ref().unwrap();
+        let token = link.rsplit('/').next().unwrap();
+        let found = FoundLink::File {
+            tenant_id: fixture.person.tenant_id.clone(),
+            space_id: first.space_id.clone(),
+            id: first.file_id.clone(),
+        };
+        let outsider = linked_file_outsider(fixture).await;
+        let state = &fixture.state;
+        let kind = LinkKind::File;
+        let read = async |caller: &Caller, asked| {
+            [
+                read_item_link(state, caller, &found, token, Some(asked)).await,
+                read_browser_link(state, caller, (&found, token), kind, Some(asked)).await,
+            ]
+        };
+        for asked in [1, 9] {
+            for got in read(&fixture.person, asked).await {
+                let got = got.unwrap();
+                assert_eq!(got["id"], json!(first.file_id));
+                assert_eq!(got["version"], asked);
+                assert_eq!(got["latest_version"], 2);
+                assert_eq!(
+                    got["notice"],
+                    format!("v{asked} isn't kept. You're reading v2, the current version.")
+                );
+            }
+            for refused in read(&outsider, asked).await {
+                assert!(matches!(refused, Err(LinkReadError::NotFound)));
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn linked_file_refuses_versions_without_history() {
+    with_postgres(assert_versionless_file_refusal).await;
+    with_sqlite(async |fixture, _| assert_versionless_file_refusal(fixture).await).await;
+}
+
+async fn assert_versionless_file_refusal(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Linked report").await;
+    let input = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/report".to_owned()).unwrap())
+        .build();
+    let linked = fixture
+        .state
+        .run_write(async |write| link_agent_file(write, &fixture.agent, target(&task), input).await)
+        .await
+        .unwrap();
+    let at = FileAt {
+        space: SPACE,
+        file: &linked.file.id,
+    };
+    for version in [9, 0, -1] {
+        let refused =
+            read_linked_file(&fixture.state, &fixture.person, at.clone(), Some(version)).await;
+        assert!(matches!(refused, Err(AgentFileError::NotFound)));
+    }
+}
+
+async fn linked_file_outsider(fixture: &Fixture) -> Caller {
+    let outsider = Caller {
+        tenant_id: OTHER_TENANT_ID.to_owned(),
+        person_id: Uuid::now_v7().to_string(),
+        ..fixture.person.clone()
+    };
+    spawn_tenant(fixture.state.clone(), outsider.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let details = PersonDetails::new("bob".to_owned(), "Bob".to_owned()).unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &outsider.tenant_id,
+                outsider.tenant_kind,
+                &outsider.person_id,
+                details,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    outsider
 }

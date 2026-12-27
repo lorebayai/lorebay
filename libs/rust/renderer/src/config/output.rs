@@ -44,6 +44,8 @@ pub struct OutputConfig {
     pub sprite_frames: Option<i64>,
     /// The least time between a sheet's frames, `100ms` to `60s`; `1s` by default.
     pub sprite_every: Option<DurationText>,
+    /// The smallest PDF font size treated as visible text, in whole points from 1 to 12; 3 by default.
+    pub min_visible_font_pt: Option<i64>,
 }
 
 /// The checked `output` section, which the sandbox reads in its job line.
@@ -80,6 +82,9 @@ pub(crate) struct OutputSettings {
     pub(crate) sprite_frames: u64,
     #[builder(default = Duration::from_secs(1))]
     pub(crate) sprite_every: Duration,
+    #[builder(default = 3_u32)]
+    #[serde(default = "default_min_visible_font_pt")]
+    pub(crate) min_visible_font_pt: u32,
 }
 
 impl Default for OutputSettings {
@@ -145,6 +150,14 @@ impl OutputConfig {
         ] {
             *count = group.count(key, written, *count, allowed).value;
         }
+        settings.min_visible_font_pt = group
+            .count(
+                "min_visible_font_pt",
+                self.min_visible_font_pt,
+                settings.min_visible_font_pt,
+                MIN_VISIBLE_FONT_PT_RANGE,
+            )
+            .value;
     }
 
     fn check_pictures(&self, group: &mut Group<'_>, settings: &mut OutputSettings) {
@@ -241,3 +254,8 @@ const POSTER_AT_RANGE: RangeInclusive<Duration> = Duration::ZERO..=Duration::fro
 const SPRITE_FRAMES_RANGE: RangeInclusive<u64> = 1..=200;
 const SPRITE_EVERY_RANGE: RangeInclusive<Duration> =
     Duration::from_millis(100)..=Duration::from_secs(60);
+const MIN_VISIBLE_FONT_PT_RANGE: RangeInclusive<u32> = 1..=12;
+
+fn default_min_visible_font_pt() -> u32 {
+    3
+}

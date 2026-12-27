@@ -73,7 +73,9 @@ pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
     PublishedFolderEntryRow, folded_entry_name,
 };
-pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
+pub(crate) use knowledge_version::{
+    KnowledgeVersionMark, KnowledgeVersionRepository, KnowledgeVersionRow,
+};
 pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
@@ -102,7 +104,7 @@ pub(crate) use task_knowledge::TaskKnowledgeRepository;
 pub(crate) use task_outline::{OutlineChildRow, ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use task_result_decision::TaskResultDecisionRepository;
-pub(crate) use task_result_deliverable::TaskResultDeliverableRepository;
+pub(crate) use task_result_deliverable::{DeliverableTombstone, TaskResultDeliverableRepository};
 pub(crate) use task_result_open_note::TaskResultOpenNoteRepository;
 pub(crate) use task_verdict::TaskVerdictRepository;
 pub(crate) use task_verified_item::TaskVerifiedItemRepository;

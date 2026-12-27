@@ -9,20 +9,23 @@ use lorebay_core::{
     EntitlementsCapabilities, Event, FreedBytes, HostReason, LibraryState, Limit, LimitSubject,
     NewSpace, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, Preview, Refusal, RefusalKind, RemovalConfirmation, RequestApproval,
-    RequestDecline, RequestNotificationRead, SpaceChanges, SpaceError, SpaceHoldScope,
-    SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TenantKind,
-    WriteAsk, WriteOperation, WriteSubject, agent_join_code, approve_host_request,
-    approve_request_in_namespace, archive_space, ask_approval, ask_control_operation,
-    change_agent_member_role, change_space, create_space, decline_request, end_agent_work,
-    list_arrivals, list_person_requests, read_person_request_by_id, read_space, remove_agent,
-    remove_space_member,
+    RequestDecline, RequestNotificationRead, SpaceAccessError, SpaceChanges, SpaceError,
+    SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk,
+    StoredReason, TenantKind, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
+    approve_host_request, approve_request_in_namespace, archive_space, ask_approval,
+    ask_control_operation, change_agent_member_role, change_space, create_space, decline_request,
+    end_agent_work, list_arrivals, list_person_requests, read_person_request_by_id, read_space,
+    remove_agent, remove_space_member,
 };
 use lorebay_http::PageSizes;
+use lorebay_messages::{Message, Value as MessageValue};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+use crate::helpers::messages as host_messages;
 
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
@@ -39,6 +42,10 @@ pub(super) enum OneMore {
 }
 
 impl Entitlements for OneMore {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -79,7 +86,7 @@ impl Entitlements for OneMore {
                 Refusal::builder()
                     .kind(RefusalKind::Limit)
                     .code(code)
-                    .sentence(sentence)
+                    .sentence(Message::verbatim(sentence))
                     .build(),
             ))
         }
@@ -214,6 +221,24 @@ async fn rotates_code(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn approve_request_archives_space_when_agent_asked() {
+    with_postgres(async |fixture| archives(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archives(fixture).await.unwrap()).await;
+}
+
+async fn archives(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "active");
+    assert_resolved(&approve(&fixture.state, &browser(&fixture.person), &id).await?);
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "archived");
+    Ok(())
+}
+
+#[tokio::test]
 async fn approve_host_request_is_refused_for_a_control_approval() {
     with_postgres(async |fixture| server_refuses_change(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| server_refuses_change(fixture).await.unwrap()).await;
@@ -230,7 +255,11 @@ async fn server_refuses_change(fixture: &Fixture) -> anyhow::Result<()> {
         .run_retrying_write(async |write| {
             let reason = HostReason {
                 code: "plan_covers",
-                words: "Acme covers it.".into(),
+                words: lorebay_messages::message!(
+                    host_messages,
+                    "plan-covers",
+                    words = MessageValue::Text("Acme covers it.".into())
+                ),
             };
             approve_host_request(write, tenant, asked, reason).await
         })
@@ -559,6 +588,16 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
     .await
     .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
+    for role in [SpaceRole::Contributor, SpaceRole::Viewer] {
+        change_space_member_role(&fixture.state, &fixture.person, SPACE, "bob", role).await?;
+        let error = ask(fixture, &contributor, "archive_space", json!({})).await;
+        let owners = SpaceRole::Owner;
+        assert!(
+            matches!(&error, Err(PersonRequestError::Access(
+                SpaceAccessError::MemberRoleRequired { role, .. })) if *role == owners),
+            "{error:?}"
+        );
+    }
     let hidden = json!({"visibility": "private"});
     let error = ask(fixture, &personal, "change_space", hidden)
         .await
@@ -573,7 +612,7 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
         .unwrap_err();
     assert_eq!(error.code(), "validation.failed");
     for operation in ["restore_space", "delete_space"] {
-        let error = ask(fixture, &fixture.agent, operation, json!({}))
+        let error = ask(fixture, &contributor, operation, json!({}))
             .await
             .unwrap_err();
         assert_eq!(error.code(), "caller.person_only", "{operation}");

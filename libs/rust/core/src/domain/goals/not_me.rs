@@ -101,7 +101,7 @@ pub(in crate::domain) async fn reopen_achievement(
         apply_due_void(&mut row, goal.owner_person_id);
         row.status = "stale".into();
         row.waits_on = None;
-        row.reason = Some(reason);
+        crate::StoredReason::set_request(&reason, &mut row);
         row.decided_at = Some(stored_time(write.now_millis()?)?);
     } else {
         apply_due_void(&mut row, goal.owner_person_id);

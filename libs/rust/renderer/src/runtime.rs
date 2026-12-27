@@ -124,7 +124,7 @@ pub(crate) async fn render(
     capacity: &Capacity,
     sandboxes: &DockerSandboxes,
     sources: &HttpSources,
-    job: RenderJob,
+    mut job: RenderJob,
     budget: CallBudget,
 ) -> Result<Rendition, JobError> {
     let slot = capacity.try_take().ok_or(JobError::Busy)?;
@@ -141,9 +141,6 @@ pub(crate) async fn render(
             "the render source's length isn't the job's size".into(),
         ));
     }
-    let mut line =
-        serde_json::to_vec(&job.sandbox).map_err(|error| JobError::Sandbox(error.into()))?;
-    line.push(b'\n');
     let run = budget
         .enforce(timeout(
             START_TIMEOUT,
@@ -153,6 +150,12 @@ pub(crate) async fn render(
         .map_err(BoxError::from)
         .flatten()
         .map_err(JobError::NoSandbox)?;
+    // Measure remaining request time after sandbox startup, right before feeding stdin,
+    // so container startup delay is never added to the converter's text budget.
+    job.sandbox.time_left = Some(budget.deadline.saturating_duration_since(Instant::now()));
+    let mut line =
+        serde_json::to_vec(&job.sandbox).map_err(|error| JobError::Sandbox(error.into()))?;
+    line.push(b'\n');
     let mut running = Running {
         attempt_id: job.attempt_id,
         output: run.output,

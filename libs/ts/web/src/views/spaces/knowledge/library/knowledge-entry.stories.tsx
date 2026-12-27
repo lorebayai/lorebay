@@ -76,6 +76,22 @@ export const RelayedApprovalPhone: Story = {
   ...story("relayed-approval", true),
   name: "Relayed approval on a phone",
 };
+export const HistoryProvenance: Story = {
+  ...story("history-provenance"),
+  name: "Entry history · taken back and restored",
+};
+export const HistoryProvenancePhone: Story = {
+  ...story("history-provenance", true),
+  name: "Entry history · taken back and restored on a phone",
+};
+export const RestoredEntry: Story = {
+  ...story("restored-entry"),
+  name: "Restored entry",
+};
+export const RestoredEntryPhone: Story = {
+  ...story("restored-entry", true),
+  name: "Restored entry on a phone",
+};
 export const RemovedEntry: Story = {
   ...story("removed-entry"),
   name: "Removed entry",

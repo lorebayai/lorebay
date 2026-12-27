@@ -28,11 +28,11 @@ use super::request_routing::{
     caller_error, lock_caller, lock_caller_for_people_change, lock_request_space,
 };
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
-use super::space_access::tenant_space;
 use super::space_access::{
-    AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+    tenant_space,
 };
-use super::space_state::{SpaceEntry, open_space};
+use super::space_state::{HeldRequest, SpaceEntry, open_space};
 use super::spaces::space_address;
 use super::stored::stored_time;
 use super::stored::{require_stored_id, stored_id};
@@ -51,9 +51,10 @@ use crate::repository::{
     SpaceSlugRepository, TaskRepository,
 };
 use crate::{
-    ActorChannel, CallContext, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState,
-    RequestAudience, RequestForm, RequestWordClass, ServerWordPlace, ServerWordsInput, TargetKind,
-    TextSanitizer, Write, WriteOperation, WriteSubject, lock_tenant_for_write, space_of_target,
+    ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
+    LibraryState, RequestAudience, RequestForm, RequestWordClass, ServerWordPlace,
+    ServerWordsInput, TargetKind, TextSanitizer, Write, WriteOperation, WriteSubject,
+    lock_tenant_for_write, space_of_target,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -145,6 +146,13 @@ pub struct AskControlOperation {
     pub arguments: Map<String, Value>,
 }
 
+impl AskControlOperation {
+    /// Whether only a person asks for this, so that any member's agent is refused.
+    pub fn is_person_only(&self) -> bool {
+        control_operations::is_person_only(&self.operation)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AskedRequest {
@@ -217,6 +225,7 @@ pub async fn ask_request(
         .as_deref()
         .map_or(CallTarget::None, CallTarget::Space);
     write.begin_operation(caller, operation, target).await??;
+    carry_kind(write, caller, &input).await?;
     let (mut row, task) = match input.space.as_deref() {
         Some(space) => {
             opening(
@@ -325,12 +334,14 @@ pub async fn offer_task(
         "planned" => {}
         _ => return Err(TaskAccessError::StateInvalid(task.state).into()),
     }
-    let offered_again = message!(
-        messages,
-        "core-offer-reason-offered-again",
-        task = MessageValue::Text(task_key.clone())
-    )
-    .english();
+    let offered_again = crate::StoredReason::coded(
+        "request_withdrawn.offered_again",
+        message!(
+            messages,
+            "request-withdrawn-offered-again",
+            task = MessageValue::Text(task_key.clone())
+        ),
+    );
     end_offers(write, caller, &task, ("offered_again", &offered_again)).await?;
     let space_id = authorized.space.id.to_string();
     let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
@@ -501,6 +512,9 @@ pub async fn ask_control_operation(
     input: AskControlOperation,
 ) -> Result<AskedRequest, PersonRequestError> {
     caller.agent()?;
+    if input.is_person_only() {
+        return refuse_person_only(write, caller, space).await;
+    }
     let control = control_operations::asked(&input.operation)?;
     // Entitlements answers once, after the arguments are resolved.
     let unresolved = WriteSubject::ControlOperation {
@@ -515,6 +529,7 @@ pub async fn ask_control_operation(
             Some(unresolved),
         )
         .await??;
+    control.refuse_asker(write, caller, space).await?;
     if control.operation() == WriteOperation::DeleteFile {
         crate::lock_tenant_for_write(write.transaction(), &caller.tenant_id)
             .await
@@ -527,6 +542,24 @@ pub async fn ask_control_operation(
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let (row, cleaner) = control_approval(write, caller, (control, &authorized), input).await?;
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
+}
+
+/// Judges the space first: an archived one gives its own refusal.
+async fn refuse_person_only(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<AskedRequest, PersonRequestError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::AskApproval,
+            CallTarget::Space(space),
+        )
+        .await??;
+    // Any member hears that only a person asks this, as their direct call does.
+    lock_request_space(write, caller, space, READ_ROLES).await?;
+    Err(CallerError::PersonRequired.into())
 }
 
 async fn control_approval(
@@ -547,6 +580,9 @@ async fn control_approval(
     // Before `resolve` looks anyone up: a person without the right learns nothing of whom they name.
     let approver =
         control_operations::authorize(write, control, &person, (space_id, &asked)).await?;
+    let settings = write.state().settings();
+    let held = HeldRequest::of(settings, Some(control.name()), Some(&asked), None);
+    write.carry_request(space_id, held);
     open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let ask = ResolveAsk::builder()
         .tenant_kind(caller.tenant_kind)
@@ -1208,6 +1244,20 @@ fn clean_options(
     }
     options.sort_by_key(|option| !option.recommended);
     Ok(options.into_iter().map(|option| serde_json::json!({"id": Uuid::now_v7(), "label": option.label, "recommended": option.recommended})).collect())
+}
+
+/// Carries a kind that lifts holds to its space, before the ask opens it.
+async fn carry_kind(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: &AskHostRequest,
+) -> Result<(), PersonRequestError> {
+    let held = HeldRequest::of(write.state().settings(), None, None, Some(&input.kind));
+    if let Some(space) = input.space.as_deref().filter(|_| held.is_some()) {
+        let (space, _) = tenant_space(write.transaction(), caller, space).await?;
+        write.carry_request(space.id, held);
+    }
+    Ok(())
 }
 
 async fn open_ask(

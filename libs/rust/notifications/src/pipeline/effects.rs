@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_core::HandlerFailure;
 use sea_orm::{DatabaseTransaction, Set};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::batching::{BatchIntent, BatchIntentKind, BatchMoment};
@@ -23,7 +24,7 @@ use crate::{
     UpdateKind,
 };
 
-use super::{Kept, PreparedUpdate, Recipient};
+use super::{Kept, PreparedView, Recipient};
 
 /// Where a notice's email goes; `DeliveryEffects::address` holds a read address.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,6 +37,8 @@ pub(super) enum Destination {
     Record,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct DeliveryEffects {
     pub(super) destination: Destination,
     pub(super) address: Option<String>,
@@ -140,7 +143,7 @@ impl DeliveryEffects {
 
     fn intent<'a>(
         &'a self,
-        update: &'a PreparedUpdate,
+        update: &'a PreparedView,
         recipient: &Recipient,
         purpose: &'a str,
     ) -> PendingIntent<'a> {
@@ -169,9 +172,9 @@ impl DeliveryEffects {
 
 pub(super) async fn write_deliveries(
     transaction: &DatabaseTransaction,
-    update: &PreparedUpdate,
+    update: &PreparedView,
     kept: &Kept,
-    preferences: &HashMap<Uuid, NotificationPreferences>,
+    (preferences, identical): (&HashMap<Uuid, NotificationPreferences>, &HashSet<Uuid>),
     (now, emails): (DateTime<Utc>, &EmailSettings),
 ) -> Result<()> {
     let delivery = &update.delivery;
@@ -198,7 +201,7 @@ pub(super) async fn write_deliveries(
                 .filter(|recipient| {
                     recipient
                         .person_id
-                        .is_none_or(|person| !update.identical.contains(&person))
+                        .is_none_or(|person| !identical.contains(&person))
                 })
                 .collect();
             batch_intents(transaction, update, &recipients, emails, now).await?
@@ -216,7 +219,7 @@ pub(super) async fn write_deliveries(
 
 pub(super) async fn write_relay_items<'a>(
     transaction: &DatabaseTransaction,
-    update: &PreparedUpdate,
+    update: &PreparedView,
     recipients: impl Iterator<Item = &'a Recipient> + 'a,
     zones: &HashMap<Uuid, TimeZone>,
 ) -> Result<()> {
@@ -257,7 +260,7 @@ pub(super) async fn write_relay_items<'a>(
     Ok(())
 }
 
-impl PreparedUpdate {
+impl PreparedView {
     pub(super) fn relay_people<'a>(
         &self,
         recipients: impl Iterator<Item = &'a Recipient> + 'a,
@@ -306,7 +309,7 @@ async fn held_answers(
 }
 
 fn event_intent(
-    update: &PreparedUpdate,
+    update: &PreparedView,
     recipient: &Recipient,
     purpose: &str,
     emails: &EmailSettings,
@@ -336,7 +339,7 @@ fn event_intent(
 
 async fn batch_intents(
     transaction: &DatabaseTransaction,
-    update: &PreparedUpdate,
+    update: &PreparedView,
     recipients: &[&Recipient],
     emails: &EmailSettings,
     now: DateTime<Utc>,
@@ -386,7 +389,7 @@ async fn batch_intents(
 }
 
 fn batch_intent(
-    update: &PreparedUpdate,
+    update: &PreparedView,
     recipient: &Recipient,
     intent: BatchIntent,
     batch: &BatchMoment<'_>,

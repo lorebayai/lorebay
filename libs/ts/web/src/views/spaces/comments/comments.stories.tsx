@@ -1,3 +1,5 @@
+import { Button } from "@lorebay/ui/button";
+import { useState } from "react";
 import { routePath } from "../../../routes";
 import { trackClipboardRefusal } from "../../../sample/story-clipboard";
 import { sampleBases } from "../../../sample/ways-in";
@@ -5,9 +7,11 @@ import { CommentsStory } from "../../../sample/comments-story";
 import {
   commentExamples,
   sampleSecret,
+  useCommentsStory,
   type CommentHost,
   type CommentScenario,
 } from "../../../sample/comments";
+import { CommentsPanel } from "./comments-panel";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 
@@ -940,5 +944,98 @@ export const EntryCommentsCopyRefused: Story = {
     await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
       expected,
     );
+  },
+};
+
+function WriteEndedPanelStory({ mode }: { mode: "composer" | "edit" }) {
+  const { record } = useCommentsStory("entry", "populated", 2, 2);
+  const [locked, setLocked] = useState(false);
+  const scopedRecord = {
+    ...record,
+    recordId: `${record.recordId}:write-ended-${mode}`,
+    onSend: locked ? undefined : record.onSend,
+    onEdit: locked ? undefined : record.onEdit,
+    onDelete: locked ? undefined : record.onDelete,
+    readOnlyReason: locked
+      ? "This space is archived. You can read along."
+      : undefined,
+  };
+  return (
+    <div>
+      <Button
+        type="button"
+        onClick={() => {
+          setLocked((current) => !current);
+        }}
+      >
+        {locked ? "Restore writing" : "Archive space"}
+      </Button>
+      <CommentsPanel record={scopedRecord} layout="entry" phone={false} />
+    </div>
+  );
+}
+
+export const EntryWriteEndedComposer: Story = {
+  name: "Entry composer kept when writing ends",
+  render: () => <WriteEndedPanelStory mode="composer" />,
+  play: async ({ canvasElement, userEvent }) => {
+    const scope = within(canvasElement);
+    const draft = "Reply kept in storage while archived.";
+    const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Add a comment",
+    });
+    await userEvent.click(field);
+    await userEvent.paste(draft);
+    await userEvent.click(scope.getByRole("button", { name: "Archive space" }));
+    const locked = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Add a comment",
+    });
+    await expect(locked).toHaveValue(draft);
+    await expect(
+      scope.getByText("This space is archived. You can read along."),
+    ).toBeVisible();
+    await expect(
+      scope.getByRole("button", { name: "Post comment" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(
+      scope.getByRole("button", { name: "Restore writing" }),
+    );
+    await userEvent.click(scope.getByRole("button", { name: "Post comment" }));
+    await expect(await scope.findByText(draft)).toBeVisible();
+  },
+};
+
+export const EntryWriteEndedEdit: Story = {
+  name: "Entry edit kept when writing ends",
+  render: () => <WriteEndedPanelStory mode="edit" />,
+  play: async ({ canvasElement, userEvent }) => {
+    const scope = within(canvasElement);
+    const draft = "Edited comment kept while archived.";
+    const [edit] = await scope.findAllByRole("button", { name: /^Edit$/u });
+    if (!edit) throw new Error("Edit button missing");
+    await userEvent.click(edit);
+    const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit your comment",
+    });
+    await userEvent.clear(field);
+    await userEvent.paste(draft);
+    await userEvent.click(scope.getByRole("button", { name: "Archive space" }));
+    const locked = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit your comment",
+    });
+    await expect(locked).toHaveValue(draft);
+    const form = locked.closest("form");
+    if (!form) throw new Error("Comment edit form missing");
+    await expect(
+      within(form).getByText("This space is archived. You can read along."),
+    ).toBeVisible();
+    await expect(
+      within(form).getByRole("button", { name: "Save" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(
+      scope.getByRole("button", { name: "Restore writing" }),
+    );
+    await userEvent.click(scope.getByRole("button", { name: "Save" }));
+    await expect(await scope.findByText(draft)).toBeVisible();
   },
 };

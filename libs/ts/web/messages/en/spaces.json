@@ -102,7 +102,15 @@
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
     "pageUnavailable": "This page is unavailable."
   },
+  "archiveBanner": {
+    "archived": "Archived",
+    "by": "Archived by <actor>{by}</actor>",
+    "dated": "Archived · <when>{date}</when>",
+    "credited": "Archived by <actor>{by}</actor> · <when>{date}</when>",
+    "restore": "Restore"
+  },
   "namespace": {
+    "restored": "{name} was restored.",
     "loadError": "Your spaces couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page.",
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
     "joined": "You joined {name}.",

@@ -22,6 +22,7 @@ use super::request_routing::{caller_error, lock_control_caller};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space_membership, tenant_space,
 };
+use super::space_archive::ArchiveControl;
 use super::space_layout::require_lead;
 use super::spaces::{
     CHANGE_ROLES, SpaceAdders, SpaceChangeArguments, SpaceChanges, SpaceError, SpaceVisibility,
@@ -47,6 +48,16 @@ pub(super) trait ControlOperation: Send + Sync {
 
     /// The words after "asks Sam to approve"; `member` names whom the change is about, if anyone.
     fn asks(&self, space: &str, member: &str, arguments: &Value) -> String;
+
+    /// Refuses an asking agent whose refusal must say more than the roles that ask do.
+    fn refuse_asker<'a>(
+        &'a self,
+        _write: &'a Write<'_>,
+        _caller: &'a Caller,
+        _space: &'a str,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        ready(Ok(())).boxed()
+    }
 
     /// Turns the references an ask carries into IDs, with the operation's refusals that need no lock.
     fn resolve<'a>(
@@ -158,7 +169,7 @@ pub(super) enum Verdict {
     /// The change can never be made, so approving withdraws the request.
     Gone {
         cause: &'static str,
-        words: String,
+        words: crate::StoredReason,
     },
     Ready(Option<OwnSubject>),
     /// A refusal the change's own call makes before it asks the server's limits.
@@ -169,14 +180,17 @@ pub(super) enum Verdict {
 pub(super) enum Prepared {
     Change(&'static dyn ControlOperation, Caller),
     Nothing,
-    Withdraw { cause: &'static str, words: String },
+    Withdraw {
+        cause: &'static str,
+        words: crate::StoredReason,
+    },
 }
 
 struct ChangeSpace;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NoArguments {}
+pub(super) struct NoArguments {}
 
 struct RotateJoinCode;
 
@@ -318,7 +332,7 @@ impl ControlOperation for RotateJoinCode {
     }
 }
 
-static OPERATIONS: [&dyn ControlOperation; 7] = [
+static OPERATIONS: [&dyn ControlOperation; 8] = [
     &ChangeSpace,
     &DeleteFile,
     &RotateJoinCode,
@@ -326,11 +340,17 @@ static OPERATIONS: [&dyn ControlOperation; 7] = [
     &MemberChange::Change,
     &MemberChange::Remove,
     &LeaveSpace,
+    &ArchiveControl,
 ];
+
+/// Whether only a person asks for the named operation, so an agent's ask raises nothing.
+pub(super) fn is_person_only(name: &str) -> bool {
+    matches!(name, "delete_space" | "restore_space")
+}
 
 /// The operation an ask names; one only a person makes, or an unknown one, raises nothing.
 pub(super) fn asked(name: &str) -> Result<&'static dyn ControlOperation, PersonRequestError> {
-    if matches!(name, "delete_space" | "restore_space") {
+    if is_person_only(name) {
         return Err(CallerError::PersonRequired.into());
     }
     find(name).ok_or_else(|| {
