@@ -44,6 +44,7 @@ export type FileRecord = {
   newerCopy?: { number: number; href: string };
   versionOne?: string;
   summary: string;
+  addedBy?: string;
   place?: string;
   mark?: FileMark;
   hiddenRun?: { label: string; words: string };
@@ -146,6 +147,14 @@ export function fileWarning(t: Translate, file: FileRecord) {
   )
     return t("web.tasks.taskPage.notScannedForSecrets");
   return undefined;
+}
+
+export function fileSummary(t: Translate, file: FileRecord) {
+  return file.addedBy
+    ? t("web.tasks.taskPage.fileAddedBy", {
+        name: `\u2068${file.addedBy}\u2069`,
+      })
+    : file.summary;
 }
 
 export function atVersion(file: FileRecord, version: number): FileRecord {

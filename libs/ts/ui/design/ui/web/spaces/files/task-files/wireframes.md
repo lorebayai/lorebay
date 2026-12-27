@@ -16,6 +16,13 @@ Phone ·
 Restored copy ·
 Restored copy on a phone.
 
+## A file added by a person
+
+A file a person added appears under Supporting, with their name on the row.
+It is part of the task's files and stays outside its result.
+
+Stories: A file added by a person · A file added by a person on a phone.
+
 ## A task's drafts
 
 The Working block shows the result so far as a draft file row.

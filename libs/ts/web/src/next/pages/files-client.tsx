@@ -715,7 +715,7 @@ export function FilesClient({
         const description = [
           workState(t, file.state, true),
           task.title,
-          file.agent_name,
+          file.added_by?.name ?? file.agent_name,
           file.link ? linkHost(file.link.address) : undefined,
         ]
           .filter(Boolean)

@@ -11,6 +11,7 @@ import { fileDownload } from "./file-download";
 import {
   fileMarkLabel,
   fileMarkTone,
+  fileSummary,
   fileWarning,
   versionText,
   type FileRecord,
@@ -58,7 +59,7 @@ function fileLine(
       ? versionText(t, file)
       : undefined,
     file.size === undefined ? undefined : formats(locale).size(file.size),
-    file.summary,
+    fileSummary(t, file),
   ]
     .filter(Boolean)
     .join(" · ");
