@@ -15,10 +15,6 @@
   "topLevel": "Top level",
   "position": "{position} of {total}",
   "ruleUnapprovable": "Rule changes can't be approved here yet. You can still decline this one.",
-  "channel": {
-    "note": "{channel, select, web {On the web} stepUp {On the step-up page} stepUpTool {On the step-up page, opened from {tool}} cli {On the CLI} cliDevice {On the CLI ({device})} chatRelay {In chat, relayed by {agent} ({vendor})} cliRelay {Relayed by {agent} ({vendor})} other {{custom}}}",
-    "noteWithMark": "{how} · {mark}"
-  },
   "refusal": {
     "viewerChanged": "Your signed-in account changed. Reload the page to continue.",
     "unavailable": "Knowledge is unavailable.",
@@ -150,13 +146,5 @@
     "emptyLine": "Knowledge changes your agents propose show up here for your review.",
     "otherWaits": "{count, plural, one {# change waiting on other people} other {# changes waiting on other people}}",
     "hiddenRules": "{count, plural, one {# Rule change waiting. An owner or admin decides it.} other {# Rule changes waiting. An owner or admin decides them.}}"
-  },
-  "server": {
-    "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} not_true {Not true} other {Wrong place}}",
-    "duplicateOf": "Duplicate of {target}",
-    "taskEnded": "{hasKey, select, yes {{key} ended.} other {Task ended.}}",
-    "unknownCause": "This request was withdrawn.",
-    "reviewChanges": "Review changes",
-    "movesToLeaf": "Moves to {folder} / {leaf}."
   }
 }
