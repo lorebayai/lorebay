@@ -66,7 +66,11 @@ impl AccountInbound {
         }
     }
 
-    async fn has_discardable_pending(&self, address: &str, key: &str) -> Result<bool, InboundError> {
+    async fn has_discardable_pending(
+        &self,
+        address: &str,
+        key: &str,
+    ) -> Result<bool, InboundError> {
         let read = self.state.database.connection().begin().await?;
         let pending = AccountRepository::builder()
             .connection(&read)

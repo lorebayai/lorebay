@@ -594,9 +594,7 @@ async fn setup_link_confirmation_works_when_sign_up_surface_is_off() {
     let resent = code(&server.mail(2).await);
     missing(server.confirm(&first)).await;
     answer(server.confirm(&resent), StatusCode::CREATED).await;
-    server
-        .password(EMAIL, PASSWORD, StatusCode::CREATED)
-        .await;
+    server.password(EMAIL, PASSWORD, StatusCode::CREATED).await;
     server.close().await;
 }
 
