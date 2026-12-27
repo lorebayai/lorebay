@@ -254,6 +254,14 @@ export const LongNamesOnAPhone: Story = {
 export const NoAgentsYet: Story = {
   name: "No agents yet",
   args: { items: [] },
+  tags: ["rtl"],
+};
+
+export const NoAgentsYetPhone: Story = {
+  name: "No agents yet on a phone",
+  args: { items: [], phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  tags: ["rtl"],
 };
 
 export const LongNames: Story = {

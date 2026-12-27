@@ -299,6 +299,25 @@
   font: var(--type-headline-sm);
 }
 
+/* The connect card and cards with numbered steps keep their own layout. */
+.workspace[data-empty] .header,
+.workspace[data-empty]:not([data-phone]) .setupActions {
+  justify-content: center;
+}
+
+.workspace[data-empty] .main > p,
+.workspace[data-empty] .setupCard {
+  text-align: center;
+}
+
+.workspace[data-empty] .setup > a {
+  justify-self: center;
+}
+
+.workspace[data-phone][data-empty] button.createSpace {
+  justify-self: stretch;
+}
+
 .loadingRow {
   display: grid;
   grid-template-columns: var(--space-control-lg) minmax(0, 1fr) minmax(0, 72px);
