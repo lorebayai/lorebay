@@ -1,4 +1,3 @@
-use super::*;
 use jsonwebtoken::dangerous::insecure_decode_claims;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AskControlOperation, LibrarySettings, NewSpace,
@@ -7,6 +6,8 @@ use lorebay_core::{
 };
 use lorebay_storage::{ErasureRecord, ErasureRegistry};
 use sea_orm::DatabaseTransaction;
+
+use super::*;
 
 struct FailingJournal {
     registry: ErasureRegistry,
