@@ -22,10 +22,10 @@ import {
   type readSpace,
   readSpaceAddress,
 } from "../../server/space";
-import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { guardedRead } from "../pages/read-guard";
 import { JoinSpaceClient } from "../pages/join-space-client";
 import { directorySpace } from "../pages/namespace-projection";
+import { PageFailure } from "../pages/page-failure";
 import { redirectToCurrentSpace } from "../pages/space-page";
 import { withAreas } from "../messages";
 import { DrawnNamespace, DrawnSpace } from "./current-namespace";
@@ -120,13 +120,7 @@ async function SpaceLayout({
     return undefined;
   });
   if (result.kind === "failed") {
-    return (
-      <AddressStateView
-        state="error"
-        detail={result.detail}
-        retryHref={new URL(parsed.pathname + parsed.search, base.origin).href}
-      />
-    );
+    return <PageFailure detail={result.detail} />;
   }
   const read = result.value;
   // Outside every loading boundary, so Next answers an HTTP redirect and the document loads once.

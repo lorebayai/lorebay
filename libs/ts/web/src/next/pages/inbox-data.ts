@@ -354,7 +354,7 @@ export async function readOlderInbox(
 
 export const requestAddress = z.object({
   id: z.uuidv7(),
-  space: z.object({ id: z.uuidv7(), slug: filter }).nullable(),
+  space: z.object({ id: z.uuidv7(), slug: filter.optional() }).nullable(),
 });
 export type InboxRequestAddress = z.output<typeof requestAddress>;
 

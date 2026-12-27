@@ -448,6 +448,9 @@ function InboxContent(projection: InboxViewProps) {
       window.removeEventListener("beforeunload", ask);
     };
   }, [holdDraft]);
+  const [seenCleared, setSeenCleared] = useState<
+    Readonly<Record<string, number>>
+  >({});
   // Clear a draft only once this page's own answer landed; a held pick can still be undone.
   const spent = Object.keys(written).filter((id) => {
     const draft = written[id];
@@ -457,11 +460,21 @@ function InboxContent(projection: InboxViewProps) {
       sent && (sent.text === undefined || sent.text === draft.trim()),
     );
   });
-  const clearedDrafts = projection.clearedDraftIds?.filter(
-    (id) => id in written,
-  );
-  if (spent.length || clearedDrafts?.length) {
-    const drop = new Set([...spent, ...(clearedDrafts ?? [])]);
+  const clearedEntries = projection.clearedDrafts
+    ? Object.entries(projection.clearedDrafts).filter(
+        ([id, token]) => (seenCleared[id] ?? 0) < token,
+      )
+    : [];
+  if (clearedEntries.length)
+    setSeenCleared((prior) => ({
+      ...prior,
+      ...Object.fromEntries(clearedEntries),
+    }));
+  const clearedIds = clearedEntries
+    .map(([id]) => id)
+    .filter((id) => id in written);
+  if (spent.length || clearedIds.length) {
+    const drop = new Set([...spent, ...clearedIds]);
     setWritten((prior) =>
       Object.fromEntries(Object.entries(prior).filter(([id]) => !drop.has(id))),
     );
@@ -1658,6 +1671,7 @@ function InboxContent(projection: InboxViewProps) {
                 ) : (
                   <>
                     {!allRows.length &&
+                      !pinned &&
                       (hasFilters ? (
                         <NoListMatches
                           onClear={() => {
@@ -1670,7 +1684,7 @@ function InboxContent(projection: InboxViewProps) {
                           line={t("web.catchUp.inbox.nothingHereLine")}
                         />
                       ))}
-                    {(allRows.length > 0 || activeAll || older) && (
+                    {(allRows.length > 0 || activeAll || older || pinned) && (
                       <div
                         ref={answerScope}
                         className={css.split}

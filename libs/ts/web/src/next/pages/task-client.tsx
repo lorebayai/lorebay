@@ -191,15 +191,19 @@ export function TaskClient({
   const [checkedDetailsDecisionId, setCheckedDetailsDecisionId] =
     useState<string>();
   const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
-  const taskDraftOwner: MemoryDraftOwner | undefined = reader
-    ? {
-        viewer: reader,
-        namespaceId,
-        slot: "task",
-        spaceId: scene.spaceId,
-        containerId: first.task_id,
-      }
-    : undefined;
+  const taskDraftOwner = useMemo<MemoryDraftOwner | undefined>(
+    () =>
+      reader
+        ? {
+            viewer: reader,
+            namespaceId,
+            slot: "task",
+            spaceId: scene.spaceId,
+            containerId: first.task_id,
+          }
+        : undefined,
+    [reader, namespaceId, scene.spaceId, first.task_id],
+  );
   const [answerDrafts, setAnswerDrafts] = useState<
     Readonly<Record<string, string>>
   >(() =>
@@ -225,6 +229,12 @@ export function TaskClient({
   const [sentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [heldOptionPicks, setHeldOptionPicks] = useState<
+    Readonly<Record<string, { base: TaskDetail }>>
+  >({});
+  const [finalizedOptionIds, setFinalizedOptionIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const [notMePending, setNotMePending] = useState(false);
   const [notMeError, setNotMeError] = useState<{
     messageKey?: Parameters<Translate>[0];
@@ -447,6 +457,83 @@ export function TaskClient({
     }
     refresh();
   });
+  const finalizeOptionAnswer = (id: string) => {
+    setSentAnswerIds((prior) =>
+      prior.has(id) ? prior : new Set(prior).add(id),
+    );
+    setFinalizedOptionIds((prior) =>
+      prior.has(id) ? prior : new Set(prior).add(id),
+    );
+    setAnswerDrafts((prior) =>
+      id in prior
+        ? Object.fromEntries(
+            Object.entries(prior).filter(([entry]) => entry !== id),
+          )
+        : prior,
+    );
+    setAnswerTitles((prior) =>
+      id in prior
+        ? Object.fromEntries(
+            Object.entries(prior).filter(([entry]) => entry !== id),
+          )
+        : prior,
+    );
+  };
+  const dropHeldOptionPick = (id: string) => {
+    setHeldOptionPicks((prior) =>
+      id in prior
+        ? Object.fromEntries(
+            Object.entries(prior).filter(([entry]) => entry !== id),
+          )
+        : prior,
+    );
+  };
+  const heldOptionEntries = Object.entries(heldOptionPicks);
+  if (heldOptionEntries.length) {
+    const finalizedHeld: string[] = [];
+    const undoneHeld: string[] = [];
+    for (const [id, entry] of heldOptionEntries) {
+      if (first === entry.base) continue;
+      if (initialHolds.some((item) => item.answer.id === id)) continue;
+      const stillInTaskList = task.waiting_requests.some(
+        (item) => item.id === id,
+      );
+      const req = waitingRequests?.[id];
+      if (stillInTaskList && !req) continue;
+      if (stillInTaskList && req?.status === "pending") undoneHeld.push(id);
+      else finalizedHeld.push(id);
+    }
+    if (finalizedHeld.length || undoneHeld.length) {
+      const doneSet = new Set([...finalizedHeld, ...undoneHeld]);
+      setHeldOptionPicks((prior) =>
+        Object.fromEntries(
+          Object.entries(prior).filter(([entry]) => !doneSet.has(entry)),
+        ),
+      );
+      if (finalizedHeld.length) {
+        setSentAnswerIds((prior) => new Set([...prior, ...finalizedHeld]));
+        setFinalizedOptionIds((prior) => new Set([...prior, ...finalizedHeld]));
+        setAnswerDrafts((prior) =>
+          Object.fromEntries(
+            Object.entries(prior).filter(
+              ([entry]) => !finalizedHeld.includes(entry),
+            ),
+          ),
+        );
+        setAnswerTitles((prior) =>
+          Object.fromEntries(
+            Object.entries(prior).filter(
+              ([entry]) => !finalizedHeld.includes(entry),
+            ),
+          ),
+        );
+      }
+    }
+  }
+  useEffect(() => {
+    if (!taskDraftOwner || !finalizedOptionIds.size) return;
+    for (const id of finalizedOptionIds) clearMemoryDraft(taskDraftOwner, id);
+  }, [finalizedOptionIds, taskDraftOwner]);
   const decision = useTaskDecision(
     source,
     canAct,
@@ -455,6 +542,13 @@ export function TaskClient({
     refresh,
     clock.timeZone,
     reader,
+    {
+      onHeld: (id) => {
+        setHeldOptionPicks((prior) => ({ ...prior, [id]: { base: first } }));
+      },
+      onUndone: dropHeldOptionPick,
+      onFinalized: finalizeOptionAnswer,
+    },
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref

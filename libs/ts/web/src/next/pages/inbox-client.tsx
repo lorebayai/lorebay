@@ -119,6 +119,7 @@ import {
   clearMemoryDraft,
   clearMemoryDraftIfMatches,
   clearMemoryInboxSelectionIfMatches,
+  hasMemoryDraft,
   readMemoryDrafts,
   readMemoryInboxSelection,
   writeMemoryDraft,
@@ -539,18 +540,45 @@ export function InboxClient({
     [scope.viewer, scope.namespaceId],
   );
   const [initialWritten] = useState(() => readMemoryDrafts(inboxOwner));
-  const [clearedDraftIds, setClearedDraftIds] = useState<string[]>([]);
-  const [selection, select] = useState(() =>
-    addressedRecord(data, filters.tab, addressed, linked),
-  );
+  const clearedTokenRef = useRef(0);
+  const [clearedDrafts, setClearedDrafts] = useState<
+    Readonly<Record<string, number>>
+  >({});
+  const markDraftCleared = useEffectEvent((id: string) => {
+    clearedTokenRef.current += 1;
+    const token = clearedTokenRef.current;
+    setClearedDrafts((prior) => ({ ...prior, [id]: token }));
+  });
+  const [initialSelection] = useState<{
+    selection?: SelectedRecord;
+    rechecking?: SavedInboxSelection;
+  }>(() => {
+    const saved = readMemoryInboxSelection(scope.viewer, scope.namespaceId);
+    if (
+      saved &&
+      initialWritten[saved.id]?.trim() &&
+      saved.addressed === addressed
+    ) {
+      const matchedSaved = windowItems(data, filters.tab).find(
+        (item) => itemId(item) === saved.id,
+      );
+      if (matchedSaved) {
+        return {
+          selection: {
+            position: { id: saved.id, section: saved.section },
+            source: matchedSaved,
+          },
+        };
+      }
+      return { rechecking: saved };
+    }
+    return {
+      selection: addressedRecord(data, filters.tab, addressed, linked),
+    };
+  });
+  const [selection, select] = useState(initialSelection.selection);
   const [rechecking, setRechecking] = useState<SavedInboxSelection | undefined>(
-    () => {
-      if (addressedRecord(data, filters.tab, addressed, linked))
-        return undefined;
-      const saved = readMemoryInboxSelection(scope.viewer, scope.namespaceId);
-      if (!saved || !initialWritten[saved.id]?.trim()) return undefined;
-      return saved;
-    },
+    initialSelection.rechecking,
   );
   const [recheckError, setRecheckError] = useState<{
     id: string;
@@ -582,6 +610,12 @@ export function InboxClient({
   const [answerSent, setAnswerSent] = useState<
     Readonly<Record<string, { text?: string }>>
   >({});
+  const [heldOptionIds, setHeldOptionIds] = useState<
+    Readonly<Record<string, { origin: InboxData }>>
+  >({});
+  const [finalizedOptionIds, setFinalizedOptionIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const acceptedWrites = useRef(new Set<Accepted>());
   const [preview, setPreview] = useState<Preview>();
   const [goalConsent, setGoalConsent] = useState<GoalConsent>();
@@ -740,9 +774,7 @@ export function InboxClient({
             scope.namespaceId,
             rechecking.id,
           );
-          setClearedDraftIds((prior) =>
-            prior.includes(rechecking.id) ? prior : [...prior, rechecking.id],
-          );
+          markDraftCleared(rechecking.id);
           setRecheckError(undefined);
           setRechecking(undefined);
           return;
@@ -795,11 +827,7 @@ export function InboxClient({
             result.code === "access.denied";
           if (missing && "row" in selected) {
             clearMemoryDraft(inboxOwner, selected.row.id);
-            setClearedDraftIds((prior) =>
-              prior.includes(selected.row.id)
-                ? prior
-                : [...prior, selected.row.id],
-            );
+            markDraftCleared(selected.row.id);
           }
           if (
             missing &&
@@ -924,6 +952,7 @@ export function InboxClient({
     if (changedSelection) {
       setRechecking(undefined);
       setRecheckError(undefined);
+      writeMemoryInboxSelection(scope.viewer, scope.namespaceId, undefined);
       select(addressedRecord(data, wanted.tab, addressed, linked));
     }
     if (wanted.agent || wanted.unread) {
@@ -1000,6 +1029,65 @@ export function InboxClient({
     rerunFocus();
     void refresh(latest.current.filters);
   });
+
+  const heldOptionEntries = Object.entries(heldOptionIds);
+  if (heldOptionEntries.length) {
+    const allRequestRows = [
+      ...(current.waiting?.items ?? []),
+      ...(current.waiting?.also_decide ?? []),
+      ...(current.waiting?.resolved ?? []),
+      ...current.items.flatMap((item) => ("row" in item ? [item.row] : [])),
+    ];
+    const resolvedHeld: string[] = [];
+    const undoneHeld: string[] = [];
+    for (const [id, entry] of heldOptionEntries) {
+      if (localDecision[id]?.held) continue;
+      const row =
+        focusedRequest?.row.id === id
+          ? focusedRequest.row
+          : allRequestRows.find((item) => item.id === id);
+      if (row?.state === "resolved") resolvedHeld.push(id);
+      else if (
+        row?.state === "open" &&
+        row.hold?.state !== "held" &&
+        current !== entry.origin
+      )
+        undoneHeld.push(id);
+    }
+    if (resolvedHeld.length || undoneHeld.length) {
+      const doneSet = new Set([...resolvedHeld, ...undoneHeld]);
+      setHeldOptionIds((before) =>
+        Object.fromEntries(
+          Object.entries(before).filter(([key]) => !doneSet.has(key)),
+        ),
+      );
+      if (resolvedHeld.length) {
+        setFinalizedOptionIds(
+          (before) => new Set([...before, ...resolvedHeld]),
+        );
+        setAnswerSent((before) => ({
+          ...before,
+          ...Object.fromEntries(
+            resolvedHeld.map((id) => [id, { text: undefined }]),
+          ),
+        }));
+      }
+      if (undoneHeld.length) {
+        const undoneSet = new Set(undoneHeld);
+        setAnswerSent((before) =>
+          Object.fromEntries(
+            Object.entries(before).filter(
+              ([key, value]) =>
+                !(undoneSet.has(key) && value.text === undefined),
+            ),
+          ),
+        );
+      }
+    }
+  }
+  useEffect(() => {
+    for (const id of finalizedOptionIds) clearMemoryDraft(inboxOwner, id);
+  }, [finalizedOptionIds, inboxOwner]);
 
   useEffect(() => {
     if (!clockExpiry || !clockRow) return;
@@ -1145,6 +1233,7 @@ export function InboxClient({
       window.history.replaceState(null, "", url);
       setRechecking(undefined);
       setRecheckError(undefined);
+      writeMemoryInboxSelection(scope.viewer, scope.namespaceId, undefined);
       select(undefined);
       void refresh(next, true);
     });
@@ -1633,6 +1722,10 @@ export function InboxClient({
         };
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
+        setHeldOptionIds((before) => ({
+          ...before,
+          [subject.id]: { origin: latest.current.data },
+        }));
       } else {
         if (intent.operation === "answer_request") {
           const sentText = details?.pickedOptionId ? undefined : answer.trim();
@@ -1866,6 +1959,13 @@ export function InboxClient({
         Object.fromEntries(
           Object.entries(before).filter(([id]) => id !== subject.id),
         ),
+      );
+      setHeldOptionIds((before) =>
+        subject.id in before
+          ? Object.fromEntries(
+              Object.entries(before).filter(([id]) => id !== subject.id),
+            )
+          : before,
       );
       setAnswerSent((before) =>
         subject.id in before
@@ -2575,7 +2675,7 @@ export function InboxClient({
       unavailable={closedUnavailable}
       answerSent={answerSent}
       initialWritten={initialWritten}
-      clearedDraftIds={clearedDraftIds}
+      clearedDrafts={clearedDrafts}
       pendingSelection={pendingSelection}
       onDraft={(id, text) => {
         writeMemoryDraft(inboxOwner, id, text);
@@ -2588,15 +2688,14 @@ export function InboxClient({
           if (item && "row" in item) {
             writeMemoryInboxSelection(scope.viewer, scope.namespaceId, {
               id,
-              space: item.row.space
-                ? { id: item.row.space.id, slug: item.row.space.slug }
-                : null,
+              space: item.row.space ? { id: item.row.space.id } : null,
               section:
                 query.tab === "all"
                   ? "all"
                   : item.row.state === "resolved"
                     ? "resolved"
                     : "queue",
+              addressed: lastAddress.current,
             });
           }
         }
@@ -2737,6 +2836,16 @@ export function InboxClient({
         if (!source) return;
         setRechecking(undefined);
         setRecheckError(undefined);
+        if ("row" in source && hasMemoryDraft(inboxOwner, next.id)) {
+          writeMemoryInboxSelection(scope.viewer, scope.namespaceId, {
+            id: next.id,
+            space: source.row.space ? { id: source.row.space.id } : null,
+            section: next.section,
+            addressed: lastAddress.current,
+          });
+        } else {
+          writeMemoryInboxSelection(scope.viewer, scope.namespaceId, undefined);
+        }
         select({ position: next, source });
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);

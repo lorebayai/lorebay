@@ -176,7 +176,7 @@ interface InboxContentProps {
     detail?: string;
     onRetry?: () => void;
   };
-  clearedDraftIds?: readonly string[];
+  clearedDrafts?: Readonly<Record<string, number>>;
   writeRetries?: readonly InboxWriteRetry[];
   /** Why the list on screen is an earlier read. */
   readError?: string;

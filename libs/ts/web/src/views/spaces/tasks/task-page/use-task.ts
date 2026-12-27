@@ -937,6 +937,7 @@ export function useTask(
     ([id, draft]) =>
       draft.text &&
       draft.wasReadOnly &&
+      !sentAnswerIds.has(id) &&
       !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
         ? [{ id, ...draft }]
         : [],

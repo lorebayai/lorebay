@@ -307,15 +307,17 @@ async function targetNavigation(
     space && permissions.has("read_content")
       ? await readAuthorizedSpace(scope.namespaceId, space)
       : null;
-  const scopedMode = space
-    ? host.restrictedTo?.({
-        namespace: { ...namespace, permissions },
-        capabilities: (await readDiscovery()).capabilities,
-        surfaces: released,
-        space,
-        locale: await getLocale(),
-      })
-    : undefined;
+  const spaceSlug = readable?.slug ?? space?.slug;
+  const scopedMode =
+    space && spaceSlug
+      ? host.restrictedTo?.({
+          namespace: { ...namespace, permissions },
+          capabilities: (await readDiscovery()).capabilities,
+          surfaces: released,
+          space: { id: space.id, slug: spaceSlug },
+          locale: await getLocale(),
+        })
+      : undefined;
   const entries = (mode: ReturnType<NavMode> | undefined) =>
     visibleModeEntries(mode, readPageRoutes());
   const namespaceEntries = entries(access.mode);

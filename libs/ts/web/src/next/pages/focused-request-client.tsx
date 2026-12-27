@@ -269,16 +269,29 @@ export function FocusedRequestClient({
     Readonly<Record<string, SettledProposal>>
   >({});
   const latestModel = useRef(model);
+  const lastDraftTargetRef = useRef<
+    { owner: MemoryDraftOwner; id: string } | undefined
+  >(undefined);
   const writeTokenRef = useRef(0);
   useLayoutEffect(() => {
     latestModel.current = model;
-  }, [model]);
+    if (model && viewer) {
+      lastDraftTargetRef.current = {
+        owner: draftOwnerOf(viewer, variant, model),
+        id: model.id,
+      };
+    }
+  }, [model, variant, viewer]);
 
   if (tracked !== model) {
     const previousModel = tracked;
     setTracked(model);
     if (model) {
-      if (lastModelId && lastModelId !== model.id) {
+      if (!lastModelId && viewer) {
+        const saved = readMemoryDrafts(draftOwnerOf(viewer, variant, model));
+        if (Object.keys(saved).length)
+          setDrafts((prior) => ({ ...saved, ...prior }));
+      } else if (lastModelId && lastModelId !== model.id) {
         setBusy(false);
         setError(undefined);
         setErrorCode(undefined);
@@ -316,7 +329,19 @@ export function FocusedRequestClient({
           );
         } else if (!model.hold) {
           setHeldOptionRequestId(undefined);
+          if (
+            acceptedAnswer?.requestId === model.id &&
+            acceptedAnswer.text === undefined
+          )
+            setAcceptedAnswer(undefined);
         }
+      } else if (
+        acceptedAnswer?.requestId === model.id &&
+        acceptedAnswer.text === undefined &&
+        model.status === "pending" &&
+        !model.hold
+      ) {
+        setAcceptedAnswer(undefined);
       }
       if (lastModelId !== model.id) setLastModelId(model.id);
     }
@@ -340,27 +365,12 @@ export function FocusedRequestClient({
     if (!hold) return;
     const timer = setTimeout(() => {
       setHold(undefined);
-      const target = latestModel.current;
-      if (heldOptionRequestId && target && heldOptionRequestId === target.id) {
-        const requestId = heldOptionRequestId;
-        setHeldOptionRequestId(undefined);
-        setAcceptedAnswer({ requestId });
-        if (viewer)
-          clearMemoryDraft(draftOwnerOf(viewer, variant, target), requestId);
-        setDrafts((prior) =>
-          requestId in prior
-            ? Object.fromEntries(
-                Object.entries(prior).filter(([id]) => id !== requestId),
-              )
-            : prior,
-        );
-      }
       refresh();
     }, holdDelay(hold.until));
     return () => {
       clearTimeout(timer);
     };
-  }, [hold, heldOptionRequestId, refresh, variant, viewer]);
+  }, [hold, refresh]);
 
   useEffect(() => {
     if (!notMeHold) return;
@@ -376,14 +386,18 @@ export function FocusedRequestClient({
   const closeDrawer = useCallback(() => {
     writeTokenRef.current++;
     const closingModel = latestModel.current;
+    const closingTarget =
+      closingModel && viewer
+        ? {
+            owner: draftOwnerOf(viewer, variant, closingModel),
+            id: closingModel.id,
+          }
+        : lastDraftTargetRef.current;
     latestModel.current = undefined;
-    if (closingModel) {
-      const closingId = closingModel.id;
-      if (viewer)
-        clearMemoryDraft(
-          draftOwnerOf(viewer, variant, closingModel),
-          closingId,
-        );
+    lastDraftTargetRef.current = undefined;
+    if (closingTarget) {
+      const { owner, id: closingId } = closingTarget;
+      clearMemoryDraft(owner, closingId);
       setDrafts((prior) =>
         closingId in prior
           ? Object.fromEntries(
@@ -608,7 +622,7 @@ export function FocusedRequestClient({
         }
       }
     } finally {
-      if (isCurrent()) setBusy(false);
+      if (writeTokenRef.current === token) setBusy(false);
     }
   }
 

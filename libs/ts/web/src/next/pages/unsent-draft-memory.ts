@@ -18,8 +18,9 @@ export type MemoryDraftEntry = {
 
 export type SavedInboxSelection = {
   id: string;
-  space: { id: string; slug: string } | null;
+  space: { id: string } | null;
   section: "queue" | "resolved" | "all";
+  addressed?: string;
 };
 
 type StoredDraft = {
@@ -111,6 +112,16 @@ export function readMemoryDrafts(
     result[id] = entry.text;
   }
   return result;
+}
+
+export function hasMemoryDraft(
+  owner: MemoryDraftOwner,
+  requestId: string,
+): boolean {
+  const path = currentPath();
+  if (!path) return false;
+  const entry = entries.get(keyOf(owner, requestId));
+  return Boolean(entry && entry.path === path && entry.text.trim());
 }
 
 export function writeMemoryDraft(
