@@ -73,7 +73,7 @@ export function RequestReview({
         changes={changes}
         entries={request.knowledgeEntries}
         targetTitle={request.target.title}
-        asker={request.asker}
+        asker={request.askerLabel ?? request.asker}
         phone={phone}
         openChange={open}
         setOpenChange={setOpen}

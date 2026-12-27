@@ -1,4 +1,5 @@
 import { formats } from "@lorebay/ui/format";
+import { retryAgentPrompt } from "./agent-status";
 import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
@@ -1299,6 +1300,11 @@ export function PeopleAgentsStory({
       myAgentsBand={myAgentsBand}
       myAgentsSetupLine={myAgentsSetupLine}
       agentRefusalEnd={agentRefusalEnd}
+      readRetryPrompt={
+        mode === "failed-and-blocked"
+          ? () => Promise.resolve(retryAgentPrompt)
+          : undefined
+      }
     />
   );
   const framed = me.linksToMe(

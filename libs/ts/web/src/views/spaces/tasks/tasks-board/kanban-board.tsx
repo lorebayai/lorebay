@@ -1,10 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Card } from "@lorebay/ui/card";
+import { useFormats } from "@lorebay/ui/format";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import type { Translate } from "@lorebay/ui/messages";
 import { Tile } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ChevronLeft, ChevronRight, Ellipsis, Target } from "lucide-react";
@@ -20,9 +23,12 @@ import {
 } from "react";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Agent, Face } from "@lorebay/ui/space-list";
-import { isWaitingOnReader } from "../tasks-list/task-appearance";
 import {
-  groupNames,
+  isWaitingOnReader,
+  taskStatusLabel,
+} from "../tasks-list/task-appearance";
+import {
+  groupLabel,
   resultKind,
   type Task,
 } from "../tasks-list/tasks-list-model";
@@ -86,7 +92,9 @@ function isFoldable(id: string | undefined): id is Foldable {
   return id === "planned" || id === "done";
 }
 
-function oldestReview(tasks: readonly Task[]) {
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
+function oldestReview(t: Translate, tasks: readonly Task[]) {
   const age = Math.max(0, ...tasks.map((task) => task.minutes ?? 0));
   if (age < 1) return;
   const [count, unit] =
@@ -95,7 +103,7 @@ function oldestReview(tasks: readonly Task[]) {
       : age >= 60
         ? [Math.floor(age / 60), "hour"]
         : [age, "minute"];
-  return `oldest ${String(count)} ${unit}${count === 1 ? "" : "s"}`;
+  return t("web.tasks.board.oldestReview", { unit, count });
 }
 
 function ColumnMark({
@@ -109,7 +117,8 @@ function ColumnMark({
   currentReader: string;
   currentReaderId?: string;
 }) {
-  if (column.agent) return <Agent name={column.agent} />;
+  if (column.agent)
+    return <Agent name={column.agent} {...column.tasks[0]?.agentInfo} />;
   if (groupBy === "goal") {
     return column.id.toLowerCase() === "unfiled" ? null : (
       <Target className={css.goalMark} size={16} aria-hidden="true" />
@@ -142,14 +151,18 @@ export function CardAgent({
     agent?.tint === 2 ? "tint-2" : agent?.tint === 3 ? "tint-3" : "tint-1";
   return (
     <span className={css.cardAgent}>
-      <Tile size="sm" tone={tone} letter={Array.from(name)[0] ?? "?"} />
+      <Tile
+        size="sm"
+        tone={tone}
+        letter={Array.from(agent?.bareName ?? name)[0] ?? "?"}
+      />
       <span className={css.agentName} dir="auto">
         {name}
       </span>
       {agent?.harness && (
         <HarnessLogo
           harness={agent.harness}
-          namedBy={name}
+          namedBy={agent.bareName ?? name}
           presentation="nested"
         />
       )}
@@ -157,24 +170,23 @@ export function CardAgent({
   );
 }
 
-function cardStatus(task: Task) {
+function cardStatus(t: Translate, task: Task) {
   switch (task.status) {
     case "failed":
-      return "Failed";
+      return taskStatusLabel(t, "failed");
     case "quiet":
       return task.reason;
     case "returned":
-      return "Returned";
+      return taskStatusLabel(t, "returned");
   }
 }
 
-function pullNote(task: Task) {
-  if (task.group === "waiting")
-    return "Moves when the last request is answered";
-  if (task.group === "review") return "Moves when its reviewer decides";
-  if (task.group === "done") return "This task is done";
-  if (task.status === "failed") return "Retry opens a new task";
-  return `Moves when ${task.agent} reports`;
+function pullNote(t: Translate, task: Task) {
+  if (task.group === "waiting") return t("web.tasks.board.pullWaiting");
+  if (task.group === "review") return t("web.tasks.board.pullReview");
+  if (task.group === "done") return t("web.tasks.board.pullDone");
+  if (task.status === "failed") return t("web.tasks.board.pullFailed");
+  return t("web.tasks.board.pullAgent", { agent: isolate(task.agent) });
 }
 
 function TaskCard({
@@ -206,12 +218,14 @@ function TaskCard({
   onOpen: KanbanBoardProps["onOpen"];
   onDecision: KanbanBoardProps["onDecision"];
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const openRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const waiting = task.group === "waiting";
   const title = waiting ? (task.ask ?? task.reason) : task.title;
-  const status = showStatus ? cardStatus(task) : undefined;
+  const status = showStatus ? cardStatus(t, task) : undefined;
   const detail = waiting
     ? task.title
     : task.group === "done"
@@ -226,7 +240,7 @@ function TaskCard({
 
   return (
     <li
-      {...drag.cardProps(task.key, canReview, pullNote(task))}
+      {...drag.cardProps(task.key, canReview, pullNote(t, task))}
       className={css.cardItem}
       data-settled={settled || undefined}
       data-menu-open={menuOpen || undefined}
@@ -240,7 +254,10 @@ function TaskCard({
         aria-current={selected || undefined}
         aria-keyshortcuts={canReview ? "Shift+F10" : undefined}
         tabIndex={tabIndex}
-        title={`${task.key} · ${title}`}
+        title={t("web.tasks.board.cardTitle", {
+          key: isolate(task.key),
+          title: isolate(title),
+        })}
         onFocus={onFocus}
         onClick={() => {
           onOpen(task.key, openRef.current ?? undefined);
@@ -314,7 +331,7 @@ function TaskCard({
           {waiter && (
             <span className={css.waiter}>
               {isWaitingOnReader(task, currentReader, currentReaderId) ? (
-                "You"
+                t("web.tasks.board.you")
               ) : (
                 <Face name={waiter} size="sm" />
               )}
@@ -331,7 +348,11 @@ function TaskCard({
             {blockedNote}
           </span>
         )}
-        {unseen && <VisuallyHidden>Changed since you looked</VisuallyHidden>}
+        {unseen && (
+          <VisuallyHidden>
+            {t("web.tasks.board.changedSinceLooked")}
+          </VisuallyHidden>
+        )}
       </Card>
       {canReview && version !== undefined && (
         <div className={css.cardMenu} data-drag-ignore>
@@ -343,14 +364,16 @@ function TaskCard({
                 <IconButton
                   className={css.menuButton}
                   icon={Ellipsis}
-                  label={`Review actions for ${task.title}`}
+                  label={t("web.tasks.board.reviewActionsFor", {
+                    title: isolate(task.title),
+                  })}
                 />
               }
             />
             <MenuContent
               align="end"
               variant="compact"
-              aria-label="Review actions"
+              aria-label={t("web.tasks.board.reviewActions")}
             >
               {task.mayAccept && (
                 <MenuItem
@@ -363,7 +386,9 @@ function TaskCard({
                     );
                   }}
                 >
-                  Accept version {version}
+                  {t("web.tasks.board.acceptVersion", {
+                    version: format.number(version, { useGrouping: false }),
+                  })}
                 </MenuItem>
               )}
               <MenuItem
@@ -376,7 +401,7 @@ function TaskCard({
                   );
                 }}
               >
-                Request changes
+                {t("web.tasks.board.requestChanges")}
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -425,6 +450,8 @@ function Lane({
   onFold?: () => void;
   dragVersion?: number;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const bodyRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(pageSize);
   const [doneExpanded, setDoneExpanded] = useState(false);
@@ -446,11 +473,16 @@ function Lane({
   const dragLabel =
     drag.active && target && drag.canTarget(target)
       ? target === "done"
-        ? `Accept version ${String(dragVersion ?? "")}`
-        : "Request changes"
+        ? t("web.tasks.board.acceptVersion", {
+            version:
+              dragVersion === undefined
+                ? ""
+                : format.number(dragVersion, { useGrouping: false }),
+          })
+        : t("web.tasks.board.requestChanges")
       : undefined;
   const oldest =
-    column.id === "review" ? oldestReview(column.tasks) : undefined;
+    column.id === "review" ? oldestReview(t, column.tasks) : undefined;
   const moreDone = previewDone ? column.tasks.length - donePreview : 0;
   const shownTasks = column.tasks.slice(0, visibleCount);
   const sections =
@@ -544,13 +576,17 @@ function Lane({
             className={css.foldedButton}
             onClick={onFold}
             aria-expanded="false"
-            title={`Expand ${column.label}`}
+            title={t("web.tasks.board.expandColumn", {
+              name: isolate(column.label),
+            })}
           >
             {mark}
             <span className={css.foldedLabel} dir="auto">
               {column.label}
             </span>
-            <span className={css.count}>{column.tasks.length}</span>
+            <span className={css.count}>
+              {format.number(column.tasks.length)}
+            </span>
             <Icon icon={ChevronRight} />
           </button>
         </h2>
@@ -568,9 +604,11 @@ function Lane({
                 <span className={css.headingFacts}>
                   <span
                     className={css.count}
-                    aria-label={`${String(column.tasks.length)} tasks`}
+                    aria-label={t("web.tasks.board.columnTaskCount", {
+                      count: column.tasks.length,
+                    })}
                   >
-                    {column.tasks.length}
+                    {format.number(column.tasks.length)}
                   </span>
                   {oldest && <span className={css.oldest}>{oldest}</span>}
                 </span>
@@ -579,7 +617,9 @@ function Lane({
                 <button
                   type="button"
                   className={css.foldButton}
-                  aria-label={`Fold ${column.label}`}
+                  aria-label={t("web.tasks.board.foldColumn", {
+                    name: isolate(column.label),
+                  })}
                   aria-expanded="true"
                   onClick={onFold}
                 >
@@ -600,8 +640,10 @@ function Lane({
                   .map(({ group, count, tasks }) => (
                     <div className={css.subgroup} key={group}>
                       <h3 className={css.subgroupHeading}>
-                        {groupNames[group]}{" "}
-                        <span className={css.count}>{count}</span>
+                        {groupLabel(t, group)}{" "}
+                        <span className={css.count}>
+                          {format.number(count)}
+                        </span>
                       </h3>
                       {renderCards(tasks, group !== "returned")}
                     </div>
@@ -616,7 +658,7 @@ function Lane({
                   setDoneExpanded(true);
                 }}
               >
-                {moreDone} more
+                {t("web.tasks.board.moreCount", { count: moreDone })}
                 <Icon icon={ChevronRight} />
               </button>
             )}
@@ -716,6 +758,7 @@ export function KanbanBoard({
   canReview,
   settledId,
 }: KanbanBoardProps) {
+  const t = useTranslations();
   const id = useId();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const positioned = useRef("");
@@ -1036,7 +1079,7 @@ export function KanbanBoard({
   return (
     <section
       className={css.board}
-      aria-label="Tasks board"
+      aria-label={t("web.tasks.board.label")}
       style={fitWidth === undefined ? undefined : { inlineSize: fitWidth }}
       data-panel-open={fit ? "" : undefined}
     >
@@ -1106,7 +1149,9 @@ export function KanbanBoard({
                 type="button"
                 onClick={onShowCanceled}
               >
-                <bdi>{canceledCount} canceled</bdi>
+                <bdi>
+                  {t("web.tasks.list.canceledCount", { count: canceledCount })}
+                </bdi>
                 <Icon icon={ChevronRight} />
               </button>
             </div>

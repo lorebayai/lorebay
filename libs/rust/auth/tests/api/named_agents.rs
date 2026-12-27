@@ -1706,7 +1706,10 @@ async fn create_space_as_named_answers_departure_notice_after_refusing_other_cas
             lorebay_auth::create_space_as_named(&auth, &unnamed, "helper", other, None).await;
         assert!(refused.is_err());
         let (_, _, notice) = create_named(&auth, &unnamed, input, None).await?;
-        assert!(notice.is_some());
+        let notice = notice.context("create notice")?;
+        assert!(notice.contains("disconnected Helper"), "{notice}");
+        let after = start(&auth, token(&tool)?, "").await?;
+        assert!(after.get("notice").is_none());
         Ok(())
     })
     .await
@@ -3089,7 +3092,13 @@ async fn removed_sponsor_cannot_join_or_confirm_before_host_check() -> Result<()
         assert_eq!(detail.matches("eve was removed from Team.").count(), 1);
         assert!(detail.contains("can add eve back."));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert_eq!(start(&auth, token(&tool)?, "").await?["agent"]["id"], agent);
+        let bearer = token(&tool)?;
+        let first = start(&auth, bearer, "").await?;
+        let repeated = start(&auth, bearer, "").await?;
+        assert_eq!(first["agent"]["id"], agent);
+        let notice = first["notice"].as_str().context("departure notice")?;
+        assert!(notice.starts_with("eve was removed from Team."), "{notice}");
+        assert_eq!(repeated["notice"], notice);
         Ok(())
     })
     .await
@@ -3940,8 +3949,19 @@ async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
             RemovalConfirmation::Confirmed,
         )
         .await?;
-        let rejoined = join(&auth, token(&tool)?, target, "Eve's agent", StatusCode::OK).await?;
-        assert_eq!(rejoined["notice"], "eve was added to Team as Contributor.");
+        let bearer = token(&tool)?;
+        let first = start(&auth, bearer, "").await?;
+        let left = first["notice"].as_str().context("departure notice")?;
+        assert!(left.starts_with("eve left Team."));
+        let repeated = start(&auth, bearer, "").await?;
+        let agent = joined["agent"]["id"].as_str().context("agent ID")?;
+        assert_departure_on_plugin_reads(&auth, bearer, agent, target.0, left).await?;
+        let rejoined = join(&auth, bearer, target, "Eve's agent", StatusCode::OK).await?;
+        let notice = rejoined["notice"].as_str().context("rejoin notice")?;
+        assert_eq!(repeated["notice"], left);
+        assert!(notice.starts_with("eve left Team."));
+        assert!(notice.ends_with("eve was added to Team as Contributor."));
+        assert!(start(&auth, bearer, "").await?.get("notice").is_none());
         assert_eq!(rejoined["agent"], joined["agent"]);
         assert_eq!(
             read_space(&auth.library, &sponsor, target.0).await?.role,
@@ -3950,6 +3970,42 @@ async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn assert_departure_on_plugin_reads(
+    auth: &AuthState,
+    bearer: &str,
+    agent: &str,
+    space: &str,
+    left: &str,
+) -> Result<()> {
+    let saved =
+        format!("/namespaces/org-a/session-start?agent_id={agent}&space={space}&session_id=chat");
+    let refused = auth_json(
+        auth,
+        (Method::GET, &saved),
+        Value::Null,
+        Some(bearer),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert!(
+        refused["detail"]
+            .as_str()
+            .context("refusal detail")?
+            .contains(left)
+    );
+    let arrivals = format!("/namespaces/org-a/agents/{agent}/arrivals?session_id=chat");
+    let arrival = auth_json(
+        auth,
+        (Method::GET, &arrivals),
+        Value::Null,
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(arrival["notice"], left);
+    Ok(())
 }
 
 #[tokio::test]
@@ -4264,7 +4320,7 @@ async fn removed_membership_refuses_rename(
                         agent_id: agent.into(),
                         space_id: Some(prompt.space.id.clone()),
                         cause: "agent_removed".into(),
-                        reason: "disconnected by alice".into(),
+                        reason: lorebay_core::agent_work_reason("alice", None),
                         actor_id: Some(owner.person_id.clone()),
                         now: lorebay_types::now_millis()?,
                         membership: lorebay_core::AgentMembershipEffect::Remove,
@@ -8449,6 +8505,56 @@ async fn seed_collapse_spaces(
 }
 
 #[tokio::test]
+async fn retry_prompt_keeps_catalog_reason_after_task_lapses() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let now = aligned_now()?;
+        harness.clock.set(now);
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Harbor tool").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Harbor").await?;
+        let harbor = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("harbor caller")?;
+        let task =
+            create_named_task(&auth.library, &harbor, &prompt.space.id, "Close the books").await?;
+        let timers = &auth.library.settings().core.tasks;
+        harness
+            .clock
+            .set(now + timers.claim_lease + timers.lapse + Duration::from_secs(1));
+        let mut after = None;
+        while let Some(next) = auth
+            .library
+            .run_write(async |write| lorebay_core::change_lapsed_claims(write, after).await)
+            .await?
+        {
+            after = Some(next);
+        }
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let path = format!(
+            "/namespaces/org-a/agents/harbor/prompt?kind=retry&task={}",
+            task.key
+        );
+        let response = auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&alice)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let text = response["prompt"].as_str().context("retry prompt")?;
+        assert!(
+            text.contains("What it needs: Ended without a result: nothing recorded for 24 h"),
+            "{text}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn session_start_lists_working_and_lapsed_tasks_without_cursor() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
@@ -8768,9 +8874,15 @@ async fn check_session_start_refuses_unknown_agent_or_non_member_space() -> Resu
             assert_eq!(err["code"], "not_found.generic");
         }
 
-        let real = start(&auth, token(&conn)?, &format!("/agents/{tern_id}")).await?;
+        let path = format!("/namespaces/org-a/session-start?check=true&agent_id={tern_id}");
+        let checked = session_start_get(&auth, &conn, &path).await?;
+        assert!(checked.get("notice").is_none());
+        let target = format!("/agents/{tern_id}");
+        let real = start(&auth, token(&conn)?, &target).await?;
         assert_eq!(real["agent"]["id"], tern_id);
-        assert!(real["notice"].as_str().is_some_and(|n| !n.is_empty()));
+        assert!(real["notice"].is_string());
+        let repeated = start(&auth, token(&conn)?, &target).await?;
+        assert_eq!(repeated["notice"], real["notice"]);
         Ok(())
     })
     .await
@@ -9346,16 +9458,17 @@ async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
         let err = lorebay_auth::join_space(&auth, &mcp, input, Some(key))
             .await
             .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                NamedAgentError::Validation {
-                    field: "rename_of",
-                    ..
-                }
-            ) && err.message().english().contains("in no space"),
-            "{err:?}"
-        );
+        let NamedAgentError::Departure { sentence, source } = err else {
+            anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
+        };
+        assert!(sentence.contains("disconnected Comet"), "{sentence}");
+        assert!(matches!(
+            *source,
+            NamedAgentError::Validation {
+                field: "rename_of",
+                ..
+            }
+        ));
         Ok(())
     })
     .await
@@ -9429,16 +9542,17 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
             lorebay_auth::join_space(&auth, &mcp, self_rename_input(&id, "Comet", None), None)
                 .await
                 .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                NamedAgentError::Validation {
-                    field: "rename_of",
-                    ..
-                }
-            ) && err.message().english().contains("in no space"),
-            "{err:?}"
-        );
+        let NamedAgentError::Departure { sentence, source } = err else {
+            anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
+        };
+        assert!(sentence.contains("disconnected Alpha"), "{sentence}");
+        assert!(matches!(
+            *source,
+            NamedAgentError::Validation {
+                field: "rename_of",
+                ..
+            }
+        ));
         assert_eq!(
             read_agent_name(&auth, token(&alice)?, "org-a", &id).await?,
             "Alpha"

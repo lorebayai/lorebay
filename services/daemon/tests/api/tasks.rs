@@ -30,6 +30,7 @@ mod filters;
 mod offers;
 mod passages;
 mod planned;
+mod reasons;
 mod results;
 mod verdict_relays;
 
@@ -319,10 +320,6 @@ async fn create_task_fails_when_title_is_empty() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one Viewer change checks task cleanup, request withdrawal and write refusals"
-)]
 async fn create_task_fails_when_person_is_viewer() {
     let (server, person, _) = setup().await;
     let bob = login(&server, "bob").await;
@@ -351,27 +348,8 @@ async fn create_task_fails_when_person_is_viewer() {
         "access.role_not_allowed",
     )
     .await;
-    let original = read(&server, &person, &task_key(1)).await;
-    assert_eq!(original["state"], "canceled");
-    assert_eq!(original["state_reason"], "bob became a Viewer of Team");
-    assert!(original["holder_id"].is_null());
-    let withdrawn = request(
-        &server,
-        &person,
-        Method::GET,
-        &format!(
-            "{}/requests/{}",
-            namespace_space_path(SPACE),
-            pending["id"].as_str().unwrap()
-        ),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(withdrawn.status(), StatusCode::OK);
-    let withdrawn = withdrawn.json::<Value>().await.unwrap();
-    assert_eq!(withdrawn["status"], "withdrawn");
-    assert_eq!(withdrawn["cause"], "sponsor_role_changed");
-    assert_eq!(withdrawn["reason"], "bob became a Viewer of Team");
+    let original =
+        viewer_departure_readback(&server, &person, pending["id"].as_str().unwrap()).await;
 
     for response in [
         request(
@@ -401,6 +379,38 @@ async fn create_task_fails_when_person_is_viewer() {
     );
     assert_eq!(outline(&server, &bob, &task_key(1)).await, json!([]));
     server.stop().await;
+}
+
+async fn viewer_departure_readback(server: &Server, person: &Value, request_id: &str) -> Value {
+    let original = read(server, person, &task_key(1)).await;
+    assert_eq!(original["state"], "canceled");
+    assert_eq!(original["state_reason"], "bob became a Viewer of Team");
+    assert_eq!(original["state_reason_code"], "work_end.became_viewer");
+    assert_eq!(
+        original["state_reason_values"],
+        json!({"name":"bob", "space":"Team"})
+    );
+    assert!(original["holder_id"].is_null());
+    let withdrawn = request(
+        server,
+        person,
+        Method::GET,
+        &format!("{}/requests/{request_id}", namespace_space_path(SPACE)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(withdrawn.status(), StatusCode::OK);
+    let withdrawn = withdrawn.json::<Value>().await.unwrap();
+    assert_eq!(withdrawn["status"], "withdrawn");
+    assert_eq!(withdrawn["cause"], "sponsor_role_changed");
+    assert_eq!(withdrawn["reason"], "bob became a Viewer of Team");
+    assert_eq!(withdrawn["reason_code"], "work_end.became_viewer");
+    assert_eq!(
+        withdrawn["reason_values"],
+        json!({"name":"bob", "space":"Team"})
+    );
+
+    original
 }
 
 #[tokio::test]
@@ -555,7 +565,7 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
     let missing = assert_problem(
         checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
         StatusCode::FORBIDDEN,
-        "agent.no_space",
+        "space.sponsor_removed",
     )
     .await;
     assert_eq!(
@@ -569,14 +579,14 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
             )
             .await,
             StatusCode::FORBIDDEN,
-            "agent.no_space"
+            "space.sponsor_removed"
         )
         .await,
         missing
     );
     for (caller, status, code) in [
         (&bob, StatusCode::NOT_FOUND, "not_found.generic"),
-        (&agent, StatusCode::FORBIDDEN, "agent.no_space"),
+        (&agent, StatusCode::FORBIDDEN, "space.sponsor_removed"),
     ] {
         let refusal = assert_problem(
             request(
@@ -1067,7 +1077,7 @@ async fn assert_namespace_task_spaceless(server: &Server, person: &Value, reader
     assert_problem(
         list_response(&namespace_path("/tasks"), server, reader, &[]).await,
         StatusCode::FORBIDDEN,
-        "agent.no_space",
+        "agent.disconnected",
     )
     .await;
 }

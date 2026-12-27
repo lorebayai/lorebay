@@ -568,8 +568,9 @@ struct SetupLinkResponse {
     /// spaces the host keeps from the reader (which accepting may still add).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
-    /// The Open spaces the caller may choose, each with the role accepting would give; omitted when
-    /// there are none.
+    /// Open spaces the caller may choose, omitted when none are available. Signed-out callers see
+    /// each space's joining role. For signed-in callers it includes any default-offer ceiling and
+    /// the person's role cap.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     open_spaces: Vec<SetupLinkSpaceResponse>,
     /// Omitted for signed-out callers.

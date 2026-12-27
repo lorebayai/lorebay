@@ -871,6 +871,10 @@ pub(crate) struct VerifyTaskResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskFailureResponse {
     reason: String,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     source: ApiTaskFailureSource,
     #[schema(required = true)]
     tried: Option<String>,
@@ -1020,6 +1024,10 @@ pub(crate) struct TaskSummaryResponse {
     holder: Option<String>,
     #[schema(required = true)]
     state_reason: Option<String>,
+    #[schema(required = true)]
+    state_reason_code: Option<String>,
+    #[schema(required = true)]
+    state_reason_values: Option<serde_json::Value>,
     #[schema(required = true)]
     planner: Option<String>,
     #[schema(required = true)]
@@ -1198,7 +1206,7 @@ pub(crate) struct TaskResponse {
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
-    used_by: Option<AgentIdentityResponse>,
+    used_by: Option<TaskConsumerResponse>,
     #[schema(required = true)]
     return_reason: Option<String>,
     #[schema(required = true)]
@@ -1963,6 +1971,8 @@ impl From<TaskFailure> for TaskFailureResponse {
     fn from(failure: TaskFailure) -> Self {
         Self::builder()
             .reason(failure.reason)
+            .reason_code(failure.reason_code)
+            .reason_values(failure.reason_values)
             .source(failure.source)
             .tried(failure.tried)
             .needs(failure.needs)
@@ -2201,6 +2211,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
+            .state_reason_code(task.state_reason_code)
+            .state_reason_values(task.state_reason_values)
             .planner(task.planner)
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
@@ -2395,14 +2407,32 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
         .collect()
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct TaskConsumerResponse {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<PersonRef>,
+}
+
+impl TaskConsumerResponse {
+    fn new(agent: AgentIdentity, mark: Option<Box<AgentMark>>) -> Self {
+        Self {
+            id: agent.id,
+            name: agent.name,
+            sponsor: mark.map(|mark| mark.sponsor),
+        }
+    }
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
-        let flags = task.flags.clone();
         let mut summary = TaskSummary::from(task.clone());
-        summary.flags = flags;
+        summary.flags.clone_from(&task.flags);
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
         let (state_changed_agent_vendor, state_changed_agent_sponsor) =
@@ -2425,7 +2455,10 @@ impl TryFrom<TaskRead> for TaskResponse {
             )
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
-            .used_by(task.used_by.map(agent_identity))
+            .used_by(
+                task.used_by
+                    .map(|agent| TaskConsumerResponse::new(agent, task.used_by_mark)),
+            )
             .return_reason(task.return_reason)
             .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))

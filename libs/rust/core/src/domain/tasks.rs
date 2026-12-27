@@ -1,13 +1,6 @@
-use super::agent_waiting::waiting_words_input;
-use super::request_decide::{end_offers, live_database_now, replay_end_offers};
-use super::request_reads::{conceals_request_details, waiting_notice};
-use super::space_hold::HoldEpisodes;
-use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
-use crate::{PersonRequestStatus, RequestRead, ServerWordsInput};
-use std::time::{Duration, SystemTime};
-
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
+use std::time::{Duration, SystemTime};
 
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, Value, message};
@@ -24,6 +17,7 @@ use uuid::Uuid;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_agent, link_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, list_goals};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -34,12 +28,15 @@ use super::pagination::{
 };
 use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
+use super::request_decide::{end_offers, live_database_now, replay_end_offers};
+use super::request_reads::{conceals_request_details, waiting_notice};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token, short_link};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
     read_operation_allowed,
 };
 use super::space_files::FileVisibility;
+use super::space_hold::HoldEpisodes;
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{
     GoalLocks, TaskAccessError, TaskAction, TaskCheck, TaskStateHint, check_file_task, check_task,
@@ -47,6 +44,7 @@ use super::task_access::{
 };
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
+use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
 use super::task_links::{
     add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
     resolve_blockers,
@@ -68,6 +66,7 @@ use super::{
     TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
     TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
 };
+use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
     space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
@@ -83,8 +82,8 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters,
-    messages,
+    OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, TargetKind, TaskSettings,
+    TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -380,6 +379,9 @@ pub struct Task {
     #[builder(default = None)]
     pub used_by: Option<AgentIdentity>,
     #[builder(default = None)]
+    #[serde(skip)]
+    pub used_by_mark: Option<Box<AgentMark>>,
+    #[builder(default = None)]
     pub return_reason: Option<String>,
     #[builder(default = None)]
     pub return_tag: Option<TaskReturnTag>,
@@ -388,6 +390,8 @@ pub struct Task {
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
+    pub state_reason_code: Option<String>,
+    pub state_reason_values: Option<serde_json::Value>,
     pub state_changed_by: Option<String>,
     pub state_changed_agent_id: Option<String>,
     pub state_changed_at: i64,
@@ -597,9 +601,10 @@ impl Task {
             lapses_at: wire_time(at),
             lapsed: task.claim_lapsed_at.is_some(),
         });
-        let failure = stored_failure(&task);
+        let failure = stored_failure(&task, &settings.catalogs);
         let cancel_reason = stored_cancellation(&task, cancel_of)?;
-        let state_reason = visible_state_reason(task.state_reason, cancel_reason.as_ref());
+        let (state_reason, state_reason_code, state_reason_values) =
+            visible_state_reason(&task, &settings.catalogs, cancel_reason.as_ref());
         let attempt = if task.state == "done" {
             task.result_version
         } else {
@@ -633,6 +638,8 @@ impl Task {
             .planner_agent_name(None)
             .state_changed_agent_name(None)
             .state_reason(state_reason)
+            .state_reason_code(state_reason_code)
+            .state_reason_values(state_reason_values)
             .state_changed_by(task.state_changed_by.map(|id| id.to_string()))
             .state_changed_agent_id(task.state_changed_agent_id.map(|id| id.to_string()))
             .state_changed_at(wire_time(task.state_changed_at))
@@ -654,15 +661,20 @@ impl Task {
 }
 
 fn visible_state_reason(
-    stored: Option<String>,
+    task: &task::Model,
+    catalogs: &lorebay_messages::Catalogs,
     cancel_reason: Option<&TaskCancellation>,
-) -> Option<String> {
-    match cancel_reason {
+) -> (Option<String>, Option<String>, Option<serde_json::Value>) {
+    let (words, values) = match cancel_reason {
         Some(reason) if reason.code == TaskCancelCode::Duplicate && reason.of.is_none() => {
-            Some("duplicate".to_owned())
+            (Some("duplicate".to_owned()), Some(serde_json::json!({})))
         }
-        _ => stored,
-    }
+        _ => (
+            StoredReason::task(task).map(|reason| reason.message(catalogs).english()),
+            task.state_reason_values.clone(),
+        ),
+    };
+    (words, task.state_reason_code.clone(), values)
 }
 
 /// The state reason a read would show this caller, which hides a duplicate of a task they can't read.
@@ -674,10 +686,7 @@ pub(super) async fn readable_state_reason(
     let parents = parents_for((state, Some(caller)), handle, from_ref(task)).await?;
     let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
     let cancel_reason = stored_cancellation(task, cancel_of)?;
-    Ok(visible_state_reason(
-        task.state_reason.clone(),
-        cancel_reason.as_ref(),
-    ))
+    Ok(visible_state_reason(task, handle.catalogs(), cancel_reason.as_ref()).0)
 }
 
 fn stored_checkpoint(
@@ -690,9 +699,16 @@ fn stored_checkpoint(
     })
 }
 
-fn stored_failure(task: &task::Model) -> Option<TaskFailure> {
+fn stored_failure(
+    task: &task::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<TaskFailure> {
     (task.state == "failed").then(|| TaskFailure {
-        reason: task.state_reason.clone().unwrap_or_default(),
+        reason: StoredReason::task(task)
+            .map(|reason| reason.message(catalogs).english())
+            .unwrap_or_default(),
+        reason_code: task.state_reason_code.clone(),
+        reason_values: task.state_reason_values.clone(),
         source: if task.state_changed_agent_id.is_some() {
             TaskFailureSource::Agent
         } else {
@@ -904,6 +920,8 @@ pub struct TaskSummary {
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
+    pub state_reason_code: Option<String>,
+    pub state_reason_values: Option<serde_json::Value>,
     pub state_changed_at: i64,
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
@@ -945,6 +963,8 @@ impl From<Task> for TaskSummary {
             holder_id: task.holder_id,
             holder: task.holder,
             state_reason: task.state_reason,
+            state_reason_code: task.state_reason_code,
+            state_reason_values: task.state_reason_values,
             state_changed_at: task.state_changed_at,
             planner: task.planner,
             planner_agent_id: task.planner_agent_id.map(|id| id.to_string()),
@@ -985,6 +1005,8 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
         row.serialize_entry("state_reason", &task.state_reason)?;
+        row.serialize_entry("state_reason_code", &task.state_reason_code)?;
+        row.serialize_entry("state_reason_values", &task.state_reason_values)?;
         row.serialize_entry("planner", &task.planner)?;
         row.serialize_entry("planner_agent_id", &task.planner_agent_id)?;
         row.serialize_entry("last_activity_at", &task.last_activity_at)?;
@@ -1842,7 +1864,6 @@ impl<'a> TaskCreation<'a> {
             parent_id: Set(self.parent().map(|parent| parent.id)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
-            state_reason: Set(None),
             state_changed_by: Set(Some(require_stored_id(&caller.person_id)?)),
             state_changed_agent_id: Set(caller.agent_id()),
             state_changed_at: Set(stored_time(now)?),
@@ -1869,6 +1890,7 @@ impl<'a> TaskCreation<'a> {
             started_at: Set((!planned).then_some(stored_time(now)?)),
             ended_at: Set(None),
             last_activity_at: Set(stored_time(now)?),
+            ..Default::default()
         })
     }
 

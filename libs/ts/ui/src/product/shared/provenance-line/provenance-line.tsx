@@ -13,6 +13,7 @@ export type ProvenanceSegment =
   | {
       kind: "agent";
       name: string;
+      bareName?: string;
       forName?: string;
       harness?: Pick<HarnessLogoProps, "harness" | "provenance">;
     }
@@ -36,7 +37,10 @@ function Segment({ segment }: { segment: ProvenanceSegment }) {
           {segment.harness && (
             <>
               {" "}
-              <HarnessLogo {...segment.harness} namedBy={segment.name} />
+              <HarnessLogo
+                {...segment.harness}
+                namedBy={segment.bareName ?? segment.name}
+              />
             </>
           )}
           {segment.forName && (

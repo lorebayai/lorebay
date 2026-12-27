@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Icon } from "@lorebay/ui/icon";
 import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
@@ -6,6 +7,7 @@ import type { TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
 export function WhenAppeared({ view, id }: { view: TaskView; id: string }) {
+  const t = useTranslations();
   if (view.historyLocations?.[id] === undefined) return null;
   return (
     <button
@@ -15,7 +17,7 @@ export function WhenAppeared({ view, id }: { view: TaskView; id: string }) {
         view.whenAppeared(id);
       }}
     >
-      When did this appear?
+      {t("web.tasks.taskPage.whenAppeared")}
     </button>
   );
 }
@@ -98,10 +100,13 @@ export function Says({
 
 /** Closes the result with its headline when the line under the title says who decided. */
 export function Headline({ view }: { view: TaskView }) {
+  const t = useTranslations();
   return view.headline ? (
     <Says
       words={view.headline}
-      about={`, on version ${String(view.version)}`}
+      about={t("web.tasks.taskPage.onVersionSuffix", {
+        version: view.version,
+      })}
       agent={view.scene.agent}
       harness={view.scene.harness}
     />

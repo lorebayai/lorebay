@@ -8,7 +8,7 @@ use crate::{Catalogs, Locale};
 pub struct AccountLanguage {
     /// The person's choice; `None` is Automatic.
     pub language: Option<Locale>,
-    /// What their browser asked for when the account was made.
+    /// The last browser language recorded on account creation or when choosing Automatic.
     pub language_detected: Option<Locale>,
 }
 

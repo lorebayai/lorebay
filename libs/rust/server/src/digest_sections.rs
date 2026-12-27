@@ -151,6 +151,9 @@ fn row(
             )),
             _ => text(&target.title),
         },
+        None if item.source_task_deleted => {
+            Value::Message(message!(messages, "server-digest-a-task"))
+        }
         None => item
             .space
             .as_ref()

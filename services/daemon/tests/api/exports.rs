@@ -577,9 +577,10 @@ fn assert_zip(
     );
     assert_zip_timestamps(&mut zip, &manifest);
 
+    let token = task_token(task);
     let task_item = &space["tasks"][0];
     assert_eq!(task_item["key"], task["key"]);
-    assert_eq!(task_item["token"], Value::Null);
+    assert_eq!(task_item["token"], token);
     let task_json: Value =
         serde_json::from_slice(&entry(&mut zip, task_item["path"].as_str().unwrap())).unwrap();
     assert_eq!(task_json["checkpoints"][0]["headline"], "Check the output");
@@ -603,16 +604,24 @@ fn assert_zip(
     let files = space["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     for (number, expected) in [(1, data), (2, b"Revised release report".as_slice())] {
-        let path = format!(
-            "files/{}/v{number}/report.bin",
-            task["key"].as_str().unwrap()
-        );
+        let path = format!("files/{token}/v{number}/report.bin");
         let item = files.iter().find(|item| item["path"] == path).unwrap();
         assert_eq!(item["id"], file["id"]);
         assert_eq!(item["key"], file["key"]);
         assert_eq!(entry(&mut zip, &path), expected);
     }
     assert_private_text_excluded(&mut zip);
+}
+
+fn task_token(task: &Value) -> &str {
+    let token = task["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    assert!(!token.is_empty());
+    token
 }
 
 fn assert_zip_timestamps(zip: &mut ZipArchive<Cursor<&[u8]>>, manifest: &Value) {

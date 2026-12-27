@@ -18,6 +18,7 @@ import type { Agent } from "../mcp";
 import type { Org, Person, Target } from "../target";
 
 interface Goal {
+  readonly terms: { readonly checks: readonly { readonly id: string }[] };
   readonly id: string;
   readonly key: string;
   readonly state: string;
@@ -71,7 +72,7 @@ async function setupGoalSpace({
     );
     return show(goal.key);
   };
-  return { org, person, session, space, inSpace, show, passed };
+  return { org, person, session, agent, space, inSpace, show, passed };
 }
 
 test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on another", async ({
@@ -187,4 +188,95 @@ test("core/spaces/goals: Relay a goal confirmation and undo it with Not me", asy
   const restored = await show(claimed.key);
   expect(restored.state).toBe("active");
   expect(restored.pursuer?.agent.name).toBe("Writer");
+});
+
+async function claimedGoal(
+  session: Session,
+  agent: Agent,
+  inSpace: readonly string[],
+) {
+  const goal = cliRecord<Goal>(
+    await session.cli.run(
+      "goal",
+      "set",
+      "--outcome",
+      "Publish the partner launch",
+      "--check",
+      "The launch page is live",
+      "--due",
+      "2099-12-31",
+      ...inSpace,
+    ),
+  );
+  toolRecord(await toolWrite(agent, "pursue_goal", { goal_id: goal.id }));
+  toolRecord(
+    await toolWrite(agent, "add_finding", {
+      goal_id: goal.id,
+      check_id: goal.terms.checks[0]?.id,
+      verdict: "pass",
+      evidence: "https://ci.example.com/runs/42",
+    }),
+  );
+  return goal;
+}
+
+test("core/spaces/goals: Confirm a goal on claimed passes through the step-up page", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { session, agent, inSpace, show } = ctx;
+  const goal = await claimedGoal(session, agent, inSpace);
+  if (!test.needs("surface.achievement_requests")) return;
+  if (!test.needs("surface.step_up")) {
+    const waiting = await session.cli.run(
+      "goal",
+      "confirm",
+      goal.key,
+      "--no-wait",
+      ...inSpace,
+    );
+    expect(waiting.exitCode).toBe(5);
+    return;
+  }
+  const waiting = await session.cli.spawnWithBrowser(
+    "goal",
+    "confirm",
+    goal.key,
+    ...inSpace,
+  );
+  try {
+    await session.page.goto(waiting.url);
+    await session.page
+      .getByRole("checkbox", { name: "Pass this check" })
+      .check();
+    await session.page
+      .getByRole("button", { name: "Confirm achieved", exact: true })
+      .click();
+    await session.page
+      .getByLabel("Password", { exact: true })
+      .fill(ctx.person.password);
+    await session.page
+      .getByRole("button", { name: "Confirm achieved", exact: true })
+      .click();
+    await expect(
+      session.page.getByText("Goal confirmed achieved"),
+    ).toBeVisible();
+    const decided = await waiting.wait();
+    expect(decided.exitCode).toBe(0);
+    expect(decided.stdout).toMatch(/confirmed by .+ on the step-up page/);
+    expect((await show(goal.key)).state).toBe("achieved");
+  } finally {
+    waiting.kill();
+  }
 });

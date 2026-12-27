@@ -1,8 +1,10 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useId, useState } from "react";
 
+import { refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import {
   announceSignOut,
@@ -97,12 +99,14 @@ export function ConsentClient({
     form: FormData,
   ) => Promise<ConsentResult>;
 }) {
+  const t = useTranslations();
   const id = useId();
   const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const [chosenNamespace, setNamespace] = useState<string>();
+  const hasChoices = namespaces.length > 1;
   const initialNamespace =
     namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "";
   const [posting, setPosting] = useState<ConsentPostDestination>(
@@ -117,8 +121,8 @@ export function ConsentClient({
     ({ id: candidate }) => candidate === result?.draft?.namespace,
   )?.id;
   const reviewing =
-    namespaces.length > 1 &&
-    (!hydrated ||
+    hasChoices &&
+    ((!hydrated && !org) ||
       (chosenNamespace === undefined &&
         draftNamespace !== undefined &&
         draftNamespace !== namespace));
@@ -169,8 +173,11 @@ export function ConsentClient({
         state="prompt"
         tool={tool}
         request={request}
-        org={org}
-        namespacePick={namespaces.length > 1 ? choices : undefined}
+        org={reviewing ? undefined : org}
+        namespacePick={
+          hasChoices && (hydrated || reviewing) ? choices : undefined
+        }
+        changeNamespaceHref={hasChoices && !hydrated ? returnPath : undefined}
         readOnly={org?.readOnly}
         myAgents={myAgents}
         posting={
@@ -181,7 +188,8 @@ export function ConsentClient({
         busy={pending}
         refusal={
           result?.ok === false
-            ? (result.detail ?? "We couldn’t make that decision. Try again.")
+            ? (refusalText(t, result) ??
+              `${t("web.accountAccess.consent.decisionFailed")} ${t("web.accountAccess.consent.tryAgain")}`)
             : undefined
         }
         onConfirm={() => {}}
@@ -193,7 +201,7 @@ export function ConsentClient({
           fields: (
             <HiddenFields
               values={{
-                namespace: namespace || undefined,
+                namespace: reviewing ? undefined : org?.id,
                 posting: hydrated ? posting : undefined,
               }}
             />

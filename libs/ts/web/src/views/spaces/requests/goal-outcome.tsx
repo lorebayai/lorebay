@@ -4,40 +4,42 @@ import { unnamedComputer } from "../../account/accounts/sign-in/unnamed-computer
 import type { Outcome } from "./request";
 
 // Stored decisions keep "Lorebay CLI", the name an unnamed computer had before.
-const unnamedCli = [
-  "cli",
-  `cli, ${unnamedComputer.toLowerCase()}`,
-  "cli, lorebay cli",
-];
+const unnamedCli = [unnamedComputer.toLowerCase(), "lorebay cli"];
 
-/** The way a decision came in, as the messages select it; `custom` is one they have no words for. */
-export function decisionChannel(stated: string | null | undefined) {
-  const trimmed = stated?.trim() ?? "";
-  const lower = trimmed.toLowerCase();
-  const values = { channel: "cli", device: "", custom: "" };
-  if (lower === "web" || lower === "on the web") values.channel = "web";
-  else if (!trimmed || unnamedCli.includes(lower)) return values;
-  else if (lower.startsWith("cli, ")) {
-    values.device = trimmed.slice(5).trim();
-    if (values.device) values.channel = "cliDevice";
-  } else return { ...values, channel: "other", custom: trimmed };
-  return values;
+type DecisionChannel = {
+  channel: string | null | undefined;
+  channel_code?: string | null;
+  channel_values?: Record<string, unknown>;
+};
+
+export function decisionChannel(stated: DecisionChannel) {
+  const values = { device: "", custom: "" };
+  if (stated.channel_code === "web") return { ...values, channel: "web" };
+  if (stated.channel_code === "cli_sign_in") {
+    const raw = stated.channel_values?.device;
+    const device = typeof raw === "string" ? raw.trim() : "";
+    return device && !unnamedCli.includes(device.toLowerCase())
+      ? { ...values, channel: "cliDevice", device }
+      : { ...values, channel: "cli" };
+  }
+  return stated.channel
+    ? { ...values, channel: "other", custom: stated.channel }
+    : { ...values, channel: "cli" };
 }
 
 /** A closed goal request's answer as one sentence, which lists and the pane show whole. */
 export function goalOutcome(
   t: Translate,
   decision: "confirm_goal" | "not_yet_goal",
-  answered: {
+  answered: DecisionChannel & {
     you?: boolean;
     name?: string;
-    channel: string | null | undefined;
     reason?: string;
   },
 ): Outcome {
-  const { you, name = "", channel, reason = "" } = answered;
+  const { you, name = "", reason = "" } = answered;
   const values = {
-    ...decisionChannel(channel),
+    ...decisionChannel(answered),
     actor: you ? "you" : name ? "named" : "someone",
     name,
   };

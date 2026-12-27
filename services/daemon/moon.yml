@@ -55,6 +55,23 @@ tasks:
       runFromWorkspaceRoot: true
   build:
     outputs: ["/target/debug/lorebayd"]
+  build-journeys:
+    extends: build
+    command: "cargo build --locked --package lorebay-daemon"
+    args:
+      [
+        "--features",
+        "lorebay-messages/fixture-locale",
+        "--target-dir",
+        "target/journeys",
+      ]
+    outputs: ["/target/journeys/debug/lorebayd"]
+    options:
+      cache: false
+      mergeArgs: replace
+      mergeOutputs: replace
+      runInCI: false
+      runFromWorkspaceRoot: true
   lint:
     inputs:
       - project: "lorebay-core"

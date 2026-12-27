@@ -53,7 +53,6 @@ import { ResultVerdictActions } from "../waiting-on-you/result-verdict";
 import {
   Evidence,
   goalProofAccessKey,
-  PersonMark,
   Provenance,
   TargetLink,
 } from "./evidence";
@@ -174,6 +173,7 @@ export function Frame({
 }
 
 export function InboxLink({
+  words = { back: "Back to Inbox" },
   href,
   phone,
   onNavigate,
@@ -181,6 +181,7 @@ export function InboxLink({
   href?: string;
   phone?: boolean;
   onNavigate?: (href: string) => void;
+  words?: { back: string };
 }) {
   if (!href) return null;
   return (
@@ -194,7 +195,7 @@ export function InboxLink({
           followRouteLink(event, href, onNavigate);
         }}
       >
-        Back to Inbox
+        {words.back}
       </Button>
     </div>
   );
@@ -220,12 +221,14 @@ function Loading() {
 }
 
 export function Receipt({
+  words = { by: (name: string) => `by ${name}` },
   receipt,
   focusWhenOpened,
   live,
   tone = "success",
 }: {
   receipt: StepUpReceipt;
+  words?: { by: (name: string) => string };
   focusWhenOpened?: RefObject<boolean>;
   live?: boolean;
   tone?: "success" | "info";
@@ -245,7 +248,7 @@ export function Receipt({
         <p>
           {receipt.actor && (
             <>
-              by {receipt.actor.name}
+              {words.by(receipt.actor.name)}
               {receipt.channel ? ` ${receipt.channel}` : ""} ·{" "}
             </>
           )}
@@ -874,15 +877,11 @@ function RelayScreen({
                 <span>In chat, relayed by</span>
                 <AgentMark
                   name={relay.agent.name}
+                  bareName={relay.agent.bareName}
                   harness={relay.agent.harness}
                   tone={relay.agent.tone}
                 />
-                <span>({relay.tool}) for</span>
-                <PersonMark person={relay.actor} />
-                <span>
-                  {relay.actor.name} ·{" "}
-                  <time dateTime={relay.dateTime}>{relay.time}</time>
-                </span>
+                <time dateTime={relay.dateTime}>{relay.time}</time>
               </p>
               <dl className={css.facts}>
                 <div>

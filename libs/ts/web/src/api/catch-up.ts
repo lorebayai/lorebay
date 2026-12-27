@@ -74,10 +74,16 @@ const feedLine = z.object({
     })
     .nullable(),
   text: z.string(),
+  text_names_actor: z.boolean().optional(),
   at: z.string(),
   records: z.array(feedRecord),
   counts: z.record(z.string(), count),
   changes: z.array(uuid),
+  request: z.object({ kind: z.string(), blocking: z.boolean() }).optional(),
+  result: z
+    .object({ headline: z.string().nullable(), removed: z.boolean() })
+    .optional(),
+  label_count: count.optional(),
   get folded(): z.ZodArray<typeof feedLine> {
     return z.array(feedLine);
   },
@@ -101,6 +107,26 @@ const feedCard = z.object({
 });
 
 export type FeedCard = z.output<typeof feedCard>;
+
+export function feedSentenceNamesActor(line: FeedCard["lines"][number]) {
+  return line.text_names_actor === true;
+}
+
+const requestChipEntries = [
+  ["question", "Question"],
+  ["approval", "Approval"],
+  ["proposal", "Review"],
+  ["result", "Review"],
+  ["achievement", "Goal decision"],
+] as const;
+const requestChips: ReadonlyMap<
+  string,
+  (typeof requestChipEntries)[number][1]
+> = new Map(requestChipEntries);
+
+export function feedRequestKind(request: FeedCard["lines"][number]["request"]) {
+  return request && requestChips.get(request.kind);
+}
 
 export const listFeed = endpoint({
   method: "GET",

@@ -2,6 +2,7 @@ import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { routePath, type RouteId } from "../../../routes";
 import { sharedFrame } from "../../../sample/frame";
+import { blockingAgentTask } from "../../../sample/agent-status";
 import { sampleReader } from "../../../sample/story-account";
 import { SpaceStoryDestination } from "../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../sample/story-session";
@@ -38,6 +39,36 @@ export const AddSpace: Story = { ...story("add-space"), name: "Add a space" };
 export const AddSpacePhone: Story = {
   ...story("add-space", true),
   name: "Add a space on a phone",
+};
+
+export const Failed: Story = {
+  ...story("failed"),
+  name: "Failed agent",
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Failed", { exact: true })).toBeVisible();
+  },
+};
+
+export const FailedPhone: Story = {
+  ...story("failed", true),
+  name: "Failed agent on a phone",
+  play: Failed.play,
+};
+
+export const Blocked: Story = {
+  ...story("blocked"),
+  name: "Blocked agent",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: blockingAgentTask.key }),
+    ).toHaveAttribute("href", blockingAgentTask.href);
+  },
+};
+
+export const BlockedPhone: Story = {
+  ...story("blocked", true),
+  name: "Blocked agent on a phone",
+  play: Blocked.play,
 };
 export const PluginSuggested: Story = {
   ...story("plugin-suggested"),

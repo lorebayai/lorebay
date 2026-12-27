@@ -1,12 +1,14 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Card } from "@lorebay/ui/card";
 import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
+import type { Translate } from "@lorebay/ui/messages";
 import { StatusLabel, type StatusState } from "@lorebay/ui/status-label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
+import { taskActorKey } from "../tasks-list/tasks-list-model";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useState } from "react";
 import { money } from "../../goals/goal-page/goal-model";
@@ -14,11 +16,12 @@ import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Dot, Face } from "@lorebay/ui/space-list";
 import { resultKind, type Task } from "../tasks-list/tasks-list-model";
 import {
+  localizedStatus,
   oldestWait,
   isWaitingOnReader,
-  statusWord,
   stylesFor,
   TaskMark,
+  taskStatusLabel,
 } from "../tasks-list/task-appearance";
 import css from "./shelf-layout.module.css";
 import { TaskFold } from "../tasks-list/task-fold";
@@ -68,23 +71,31 @@ function ShelfReviewCover({ task }: { task: Task }) {
   );
 }
 
-function shelfRackStatus(tasks: Task[], reader: string, readerId?: string) {
+function shelfRackStatus(
+  t: Translate,
+  tasks: Task[],
+  reader: string,
+  readerId?: string,
+) {
   const waiting = tasks.filter((task) => task.group === "waiting");
   const ownRequest = waiting.find((task) =>
     isWaitingOnReader(task, reader, readerId),
   );
-  if (ownRequest) return statusWord(ownRequest, reader, readerId);
+  if (ownRequest) return localizedStatus(t, ownRequest, reader, readerId);
 
   const latest = [...tasks]
     .filter((task) => task.minutes !== undefined)
     .sort((a, b) => (a.minutes ?? Infinity) - (b.minutes ?? Infinity))[0];
-  if (latest?.status === "failed") return "Failed";
+  if (latest?.status === "failed") return taskStatusLabel(t, "failed");
 
   const quiet = tasks.find((task) => task.status === "quiet");
   if (quiet) return quiet.reason;
-  if (waiting[0]) return statusWord(waiting[0], reader, readerId);
-  if (tasks.some((task) => task.status === "working")) return "Working";
-  return latest?.age ? "Idle · " + latest.age : "Idle";
+  if (waiting[0]) return localizedStatus(t, waiting[0], reader, readerId);
+  if (tasks.some((task) => task.status === "working"))
+    return taskStatusLabel(t, "working");
+  return latest?.age
+    ? t("web.tasks.board.shelves.idleAge", { age: latest.age })
+    : t("web.tasks.board.shelves.idle");
 }
 
 export type ShelfGoalRecord = {
@@ -112,10 +123,13 @@ function ShelfGoal({
   phone: boolean;
 }) {
   const locale = useLocale();
+  const t = useTranslations();
+  const format = useFormats();
   if (!goal) return <h3 className={shelves.goalName}>{name}</h3>;
   const failed = goal.checks.find((check) => check.state === "failed");
   const budget = !phone && "budget" in goal ? goal.budget : undefined;
   const today = goal.pace ?? 0;
+  const due = goal.due ?? t("web.tasks.board.shelves.theDeadline");
 
   return (
     <header className={shelves.goalGlyph}>
@@ -125,32 +139,44 @@ function ShelfGoal({
       <div className={shelves.goalFacts}>
         <span className={shelves.goalHealth}>
           <StatusLabel object="goal" state={goal.state} />
-          {failed && <span>{failed.key} failed</span>}
+          {failed && (
+            <span>
+              {t.rich("web.tasks.board.shelves.checkFailed", {
+                key: failed.key,
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </span>
+          )}
         </span>
         <span className={shelves.goalChecks}>
           {goal.checks.map((check) => (
             <CheckPip key={check.key} state={check.state} size="md" />
           ))}
           <span>
-            <bdi>
-              {goal.passed} of {goal.total}
-            </bdi>{" "}
-            checks
+            {t.rich("web.tasks.board.shelves.checks", {
+              passed: goal.passed,
+              total: goal.total,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </span>
         </span>
         {budget && (
           <div className={shelves.goalBudget}>
             <span>
-              Spend{" "}
-              <bdi>
-                {money(locale, budget.used)} of {money(locale, budget.cap)}
-              </bdi>
+              {t.rich("web.tasks.board.shelves.spend", {
+                used: money(locale, budget.used),
+                cap: money(locale, budget.cap),
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </span>
             <div className={shelves.goalSpend}>
               <Meter
                 className={shelves.spendMeter}
-                aria-label="Budget spent"
-                aria-valuetext={`${money(locale, budget.used)} of ${money(locale, budget.cap)}, ahead of today`}
+                aria-label={t("web.tasks.board.shelves.budgetSpent")}
+                aria-valuetext={t("web.tasks.board.shelves.budgetValue", {
+                  used: money(locale, budget.used),
+                  cap: money(locale, budget.cap),
+                })}
                 value={budget.used}
                 max={budget.cap}
               >
@@ -163,11 +189,16 @@ function ShelfGoal({
                   render={<span role="img" tabIndex={0} />}
                   className={shelves.goalToday}
                   style={{ insetInlineStart: `${String(today * 100)}%` }}
-                  aria-label={`Today, ${String(Math.round(today * 100))}% of the time to ${goal.due ?? "the deadline"} is gone`}
+                  aria-label={t("web.tasks.board.shelves.todayAria", {
+                    percent: format.percent(today),
+                    due,
+                  })}
                 />
                 <TooltipContent>
-                  Today · {Math.round(today * 100)}% of the time to{" "}
-                  {goal.due ?? "the deadline"}
+                  {t("web.tasks.board.shelves.todayTooltip", {
+                    percent: format.percent(today),
+                    due,
+                  })}
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -205,19 +236,23 @@ export function Shelves({
   unseen?: ReadonlySet<string>;
   anchorTaskKey?: string;
 }) {
+  const t = useTranslations();
   const format = useFormats();
   const [highlight, setHighlight] = useState("");
   const wait = tasks.filter((task) => task.group === "waiting");
   const review = tasks.filter((task) => task.group === "review");
-  const reviewWait = oldestWait(review);
-  const reviewBuckets = [
-    { label: "today", lastMinute: 1439 },
-    { label: "1–3 d", lastMinute: 5759 },
-    { label: "4–7 d", lastMinute: 11519 },
-    { label: "older", lastMinute: Infinity },
-  ]
-    .map(({ label, lastMinute }, index, buckets) => ({
-      label,
+  const reviewWait = oldestWait(review, { t, format });
+  const reviewBuckets = (
+    [
+      { bucket: "today", lastMinute: 1439 },
+      { bucket: "short", lastMinute: 5759 },
+      { bucket: "week", lastMinute: 11519 },
+      { bucket: "older", lastMinute: Infinity },
+    ] as const
+  )
+    .map(({ bucket, lastMinute }, index, buckets) => ({
+      bucket,
+      label: t("web.tasks.board.shelves.bucketLabel", { bucket }),
       count: review.filter(
         ({ minutes }) =>
           minutes !== undefined &&
@@ -238,24 +273,29 @@ export function Shelves({
   const delivered = done.filter((task) => task.status === "delivered").length;
   const declined = done.filter((task) => task.status === "declined").length;
   const other = done.length - accepted - delivered - declined;
-  const settledWords = [
-    delivered ? String(delivered) + " delivered" : "",
-    declined ? String(declined) + " declined" : "",
-    other ? String(other) + " finished" : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const settledWords = format.list(
+    [
+      delivered
+        ? t("web.tasks.board.shelves.deliveredCount", { count: delivered })
+        : "",
+      declined
+        ? t("web.tasks.board.shelves.declinedCount", { count: declined })
+        : "",
+      other ? t("web.tasks.board.shelves.finishedCount", { count: other }) : "",
+    ].filter(Boolean),
+    "dot",
+  );
   const canceledReasons = [...new Set(canceled.map((task) => task.reason))]
-    .map(
-      (reason) =>
-        String(canceled.filter((task) => task.reason === reason).length) +
-        " · " +
+    .map((reason) =>
+      t("web.tasks.board.shelves.reasonCount", {
+        count: canceled.filter((task) => task.reason === reason).length,
         reason,
+      }),
     )
     .join(" / ");
-  const agents = [...new Set(atWork.map((task) => task.agent))].sort((a, b) =>
-    format.compare(a, b),
-  );
+  const agents = [
+    ...new Map(atWork.map((task) => [taskActorKey(task), task.agent])),
+  ].sort((a, b) => format.compare(a[1], b[1]));
   const idle = agentNames
     .filter(
       (name) =>
@@ -268,7 +308,7 @@ export function Shelves({
     )
     .sort((a, b) => format.compare(a, b));
   const goalName = (id?: string) =>
-    id ? (goalRecords?.[id]?.name ?? id) : "Unfiled";
+    id ? (goalRecords?.[id]?.name ?? id) : t("web.tasks.list.unfiled");
   const goals = [...new Set(atWork.map((task) => task.goal))].sort((a, b) =>
     a === undefined
       ? 1
@@ -302,8 +342,8 @@ export function Shelves({
         <Dot
           word={
             task.group === "waiting"
-              ? "Waiting"
-              : statusWord(task, currentReader, currentReaderId)
+              ? t("web.tasks.board.shelves.waiting")
+              : localizedStatus(t, task, currentReader, currentReaderId)
           }
           tone={tone(task)}
         />
@@ -331,7 +371,9 @@ export function Shelves({
           <TaskMark task={task} />
           <strong dir="auto">{task.title}</strong>
           {unseen?.has(task.key) && (
-            <VisuallyHidden>Changed since you looked.</VisuallyHidden>
+            <VisuallyHidden>
+              {t("web.tasks.board.changedSinceLookedPeriod")}
+            </VisuallyHidden>
           )}
         </span>
         {task.status !== "quiet" && (
@@ -351,12 +393,15 @@ export function Shelves({
         className={css.racks}
         data-compact={agents.length > 8 || phone || undefined}
       >
-        {agents.map((agent) => {
-          const assigned = records.filter((task) => task.agent === agent);
+        {agents.map(([actorKey, agent]) => {
+          const assigned = records.filter(
+            (task) => taskActorKey(task) === actorKey,
+          );
           const [lead] = assigned;
           if (!lead) return null;
-          const agentTasks = allTasks.filter((task) => task.agent === agent);
-          // Agents of one name share a rack, so it shows a tool only if all run on it.
+          const agentTasks = allTasks.filter(
+            (task) => taskActorKey(task) === actorKey,
+          );
           const oneTool = agentTasks.every(
             (task) => task.agentInfo?.harness === lead.agentInfo?.harness,
           );
@@ -381,13 +426,13 @@ export function Shelves({
             );
           return (
             <Card
-              key={agent}
+              key={actorKey}
               size="tight"
               className={css.rack}
               onFocus={() => {
-                setHighlight(agent);
+                setHighlight(actorKey);
               }}
-              data-linked={highlight === agent || undefined}
+              data-linked={highlight === actorKey || undefined}
             >
               <ShelfFold
                 initiallyOpen={agents.length <= 8 && !phone}
@@ -409,6 +454,7 @@ export function Shelves({
                       </span>
                       <span>
                         {shelfRackStatus(
+                          t,
                           agentTasks,
                           currentReader,
                           currentReaderId,
@@ -418,15 +464,26 @@ export function Shelves({
                     {latest && (
                       <span className={shelves.checkpoint}>
                         <span title={latest.headline}>{latest.headline}</span>
-                        <small title={latest.elapsed + " elapsed"}>
-                          <VisuallyHidden>Elapsed </VisuallyHidden>
-                          <bdi>{latest.elapsed}</bdi> ·{" "}
-                          <bdi>{latest.updatedAge} ago</bdi>
+                        <small
+                          title={t("web.tasks.board.shelves.elapsedTitle", {
+                            elapsed: latest.elapsed,
+                          })}
+                        >
+                          {t.rich("web.tasks.board.shelves.checkpointTime", {
+                            elapsed: latest.elapsed,
+                            updated: latest.updatedAge,
+                            sr: (chunks) => (
+                              <VisuallyHidden>{chunks}</VisuallyHidden>
+                            ),
+                            b: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
                         </small>
                       </span>
                     )}
                     <span className={shelves.planned}>
-                      {planned.length} planned
+                      {t("web.tasks.list.plannedCount", {
+                        count: planned.length,
+                      })}
                     </span>
                   </span>
                 }
@@ -435,7 +492,9 @@ export function Shelves({
                 {taskStrips(planned.slice(0, 3), true)}
                 {firstHidden && (
                   <ShelfFold
-                    label={"+" + String(planned.length - 3) + " more"}
+                    label={t("web.tasks.board.shelves.morePlanned", {
+                      count: planned.length - 3,
+                    })}
                     leading={<TaskMark task={firstHidden} />}
                     reveal={reveal(planned.slice(3))}
                   >
@@ -462,7 +521,10 @@ export function Shelves({
       {wait.length > 0 && (
         <section className={css.band} aria-labelledby="task-waiting">
           <h2 id="task-waiting">
-            Waiting on people <small>{wait.length}</small>
+            {t.rich("web.tasks.board.shelves.waitingHeading", {
+              count: wait.length,
+              s: (chunks) => <small>{chunks}</small>,
+            })}
           </h2>
           <div className={css.faceRail}>
             {[
@@ -477,7 +539,9 @@ export function Shelves({
               <div key={name} className={css.faceLane}>
                 <div className={css.faceLabel}>
                   <Face name={name} size="md" />
-                  <strong>{name === currentReader ? "You" : name}</strong>
+                  <strong>
+                    {name === currentReader ? t("web.tasks.board.you") : name}
+                  </strong>
                 </div>
                 {wait
                   .filter(
@@ -496,9 +560,11 @@ export function Shelves({
                         " " +
                         String(shelves.waitingCard)
                       }
-                      data-linked={highlight === task.agent || undefined}
+                      data-linked={
+                        highlight === taskActorKey(task) || undefined
+                      }
                       {...taskButton(task, () => {
-                        setHighlight(task.agent);
+                        setHighlight(taskActorKey(task));
                       })}
                     >
                       <span
@@ -511,7 +577,7 @@ export function Shelves({
                         <ShelfQuestion words={task.ask ?? task.reason} />
                         {unseen?.has(task.key) && (
                           <VisuallyHidden>
-                            Changed since you looked.
+                            {t("web.tasks.board.changedSinceLookedPeriod")}
                           </VisuallyHidden>
                         )}
                       </span>
@@ -527,23 +593,26 @@ export function Shelves({
       {review.length > 0 && (
         <section className={css.band} aria-labelledby="task-review">
           <h2 id="task-review">
-            To review <small>{review.length}</small>
+            {t.rich("web.tasks.board.shelves.reviewHeading", {
+              count: review.length,
+              s: (chunks) => <small>{chunks}</small>,
+            })}
             {reviewWait && <small>· {reviewWait}</small>}
           </h2>
           {reviewBuckets.length > 0 && (
             <div className={shelves.reviewAges}>
               {phone && (
                 <div className={shelves.reviewBar} aria-hidden="true">
-                  {reviewBuckets.map(({ label, count }) => (
-                    <span key={label} style={{ flexGrow: count }} />
+                  {reviewBuckets.map(({ bucket, count }) => (
+                    <span key={bucket} style={{ flexGrow: count }} />
                   ))}
                 </div>
               )}
               <div className={shelves.reviewBuckets}>
-                {reviewBuckets.map(({ label, count }, index) => (
-                  <span key={label}>
+                {reviewBuckets.map(({ bucket, label, count }, index) => (
+                  <span key={bucket}>
                     {index > 0 && <span aria-hidden="true">· </span>}
-                    {label} {count}
+                    {t("web.tasks.board.shelves.bucketCount", { label, count })}
                   </span>
                 ))}
               </div>
@@ -567,7 +636,9 @@ export function Shelves({
                   <strong>{task.title}</strong>
                   <span>{task.reason}</span>
                   {unseen?.has(task.key) && (
-                    <VisuallyHidden>Changed since you looked.</VisuallyHidden>
+                    <VisuallyHidden>
+                      {t("web.tasks.board.changedSinceLookedPeriod")}
+                    </VisuallyHidden>
                   )}
                 </span>
                 {stateAndAge(task)}
@@ -579,7 +650,10 @@ export function Shelves({
       {(agents.length > 0 || idle.length > 0) && (
         <section className={css.band} aria-labelledby="task-agents">
           <h2 id="task-agents">
-            Agents at work <small>{agents.length}</small>
+            {t.rich("web.tasks.board.shelves.agentsHeading", {
+              count: agents.length,
+              s: (chunks) => <small>{chunks}</small>,
+            })}
           </h2>
           {groupBy === "goal"
             ? goals.map((goal) => (
@@ -596,8 +670,9 @@ export function Shelves({
           {idle.length > 0 && (
             <div className={shelves.idle}>
               <span>
-                {idle.length} {idle.length === 1 ? "idle agent" : "idle agents"}{" "}
-                ·
+                {t("web.tasks.board.shelves.idleAgents", {
+                  count: idle.length,
+                })}
               </span>
               {idle.map((name) => (
                 <CardAgent key={name} name={name} />
@@ -608,23 +683,32 @@ export function Shelves({
       )}
       {(done.length > 0 || canceled.length > 0) && (
         <section className={css.band} aria-labelledby="task-done">
-          <h2 id="task-done">Done this week</h2>
+          <h2 id="task-done">{t("web.tasks.board.shelves.doneHeading")}</h2>
           <div className={css.settled}>
             <div>
-              <b>{accepted}</b> accepted
+              {t.rich("web.tasks.board.shelves.acceptedStat", {
+                count: accepted,
+                b: (chunks) => <b>{chunks}</b>,
+              })}
             </div>
             <div>
-              <b>{done.length - accepted}</b> other finished
+              {t.rich("web.tasks.board.shelves.otherFinishedStat", {
+                count: done.length - accepted,
+                b: (chunks) => <b>{chunks}</b>,
+              })}
               {settledWords && <small>{settledWords}</small>}
             </div>
             <div>
-              <b>{canceled.length}</b> canceled
+              {t.rich("web.tasks.board.shelves.canceledStat", {
+                count: canceled.length,
+                b: (chunks) => <b>{chunks}</b>,
+              })}
               {canceledReasons && <small>{canceledReasons}</small>}
             </div>
           </div>
           {done[0] && (
             <ShelfFold
-              label="Finished tasks"
+              label={t("web.tasks.board.shelves.finishedTasks")}
               leading={<TaskMark task={done[0]} />}
               reveal={reveal(done)}
             >
@@ -633,7 +717,7 @@ export function Shelves({
           )}
           {canceled[0] && (
             <ShelfFold
-              label="Canceled tasks"
+              label={t("web.tasks.board.shelves.canceledTasks")}
               leading={<TaskMark task={canceled[0]} />}
               reveal={reveal(canceled)}
             >

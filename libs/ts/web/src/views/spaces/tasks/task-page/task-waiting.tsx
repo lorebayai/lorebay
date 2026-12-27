@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
@@ -37,26 +38,21 @@ import css from "./page.module.css";
 function RequestKeyLink({
   ask,
   view,
-  hasTrailing,
 }: {
   ask: { requestKey?: string; requestHref?: string };
   view: TaskView;
-  hasTrailing: boolean;
 }) {
   if (!ask.requestKey || !ask.requestHref) return null;
   const href = ask.requestHref;
   return (
-    <>
-      <Link
-        href={href}
-        onClick={(event) => {
-          followRouteLink(event, href, view.navigate);
-        }}
-      >
-        {ask.requestKey}
-      </Link>
-      {hasTrailing ? " · " : null}
-    </>
+    <Link
+      href={href}
+      onClick={(event) => {
+        followRouteLink(event, href, view.navigate);
+      }}
+    >
+      {ask.requestKey}
+    </Link>
   );
 }
 
@@ -74,7 +70,9 @@ export function AskSponsor({
   const t = useTranslations();
   const retry = topic === "retry";
   const sponsor = view.scene.sponsor.split(" ")[0] ?? view.scene.sponsor;
-  const message = `Question sent to ${view.scene.sponsor}`;
+  const message = t("web.tasks.taskPage.questionSentTo", {
+    sponsor: view.scene.sponsor,
+  });
   const showQuestion = () => {
     setOpen(true);
   };
@@ -108,8 +106,12 @@ export function AskSponsor({
                     view.content.failed?.retrySummary ??
                     view.content.failed?.needs ??
                     view.scene.title,
-                  subtitle: `${sponsor} can retry it`,
-                  openLabel: `Ask ${sponsor}…`,
+                  subtitle: t("web.tasks.taskPage.sponsorCanRetry", {
+                    sponsor,
+                  }),
+                  openLabel: t("web.tasks.taskPage.askSponsorEllipsis", {
+                    sponsor,
+                  }),
                   openDirect: showQuestion,
                   actions: null,
                 }
@@ -215,7 +217,7 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
             view.openReview();
           }}
         >
-          Review
+          {t("web.tasks.taskReview.reviewAct")}
         </Button>
       </WaitingNotice>
     );
@@ -225,23 +227,24 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
     !view.canDecideResult ||
     view.canAccept ||
     !view.acceptanceAuthority ||
-    view.scene.word === "Accepted" ||
+    view.scene.status === "accepted" ||
     view.verdict === "accepted" ||
     view.decisionAsk?.kind === "verdict" ||
     deliveredShown
   )
     return null;
   return (
-    <WaitingNotice heading="Accepting this result">
+    <WaitingNotice heading={t("web.tasks.taskReview.acceptingResultHeading")}>
       <p>{view.acceptanceAuthority}</p>
     </WaitingNotice>
   );
 }
 
 export function NoReviewerCard({ view }: { view: TaskView }) {
+  const t = useTranslations();
   if (!view.scene.noReviewerReason) return null;
   return (
-    <WaitingNotice heading="No reviewer yet">
+    <WaitingNotice heading={t("web.tasks.taskReview.statusNoReviewer")}>
       <p>{view.scene.noReviewerReason}</p>
     </WaitingNotice>
   );
@@ -295,12 +298,18 @@ export function readOnlyRequest(
               : "web.tasks.openRequest",
           )
       : forReader
-        ? view.availability === "read-only"
-          ? "Waiting on you · Read-only"
-          : "Waiting on you · View only"
+        ? t(
+            view.availability === "read-only"
+              ? "web.tasks.taskPage.waitingOnYouReadOnly"
+              : "web.tasks.taskPage.waitingOnYouViewOnly",
+          )
         : first
-          ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
-          : "Waiting for a decision";
+          ? question && elsewhere
+            ? t("web.tasks.taskPage.waitingOnPersonAnswersHere", {
+                name: first,
+              })
+            : t("web.tasks.taskReview.waitingOnPerson", { name: first })
+          : t("web.tasks.taskPage.waitingForDecision");
   const subtitle =
     ask.blocking === false
       ? forReader
@@ -321,40 +330,51 @@ export function readOnlyRequest(
               : "web.tasks.openRequest",
           )
       : forReader
-        ? view.availability === "read-only"
-          ? "Read-only"
-          : "View only"
+        ? t(
+            view.availability === "read-only"
+              ? "web.tasks.taskPage.readOnly"
+              : "web.tasks.taskPage.viewOnly",
+          )
         : first
-          ? `Waiting on ${first}`
-          : "Waiting for a decision";
+          ? t("web.tasks.taskReview.waitingOnPerson", { name: first })
+          : t("web.tasks.taskPage.waitingForDecision");
   return {
     id: ask.id,
     actor: compactOtherParty ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} size="md" />
+      <Mark name={ask.who} bareName={ask.bareName} size="md" />
     ),
-    lead: (
-      <>
-        {compactOtherParty ? (
+    lead: t.rich("web.tasks.taskPage.askLeadLine", {
+      kind: ask.kind,
+      verb: ask.verb,
+      hasOrigin: !unavailableReason && (ask.requestKey || age) ? "yes" : "no",
+      hasReq: ask.requestKey && ask.requestHref ? "yes" : "no",
+      hasAfterReq: age ? "yes" : "no",
+      hasFrom: "no",
+      hasAge: age ? "yes" : "no",
+      age: age ?? "",
+      who: () =>
+        compactOtherParty ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name name={ask.who} label={ask.name} harness={ask.harness} />
-        )}{" "}
-        {ask.verb}
-        {!unavailableReason && (ask.requestKey || age) && (
-          <small className={css.actionOrigin}>
-            <RequestKeyLink ask={ask} view={view} hasTrailing={Boolean(age)} />
-            {age ? <bdi>{age} ago</bdi> : null}
-          </small>
-        )}
-      </>
-    ),
+          <Name
+            name={ask.who}
+            bareName={ask.bareName}
+            label={ask.name}
+            harness={ask.harness}
+          />
+        ),
+      origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
+      req: () => <RequestKeyLink ask={ask} view={view} />,
+      from: () => null,
+      ageTag: (chunks) => <bdi>{chunks}</bdi>,
+    }),
     heading,
     subtitle,
     title: ask.title,
     short: ask.short,
-    openLabel: "View",
+    openLabel: t("web.tasks.taskPage.viewAction"),
     actions: compactOtherParty ? (
       <ReadOnlyTaskRequestDetail
         ask={ask}
@@ -421,7 +441,9 @@ export function currentAction(
       short: view.scene.agent,
       actor: <Mark name={view.scene.agent} size="md" />,
       subtitle: heading,
-      openLabel: `Copy a prompt for ${view.scene.agent}`,
+      openLabel: t("web.tasks.taskReview.copyPromptForAgent", {
+        agent: view.scene.agent,
+      }),
       copyText: prompt,
       actions: null,
     };
@@ -436,17 +458,23 @@ export function currentAction(
     ask.kind === "verdict" && view.embedded
       ? (view.waitingOnReviewer ??
         (!view.canAnswer && ask.answerer
-          ? `Waiting on ${ask.answerer.split(" ")[0] ?? ask.answerer} · You can also decide`
+          ? t("web.tasks.taskReview.waitingOnPersonAlsoDecide", {
+              name: ask.answerer.split(" ")[0] ?? ask.answerer,
+            })
           : undefined))
       : ask.kind === "verdict" && (!view.canAccept || !view.canAnswer)
         ? (view.waitingOnReviewer ??
-          (!view.canAnswer ? "Waiting for reviewer" : undefined))
+          (!view.canAnswer
+            ? t("web.tasks.taskReview.waitingForReviewer")
+            : undefined))
         : undefined;
   const heading =
     view.answerRecord && !view.undoable
-      ? ask.kind === "approval"
-        ? "Decision recorded"
-        : "Answered"
+      ? t(
+          ask.kind === "approval"
+            ? "web.tasks.taskPage.decisionRecorded"
+            : "web.tasks.taskPage.answeredVerb",
+        )
       : ask.kind === "prompt"
         ? offerWords(t, view.scene.kind)
         : ask.blocking === false
@@ -455,39 +483,50 @@ export function currentAction(
                 ? "web.tasks.openQuestion"
                 : "web.tasks.openRequest",
             )
-          : (waitingOnReviewer ?? "Waiting on you");
+          : (waitingOnReviewer ?? t("web.tasks.taskReview.waitingOnYou"));
   return {
     id: ask.id,
     actor: view.embedded ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} size="md" />
+      <Mark name={ask.who} bareName={ask.bareName} size="md" />
     ),
-    lead: (
-      <>
-        {view.embedded ? (
+    lead: t.rich("web.tasks.taskPage.askLeadLine", {
+      kind:
+        ask.kind === "approval" ||
+        ask.kind === "answer" ||
+        ask.kind === "verdict"
+          ? ask.kind
+          : "other",
+      verb: ask.verb,
+      hasOrigin: ask.requestKey || ask.from || age ? "yes" : "no",
+      hasReq: ask.requestKey && ask.requestHref ? "yes" : "no",
+      hasAfterReq: ask.from || age ? "yes" : "no",
+      hasFrom: ask.from ? "yes" : "no",
+      hasAge: age ? "yes" : "no",
+      age: age ?? "",
+      who: () =>
+        view.embedded ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name name={ask.who} label={ask.name} harness={ask.harness} />
-        )}{" "}
-        {ask.verb}
-        <small className={css.actionOrigin}>
-          <RequestKeyLink
-            ask={ask}
-            view={view}
-            hasTrailing={Boolean(ask.from || age)}
+          <Name
+            name={ask.who}
+            bareName={ask.bareName}
+            label={ask.name}
+            harness={ask.harness}
           />
-          {ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null}
-          {ask.from && ask.age ? ", " : ""}
-          {age && <bdi>{age} ago</bdi>}
-        </small>
-      </>
-    ),
+        ),
+      origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
+      req: () => <RequestKeyLink ask={ask} view={view} />,
+      from: () =>
+        ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null,
+      ageTag: (chunks) => <bdi>{chunks}</bdi>,
+    }),
     title:
       ask.kind === "verdict" && view.embedded && view.mode === "changes" ? (
-        "What should change?"
+        t("web.tasks.taskReview.whatShouldChange")
       ) : ask.kind === "verdict" && view.embedded && view.mode === "decline" ? (
-        "Decline this result?"
+        t("web.tasks.taskReview.declineThisResult")
       ) : ask.kind === "answer" && !view.embedded ? (
         <QuestionDetails ask={ask} answer={view.answerRecord?.words}>
           <q>{ask.title}</q>
@@ -513,15 +552,17 @@ export function currentAction(
       ),
     openLabel:
       view.answerRecord?.due !== undefined
-        ? "Undo or view answer"
+        ? t("web.tasks.taskPage.undoOrViewAnswer")
         : view.answerRecord
-          ? "View decision"
+          ? t("web.tasks.taskPage.viewDecision")
           : ask.act,
     subtitle:
       view.answerRecord && !view.undoable
-        ? ask.kind === "approval"
-          ? "Decision recorded"
-          : "Answered"
+        ? t(
+            ask.kind === "approval"
+              ? "web.tasks.taskPage.decisionRecorded"
+              : "web.tasks.taskPage.answeredVerb",
+          )
         : ask.kind === "prompt"
           ? heading
           : waitingOnReviewer,
@@ -537,28 +578,25 @@ export function currentAction(
   };
 }
 
-function reviewBarAction(view: TaskView): WaitingAction | undefined {
+function reviewBarAction(
+  view: TaskView,
+  t: Translate,
+): WaitingAction | undefined {
   const ask = view.decisionAsk;
   if (!ask || ask.kind !== "verdict") return undefined;
   return {
     id: ask.id,
     actor: <Mark name={ask.who} size="md" />,
     title: ask.title,
-    heading: "Waiting on you",
+    heading: t("web.tasks.taskReview.waitingOnYou"),
     short: ask.title,
-    subtitle: (
-      <>
-        <Name name={ask.who} label={ask.name} harness={ask.harness} />{" "}
-        {ask.verb}
-        {ask.age ? (
-          <>
-            {" "}
-            · <bdi>{ask.age} ago</bdi>
-          </>
-        ) : null}
-      </>
-    ),
-    openLabel: "Review",
+    subtitle: t.rich("web.tasks.taskPage.reviewBarLine", {
+      hasAge: ask.age ? "yes" : "no",
+      age: ask.age ?? "",
+      who: () => <Name name={ask.who} label={ask.name} harness={ask.harness} />,
+      ageTag: (chunks) => <bdi>{chunks}</bdi>,
+    }),
+    openLabel: t("web.tasks.taskReview.reviewAct"),
     actions: (
       <>
         <AsksCount view={view} />
@@ -569,7 +607,7 @@ function reviewBarAction(view: TaskView): WaitingAction | undefined {
           data-review-open=""
           onClick={view.openReview}
         >
-          Review
+          {t("web.tasks.taskReview.reviewAct")}
         </Button>
       </>
     ),
@@ -590,17 +628,21 @@ export function ReviewStrip({
   pager?: ReactNode;
   retry?: ReactNode;
 }) {
+  const t = useTranslations();
   if (view.historyRequest) return null;
-  const bar = showsReviewBar(view) ? reviewBarAction(view) : undefined;
+  const bar = showsReviewBar(view) ? reviewBarAction(view, t) : undefined;
   return (
-    <section className={css.strip} aria-label="Task decisions">
+    <section
+      className={css.strip}
+      aria-label={t("web.tasks.taskPage.taskDecisionsLabel")}
+    >
       {view.taskConflictNotice && (
         <WaitingNotice
-          heading={
+          heading={t(
             view.requestOutcomeKind === "pending"
-              ? "Still waiting"
-              : "Already updated"
-          }
+              ? "web.tasks.taskPage.stillWaiting"
+              : "web.tasks.taskPage.alreadyUpdated",
+          )}
         >
           <OutcomeLine
             outcome={{
@@ -638,6 +680,7 @@ export function Side({
   pager?: ReactNode;
   retry?: ReactNode;
 }) {
+  const t = useTranslations();
   const rail = useRef<HTMLDivElement>(null);
   const height = useRef(0);
   useLayoutEffect(() => {
@@ -662,14 +705,17 @@ export function Side({
 
   if (view.historyRequest) return null;
   return (
-    <aside className={css.side} aria-label="Task facts and decisions">
+    <aside
+      className={css.side}
+      aria-label={t("web.tasks.taskPage.taskFactsAndDecisionsLabel")}
+    >
       {!view.tight && view.taskConflictNotice && (
         <WaitingNotice
-          heading={
+          heading={t(
             view.requestOutcomeKind === "pending"
-              ? "Still waiting"
-              : "Already updated"
-          }
+              ? "web.tasks.taskPage.stillWaiting"
+              : "web.tasks.taskPage.alreadyUpdated",
+          )}
         >
           <OutcomeLine
             outcome={{
@@ -700,9 +746,12 @@ export function Side({
 
 /** The review bar's content, shared by the phone dock and the side panel's foot. */
 export function ReviewDockBody({ view }: { view: TaskView }) {
+  const t = useTranslations();
   return (
     <div className={css.reviewDockBody}>
-      <p className={css.reviewDockLabel}>Waiting on you</p>
+      <p className={css.reviewDockLabel}>
+        {t("web.tasks.taskReview.waitingOnYou")}
+      </p>
       <div className={css.reviewDockActions}>
         <AsksCount view={view} />
         <ChecksSummary view={view} />
@@ -712,7 +761,7 @@ export function ReviewDockBody({ view }: { view: TaskView }) {
           data-review-open=""
           onClick={view.openReview}
         >
-          Review
+          {t("web.tasks.taskReview.reviewAct")}
         </Button>
       </div>
     </div>
@@ -721,12 +770,13 @@ export function ReviewDockBody({ view }: { view: TaskView }) {
 
 /** The phone dock while a result's review waits on the reader. */
 export function ReviewDock({ view }: { view: TaskView }) {
+  const t = useTranslations();
   if (!showsReviewDock(view)) return null;
   return (
     <Dock
       id="task-review-dock"
       variant="workspace"
-      label="Waiting on you"
+      label={t("web.tasks.taskReview.waitingOnYou")}
       className={css.reviewDock}
     >
       <ReviewDockBody view={view} />
@@ -749,6 +799,7 @@ export function WaitingDock({
   /** Whether the bar counts the other requests waiting on the reader. */
   counted?: boolean;
 }) {
+  const format = useFormats();
   return (
     <Dock
       className={css.phoneDock}
@@ -756,7 +807,7 @@ export function WaitingDock({
       pager={pager}
       count={
         counted && view.requestPager && view.requestPager.total > 1
-          ? String(view.requestPager.total)
+          ? format.number(view.requestPager.total)
           : undefined
       }
       receipt={receipt}

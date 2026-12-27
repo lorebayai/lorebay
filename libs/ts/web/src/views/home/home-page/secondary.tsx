@@ -132,7 +132,7 @@ type AcceptedResult = Activity & {
 /** `byId` and `byHarness` are the acting agent's; `by` is only its name. */
 export type HomeFeedRow = Activity & {
   byId?: string;
-  bySponsor?: string;
+  byBareName?: string;
   byHarness?: string;
 };
 
@@ -143,6 +143,7 @@ function HomeAgentMark({
   agent: {
     id?: string;
     name: string;
+    bareName?: string;
     harness?: string;
     tone?: ComponentProps<typeof AgentMark>["tone"];
   };
@@ -152,6 +153,7 @@ function HomeAgentMark({
   return (
     <AgentMark
       name={agent.name}
+      bareName={agent.bareName}
       tone={agent.tone ?? (tint && widgetTint[tint])}
       harness={agent.harness}
       nested
@@ -413,6 +415,7 @@ function Feed({
             agent={{
               id: record.byId,
               name: record.by,
+              bareName: record.byBareName,
               harness: record.byHarness,
             }}
             contributors={contributors}

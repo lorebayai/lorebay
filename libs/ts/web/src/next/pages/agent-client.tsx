@@ -44,6 +44,7 @@ import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
 import { AgentPromptCopy } from "../../views/agents/join-prompt/join-view";
 import { agentDetail, type AgentPageFacts } from "./agents-data";
+import { fetchAgentPrompt } from "./agent-prompt-read";
 import { useAgentDisconnect } from "./use-agent-disconnect";
 import { usePhone } from "./use-phone";
 
@@ -205,26 +206,14 @@ export default function AgentClient({
     ): Promise<
       { ok: true; prompt: string } | { ok: false; message: ReactNode }
     > => {
-      const promptPath =
-        basedRouteHref(webBase, "home") !== undefined
-          ? new URL(
-              `${webBase.replace(/\/+$/u, "")}/web/agent-prompt`,
-              window.location.origin,
-            )
-          : new URL("/web/agent-prompt", window.location.origin);
-      promptPath.searchParams.set("namespace", namespace.id);
-      promptPath.searchParams.set("agent", detail.id);
-      promptPath.searchParams.set("kind", kind);
-      if (params?.task !== undefined)
-        promptPath.searchParams.set("task", params.task);
-      if (params?.name !== undefined)
-        promptPath.searchParams.set("name", params.name);
-
       try {
-        const response = await fetch(promptPath.href, {
-          cache: "no-store",
-          headers: { accept: "application/json" },
-        });
+        const response = await fetchAgentPrompt(
+          webBase,
+          namespace.id,
+          detail.id,
+          kind,
+          params,
+        );
         const raw: unknown = await response.json().catch(() => null);
         if (response.ok) {
           const parsed = agentPromptResponse.safeParse(raw);

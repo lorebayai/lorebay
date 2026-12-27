@@ -93,11 +93,6 @@ export function tokenDraftPolicy(
   return { namespace, space, expiry, restriction, allowed };
 }
 
-// TODO(#1422): move to sample/account-story.tsx once sample code is updated.
-export function accessLabel(scope: TokenAccess) {
-  return scope === "read" ? "Read" : "Read and write";
-}
-
 export function tokenReach(item: TokenRecord) {
   return item.kind === "token" && item.space
     ? `${item.namespace} · ${item.space}`

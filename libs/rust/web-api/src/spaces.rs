@@ -30,7 +30,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::WebApiState;
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_page, page_options};
@@ -227,6 +227,8 @@ pub(crate) struct CreatedSpaceResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     existing: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 type CreateAnswer = (StatusCode, Json<WriteResult<CreatedSpaceResponse>>);
@@ -508,6 +510,11 @@ pub(crate) struct JoinPromptResponse {
     /// The message to paste into Claude Code, Codex or Antigravity; null for every other tool.
     connect_message: Option<String>,
     connect_step: Option<String>,
+    /// The server's connection note, when available for the web session.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    connect_note: Option<String>,
     connected_tool: Option<String>,
     /// The tool the person last named here.
     last_named_tool: Option<String>,
@@ -533,6 +540,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             prompt: prompt.prompt,
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
+            connect_note: prompt.connect_note,
             connected_tool: prompt.connected_tool,
             last_named_tool: prompt.last_named_tool,
             connected_tools: None,
@@ -607,6 +615,11 @@ pub(crate) struct AccountJoinPromptResponse {
     /// The same as a message for Claude Code, Codex or Antigravity; null for every other tool.
     connect_message: Option<String>,
     connect_step: Option<String>,
+    /// The server's connection note, when available for the web session.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    connect_note: Option<String>,
     connected_tool: Option<String>,
     /// The tool the person last named here.
     last_named_tool: Option<String>,
@@ -632,6 +645,7 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
             prompt: prompt.prompt,
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
+            connect_note: prompt.connect_note,
             connected_tool: prompt.connected_tool,
             last_named_tool: prompt.last_named_tool,
             connected_tools: None,
@@ -824,7 +838,7 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
 )]
 pub(crate) async fn create<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    RecoveryCaller(caller, notice): RecoveryCaller,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateSpaceRequest>,
 ) -> Result<CreateAnswer, ApiProblem> {
@@ -837,7 +851,10 @@ pub(crate) async fn create<S: WebApiState>(
         target: CallTarget::None,
     };
     if caller.is_agent() {
-        return create_as_agent(&state, &caller, request, keyed).await;
+        let notice = notice.map(|notice| notice.sentence);
+        return create_as_agent(&state, &caller, request, keyed, notice.as_deref())
+            .await
+            .map_err(|error| error.with_departure(notice.as_deref()));
     }
     let input = request.try_into()?;
     caller.person()?;
@@ -857,7 +874,7 @@ pub(crate) async fn create<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    created(space, (None, None), None)
+    created(space, (None, None), None, None)
 }
 
 async fn create_as_agent<S: WebApiState>(
@@ -865,6 +882,7 @@ async fn create_as_agent<S: WebApiState>(
     caller: &Caller,
     request: CreateSpaceRequest,
     keyed: Option<KeyedWrite>,
+    notice: Option<&str>,
 ) -> Result<CreateAnswer, ApiProblem> {
     let refused: Vec<InvalidField> = [
         ("agent_ok", request.agent_ok.is_some()),
@@ -896,6 +914,7 @@ async fn create_as_agent<S: WebApiState>(
         created_space.space,
         (Some(created_space.address), Some(created_space.existing)),
         Some(session_start),
+        notice.map(str::to_owned),
     )
 }
 
@@ -903,12 +922,14 @@ fn created(
     space: Space,
     (address, existing): (Option<String>, Option<bool>),
     session_start: Option<Value>,
+    notice: Option<String>,
 ) -> Result<CreateAnswer, ApiProblem> {
     let response = CreatedSpaceResponse::builder()
         .space(SpaceResponse::try_from(space)?)
         .address(address)
         .session_start(session_start)
         .existing(existing)
+        .notice(notice)
         .build();
     Ok((StatusCode::CREATED, Json(WriteResult::done(response))))
 }

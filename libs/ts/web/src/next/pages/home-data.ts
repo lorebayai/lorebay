@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import "server-only";
 
@@ -8,10 +9,13 @@ import { unstable_rethrow } from "next/navigation";
 
 import type { ListedAgent } from "../../api/agents";
 import { listAgents } from "../../api/agents";
-import type { FeedCard } from "../../api/catch-up";
 import { getDoneLately, type DoneLatelyFigure } from "../../api/figures";
 import { listNamespaceResults, type LatestResultAnswer } from "../../api/files";
-import { getUnseenCounts } from "../../api/catch-up";
+import {
+  feedRequestKind,
+  getUnseenCounts,
+  type FeedCard,
+} from "../../api/catch-up";
 import { listInbox } from "../../api/notifications";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -47,6 +51,7 @@ export type HomeContext = {
   namespaceId: string;
   userId: string;
   personId: string;
+  readerPersonId?: string;
   released: ReadonlySet<string>;
   timeZone: string;
   webBase: string;
@@ -81,6 +86,7 @@ export function homeContext({
     namespace: namespace.slug,
     namespaceId: namespace.id,
     personId: namespace.person_id ?? read.userId,
+    readerPersonId: namespace.person_id,
     webBase: host.bases.web,
     nowMs: Date.now(),
   };
@@ -140,13 +146,15 @@ function waitingRequest(row: InboxRequest, context: HomeContext): Request {
       viewer: context.userId,
     },
     context.nowMs,
+    undefined,
+    context.readerPersonId,
   );
   const href = requestPage(row, context);
   const target = view.target.spaceOnly
     ? spaceOnlyTarget(
         context.t,
         view.target.spaceId,
-        row.asker.name ?? "",
+        view.askerLabel ?? view.asker,
         view.kind,
       )
     : view.target;
@@ -166,7 +174,8 @@ function knowledgeBatch(
       ? {
           kind: "agent" as const,
           id: row.asker.id,
-          name: row.asker.name,
+          name: request.askerLabel ?? request.asker,
+          bareName: row.asker.name,
           harness: row.asker.vendor?.name,
         }
       : {
@@ -243,20 +252,6 @@ const feedKinds: Partial<Record<string, Pick<Activity, "group" | "kind">>> = {
   agent: { group: "People and spaces" },
 };
 
-// A request card names its kind only in the line that opened it.
-function requestKind(card: FeedCard): Activity["kind"] | undefined {
-  for (const { kind, text } of card.lines) {
-    if (kind !== "request_opened") continue;
-    if (/^Asked for review of\b/u.test(text)) return "Review";
-    if (/^Asked to approve\b|^Asked for approval\b/u.test(text))
-      return "Approval";
-    if (/^Asked to confirm\b/u.test(text)) return "Goal decision";
-    if (/^Proposed\b/u.test(text)) return "Review";
-    if (/^Asked\b/u.test(text)) return "Question";
-  }
-  return undefined;
-}
-
 function feedRow(
   card: FeedCard,
   unread: boolean,
@@ -274,20 +269,23 @@ function feedRow(
     id: card.id,
     object: card.record.title,
     title: card.record.title,
-    by: actor?.kind === "agent" ? actor.name : undefined,
-    byId: actor?.kind === "agent" ? actor.id : undefined,
-    bySponsor:
-      actor?.kind === "agent" &&
-      actor.sponsor?.name &&
-      actor.sponsor.id !== context.personId
-        ? actor.sponsor.name
+    by:
+      actor?.kind === "agent"
+        ? agentName(
+            context.t,
+            actor.name,
+            actor.sponsor,
+            context.readerPersonId,
+          )
         : undefined,
+    byId: actor?.kind === "agent" ? actor.id : undefined,
+    byBareName: actor?.kind === "agent" ? actor.name : undefined,
     byHarness: actor?.kind === "agent" ? actor.vendor?.name : undefined,
     actor: actor?.kind === "person" ? actor.name : undefined,
     note: line?.text ?? "",
     kind:
       card.record.kind === "request"
-        ? requestKind(card)
+        ? feedRequestKind(card.lines.find((line) => line.request)?.request)
         : feedKinds[card.record.kind]?.kind,
     group: feedKinds[card.record.kind]?.group,
     space: card.space.id,
@@ -459,8 +457,14 @@ function resultCard(
   return {
     id: result.task.task_id,
     title: result.task.title,
-    agent: result.agent.name,
+    agent: agentName(
+      context.t,
+      result.agent.name,
+      result.agent.sponsor,
+      context.readerPersonId,
+    ),
     agentId: result.agent.id,
+    agentBareName: result.agent.name,
     harness: result.agent.vendor?.name,
     spaceId: result.space.id,
     href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,

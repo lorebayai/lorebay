@@ -1,9 +1,11 @@
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { FileStatus } from "@lorebay/ui/file-list-row";
 import { FilePreview } from "@lorebay/ui/file-preview";
 import { fileDownload } from "./file-download";
 import {
   fileKindName,
+  fileMarkLabel,
   fileMarkTone,
   fileWarning,
   versionText,
@@ -12,8 +14,9 @@ import {
 import { HostText } from "./host-text";
 
 export function FileWarning({ file }: { file?: FileRecord }) {
+  const t = useTranslations();
   if (!file) return null;
-  const warning = fileWarning(file);
+  const warning = fileWarning(t, file);
   if (!warning) return null;
   return file.hiddenRun ? (
     <details>
@@ -29,10 +32,10 @@ export function FileWarning({ file }: { file?: FileRecord }) {
   );
 }
 
-function deletedText(version: number | undefined) {
+function deletedText(t: Translate, version: number | undefined) {
   return version === undefined
-    ? "File deleted"
-    : `File v${String(version)} deleted`;
+    ? t("web.tasks.taskPage.fileDeleted")
+    : t("web.tasks.taskPage.fileVersionNumberDeleted", { version });
 }
 
 /** One file's record: what it is, a notice if it needs one, and its content. */
@@ -72,7 +75,9 @@ export function FileCard({
       notice={
         <>
           {file.mark && (
-            <FileStatus tone={fileMarkTone(file.mark)}>{file.mark}</FileStatus>
+            <FileStatus tone={fileMarkTone(file.mark)}>
+              {fileMarkLabel(t, file.mark)}
+            </FileStatus>
           )}
           <FileWarning file={file} />
         </>
@@ -87,11 +92,11 @@ export function FileCard({
       version={file.version}
       unavailable={
         file.tombstone
-          ? deletedText(file.version)
+          ? deletedText(t, file.version)
           : file.preview === "scanning"
-            ? "Preparing preview"
+            ? t("web.tasks.taskPage.preparingPreview")
             : file.preview === "none"
-              ? "No preview for this archive."
+              ? t("web.tasks.taskPage.noArchivePreview")
               : undefined
       }
       onDownload={fileDownload(file)}

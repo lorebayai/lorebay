@@ -1,4 +1,13 @@
 {
+  "checkPip": {
+    "passed": "Passed",
+    "claimedPass": "Claimed pass",
+    "failed": "Failed",
+    "notChecked": "Not checked",
+    "cleared": "Cleared",
+    "frozen": "Frozen",
+    "proposed": "Proposed"
+  },
   "statusLabel": {
     "onTrack": "On track",
     "atRisk": "At risk",

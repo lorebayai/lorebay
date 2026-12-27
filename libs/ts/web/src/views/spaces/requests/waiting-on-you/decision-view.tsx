@@ -293,7 +293,7 @@ function decisionsFor(
       }[];
     }
   | undefined {
-  const asker = `\u2068${request.asker}\u2069`;
+  const asker = `\u2068${request.askerLabel ?? request.asker}\u2069`;
   if (request.goalAction === "confirm")
     return {
       yes:
@@ -452,7 +452,7 @@ function ProvideAnswer({
       >
         {words?.send ??
           t("web.requests.decisionView.sendTo", {
-            asker: `\u2068${request.asker}\u2069`,
+            asker: `\u2068${request.askerLabel ?? request.asker}\u2069`,
           })}
       </Button>
     </ActionRow>
@@ -759,7 +759,7 @@ export function DecisionActions({
         }
         canRequestChanges={isDecisionAllowed(verbs.changes)}
         canDecline={isDecisionAllowed(verbs.declined)}
-        asker={request.asker}
+        asker={request.askerLabel ?? request.asker}
         currentTaskKey={
           request.target.section === "tasks"
             ? request.target.objectKey

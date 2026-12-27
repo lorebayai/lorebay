@@ -18,6 +18,7 @@ export type OrgOption = {
   name: string;
   letter: string;
   tone: NonNullable<TileProps["tone"]>;
+  address?: string;
   description?: string;
   disabled?: boolean;
 };
@@ -55,7 +56,7 @@ export function OrgPick({
           {picked && (
             <Tile letter={picked.letter} tone={picked.tone} size="sm" />
           )}
-          <SelectValue>{picked?.name}</SelectValue>
+          <SelectValue>{picked && <bdi>{picked.name}</bdi>}</SelectValue>
         </SelectTrigger>
         <SelectContent size="lg" sheetTitle={label}>
           <SelectList>
@@ -65,11 +66,17 @@ export function OrgPick({
                 value={option.id}
                 label={option.name}
                 disabled={option.disabled}
-                description={option.description}
+                description={
+                  option.address
+                    ? `\u2066${option.address}\u2069`
+                    : option.description
+                }
               >
                 <span className={styles.option}>
                   <Tile letter={option.letter} tone={option.tone} size="sm" />
-                  <span>{option.name}</span>
+                  <span>
+                    <bdi>{option.name}</bdi>
+                  </span>
                 </span>
               </SelectItem>
             ))}

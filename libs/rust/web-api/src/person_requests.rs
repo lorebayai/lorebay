@@ -44,7 +44,7 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, method_refusal};
 use crate::messages;
@@ -122,6 +122,8 @@ pub(crate) struct WithdrawResponse {
     request: PersonRequestResponse,
     #[schema(example = "done")]
     outcome: WriteOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 /// A proposal UUID.
@@ -383,6 +385,7 @@ pub(crate) struct KnowledgeProposalResponse {
     outdated: Option<bool>,
     #[schema(required = true)]
     new_name: Option<String>,
+    proposed_title: String,
     clear_name: bool,
     #[schema(required = true)]
     new_path: Option<String>,
@@ -434,6 +437,10 @@ pub(crate) struct AgentJoinResponse {
 pub(crate) struct PersonRequestListItemResponse {
     cause: Option<String>,
     reason: Option<String>,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_join: Option<AgentJoinResponse>,
     decisions: Vec<RequestDecision>,
@@ -868,6 +875,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             revised_at: optional_time(proposal.revised_at)?,
             outdated: proposal.outdated,
             new_name: proposal.new_name,
+            proposed_title: proposal.proposed_title,
             clear_name: proposal.clear_name,
             new_path: proposal.new_path,
             new_summary: proposal.new_summary,
@@ -1003,6 +1011,8 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
         Ok(Self {
             cause: item.cause,
             reason: item.reason,
+            reason_code: item.reason_code,
+            reason_values: item.reason_values,
             agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
             words: item.words,
@@ -2138,7 +2148,7 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
-fn is_step_up_channel(headers: &HeaderMap) -> bool {
+pub(crate) fn is_step_up_channel(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all("Lorebay-Channel").iter();
     values
         .next()
@@ -2168,14 +2178,15 @@ fn is_step_up_channel(headers: &HeaderMap) -> bool {
 )]
 pub(crate) async fn withdraw<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    RecoveryCaller(caller, notice): RecoveryCaller,
     ApiPath(path): ApiPath<RequestPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<WithdrawRequest>,
 ) -> Result<Json<WithdrawResponse>, ApiProblem> {
+    let notice = notice.as_ref().map(|notice| notice.sentence.as_str());
     withdraw_in(
         &state,
-        &caller,
+        (&caller, notice),
         (
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
             PersonRequestTarget::Space {
@@ -2187,6 +2198,7 @@ pub(crate) async fn withdraw<S: WebApiState>(
         body,
     )
     .await
+    .map_err(|error| error.with_departure(notice))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/withdraw", operation_id = "withdraw_namespace_request",
@@ -2210,14 +2222,15 @@ pub(crate) async fn withdraw<S: WebApiState>(
 )]
 pub(crate) async fn withdraw_namespace<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    RecoveryCaller(caller, notice): RecoveryCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<WithdrawRequest>,
 ) -> Result<Json<WithdrawResponse>, ApiProblem> {
+    let notice = notice.as_ref().map(|notice| notice.sentence.as_str());
     withdraw_in(
         &state,
-        &caller,
+        (&caller, notice),
         (
             "/v1/namespaces/{namespace}/requests/{request}/withdraw",
             PersonRequestTarget::Id(&path.request),
@@ -2226,11 +2239,12 @@ pub(crate) async fn withdraw_namespace<S: WebApiState>(
         body,
     )
     .await
+    .map_err(|error| error.with_departure(notice))
 }
 
 async fn withdraw_in<S: WebApiState>(
     state: &S,
-    caller: &lorebay_core::Caller,
+    (caller, notice): (&lorebay_core::Caller, Option<&str>),
     (route, target): (&str, PersonRequestTarget<'_>),
     key: Option<IdempotencyKey>,
     body: WithdrawRequest,
@@ -2283,6 +2297,7 @@ async fn withdraw_in<S: WebApiState>(
     Ok(Json(WithdrawResponse {
         request: request.try_into()?,
         outcome: WriteOutcome::Done,
+        notice: notice.map(str::to_owned),
     }))
 }
 

@@ -32,19 +32,19 @@ export type CheckPipState =
 function checkPipStateLabel(t: Translate, state: CheckPipState): string {
   switch (state) {
     case "passed":
-      return t("ui.goals.checkPipWords.passed");
+      return t("ui.shared.checkPip.passed");
     case "says":
-      return t("ui.goals.checkPipWords.claimedPass");
+      return t("ui.shared.checkPip.claimedPass");
     case "failed":
-      return t("ui.goals.checkPipWords.failed");
+      return t("ui.shared.checkPip.failed");
     case "unchecked":
-      return t("ui.goals.checkPipWords.notChecked");
+      return t("ui.shared.checkPip.notChecked");
     case "cleared":
-      return t("ui.goals.checkPipWords.cleared");
+      return t("ui.shared.checkPip.cleared");
     case "frozen":
-      return t("ui.goals.checkPipWords.frozen");
+      return t("ui.shared.checkPip.frozen");
     case "proposed":
-      return t("ui.goals.checkPip.proposed");
+      return t("ui.shared.checkPip.proposed");
   }
 }
 
@@ -73,30 +73,30 @@ export function checkPipWords(
       const name = by?.trim().split(/\s+/u)[0];
       return name
         ? t("ui.goals.checkPipWords.passedBy", { name })
-        : t("ui.goals.checkPipWords.passed");
+        : t("ui.shared.checkPip.passed");
     }
     case "says":
       return by
         ? t("ui.goals.checkPipWords.claimedPassBy", { name: by })
-        : t("ui.goals.checkPipWords.claimedPass");
+        : t("ui.shared.checkPip.claimedPass");
     case "failed":
       return by
         ? t("ui.goals.checkPipWords.failedBy", { name: by })
-        : t("ui.goals.checkPipWords.failed");
+        : t("ui.shared.checkPip.failed");
     case "proposed":
       return t("ui.goals.checkPipWords.proposed");
     case "cleared":
     case "frozen": {
       const word =
         state === "cleared"
-          ? t("ui.goals.checkPipWords.cleared")
-          : t("ui.goals.checkPipWords.frozen");
+          ? t("ui.shared.checkPip.cleared")
+          : t("ui.shared.checkPip.frozen");
       return detail
         ? t("ui.goals.checkPipWords.detailed", { state: word, detail })
         : word;
     }
     case "unchecked":
-      return t("ui.goals.checkPipWords.notChecked");
+      return t("ui.shared.checkPip.notChecked");
   }
 }
 

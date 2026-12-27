@@ -901,7 +901,8 @@ pub(super) async fn refuse_membership(
             }
             if member.removed_cause.as_deref() == Some(JOIN_WITHDRAWN_CAUSE) {
                 let named = (agent, space);
-                let error = Box::pin(join_withdrawn_error(transaction, member, named)).await?;
+                let error =
+                    Box::pin(join_withdrawn_error((transaction, catalogs), member, named)).await?;
                 return Err(error);
             }
             let sponsor = person_by_id(

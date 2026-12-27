@@ -9,6 +9,7 @@ export function setupLinkOffer(
   link: SetupLink,
   timeZone: string,
 ): SetupLinkOffer {
+  const included = new Set(link.spaces?.map(({ id }) => id));
   return {
     organization: link.tenant.name,
     role: link.role,
@@ -17,6 +18,6 @@ export function setupLinkOffer(
       timeStyle: "short",
     }),
     spaces: link.spaces,
-    openSpaces: link.open_spaces,
+    openSpaces: link.open_spaces?.filter(({ id }) => !included.has(id)),
   };
 }

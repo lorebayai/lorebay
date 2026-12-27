@@ -36,8 +36,10 @@ use lorebay_core::{
     record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
     set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
 };
-use lorebay_core::{SpaceMember, change_space_member_role_in};
-use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
+use lorebay_core::{
+    RequestNotificationRead, SpaceMember, change_space_member_role_in, request_notifications_in,
+};
+use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, begin_read};
 use lorebay_http::RateLimitStore;
 use lorebay_messages::Catalogs;
 use lorebay_renderer::PreviewKind;
@@ -352,6 +354,17 @@ pub async fn wait_for_database_lock_waiters(
 
 // Each fixture can open seven connections against a shared 100-connection service.
 static DATABASE_SLOTS: Semaphore = Semaphore::const_new(4);
+
+pub async fn notification_reads(
+    fixture: &Fixture,
+    reader: (&dyn CallerPolicy, &Caller),
+    requests: &[Uuid],
+) -> Result<HashMap<Uuid, RequestNotificationRead>> {
+    let tx = begin_read(&fixture.database).await?;
+    let reads = request_notifications_in(&tx, reader, "https://lorebay.example", requests).await?;
+    tx.commit().await?;
+    Ok(reads)
+}
 
 // PostgreSQL exposes events only after older transactions leave the committed prefix.
 pub async fn wait_for_events(

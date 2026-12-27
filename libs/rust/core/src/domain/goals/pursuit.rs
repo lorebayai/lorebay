@@ -19,6 +19,7 @@ use super::read::render;
 use super::verifying::verifies;
 use super::words::api_time;
 use super::{GoalAgent, GoalError, GoalMode, GoalPursuer, GoalReleased, GoalWrite, PursuedGoal};
+use crate::StoredReason;
 use crate::domain::agent_members::AgentMembershipError;
 use crate::domain::agent_names::{
     agent_name, agent_names, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
@@ -139,8 +140,15 @@ impl Pursuit {
     }
 
     /// Why the agent stopped, when that happened since the goal last became active.
-    pub(super) fn released(&self, goal: &space_goal::Model) -> Option<GoalReleased> {
-        let (at, reason) = self.row.ended_at.zip(self.row.end_reason.as_ref())?;
+    pub(super) fn released(
+        &self,
+        goal: &space_goal::Model,
+        catalogs: &lorebay_messages::Catalogs,
+    ) -> Option<GoalReleased> {
+        let at = self.row.ended_at?;
+        let reason = StoredReason::pursuit(&self.row)?
+            .message(catalogs)
+            .english();
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             agent: PersonRef {
                 id: self.agent.id,
@@ -153,6 +161,8 @@ impl Pursuit {
                 goal_key(goal)
             ),
             reason: reason.clone(),
+            reason_code: self.row.end_reason_code.clone(),
+            reason_values: self.row.end_reason_values.clone(),
             at: api_time(at),
         })
     }
@@ -450,7 +460,8 @@ pub async fn release_goal(
         )
     })?;
     let now = health::now(write)?;
-    let groups = BTreeMap::from([(reason.as_str(), vec![&current])]);
+    let reason = StoredReason::Words(reason);
+    let groups = BTreeMap::from([(&reason, vec![&current])]);
     end_pursuits(write, &caller.tenant_id, &groups, now).await?;
     let ended = space_goal_pursuit::Model {
         ended_at: Some(now.fixed_offset()),
@@ -669,6 +680,8 @@ async fn insert_pursuit(
             started_at: Set(at),
             ended_at: Set(None),
             end_reason: Set(None),
+            end_reason_code: Set(None),
+            end_reason_values: Set(None),
             goal_mode: Set(None),
             goal_mode_bound_at: Set(None),
             created_at: Set(at),
@@ -746,7 +759,7 @@ pub(super) fn queue_pursuer_notice(
 pub(super) async fn end_pursuits(
     write: &mut Write<'_>,
     tenant: &str,
-    groups: &BTreeMap<&str, Vec<&space_goal_pursuit::Model>>,
+    groups: &BTreeMap<&StoredReason, Vec<&space_goal_pursuit::Model>>,
     now: DateTime<Utc>,
 ) -> Result<(), DbErr> {
     let ids = groups
@@ -785,16 +798,14 @@ pub(in crate::domain) async fn end_departed_pursuits(
     write: &mut Write<'_>,
     tenant: &str,
     pursuits: &[space_goal_pursuit::Model],
-    (reason, space_reasons): (&str, &BTreeMap<Uuid, String>),
+    (reason, space_reasons): (&StoredReason, &BTreeMap<Uuid, StoredReason>),
 ) -> Result<(), AgentMembershipError> {
     if pursuits.is_empty() {
         return Ok(());
     }
-    let mut groups = BTreeMap::<&str, Vec<_>>::new();
+    let mut groups = BTreeMap::<&StoredReason, Vec<_>>::new();
     for pursuit in pursuits {
-        let reason = space_reasons
-            .get(&pursuit.space_id)
-            .map_or(reason, String::as_str);
+        let reason = space_reasons.get(&pursuit.space_id).unwrap_or(reason);
         groups.entry(reason).or_default().push(pursuit);
     }
     let now = stored_time(write.now_millis()?)?.to_utc();
