@@ -660,8 +660,49 @@ impl Http {
         }
     }
 
+    /// Sends raw `application/octet-stream` part bytes to a same-origin upload URL.
+    pub async fn authorized_raw_part(
+        &self,
+        session: &Session,
+        absolute_url: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Value> {
+        let url = same_origin_upload_url(&session.sign_in.bases, absolute_url)?;
+        let request = ApiRequest::builder()
+            .method(Method::POST)
+            .path("")
+            .url(Some(url))
+            .raw_body(Some(bytes))
+            .body(None)
+            .write(None)
+            .build();
+        self.execute(session, request).await.map(|(_, body)| body)
+    }
+
+    /// Sends an empty keyed write to a same-origin upload report URL.
+    pub async fn authorized_empty_write(
+        &self,
+        session: &Session,
+        method: Method,
+        absolute_url: &str,
+        write: &WriteKey,
+    ) -> Result<Value> {
+        let url = same_origin_upload_url(&session.sign_in.bases, absolute_url)?;
+        let request = ApiRequest::builder()
+            .method(method)
+            .path("")
+            .url(Some(url))
+            .body(None)
+            .write(Some(write))
+            .build();
+        self.execute(session, request).await.map(|(_, body)| body)
+    }
+
     async fn send(&self, auth: &CallAuth<'_>, request: &ApiRequest<'_>) -> Result<Response> {
-        let url = api_url(auth.bases, request.path)?;
+        let url = match &request.url {
+            Some(url) => url.clone(),
+            None => api_url(auth.bases, request.path)?,
+        };
         let mut outgoing = request
             .client
             .unwrap_or(&self.client)
@@ -676,7 +717,11 @@ impl Http {
         if let Some(accept) = request.accept {
             outgoing = outgoing.header(ACCEPT, accept);
         }
-        if let Some(body) = request.body {
+        if let Some(bytes) = &request.raw_body {
+            outgoing = outgoing
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(bytes.clone());
+        } else if let Some(body) = request.body {
             outgoing = outgoing.json(body);
         }
         if let Some(write) = request.write {
@@ -903,6 +948,10 @@ struct ApiRequest<'a> {
     accept: Option<&'a str>,
     #[builder(default = None)]
     client: Option<&'a Client>,
+    #[builder(default = None)]
+    url: Option<Url>,
+    #[builder(default = None)]
+    raw_body: Option<Vec<u8>>,
     method: Method,
     path: &'a str,
     body: Option<&'a Value>,
@@ -988,6 +1037,20 @@ pub(crate) fn api_url(bases: &Bases, path: &str) -> Result<Url> {
     let url = Url::parse(&format!("{}{path}", bases.api.trim_end_matches('/')))
         .map_err(|_| invalid_response())?;
     if !allowed(&api) || url.origin() != api.origin() {
+        return Err(outside_bases());
+    }
+    Ok(url)
+}
+
+fn same_origin_upload_url(bases: &Bases, raw: &str) -> Result<Url> {
+    let api = Url::parse(&bases.api).map_err(|_| invalid_response())?;
+    let url = Url::parse(raw).map_err(|_| invalid_response())?;
+    if !allowed(&api)
+        || url.origin() != api.origin()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
         return Err(outside_bases());
     }
     Ok(url)

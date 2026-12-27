@@ -9,17 +9,24 @@ use tempfile::NamedTempFile;
 use url::form_urlencoded;
 
 use crate::addressing::Space;
-use crate::args::{AgentFileCommand, Page};
+use crate::args::{AgentFileCommand, OutputMode, Page};
 use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
-use crate::credentials::Store;
+use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Field, Fields, Outcome};
+use crate::writes::WriteKey;
+use serde_json::json;
+use uuid::Uuid;
 
 use super::records::{self, RecordKind};
 use super::{Listing, display_field, display_time, display_value, page_outcome, read_page};
 
-pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(
+    command: AgentFileCommand,
+    store: &Store,
+    mode: OutputMode,
+) -> Result<Outcome> {
     match command {
         AgentFileCommand::Download {
             space,
@@ -35,12 +42,114 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         AgentFileCommand::List { space, task, page } => {
             list(store, space.as_deref(), task, page).await
         }
+        AgentFileCommand::Remove { space, file, yes } => {
+            let (space, file, _) = locate(store, space.as_deref(), &file).await?;
+            remove(&space, store, &file, (yes, mode)).await
+        }
         AgentFileCommand::Show { space, file } => {
             let (space, file, version) = locate(store, space.as_deref(), &file).await?;
             read(&space, &file, version).await
         }
         AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
     }
+}
+
+async fn remove(
+    space: &Space,
+    store: &Store,
+    file: &str,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let http = Http::new()?;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let result = async {
+        let target = match write.target(store).await? {
+            Some(target) => target,
+            None => {
+                let current = http
+                    .authorized(
+                        &space.session,
+                        Method::GET,
+                        &space.path(&[FILES, file])?,
+                        None,
+                    )
+                    .await?;
+                let space_id = required_text(&current["space"], "id")?;
+                let file_id = required_text(&current, "id")?;
+                let uuid = Uuid::parse_str(file_id).map_err(|_| invalid_response())?;
+                let path = format!(
+                    "/v1/namespaces/{}/spaces/{space_id}/files/{file_id}",
+                    space.session.sign_in.slug
+                );
+                let label = format!(
+                    "{} {}",
+                    display_value(&current["key"]),
+                    display_value(&current["name"])
+                );
+                write
+                    .bind_target(
+                        store,
+                        WriteTarget::builder()
+                            .id(uuid)
+                            .path(Some(path))
+                            .label(Some(label))
+                            .build(),
+                    )
+                    .await?
+            }
+        };
+        let path = target.path.as_deref().ok_or_else(invalid_response)?;
+        if !yes {
+            let preview_err = http
+                .authorized_without_key(
+                    &space.session,
+                    Method::DELETE,
+                    path,
+                    Some(&json!({"confirm": false})),
+                )
+                .await
+                .err()
+                .ok_or_else(invalid_response)?;
+            if matches!(mode, OutputMode::Json) {
+                return Err(preview_err);
+            }
+            let label = target.label.as_deref().unwrap_or(file);
+            output::confirm("Remove", label).map_err(|error| {
+                if error.exit_code() == 2 {
+                    Failure::local(
+                        CLI_USAGE,
+                        "Pass --yes to remove this file without a prompt.",
+                    )
+                } else {
+                    error
+                }
+            })?;
+        }
+        let body = http
+            .authorized_write(
+                &space.session,
+                (Method::DELETE, path),
+                &json!({"confirm": true}),
+                &write,
+            )
+            .await?;
+        let line = format!(
+            "{} · {}",
+            display_value(&body["name"]),
+            display_value(&body["tombstone"])
+        );
+        Ok(Outcome::new(
+            body,
+            Fields::builder()
+                .values(vec![Field::SingleLine("Removed", line)])
+                .build(),
+        ))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
 }
 
 async fn locate(
@@ -341,10 +450,22 @@ fn file_output(body: Value) -> Outcome {
         )
         .collect();
     insert_short_link(&body, &mut values);
-    values.push(Field::SingleLine(
-        "Task",
-        display_value(&body["task"]["key"]),
-    ));
+    if body["attached_to"].is_object() {
+        let attached = &body["attached_to"];
+        let line = format!(
+            "{} · {} by {} · {}",
+            display_value(&attached["goal"]["key"]),
+            display_value(&attached["check"]["key"]),
+            display_value(&attached["attached_by"]["name"]),
+            display_time(&attached["attached_at"])
+        );
+        values.push(Field::SingleLine("Attached to", line));
+    } else {
+        values.push(Field::SingleLine(
+            "Task",
+            display_value(&body["task"]["key"]),
+        ));
+    }
     values.push(Field::SingleLine(
         "Created at",
         display_time(&body["created_at"]),

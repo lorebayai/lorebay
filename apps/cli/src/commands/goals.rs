@@ -781,12 +781,35 @@ async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
         (_, true) => Some("fail"),
         _ => None,
     };
-    let request = json!({"verdict": verdict, "reading": reading, "evidence": options.evidence,
+    let mut request = json!({"verdict": verdict, "reading": reading, "evidence": options.evidence,
         "note": options.note, "wording_version": options.wording_version});
     let path = space.path(&[GOALS, &goal, "checks", &options.check, "findings"])?;
-    let body = Http::new()?
-        .authorized(&space.session, Method::POST, &path, Some(&request))
-        .await?;
+    let body = if let Some(file_path) = options.file {
+        let info = super::uploads::inspect_file(&file_path)?;
+        request["file"] = super::uploads::file_request(&file_path, &info)?;
+        let http = Http::new()?;
+        let write = WriteKey::begin(store, &space.session.sign_in, Some(&info.digest)).await?;
+        let result = async {
+            let started = http
+                .authorized_write(&space.session, (Method::POST, &path), &request, &write)
+                .await?;
+            if started["state"] == "open" {
+                super::uploads::finish_store_upload(&http, &space, store, &file_path, &started)
+                    .await
+            } else {
+                Ok(started)
+            }
+        }
+        .await;
+        write
+            .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+            .await?;
+        result?
+    } else {
+        Http::new()?
+            .authorized(&space.session, Method::POST, &path, Some(&request))
+            .await?
+    };
     let lines = vec![display_value(&body["say"])];
     Ok(Outcome::new(
         body,
@@ -1320,6 +1343,16 @@ fn goal_lines(body: &Value) -> Vec<String> {
             attributed_text(&check["wording"]),
             display_value(&check["state_line"])
         ));
+        for finding in check["findings"].as_array().into_iter().flatten() {
+            let file = &finding["evidence"]["file"];
+            if file.is_object() {
+                let shown = file["removed"]
+                    .as_str()
+                    .or_else(|| file["name"].as_str())
+                    .unwrap_or_default();
+                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
+            }
+        }
     }
     lines.extend(gate_lines(body));
     lines.push(health_line(&body["health"]));
