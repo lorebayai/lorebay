@@ -1,0 +1,37 @@
+.root {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
+.label {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.text {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.root[data-phone] .actions {
+  justify-content: stretch;
+}
+
+.root[data-phone] .actions > button {
+  inline-size: 100%;
+}
