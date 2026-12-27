@@ -89,7 +89,8 @@ pub struct NewAgentFile {
     #[builder(default = None)]
     pub text: Option<AgentFileText>,
     pub file_name: AgentFileName,
-    pub summary: AgentFileSummary,
+    #[builder(default = None)]
+    pub summary: Option<AgentFileSummary>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]

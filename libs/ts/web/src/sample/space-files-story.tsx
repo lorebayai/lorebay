@@ -1,4 +1,6 @@
 import { sampleBases } from "./ways-in";
+import { useTranslations } from "#translator";
+import { fileAttribution } from "../views/spaces/files/file-attribution";
 import { useSampleCopy } from "./frame-search";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
@@ -342,6 +344,7 @@ function SpaceFilesStory({
   spaceContext?: SpaceStoryContext;
   storageFooter?: ReactNode;
 }) {
+  const t = useTranslations();
   const clipboard = useSampleCopy(phone);
   const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
@@ -623,7 +626,7 @@ function SpaceFilesStory({
   const query = selection.query ?? (state === "search" ? "launch" : "");
   const libraryMode =
     selection.library ??
-    (state === "all-files-direct"
+    (state === "all-files-direct" || state === "all-files-person-added"
       ? "page"
       : ["all-files", "filtered", "no-match", "phone-filters"].includes(state)
         ? "panel"
@@ -1058,6 +1061,10 @@ function SpaceFilesStory({
             ? copy?.date
             : age(file.days),
         query && searchMatch(file, query)?.line,
+        state === "all-files-person-added" &&
+        file.id === "partner-briefing-notes"
+          ? fileAttribution(t, world.me.name)
+          : undefined,
       ]
         .filter(Boolean)
         .join(" · "),

@@ -227,6 +227,7 @@ const baseVariants = {
     ask: undefined,
   },
   returned: returning,
+  "files-person-added": scenes.delivered,
   "files-returned": returning,
   "returned-other": { ...returning, viewer: "Elena Ortiz", ask: undefined },
   "ask-for-review": scenes.delivered,
@@ -1173,14 +1174,14 @@ function baseTaskSample(
           ? "reviewers"
           : "ask",
     tab:
-      state === "file-open" || fileState
+      state === "file-open" || (!delivered && fileState)
         ? "files"
         : empty || state === "delivered-details" || state === "details-record"
           ? "details"
           : "result",
     initialDetails:
       state === "file-open" ||
-      Boolean(fileState) ||
+      (!delivered && Boolean(fileState)) ||
       state === "delivered-details" ||
       state === "details-record",
     initialTested:
@@ -1253,7 +1254,7 @@ function baseTaskSample(
           ? requested.slice(0, 1)
           : requested,
     files: (delivered
-      ? [summaryFile]
+      ? [summaryFile, ...records.filter(({ addedBy }) => addedBy !== undefined)]
       : ["failed", "canceled", "planned"].includes(scene.kind)
         ? []
         : records
