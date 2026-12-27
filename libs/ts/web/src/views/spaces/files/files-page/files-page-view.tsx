@@ -26,11 +26,28 @@ import {
   type ConfirmDialogProps,
 } from "@lorebay/ui/confirm-dialog";
 import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
-import { EvidenceForChecks } from "@lorebay/ui/evidence-for-checks";
+import {
+  EvidenceForChecks,
+  evidenceOrderOptions,
+} from "@lorebay/ui/evidence-for-checks";
+import { IconButton } from "@lorebay/ui/icon-button";
 import {
   LatestResults,
+  latestResultOrderOptions,
+  type LatestResultsOrder,
   type LatestResultsProps,
 } from "@lorebay/ui/latest-results";
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
 import {
   FileReviewQueue,
   type FileReviewQueueProps,
@@ -46,8 +63,8 @@ import { SidePanel } from "@lorebay/ui/side-panel";
 import { Storage } from "@lorebay/ui/storage";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage } from "@lorebay/ui/widget-grid";
-import { ChevronRight, type LucideIcon } from "lucide-react";
-import { useContext, useState, type ReactNode } from "react";
+import { ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import {
   useSpaceLayout,
   type SpaceLayout,
@@ -63,10 +80,18 @@ import {
   AcceptedLately,
   ByGoal,
   Drafts,
+  furtherWidgetOrderConfig,
   Kinds,
   LargestFiles,
   RecentFiles,
   SinceYouLookedWidget,
+  type AcceptedLatelyOrder,
+  type ByGoalOrder,
+  type DraftsOrder,
+  type KindOrder,
+  type LargestFilesOrder,
+  type RecentFilesOrder,
+  type SinceYouLookedOrder,
 } from "./further-widgets";
 import {
   AllFilesView,
@@ -136,6 +161,8 @@ export type FilesPageViewProps = SceneNavigation & {
   widgets: Readonly<Record<string, FilesWidget | undefined>>;
   reviewQueue?: Pick<FileReviewQueueProps, "summary" | "cards" | "rows"> & {
     taskByFile: Readonly<Record<string, string>>;
+    taskIdByFile?: Readonly<Record<string, string>>;
+    waitMinutesByFile?: Readonly<Record<string, number>>;
   };
   latest?: Pick<
     LatestResultsProps,
@@ -394,7 +421,47 @@ function FilesPage(
     });
     setStep(undefined);
   }
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const [latestOrder, setLatestOrder] =
+    useState<LatestResultsOrder>("newest-delivered");
+  const [widgetOrders, setWidgetOrders] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const activeLatestOrder = props.phone ? latestOrder : undefined;
   const editing = Boolean(layout.edit && !props.phone);
+  const nonDeniedReviewCards = (reviewCards ?? []).filter(
+    (card) => !deniedReviewCards.has(card.id),
+  );
+  const reviewCount = nonDeniedReviewCards.length;
+  const waitMinutesByFile = props.reviewQueue?.waitMinutesByFile;
+  const orderedReviewCards = waitMinutesByFile
+    ? nonDeniedReviewCards.toSorted(
+        (a, b) => (waitMinutesByFile[b.id] ?? 0) - (waitMinutesByFile[a.id] ?? 0),
+      )
+    : nonDeniedReviewCards;
+  const reviewIdentity = (fileId: string) => {
+    const taskId = props.reviewQueue?.taskIdByFile?.[fileId];
+    if (taskId) return `${spaceId}:id:${taskId}`;
+    const taskKey = props.reviewQueue?.taskByFile[fileId];
+    return taskKey ? `${spaceId}:key:${taskKey}` : undefined;
+  };
+  const resultIdentity = (result: (typeof latestResults)[number]) =>
+    result.taskId
+      ? `${result.space.id}:id:${result.taskId}`
+      : `${result.space.id}:key:${result.taskKey}`;
+  const readerId = props.latest?.readerId;
+  const sortedLatest = activeLatestOrder
+    ? latestResults.toSorted((a, b) => {
+        const newest = a.ageMinutes - b.ageMinutes;
+        if (activeLatestOrder === "for-me-first") {
+          return (
+            Number(b.waitsOnId === readerId) -
+              Number(a.waitsOnId === readerId) || newest
+          );
+        }
+        return newest;
+      })
+    : latestResults;
   const shown = new Set<string>();
   const ids = new Set<string>();
   let latest: typeof latestResults = [];
@@ -403,14 +470,14 @@ function FilesPage(
     layout.items) {
     const options =
       kind === "latest"
-        ? latestResults.map((result) => ({
+        ? sortedLatest.map((result) => ({
             id: result.id,
-            task: result.taskKey,
+            task: resultIdentity(result),
           }))
         : kind === "review"
-          ? props.reviewQueue?.cards.map((file) => ({
+          ? orderedReviewCards.map((file) => ({
               id: file.id,
-              task: props.reviewQueue?.taskByFile[file.id],
+              task: reviewIdentity(file.id),
             }))
           : undefined;
     const count =
@@ -422,17 +489,100 @@ function FilesPage(
       if (kind === "latest") taken.add(item.task);
       return true;
     });
-    for (const entry of eligible.slice(0, count)) {
+    const picked = eligible.slice(0, count);
+    for (const entry of picked) {
       if (entry.task) shown.add(entry.task);
       ids.add(kind + ":" + entry.id);
     }
     if (kind === "latest") {
-      latest = latestResults.filter((result) =>
-        eligible.some(({ id }) => id === result.id),
-      );
+      const pickedIds = new Set(picked.map(({ id }) => id));
+      latest = sortedLatest.filter((result) => pickedIds.has(result.id));
       latestLimit = count;
     }
   }
+  const phoneItems =
+    props.phone && library?.display !== "search" ? props.layout.items : [];
+  const phoneVisibleItems = phoneItems.filter((entry) => {
+    const further = furtherFileWidgets.find(({ id }) => id === entry.kind);
+    if (further?.gate && !isReleased(further.gate, released)) return false;
+    if (entry.kind === "pinned")
+      return (
+        pinsReleased &&
+        Boolean(pins.length || props.widgets[entry.kind]?.loading)
+      );
+    if (entry.kind === "latest") return Boolean(props.latest);
+    if (entry.kind === "review")
+      return Boolean(props.reviewQueue && reviewCards);
+    return Boolean(props.widgets[entry.kind]);
+  });
+  const phoneOrderGroups = phoneVisibleItems.flatMap((entry) => {
+    const widget = props.widgets[entry.kind];
+    if (entry.kind === "latest") {
+      return [
+        {
+          id: entry.id,
+          label: t("web.files.filesPage.orderWidget", {
+            name: widget?.name ?? entry.kind,
+          }),
+          value: latestOrder,
+          options: latestResultOrderOptions(t),
+          onChange: (value: string) => {
+            const next = latestResultOrderOptions(t).find(
+              (item) => item.value === value,
+            )?.value;
+            if (next) setLatestOrder(next);
+          },
+        },
+      ];
+    }
+    const config =
+      entry.kind === "evidence"
+        ? {
+            defaultValue: "lacking-evidence-first",
+            options: evidenceOrderOptions(t),
+          }
+        : furtherWidgetOrderConfig(entry.kind, t);
+    if (!config) return [];
+    const current = widgetOrders[entry.id] ?? config.defaultValue;
+    return [
+      {
+        id: entry.id,
+        label: t("web.files.filesPage.orderWidget", {
+          name: widget?.name ?? entry.kind,
+        }),
+        value: current,
+        options: config.options,
+        onChange: (value: string) => {
+          const next = config.options.find(
+            (item) => item.value === value,
+          )?.value;
+          if (next)
+            setWidgetOrders((prev) => ({ ...prev, [entry.id]: next }));
+        },
+      },
+    ];
+  });
+  const phoneAddToHome = isReleased("home", released)
+    ? phoneVisibleItems.flatMap((entry) => {
+        const widget = props.widgets[entry.kind];
+        if (!widget?.onAddToHome) return [];
+        return [
+          {
+            id: entry.id,
+            label: t("web.files.filesPage.addWidgetToHome", {
+              name: widget.name,
+            }),
+            onSelect: widget.onAddToHome,
+          },
+        ];
+      })
+    : [];
+  const phoneCanEdit = Boolean(
+    props.phone && layout.onEdit && !layout.edit && library?.display !== "search",
+  );
+  const phoneHasMenu =
+    props.phone &&
+    (phoneCanEdit || phoneOrderGroups.length > 0 || phoneAddToHome.length > 0);
   const verdictActions =
     !file &&
     review?.onVerdict &&
@@ -563,6 +713,7 @@ function FilesPage(
     ) : (
       <WidgetPage
         {...layout}
+        editTrigger={props.phone ? editTrigger : undefined}
         variant="reorder-only"
         phone={props.phone}
         controls={(item) =>
@@ -600,7 +751,67 @@ function FilesPage(
                       {t("web.files.filesPage.allFiles")}
                     </Button>
                   )}
-                  {edit}
+                  {props.phone ? (
+                    phoneHasMenu && (
+                      <Menu presentation="sheet">
+                        <MenuTrigger
+                          render={
+                            <IconButton
+                              ref={editTrigger}
+                              icon={Ellipsis}
+                              label={t("web.files.filesPage.moreActions")}
+                            />
+                          }
+                        />
+                        <MenuContent align="end">
+                          {phoneCanEdit && (
+                            <MenuItem onSelect={layout.onEdit}>
+                              {t("web.files.filesPage.editLayout")}
+                            </MenuItem>
+                          )}
+                          {phoneOrderGroups.map((group, index) => (
+                            <MenuGroup key={group.id}>
+                              {(phoneCanEdit || index > 0) && (
+                                <MenuSeparator />
+                              )}
+                              <MenuGroupLabel>{group.label}</MenuGroupLabel>
+                              <MenuRadioGroup
+                                value={group.value}
+                                onValueChange={group.onChange}
+                              >
+                                {group.options.map((option) => (
+                                  <MenuRadioItem
+                                    key={option.value}
+                                    value={option.value}
+                                  >
+                                    {option.label}
+                                  </MenuRadioItem>
+                                ))}
+                              </MenuRadioGroup>
+                            </MenuGroup>
+                          ))}
+                          {phoneAddToHome.length > 0 && (
+                            <>
+                              {(phoneCanEdit ||
+                                phoneOrderGroups.length > 0) && (
+                                <MenuSeparator />
+                              )}
+                              {phoneAddToHome.map((item) => (
+                                <MenuItem
+                                  key={item.id}
+                                  onSelect={item.onSelect}
+                                >
+                                  {item.label}
+                                </MenuItem>
+                              ))}
+                            </>
+                          )}
+                        </MenuContent>
+                      </Menu>
+                    )
+                  ) : (
+                    edit
+                  )}
                 </>
               }
             />
@@ -640,8 +851,12 @@ function FilesPage(
                     ? undefined
                     : { onClick: widget.onOpen }
                 }
+                order={props.phone ? latestOrder : undefined}
+                orders={props.phone ? [latestOrder] : undefined}
                 menu={
-                  widget?.onAddToHome && isReleased("home", released)
+                  !props.phone &&
+                  widget?.onAddToHome &&
+                  isReleased("home", released)
                     ? { onAddToHome: widget.onAddToHome }
                     : undefined
                 }
@@ -652,18 +867,29 @@ function FilesPage(
             return (
               <FileReviewQueue
                 {...props.reviewQueue}
-                cards={reviewCards.filter((row) => ids.has("review:" + row.id))}
+                count={reviewCount}
+                cards={orderedReviewCards.filter((row) =>
+                  ids.has("review:" + row.id),
+                )}
                 rows={props.reviewQueue.rows
                   .filter(
                     (row) =>
                       ids.has("review:" + row.id) &&
                       !deniedReviewCards.has(row.id),
                   )
+                  .toSorted((a, b) =>
+                    waitMinutesByFile
+                      ? (waitMinutesByFile[b.id] ?? 0) -
+                        (waitMinutesByFile[a.id] ?? 0)
+                      : 0,
+                  )
                   .map(projectRow)}
                 size={props.phone ? "phone" : entry.size}
                 onOpen={editing ? undefined : widget?.onOpen}
                 menu={
-                  widget?.onAddToHome && isReleased("home", released)
+                  !props.phone &&
+                  widget?.onAddToHome &&
+                  isReleased("home", released)
                     ? { onAddToHome: widget.onAddToHome }
                     : undefined
                 }
@@ -694,10 +920,11 @@ function FilesPage(
                 </Button>
               ),
             menu:
-              widget.onAddToHome && isReleased("home", released)
+              !props.phone && widget.onAddToHome && isReleased("home", released)
                 ? { onAddToHome: widget.onAddToHome }
                 : undefined,
           };
+          const widgetOrder = widgetOrders[entry.id];
           if (entry.kind === "storage") {
             const { storage } = widgetData;
             if (!storage && frame.state)
@@ -729,6 +956,14 @@ function FilesPage(
               <EvidenceForChecks
                 {...widgetData.evidence}
                 {...frame}
+                order={
+                  props.phone
+                    ? (evidenceOrderOptions(t).find(
+                        (option) => option.value === widgetOrder,
+                      )?.value ?? "lacking-evidence-first")
+                    : undefined
+                }
+                hideMenu={props.phone}
                 spaceId={spaceId}
               />
             );
@@ -743,31 +978,81 @@ function FilesPage(
             );
           if (entry.kind === "accepted-lately") {
             return (
-              <AcceptedLately {...frame} items={widgetData.accepted ?? []} />
+              <AcceptedLately
+                {...frame}
+                order={
+                  props.phone ? (widgetOrder as AcceptedLatelyOrder) : undefined
+                }
+                hideMenu={props.phone}
+                items={widgetData.accepted ?? []}
+              />
             );
           }
           if (entry.kind === "by-goal") {
-            return <ByGoal {...frame} goals={widgetData.byGoal ?? []} />;
+            return (
+              <ByGoal
+                {...frame}
+                order={props.phone ? (widgetOrder as ByGoalOrder) : undefined}
+                hideMenu={props.phone}
+                goals={widgetData.byGoal ?? []}
+              />
+            );
           }
           if (entry.kind === "since-you-looked") {
             return (
               <SinceYouLookedWidget
                 {...frame}
+                order={
+                  props.phone ? (widgetOrder as SinceYouLookedOrder) : undefined
+                }
+                hideMenu={props.phone}
                 changes={widgetData.since ?? { goals: [], newest: [] }}
               />
             );
           }
           if (entry.kind === "drafts") {
-            return <Drafts {...frame} drafts={widgetData.drafts ?? []} />;
+            return (
+              <Drafts
+                {...frame}
+                order={props.phone ? (widgetOrder as DraftsOrder) : undefined}
+                hideMenu={props.phone}
+                drafts={widgetData.drafts ?? []}
+              />
+            );
           }
           if (entry.kind === "recent-files") {
-            return <RecentFiles {...frame} files={widgetData.recent ?? []} />;
+            return (
+              <RecentFiles
+                {...frame}
+                order={
+                  props.phone ? (widgetOrder as RecentFilesOrder) : undefined
+                }
+                hideMenu={props.phone}
+                files={widgetData.recent ?? []}
+              />
+            );
           }
           if (entry.kind === "kinds") {
-            return <Kinds {...frame} kinds={widgetData.kinds ?? []} />;
+            return (
+              <Kinds
+                {...frame}
+                order={props.phone ? (widgetOrder as KindOrder) : undefined}
+                hideMenu={props.phone}
+                kinds={widgetData.kinds ?? []}
+              />
+            );
           }
           if (entry.kind === "largest") {
-            return <LargestFiles {...frame} files={widgetData.largest ?? []} />;
+            return (
+              <LargestFiles
+                {...frame}
+                order={
+                  props.phone ? (widgetOrder as LargestFilesOrder) : undefined
+                }
+                hideMenu={props.phone}
+                files={widgetData.largest ?? []}
+              />
+            );
           }
           return (
             <WidgetFrame title={widget.name} {...frame}>

@@ -1,4 +1,7 @@
-export { EvidenceForChecks } from "./evidence-for-checks";
+export {
+  EvidenceForChecks,
+  evidenceOrderOptions,
+} from "./evidence-for-checks";
 export type {
   CheckEvidence,
   CheckEvidenceAccessReport,

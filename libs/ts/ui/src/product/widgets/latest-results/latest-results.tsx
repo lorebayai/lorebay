@@ -54,9 +54,28 @@ type Destination =
 
 export type LatestResultsOrder = (typeof orderValues)[number];
 
+export function latestResultOrderOptions(t: Translate) {
+  return [
+    {
+      value: orderValues[0],
+      label: t("ui.widgets.latestResults.orderNewestDelivered"),
+    },
+    {
+      value: orderValues[1],
+      label: t("ui.widgets.latestResults.orderForMeFirst"),
+    },
+    {
+      value: orderValues[2],
+      label: t("ui.widgets.latestResults.orderBySpace"),
+    },
+  ] as const;
+}
+
 export type LatestResult = {
   id: string;
+  taskId?: string;
   taskKey: string;
+  resultVersion?: number;
   title: string;
   href: string;
   space: { id: string; name: string };
@@ -332,20 +351,7 @@ export function LatestResults({
   const locale = useLocale();
   const format = useFormats();
   const title = t("ui.widgets.latestResults.title");
-  const orders = [
-    {
-      value: orderValues[0],
-      label: t("ui.widgets.latestResults.orderNewestDelivered"),
-    },
-    {
-      value: orderValues[1],
-      label: t("ui.widgets.latestResults.orderForMeFirst"),
-    },
-    {
-      value: orderValues[2],
-      label: t("ui.widgets.latestResults.orderBySpace"),
-    },
-  ] as const;
+  const orders = latestResultOrderOptions(t);
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const options = orders.filter(
     ({ value }) => offeredOrders?.includes(value) ?? true,
@@ -481,7 +487,7 @@ export function LatestResults({
               items={displayed.map((result) => ({
                 id: result.id,
                 title: result.title,
-                note: result.file.name,
+                note: size === "phone" ? undefined : result.file.name,
                 preview: fallbackPreview(result.file),
                 author: <AgentMark {...result.agent} nested />,
                 state:
