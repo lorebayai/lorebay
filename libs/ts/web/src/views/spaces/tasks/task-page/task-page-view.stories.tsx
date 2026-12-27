@@ -1406,7 +1406,12 @@ export const RelayedVerdictHistory: Story = {
       canvas.getByText(/Hold off until answer 9 links the sheet/),
     ).toBeVisible();
     await expect(
-      canvas.getByText(/in chat, relayed by Lark \(ChatGPT\), which made T-47/),
+      canvas.getByText(
+        /in chat, relayed by Lark \(ChatGPT\), which made T-47/,
+        {
+          selector: "small",
+        },
+      ),
     ).toBeVisible();
   },
 };
