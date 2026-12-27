@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
+use chrono::{DateTime, FixedOffset};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -364,9 +365,13 @@ pub(super) fn view(
     request: Option<&space_person_request::Model>,
     (names, reader): (&Names, &str),
 ) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
-    let Some(request) =
-        request.filter(|row| row.status == "pending" || goal.confirmation_state.is_none())
-    else {
+    let Some(request) = request.filter(|row| {
+        row.status == "pending"
+            || (goal.confirmation_state.is_none()
+                && goal
+                    .not_yet_at
+                    .is_none_or(|at| row.decided_at.is_some_and(|decided| decided >= at)))
+    }) else {
         return goal_view(goal, names, reader);
     };
     let owner = words::person(names, goal.owner_person_id)?;
@@ -512,14 +517,24 @@ pub(super) async fn sync(
             Synced::default()
         });
     }
+    let answered = latest_not_yet(goal, answered.as_ref());
     if !released && open.is_none() {
-        return sync_goal_wait(write, goal, &checks, touched).await;
+        return sync_goal_wait(write, (goal, answered), &checks, touched).await;
     }
-    let waiting = sync_request(write, caller, goal, (open, answered), (&checks, touched)).await?;
-    Ok(Synced {
-        waiting,
-        ..Synced::cleared(goal)
-    })
+    sync_request(write, caller, goal, (open, answered), (&checks, touched)).await
+}
+
+fn latest_not_yet(
+    goal: &space_goal::Model,
+    answered: Option<&space_person_request::Model>,
+) -> Option<(Uuid, DateTime<FixedOffset>)> {
+    let request_at = answered
+        .filter(|row| row.resolution_decision.as_deref() == Some("not_yet_goal"))
+        .and_then(|row| row.decided_at);
+    let goal_at = goal
+        .not_yet_at
+        .filter(|_| goal.confirmation_state.as_deref() == Some("not_yet"));
+    request_at.max(goal_at).map(|at| (goal.id, at))
 }
 
 async fn sync_request(
@@ -528,19 +543,15 @@ async fn sync_request(
     goal: &space_goal::Model,
     (open, answered): (
         Option<space_person_request::Model>,
-        Option<space_person_request::Model>,
+        Option<(Uuid, DateTime<FixedOffset>)>,
     ),
     (checks, touched): (&[StandingCheck], Touched),
-) -> Result<bool, GoalError> {
+) -> Result<Synced, GoalError> {
     if let Some(open) = open {
         refresh(write, caller, open, checks, touched.revision()).await?;
     } else {
-        let answered = answered
-            .as_ref()
-            .filter(|row| row.resolution_decision.as_deref() == Some("not_yet_goal"))
-            .and_then(|row| row.goal_id.zip(row.decided_at));
         if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
-            return Ok(false);
+            return Ok(Synced::default());
         }
         open_request(
             write,
@@ -550,7 +561,10 @@ async fn sync_request(
         )
         .await?;
     }
-    Ok(true)
+    Ok(Synced {
+        waiting: true,
+        ..Synced::cleared(goal)
+    })
 }
 
 async fn stale_lost_pass(
@@ -573,14 +587,11 @@ async fn stale_lost_pass(
 
 async fn sync_goal_wait(
     write: &Write<'_>,
-    goal: &space_goal::Model,
+    (goal, answered): (&space_goal::Model, Option<(Uuid, DateTime<FixedOffset>)>),
     checks: &[StandingCheck],
     touched: Touched,
 ) -> Result<Synced, GoalError> {
-    if goal.confirmation_state.as_deref() == Some("not_yet")
-        && !matches!(touched, Touched::Finding(_))
-        && not_yet_stands(write, goal.not_yet_at.map(|at| (goal.id, at))).await?
-    {
+    if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
         return Ok(Synced::default());
     }
     let values = values(checks);

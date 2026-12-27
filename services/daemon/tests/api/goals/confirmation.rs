@@ -4,6 +4,101 @@ use crate::requests::person_requests::helpers::body;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
 #[tokio::test]
+async fn not_yet_stands_after_surface_turns_on() {
+    not_yet_stands_across_surface_change(false).await;
+}
+
+#[tokio::test]
+async fn not_yet_stands_after_surface_turns_off() {
+    not_yet_stands_across_surface_change(true).await;
+}
+
+async fn not_yet_stands_across_surface_change(released: bool) {
+    let server = Server::configured(|config| {
+        config["release"]["achievement_requests"] = json!(released);
+    })
+    .await;
+    let (server, person, agent) = setup_on(server).await;
+    claim_pass(&server, &person, &agent).await;
+    let path = format!("{GOALS}/G-1");
+    let not_yet = format!("{path}/not-yet");
+    let confirm = format!("{path}/confirm");
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let headers = ("127.0.0.1", None, Some("web"));
+    let input = json!({"reason":"Review is incomplete"});
+    let response = web_post_with(&server, &web, &not_yet, headers, input).await;
+    body(response, StatusCode::OK).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["achievement_requests"] = json!(!released);
+    })
+    .await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let response = web_post_with(&server, &web, &confirm, headers, json!({})).await;
+    assert_problem(response, StatusCode::CONFLICT, "goal.not_ready").await;
+    let goal = list_page(&server, &person, &path, &[]).await;
+    let input = json!({"version":goal["terms"]["version"],"title":"Release review"});
+    let response = request(&server, &person, Method::PATCH, &path, input).await;
+    let edited = body(response, StatusCode::OK).await;
+    assert_eq!(
+        edited["confirmation"]["not_yet"]["reason"],
+        "Review is incomplete"
+    );
+    let goal = list_page(&server, &person, &path, &[]).await;
+    assert_eq!(goal["confirmation"], edited["confirmation"]);
+    let waiting = list_page(&server, &person, GOALS, &[("view", "waiting")]).await;
+    assert_eq!(waiting["items"], json!([]));
+    let requests = "/v1/namespaces/team/requests";
+    let waiting = list_page(&server, &person, requests, &[("view", "waiting")]).await;
+    assert_eq!(waiting["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn old_request_not_yet_stays_hidden_after_goal_wait_loses_pass() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    let path = format!("{GOALS}/G-1");
+    let not_yet = format!("{path}/not-yet");
+    let headers = ("127.0.0.1", None, Some("web"));
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let response = web_post_with(
+        &server,
+        &web,
+        &not_yet,
+        headers,
+        json!({"reason":"First review"}),
+    )
+    .await;
+    body(response, StatusCode::OK).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["achievement_requests"] = json!(false);
+    })
+    .await;
+    let response = request(&server, &person, Method::POST, &findings, pass.clone()).await;
+    body(response, StatusCode::CREATED).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let response = web_post_with(
+        &server,
+        &web,
+        &not_yet,
+        headers,
+        json!({"reason":"Second review"}),
+    )
+    .await;
+    body(response, StatusCode::OK).await;
+    let response = request(&server, &person, Method::POST, &findings, pass).await;
+    body(response, StatusCode::CREATED).await;
+    let fail = json!({"verdict":"fail","wording_version":1,"note":"Review failed"});
+    let response = request(&server, &person, Method::POST, &findings, fail).await;
+    body(response, StatusCode::CREATED).await;
+    let goal = list_page(&server, &person, &path, &[]).await;
+    assert!(goal["confirmation"].is_null(), "{goal}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn pending_achievement_is_decided_after_surface_turns_off() {
     let (server, person, agent) = setup().await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;
