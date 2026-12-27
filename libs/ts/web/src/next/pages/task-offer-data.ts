@@ -1,6 +1,7 @@
 import "server-only";
 
 import { listMembers } from "../../api/space-members";
+import { joinPromptTool } from "../../api/space-settings";
 import { listTasks, type TaskDetail } from "../../api/tasks";
 import { call, WebApiError } from "../../server/caller";
 import type { PageNamespace } from "../../server/namespace";
@@ -8,7 +9,7 @@ import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
-import type { Connect } from "./connect-ai-data";
+import type { Connect, ConnectState } from "./connect-ai-data";
 import { authorizedRole } from "./space-members-data";
 
 export type OfferPerson = { id: string; name: string; username: string };
@@ -71,11 +72,26 @@ export async function readOfferTaker(
     });
     if (prompt?.kind === "copy") return { kind: "copy" };
     if (prompt?.kind !== "connect") return undefined;
+    const { data: tool } = joinPromptTool.safeParse(prompt.connected_tool);
+    const step =
+      tool === "codex"
+        ? prompt.connect_message
+        : tool !== "antigravity" && prompt.join_prompt;
+    const state: ConnectState =
+      tool && step
+        ? {
+            kind: "next",
+            tool,
+            space,
+            message: prompt.connect_message ?? undefined,
+            prompt: prompt.join_prompt ?? undefined,
+          }
+        : { kind: "card", space };
     return {
       kind: "connect",
       data: {
         namespace: { id, slug, name, kind },
-        state: { kind: "card", space },
+        state,
         onlyNamespace: false,
       },
     };
