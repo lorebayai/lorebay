@@ -343,7 +343,7 @@ function GoalPage(input: GoalPageViewProps) {
         ? input.dialog
         : undefined,
     onDialog: (dialog) => {
-      if (canWrite && (dialog?.kind !== "check" || canCheck))
+      if (!dialog || (canWrite && (dialog.kind !== "check" || canCheck)))
         input.onDialog(dialog);
     },
     onNavigate: navigation.onNavigate ?? input.onNavigate,

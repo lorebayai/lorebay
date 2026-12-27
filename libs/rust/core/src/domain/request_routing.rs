@@ -25,7 +25,7 @@ use super::request_decide::{
     HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
     withdraw_offer_rows,
 };
-use super::request_not_me::apply_due_void;
+use super::request_not_me::{apply_due_void, closing_voids};
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
@@ -812,7 +812,7 @@ pub(crate) fn passing_request_groups(
 
 type SpaceRosters = HashMap<Uuid, Vec<member::Model>>;
 
-/// A holder who may no longer decide loses their Not me, whoever the request waits on.
+/// A holder who may no longer decide loses their Not me; one that closes its request counts now.
 async fn take_back_lost_holds(
     write: &mut Write<'_>,
     pending: &mut [space_person_request::Model],
@@ -824,15 +824,21 @@ async fn take_back_lost_holds(
         .filter(|row| row.status == "resolved" && row.goal_id.is_some())
         .map(|row| row.id)
         .collect();
+    let held: Vec<_> = pending
+        .iter()
+        .filter(|row| row.status == "resolved")
+        .collect();
+    let closing = closing_voids(write.transaction(), &held).await?;
     settle_held_voids(write, pending, |row, hold| {
         let roster = row.space_id.and_then(|space| rosters.get(&space));
         let rule_change = rule_requests.contains(&row.id);
         let lost = hold.holder_person_id == person
             && roster.is_some_and(|roster| !holder_may_wait(row, roster, hold, rule_change));
-        if lost {
-            HoldAction::TakeBack
-        } else {
-            HoldAction::Keep
+        match (lost, closing.contains(&row.id)) {
+            (false, _) => HoldAction::Keep,
+            (true, false) => HoldAction::TakeBack,
+            // The holder can't Undo anymore, so it counts now.
+            (true, true) => HoldAction::Freeze,
         }
     })
     .await?;

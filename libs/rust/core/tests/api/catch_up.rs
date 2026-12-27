@@ -4634,7 +4634,8 @@ async fn feed_confirm_claim(f: &Fixture, key: &str) -> LibraryState {
         .goal;
     let request_id = goal.waiting[0].request.id;
     let step_up = CreateStepUpInput {
-        request_id,
+        request_id: Some(request_id),
+        goal_id: None,
         target: StepUpTarget::Goal,
     };
     state

@@ -86,7 +86,7 @@ const SCAN_REFUSALS: &[(&str, &[u8], &str, &str)] = &[
         "broken.pdf",
         b"broken".as_slice(),
         "file.scan_unfinished",
-        "text layer",
+        "as a PDF",
     ),
 ];
 

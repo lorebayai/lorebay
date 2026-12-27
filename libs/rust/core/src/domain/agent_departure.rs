@@ -17,11 +17,15 @@ use super::goals::{current_plan_pursuers, end_departed_pursuits};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::request_arrivals::{NewArrival, queue_withdrawal};
+use super::request_decide::HoldAction;
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
-use super::task_leases::{cancel_target, flags, record_flag_change, task_claim, task_episodes};
+use super::task_leases::{
+    cancel_target, flags, held_child_recipients, queue_held_parent_cancellations,
+    record_flag_change, task_claim, task_episodes,
+};
 use super::task_links::queue_upstream_canceled;
 use super::tenants::namespace_name;
 use super::{TASK_REASON_MAX_CHARACTERS, TaskTextError};
@@ -606,7 +610,7 @@ async fn apply_departure_with_reasons(
         queue_archive_cancellations(write, tenant, &rows, input.now)?;
     } else {
         queue_departure_cancellations(write, tenant, &rows, input)?;
-        queue_upstream_canceled(write, tenant, &canceled, &[]).await?;
+        queue_departure_upstream(write, tenant, input, &canceled).await?;
         queue_pursuer_departure_cancellations(write, tenant, &rows.tasks, &canceled, input).await?;
     }
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
@@ -817,13 +821,7 @@ async fn take_back_departure_holds(
         .await?;
     // Settling a due hold runs that request's decision and host effects.
     for (request, hold) in super::request_decide::holds_by_deadline(requests, &mut holds) {
-        // A decided batch that a due Not me reopens is withdrawn with the rest.
-        let action = if request.status == "resolved" && request.kind == "knowledge" {
-            super::request_decide::HoldAction::Keep
-        } else {
-            super::request_decide::HoldAction::TakeBack
-        };
-        super::request_decide::settle_or_take_back_hold(write, request, now, action, hold)
+        super::request_decide::settle_or_take_back_hold(write, request, now, HoldAction::End, hold)
             .await
             .map_err(anyhow::Error::from)?;
     }
@@ -1482,14 +1480,15 @@ impl SpaceDeparture {
             .collect();
         for row in &self.rows.requests {
             if let Some(pick) = picks.get(&row.id)
-                && super::request_decide::can_settle_hold_now(write, row, pick)
-                    .await?
-                    .is_some()
+                && (pick.hold.kind == "not_me"
+                    || super::request_decide::can_settle_hold_now(write, row, pick)
+                        .await?
+                        .is_some())
             {
-                // A due pick has answered its request; a due Not me reopens one (or closes an offer).
+                // A due pick has answered its request; every held Not me ends with it withdrawn.
                 match (pick.hold.kind.as_str(), row.status.as_str()) {
                     ("pick", "pending") => requests -= 1,
-                    ("not_me", "resolved") if row.take_option_id.is_none() => requests += 1,
+                    ("not_me", "resolved") => requests += 1,
                     _ => {}
                 }
             }
@@ -1524,7 +1523,7 @@ impl SpaceDeparture {
                 write,
                 row,
                 now,
-                super::request_decide::HoldAction::TakeBack,
+                HoldAction::Freeze,
                 hold,
             )
             .await?;
@@ -1797,6 +1796,35 @@ async fn locked_departure_rows(
     let mut rows = departure_rows(transaction, tenant, input).await?;
     rows.retain_locked(&locked);
     Ok(rows)
+}
+
+async fn queue_departure_upstream(
+    write: &mut Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
+    canceled: &[Uuid],
+) -> anyhow::Result<()> {
+    if input.cause != "agent_disconnected" {
+        return queue_upstream_canceled(write, tenant, canceled, &[]).await;
+    }
+    let repo = TaskRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let ids = repo.open_child_ids(canceled).await?;
+    let held: Vec<_> = repo
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|child| matches!(child.state.as_str(), "working" | "waiting"))
+        .collect();
+    queue_upstream_canceled(write, tenant, canceled, &held_child_recipients(&held)).await?;
+    queue_held_parent_cancellations(
+        write,
+        require_stored_id(tenant)?,
+        &held,
+        stored_time(input.now)?,
+    );
+    Ok(())
 }
 
 async fn end_tasks(

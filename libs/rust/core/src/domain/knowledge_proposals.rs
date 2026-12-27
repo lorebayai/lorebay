@@ -275,6 +275,8 @@ pub struct KnowledgeProposalReview {
     pub request: KnowledgeProposalLink,
     pub entry: KnowledgeProposalEntryRef,
     pub proposed_by: KnowledgeProposalProposer,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revised_at: Option<ApiTime>,
     pub rationale: Option<String>,
     pub written_for: Option<i64>,
     pub state: String,
@@ -1281,6 +1283,7 @@ fn assemble_review(
                 .flatten(),
         },
         proposed_by: parts.proposed_by,
+        revised_at: child.revised_at.map(|at| ApiTime(wire_time_dt(at))),
         rationale: child.rationale.clone(),
         written_for: child.base_version,
         state: "open".to_owned(),

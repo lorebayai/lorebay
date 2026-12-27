@@ -553,8 +553,8 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     );
     assert_eq!(
         always_sent(&registry, &all, |_| false),
-        "Security, your exports, changes to your access, answers to your requests, accepted handoffs, and extra policy receipts.",
-        "unreleased declarations cannot contribute their words or trigger a copy"
+        "Security, your exports, changes to your access, answers to your requests, copies of decisions recorded in your name, accepted handoffs, and extra policy receipts.",
+        "unreleased Host declarations add no words, while Core copies remain listed"
     );
 
     let activity_only = NotifierCapabilities {
@@ -574,6 +574,11 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
         always_sent(&registry, &transactional_only, |_| true),
         "Your exports, changes to your access, answers to your requests, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "relay copies need a transactional identity independently of other classes"
+    );
+    let core = TypeRegistry::new(core_types())?;
+    assert!(
+        always_sent(&core, &transactional_only, |_| true)
+            .contains("copies of decisions recorded in your name")
     );
     let export = always_declaration("example.exports", "your exports");
     let mut security = always_declaration("example.sign_in", "account sign-ins");
@@ -616,6 +621,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "tokens.stopped",
         "requests.answered",
         "decisions.recorded",
+        "decisions.answered",
     ] {
         assert!(
             registry.get(key).is_some(),

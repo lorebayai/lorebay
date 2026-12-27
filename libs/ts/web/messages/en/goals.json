@@ -21,7 +21,8 @@
     "linkOrNote": "Link or note",
     "notePlaceholder": "Paste a link or write what you saw",
     "replaceFile": "Replace file",
-    "attachFile": "Attach a file"
+    "attachFile": "Attach a file",
+    "readOnly": "This space is read-only."
   },
   "confirmAchieved": {
     "notYetTitle": "Not yet",

@@ -3,6 +3,12 @@
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  showRest,
+  useReadFirstVersion,
+} from "@lorebay/ui/read-first";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
@@ -11,6 +17,7 @@ import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { Popover, PopoverContent, PopoverTitle } from "@lorebay/ui/popover";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { ReasonField, type ReasonFieldValue } from "@lorebay/ui/reason-field";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import {
   Check,
   ChevronRight,
@@ -27,6 +34,8 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from "react";
+import { resultPartReadKey } from "../../requests/read-first-keys";
+import { isResultSummaryPart, resultReadPartIds } from "./result-page";
 import {
   changeTags,
   declineResult,
@@ -35,7 +44,7 @@ import type { DecisionDetails } from "../../requests/request";
 import type { ResultVerdict } from "../../requests/waiting-on-you/result-verdict";
 import { Pips } from "./frame";
 import { acceptWords } from "./model";
-import { TestedContent } from "./tested-popover";
+import { CheckDraftList, TestedContent } from "./tested-popover";
 import { isOtherTaskKey } from "./task-verdict-reason";
 import { checkedWords, type ReviewDraft, type TaskView } from "./use-task";
 import css from "./review-sheet.module.css";
@@ -63,7 +72,17 @@ export interface ReviewSheetBodyProps {
   authority?: string;
   hiddenText?: number;
   currentTaskKey?: string;
+  readKey?: string;
+  acceptBlocked?: boolean;
+  onShowRest?: () => void;
   checks?: ReviewChecks;
+  checkDrafts?: readonly {
+    key: string;
+    itemId: string;
+    itemTitle: string;
+    words: string;
+  }[];
+  onDiscardCheckDraft?: (key: string) => void;
   stale?: ReviewStale;
   pending?: boolean;
   readOnly?: boolean;
@@ -110,7 +129,12 @@ export function ReviewSheetBody({
   authority,
   hiddenText = 0,
   currentTaskKey,
+  readKey,
+  acceptBlocked: acceptBlockedProp,
+  onShowRest,
   checks,
+  checkDrafts,
+  onDiscardCheckDraft,
   stale,
   pending = false,
   readOnly = false,
@@ -126,18 +150,22 @@ export function ReviewSheetBody({
     decline: declineValue,
     duplicateKey,
   } = draft;
-  const picked = readOnly
-    ? pickedState
-    : (pickedState === "accepted" && !mayAccept) ||
-        (pickedState === "changes" && !mayRequestChanges)
-      ? null
-      : pickedState;
   const [testedOpen, setTestedOpen] = useState(false);
   const duplicateId = useId();
   const blockedId = useId();
   const formId = useId();
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
+  const hasDraft = Boolean(
+    changeValue.text.trim() || duplicateKey.trim() || checkDrafts?.length,
+  );
+  const locked = readOnly || staleShown;
+  const picked = locked
+    ? pickedState
+    : (pickedState === "accepted" && !mayAccept) ||
+        (pickedState === "changes" && !mayRequestChanges)
+      ? null
+      : pickedState;
   // The stale notice replaces the form, so focus moves to its way back when the focused field went with it.
   useLayoutEffect(() => {
     if (staleShown && document.activeElement === document.body)
@@ -157,11 +185,15 @@ export function ReviewSheetBody({
     picked === "declined" &&
     Boolean(declineTag) &&
     (!duplicate || (Boolean(duplicateTrimmed) && duplicateIsOther));
+  useReadFirstVersion();
+  const acceptBlocked =
+    picked === "accepted" &&
+    (acceptBlockedProp ?? (readKey !== undefined && !isTextRead(readKey)));
   const canSubmit =
     !pending &&
     !readOnly &&
     !stale &&
-    ((picked === "accepted" && mayAccept) ||
+    ((picked === "accepted" && mayAccept && !acceptBlocked) ||
       (picked === "changes" && mayRequestChanges && Boolean(changeWords)) ||
       canDecline);
   const submitLabel =
@@ -174,7 +206,7 @@ export function ReviewSheetBody({
           : undefined;
   const blockedReason = readOnly
     ? t("web.tasks.taskReview.readOnly")
-    : pending
+    : pending || stale
       ? undefined
       : picked === "changes" && !changeWords
         ? t("web.tasks.taskReview.writeWhatShouldChange")
@@ -186,7 +218,16 @@ export function ReviewSheetBody({
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!picked || !canSubmit) return;
+    if (!picked) return;
+    if (picked === "accepted" && (acceptBlockedProp || !isTextRead(readKey))) {
+      if (onShowRest) onShowRest();
+      else if (readKey) {
+        onCancel();
+        requestAnimationFrame(() => showRest(readKey));
+      }
+      return;
+    }
+    if (!canSubmit) return;
     const pointer =
       event.nativeEvent instanceof MouseEvent && event.nativeEvent.detail > 0;
     if (picked === "accepted") {
@@ -213,7 +254,7 @@ export function ReviewSheetBody({
     onSubmit("declined", reason, pointer, details);
   }
 
-  if (stale) {
+  if (stale && !hasDraft) {
     return (
       <div className={css.body} data-phone={phone || undefined}>
         <OutcomeLine outcome={{ kind: "refused", message: stale.message }} />
@@ -282,7 +323,20 @@ export function ReviewSheetBody({
             </Button>
           )}
           {picked && submitLabel && (
-            <Button
+            <ReadFirstButton
+              textKey={picked === "accepted" ? readKey : undefined}
+              needsRest={picked === "accepted" && acceptBlocked}
+              onShowRest={
+                picked === "accepted"
+                  ? (onShowRest ??
+                    (readKey
+                      ? () => {
+                          onCancel();
+                          requestAnimationFrame(() => showRest(readKey));
+                        }
+                      : undefined))
+                  : undefined
+              }
               type="submit"
               form={formId}
               variant={picked === "declined" ? "danger" : "primary"}
@@ -293,7 +347,7 @@ export function ReviewSheetBody({
               className={css.submit}
             >
               {submitLabel}
-            </Button>
+            </ReadFirstButton>
           )}
         </div>
         {blockedReason && (
@@ -307,6 +361,35 @@ export function ReviewSheetBody({
   return (
     <div className={css.panel} data-phone={phone || undefined}>
       <div className={css.scroll}>
+        {stale && (
+          <OutcomeLine
+            outcome={{ kind: "refused", message: stale.message }}
+            action={{ label: stale.latestLabel, onClick: stale.onLatest }}
+          />
+        )}
+        {locked && picked !== "changes" && changeValue.text.trim() && (
+          <UnsentWords
+            title={t("web.tasks.taskReview.whatShouldChange")}
+            words={changeValue.text}
+            phone={phone}
+          />
+        )}
+        {locked &&
+          (picked !== "declined" || !duplicate) &&
+          duplicateKey.trim() && (
+            <UnsentWords
+              title={t("web.tasks.taskReview.duplicateTaskKey")}
+              words={duplicateKey}
+              phone={phone}
+            />
+          )}
+        {checkDrafts && checkDrafts.length > 0 && onDiscardCheckDraft && (
+          <CheckDraftList
+            drafts={checkDrafts}
+            phone={phone}
+            onDismiss={onDiscardCheckDraft}
+          />
+        )}
         {checksLine}
         {!mayAccept && (
           <p className={css.authority}>
@@ -330,7 +413,7 @@ export function ReviewSheetBody({
               <RadioOption
                 value="accepted"
                 icon={Check}
-                disabled={pending || readOnly}
+                disabled={pending || locked}
                 label={acceptWords(t, version, true)}
                 description={
                   <>
@@ -350,11 +433,11 @@ export function ReviewSheetBody({
                 }
               />
             )}
-            {(mayRequestChanges || (readOnly && picked === "changes")) && (
+            {(mayRequestChanges || (locked && picked === "changes")) && (
               <RadioOption
                 value="changes"
                 icon={Pencil}
-                disabled={pending || readOnly}
+                disabled={pending || locked}
                 label={t("web.tasks.taskReview.requestChanges")}
                 description={t(
                   hearsNextChat
@@ -371,7 +454,8 @@ export function ReviewSheetBody({
                       options={changeTags(t)}
                       placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                       maxLength={2_000}
-                      disabled={pending || readOnly}
+                      disabled={pending}
+                      readOnly={locked}
                       value={changeValue}
                       onValueChange={(changes) => {
                         onDraftChange({ ...draft, changes });
@@ -384,7 +468,7 @@ export function ReviewSheetBody({
             <RadioOption
               value="declined"
               icon={X}
-              disabled={pending || readOnly}
+              disabled={pending || locked}
               label={t("web.tasks.taskReview.declineAction")}
               description={t("web.tasks.taskReview.closesWithReason")}
               detail={
@@ -396,7 +480,7 @@ export function ReviewSheetBody({
                       size={phone ? "phone" : "default"}
                       options={declineResult(t)}
                       written={false}
-                      disabled={pending || readOnly}
+                      disabled={pending || locked}
                       value={declineValue}
                       onValueChange={(decline) => {
                         onDraftChange({ ...draft, decline });
@@ -413,7 +497,8 @@ export function ReviewSheetBody({
                         <Input
                           id={duplicateId}
                           required
-                          disabled={pending || readOnly}
+                          disabled={pending}
+                          readOnly={locked}
                           placeholder={t(
                             "web.tasks.taskReview.duplicateKeyPlaceholder",
                           )}
@@ -530,27 +615,62 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     };
   }, [open, view.phone, version, view.verdictDialog, view.reviewChanged]);
   if (!open) return null;
-  const checks = {
-    pips: view.tested.length > 0 ? <Pips items={view.tested} /> : undefined,
-    words: view.tested.length
-      ? (view.verifiedCount ?? checkedWords(view.tested, t))
-      : t("web.tasks.taskReview.noneStated"),
-    content: (
-      <TestedContent
-        view={view}
-        onOpenEvidence={(file) => {
-          view.closeVerdictDialog();
-          view.openResultFile(file);
-        }}
-      />
-    ),
-  };
-  const stale = view.readOnly ? undefined : reviewStale(t, view);
+  const checks =
+    view.version === version
+      ? {
+          pips:
+            view.tested.length > 0 ? <Pips items={view.tested} /> : undefined,
+          words: view.tested.length
+            ? (view.verifiedCount ?? checkedWords(view.tested, t))
+            : t("web.tasks.taskReview.noneStated"),
+          content: (
+            <TestedContent
+              view={view}
+              onOpenEvidence={(file) => {
+                view.closeVerdictDialog();
+                view.openResultFile(file);
+              }}
+            />
+          ),
+        }
+      : undefined;
+  const stale =
+    view.readOnly ||
+    (view.reviewReadOnly && !(view.reviewConflict && view.canDecideResult))
+      ? undefined
+      : reviewStale(t, view);
+  const boundDrafts =
+    !checks || view.version !== view.latestVersion || Boolean(stale)
+      ? Object.entries(view.checkDrafts).flatMap(([key, entry]) =>
+          entry.version === version && entry.words.trim()
+            ? [{ key, ...entry }]
+            : [],
+        )
+      : [];
   const reviewKey = `${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`;
   const draft =
     view.reviewDraft?.key === reviewKey
       ? view.reviewDraft
       : blankReviewDraft(reviewKey, view.verdictDialog);
+  const partIds = resultReadPartIds(view);
+  const unreadPart = partIds
+    .map((partId) => ({
+      partId,
+      key: resultPartReadKey(view.spaceId, view.scene.id, version, partId),
+    }))
+    .find(({ key }) => !isTextRead(key));
+  const revealUnread = () => {
+    view.closeVerdictDialog();
+    if (view.compareOpen) view.closeCompare();
+    if (!unreadPart) return;
+    if (view.version === version && unreadPart.partId) {
+      if (isResultSummaryPart(unreadPart.partId)) view.closeFilePreview();
+      else if (view.hasResultDocument(unreadPart.partId))
+        view.revealInReader(unreadPart.partId);
+      else view.openFilePreview(unreadPart.partId);
+    }
+    requestAnimationFrame(() => showRest(unreadPart.key));
+  };
   const body = (
     <ReviewSheetBody
       key={reviewKey}
@@ -564,10 +684,19 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       authority={view.acceptanceAuthority}
       hiddenText={hiddenTextCount(view)}
       currentTaskKey={view.scene.key}
+      readKey={unreadPart?.key}
+      acceptBlocked={
+        Boolean(unreadPart) || view.compareOpen || view.version !== version
+      }
+      onShowRest={revealUnread}
       checks={checks}
+      checkDrafts={boundDrafts}
+      onDiscardCheckDraft={(key) => {
+        view.discardCheckDraft(key);
+      }}
       stale={stale}
       pending={view.pendingVerdict}
-      readOnly={view.readOnly}
+      readOnly={view.reviewReadOnly}
       error={view.decisionError}
       phone={view.phone}
       onSubmit={view.decide}
