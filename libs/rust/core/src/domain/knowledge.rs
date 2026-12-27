@@ -65,10 +65,11 @@ pub struct KnowledgeEntry {
     pub rule_notice: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub not_kept_notice: Option<String>,
+    #[serde(serialize_with = "serialize_notice")]
+    pub not_kept_notice: Option<Message>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(serialize_with = "serialize_moved_notice")]
+    #[serde(serialize_with = "serialize_notice")]
     pub moved_notice: Option<Message>,
     pub id: String,
     pub key: String,
@@ -1306,7 +1307,7 @@ pub(super) fn with_moved_notice(
     entry
 }
 
-fn serialize_moved_notice<S: Serializer>(
+fn serialize_notice<S: Serializer>(
     notice: &Option<Message>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {

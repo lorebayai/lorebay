@@ -2,7 +2,7 @@ use std::iter::once;
 
 use chrono::DateTime;
 use lorebay_http::SERVER_INTERNAL;
-use lorebay_messages::{TimeStyle, Value as MessageValue, message};
+use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
 use lorebay_types::encoded_record_url;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde_json::{Value, json};
@@ -482,14 +482,13 @@ pub fn knowledge_version_kept(entry: &KnowledgeEntry, requested: i64) -> bool {
     entry.version.is_some_and(|latest| requested <= latest)
 }
 
-pub(super) fn knowledge_version_not_kept_notice(requested: i64, current: i64) -> String {
+pub(super) fn knowledge_version_not_kept_notice(requested: i64, current: i64) -> Message {
     message!(
         messages,
         "link-version-not-kept",
         requested = MessageValue::Count(requested),
         current = MessageValue::Count(current),
     )
-    .english()
 }
 
 /// Builds a resolved Knowledge entry link answer for either a short link or a web address.
@@ -528,7 +527,7 @@ pub fn knowledge_link_value(
         body["version"] = json!(requested);
         body["latest_version"] = json!(latest);
         if !kept {
-            notices.push(knowledge_version_not_kept_notice(requested, latest));
+            notices.push(knowledge_version_not_kept_notice(requested, latest).english());
             body["notice"] = json!(notices.join(" "));
             return Ok(body);
         }

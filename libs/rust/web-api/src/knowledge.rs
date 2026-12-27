@@ -393,7 +393,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .space(entry.space.map(Into::into))
             .rule(entry.rule)
             .rule_notice(entry.rule_notice)
-            .not_kept_notice(entry.not_kept_notice)
+            .not_kept_notice(entry.not_kept_notice.map(|notice| notice.english()))
             .moved_notice(entry.moved_notice.map(|notice| notice.english()))
             .id(entry.id)
             .key(entry.key)
@@ -626,13 +626,17 @@ pub(crate) async fn read<S: WebApiState>(
         }
         None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
     };
-    let notice = entry.moved_notice.take();
+    let moved_notice = entry.moved_notice.take();
+    let not_kept_notice = entry.not_kept_notice.take();
     let mut response = KnowledgeEntryResponse::try_from(entry)?;
-    response.moved_notice = notice
+    response.moved_notice = moved_notice
+        .as_ref()
+        .and_then(|notice| notice.render(&language.locale()));
+    response.not_kept_notice = not_kept_notice
         .as_ref()
         .and_then(|notice| notice.render(&language.locale()));
     let mut headers = HeaderMap::new();
-    if notice.is_some() {
+    if moved_notice.is_some() || not_kept_notice.is_some() {
         language.apply(&mut headers);
     }
     Ok((headers, Json(response)))
