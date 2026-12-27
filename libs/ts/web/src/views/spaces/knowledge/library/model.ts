@@ -115,6 +115,11 @@ export function deriveFolderName(segment: string): string {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : segment;
 }
 
+export function entryPlace(space: string, path: string): string {
+  const folders = path.split("/").slice(0, -1);
+  return [space, ...folders.map(deriveFolderName)].join(" / ");
+}
+
 export function folderPathLabel(
   root: Folder | undefined,
   segments: readonly string[],
