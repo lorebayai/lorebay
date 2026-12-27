@@ -1,11 +1,11 @@
 use crate::space_hold::review_hold;
 use anyhow::Context;
 use lorebay_core::{
-    AgentMembershipEffect, CallTarget, CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs,
-    SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation, WriteOutcome, WriteScope,
-    add_checkpoint, claim_task, create_task, delete_agent_file, delete_task,
-    end_sponsored_agent_work, list_space_members, list_task_groups, plan_task, read_space,
-    start_agent_file_store,
+    AgentFileError, AgentMembershipEffect, CallTarget, CallerError, CreatedTask, LibraryState,
+    NewCheckpoint, RecordRef, Refs, SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation,
+    WriteOutcome, WriteScope, add_checkpoint, claim_task, create_task, delete_agent_file,
+    delete_task, end_sponsored_agent_work, list_space_members, list_task_groups, plan_task,
+    read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -135,13 +135,19 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
             .state
             .run_write_in_transaction(&transaction, async |write| {
                 new_space(write, &fixture.person, "second-team").await?;
-                let mut input = agent_file_store_input();
-                input.file.summary = None;
-                let error =
-                    start_agent_file_store(write, &streams, &fixture.agent, target(&task), input)
-                        .await
-                        .unwrap_err();
-                assert_eq!(error.code(), "validation.failed");
+                let error = start_agent_file_store(
+                    write,
+                    &streams,
+                    &fixture.person,
+                    target(&task),
+                    agent_file_store_input(),
+                )
+                .await
+                .unwrap_err();
+                assert!(
+                    matches!(error, AgentFileError::Caller(CallerError::InvalidSession)),
+                    "{error:?}"
+                );
                 Ok::<_, anyhow::Error>(())
             })
             .await;
