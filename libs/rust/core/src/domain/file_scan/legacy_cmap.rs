@@ -188,7 +188,7 @@ fn shows_legacy(ops: &[Operation], legacy: &BTreeMap<&[u8], CMap<'_>>) -> bool {
             "q" => stack.push(current),
             "Q" => current = stack.pop().unwrap_or(false),
             "Tf" => current = font_name(op).is_some_and(|name| legacy.contains_key(name)),
-            "Tj" | "TJ" | "'" | "\"" if current => return true,
+            _ if current && has_text_bytes(op) => return true,
             _ => {}
         }
         false

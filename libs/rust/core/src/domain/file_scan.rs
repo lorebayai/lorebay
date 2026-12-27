@@ -1236,12 +1236,14 @@ mod tests {
                     assert_eq!(scan.extracted.unwrap().text, *text, "{cmap} {shows:?}");
                 }
                 LegacyScan::Refused => assert_eq!(
-                    refusal.unwrap().code(),
+                    refusal
+                        .unwrap_or_else(|| panic!("{cmap} {shows:?} was accepted"))
+                        .code(),
                     "file.scan_unfinished",
                     "{cmap} {shows:?}"
                 ),
                 LegacyScan::Secret => {
-                    let error = refusal.unwrap();
+                    let error = refusal.unwrap_or_else(|| panic!("{cmap} {shows:?} was accepted"));
                     assert_eq!(error.code(), "file.secret_found", "{cmap} {shows:?}");
                     assert!(error.to_string().contains("page 2"), "{error}");
                     assert!(!error.to_string().contains("secret12"));
