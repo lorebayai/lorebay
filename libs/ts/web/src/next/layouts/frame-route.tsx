@@ -902,7 +902,13 @@ export default function FrameRoute({
         !resync &&
         ((!consumed && shows(kind, entry, match)) ||
           shows(kind, panelEntry, panelMatch));
+      // The space layout reads access and archive state separately from the outline.
+      const spaceLayoutResync =
+        resync &&
+        (hint.scopes.length === 0 ||
+          scopes.some(({ scope }) => scope === "space" || scope === "tenant"));
       const refreshAfterCounts =
+        spaceLayoutResync ||
         ((!consumed || panelOpen) &&
           (accessChanged || resync || reconcileSeen)) ||
         pageShowsHint ||
