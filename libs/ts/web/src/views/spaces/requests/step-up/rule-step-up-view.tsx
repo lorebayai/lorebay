@@ -26,6 +26,7 @@ import {
 } from "./rule-step-up-model";
 import { Receipt } from "./step-up-view";
 import {
+  resolveDeclineError,
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
@@ -274,7 +275,7 @@ export function RuleStepUpView({
                   actionSize={actionSize}
                   focused={{ disabled }}
                   disabled={disabled}
-                  error={card.declineError}
+                  error={resolveDeclineError(t, card.declineError)}
                   onClearError={() => {
                     onClearDeclineError(change.id);
                   }}

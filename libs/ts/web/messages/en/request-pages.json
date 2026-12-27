@@ -72,7 +72,7 @@
     "claim": "{name}’s claim",
     "decidingLabel": "What you’re deciding",
     "readOnly": "This request is read-only.",
-    "confirmToCheck": "{label} · {count, number} to check",
+    "confirmToCheck": "{count, plural, one {{label} · # to check} other {{label} · # to check}}",
     "notYet": "Not yet…",
     "decline": "Decline…",
     "backToTask": "Back to task",

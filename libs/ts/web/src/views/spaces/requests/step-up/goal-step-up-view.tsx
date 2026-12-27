@@ -17,6 +17,7 @@ import type {
 } from "./rule-step-up-model";
 import { Receipt } from "./step-up-view";
 import {
+  resolveDeclineError,
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
@@ -173,7 +174,7 @@ export function GoalStepUpView({
               actionSize={size}
               focused={{ disabled, focusOnOpen: true }}
               disabled={disabled}
-              error={card.declineError}
+              error={resolveDeclineError(t, card.declineError)}
               onClearError={onClearError}
               send={(reason) => {
                 move("settled");

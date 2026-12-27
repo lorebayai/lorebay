@@ -172,15 +172,13 @@ export function TaskClient({
   const [notMeError, setNotMeError] = useState<{
     messageKey?: Parameters<Translate>[0];
     detail?: string;
-    unavailable?: boolean;
   }>();
   const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<
-    | { kind: "refused"; message: string }
+    | { kind: "refused" }
     | {
         kind: "failed";
         messageKey?: Parameters<Translate>[0];
         detail?: string;
-        unavailable?: boolean;
       }
   >();
   const baseTask = useMemo(
@@ -557,7 +555,6 @@ export function TaskClient({
       setNotMeError({
         messageKey: result.messageKey,
         detail: result.detail,
-        unavailable: true,
       });
       if (refreshErrorCodes.has(result.code)) refresh();
       return;
@@ -575,7 +572,7 @@ export function TaskClient({
     try {
       await fetchVerdictPreview(activeVerdictNotMe);
     } catch {
-      setNotMeError({ unavailable: true });
+      setNotMeError({});
     } finally {
       setNotMePending(false);
     }
@@ -601,7 +598,6 @@ export function TaskClient({
           setNotMeError({
             messageKey: result.messageKey,
             detail: result.detail,
-            unavailable: true,
           });
           refresh();
           return;
@@ -610,17 +606,13 @@ export function TaskClient({
           kind: "failed",
           messageKey: result.messageKey,
           detail: result.detail,
-          unavailable: true,
         });
         return;
       }
       if (result.value.kind === "preview-changed") {
         if (result.value.items) {
           setNotMePreview({ items: result.value.items });
-          setNotMeDialogOutcome({
-            kind: "refused",
-            message: notMeMessages.previewChanged,
-          });
+          setNotMeDialogOutcome({ kind: "refused" });
         } else {
           setNotMePreview(undefined);
           await fetchVerdictPreview(activeVerdictNotMe);
@@ -636,10 +628,7 @@ export function TaskClient({
         refresh();
       }
     } catch {
-      setNotMeDialogOutcome({
-        kind: "failed",
-        unavailable: true,
-      });
+      setNotMeDialogOutcome({ kind: "failed" });
     } finally {
       setNotMePending(false);
     }
@@ -651,7 +640,7 @@ export function TaskClient({
   const renderedNotMeDialogOutcome: WriteOutcome | undefined =
     notMeDialogOutcome
       ? notMeDialogOutcome.kind === "refused"
-        ? notMeDialogOutcome
+        ? { kind: "refused", message: notMeMessages.previewChanged }
         : {
             kind: "failed",
             message:

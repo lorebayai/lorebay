@@ -194,59 +194,6 @@ function NoneStated({ words }: { words?: string }) {
   );
 }
 
-function fileGoneText(
-  t: Translate,
-  format: Formats,
-  file: {
-    tombstone?: string;
-    tombstone_code?: string;
-    tombstone_values?: Record<string, unknown>;
-  },
-): ReactNode {
-  const code = file.tombstone_code;
-  const fallback = file.tombstone ?? "";
-  if (code === "file_gone.erased")
-    return t("web.requestReview.evidence.fileGone", {
-      code: "erased",
-      by: "",
-      at: "",
-      fallback,
-    });
-  if (code === "file_gone.removed")
-    return t("web.requestReview.evidence.fileGone", {
-      code: "removed",
-      by: "",
-      at: "",
-      fallback,
-    });
-  if (code === "file_gone.deleted") {
-    const rawBy = file.tombstone_values?.by;
-    const rawAt = file.tombstone_values?.at;
-    const by = typeof rawBy === "string" ? rawBy : "";
-    const parsedAt = typeof rawAt === "string" ? Date.parse(rawAt) : Number.NaN;
-    if (by && !Number.isNaN(parsedAt)) {
-      return t.rich("web.requestReview.evidence.fileGone", {
-        code: "deletedBy",
-        by,
-        at: format.dateTime(parsedAt, {
-          month: "short",
-          day: "numeric",
-          year: "numeric",
-        }),
-        fallback,
-        bdi: (chunks) => <bdi>{chunks}</bdi>,
-      });
-    }
-    return t("web.requestReview.evidence.fileGone", {
-      code: "deleted",
-      by: "",
-      at: "",
-      fallback,
-    });
-  }
-  return fallback;
-}
-
 function newestFirst(outcomes: Verified["outcomes"]) {
   return [...outcomes].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
@@ -412,16 +359,15 @@ export function ResultReview({
     );
   const checkedCount = pipsStates.filter((state) => state === "passed").length;
   const checksWords = result.verified.length
-    ? t("web.requestReview.evidence.checkedOfTotal", {
+    ? task.verified_count.trim() ||
+      t("web.requestReview.evidence.checkedOfTotal", {
         checked: checkedCount,
         total: result.verified.length,
       })
     : noneStated;
   const testedHolds = result.verified.length
     ? t("web.requestReview.evidence.testedCount", {
-        hasFailed: failed.length ? "yes" : "no",
-        checked: checkedCount,
-        total: result.verified.length,
+        summary: checksWords,
         failed: failed.length,
       })
     : noneStated;
@@ -502,8 +448,8 @@ export function ResultReview({
                       role: file.role,
                     })}
                   </span>
-                  {(file.tombstone || file.tombstone_code) && (
-                    <p className={css.muted}>{fileGoneText(t, format, file)}</p>
+                  {file.tombstone && (
+                    <p className={css.muted}>{file.tombstone}</p>
                   )}
                   {!!file.hidden.length && (
                     <div>
@@ -594,7 +540,7 @@ export function ResultReview({
                               agent: task.agent.name,
                               text: result.confidence.reason,
                               bdi: (chunks) => <bdi>{chunks}</bdi>,
-                              q: (chunks) => <q>{chunks}</q>,
+                              q: (chunks) => <q dir="auto">{chunks}</q>,
                             })}
                           </p>
                         )}
@@ -653,7 +599,7 @@ function proposalAuthor(
   if (proposer.kind === "lorebay") return t("brand");
   if (proposer.kind === "agent" && proposer.vendor)
     return <AgentAuthor name={proposer.name} tool={proposer.vendor.name} />;
-  return proposer.name;
+  return <bdi>{proposer.name}</bdi>;
 }
 
 function ProposedBy({
@@ -691,7 +637,12 @@ function LargeText({
   const t = useTranslations();
   return (
     <p className={css.muted}>
-      {t("web.requestReview.evidence.largeText", { which, size, budget })}
+      {t(
+        which === "difference"
+          ? "web.requestReview.evidence.largeDifference"
+          : "web.requestReview.evidence.largeBody",
+        { size, budget },
+      )}
     </p>
   );
 }
@@ -875,9 +826,11 @@ export function KnowledgeProposal({
       : proposal.out_of_date && proposer.kind !== "lorebay"
         ? redoLine(t, proposal.mine, proposer.name, declinable, !!takeBack)
         : proposal.leftToAdmin
-          ? t("web.requestReview.evidence.leftToAdmin", {
-              byHand: byHand ? "yes" : "no",
-            })
+          ? t(
+              byHand
+                ? "web.requestReview.evidence.leftToAdminPerson"
+                : "web.requestReview.evidence.leftToAdminAgent",
+            )
           : proposal.unlisted === "rule"
             ? t("web.requests.whoDecides.rule")
             : proposal.unlisted && t("web.requests.whoDecides.viewer");
@@ -1425,12 +1378,15 @@ export function GoalProposal({
                         <TermWords value={check.wording} />
                       </span>
                       <p className={css.muted}>
-                        {t("web.requestReview.evidence.goal.evidence")}
-                        {check.evidence_needed?.parts.length ? (
-                          <TermWords value={check.evidence_needed} />
-                        ) : (
-                          t("web.requestReview.evidence.goal.evidenceDefault")
-                        )}
+                        {check.evidence_needed?.parts.length
+                          ? t.rich("web.requestReview.evidence.goal.evidence", {
+                              value: () => (
+                                <TermWords value={check.evidence_needed} />
+                              ),
+                            })
+                          : t(
+                              "web.requestReview.evidence.goal.evidenceDefault",
+                            )}
                       </p>
                     </li>
                   ))}
@@ -1493,7 +1449,7 @@ export function GoalProposal({
           agent: agent.name,
           text: change.rationale,
           bdi: (chunks) => <bdi>{chunks}</bdi>,
-          q: (chunks) => <q>{chunks}</q>,
+          q: (chunks) => <q dir="auto">{chunks}</q>,
         })}
       </p>
       <dl className={css.changes}>

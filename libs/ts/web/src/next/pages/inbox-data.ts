@@ -476,12 +476,6 @@ function servedResultReview(
         hidden: [],
         ...(shortLink ? { short_link: shortLink } : {}),
         ...(file.tombstone ? { tombstone: file.tombstone } : {}),
-        ...("tombstone" in item && item.tombstone_code
-          ? { tombstone_code: item.tombstone_code }
-          : {}),
-        ...("tombstone" in item && item.tombstone_values
-          ? { tombstone_values: item.tombstone_values }
-          : {}),
       },
     ];
   });
