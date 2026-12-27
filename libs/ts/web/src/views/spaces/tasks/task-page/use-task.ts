@@ -966,7 +966,7 @@ export function useTask(
   );
   const hasDraft =
     readOnlyRequestDrafts.length > 0 ||
-    readOnlyCheckDrafts.length > 0 ||
+    Object.values(checkDrafts).some((draft) => Boolean(draft.words.trim())) ||
     (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
     openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
