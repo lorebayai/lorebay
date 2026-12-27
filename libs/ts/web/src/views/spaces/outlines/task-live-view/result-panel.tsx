@@ -13,7 +13,7 @@ import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { Pips } from "../../tasks/task-page/frame";
 import type { TaskPanelContext } from "./panel-context";
 import { FileRows } from "./files-panel";
-import { verdictPermissions } from "./model";
+import { evidenceFile, verdictPermissions } from "./model";
 import { PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import css from "./task-panel.module.css";
@@ -226,12 +226,9 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                       item.state !== "claimed" &&
                       item.state !== "unchecked"),
                   );
-                  const primaryEvidence = item.evidenceTombstone
-                    ? decidingEvidence
-                    : (decidingEvidence ?? originalEvidence);
-                  const proof = primaryEvidence
-                    ? view.files.get(primaryEvidence)
-                    : undefined;
+                  const proof = decidingEvidence
+                    ? view.files.get(decidingEvidence)
+                    : evidenceFile(view.files, item, originalEvidence);
                   const record = view.latest.get(item.id)?.record;
                   return (
                     <RecordRow

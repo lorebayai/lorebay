@@ -457,6 +457,23 @@ export function laneFor(kind: RecordKind): LaneCode | undefined {
   }
 }
 
+export function evidenceFile(
+  files: ReadonlyMap<string, TaskLiveFile>,
+  test: Tested | undefined,
+  id: string | undefined,
+): TaskLiveFile | undefined {
+  if (!id || test?.evidenceTombstone) return undefined;
+  const file = files.get(id);
+  if (!file) return undefined;
+  if (
+    test?.evidenceVersion !== undefined &&
+    file.version !== test.evidenceVersion
+  ) {
+    return undefined;
+  }
+  return file;
+}
+
 export function checkpointTally(t: Translate, chapter: TaskLiveChapter) {
   if (chapter.count !== undefined && chapter.records.length < chapter.count)
     return t("web.outlines.task.tallyRecords", { count: chapter.count });

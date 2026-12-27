@@ -181,6 +181,7 @@ export interface Tested {
   outcomeEvidence?: string;
   evidence?: string;
   evidenceFileKey?: string;
+  evidenceVersion?: number;
   evidenceTombstone?: string;
   outcomes?: readonly TestedOutcome[];
 }
