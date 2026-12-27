@@ -64,7 +64,7 @@ export interface Location {
   entryId?: string;
   trail?: readonly string[];
   order?: KnowledgeOrder;
-  /** The address of an entry the loaded tree doesn't hold. */
+  /** The entry's own address, when the loaded tree doesn't give it. */
   entryHref?: string;
 }
 
@@ -151,14 +151,6 @@ export function folderPathLabel(
   segments: readonly string[],
   rootName: string,
 ): string {
-  return folderNames(root, segments).join(" / ") || rootName;
-}
-
-/** The names of the folders a path's segments lead through, matched without case. */
-export function folderNames(
-  root: Folder | undefined,
-  segments: readonly string[],
-): string[] {
   const names: string[] = [];
   let current: Folder | undefined = root;
   for (const segment of segments) {
@@ -169,7 +161,7 @@ export function folderNames(
     names.push(match?.name ?? deriveFolderName(segment));
     current = match;
   }
-  return names;
+  return names.join(" / ") || rootName;
 }
 
 export function entryAddress(

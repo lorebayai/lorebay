@@ -995,7 +995,9 @@ function KnowledgeLibrary(
   const header = (
     <KnowledgeHeader
       key={pathKey}
-      {...{ phone, onQuery, onHealth, searchable }}
+      {...{ phone, onQuery, onHealth }}
+      // Results can't show beside an editor, so neither does their field.
+      searchable={searchable && !props.entryEditor}
       onAction={runAction}
       query={shownQuery}
       spacePageLayout={props.spacePageLayout}

@@ -831,7 +831,8 @@ function KnowledgeWorkspace({
     const sameTarget =
       next.path.join("/") === resolved.path.join("/") &&
       next.entryId === currentEntry?.id;
-    if (sameTarget) {
+    // A renamed entry keeps its folder and ID but has a new address to load.
+    if (sameTarget && !next.entryHref) {
       if (editor) {
         setEditor(undefined);
         if (next.order !== undefined) setOrder(next.order);
