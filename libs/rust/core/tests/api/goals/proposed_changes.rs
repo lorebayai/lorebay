@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::pursuit::at;
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, target};
+use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, target};
 
 fn change(version: i64, fields: Value) -> ProposedGoalChange {
     let mut value = json!({"version":version,"rationale":"The release needs a clearer scope"});
@@ -673,6 +673,51 @@ async fn agent_withdraws_pending_goal_change() {
     .await;
 }
 
+async fn relay_not_me(state: &LibraryState, agent: &Caller, key: &str, decision: &str) {
+    let target = PersonRequestTarget::Space {
+        space: SPACE,
+        request: key,
+    };
+    let preview = match state
+        .run_write(async |w| {
+            not_me_request(
+                w,
+                agent,
+                target,
+                NotMeRequestInput {
+                    quote: Some("Not me".into()),
+                    ..super::confirming::void_input(decision)
+                },
+            )
+            .await
+        })
+        .await
+    {
+        Err(PersonRequestError::ConfirmRequired { preview, .. }) => {
+            Some(preview.into_iter().map(|m| m.english()).collect::<Vec<_>>())
+        }
+        _ => None,
+    }
+    .unwrap();
+    state
+        .run_write(async |w| {
+            not_me_request(
+                w,
+                agent,
+                target,
+                NotMeRequestInput {
+                    confirm: Some(true),
+                    preview: Some(preview),
+                    quote: Some("Not me".into()),
+                    ..super::confirming::void_input(decision)
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn relayed_not_me_opens_reversing_change_without_agent() {
     databases(async |f| {
@@ -693,68 +738,19 @@ async fn relayed_not_me_opens_reversing_change_without_agent() {
         approve(&r.state, &r.juno, &key, 1, Some("Approved"))
             .await
             .unwrap();
+        let changes = GoalChanges {
+            version: 2,
+            cadence: Some("monthly".into()),
+            ..Default::default()
+        };
         r.state
-            .run_write(async |w| {
-                change_goal(
-                    w,
-                    &r.sam,
-                    SPACE,
-                    "G-1",
-                    GoalChanges {
-                        version: 2,
-                        cadence: Some("monthly".into()),
-                        ..Default::default()
-                    },
-                )
-                .await
-            })
+            .run_write(async |w| change_goal(w, &r.sam, SPACE, "G-1", changes).await)
             .await
             .unwrap();
         let decision = super::proposing::relayed_decision(&r, &key)
             .await
             .to_string();
-        let target = PersonRequestTarget::Space {
-            space: SPACE,
-            request: &key,
-        };
-        let preview = match r
-            .state
-            .run_write(async |w| {
-                not_me_request(
-                    w,
-                    &r.quill,
-                    target,
-                    NotMeRequestInput {
-                        quote: Some("Not me".into()),
-                        ..super::confirming::void_input(&decision)
-                    },
-                )
-                .await
-            })
-            .await
-        {
-            Err(PersonRequestError::ConfirmRequired { preview, .. }) => {
-                preview.into_iter().map(|m| m.english()).collect::<Vec<_>>()
-            }
-            other => panic!("unexpected result: {other:?}"),
-        };
-        r.state
-            .run_write(async |w| {
-                not_me_request(
-                    w,
-                    &r.quill,
-                    target,
-                    NotMeRequestInput {
-                        confirm: Some(true),
-                        preview: Some(preview),
-                        quote: Some("Not me".into()),
-                        ..super::confirming::void_input(&decision)
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        relay_not_me(&r.state, &r.quill, &key, &decision).await;
         let reversal = request(&read(&r.state, &r.sam).await);
         let detail = serde_json::to_value(
             read_person_request(&r.state, &r.sam, SPACE, &reversal)
@@ -776,7 +772,7 @@ async fn approval_refuses_demoted_check_decider_or_gate_person() {
         let dana = member(f, "dana", SpaceRole::Contributor).await;
         let proposed = propose(&f.state, &f.agent, change(1, json!({"checks":[{"kind":"judgment","decider":dana.person_id(),"wording":{"parts":[{"quoted":"Approved by Dana"}]}}],"gate":{"wording":{"parts":[{"quoted":"Before shipping"}]},"person":dana.person_id()}}))).await;
         let key = request(&proposed);
-        crate::helpers::change_space_member_role(&f.state, &f.person, SPACE, "dana", SpaceRole::Viewer).await.unwrap();
+        change_space_member_role(&f.state, &f.person, SPACE, "dana", SpaceRole::Viewer).await.unwrap();
         let err = approve(&f.state, &f.person, &key, 1, None).await.unwrap_err();
         assert_eq!(err.problem().unwrap().code.code, "goal.decider_not_allowed");
     })
