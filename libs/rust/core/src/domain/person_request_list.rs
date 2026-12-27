@@ -575,10 +575,7 @@ pub async fn list_person_requests(
                 let space =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 let space_id = space.space.id.to_string();
-                let scope = serde_json::to_string(&(&space_id, filters.status, keyword))
-                    .map_err(anyhow::Error::from)?;
-                // Version 3 binds to the space ID so a rename keeps cursors working.
-                let binding = cursor_binding(format!("requests:{}", sha256_hex(&scope)), 3, caller);
+                let binding = request_list_binding(&space_id, &filters, caller)?;
                 let (audience, after) = request_list_position(
                     (handle, state),
                     caller,
@@ -592,7 +589,7 @@ pub async fn list_person_requests(
                     .connection(handle.transaction())
                     .build()
                     .list(PersonRequestListRequest {
-                        space: &space.space.id.to_string(),
+                        space: &space_id,
                         now,
                         status: if audience == RequestAudience::SharedChannel {
                             Some("pending")
@@ -624,6 +621,22 @@ pub async fn list_person_requests(
             },
         )
         .await
+}
+
+fn request_list_binding(
+    space_id: &str,
+    filters: &PersonRequestFilters,
+    caller: &Caller,
+) -> Result<CursorBinding, PersonRequestError> {
+    let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
+    let scope =
+        serde_json::to_string(&(space_id, filters.status, keyword)).map_err(anyhow::Error::from)?;
+    // Version 3 binds to the space ID so a rename keeps cursors working.
+    Ok(cursor_binding(
+        format!("requests:{}", sha256_hex(&scope)),
+        3,
+        caller,
+    ))
 }
 
 async fn request_list_position(
@@ -2950,20 +2963,7 @@ async fn projection_history(
                 .collect::<Vec<_>>(),
         )
         .await?;
-    let mut pairs = BTreeSet::new();
-    for (child, entry) in &children {
-        if let Some(version) = child.base_version {
-            pairs.insert((child.knowledge_id, version));
-        }
-        if let Some(version) = entry.as_ref().and_then(|entry| entry.latest_version) {
-            pairs.insert((child.knowledge_id, version));
-        }
-    }
-    let versions = KnowledgeVersionRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_pairs(&pairs.into_iter().collect::<Vec<_>>())
-        .await?;
+    let versions = proposal_versions(handle.transaction(), &children).await?;
     let ids = children
         .iter()
         .filter_map(|(child, _)| child.decline_duplicate_of)
@@ -2988,6 +2988,26 @@ async fn projection_history(
         duplicates,
         linkable_entries,
     ))
+}
+
+async fn proposal_versions(
+    tx: &DatabaseTransaction,
+    children: &[(proposal::Model, Option<entry::Model>)],
+) -> Result<Vec<version::Model>, DbErr> {
+    let mut pairs = BTreeSet::new();
+    for (child, entry) in children {
+        if let Some(version) = child.base_version {
+            pairs.insert((child.knowledge_id, version));
+        }
+        if let Some(version) = entry.as_ref().and_then(|entry| entry.latest_version) {
+            pairs.insert((child.knowledge_id, version));
+        }
+    }
+    KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_pairs(&pairs.into_iter().collect::<Vec<_>>())
+        .await
 }
 
 pub(super) async fn duplicate_entries(

@@ -1876,7 +1876,9 @@ async fn assert_cursor_rename(fixture: &Fixture) -> anyhow::Result<()> {
         PersonRequestFilters::new(None, None)?,
     )
     .await?;
-    let cursor = first.next_cursor.expect("second page cursor");
+    let cursor = first
+        .next_cursor
+        .ok_or_else(|| anyhow::anyhow!("second page cursor"))?;
     let renamed = SpaceChanges::new(None, None, Some("renamed-space".to_owned()), None, None)?;
     fixture
         .state
