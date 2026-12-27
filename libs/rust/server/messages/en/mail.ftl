@@ -2,9 +2,6 @@
 
 server-confirm-link-reason = Lorebay always sends confirm links. You're receiving this email because someone asked to confirm joining an org with this address; ignore it if that wasn't you.
 
-# A relay copy's entry where the decision has no words.
-server-relay-decision-recorded = Decision recorded
-
 # A summary email's rows for the requests waiting on the reader.
 server-digest-row-title = { $title }
 server-digest-a-task = a task

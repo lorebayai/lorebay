@@ -19,8 +19,8 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, RequestFacts, messages};
 
-pub use decisions::DECISIONS_RECORDED_TYPE_KEY;
 pub(crate) use decisions::decision_target;
+pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
 pub use exports::*;
 pub use kind::*;
 pub(crate) use knowledge::{

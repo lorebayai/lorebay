@@ -15,6 +15,7 @@ use crate::entity::notification_delivery::Model;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
 use crate::repository::notification_delivery::DeliveryRows;
+use crate::repository::notification_relay_item::RelayItemRows;
 use crate::zone::{short_date, time_in};
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
@@ -190,9 +191,18 @@ impl DeliveryWorker {
             .sent_notices(gathering.scope.account_id, events.collect())
             .await
             .map_err(|_| Resolution::unavailable())?;
+        let events: Vec<_> = readable
+            .iter()
+            .map(|(update, _)| update.row.event_id)
+            .collect();
+        let copied = RelayItemRows::new(gathering.database.connection())
+            .sent_events(gathering.scope.account_id, &events)
+            .await
+            .map_err(|_| Resolution::unavailable())?;
         let found = readable.len();
         readable.retain(|(update, _)| {
             !sent.contains(&(event_key(update.row.event_id), update.row.type_key.clone()))
+                && !copied.contains(&update.row.event_id)
         });
         gathering.left_out |= readable.len() < found;
         Ok(readable)

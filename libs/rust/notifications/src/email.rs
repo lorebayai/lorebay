@@ -89,7 +89,9 @@ pub(crate) enum EmailFooter<'a> {
         rule: &'a EmailRule,
         reason: Option<Message>,
     },
-    RelayCopy,
+    RelayCopy {
+        show_not_me: bool,
+    },
 }
 
 /// Explains why the reader gets the email and any always-sent policy.
@@ -167,11 +169,17 @@ pub(crate) fn footer_lines(
             },
             None,
         ) => footer(&class, rule, reason),
-        (EmailFooter::RelayCopy, _) => vec![
-            message!(messages, "notifications-relay-not-me"),
-            message!(messages, "notifications-relay-always"),
-            message!(messages, "notifications-why-relay"),
-        ],
+        (EmailFooter::RelayCopy { show_not_me }, _) => {
+            let mut lines = Vec::new();
+            if show_not_me {
+                lines.push(message!(messages, "notifications-relay-not-me"));
+            }
+            lines.extend([
+                message!(messages, "notifications-relay-always"),
+                message!(messages, "notifications-why-relay"),
+            ]);
+            lines
+        }
     };
     lines.splice(0..0, digest.map(|digest| digest.schedule.clone()));
     lines

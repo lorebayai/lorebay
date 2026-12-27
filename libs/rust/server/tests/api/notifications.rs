@@ -19,9 +19,9 @@ use lorebay_auth::{
     delete_org_tenant,
 };
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AllowAll, Caller, CallerPolicy, Event, NotificationObjectKind,
-    NotificationReadCandidate, NotificationReadDecision, TenantDetails, TenantError, TenantSlug,
-    active_tenant_links_in, read_decisions_in, read_notifications_in,
+    Actor, ActorChannel, ActorKind, AllowAll, Caller, CallerPolicy, Event, LibrarySettings,
+    NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision, TenantDetails,
+    TenantError, TenantSlug, active_tenant_links_in, read_decisions_in, read_notifications_in,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -1407,7 +1407,17 @@ async fn read_decisions_hides_deleted_task_title_and_removed_decider() -> Result
         &tx,
         &caller,
         &AllowAll,
-        &"http://localhost:8080".parse()?,
+        (
+            &"http://localhost:8080".parse()?,
+            &LibrarySettings::builder()
+                .public_url("http://localhost:8080")
+                .web_base("http://localhost:8080")
+                .mcp_path("/mcp")
+                .server_name("Lorebay")
+                .server_version("0.1.4")
+                .authorization_server("http://localhost:8080")
+                .build(),
+        ),
         &[ev_id],
     )
     .await?;
@@ -1451,7 +1461,17 @@ async fn read_decisions_hides_unreadable_task_title() -> Result<()> {
         &tx,
         &caller,
         &policy,
-        &"http://localhost:8080".parse()?,
+        (
+            &"http://localhost:8080".parse()?,
+            &LibrarySettings::builder()
+                .public_url("http://localhost:8080")
+                .web_base("http://localhost:8080")
+                .mcp_path("/mcp")
+                .server_name("Lorebay")
+                .server_version("0.1.4")
+                .authorization_server("http://localhost:8080")
+                .build(),
+        ),
         &[ev_id],
     )
     .await?;

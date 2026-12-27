@@ -31,6 +31,9 @@ use super::claim::{Reason, Resolution};
 use super::read::{BatchReads, reader, valid_address};
 
 mod digest;
+mod relay;
+
+use relay::RelayContent;
 
 impl DeliveryWorker {
     pub(super) async fn send(
@@ -94,7 +97,10 @@ impl DeliveryWorker {
                 self.compose_digest(database, row, &context, restarted)
                     .await?
             }
-            Policy::Relay => self.compose_relay(database, row, restarted).await?,
+            Policy::Relay => {
+                self.compose_relay(database, row, &context, restarted)
+                    .await?
+            }
         };
         if row.purpose == REQUEST_PURPOSE && identical > 1 {
             content.text.lines.push(message!(
@@ -124,7 +130,7 @@ impl DeliveryWorker {
         context.relay_entries = &content.entries;
         context.digest = content.digest.as_ref();
         let footer = footer_lines(
-            policy.footer(),
+            policy.footer(content.show_not_me),
             content.request_why.as_ref(),
             context.digest,
         );
@@ -264,6 +270,7 @@ impl DeliveryWorker {
         &self,
         database: &Database,
         row: &Model,
+        context: &RenderContext,
         restarted: Option<DateTime<Utc>>,
     ) -> Result<Content, Resolution> {
         let (Some(tenant), Some(person)) = (row.tenant_id, row.person_id) else {
@@ -313,7 +320,7 @@ impl DeliveryWorker {
         for candidate in candidates {
             match current.get(&candidate.id) {
                 Some(CurrentNotification::Denied) => {}
-                Some(CurrentNotification::Ready(facts)) => relay.add(facts)?,
+                Some(CurrentNotification::Ready(facts)) => relay.add(facts, context)?,
                 _ => return Err(Resolution::unavailable()),
             }
         }
@@ -356,6 +363,7 @@ struct Content {
     text: RenderedText,
     entries: Vec<RenderedText>,
     digest: Option<DigestBody>,
+    show_not_me: bool,
 }
 
 impl Content {
@@ -389,6 +397,7 @@ impl From<RenderedText> for Content {
             text,
             entries: Vec::new(),
             digest: None,
+            show_not_me: false,
         }
     }
 }
@@ -418,7 +427,7 @@ impl<'a> Policy<'a> {
         }
     }
 
-    fn footer(&self) -> EmailFooter<'_> {
+    fn footer(&self, show_not_me: bool) -> EmailFooter<'_> {
         const DIGEST_RULE: EmailRule = EmailRule::ByCategory {
             pace: EmailPace::Gathered,
         };
@@ -434,69 +443,8 @@ impl<'a> Policy<'a> {
                 rule: &DIGEST_RULE,
                 reason: None,
             },
-            Self::Relay => EmailFooter::RelayCopy,
+            Self::Relay => EmailFooter::RelayCopy { show_not_me },
         }
-    }
-}
-
-#[derive(Default)]
-struct RelayContent {
-    /// Each agent once, ordered by its English name.
-    agents: BTreeMap<String, MessageValue>,
-    spaces: BTreeMap<String, MessageValue>,
-    entries: Vec<RenderedText>,
-}
-
-impl RelayContent {
-    fn add(&mut self, facts: &NotificationFacts) -> Result<(), Resolution> {
-        let decision = facts
-            .relay_decision
-            .as_deref()
-            .ok_or_else(Resolution::unavailable)?;
-        let agent = named(&facts.names, decision.agent_id)?;
-        let space = named(&facts.names, decision.space_id)?;
-        let english = |name: &MessageValue| name.render(&Locale::ENGLISH).unwrap_or_default();
-        self.agents.insert(english(&agent), agent.clone());
-        self.spaces.insert(english(&space), space.clone());
-        let mut entry = decision.text.clone();
-        entry.lines.push(message!(
-            messages,
-            "notifications-relay-entry-place",
-            agent = agent,
-            space = space,
-        ));
-        self.entries.push(entry);
-        Ok(())
-    }
-
-    fn finish(mut self) -> Result<Content, Resolution> {
-        let count = self.entries.len();
-        // The subject already names a lone agent and space.
-        if self.agents.len() == 1 && self.spaces.len() == 1 {
-            for entry in &mut self.entries {
-                entry.lines.pop();
-            }
-        }
-        let (Some(agents), Some(spaces)) = (listed(self.agents), listed(self.spaces)) else {
-            return Err(Resolution::Skipped(Reason::NoAccess));
-        };
-        let subject = message!(
-            messages,
-            "notifications-relay-subject",
-            count = MessageValue::Count(i64::try_from(count).map_err(|_| unrenderable())?),
-            agents = agents,
-            spaces = spaces,
-        );
-        let text = RenderedText {
-            subject,
-            preheader: None,
-            lines: Vec::new(),
-            action: None,
-        };
-        Ok(Content {
-            entries: self.entries,
-            ..Content::from(text)
-        })
     }
 }
 

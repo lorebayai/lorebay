@@ -255,7 +255,7 @@ impl GoalAction {
 #[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}", operation_id = "change_goal", request_body = ChangeRequest,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -290,7 +290,7 @@ pub(crate) async fn change<S: WebApiState>(
 #[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates", operation_id = "change_goal_gates", request_body = GateChangesRequest,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -318,7 +318,7 @@ pub(crate) async fn gates<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop", operation_id = "drop_goal", request_body = DropRequest,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -356,7 +356,7 @@ pub(crate) async fn drop<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen", operation_id = "reopen_goal",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
@@ -380,7 +380,7 @@ pub(crate) async fn reopen<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join", operation_id = "join_goal",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
@@ -459,7 +459,7 @@ pub(crate) async fn pursue<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release", operation_id = "release_goal", request_body = ReleaseRequest,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -488,7 +488,7 @@ pub(crate) async fn release<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm", operation_id = "confirm_goal", request_body = GoalConfirmRequest,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -524,7 +524,7 @@ pub(crate) async fn confirm<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet", operation_id = "not_yet_goal", request_body = GoalNotYetRequest,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<GoalWriteResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -559,18 +559,6 @@ pub(crate) async fn not_yet<S: WebApiState>(
 enum Applied {
     Done(Box<Goal>),
     Waiting(StepUpWait),
-}
-
-impl IntoResponse for Applied {
-    fn into_response(self) -> Response {
-        match self {
-            Self::Done(goal) => Json(WriteResult::done(*goal)).into_response(),
-            Self::Waiting(wait) => {
-                let waiting = Json(WaitingApprovalResponse::from(wait));
-                (StatusCode::ACCEPTED, waiting).into_response()
-            }
-        }
-    }
 }
 
 pub(super) async fn goal_write_target<S: WebApiState>(
@@ -658,7 +646,38 @@ async fn write_goal<S: WebApiState>(
         Written::Repeated(outcome) => recorded_goal(state, &caller, &space, outcome).await?,
     };
     record_cli_opener(state, &caller, &applied).await?;
-    Ok(applied.into_response())
+    applied_response(state, &caller, operation, applied).await
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct GoalWriteResponse {
+    #[serde(flatten)]
+    goal: Goal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
+}
+
+async fn applied_response<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    operation: WriteOperation,
+    applied: Applied,
+) -> Result<Response, ApiProblem> {
+    let goal = match applied {
+        Applied::Done(goal) => goal,
+        Applied::Waiting(wait) => {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(WaitingApprovalResponse::from(wait)),
+            )
+                .into_response());
+        }
+    };
+    let say =
+        lorebay_core::relay_copy_say(state.library(), caller, operation, &goal.id.to_string())
+            .await?;
+    Ok(Json(WriteResult::done(GoalWriteResponse { goal: *goal, say })).into_response())
 }
 
 async fn record_cli_opener<S: WebApiState>(

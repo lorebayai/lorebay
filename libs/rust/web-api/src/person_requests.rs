@@ -1680,7 +1680,7 @@ pub(crate) async fn approve<S: WebApiState>(
         },
     )
     .await;
-    finish_approve(&state, &caller, written).await
+    finish_approve(&state, &caller, &path.proposal, written).await
 }
 
 fn keyed_approve(
@@ -1713,10 +1713,11 @@ fn keyed_approve(
 async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
+    proposal: &str,
     written: Result<Written<PersonRequestWrite>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
     let settings = state.library().settings();
-    let response = match written {
+    let mut response = match written {
         Ok(Written::First(written)) => DeclinedRequestResponse::from_write(settings, written)?,
         Ok(Written::Repeated(outcome)) => {
             let written = repeated_write(state.library(), caller, &outcome).await?;
@@ -1745,6 +1746,14 @@ async fn finish_approve<S: WebApiState>(
         }
         Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
     };
+    response.say = lorebay_core::relay_copy_say(
+        state.library(),
+        caller,
+        WriteOperation::ApprovePersonRequest,
+        proposal,
+    )
+    .await?
+    .or(response.say);
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
@@ -1910,10 +1919,16 @@ pub(crate) async fn decline<S: WebApiState>(
         Written::First(written) => written,
         Written::Repeated(outcome) => repeated_write(state.library(), &caller, &outcome).await?,
     };
-    Ok(Json(DeclinedRequestResponse::from_write(
-        state.library().settings(),
-        written,
-    )?))
+    let mut response = DeclinedRequestResponse::from_write(state.library().settings(), written)?;
+    response.say = lorebay_core::relay_copy_say(
+        state.library(),
+        &caller,
+        WriteOperation::RejectPersonRequest,
+        &path.proposal,
+    )
+    .await?
+    .or(response.say);
+    Ok(Json(response))
 }
 
 #[utoipa::path(

@@ -101,7 +101,6 @@ pub enum NotificationReadDecision {
     Denied,
     Ready {
         names: BTreeMap<Uuid, String>,
-        relay_decision: Option<RelayDecisionRead>,
         unresolved_ids: BTreeSet<Uuid>,
     },
 }
@@ -117,17 +116,6 @@ pub struct NotificationReadCandidate {
     pub refs: Vec<(String, Uuid)>,
     pub space_id: Option<Uuid>,
     pub type_key: String,
-}
-
-/// Current request decision summary for a relay copy email.
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct RelayDecisionRead {
-    pub agent_id: Uuid,
-    pub lines: Vec<String>,
-    pub space_id: Uuid,
-    /// The decision as recorded; `None` where it has no words.
-    pub subject: Option<String>,
 }
 
 impl InboxScope {
@@ -434,7 +422,7 @@ impl BatchState {
         };
         let mut ni: Vec<_> = cands
             .iter()
-            .flat_map(|x| scope.visible_ids(tid, pid, x, None))
+            .flat_map(|x| scope.visible_ids(tid, pid, x))
             .collect();
         ni.extend(objs.requests.values().filter_map(|v| v.space_id));
         let names = notification_names_in(c, &unique_ids(&ni)).await?;
@@ -473,57 +461,15 @@ impl BatchState {
                 .refs
                 .iter()
                 .any(|(k, id)| ref_denied(&self.tombstones, ref_scope(k), *id)),
-            (Some(_), Some(_), RelayDecision { record_id }) => {
-                return self.decide_relay(tid, pid, c, record_id);
+            (Some(_), Some(_), RelayDecision { .. }) => {
+                return Denied;
             }
             (Some(t), Some(_), _) => self.tenant_ok(t, c),
         };
         if !ok {
             return Denied;
         }
-        self.ready(tid, pid, c, None)
-    }
-
-    fn decide_relay(
-        &self,
-        tid: Option<Uuid>,
-        pid: Option<Uuid>,
-        c: &NotificationReadCandidate,
-        rid: Option<Uuid>,
-    ) -> NotificationReadDecision {
-        let (Some(tenant), Some(id)) = (tid, rid) else {
-            return Denied;
-        };
-        let Some(r) = self.requests.get(&id).filter(|_| self.reader_live) else {
-            return Denied;
-        };
-        let (Some(space_id), Some(agent_id)) = (r.space_id, r.requester_agent_id) else {
-            return Denied;
-        };
-        if r.tenant_id != tenant
-            || !self.space_ok(space_id)
-            || has_deletion(&self.tombstones, Record, id)
-        {
-            return Denied;
-        }
-        let subj = r
-            .resolution_decision
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned);
-        let lines: Vec<_> = [r.prompt.as_deref(), r.resolution_text.as_deref()]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
-            .collect();
-        let rd = RelayDecisionRead::builder()
-            .agent_id(agent_id)
-            .lines(lines)
-            .space_id(space_id)
-            .subject(subj)
-            .build();
-        self.ready(tid, pid, c, Some(rd))
+        self.ready(tid, pid, c)
     }
 
     fn tenant_ok(&self, tenant: Uuid, c: &NotificationReadCandidate) -> bool {
@@ -582,7 +528,6 @@ impl BatchState {
         tid: Option<Uuid>,
         pid: Option<Uuid>,
         c: &NotificationReadCandidate,
-        relay: Option<RelayDecisionRead>,
     ) -> NotificationReadDecision {
         let scope = NameScope {
             admitted: &self.admitted,
@@ -590,7 +535,7 @@ impl BatchState {
             removed_records: &self.removed_records,
         };
         let (mut names, mut unresolved_ids) = (BTreeMap::new(), BTreeSet::new());
-        for id in scope.visible_ids(tid, pid, c, relay.as_ref()) {
+        for id in scope.visible_ids(tid, pid, c) {
             if let Some(n) = self.names.get(&id) {
                 names.insert(id, n.clone());
             } else {
@@ -603,7 +548,6 @@ impl BatchState {
         }
         Ready {
             names,
-            relay_decision: relay,
             unresolved_ids,
         }
     }
@@ -615,7 +559,6 @@ impl NameScope<'_> {
         tid: Option<Uuid>,
         pid: Option<Uuid>,
         c: &NotificationReadCandidate,
-        relay: Option<&RelayDecisionRead>,
     ) -> BTreeSet<Uuid> {
         if matches!(
             c.type_key.as_str(),
@@ -627,7 +570,7 @@ impl NameScope<'_> {
                 .filter(|id| !self.removed_records.contains(id))
                 .collect();
         }
-        let mut ids = cand_names(tid, pid, c, self.events, relay);
+        let mut ids = cand_names(tid, pid, c, self.events);
         if c.type_key == "spaces.removed" {
             for space_id in removed_space_ids(c, self.events) {
                 if !self.admitted.contains(&space_id) {
@@ -1114,15 +1057,7 @@ async fn load_request_objects(
     c: &impl ConnectionTrait,
     cands: &[NotificationReadCandidate],
 ) -> Result<HashMap<Uuid, spr::Model>, DbErr> {
-    let mut rids = r_ids(cands, "request");
-    for x in cands {
-        if let RelayDecision {
-            record_id: Some(id),
-        } = x.kind
-        {
-            rids.push(id);
-        }
-    }
+    let rids = r_ids(cands, "request");
     let mut reqs = HashMap::new();
     for ch in unique_ids(&rids).chunks(READ_BATCH) {
         let rf = spr::Column::Id.is_in(ch.iter().copied());
@@ -1262,12 +1197,6 @@ async fn load_tombstones(
     sc.extend(sids.iter().map(|&id| (Space, id)));
     sc.extend(reqs.keys().map(|&id| (Record, id)));
     for x in cands {
-        if let RelayDecision {
-            record_id: Some(id),
-        } = x.kind
-        {
-            sc.insert((Record, id));
-        }
         for (k, id) in &x.refs {
             sc.insert((ref_scope(k), *id));
             if k == "file" {
@@ -1356,15 +1285,11 @@ fn cand_names(
     pid: Option<Uuid>,
     c: &NotificationReadCandidate,
     ev: &HashMap<Uuid, EventIds>,
-    relay: Option<&RelayDecisionRead>,
 ) -> BTreeSet<Uuid> {
     let mut ids = BTreeSet::from_iter([tid, pid, c.space_id, c.agent_id].into_iter().flatten());
     ids.extend(c.refs.iter().map(|(_, id)| *id));
     if let Some(extra) = c.event_id.and_then(|id| ev.get(&id)) {
         ids.extend(extra.all.iter().copied());
-    }
-    if let Some(d) = relay {
-        ids.extend([d.agent_id, d.space_id]);
     }
     ids
 }

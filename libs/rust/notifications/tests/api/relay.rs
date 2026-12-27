@@ -8,10 +8,10 @@ use lorebay_core::{Event, LogHandler};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    AccountStop, Action, Channel, CurrentNotification, DeliveryIntent, DeliveryState, EmailClass,
-    EmailRule, EmailSettings, Link, NotificationClass, NotificationConsumer, NotificationFacts,
-    NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob, RelayDecision,
-    RenderedEmail, RenderedText, TypeRegistry, list_deliveries,
+    AccountStop, Channel, CurrentNotification, DecisionFacts, DeliveryIntent, DeliveryState,
+    EmailClass, EmailRule, EmailSettings, NotificationClass, NotificationConsumer,
+    NotificationFacts, NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob,
+    RenderedEmail, TypeRegistry, list_deliveries,
 };
 use url::Url;
 use uuid::Uuid;
@@ -479,6 +479,43 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
 }
 
 #[tokio::test]
+async fn irreversible_relay_copy_omits_not_me_footer() -> Result<()> {
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let mut relay = RelayScenario::new(at, "UTC")?;
+        relay
+            .directory
+            .addresses
+            .insert(ACCOUNT, TEST_ADDRESS.into());
+        let event = relay.event(PROMPT, at, ACCOUNT);
+        let mut current = relay_facts("Juno", "Accept the refund batch")?;
+        if let CurrentNotification::Ready(facts) = &mut current {
+            let decision = facts.decision.as_mut().context("decision")?;
+            decision.can_not_me = false;
+            decision.decision = Some("accept_task".into());
+            decision.request_kind.clear();
+        }
+        relay.directory.current.insert((ACCOUNT, event.id), current);
+        relay.apply(db, from_ref(&event)).await?;
+        relay.tick(db, at, ACCOUNT, 1).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(Vec::new())?, settings).await?;
+        let sent = delivery_when(db, ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("expected one copy");
+        };
+        assert!(email.text.contains("Lorebay always sends this copy."));
+        assert!(!email.text.contains("Not you?") && !email.html.contains("Not you?"));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn relay_copy_leaves_out_decisions_from_before_restart() -> Result<()> {
     with_database(async |db| {
         let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
@@ -555,10 +592,10 @@ fn assert_relay_copies(grouped: &RenderedEmail, single: &RenderedEmail) {
         &["Approved annual plans", "Answered budget review"],
     );
     assert_relay_message(single, &["Approved travel plans"]);
-    assert!(grouped.text.contains("Juno · Annual plans"));
+    assert!(grouped.text.contains("by Juno (Claude)"));
     assert!(
-        !single.text.contains("Orion · Annual plans"),
-        "the subject already names a lone agent and space"
+        single.text.contains("by Orion (Claude)"),
+        "every entry names the provenance with its time"
     );
 }
 
@@ -598,33 +635,30 @@ fn assert_relay_message(email: &RenderedEmail, decisions: &[&str]) {
     assert!(email.unsubscribe.is_none());
 }
 
-fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotification> {
+pub(super) fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotification> {
     let agent_id = Uuid::now_v7();
     let space_id = Uuid::from_u128(121);
     let url = format!("https://lorebay.example.com/team/decisions/{agent_id}").parse::<Url>()?;
-    let text = RenderedText::builder()
-        .subject(decision)
-        .lines(vec!["Recorded for this recipient.".into()])
-        .action(Some(
-            Action::builder()
-                .sentence(Some("Open the decision.".into()))
-                .link(Some(
-                    Link::builder().label("Open in Lorebay").url(url).build(),
-                ))
-                .build(),
-        ))
+    let decision = DecisionFacts::builder()
+        .agent_id(Some(agent_id))
+        .space_id(Some(space_id))
+        .decider_id(None)
+        .decision(Some("answer_request".into()))
+        .request_kind("question")
+        .target_key(Some("T-41".into()))
+        .target_title(Some("Refunds batch 3".into()))
+        .words(Some(decision.into()))
+        .decided_at(Some(super::helpers::AT.parse()?))
+        .link(Some(url))
+        .vendor_name(Some("Claude".into()))
+        .can_not_me(true)
         .build();
-    let decision = RelayDecision {
-        agent_id,
-        space_id,
-        text,
-    };
     Ok(CurrentNotification::Ready(NotificationFacts {
         comment: None,
         names: [(agent_id, named(agent)), (space_id, named("Annual plans"))]
             .into_iter()
             .collect(),
-        relay_decision: Some(Box::new(decision)),
+        decision: Some(Box::new(decision)),
         ..NotificationFacts::default()
     }))
 }

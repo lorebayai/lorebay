@@ -909,10 +909,16 @@ impl ServerBuilder {
             .parts
             .get::<Arc<Catalogs>>()
             .context("missing message catalogs")?;
+        let bases = self.parts.get::<Bases>().context("missing Bases")?;
+        let mut read_settings = library_settings(&bases, &self.mcp_server_name, catalogs.clone());
+        if let Some(released) = self.parts.get::<lorebay_types::Released>() {
+            read_settings.released = released;
+        }
         let directory: Arc<dyn RecipientDirectory> = Arc::new(ServerNotificationDirectory::new(
             database.clone(),
             (web_base, short_links_released),
             (policy, catalogs),
+            read_settings,
         ));
         self.parts.insert(directory.clone());
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
@@ -1297,6 +1303,12 @@ impl ServerBuilder {
             .get::<Arc<Catalogs>>()
             .context("missing message catalogs")?;
         let mut settings = library_settings(&bases, &self.mcp_server_name, catalogs);
+        settings.relay_copy_email = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?
+            .capabilities()
+            .offers_email(EmailClass::Transactional);
         settings.preview_kinds = self
             .parts
             .get::<Arc<dyn PreviewRenderer>>()
@@ -1313,9 +1325,7 @@ impl ServerBuilder {
             .parts
             .get::<ServerWords>()
             .context("missing ServerWords")?;
-        if let Some(released) = self.parts.get::<lorebay_types::Released>() {
-            settings.released = released.clone();
-        }
+        settings.released = self.parts.get::<Released>().unwrap_or(settings.released);
         settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
         let library = library_state(settings, database, &self.parts)?;
         let shared_library = Arc::new(library.clone());

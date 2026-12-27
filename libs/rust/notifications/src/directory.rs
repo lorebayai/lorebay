@@ -12,8 +12,6 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
-use crate::RenderedText;
-
 /// Batched recipient reads for the notifications pipeline and delivery.
 pub trait RecipientDirectory: Send + Sync {
     /// Each person's account, through the link that outlives a removal.
@@ -299,8 +297,6 @@ pub struct NotificationFacts {
     pub names: BTreeMap<Uuid, Value>,
     #[builder(default = 0)]
     pub identical_open_requests: u32,
-    #[builder(default = None)]
-    pub relay_decision: Option<Box<RelayDecision>>,
     /// What a request email of Core's request types states; a Ready answer for one without it retries.
     #[builder(default = None)]
     pub request: Option<Box<RequestFacts>>,
@@ -376,16 +372,6 @@ pub struct RequestFacts {
     pub offer: bool,
 }
 
-/// Facts for one authorized relay entry, with names supplied in `NotificationFacts::names`.
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct RelayDecision {
-    pub agent_id: Uuid,
-    pub space_id: Uuid,
-    /// The decision, its target, time and provenance for this reader.
-    pub text: RenderedText,
-}
-
 /// Authorized facts of a decision on a request or recorded in the reader’s name.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -407,6 +393,10 @@ pub struct DecisionFacts {
     pub option_label: Option<String>,
     #[builder(default = false)]
     pub voided: bool,
+    #[builder(default = None)]
+    pub asker_id: Option<Uuid>,
+    #[builder(default = false)]
+    pub can_not_me: bool,
 }
 
 impl Debug for AccountEmailState {

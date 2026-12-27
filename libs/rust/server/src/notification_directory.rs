@@ -15,7 +15,7 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     Caller, CallerPolicy, DecisionNotificationRead, FactsReader, IdenticalQuestionAsk, InboxTask,
-    NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision,
+    LibrarySettings, NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision,
     RequestNotificationFacts, RequestNotificationRead, TenantKind, active_tenant_links_in,
     identical_questions_in, inbox_scope_in, moment_facts, notification_names_in,
     read_comment_notifications_in, read_decisions_in, read_inbox_records_by_policy,
@@ -23,20 +23,18 @@ use lorebay_core::{
     waiting_agent_sponsors_in,
 };
 use lorebay_database::{Database, begin_read};
-use lorebay_messages::{AccountLanguage, Catalogs, Value, message};
+use lorebay_messages::{AccountLanguage, Catalogs, Value};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, CommentNoticeFacts, CurrentNotification,
-    DECISIONS_RECORDED_TYPE_KEY, DecisionFacts, EXPORT_READY_TYPE_KEY, EmailLookup, IdenticalAsk,
-    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, REQUESTS_ANSWERED_TYPE_KEY, RecipientDirectory, RelayDecision,
-    RenderedText, RequestFacts, personal_org, qualified_agent,
+    DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY, DecisionFacts, EXPORT_READY_TYPE_KEY,
+    EmailLookup, IdenticalAsk, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, RELAY_COPY_TYPE_KEY, REQUESTS_ANSWERED_TYPE_KEY,
+    RecipientDirectory, RequestFacts, personal_org, qualified_agent,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use url::Url;
 use uuid::Uuid;
-
-use crate::messages;
 
 const COMMENT_TYPE_KEY: &str = "comments.mentioned";
 
@@ -46,6 +44,7 @@ pub(crate) struct ServerNotificationDirectory {
     database: Database,
     web_base: Url,
     short_links_released: bool,
+    settings: LibrarySettings,
     policy: Arc<dyn CallerPolicy>,
     catalogs: Arc<Catalogs>,
 }
@@ -63,11 +62,13 @@ impl ServerNotificationDirectory {
         database: Database,
         (web_base, short_links_released): (Url, bool),
         (policy, catalogs): (Arc<dyn CallerPolicy>, Arc<Catalogs>),
+        settings: LibrarySettings,
     ) -> Self {
         Self {
             database,
             web_base,
             short_links_released,
+            settings,
             policy,
             catalogs,
         }
@@ -93,7 +94,10 @@ impl ServerNotificationDirectory {
         let (answers, other): (Vec<_>, Vec<_>) = other.into_iter().partition(|c| {
             matches!(
                 c.type_key.as_str(),
-                REQUESTS_ANSWERED_TYPE_KEY | DECISIONS_RECORDED_TYPE_KEY
+                REQUESTS_ANSWERED_TYPE_KEY
+                    | DECISIONS_RECORDED_TYPE_KEY
+                    | DECISIONS_ANSWERED_TYPE_KEY
+                    | RELAY_COPY_TYPE_KEY
             )
         });
         let mut out = read_notifications_on(tx, self, r, &other).await?;
@@ -199,7 +203,7 @@ impl ServerNotificationDirectory {
                 tx,
                 &caller,
                 self.policy.as_ref(),
-                &self.web_base,
+                (&self.web_base, &self.settings),
                 &event_ids,
             )
             .await?;
@@ -504,6 +508,8 @@ impl RecipientDirectory for ServerNotificationDirectory {
 
 fn decision_notification(read: DecisionNotificationRead) -> CurrentNotification {
     let facts = DecisionFacts {
+        asker_id: read.asker_id,
+        can_not_me: read.can_not_me,
         agent_id: read.agent_id,
         vendor_name: read.vendor_name,
         option_label: read.option_label,
@@ -1083,7 +1089,6 @@ fn map_decisions(
             NotificationReadDecision::Denied => CurrentNotification::Denied,
             NotificationReadDecision::Ready {
                 mut names,
-                relay_decision,
                 unresolved_ids,
             } => {
                 for k in unresolved_ids {
@@ -1091,26 +1096,7 @@ fn map_decisions(
                         names.insert(k, v.clone());
                     }
                 }
-                let relay = relay_decision.map(|r| {
-                    let text = RenderedText {
-                        subject: r.subject.map_or_else(
-                            || message!(messages, "server-relay-decision-recorded"),
-                            Into::into,
-                        ),
-                        preheader: None,
-                        lines: r.lines.into_iter().map(Into::into).collect(),
-                        action: None,
-                    };
-                    Box::new(RelayDecision {
-                        agent_id: r.agent_id,
-                        space_id: r.space_id,
-                        text,
-                    })
-                });
-                let f = NotificationFacts::builder()
-                    .names(as_values(names))
-                    .relay_decision(relay)
-                    .build();
+                let f = NotificationFacts::builder().names(as_values(names)).build();
                 CurrentNotification::Ready(f)
             }
         };

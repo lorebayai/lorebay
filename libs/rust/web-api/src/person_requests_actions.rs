@@ -884,7 +884,7 @@ async fn finish_action<S: WebApiState>(
     (status, operation): (StatusCode, WriteOperation),
     written: ActionWriteResult,
 ) -> Result<Response, ApiProblem> {
-    let (request, (say, address), removed) = match written {
+    let (request, (mut say, address), removed) = match written {
         Ok(Written::First(result)) => result,
         Ok(Written::Repeated(outcome)) => {
             let (request, _) = read_person_request_by_id(
@@ -910,6 +910,9 @@ async fn finish_action<S: WebApiState>(
         }
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
+    say = lorebay_core::relay_copy_say(state.library(), caller, operation, &request.details.id)
+        .await?
+        .or(say);
     if withdrawn_by(operation, &request) {
         let details = request.details;
         let catalogs = &state.library().settings().catalogs;
