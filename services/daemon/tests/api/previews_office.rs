@@ -897,6 +897,7 @@ async fn person_upload_commits_office_file_after_extract() {
         ),
         (&json!(true), &json!("final"), &json!(TEST_USERNAME))
     );
+    assert_person_task_file(&server, &agent, &task, cli_saved["id"].as_str().unwrap()).await;
     assert_eq!(
         call(
             &server,
@@ -908,6 +909,23 @@ async fn person_upload_commits_office_file_after_extract() {
         "Final CLI text"
     );
     server.stop().await;
+}
+
+async fn assert_person_task_file(server: &Server, agent: &Value, task: &Value, file_id: &str) {
+    let seen = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    let added = seen["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == file_id)
+        .unwrap();
+    assert!(added["added_by"]["name"] == TEST_USERNAME && added.get("agent_id").is_none());
 }
 
 async fn assert_web_person_draft(
@@ -934,20 +952,7 @@ async fn assert_web_person_draft(
         ),
         (&json!(true), &json!("draft"), &json!(TEST_USERNAME))
     );
-    let seen = call(
-        server,
-        agent,
-        "get_task",
-        json!({"task_id": task["task_id"]}),
-    )
-    .await;
-    let added = seen["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["id"] == saved["id"])
-        .unwrap();
-    assert!(added["added_by"]["name"] == TEST_USERNAME && added.get("agent_id").is_none());
+    assert_person_task_file(server, agent, task, saved["id"].as_str().unwrap()).await;
     let read = call(server, agent, "get_file", json!({"file_id": saved["id"]})).await;
     assert_eq!(
         (&read["text"], &read["hidden_runs"]),
