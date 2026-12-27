@@ -504,6 +504,8 @@
 
 .content[data-layout="membership-departure"][data-presentation="sheet"]
   > .details {
+  /* The padding keeps focus rings unclipped; the margin keeps text level with the actions. */
+  margin-inline: calc(-1 * var(--space-3xs));
   padding: 0 var(--space-3xs);
   border: 0;
 }
