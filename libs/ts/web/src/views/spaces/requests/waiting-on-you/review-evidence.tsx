@@ -181,6 +181,8 @@ const verifiedStates = {
   failed: "failed",
   not_run: "not-run",
 } as const;
+const isOutcomeCode = (outcome: string) =>
+  outcome === "pass" || outcome === "fail" || outcome === "not_run";
 const relatedReviews = {
   unreviewed: "to-review",
   accepted: "accepted",
@@ -262,16 +264,17 @@ function VerifiedItem({
       )}
       {claims && (
         <p className={css.muted}>
-          {item.outcome
-            ? t.rich("web.requestReview.evidence.agentSaysOutcome", {
+          {!item.outcome || isOutcomeCode(item.outcome)
+            ? t.rich("web.requestReview.evidence.agentOutcome", {
                 agent: agent.name,
-                outcome: item.outcome,
+                outcome: item.outcome || "none",
                 bdi: (chunks) => <bdi>{chunks}</bdi>,
-                q: (chunks) => <q>{chunks}</q>,
               })
-            : t.rich("web.requestReview.evidence.agentOutcomeNone", {
+            : t.rich("web.requestReview.evidence.agentSays", {
                 agent: agent.name,
+                text: item.outcome,
                 bdi: (chunks) => <bdi>{chunks}</bdi>,
+                q: (chunks) => <q dir="auto">{chunks}</q>,
               })}
         </p>
       )}
