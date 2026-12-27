@@ -115,14 +115,35 @@ async fn upload_file_refuses_viewer() {
 }
 
 #[tokio::test]
-async fn upload_file_replays_completed_person_store_after_task_failed() {
+async fn upload_file_replays_completed_person_store_after_task_ends() {
     let (server, _, agent) = setup().await;
     let session = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
-    let task = create(&server, &agent, SPACE, "Reference notes").await;
-    let path = person_task_upload_path(&server, &task).await;
+    for ending in [
+        (
+            "finish",
+            json!({"state":"failed","reason":"Reference work paused"}),
+        ),
+        (
+            "cancel",
+            json!({"reason":{"code":"stopped","words":"Reference work stopped"}}),
+        ),
+    ] {
+        assert_person_report_replays(&server, &session, &agent, ending).await;
+    }
+    server.stop().await;
+}
+
+async fn assert_person_report_replays(
+    server: &Server,
+    session: &Value,
+    agent: &Value,
+    (action, ending): (&str, Value),
+) {
+    let task = create(server, agent, SPACE, "Reference notes").await;
+    let path = person_task_upload_path(server, &task).await;
     let upload = idempotency::send(
-        &server,
-        &session,
+        server,
+        session,
         (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
         json!({"name":"notes.txt","content":"note","encoding":"utf-8"}),
     )
@@ -130,15 +151,15 @@ async fn upload_file_replays_completed_person_store_after_task_failed() {
     assert_eq!(upload.status(), StatusCode::CREATED);
     let file = upload.json::<Value>().await.unwrap();
     let ended = request(
-        &server,
-        &agent,
+        server,
+        agent,
         Method::POST,
         &format!(
-            "{}/tasks/{}/finish",
+            "{}/tasks/{}/{action}",
             namespace_space_path(SPACE),
             task["key"].as_str().unwrap()
         ),
-        json!({"state":"failed","reason":"Reference work paused"}),
+        ending,
     )
     .await;
     assert_eq!(ended.status(), StatusCode::OK);
@@ -157,7 +178,6 @@ async fn upload_file_replays_completed_person_store_after_task_failed() {
         .unwrap();
     assert_eq!(replay.status(), StatusCode::CREATED);
     assert_eq!(replay.json::<Value>().await.unwrap(), file);
-    server.stop().await;
 }
 
 #[tokio::test]
