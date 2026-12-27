@@ -24,6 +24,7 @@ import {
   type TaskClock,
 } from "./task-projection";
 import { standingVerdict } from "./task-review";
+import { channelWords } from "../../views/spaces/requests/goal-outcome";
 
 type OutlineObject = Outline["objects"][number];
 type OutlineFile = NonNullable<NonNullable<Outline["header"]>["files"]>[number];
@@ -286,7 +287,7 @@ function record(
       const { mark, by, answer } = decided(row.record, t);
       const detailParts = [
         answer && `“${asked}”`,
-        row.record.resolution.channel,
+        channelWords(t, row.record.resolution),
       ].filter((part): part is string => Boolean(part));
       return {
         ...base,
@@ -560,6 +561,20 @@ function sceneChapters(
   ];
 }
 
+function liveRequestKind(request: OutlineRequest): TaskLiveQuestion["kind"] {
+  if (
+    request.kind === "approval" ||
+    (request.words && "action" in request.words)
+  )
+    return "approval";
+  if (
+    request.kind === "question" ||
+    (request.words && "question" in request.words)
+  )
+    return "question";
+  return "request";
+}
+
 function questions(
   t: Translate,
   reader: string,
@@ -598,6 +613,7 @@ function questions(
         words && "if_no_answer" in words ? words.if_no_answer?.text : undefined,
       chat: false,
       reviewHref: isReview(request) ? taskHref : undefined,
+      kind: liveRequestKind(request),
       options: words && "options" in words ? words.options : [],
     };
   });

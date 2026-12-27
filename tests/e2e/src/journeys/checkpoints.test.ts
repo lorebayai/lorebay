@@ -19,8 +19,8 @@ import {
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
 
-async function openQuestion(page: Page): Promise<Locator> {
-  const button = page.getByRole("button", { name: "Open question" });
+async function openBarRequest(page: Page, action: string): Promise<Locator> {
+  const button = page.getByRole("button", { name: action });
   const panel = page.locator("[data-canvas-overlay]");
   await expect(async () => {
     // Retries clicks lost before hydration without re-clicking once a queued request stays behind.
@@ -228,7 +228,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
         }),
       );
       await taskPage.openLive(org.slug, space.slug, key);
-      const panel = await openQuestion(session.page);
+      const panel = await openBarRequest(session.page, "Open question");
       await panel.getByRole("button", { name: "Move them" }).click();
       // The answer is held for undo before it is sent.
       await expect(panel).toContainText("Answered · you · Move them", {
@@ -244,8 +244,8 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       const elsewhere = await session.page.context().newPage();
       await taskPage.openLive(org.slug, space.slug, key);
       await elsewhere.goto(session.page.url());
-      const panel = await openQuestion(session.page);
-      const otherPanel = await openQuestion(elsewhere);
+      const panel = await openBarRequest(session.page, "Open approval");
+      const otherPanel = await openBarRequest(elsewhere, "Open approval");
       await otherPanel.getByRole("button", { name: "Approve" }).click();
       await expect(panel).toContainText("Approved · you");
       await expect(panel).not.toContainText("Publish the reference");

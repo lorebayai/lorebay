@@ -82,3 +82,43 @@ test("web/settings/language: Redraw another tab and keep its Profile draft", asy
   ).toBeVisible();
   await expect(name).toHaveValue(draft);
 });
+
+test("web/settings/language: Pick a language before signing in and keep a typed login", async ({
+  target,
+  discovery,
+  openContext,
+  page,
+}) => {
+  const org = await target.makeOrg(1);
+  const person = personAt(org, 0);
+  const web = discovery.bases.web;
+  const signInUrl = at(web, "sign-in").href;
+
+  const phone = await openContext(undefined, {
+    ...devices["iPhone 13"],
+    javaScriptEnabled: false,
+    locale: "en-US",
+  });
+  const phonePage = await phone.newPage();
+  await phonePage.goto(signInUrl);
+  await chooseLanguage(phonePage, "qaa");
+  await expect(phonePage.locator("html")).toHaveAttribute("lang", "qaa");
+  await new SignInPage(phonePage, web).submit(loginOf(person), person.password);
+  await expect(phonePage).not.toHaveURL(/\/sign-in/);
+  await expect(phonePage.locator("html")).toHaveAttribute("lang", "qaa");
+  expect(
+    (await phone.cookies(web)).find(
+      ({ name }) => name === "__Host-lorebay-language",
+    ),
+  ).toBeUndefined();
+
+  await page.goto(signInUrl);
+  const login = page.getByLabel(/^(Username or email|Email)$/);
+  await login.fill("draft-login");
+  await chooseLanguage(page, "qaa");
+  await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
+  await expect(login).toHaveValue("draft-login");
+  await chooseLanguage(page, "");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(login).toHaveValue("draft-login");
+});

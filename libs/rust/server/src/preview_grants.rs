@@ -41,7 +41,7 @@ pub(crate) const TAB_RENEWED_EVERY_RANGE: RangeInclusive<Duration> =
 pub(crate) const DEFAULT_TAB_RENEWED_EVERY: Duration = Duration::from_secs(30);
 
 /// The checked `previews.tab_renewed_every`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct TabRenewedEvery(pub(crate) Duration);
 
 #[derive(Clone)]

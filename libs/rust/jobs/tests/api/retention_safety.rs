@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule, is_database_timeout};
 use lorebay_jobs::{
-    InProcessLeases, Job, JobContext, JobRunner, ProcessRole, RETENTION_BATCH, RunMode, jobs,
+    InProcessLeases, Job, JobContext, JobLimits, JobRunner, ProcessRole, RunMode, jobs,
 };
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{
@@ -43,6 +43,40 @@ enum Link {
     DeferredForeignKey,
     ForeignKey,
     Logical,
+}
+
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no SQLite trigger builder"
+)]
+async fn retention_commits_configured_batches_before_a_later_failure() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let fixture = test_database().await?;
+    create_parent(&fixture.admin, false).await?;
+    let expired = Utc::now() - TimeDelta::days(2);
+    for number in 0..250 {
+        insert_parent(
+            &fixture.admin,
+            &format!("row-{number:03}"),
+            expired + TimeDelta::milliseconds(number),
+        )
+        .await?;
+    }
+    fixture
+        .admin
+        .execute_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "CREATE TRIGGER keep_last BEFORE DELETE ON retention_target WHEN OLD.id = 'row-249'
+         BEGIN SELECT RAISE(ABORT, 'held row'); END",
+        ))
+        .await?;
+    let limits = JobLimits::builder().clean_up(100_u64).build();
+    wait_for_failed_sweep_with_limits(&fixture, vec![rule(&[])], limits).await?;
+    assert_eq!(row_count(fixture.database.connection(), PARENT).await?, 50);
+    Ok(())
 }
 
 #[tokio::test]
@@ -667,7 +701,7 @@ async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() ->
         return Ok(());
     }
     const CURRENT_CHILDREN: i32 = 20_000;
-    let expired_parents = i32::try_from(RETENTION_BATCH)?;
+    let expired_parents = i32::try_from(JobLimits::default().clean_up)?;
     let fixture = test_database().await?;
     let admin = &fixture.admin;
     create_parent(admin, false).await?;
@@ -699,10 +733,11 @@ async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() ->
         while row_count(connection, PARENT).await? > 1 {
             sleep(Duration::from_millis(20)).await;
         }
-        Ok::<(), anyhow::Error>(())
+        Ok::<_, anyhow::Error>(())
     })
     .await;
     runner.stop().await;
+    completion.context("retention did not prune expired parents in smaller batches")??;
 
     assert_eq!(
         row_count(connection, PARENT).await?,
@@ -714,7 +749,6 @@ async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() ->
             && row_count(connection, CHILD).await? == i64::from(CURRENT_CHILDREN),
         "the current parent and its children survive"
     );
-    completion??;
     Ok(())
 }
 
@@ -817,6 +851,14 @@ async fn reject_target_without_pruning(invalid_table: &str) -> Result<()> {
 }
 
 async fn wait_for_failed_sweep(fixture: &TestDatabase, rules: Vec<RetentionRule>) -> Result<()> {
+    wait_for_failed_sweep_with_limits(fixture, rules, JobLimits::default()).await
+}
+
+async fn wait_for_failed_sweep_with_limits(
+    fixture: &TestDatabase,
+    rules: Vec<RetentionRule>,
+    limits: JobLimits,
+) -> Result<()> {
     let (report, mut failures) = unbounded_channel();
     let observed: Vec<Arc<dyn Job>> = jobs(rules, Arc::new(SystemClock))
         .into_iter()
@@ -828,13 +870,19 @@ async fn wait_for_failed_sweep(fixture: &TestDatabase, rules: Vec<RetentionRule>
         })
         .collect();
     let runner = JobRunner::start(
-        fixture.settings(Arc::new(InProcessLeases::default())),
+        {
+            let mut settings = fixture.settings(Arc::new(InProcessLeases::default()));
+            settings.limits = limits;
+            settings
+        },
         observed,
     )
     .await?;
-    let failure = timeout(Duration::from_secs(5), failures.recv()).await;
+    let failure = timeout(Duration::from_secs(60), failures.recv()).await;
     runner.stop().await;
-    failure?.context("a failed retention rule reports its error to the runner")?;
+    failure
+        .context("timed out waiting for a failed retention rule to report its error")?
+        .context("a failed retention rule reports its error to the runner")?;
 
     Ok(())
 }

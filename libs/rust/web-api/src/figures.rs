@@ -1,7 +1,10 @@
 use axum::routing::get;
 use axum::{Json, Router, extract::State};
-use lorebay_core::{DoneLately, DoneLatelyGoals, NamedSpace, SpaceIdentity, read_done_lately};
-use lorebay_http::{ApiTime, feature_unsupported};
+use lorebay_core::{
+    AgentFileError, DoneLately, DoneLatelyGoals, NamedSpace, RETURNED_FAILED_SURFACE,
+    ReturnedFailed, ReturnedFailedCounts, SpaceIdentity, read_done_lately, read_returned_failed,
+};
+use lorebay_http::{ApiTime, PageQuery, feature_unsupported};
 use lorebay_messages::{Value, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Reference;
@@ -12,18 +15,19 @@ use utoipa::{IntoParams, ToSchema};
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::messages;
+use crate::pagination::page_options;
 use crate::problems::{ApiProblem, FIGURES_SUBJECT_NOT_OFFERED};
 use crate::times::api_time;
 
 const DONE_LATELY: &str = "done-lately";
+const RETURNED_FAILED: &str = "returned-failed";
 /// The contract's figures this server doesn't read.
-const UNSERVED: [&str; 10] = [
+const UNSERVED: [&str; 9] = [
     "agent-activity",
     "agent-spend",
     "spend-pace",
     "goal-activity",
     "tasks-ended",
-    "returned-failed",
     "file-arrivals",
     "storage-trend",
     "wait-age",
@@ -115,7 +119,12 @@ struct FigurePoint {
 
 /// Figure routes, relative to the API's `/v1` base.
 pub fn figure_routes<S: WebApiState>() -> Router<S> {
-    Router::new().route("/namespaces/{namespace}/figures/{figure}", get(read::<S>))
+    Router::new()
+        .route("/namespaces/{namespace}/figures/{figure}", get(read::<S>))
+        .route(
+            "/namespaces/{namespace}/figures/returned-failed",
+            get(read_returned::<S>),
+        )
 }
 
 #[utoipa::path(
@@ -168,21 +177,23 @@ pub(crate) async fn read<S: WebApiState>(
 
 /// The space as `space` and `space_id` name it, after refusing what the figure doesn't take.
 fn named_space(query: &FigureQuery) -> Result<NamedSpace<'_>, ApiProblem> {
-    let refused = |flag: &str| {
-        let detail = message!(
-            messages,
-            "figures-subject-not-offered",
-            flag = Value::Text(flag.to_owned()),
-        );
-        ApiProblem::new(FIGURES_SUBJECT_NOT_OFFERED, detail)
-    };
     if query.agent.is_some() || query.agents.is_some() {
-        return Err(refused("--agent"));
+        return Err(refused_subject(DONE_LATELY, "--agent"));
     }
     if query.goal.is_some() || query.check.is_some() {
-        return Err(refused("--goal"));
+        return Err(refused_subject(DONE_LATELY, "--goal"));
     }
     space_names(query.space.as_deref(), query.space_id.as_deref())
+}
+
+fn refused_subject(figure: &str, flag: &str) -> ApiProblem {
+    let detail = message!(
+        messages,
+        "figures-subject-not-offered",
+        figure = Value::Text(figure.to_owned()),
+        flag = Value::Text(flag.to_owned()),
+    );
+    ApiProblem::new(FIGURES_SUBJECT_NOT_OFFERED, detail)
 }
 
 /// A space as the `space` and `space_id` parameters name it; `space_id` takes an ID alone.
@@ -277,4 +288,223 @@ fn subject(space: SpaceIdentity) -> FigureSubject {
         slug: space.slug,
         name: space.name,
     }
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReturnedQuery {
+    /// A space's slug or ID.
+    space: Option<String>,
+    /// The space's ID; beside `space`, both must name the same space.
+    space_id: Option<String>,
+    // `PageQuery` reads these two; naming them lets every other parameter be refused.
+    #[param(ignore)]
+    #[serde(rename = "limit")]
+    _limit: Option<String>,
+    #[param(ignore)]
+    #[serde(rename = "cursor")]
+    _cursor: Option<String>,
+    agent: Option<String>,
+    agents: Option<String>,
+    goal: Option<String>,
+    check: Option<String>,
+    goals: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ReturnedResponse {
+    figure: &'static str,
+    /// Changes when the visible counts or their calendar periods change.
+    version: String,
+    subject: FigureSubject,
+    #[schema(required = true)]
+    agent: Option<()>,
+    window: FigureWindow,
+    items: Vec<ReturnedItem>,
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ReturnedItem {
+    refs: Vec<FigureRef>,
+    points: [ReturnedPoint; 2],
+    reasons: Vec<ReturnedReason>,
+    lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ReturnedPoint {
+    start: ApiTime,
+    checks_failed: u64,
+    results_returned: u64,
+    results_declined: u64,
+    tasks_failed: u64,
+    incomplete: bool,
+    reasons: Vec<ReturnedReason>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ReturnedReason {
+    code: String,
+    count: u64,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/figures/returned-failed",
+    operation_id = "get_returned_failed_figure",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ReturnedQuery,
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = ReturnedResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; figures.subject_not_offered", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn read_returned<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    page: PageQuery,
+    ApiQuery(query): ApiQuery<ReturnedQuery>,
+) -> Result<Json<ReturnedResponse>, ApiProblem> {
+    let library = state.library();
+    if !library
+        .settings()
+        .released
+        .contains(RETURNED_FAILED_SURFACE)
+        || (query.space.is_none() && query.space_id.is_none())
+        || query.agent.is_some()
+        || query.agents.is_some()
+    {
+        return Err(feature_unsupported(RETURNED_FAILED_SURFACE.0).into());
+    }
+    if query.check.is_some() && query.goal.is_none() {
+        return Err(ApiProblem::invalid(
+            "check",
+            "invalid",
+            message!(messages, "web-api-figures-check-needs-goal"),
+        ));
+    }
+    if query.goal.is_some() {
+        return Err(refused_subject(RETURNED_FAILED, "--goal"));
+    }
+    if query.goals.is_some() {
+        return Err(ApiProblem::invalid(
+            "goals",
+            "invalid",
+            message!(messages, "web-api-figures-goals"),
+        ));
+    }
+    let named = space_names(query.space.as_deref(), query.space_id.as_deref())?;
+    let page = page_options(&page);
+    let zone = state
+        .caller_time_zone(caller.person_id())
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let figure = read_returned_failed(library, &caller, named, (zone.as_deref(), page))
+        .await
+        .map_err(|error| match error {
+            AgentFileError::InvalidFilter("space_id") => {
+                ApiProblem::invalid("space_id", "disagree", error.message())
+            }
+            error => error.into(),
+        })?;
+    Ok(Json(returned_failed(figure)?))
+}
+
+fn returned_failed(figure: ReturnedFailed) -> Result<ReturnedResponse, ApiProblem> {
+    let [previous_at, current_at] = figure.starts.map(api_time);
+    let (previous_at, current_at) = (previous_at?, current_at?);
+    let items = figure
+        .page
+        .items
+        .into_iter()
+        .map(|series| {
+            let refs: Vec<_> = series
+                .goal
+                .into_iter()
+                .map(|(id, name)| FigureRef {
+                    id: id.to_string(),
+                    name,
+                })
+                .collect();
+            let name = refs.first().map_or("Unfiled", |goal| goal.name.as_str());
+            let [previous, current] = series.periods;
+            let line = format!(
+                "{name} · previous 30 days: {} · current 30 days: {}",
+                outcome_words(&previous),
+                outcome_words(&current),
+            );
+            ReturnedItem {
+                refs,
+                reasons: reasons(&current),
+                points: [
+                    point(previous_at, previous, false),
+                    point(current_at, current, true),
+                ],
+                lines: vec![line],
+            }
+        })
+        .collect();
+    Ok(ReturnedResponse {
+        figure: RETURNED_FAILED,
+        version: figure.version,
+        subject: subject(figure.space),
+        agent: None,
+        window: FigureWindow {
+            start: previous_at,
+            end: api_time(figure.end)?,
+            unit: "day",
+            time_zone: figure.time_zone,
+        },
+        items,
+        next_cursor: figure.page.next_cursor,
+    })
+}
+
+fn point(start: ApiTime, counts: ReturnedFailedCounts, incomplete: bool) -> ReturnedPoint {
+    ReturnedPoint {
+        start,
+        checks_failed: counts.checks_failed,
+        results_returned: counts.results_returned,
+        results_declined: counts.results_declined,
+        tasks_failed: counts.tasks_failed,
+        incomplete,
+        reasons: reasons(&counts),
+    }
+}
+
+fn reasons(counts: &ReturnedFailedCounts) -> Vec<ReturnedReason> {
+    counts
+        .reasons
+        .iter()
+        .map(|(code, &count)| ReturnedReason {
+            code: code.clone(),
+            count,
+        })
+        .collect()
+}
+
+fn outcome_words(counts: &ReturnedFailedCounts) -> String {
+    format!(
+        "{} checks failed, {} results returned, {} results declined, {} tasks failed",
+        counts.checks_failed, counts.results_returned, counts.results_declined, counts.tasks_failed,
+    )
 }

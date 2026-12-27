@@ -106,7 +106,7 @@ then name the one picked, with its address below the permissions line.
 A person who may act in one namespace alone gets no question and still
 sees the address under its name.
 Without script, the page asks with a select and Review permissions, then
-shows the reviewed organization and where the tool posts. Change organization
+shows the reviewed organization and where the tool posts. Change
 returns to the picker. Connect is available after reviewing a choice.
 
 Stories in Storybook

@@ -19,10 +19,7 @@ use crate::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 
 /// Lease shared by runners that apply the retention rules.
 pub const RETENTION_LEASE: LeaseKey = LeaseKey::new(1);
-/// Maximum number of rows claimed in one retention transaction.
-pub const RETENTION_BATCH: u64 = 1_000;
-
-/// Deletes rows past each rule's window, children first, in batches of at most `RETENTION_BATCH` claimed rows.
+/// Deletes expired rows, children first, within the configured clean-up batch.
 #[derive(Clone)]
 pub struct RetentionJob {
     rules: Vec<(RetentionRule, Cutoff)>,
@@ -308,7 +305,7 @@ async fn sqlite_key_source(
             .ok_or_else(|| DbErr::Custom("retention requires a child count".into()))?
             .try_get_by_index(0)?;
         let children = u64::try_from(children).map_err(|error| DbErr::Custom(error.to_string()))?;
-        if children <= RETENTION_BATCH {
+        if children <= context.clean_up_batch() {
             return Ok(KeySource::Children);
         }
         let parent = Alias::new(rule.table);
@@ -341,7 +338,7 @@ async fn delete_batches(
 ) -> Result<()> {
     let database = context.database();
     let backend = database.backend();
-    let mut limit = RETENTION_BATCH;
+    let mut limit = context.clean_up_batch();
     while !context.is_stopping() {
         let mut retry = None;
         let mut work = database.write_time();
@@ -364,7 +361,7 @@ async fn delete_batches(
         match (context.step(batch).await, retry) {
             (Ok(deleted), _) if deleted < limit => break,
             (Ok(_), _) if work < database.write_time() / context.sqlite_regrow() => {
-                limit = Ord::min(limit.saturating_mul(2), RETENTION_BATCH);
+                limit = Ord::min(limit.saturating_mul(2), context.clean_up_batch());
             }
             (Ok(_), _) => {}
             (Err(WriteError::Timeout(_)), Some(alternate)) => target = alternate,

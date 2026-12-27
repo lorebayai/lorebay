@@ -20,7 +20,7 @@ use sea_orm::{
 use sqlx::Error as SqlxError;
 use sqlx::error::DatabaseError as DriverError;
 use thiserror::Error;
-use tokio::time::timeout_at;
+use tokio::time::{Instant as TokioInstant, timeout_at};
 use tracing::warn;
 
 #[cfg(feature = "sqlite")]
@@ -130,6 +130,8 @@ impl Database {
             .map_err(|error| self.database_failure(error))?;
         let started = Instant::now();
         let deadline = started + self.write_time;
+        // Measure the async timeout from Tokio's clock so paused-time advances before a write do not expire it.
+        let tokio_deadline = TokioInstant::now() + self.write_time;
         #[cfg(feature = "sqlite")]
         if self.backend == Backend::Sqlite {
             self.sqlite_deadline.set(Some(deadline));
@@ -151,10 +153,10 @@ impl Database {
                 }
             })
         };
-        let outcome = match timeout_at(deadline.into(), bounded_work).await {
+        let outcome = match timeout_at(tokio_deadline, bounded_work).await {
             Ok(Ok(value)) if Instant::now() < deadline => {
                 if self.backend == Backend::Sqlite || commit_timeout == CommitTimeout::Disabled {
-                    self.prepare_commit(&transaction, deadline)
+                    self.prepare_commit(&transaction, deadline, tokio_deadline)
                         .await
                         .map(|()| value)
                 } else {
@@ -243,9 +245,10 @@ impl Database {
         &self,
         transaction: &DatabaseTransaction,
         deadline: Instant,
+        tokio_deadline: TokioInstant,
     ) -> Result<(), WriteError<E>> {
         let prepare = self.prepare_unbounded_commit(transaction);
-        match timeout_at(deadline.into(), prepare).await {
+        match timeout_at(tokio_deadline, prepare).await {
             Ok(Ok(())) if Instant::now() < deadline => Ok(()),
             Ok(Err(error)) => Err(self.database_failure(error)),
             _ => Err(WriteError::Timeout(DatabaseTimeout)),

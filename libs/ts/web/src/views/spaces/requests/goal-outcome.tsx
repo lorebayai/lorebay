@@ -11,7 +11,7 @@ import type { Outcome } from "./request";
 const unnamedCli = [unnamedComputer.toLowerCase(), "lorebay cli"];
 
 type DecisionChannel = {
-  channel: string | null | undefined;
+  channel?: string | null | undefined;
   channel_code?: string | null;
   channel_values?: Record<string, unknown>;
 };
@@ -33,6 +33,11 @@ export function decisionChannel(stated: DecisionChannel): ChannelArguments {
   });
 }
 
+export function channelWords(t: Translate, stated: DecisionChannel) {
+  const where = decisionChannel(stated);
+  return where.channel === "none" ? "" : t("web.requests.channel.words", where);
+}
+
 /** A closed goal request's answer as one sentence, which lists and the pane show whole. */
 export function goalOutcome(
   t: Translate,
@@ -41,11 +46,14 @@ export function goalOutcome(
     you?: boolean;
     name?: string;
     reason?: string;
+    showChannelSeparately?: boolean;
   },
 ): Outcome {
-  const { you, name = "", reason = "" } = answered;
+  const { you, name = "", reason = "", showChannelSeparately } = answered;
+  const where = decisionChannel(answered);
   const values = {
-    ...decisionChannel(answered),
+    ...where,
+    channel: showChannelSeparately ? "none" : where.channel,
     actor: you ? "you" : name.trim() ? "named" : "someone",
     name,
   };
@@ -57,8 +65,9 @@ export function goalOutcome(
     verb: confirmed ? "Confirmed" : "Not yet",
     actor: name || undefined,
     answer: "",
-    // Empty, so a receipt doesn't say a second time where it was answered.
-    channel: "",
+    channel: showChannelSeparately
+      ? t("web.requests.channel.words", where)
+      : "",
     message: t.markup(words, { ...values, reason, bdi: (text) => text }),
     // A name or reason in the other direction keeps its own punctuation.
     rich: t.rich(words, {

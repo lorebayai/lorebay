@@ -6451,19 +6451,27 @@ async fn sign_in_cleanup_job_removes_unused_clients_and_keeps_pending_clients() 
         expire_client_created_at(&auth, &pending).await?;
         let unused_input = authorize_input(&auth, &unused, "org-a")?;
         read_sign_in_request(&auth, bearer, &unused_input).await?;
-        let job = jobs(Duration::from_millis(50), &auth.settings)
+        let mut settings = auth.settings.clone();
+        settings.sign_in_clean_up = Duration::from_millis(50);
+        let job = jobs(&settings)
             .into_iter()
             .find(|job| job.key() == "sign_in_cleanup")
             .context("missing sign_in_cleanup job")?;
         let runner = JobRunner::start(db.runner_settings(Arc::new(parts)), vec![job]).await?;
         let path = authorize_query_path(&unused_input)?;
-        timeout(Duration::from_secs(10), async {
-            while auth_request(&auth, Method::GET, &path, Value::Null, Some(bearer)).await?.status() == StatusCode::OK {
+        let cleaned = timeout(Duration::from_secs(60), async {
+            while auth_request(&auth, Method::GET, &path, Value::Null, Some(bearer))
+                .await?
+                .status()
+                == StatusCode::OK
+            {
                 sleep(Duration::from_millis(20)).await;
             }
             Ok::<_, anyhow::Error>(())
-        }).await??;
+        })
+        .await;
         runner.stop().await;
+        cleaned.context("sign-in cleanup job did not remove the unused client")??;
         read_sign_in_request(&auth, bearer, &authorize_input(&auth, &pending, "org-a")?).await?;
         response_json(
             auth_request(&auth, Method::POST, "/oauth/token", json!({

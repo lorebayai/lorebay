@@ -1,14 +1,18 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import {
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
 } from "react";
 import type { Capabilities } from "../../api/discovery";
+import { languageVendorCodes } from "../../language-options";
 import { useWebSettings } from "../../shell/web-settings";
 import {
   AccountAlert,
@@ -25,6 +29,8 @@ export type BotCheckConfig = NonNullable<Capabilities["bot_check"]>;
 
 type WidgetOptions = {
   sitekey: string;
+  language?: string;
+  hl?: string;
   callback: (token: string) => void;
   "error-callback": () => void;
   "expired-callback": () => void;
@@ -101,15 +107,7 @@ function load(
   return promise;
 }
 
-export function BotCheck({
-  config,
-  delivery,
-  answer,
-  refused = false,
-  forms = [],
-  onChallenge,
-  onFail,
-}: {
+type BotCheckProps = {
   config: BotCheckConfig;
   delivery?: ChallengeDelivery;
   answer: unknown;
@@ -121,6 +119,49 @@ export function BotCheck({
   onChallenge: (challenge: AuthChallenge | undefined) => void;
   /** Gives `answer` once this check reports a failure or a refusal itself, so the answer's own sentence is out of date. */
   onFail: (answer: unknown) => void;
+};
+
+export function BotCheck(props: BotCheckProps) {
+  const locale = useLocale();
+  const [waiting, setWaiting] = useState<{ answer: unknown }>();
+  const heldRef = useRef<HeldPress>(null);
+  const drop = useCallback(() => {
+    heldRef.current = null;
+    setWaiting(undefined);
+  }, []);
+  // Remounting resets widget state and timers while keeping a held press across locale switches.
+  return (
+    <BotCheckWidget
+      key={locale}
+      {...props}
+      locale={locale}
+      waiting={waiting}
+      setWaiting={setWaiting}
+      heldRef={heldRef}
+      drop={drop}
+    />
+  );
+}
+
+function BotCheckWidget({
+  config,
+  delivery,
+  answer,
+  refused = false,
+  forms = [],
+  onChallenge,
+  onFail,
+  locale,
+  waiting,
+  setWaiting,
+  heldRef,
+  drop,
+}: BotCheckProps & {
+  locale: string;
+  waiting: { answer: unknown } | undefined;
+  setWaiting: Dispatch<SetStateAction<{ answer: unknown } | undefined>>;
+  heldRef: RefObject<HeldPress | null>;
+  drop: () => void;
 }) {
   const botCheckWaitMs = useWebSettings().forms.botCheckWaitMs;
   const { provider, site_key: siteKey } = config;
@@ -134,12 +175,6 @@ export function BotCheck({
     asking?: boolean;
   }>();
   const [interactive, setInteractive] = useState<{ answer: unknown }>();
-  const [waiting, setWaiting] = useState<{ answer: unknown }>();
-  const held = useRef<HeldPress>(null);
-  const drop = useCallback(() => {
-    held.current = null;
-    setWaiting(undefined);
-  }, []);
 
   const { nonce, softNavigation = false } = delivery ?? {};
 
@@ -179,8 +214,12 @@ export function BotCheck({
     void load(provider, providerNonce, botCheckWaitMs)
       .then((sdk) => {
         if (!active) return;
+        const vendor = languageVendorCodes[locale];
         const id = sdk.render(node, {
           sitekey: siteKey,
+          ...(provider === "turnstile" &&
+            vendor && { language: vendor.turnstile }),
+          ...(provider === "hcaptcha" && vendor && { hl: vendor.hcaptcha }),
           callback: (value) => {
             if (!active) return;
             if (!value) drop();
@@ -221,6 +260,7 @@ export function BotCheck({
     attempt,
     botCheckWaitMs,
     drop,
+    locale,
     nonce,
     provider,
     refused,
@@ -279,26 +319,37 @@ export function BotCheck({
           : undefined,
         hold: running
           ? (form, submitter) => {
-              held.current = { answer, form, submitter };
+              heldRef.current = { answer, form, submitter };
               setWaiting({ answer });
               setSettled({ answer });
             }
           : undefined,
       },
     );
-  }, [answer, canRun, drop, failed, onChallenge, onFail, running, state]);
+  }, [
+    answer,
+    canRun,
+    drop,
+    failed,
+    heldRef,
+    onChallenge,
+    onFail,
+    running,
+    setWaiting,
+    state,
+  ]);
 
   useLayoutEffect(() => {
-    const press = held.current;
+    const press = heldRef.current;
     if (!press || press.answer !== answer) return;
     // No press is kept for a box to tick: it goes as it is, and is refused with Try again.
     if (!passed && interactive?.answer !== answer) return;
-    held.current = null;
+    heldRef.current = null;
     // The page learns the new state in this commit; until then "Send it again" is not a submit button.
     queueMicrotask(() => {
       if (press.form.isConnected) press.form.requestSubmit(press.submitter);
     });
-  }, [answer, interactive, passed, waiting]);
+  }, [answer, heldRef, interactive, passed, waiting]);
 
   useLayoutEffect(
     () => () => {

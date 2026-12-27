@@ -167,6 +167,13 @@
   min-block-size: var(--focused-page-stack-action-height);
 }
 
+.footer {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  text-align: start;
+}
+
 .page[data-full-screen] .actions > :where(button, [data-slot="button"]) {
   min-block-size: var(--full-page-control-height);
 }

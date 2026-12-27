@@ -103,6 +103,8 @@ export interface TaskLiveQuestion {
   amount?: string;
   /** Set for a request this view can't decide: where to decide it. */
   reviewHref?: string;
+  /** The kind of request, used to name the action that opens it. */
+  kind?: "question" | "approval" | "request";
 }
 
 interface TaskLiveProposal {

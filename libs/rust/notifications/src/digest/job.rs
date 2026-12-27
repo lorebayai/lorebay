@@ -24,8 +24,6 @@ use crate::repository::notification_delivery::{DeliveryRows, DigestSlotRead};
 use crate::zone::{TIME_ZONE_UNAVAILABLE, require_time_zone};
 use crate::{DIGEST_TYPE_KEY, EmailClass, EmailSettings, NotifierCapabilities, RecipientDirectory};
 
-/// The interval between digest scheduling ticks.
-pub const DIGEST_EVERY: Duration = Duration::from_secs(60);
 /// The maximum number of intents in one digest scheduling write.
 pub const DIGEST_INTENTS_PER_WRITE: usize = 100;
 /// The library lease for digest scheduling.
@@ -359,9 +357,9 @@ impl Job for DigestJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let job = self.clone();
-        // Poll twice per configured timer so scaled test cadences never miss a slot while production keeps DIGEST_EVERY.
-        let every_tick =
-            (self.emails.digest_every / 2).clamp(Duration::from_millis(250), DIGEST_EVERY);
+        // Poll at least twice per digest timer to avoid skipping a slot.
+        let every_tick = (self.emails.digest_every / 2)
+            .clamp(Duration::from_millis(250), self.emails.digest_plan);
         Box::pin(every(context, every_tick, async move || {
             let tick_context = tick_context.clone();
             let job = job.clone();

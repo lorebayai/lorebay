@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, SubsecRound, Utc};
@@ -25,8 +24,6 @@ use crate::{
     EmailClass, EmailSettings, NotifierCapabilities, RELAY_COPY_TYPE_KEY, RecipientDirectory,
 };
 
-/// Time between relay copy scheduling ticks.
-pub const RELAY_COPY_EVERY: Duration = Duration::from_secs(15);
 /// The library lease for relay copy scheduling.
 pub const RELAY_COPY_LEASE: LeaseKey = LeaseKey::new(6);
 
@@ -144,7 +141,7 @@ impl Job for RelayCopyJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let job = self.clone();
-        Box::pin(every(context, RELAY_COPY_EVERY, async move || {
+        Box::pin(every(context, self.emails.relay_copy, async move || {
             let tick_context = tick_context.clone();
             let job = job.clone();
             job.tick(&tick_context).await

@@ -976,6 +976,40 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
     fixture.close().await;
 }
 
+#[test]
+fn load_refuses_wrong_paces_batches_and_tries_together() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("config.json");
+    fs::write(
+        &file,
+        json!({
+            "database_url": "sqlite::memory:",
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false},
+            "capacity": {"advanced": {
+                "batches": {"clean_up": 5000},
+                "tries": {"event": 20},
+                "paces": {"lease_round": "1h", "unknown": "1s"}
+            }}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for expected in [
+        "capacity.advanced.batches.clean_up is 5000. Allowed: 10 to 1000.",
+        "capacity.advanced.tries.event is 20. Allowed: 1 to 6.",
+        "capacity.advanced.paces.lease_round is \"1h\". Allowed: 1s to 1m.",
+        "capacity.advanced.paces.unknown isn't a setting.",
+    ] {
+        assert!(message.contains(expected), "{message}");
+    }
+}
+
 #[tokio::test]
 async fn load_refuses_wrong_capacity_numbers() {
     let fixture = Fixture::new().await;
@@ -1200,7 +1234,7 @@ async fn load_refuses_wrong_history_numbers() {
     for line in [
         "history.catch_up is \"100d\". Allowed: 90d or less, because history.changes is 90d.",
         "history.advanced.short_code_rest is \"60d\". Allowed: 90d or more, because history.changes is 90d.",
-        "live.advanced.reload.after is \"5s\". Allowed: more than 5500ms, because capacity.advanced.database.write_time is 5s.",
+        "live.advanced.reload.after is \"5s\". Allowed: more than 5500ms, because capacity.advanced.database.write_time is 5s and capacity.advanced.paces.event_poll is 500ms.",
         "timers.sign_in_retention isn't a setting.",
     ] {
         assert!(message.contains(line), "{message}");

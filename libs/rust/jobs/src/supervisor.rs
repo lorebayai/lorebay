@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
 use crate::runner::{RestartBackoff, RunOutcome, run_job_once};
-use crate::{Job, LeaseKey, LeaseSession, RunnerSettings};
+use crate::{Job, JobLimits, LeaseKey, LeaseSession, RunnerSettings};
 
 pub(crate) struct Supervisor {
     settings: RunnerSettings,
@@ -34,7 +34,7 @@ impl Supervisor {
             stop,
             jobs: jobs
                 .into_iter()
-                .map(|(key, job)| (key, LeasedJob::new(job)))
+                .map(|(key, job)| (key, LeasedJob::new(job, &settings.limits)))
                 .collect(),
             running: JoinSet::new(),
             session: None,
@@ -44,7 +44,10 @@ impl Supervisor {
     }
 
     pub(crate) async fn start(mut self) -> JoinHandle<()> {
-        let mut rounds = interval_at(Instant::now() + ROUND_INTERVAL, ROUND_INTERVAL);
+        let mut rounds = interval_at(
+            Instant::now() + self.settings.limits.lease_round,
+            self.settings.limits.lease_round,
+        );
         rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.round().await;
         tokio::spawn(self.run(rounds))
@@ -65,7 +68,11 @@ impl Supervisor {
             .filter(|(_, job)| !job.held && job.ready_at <= now)
             .map(|(&key, _)| key)
             .collect();
-        let result = timeout(CALL_TIMEOUT, session.try_take(&candidates)).await;
+        let result = timeout(
+            self.settings.limits.lease_call,
+            session.try_take(&candidates),
+        )
+        .await;
         // A cancelled startup releases its session safely because no jobs start before this await.
         if let Some(keys) = self.finish_call(result).await {
             for key in keys {
@@ -110,7 +117,7 @@ impl Supervisor {
     }
 
     async fn open(&mut self) -> bool {
-        match timeout(CALL_TIMEOUT, self.settings.leases.open()).await {
+        match timeout(self.settings.limits.lease_call, self.settings.leases.open()).await {
             Ok(Ok(session)) => {
                 self.session = Some(session);
                 true
@@ -138,7 +145,7 @@ impl Supervisor {
 
     async fn heartbeat(&mut self) {
         if let Some(session) = self.session.as_mut() {
-            let result = timeout(CALL_TIMEOUT, session.heartbeat()).await;
+            let result = timeout(self.settings.limits.lease_call, session.heartbeat()).await;
             self.finish_call(result).await;
         }
     }
@@ -171,7 +178,7 @@ impl Supervisor {
         let delay = match ended {
             Ok((_, RunOutcome::Stalled)) => {
                 leased.backoff.reset_after(started.elapsed());
-                Some(STEP_BACK)
+                Some(self.settings.limits.lease_stall)
             }
             result if !self.stop.is_cancelled() => {
                 if let Err(error) = result {
@@ -189,7 +196,7 @@ impl Supervisor {
             return;
         };
         if let Some(session) = self.session.as_mut() {
-            let result = timeout(CALL_TIMEOUT, session.free(key)).await;
+            let result = timeout(self.settings.limits.lease_call, session.free(key)).await;
             if self.finish_call(result).await == Some(false) {
                 warn!(
                     class = key.class(),
@@ -226,17 +233,13 @@ impl Supervisor {
         let Some(session) = self.session.take() else {
             return;
         };
-        match timeout(CALL_TIMEOUT, session.close()).await {
+        match timeout(self.settings.limits.lease_call, session.close()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => error!(%error, "could not close the job lease session"),
             Err(_) => error!("closing the job lease session timed out"),
         }
     }
 }
-
-const CALL_TIMEOUT: Duration = Duration::from_secs(5);
-const ROUND_INTERVAL: Duration = Duration::from_secs(5);
-const STEP_BACK: Duration = Duration::from_secs(10);
 
 struct LeasedJob {
     job: Arc<dyn Job>,
@@ -246,11 +249,11 @@ struct LeasedJob {
 }
 
 impl LeasedJob {
-    fn new(job: Arc<dyn Job>) -> Self {
+    fn new(job: Arc<dyn Job>, limits: &JobLimits) -> Self {
         Self {
             job,
             ready_at: Instant::now(),
-            backoff: RestartBackoff::default(),
+            backoff: RestartBackoff::new(limits),
             held: false,
         }
     }

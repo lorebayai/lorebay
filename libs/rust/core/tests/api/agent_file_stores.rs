@@ -598,6 +598,7 @@ pub(super) async fn run_jobs(
 fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
     let mut parts = Parts::default();
     parts.insert(state.clone());
+    parts.insert(state.settings().core.clone());
     parts.insert(store.streams.clone());
     parts
 }

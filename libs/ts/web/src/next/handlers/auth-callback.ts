@@ -9,6 +9,9 @@ import {
   clearFreshChallenge,
   takeFreshChallenge,
 } from "../../server/fresh-challenge";
+import { languageCookie } from "../../server/locale";
+import { cookieChange } from "../../server/session-cookie";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   documentAddress,
   endReplacedSession,
@@ -31,12 +34,17 @@ export async function GET(request: Request): Promise<Response> {
     const error = params.get("error");
     const errorDescription = params.get("error_description");
     const freshChallenge = takeFreshChallenge(snapshot);
+    const languages = await signInLanguages(
+      snapshot[languageCookie],
+      request.headers.get("accept-language"),
+    );
     const { result, change } = await startDevice(() =>
       host.auth.exchangeOidcCode({
         code: params.get("code") ?? "",
         state: params.get("state") ?? "",
         cookies: snapshot,
         freshChallenge,
+        ...(languages && { languages }),
         ...(error !== null ? { error } : {}),
         ...(errorDescription !== null ? { errorDescription } : {}),
       }),
@@ -84,8 +92,13 @@ export async function GET(request: Request): Promise<Response> {
     for (const [name, value] of Object.entries(result.changes?.headers ?? {}))
       response.headers.set(name, value);
     for (const cookie of written) response.cookies.set(cookie);
+    const finishesSignIn =
+      result.kind === "signed_in" ||
+      (setsSession(result) && result.page !== "second_step");
     if (result.kind === "signed_in")
       response.cookies.set(clearFreshChallenge());
+    if (finishesSignIn)
+      response.cookies.set(cookieChange(languageCookie, "", 0));
     response.headers.set("Location", target.href);
     response.headers.set("Cache-Control", privateHeaders["Cache-Control"]);
     return response;
