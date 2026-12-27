@@ -36,7 +36,7 @@
     "whatStops": "What stops",
     "whoTakesOver": "Who takes over",
     "otherEffects": "Other effects",
-    "pursuits": "{count, plural, one {# pursuit released} other {# pursuits released}}",
+    "pursuits": "{count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
     "tasks": "{count, plural, one {# task canceled} other {# tasks canceled}}",
     "plannedTasks": "{count, plural, one {# planned task returned to Planned} other {# planned tasks returned to Planned}}",
     "taskRequests": "{count, plural, one {# task request withdrawn} other {# task requests withdrawn}}",

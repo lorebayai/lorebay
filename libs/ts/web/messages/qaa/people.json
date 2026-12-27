@@ -7,6 +7,7 @@
     "nothing": "[qaa] Nothing"
   },
   "memberEffects": {
+    "pursuits": "[qaa] {count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
     "inPrivateSpaces": "[qaa] {spaces, plural, one {Work in # private space} other {Work in # private spaces}}",
     "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
     "withdrawn": "[qaa] Withdrawn",

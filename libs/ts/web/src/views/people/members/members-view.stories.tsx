@@ -200,7 +200,7 @@ export const RemoveMember: Story = {
     ).toBeVisible();
     for (const effect of [
       "Quill",
-      "1 pursuit released",
+      "1 goal loses its agent",
       "1 task canceled",
       "1 planned task returned to Planned",
       "1 task request withdrawn",
