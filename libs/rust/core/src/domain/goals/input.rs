@@ -251,7 +251,7 @@ pub(super) fn validate_terms(
     Ok(())
 }
 
-fn clean_form(text: &mut String, field: &'static str) -> Result<(), GoalError> {
+pub(super) fn clean_form(text: &mut String, field: &'static str) -> Result<(), GoalError> {
     validate_nonempty_no_nul(text, field).map_err(|error| invalid(field, error.message()))?;
     TextSanitizer::new().clean(text, field);
     validate_nonempty_no_nul(text, field).map_err(|error| invalid(field, error.message()))

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::change::{goal_key, require_state};
 use super::findings::readable_goal;
 use super::health;
-use super::input::{clean, invalid};
+use super::input::{clean, clean_form, invalid};
 use super::pursuit::{enter, latest_row, update_goal};
 use super::{GoalError, PursuitTarget};
 use crate::LibraryState;
@@ -228,7 +228,7 @@ fn validate(
         return Err(invalid("amount", message!(messages, "goal-spend-amount")));
     }
     if let Some(unit) = &mut input.unit {
-        clean(unit, "unit", usize::MAX)?;
+        clean_form(unit, "unit")?;
         if budget_unit.is_none_or(|stored| unit.to_lowercase() != stored.to_lowercase()) {
             clean(unit, "unit", unit_limit)?;
         }
