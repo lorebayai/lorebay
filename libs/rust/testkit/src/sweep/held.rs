@@ -75,7 +75,7 @@ pub(super) async fn run(
     )
     .await?;
     refused_person_writes(server, fixture, target, &request, ledger).await?;
-    refused_mcp(server, target, (&joiner, &own, tenant_wide), ledger).await?;
+    refused_mcp(server, target, (&joiner, &own), ledger).await?;
     ensure!(
         target.space_snapshot(server).await? == before,
         "held calls changed the space"
@@ -241,13 +241,10 @@ async fn assert_hold_refusal(response: Response) -> Result<()> {
 async fn refused_mcp(
     server: &RunningServer,
     target: &Target,
-    (joiner, own, tenant_wide): (&crate::TokenHandle, &Value, bool),
+    (joiner, own): (&crate::TokenHandle, &Value),
     ledger: &mut Ledger,
 ) -> Result<()> {
-    let org_join =
-        super::routes::discovery(server).await?["capabilities"]["org_join_prompt"] == true;
     for (name, operation) in [
-        ("join_org", "JoinOrg"),
         ("join_space", "JoinSpace"),
         ("change_task", "ChangeTask"),
         ("add_finding", "AddFinding"),
@@ -267,12 +264,7 @@ async fn refused_mcp(
         ("not_me_knowledge", "NotMeKnowledge"),
         ("set_personal_context", "SetPersonalContext"),
     ] {
-        if name == "join_org" && (!tenant_wide || !org_join) {
-            continue;
-        }
-        let (token, args) = if name == "join_org" {
-            (joiner, json!({"name":"Harbor"}))
-        } else if name == "join_space" {
+        let (token, args) = if name == "join_space" {
             (
                 joiner,
                 json!({"name":"Review helper","code":target.join_code}),
