@@ -497,34 +497,7 @@ async fn wait_on_claims(
         )
         .await?
     } else {
-        let short_link = short_link(
-            write.state().settings(),
-            crate::LinkKind::Goal,
-            &ctx.goal.link_token,
-        );
-        let goal = MessageValue::Text(goal_key(ctx.goal));
-        let detail = match &short_link {
-            Some(link) => message!(
-                messages,
-                "goal-decision-wait",
-                goal = goal,
-                link = MessageValue::Text(link.clone())
-            ),
-            None => message!(messages, "goal-decision-wait-no-link", goal = goal),
-        };
-        let owner = PersonRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .by_id(&caller.tenant_id, &ctx.goal.owner_person_id.to_string())
-            .await?
-            .ok_or(GoalError::NotFound)?;
-        StepUpWait::builder()
-            .waiting_on(owner.name)
-            .request_id(None)
-            .short_link(short_link.clone())
-            .destination(short_link)
-            .detail(detail)
-            .build()
+        goal_wait(write, caller, ctx.goal, claimed).await?
     };
     if let Some(columns) = &ctx.columns {
         let (facts, active) = columns.apply(ctx.goal);
@@ -541,6 +514,50 @@ async fn wait_on_claims(
     }
     write.finish_without_record();
     Ok(ConfirmGoalOutcome::Waiting(wait))
+}
+
+async fn goal_wait(
+    write: &Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    claimed: Option<(&Message, &MessageValue)>,
+) -> Result<StepUpWait, GoalError> {
+    let short_link = short_link(
+        write.state().settings(),
+        crate::LinkKind::Goal,
+        &goal.link_token,
+    );
+    let destination = short_link
+        .clone()
+        .filter(|_| step_up_served(write.state().settings()));
+    let detail = match claimed {
+        Some(claimed) => claimed_wait_detail(goal, destination.as_deref(), claimed),
+        None => {
+            let goal = MessageValue::Text(goal_key(goal));
+            match &short_link {
+                Some(link) => message!(
+                    messages,
+                    "goal-decision-wait",
+                    goal = goal,
+                    link = MessageValue::Text(link.clone())
+                ),
+                None => message!(messages, "goal-decision-wait-no-link", goal = goal),
+            }
+        }
+    };
+    let owner = PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&caller.tenant_id, &goal.owner_person_id.to_string())
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    Ok(StepUpWait::builder()
+        .waiting_on(owner.name)
+        .request_id(None)
+        .short_link(short_link)
+        .destination(destination)
+        .detail(detail)
+        .build())
 }
 
 async fn commit_confirmation(
@@ -1152,13 +1169,28 @@ async fn claimed_wait(
     } else {
         None
     };
-    let detail = match &destination {
+    let detail = claimed_wait_detail(goal, destination.as_deref(), (statement, keys));
+    Ok(StepUpWait::builder()
+        .waiting_on(waiting_on)
+        .request_id(Some(request.id.to_string()))
+        .short_link(short_link)
+        .destination(destination)
+        .detail(detail)
+        .build())
+}
+
+fn claimed_wait_detail(
+    goal: &space_goal::Model,
+    destination: Option<&str>,
+    (statement, keys): (&Message, &MessageValue),
+) -> Message {
+    match destination {
         Some(link) => message!(
             messages,
             "goal-confirm-step-up-wait",
             statement = MessageValue::Message(statement.clone()),
             goal = MessageValue::Text(goal_key(goal)),
-            link = MessageValue::Text(link.clone())
+            link = MessageValue::Text(link.to_owned())
         ),
         None => message!(
             messages,
@@ -1167,14 +1199,7 @@ async fn claimed_wait(
             keys = keys.clone(),
             goal = MessageValue::Text(goal_key(goal))
         ),
-    };
-    Ok(StepUpWait::builder()
-        .waiting_on(waiting_on)
-        .request_id(Some(request.id.to_string()))
-        .short_link(short_link)
-        .destination(destination)
-        .detail(detail)
-        .build())
+    }
 }
 
 /// What the owner reads before confirming.

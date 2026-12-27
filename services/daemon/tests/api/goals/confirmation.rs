@@ -184,6 +184,39 @@ async fn goal_step_up_replays_after_confirmation() {
 }
 
 #[tokio::test]
+async fn claimed_goal_wait_respects_step_up_setting() {
+    for served in [false, true] {
+        let server = Server::configured(|config| {
+            config["release"]["achievement_requests"] = json!(false);
+            config["release"]["step_up"] = json!(served);
+        })
+        .await;
+        let (server, person, agent) = setup_on(server).await;
+        claim_pass(&server, &person, &agent).await;
+        let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+        let web = create_password_session_ok(&server, DEVICE_A).await;
+        let response = web_post_with(
+            &server,
+            &web,
+            &format!("{GOALS}/G-1/confirm"),
+            ("127.0.0.1", None, Some("web")),
+            json!({"revision":goal["revision"],"passes":["C-1"],"confirm":true}),
+        )
+        .await;
+        let status = response.status();
+        let waiting: Value = response.json().await.unwrap();
+        assert_eq!(status, StatusCode::ACCEPTED, "{waiting}");
+        assert_eq!(waiting["destination"].is_string(), served, "{waiting}");
+        let detail = waiting["detail"].as_str().unwrap();
+        assert!(detail.contains("Research agent"), "{detail}");
+        if !served {
+            assert!(detail.contains("C-1"), "{detail}");
+        }
+        server.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn owner_confirms_on_the_goal_link_without_a_request() {
     let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;
