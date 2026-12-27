@@ -39,7 +39,7 @@ fn hidden_chars_matches_ranges_and_keeps_visible_sequences() {
     assert_format_chars_hidden();
 }
 
-const CASES: [(&str, &str, &str); 25] = [
+const CASES: [(&str, &str, &str); 27] = [
     ("tag chars", "a\u{E0000}\u{E0041}\u{E007F}b", "ab"),
     (
         "non-GB flag tags",
@@ -73,6 +73,12 @@ const CASES: [(&str, &str, &str); 25] = [
         "standardized CJK VS",
         "\u{4E3D}\u{FE00}\u{FE01}",
         "\u{4E3D}\u{FE00}",
+    ),
+    ("slashed zero", "0\u{FE00}\u{FE00}", "0\u{FE00}"),
+    (
+        "math script A",
+        "\u{1D49C}\u{FE01}\u{FE00}",
+        "\u{1D49C}\u{FE01}",
     ),
     (
         "joiner and stray VS",

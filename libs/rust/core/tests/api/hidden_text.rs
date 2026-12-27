@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, AgentFileName, AgentFileRole, AgentFileSummary, ApprovalValue, AskApproval,
-    AskControlOperation, AskQuestion, AskQuestionOption, Caller, CheckpointBody,
-    CheckpointHeadline, CommentCall, CommentRecordRef, CommentTarget, DisplayNameChange,
-    KnowledgeChanges, LibraryState, LinkAddress, LinkAudience, LinkText, NewAgentFile,
-    NewAgentFileLink, NewAgentFileStore, NewCheckpoint, NewComment, NewGoal, NewGoalCheck,
-    NewKnowledgeEntry, NewSpace, NewTask, PersonRequestContent, PersonRequestRevision,
-    PersonRequestSource, RelaySignIn, RelayVendor, RequestAnswer, RequestApproval, SpaceChanges,
-    SpaceRole, TaskChanges, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
-    WriteOperation, add_checkpoint, add_comment, add_space_member, answer_request,
-    approve_request_in_namespace, ask_approval, ask_control_operation, ask_question, change_space,
-    change_task, create_space, create_task, link_agent_file, list_comments, plan_task,
-    prepare_comment_call, read_person_request, read_task, revise_person_request_by_id, set_goal,
-    start_agent_file_store, submit_person_request,
+    ActorChannel, AgentFileName, AgentFileRole, AgentFileSummary, AgentFileTextError,
+    ApprovalValue, AskApproval, AskControlOperation, AskQuestion, AskQuestionOption, Caller,
+    CheckpointBody, CheckpointHeadline, CommentCall, CommentRecordRef, CommentTarget,
+    DisplayNameChange, KnowledgeChanges, LibraryState, LinkAddress, LinkAudience, LinkText,
+    NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewCheckpoint, NewComment, NewGoal,
+    NewGoalCheck, NewKnowledgeEntry, NewSpace, NewTask, PersonRequestContent,
+    PersonRequestRevision, PersonRequestSource, RelaySignIn, RelayVendor, RequestAnswer,
+    RequestApproval, SpaceChanges, SpaceRole, TaskChanges, TaskResultDraft, TaskResultInput,
+    TaskTarget, TaskTitle, WriteOperation, add_checkpoint, add_comment, add_space_member,
+    answer_request, approve_request_in_namespace, ask_approval, ask_control_operation,
+    ask_question, change_space, change_task, create_space, create_task, link_agent_file,
+    list_comments, plan_task, prepare_comment_call, read_person_request, read_task,
+    revise_person_request_by_id, set_goal, start_agent_file_store, submit_person_request,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -603,15 +603,17 @@ async fn relay_quote_strips_hidden_text() {
 }
 
 #[tokio::test]
-async fn file_name_strips_hidden_text() {
+async fn file_name_refuses_hidden_text() {
     with_sqlite(async |f, _| {
         f.space().await;
         let s = secret();
         let (_, task_key, _) = seed_task(f, &s).await;
+        let err = AgentFileName::try_from(poisoned("report.txt", &s)).unwrap_err();
+        assert!(matches!(err, AgentFileTextError::HiddenCharacters));
         let input = NewAgentFileStore {
             file: NewAgentFile::builder()
                 .role(AgentFileRole::Requested)
-                .file_name(AgentFileName::try_from(poisoned("report.txt", &s)).unwrap())
+                .file_name(AgentFileName::try_from("report.txt".to_owned()).unwrap())
                 .summary(Some(AgentFileSummary::try_from("ok".to_owned()).unwrap()))
                 .build(),
             size: 6,
@@ -631,9 +633,7 @@ async fn file_name_strips_hidden_text() {
         let row = complete(&f.state, &f.streams, &f.agent, target, &started.id)
             .await
             .unwrap();
-        let name = row.agent_file.file_name.unwrap();
-        assert_eq!(name, "report.txt");
-        assert_cleaned(&name, &started.removed, &s, "file name");
+        assert_eq!(row.agent_file.file_name.as_deref(), Some("report.txt"));
     })
     .await;
 }
