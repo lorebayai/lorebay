@@ -808,11 +808,11 @@ async fn change_goal_keeps_unchanged_text_after_limits_drop() {
         let value = serde_json::to_value(goal).unwrap();
         assert_eq!(value["title"], "t".repeat(150));
         assert_eq!(
-            value["checks"][0]["wording"]["parts"][0]["quoted"],
+            value["terms"]["checks"][0]["wording"]["parts"][0]["quoted"],
             "Changed"
         );
         assert_eq!(
-            value["checks"][0]["evidence_needed"]["parts"][0]["quoted"],
+            value["terms"]["checks"][0]["evidence_needed"]["parts"][0]["quoted"],
             long
         );
     })
