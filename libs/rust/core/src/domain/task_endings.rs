@@ -151,6 +151,17 @@ pub async fn finish_task(
     target: TaskTarget<'_>,
     input: TaskFinishInput,
 ) -> Result<TaskWrite, TaskError> {
+    let (task, _) = finish_task_transition(write, caller, target, input).await?;
+    Ok(task)
+}
+
+/// Finishes a task and reports whether it made a new transition.
+pub async fn finish_task_transition(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: TaskFinishInput,
+) -> Result<(TaskWrite, bool), TaskError> {
     validate_finish_input(&input)?;
     write
         .begin_operation(caller, WriteOperation::FinishTask, target.into())
@@ -175,7 +186,8 @@ pub async fn finish_task(
         && input.spend.is_none()
     {
         write.finish_without_record();
-        return task_write_response(write, caller, task, Vec::new()).await;
+        let response = task_write_response(write, caller, task, Vec::new()).await?;
+        return Ok((response, false));
     }
     if !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state).into());
@@ -191,7 +203,8 @@ pub async fn finish_task(
         )
         .await?;
     }
-    boxed(|| finish_active_task(write, caller, task, input)).await
+    let response = boxed(|| finish_active_task(write, caller, task, input)).await?;
+    Ok((response, true))
 }
 
 impl TaskFinishInput {

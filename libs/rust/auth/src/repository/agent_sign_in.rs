@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use lorebay_database::one_unless_held;
-use sea_orm::sea_query::{Expr, LockType, Query};
+use sea_orm::sea_query::{Expr, LockBehavior, LockType, Query};
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
     DeriveActiveEnum, EntityTrait, EnumIter, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder,
@@ -407,6 +407,43 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
     pub async fn lock_unless_held(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());
         one_unless_held(self.connection, live).await
+    }
+
+    /// Locks every pending Codex offer for the account, or skips the claim if any row is held.
+    pub async fn lock_pending_plugin_offers(&self, account: Uuid) -> Result<Vec<Model>, DbErr> {
+        let pending = Entity::find()
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::PluginOfferPending.eq(true));
+        if self.connection.get_database_backend() != DbBackend::Postgres {
+            return pending.all(self.connection).await;
+        }
+        let expected = pending.clone().count(self.connection).await?;
+        let rows = pending
+            .lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked)
+            .all(self.connection)
+            .await?;
+        // Clearing just the available rows would offer again from a row that was skipped.
+        if rows.len() as u64 != expected {
+            return Ok(Vec::new());
+        }
+        Ok(rows)
+    }
+
+    pub async fn clear_pending_plugin_offers(&self, rows: &[Model]) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::PluginOfferPending, Expr::val(false))
+            .filter(Column::Id.is_in(rows.iter().map(|row| row.id)))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn mark_plugin_offer_pending(&self, row: Model) -> Result<(), DbErr> {
+        use sea_orm::{IntoActiveModel, Set};
+        let mut model = row.into_active_model();
+        model.plugin_offer_pending = Set(true);
+        self.update(model).await?;
+        Ok(())
     }
 
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
