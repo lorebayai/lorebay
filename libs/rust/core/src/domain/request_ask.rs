@@ -669,6 +669,19 @@ async fn limit_control_ask(
     Ok(())
 }
 
+pub(super) fn clean_control_words(
+    removed: &mut TextSanitizer,
+    prompt: &mut String,
+    values: &mut [ApprovalValue],
+    location: &str,
+) {
+    removed.clean(prompt, location);
+    for value in values {
+        removed.clean(&mut value.name, location);
+        removed.clean(&mut value.value, location);
+    }
+}
+
 fn prepare_control_words(
     row: &mut space_person_request::Model,
     resolved: ResolvedAsk,
@@ -680,12 +693,8 @@ fn prepare_control_words(
     );
     let location = format!("{label}'s approval");
     let mut prompt = resolved.prompt;
-    removed.clean(&mut prompt, &location);
     let mut values = resolved.values;
-    for value in &mut values {
-        removed.clean(&mut value.name, &location);
-        removed.clean(&mut value.value, &location);
-    }
+    clean_control_words(&mut removed, &mut prompt, &mut values, &location);
     row.arguments = Some(resolved.arguments);
     if resolved.concerns_person {
         let change = ApprovalValue {

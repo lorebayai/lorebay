@@ -1795,6 +1795,7 @@ pub(super) fn clean_new_entry(
     sanitizer: &mut TextSanitizer,
     location: &str,
 ) -> Result<NewKnowledgeEntry, KnowledgeInputError> {
+    sanitizer.clean(&mut input.path, location);
     sanitizer.clean_optional(&mut input.display_name, location);
     sanitizer.clean(&mut input.summary, location);
     sanitizer.clean(&mut input.content, location);
@@ -1806,6 +1807,7 @@ pub(super) fn clean_changes(
     sanitizer: &mut TextSanitizer,
     location: &str,
 ) -> Result<KnowledgeChanges, KnowledgeInputError> {
+    sanitizer.clean_optional(&mut changes.path, location);
     if let DisplayNameChange::Set(name) = &mut changes.display_name {
         sanitizer.clean(name, location);
     }

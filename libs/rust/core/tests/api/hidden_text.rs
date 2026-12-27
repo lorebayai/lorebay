@@ -4,14 +4,16 @@ use lorebay_core::{
     ActorChannel, AgentFileName, AgentFileRole, AgentFileSummary, ApprovalValue, AskApproval,
     AskControlOperation, AskQuestion, AskQuestionOption, Caller, CheckpointBody,
     CheckpointHeadline, CommentCall, CommentRecordRef, CommentTarget, DisplayNameChange,
-    KnowledgeChanges, LibraryState, NewAgentFile, NewAgentFileStore, NewCheckpoint, NewComment,
-    NewGoal, NewGoalCheck, NewKnowledgeEntry, NewSpace, NewTask, PersonRequestContent,
-    PersonRequestRevision, PersonRequestSource, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole,
-    TaskChanges, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, WriteOperation,
-    add_checkpoint, add_comment, add_space_member, answer_request, ask_approval,
-    ask_control_operation, ask_question, change_task, create_space, create_task, list_comments,
-    plan_task, prepare_comment_call, read_person_request, read_task, revise_person_request_by_id,
-    set_goal, start_agent_file_store, submit_person_request,
+    KnowledgeChanges, LibraryState, LinkAddress, LinkAudience, LinkText, NewAgentFile,
+    NewAgentFileLink, NewAgentFileStore, NewCheckpoint, NewComment, NewGoal, NewGoalCheck,
+    NewKnowledgeEntry, NewSpace, NewTask, PersonRequestContent, PersonRequestRevision,
+    PersonRequestSource, RelaySignIn, RelayVendor, RequestAnswer, RequestApproval, SpaceChanges,
+    SpaceRole, TaskChanges, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
+    WriteOperation, add_checkpoint, add_comment, add_space_member, answer_request,
+    approve_request_in_namespace, ask_approval, ask_control_operation, ask_question, change_task,
+    create_space, create_task, link_agent_file, list_comments, plan_task, prepare_comment_call,
+    read_person_request, read_task, revise_person_request_by_id, set_goal, start_agent_file_store,
+    submit_person_request,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -19,8 +21,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, org_member, page,
-    with_sqlite,
+    Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, complete, org_member,
+    page, put, with_sqlite,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -31,6 +33,8 @@ enum AgentWrite {
     ControlApproval,
     FileName,
     Goal,
+    LeaveSpace,
+    Link,
     Proposal,
     Question,
     RelayQuote,
@@ -40,12 +44,13 @@ enum AgentWrite {
     TaskTitle,
 }
 
-const ALL_WRITES: [AgentWrite; 13] = [
+const ALL_WRITES: [AgentWrite; 15] = [
     AgentWrite::Proposal,
     AgentWrite::Revision,
     AgentWrite::Question,
     AgentWrite::Approval,
     AgentWrite::ControlApproval,
+    AgentWrite::LeaveSpace,
     AgentWrite::TaskTitle,
     AgentWrite::TaskPlan,
     AgentWrite::Checkpoint,
@@ -54,6 +59,7 @@ const ALL_WRITES: [AgentWrite; 13] = [
     AgentWrite::Comment,
     AgentWrite::RelayQuote,
     AgentWrite::FileName,
+    AgentWrite::Link,
 ];
 
 #[derive(Default)]
@@ -108,18 +114,12 @@ async fn setup(f: &Fixture, secret: &str) -> (LibraryState, Caller, Caller, Call
     });
     f.space().await;
     let space_name = poisoned("Ops", secret);
-    let (hidden_space, _) = f
-        .state
-        .run_write(async |w| {
-            create_space(w, &f.person, NewSpace::new(space_name, None).unwrap()).await
-        })
-        .await
-        .unwrap();
+    let hidden_space_slug = create_and_poison_space(f, &space_name, secret).await;
     let (sam, _) = org_member(&f.state, &resolver, &f.person, "sam", &[]).await;
     add_space_member(
         &f.state,
         &f.person,
-        &hidden_space.slug,
+        &hidden_space_slug,
         "sam",
         SpaceRole::Contributor,
     )
@@ -128,14 +128,14 @@ async fn setup(f: &Fixture, secret: &str) -> (LibraryState, Caller, Caller, Call
     change_space_member_role(
         &f.state,
         &f.person,
-        &hidden_space.slug,
+        &hidden_space_slug,
         "sam",
         SpaceRole::Owner,
     )
     .await
     .unwrap();
     let agent = f.agent_named(&sam, "Quill").await;
-    f.join_agent(&agent, &hidden_space.slug).await;
+    f.join_agent(&agent, &hidden_space_slug).await;
     let sign_in_id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
         &sign_in_id,
@@ -156,7 +156,52 @@ async fn setup(f: &Fixture, secret: &str) -> (LibraryState, Caller, Caller, Call
         channel: Some(ActorChannel::Mcp),
         ..f.agent_named(&f.person, "Relay").await
     };
-    (state, sam, agent, relay, hidden_space.slug)
+    (state, sam, agent, relay, hidden_space_slug)
+}
+
+async fn create_and_poison_space(f: &Fixture, space_name: &str, secret: &str) -> String {
+    let (hidden_space, _) = f
+        .state
+        .run_write(async |w| {
+            create_space(
+                w,
+                &f.person,
+                NewSpace::new(space_name.to_owned(), None).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(hidden_space.name, "Ops");
+    assert_eq!(
+        NewSpace::for_agent(space_name.to_owned(), None)
+            .unwrap()
+            .name(),
+        "Ops"
+    );
+    assert!(
+        SpaceChanges::with_access(
+            Some(space_name.to_owned()),
+            Some(Some(poisoned("About", secret))),
+            None,
+            (None, None),
+            (None, None, None),
+        )
+        .is_ok()
+    );
+    // Simulate a pre-existing space row carrying a hidden sentence in its stored name.
+    f.database
+        .execute(
+            Query::update()
+                .table(Alias::new("space"))
+                .value(Alias::new("name"), space_name)
+                .and_where(
+                    Expr::col(Alias::new("id")).eq(Uuid::parse_str(&hidden_space.id).unwrap()),
+                ),
+        )
+        .await
+        .unwrap();
+    hidden_space.slug
 }
 
 async fn run_write(
@@ -169,6 +214,7 @@ async fn run_write(
         AgentWrite::Proposal | AgentWrite::Revision => run_proposal(f, state, ctx, (kind, s)).await,
         AgentWrite::Question | AgentWrite::Approval => run_request(f, state, ctx, (kind, s)).await,
         AgentWrite::ControlApproval => run_control(state, sam, agent, ctx, s).await,
+        AgentWrite::LeaveSpace => run_leave(f, state, sam, agent, ctx).await,
         AgentWrite::TaskTitle | AgentWrite::TaskPlan => {
             run_task_create(f, state, ctx, (kind, s)).await
         }
@@ -179,6 +225,7 @@ async fn run_write(
         AgentWrite::Comment => run_comment(f, state, ctx, s).await,
         AgentWrite::RelayQuote => run_relay(state, relay, ctx, s).await,
         AgentWrite::FileName => run_file(f, state, ctx, s).await,
+        AgentWrite::Link => run_link(f, state, ctx, s).await,
     }
 }
 
@@ -190,7 +237,7 @@ async fn run_proposal(
 ) -> (String, Vec<String>) {
     if matches!(kind, AgentWrite::Proposal) {
         let entry = NewKnowledgeEntry::new(
-            "guide.md".into(),
+            poisoned("guide.md", s),
             Some(poisoned("Guide", s)),
             poisoned("Summary", s),
             poisoned("Body", s),
@@ -211,7 +258,7 @@ async fn run_proposal(
         return (json!(sub.person_request).to_string(), sub.removed);
     }
     let changes = KnowledgeChanges::new(
-        None,
+        Some(poisoned("guide-v2.md", s)),
         DisplayNameChange::Set(poisoned("Revised", s)),
         Some(poisoned("New summary", s)),
         Some(poisoned("New body", s)),
@@ -462,7 +509,7 @@ async fn run_file(f: &Fixture, state: &LibraryState, ctx: &Ctx, s: &str) -> (Str
             .file_name(AgentFileName::try_from(poisoned("report.txt", s)).unwrap())
             .summary(Some(AgentFileSummary::try_from("ok".to_owned()).unwrap()))
             .build(),
-        size: 1,
+        size: 6,
     };
     let target = TaskTarget {
         path_space: Some(SPACE),
@@ -472,20 +519,82 @@ async fn run_file(f: &Fixture, state: &LibraryState, ctx: &Ctx, s: &str) -> (Str
         .run_write(async |w| start_agent_file_store(w, &f.streams, &f.agent, target, input).await)
         .await
         .unwrap();
-    let row = f
-        .database
-        .query_one(
-            Query::select()
-                .column(Alias::new("file_name"))
-                .from(Alias::new("space_agent_file"))
-                .and_where(
-                    Expr::col(Alias::new("id")).eq(Uuid::parse_str(&started.file_id).unwrap()),
-                ),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let name: String = row.try_get("", "file_name").unwrap();
+    let row = {
+        put(f, &started, b"result").await;
+        complete(state, &f.streams, &f.agent, target, &started.id)
+            .await
+            .unwrap()
+    };
+    let name = row.agent_file.file_name.unwrap();
     assert_eq!(name, "report.txt");
     (name, started.removed)
+}
+
+async fn run_leave(
+    f: &Fixture,
+    state: &LibraryState,
+    sam: &Caller,
+    agent: &Caller,
+    ctx: &Ctx,
+) -> (String, Vec<String>) {
+    let input: AskControlOperation =
+        serde_json::from_value(json!({"operation": "leave_space", "arguments": {}})).unwrap();
+    let asked = state
+        .run_write(async |w| ask_control_operation(w, agent, Some(&ctx.hidden_slug), input).await)
+        .await
+        .unwrap();
+    let id = asked.request.details.id.clone();
+    let pending = read_person_request(state, sam, &ctx.hidden_slug, &id)
+        .await
+        .unwrap();
+    let pending_words = json!(pending.details.words).to_string();
+    assert_eq!(
+        pending_words,
+        json!(asked.request.details.words).to_string()
+    );
+    let sam_web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..sam.clone()
+    };
+    state
+        .run_write(async |w| {
+            approve_request_in_namespace(w, &sam_web, &id, RequestApproval::default()).await
+        })
+        .await
+        .unwrap();
+    let approved = read_person_request(state, &f.person, &ctx.hidden_slug, &id)
+        .await
+        .unwrap();
+    let approved_words = json!(approved.details.words).to_string();
+    assert!(approved_words.contains("Leave Ops"), "{approved_words}");
+    assert_eq!(pending_words, approved_words);
+    (approved_words, asked.removed)
+}
+
+async fn run_link(f: &Fixture, state: &LibraryState, ctx: &Ctx, s: &str) -> (String, Vec<String>) {
+    let input = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from(poisoned("https://example.com/a", s)).unwrap())
+        .source(Some(LinkText::try_from(poisoned("docs", s)).unwrap()))
+        .source_kind(Some(LinkText::try_from(poisoned("spec", s)).unwrap()))
+        .title(Some(LinkText::try_from(poisoned("Spec", s)).unwrap()))
+        .summary(Some(
+            AgentFileSummary::try_from(poisoned("Sum", s)).unwrap(),
+        ))
+        .version(Some(LinkText::try_from(poisoned("v1", s)).unwrap()))
+        .status(Some(LinkText::try_from(poisoned("draft", s)).unwrap()))
+        .audience(Some(
+            LinkAudience::people(vec![poisoned("Dana", s)]).unwrap(),
+        ))
+        .build();
+    let target = TaskTarget {
+        path_space: Some(SPACE),
+        task_id: &ctx.task_key,
+    };
+    let linked = state
+        .run_write(async |w| link_agent_file(w, &f.agent, target, input).await)
+        .await
+        .unwrap();
+    let body = json!(linked.file).to_string();
+    assert!(body.contains("https://example.com/a"), "{body}");
+    (body, linked.removed)
 }

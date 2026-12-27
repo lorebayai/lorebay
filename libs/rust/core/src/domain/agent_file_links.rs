@@ -131,7 +131,8 @@ impl From<LinkAddress> for String {
 impl TryFrom<String> for LinkAddress {
     type Error = AgentFileTextError;
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+    fn try_from(mut value: String) -> Result<Self, Self::Error> {
+        TextSanitizer::new().clean(&mut value, "the link's address");
         super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
@@ -162,7 +163,8 @@ impl From<LinkText> for String {
 impl TryFrom<String> for LinkText {
     type Error = AgentFileTextError;
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+    fn try_from(mut value: String) -> Result<Self, Self::Error> {
+        TextSanitizer::new().clean(&mut value, "the link's address");
         super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
@@ -406,19 +408,10 @@ fn clean_link_input(
     key: &str,
     most_people: usize,
 ) -> Result<CleanedLinkInput, AgentFileError> {
-    if let Some(audience) = &input.audience {
-        let checked = match audience {
-            LinkAudience::People { people } if people.len() > most_people => {
-                Err(AgentFileTextError::TooManyPeople(most_people))
-            }
-            _ => audience.validate(),
-        };
-        checked.map_err(|error| AgentFileError::Text {
-            field: "audience",
-            error,
-        })?;
-    }
     let mut sanitizer = TextSanitizer::new();
+    let audience = clean_audience(input.audience, most_people, key, &mut sanitizer)?;
+    let source = clean_link_text(input.source, "source", key, &mut sanitizer)?;
+    let source_kind = clean_link_text(input.source_kind, "source_kind", key, &mut sanitizer)?;
     let title = clean_link_text(input.title, "title", key, &mut sanitizer)?;
     let summary = clean_link_summary(input.summary, key, &mut sanitizer)?;
     let version = clean_link_text(input.version, "version", key, &mut sanitizer)?;
@@ -432,12 +425,12 @@ fn clean_link_input(
             })
         })
         .transpose()?;
-    let (audience, audience_people) = encode_audience(input.audience)?;
+    let (audience, audience_people) = encode_audience(audience)?;
     Ok(CleanedLinkInput {
         fields: CleanedLinkFields {
             address: input.address.into(),
-            source: input.source.map(String::from),
-            source_kind: input.source_kind.map(String::from),
+            source,
+            source_kind,
             title,
             summary,
             role: input.role.map(|role| role.as_str().to_owned()),
@@ -449,6 +442,34 @@ fn clean_link_input(
         },
         removed: sanitizer.into_removals(),
     })
+}
+
+fn clean_audience(
+    mut audience: Option<LinkAudience>,
+    most_people: usize,
+    key: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<LinkAudience>, AgentFileError> {
+    let Some(ref mut value) = audience else {
+        return Ok(None);
+    };
+    if let LinkAudience::People { people } = value {
+        if people.len() > most_people {
+            return Err(AgentFileError::Text {
+                field: "audience",
+                error: AgentFileTextError::TooManyPeople(most_people),
+            });
+        }
+        let location = format!("{key}'s audience");
+        for person in people {
+            sanitizer.clean(person, &location);
+        }
+    }
+    value.validate().map_err(|error| AgentFileError::Text {
+        field: "audience",
+        error,
+    })?;
+    Ok(audience)
 }
 
 fn clean_link_text(

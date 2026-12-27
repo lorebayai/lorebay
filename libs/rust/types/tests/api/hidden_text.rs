@@ -24,7 +24,7 @@ fn hidden_chars_matches_ranges_and_keeps_visible_sequences() {
     assert_format_chars_hidden();
 }
 
-const CASES: [(&str, &str, &str); 21] = [
+const CASES: [(&str, &str, &str); 24] = [
     ("tag chars", "a\u{E0000}\u{E0041}\u{E007F}b", "ab"),
     (
         "non-GB flag tags",
@@ -54,6 +54,21 @@ const CASES: [(&str, &str, &str); 21] = [
     ),
     ("stray Han IVS", "a\u{E0100}b", "ab"),
     ("Japanese name IVS", "葛\u{E0100}\u{E0101}", "葛\u{E0100}"),
+    (
+        "standardized CJK VS",
+        "\u{4E3D}\u{FE00}\u{FE01}",
+        "\u{4E3D}\u{FE00}",
+    ),
+    (
+        "joiner and stray VS",
+        "\u{1F468}\u{200D}\u{FE0F}",
+        "\u{1F468}",
+    ),
+    (
+        "stray VS before joiner",
+        "a\u{FE0F}\u{200D}\u{1F525}",
+        "a\u{1F525}",
+    ),
     ("keycap emoji", "1\u{FE0F}\u{20E3}", "1\u{FE0F}\u{20E3}"),
     (
         "other format chars",

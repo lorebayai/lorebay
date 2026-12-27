@@ -234,6 +234,9 @@ fn takes_symbol_selector(text: &str, start: usize) -> bool {
     if previous == '\u{FE0F}' {
         return false;
     }
+    if is_han(previous) && matches!(text[start..].chars().next(), Some('\u{FE00}'..='\u{FE02}')) {
+        return true;
+    }
     if is_emoji(previous)
         || is_symbol(previous)
         || matches!(previous, '\u{203C}' | '\u{2049}' | '\u{2139}' | '\u{3030}')
@@ -246,10 +249,11 @@ fn takes_symbol_selector(text: &str, start: usize) -> bool {
 }
 
 fn takes_han_selector(text: &str, start: usize) -> bool {
-    text[..start]
-        .chars()
-        .next_back()
-        .is_some_and(|ch| HAN.iter().any(|range| range.contains(&ch)))
+    text[..start].chars().next_back().is_some_and(is_han)
+}
+
+fn is_han(character: char) -> bool {
+    HAN.iter().any(|range| range.contains(&character))
 }
 
 fn is_symbol(character: char) -> bool {
@@ -317,8 +321,11 @@ fn joins(text: &str, start: usize) -> bool {
     let Some(previous) = before.chars().next_back() else {
         return false;
     };
+    if previous == '\u{FE0F}' && !takes_symbol_selector(text, start - HIDDEN_CHAR_BYTES) {
+        return false;
+    }
     let next = text[start + HIDDEN_CHAR_BYTES..].chars().next();
-    if is_emoji(previous) && next.is_some_and(is_emoji) {
+    if is_emoji(previous) && next.is_some_and(|ch| ch != '\u{FE0F}' && is_emoji(ch)) {
         return true;
     }
     // Only the mark run immediately before this joiner needs a base; a prior joiner ends that run.

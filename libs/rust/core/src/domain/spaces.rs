@@ -45,7 +45,7 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
+    TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
     lock_tenant_for_space_state, messages, read_memberships, slug_from_name, space_of_target,
 };
 
@@ -384,7 +384,8 @@ pub struct NewSpace {
 
 impl NewSpace {
     /// A new space has no About line; `change_space` sets one.
-    pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+    pub fn new(mut name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+        TextSanitizer::new().clean(&mut name, "name");
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = match slug.or_else(|| slug_from_name(&name)) {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
@@ -394,7 +395,8 @@ impl NewSpace {
     }
 
     /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.
-    pub fn for_agent(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+    pub fn for_agent(mut name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+        TextSanitizer::new().clean(&mut name, "name");
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = match slug {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
@@ -850,10 +852,13 @@ impl SpaceChanges {
         {
             return Err(SpaceInputError::NoChanges);
         }
-        if let Some(name) = &name {
+        let (mut name, mut about) = (name, about);
+        if let Some(name) = &mut name {
+            TextSanitizer::new().clean(name, "name");
             validate_chars("name", name, SPACE_NAME_MAX_CHARS)?;
         }
-        if let Some(Some(about)) = &about {
+        if let Some(Some(about)) = &mut about {
+            TextSanitizer::new().clean(about, "about");
             validate_chars("about", about, SPACE_ABOUT_MAX_CHARS)?;
         }
         if agent_role
