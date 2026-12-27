@@ -60,7 +60,7 @@ function offerStory(state: OfferStoryState, phone = false): Story {
           await expect(
             page.getByText(
               new RegExp(
-                `@${offerStoryPerson.id}.*${offerStoryPerson.id}`,
+                `@${offerStoryPerson.username}.*${offerStoryPerson.id}`,
                 "u",
               ),
             ),

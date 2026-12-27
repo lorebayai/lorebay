@@ -29,16 +29,25 @@ import picker from "./task-record.module.css";
 export type OfferMode = "by_agent" | "by_hand";
 type Person = { id: string; name: string; username: string };
 
+export type OfferDraft = {
+  mode: OfferMode;
+  person?: Person;
+  note: string;
+};
+
 export interface OfferControls {
   mode?: OfferMode;
   people?: readonly Person[];
   link?: string;
+  draft?: OfferDraft;
   pending: boolean;
   error?: string;
   sentTo?: string;
-  reset: () => void;
+  open: (mode: OfferMode) => void;
+  close: () => void;
+  update: (draft: OfferDraft) => void;
   retryPeople: () => void;
-  send: (person: Person, note: string) => Promise<boolean>;
+  send: (person: Person, note: string) => Promise<void>;
 }
 
 export function OfferMenuItem({ onSelect }: { onSelect: () => void }) {
@@ -52,7 +61,9 @@ export function OfferAnnouncement({ name }: { name?: string }) {
   const t = useTranslations();
   return (
     <VisuallyHidden role="status">
-      {name ? t("web.taskOffer.dialog.sent", { name }) : ""}
+      {name
+        ? t("web.taskOffer.dialog.sent", { name: `\u2068${name}\u2069` })
+        : ""}
     </VisuallyHidden>
   );
 }
@@ -118,39 +129,35 @@ function PersonPicker({
 
 export function OfferDialog({
   lifecycle,
-  mode,
+  draft,
   controls,
   task,
   phone,
-  onClose,
   finalFocus,
 }: {
   lifecycle: OverlayLifecycle;
-  mode: OfferMode;
+  draft: OfferDraft;
   controls: OfferControls;
   task: { key: string; id: string; space: string; agent: string };
   phone: boolean;
-  onClose: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
   const t = useTranslations();
-  const [personId, setPersonId] = useState<string>();
-  const [note, setNote] = useState("");
   const prompt = useRef<HTMLParagraphElement>(null);
-  const { people, pending, error } = controls;
-  const selected = people?.find(({ id }) => id === personId);
+  const { people, pending, error, update, close } = controls;
+  const { mode, person, note } = draft;
+  const available = controls.mode === mode;
+  const eligible = available
+    ? people?.find(({ id }) => id === person?.id)
+    : undefined;
   const byAgent = mode === "by_agent";
-  const canSubmit =
-    lifecycle.open &&
-    controls.mode === mode &&
-    selected !== undefined &&
-    !pending;
+  const canSubmit = lifecycle.open && eligible !== undefined && !pending;
   const text =
-    byAgent && selected && controls.mode === mode
+    byAgent && eligible
       ? t("web.taskOffer.dialog.givePrompt", {
           key: task.key,
-          username: `@${selected.username}`,
-          person: selected.id,
+          username: `@${eligible.username}`,
+          person: eligible.id,
           reference:
             controls.link ??
             t("web.taskOffer.dialog.taskReference", {
@@ -167,7 +174,7 @@ export function OfferDialog({
       onOpenChange={(open, details) => {
         if (open) return;
         if (pending) details.cancel();
-        else onClose();
+        else close();
       }}
     >
       <DialogBackdrop />
@@ -182,10 +189,7 @@ export function OfferDialog({
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();
-            if (canSubmit && !byAgent)
-              void controls.send(selected, note).then((sent) => {
-                if (sent) onClose();
-              });
+            if (canSubmit && !byAgent) void controls.send(eligible, note);
           }}
         >
           <div className={css.body}>
@@ -197,15 +201,26 @@ export function OfferDialog({
                   })
                 : t("web.taskOffer.dialog.title")}
             </DialogTitle>
-            {people?.length ? (
+            {available && people?.length ? (
               <PersonPicker
                 people={people}
-                selected={selected}
-                onSelect={setPersonId}
+                selected={eligible ?? person}
+                onSelect={(id) => {
+                  update({
+                    ...draft,
+                    person: people.find((item) => item.id === id),
+                  });
+                }}
                 pending={pending}
                 phone={phone}
               />
-            ) : (
+            ) : person ? (
+              <label className={css.field}>
+                {t("web.taskOffer.dialog.person")}
+                <Input dir="auto" value={person.name} readOnly />
+              </label>
+            ) : null}
+            {available && !people?.length && (
               <p>
                 {people
                   ? t("web.taskOffer.dialog.noPeople")
@@ -219,9 +234,10 @@ export function OfferDialog({
                   dir="auto"
                   value={note}
                   onChange={(event) => {
-                    setNote(event.target.value);
+                    update({ ...draft, note: event.target.value });
                   }}
                   disabled={pending}
+                  readOnly={!available}
                 />
               </label>
             )}
@@ -235,20 +251,25 @@ export function OfferDialog({
                 </p>
               </>
             )}
-            {error && (
-              <OutcomeLine outcome={{ kind: "refused", message: error }} />
+            {(error || !available) && (
+              <OutcomeLine
+                outcome={{
+                  kind: "refused",
+                  message: error ?? t("web.taskOffer.dialog.unavailable"),
+                }}
+              />
             )}
           </div>
           <div className={css.actions}>
             <Button
               type="button"
               variant="secondary"
-              onClick={onClose}
+              onClick={close}
               disabled={pending}
             >
               {t("web.taskOffer.dialog.cancel")}
             </Button>
-            {people === undefined && controls.mode === mode && (
+            {people === undefined && available && (
               <Button type="button" onClick={controls.retryPeople}>
                 {t("web.taskOffer.taker.retry")}
               </Button>

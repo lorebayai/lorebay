@@ -3,27 +3,47 @@
 import { useTranslations } from "#translator";
 import { useRef, useState } from "react";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
-import type { OfferControls } from "../../views/spaces/tasks/task-page/offer-dialog";
+import type {
+  OfferControls,
+  OfferDraft,
+  OfferMode,
+} from "../../views/spaces/tasks/task-page/offer-dialog";
 import { offerTaskAction } from "../actions/task-offer";
 import { ConnectAi, type ConnectAiProps } from "./connect-ai-client";
 import { networkResult } from "./network-result";
 import type { OfferPerson } from "./task-offer-data";
 import type { TaskSource } from "./task-session";
 import { usePhone } from "./use-phone";
+import { useReadOnReturn } from "./use-read-on-return";
 
 export function useTaskOffer(
   { namespace, space, task }: TaskSource,
   refresh: () => void,
 ) {
   const t = useTranslations();
+  const [draft, setDraft] = useState<OfferDraft>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [sentTo, setSentTo] = useState<string>();
   const busy = useRef(false);
   const attempt = useRef<{ to: string; note: string; key: string }>(undefined);
+  useReadOnReturn(draft !== undefined, refresh);
+
+  function close() {
+    attempt.current = undefined;
+    setDraft(undefined);
+    setError(undefined);
+  }
+
+  function open(mode: OfferMode) {
+    attempt.current = undefined;
+    setDraft({ mode, note: "" });
+    setError(undefined);
+    setSentTo(undefined);
+  }
 
   async function send(person: OfferPerson, typed: string) {
-    if (busy.current) return false;
+    if (busy.current) return;
     busy.current = true;
     setPending(true);
     setError(undefined);
@@ -44,10 +64,10 @@ export function useTaskOffer(
         }),
       );
       if (result.ok) {
-        attempt.current = undefined;
+        close();
         setSentTo(result.value.waits_on?.name ?? person.name);
         refresh();
-        return true;
+        return;
       }
       setError(
         refusalText(t, result) ??
@@ -60,10 +80,8 @@ export function useTaskOffer(
         attempt.current = undefined;
         refresh();
       }
-      return false;
     } catch {
       setError(t("web.taskOffer.dialog.sendFailed", { brand: t("brand") }));
-      return false;
     } finally {
       busy.current = false;
       setPending(false);
@@ -71,13 +89,13 @@ export function useTaskOffer(
   }
 
   return {
+    draft,
     pending,
     error,
     sentTo,
-    reset: () => {
-      setError(undefined);
-      setSentTo(undefined);
-    },
+    open,
+    close,
+    update: setDraft,
     send,
     retryPeople: refresh,
   } satisfies Omit<OfferControls, "mode" | "people">;

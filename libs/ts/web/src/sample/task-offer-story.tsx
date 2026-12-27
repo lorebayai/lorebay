@@ -4,6 +4,7 @@ import { useState } from "react";
 import { routePath } from "../routes";
 import { ConnectAiCard } from "../views/agents/connect-ai/connect-ai";
 import { claimOfferAction } from "../views/spaces/tasks/task-page/offer-claim";
+import type { OfferDraft } from "../views/spaces/tasks/task-page/offer-dialog";
 import { TaskPageView } from "../views/spaces/tasks/task-page/task-page-view";
 import { sampleNavigation, sharedFrame } from "./frame";
 import { SampleAppFrame } from "./frame-search";
@@ -25,15 +26,18 @@ export type OfferStoryState =
   | "connect";
 
 const noop = () => {};
-export const offerStoryPerson = requiredFixture(
-  world.people.find(({ id }) => id === "dana"),
-  "a task recipient",
-);
-const people = [offerStoryPerson, world.worstCase.long].map(({ id, name }) => ({
-  id,
-  name,
-  username: id,
-}));
+export const offerStoryPerson = {
+  name: requiredFixture(
+    world.people.find(({ id }) => id === "dana"),
+    "a task recipient",
+  ).name,
+  id: "6596a94e-1f66-44bb-ab80-40e3e7d94aae",
+  username: "dana-brooks",
+};
+const people = [
+  offerStoryPerson,
+  { ...world.worstCase.long, username: "alexandra" },
+];
 const question = requiredFixture(
   requests.find(({ kind }) => kind === "Question"),
   "a request question",
@@ -47,9 +51,12 @@ export function TaskOfferStory({
   phone?: boolean;
 }) {
   const t = useTranslations();
-  const working = state === "handover" || state === "lapsed";
   const sample = taskSample(
-    working ? "working" : "planned",
+    state === "lapsed"
+      ? "claim-lapsed"
+      : state === "handover"
+        ? "working"
+        : "planned",
     phone,
     false,
     false,
@@ -58,9 +65,9 @@ export function TaskOfferStory({
   const waiting = taskSample("waiting", phone, false, false, []).scene.ask;
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [sentTo, setSentTo] = useState<string>();
+  const [draft, setDraft] = useState<OfferDraft>();
   const scene = {
     ...sample.scene,
-    claimLapsed: state === "lapsed",
     ask:
       state === "question" && waiting
         ? {
@@ -158,16 +165,22 @@ export function TaskOfferStory({
                 mode: state === "handover" ? "by_agent" : "by_hand",
                 people: state === "empty" ? [] : people,
                 link,
+                draft,
                 pending: false,
                 sentTo,
-                reset: () => {
+                open: (mode) => {
+                  setDraft({ mode, note: "" });
                   setSentTo(undefined);
                 },
+                close: () => {
+                  setDraft(undefined);
+                },
+                update: setDraft,
                 retryPeople: noop,
                 send: async ({ name }) => {
                   await Promise.resolve();
+                  setDraft(undefined);
                   setSentTo(name);
-                  return true;
                 },
               }
             : undefined

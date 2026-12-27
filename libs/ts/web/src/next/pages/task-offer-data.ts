@@ -1,7 +1,6 @@
 import "server-only";
 
 import { listMembers } from "../../api/space-members";
-import { joinPromptTool } from "../../api/space-settings";
 import { listTasks, type TaskDetail } from "../../api/tasks";
 import { call, WebApiError } from "../../server/caller";
 import type { PageNamespace } from "../../server/namespace";
@@ -10,6 +9,7 @@ import {
   endSessionOnRefusal,
 } from "../../server/session";
 import type { Connect } from "./connect-ai-data";
+import { authorizedRole } from "./space-members-data";
 
 export type OfferPerson = { id: string; name: string; username: string };
 export type OfferTaker =
@@ -39,8 +39,13 @@ export async function readOfferPeople(
         limit: 100,
         kind: "person",
       });
-      for (const { person, role, former } of page.items) {
-        if (role !== "viewer" && !former && person.id !== reader)
+      for (const member of page.items) {
+        const { person, former } = member;
+        if (
+          authorizedRole(member) !== "viewer" &&
+          !former &&
+          person.id !== reader
+        )
           people.set(person.id, person);
       }
       cursor = page.next_cursor ?? undefined;
@@ -66,22 +71,11 @@ export async function readOfferTaker(
     });
     if (prompt?.kind === "copy") return { kind: "copy" };
     if (prompt?.kind !== "connect") return undefined;
-    const tool = joinPromptTool.safeParse(prompt.connected_tool);
-    const state =
-      tool.success && (prompt.join_prompt || prompt.connect_message)
-        ? {
-            kind: "next" as const,
-            tool: tool.data,
-            space,
-            message: prompt.connect_message ?? undefined,
-            prompt: prompt.join_prompt ?? undefined,
-          }
-        : { kind: "card" as const, space };
     return {
       kind: "connect",
       data: {
         namespace: { id, slug, name, kind },
-        state,
+        state: { kind: "card", space },
         onlyNamespace: false,
       },
     };

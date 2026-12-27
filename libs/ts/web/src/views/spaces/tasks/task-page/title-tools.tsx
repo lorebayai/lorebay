@@ -11,12 +11,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Ellipsis, History, Info, MessageSquare } from "lucide-react";
 import { useRef, useState } from "react";
 import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
-import {
-  OfferAnnouncement,
-  OfferDialog,
-  OfferMenuItem,
-  type OfferMode,
-} from "./offer-dialog";
+import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
 import { hasDetails, isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
 import { VersionSwitcher, resultChoices } from "./version-switcher";
@@ -37,18 +32,12 @@ export function TitleTools({
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState<{ link: string; value: string }>();
   const [manualAttempt, setManualAttempt] = useState(0);
-  const [offerMode, setOfferMode] = useState<OfferMode>();
   const menu = useRef<HTMLButtonElement>(null);
   const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
   const canCancelTask = !verdictOnly && view.canCancelTask;
   const offer = view.offer;
   const canOffer = !verdictOnly && view.canAct ? offer?.mode : undefined;
-  const showOffer =
-    offerMode && (offerMode === canOffer || offer?.pending || offer?.error)
-      ? offerMode
-      : undefined;
-  if (offerMode && !showOffer) setOfferMode(undefined);
   const choices = resultChoices(view, t);
   const resultPage = hasDetails(view);
   const history = view.content.history;
@@ -273,11 +262,10 @@ export function TitleTools({
                       })}
                 </MenuItem>
               )}
-            {canOffer && (
+            {canOffer && offer && (
               <OfferMenuItem
                 onSelect={() => {
-                  offer?.reset();
-                  setOfferMode(canOffer);
+                  offer.open(canOffer);
                 }}
               />
             )}
@@ -325,13 +313,13 @@ export function TitleTools({
   return (
     <>
       {tools}
-      {offer && (
+      {offer && !verdictOnly && (
         <>
           <OfferAnnouncement name={offer.sentTo} />
-          <OverlayPresence selection={showOffer}>
-            {(mode, lifecycle) => (
+          <OverlayPresence selection={offer.draft}>
+            {(draft, lifecycle) => (
               <OfferDialog
-                mode={mode}
+                draft={draft}
                 lifecycle={lifecycle}
                 controls={offer}
                 phone={view.phone}
@@ -340,9 +328,6 @@ export function TitleTools({
                   id: scene.id,
                   space: scene.spaceId,
                   agent: scene.agent,
-                }}
-                onClose={() => {
-                  setOfferMode(undefined);
                 }}
                 finalFocus={() => menu.current}
               />
