@@ -326,13 +326,27 @@ async fn reference_host_offers_org_join_prompt_and_tool() -> Result<()> {
         .post(format!("{}/{}/{}", server.mcp, org.slug, org.id))
         .bearer_auth(&token.bearer)
         .header("accept", "application/json, text/event-stream")
-        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}))
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list")
+        .json(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{
+            "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientInfo":{"name":"host-contract", "version":"1"},
+            "io.modelcontextprotocol/clientCapabilities":{}}}}),
+        )
         .send()
         .await?
         .error_for_status()?
-        .text()
+        .json::<Value>()
         .await?;
-    assert!(listed.contains("\"name\":\"join_org\""), "{listed}");
+    assert!(
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "join_org"),
+        "{listed}"
+    );
     server.finish().await
 }
 
