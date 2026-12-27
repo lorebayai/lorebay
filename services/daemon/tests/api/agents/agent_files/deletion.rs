@@ -440,6 +440,89 @@ async fn demoted_lead_cannot_replay_file_deletion() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn held_space_allows_lead_deletion_and_agent_approval() {
+    let (server, owner, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Held deletion").await;
+    let file = store(&server, &agent, &task, "First report").await;
+    store(&server, &agent, &task, "Revised report").await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let admin = login(&server, "bob").await;
+    let space = list_page(&server, &owner, &namespace_space_path(SPACE), &[]).await;
+    server
+        .set_test_space_hold(
+            space["namespace"]["id"].as_str().unwrap(),
+            Some(space["id"].as_str().unwrap().parse().unwrap()),
+            Some("review_required"),
+        )
+        .await
+        .unwrap();
+    let response = delete(
+        &server,
+        &admin,
+        &file,
+        1,
+        json!({"reason":"Outdated", "confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let asked = delete(
+        &server,
+        &agent,
+        &file,
+        2,
+        json!({"reason":"No longer needed"}),
+    )
+    .await;
+    assert_eq!(asked.status(), StatusCode::ACCEPTED);
+    let asked = asked.json::<Value>().await.unwrap();
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    assert_eq!(
+        decide(&server, &browser, &asked).await.status(),
+        StatusCode::OK
+    );
+    let deleted = list_page(&server, &owner, &file_path(&file), &[("v", "2")]).await;
+    assert_eq!(deleted["tombstone_values"]["by"], "alice");
+    assert_eq!(deleted["tombstone_values"]["reason"], "No longer needed");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn archived_space_allows_only_owner_deletion() {
+    let (server, owner, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Archived deletion").await;
+    let file = store(&server, &agent, &task, "Report").await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let admin = login(&server, "bob").await;
+    let archive = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{}/archive", namespace_space_path(SPACE)),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(archive.status(), StatusCode::OK);
+    let body = json!({"reason":"Outdated", "confirm":true});
+    assert_problem(
+        delete(&server, &admin, &file, 1, body.clone()).await,
+        StatusCode::CONFLICT,
+        "space.archived",
+    )
+    .await;
+    assert_eq!(
+        list_page(&server, &owner, &file_path(&file), &[]).await["version"],
+        1
+    );
+    assert_eq!(
+        delete(&server, &owner, &file, 1, body).await.status(),
+        StatusCode::OK
+    );
+    let deleted = list_page(&server, &owner, &file_path(&file), &[("v", "1")]).await;
+    assert_eq!(deleted["tombstone_values"]["by"], "alice");
+    server.stop().await;
+}
+
 async fn assert_agent_confirm_refused(server: &Server, agent: &Value, file: &Value) {
     for confirm in [false, true] {
         assert_problem(

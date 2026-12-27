@@ -915,6 +915,97 @@ async fn open_link_file_refuses_version() {
 }
 
 #[tokio::test]
+async fn open_deleted_file_versions_uses_newest_kept_version() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("File agent").await;
+    for deleted in [1, 2] {
+        let task =
+            task_with_agent_files(server, &space, &agent, "Deleted links", "Report ready").await;
+        let file = &task["files"][0];
+        let upload = format!(
+            "{}/tasks/{}/upload",
+            space_path(&space),
+            task["task_id"].as_str().unwrap()
+        );
+        server.json(Method::POST, &upload, json!({"name":"report.txt", "description":"Revised report", "content":"revised", "encoding":"utf-8"}), agent["access_token"].as_str()).await;
+        delete_link_version(server, &space, file, deleted).await;
+        assert_deleted_cli_links(server, (&space, file), (deleted, 3 - deleted)).await;
+    }
+}
+
+async fn assert_deleted_cli_links(
+    server: &Server,
+    (space, file): (&str, &Value),
+    (asked, current): (i64, i64),
+) {
+    let address = format!(
+        "{}/team/{space}/files/{}?v={asked}",
+        server.credentials()["bases"]["web"].as_str().unwrap(),
+        file["key"].as_str().unwrap()
+    );
+    let short = format!("{}?v={asked}", file["short_link"].as_str().unwrap());
+    for link in [&address, &short] {
+        let opened = server.run(&["open", link, "--json"]).await;
+        assert_success(&opened);
+        let opened = body(&opened);
+        assert_eq!(opened["id"], file["id"]);
+        assert_eq!(opened["version"], current);
+        assert_eq!(opened["latest_version"], current);
+        assert_eq!(
+            opened["notice"],
+            format!("v{asked} isn't kept. You're reading v{current}, the current version.")
+        );
+    }
+    let human = server.run(&["open", &short]).await;
+    assert_success(&human);
+    assert!(
+        String::from_utf8_lossy(&human.stdout)
+            .contains(&format!("You're reading v{current}, the current version."))
+    );
+    for link in [
+        &format!(
+            "{}/team/{space}/files/{}?v={current}",
+            server.credentials()["bases"]["web"].as_str().unwrap(),
+            file["key"].as_str().unwrap()
+        ),
+        &format!("{}?v={current}", file["short_link"].as_str().unwrap()),
+    ] {
+        let opened = server.run(&["open", link, "--json"]).await;
+        assert_success(&opened);
+        let opened = body(&opened);
+        assert_eq!(opened["latest_version"], current);
+        assert!(opened.get("notice").is_none());
+        let human = server.run(&["open", link]).await;
+        assert_success(&human);
+        let text = String::from_utf8_lossy(&human.stdout);
+        assert!(!text.contains("A later version exists"));
+        assert!(!text.contains("isn't kept"));
+    }
+}
+
+async fn delete_link_version(server: &Server, space: &str, file: &Value, version: i64) {
+    let output = server
+        .run(&[
+            "file",
+            "delete",
+            file["key"].as_str().unwrap(),
+            "--space",
+            space,
+            "--version",
+            &version.to_string(),
+            "--reason",
+            "Outdated",
+            "--yes",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+}
+
+#[tokio::test]
 async fn file_delete_refuses_success_without_preview() {
     let proxy = Proxy::start().await;
     proxy.login().await;
