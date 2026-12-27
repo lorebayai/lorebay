@@ -695,6 +695,8 @@
       "withdrawnRequests": "{count, plural, one {# request withdrawn in {space}} other {# requests withdrawn in {space}}}",
       "withdrawnRequestsOutside": "{count, plural, one {# request outside a space} other {# requests outside a space}}",
       "hostHeading": "From your server",
+      "members": "Members ›",
+      "membersLabel": "Members of {name}",
       "inspectAction": "See details…",
       "close": "Close",
       "confirmLabel": "Type your email to confirm",

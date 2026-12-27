@@ -34,6 +34,7 @@ import {
   deletionSample,
   offeredZone,
   onlyOwnerOf,
+  onlyOwnerOrgs,
   ownerProfile,
   pendingEmail,
   profileAccount,
@@ -197,6 +198,7 @@ const firstPanel: Partial<Record<ProfileScenario, ProfilePanel>> = {
   "edit-email": "email",
   "time-zone": "zone",
   delete: "delete",
+  "only-owner": "delete",
   "delete-recent": "delete",
   "delete-failed": "delete",
 };
@@ -642,6 +644,9 @@ export function ProfileStory({
               scenario === "only-owner"
                 ? "The server’s rule holds back account deletion."
                 : undefined
+            }
+            deletionRefusalOrgs={
+              scenario === "only-owner" ? onlyOwnerOrgs : undefined
             }
             deletion={deletion}
             deleting={deleting}

@@ -680,7 +680,7 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     );
     fixture.space().await;
     fixture.join_agent(&asking_agent, SPACE).await;
-    held_attachment_timeline(
+    let return_request = held_attachment_timeline(
         fixture,
         &state,
         &clock,
@@ -715,6 +715,12 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
+    assert!(
+        read_space(&state, &asking_agent, &space_two.id)
+            .await
+            .is_err()
+    );
+    lorebay_core::decide_agent_join(&state, &fixture.person, &return_request, true).await?;
     let admissions_a = read_agent_admissions(&state, &fixture.person, &agent_a).await?;
     assert!(admissions_a.iter().all(|row| row.state == "active"));
 
@@ -957,7 +963,7 @@ async fn held_attachment_timeline(
     clock: &StepClock,
     (host, agent): (&Caller, &Caller),
     (space, request): (&str, Uuid),
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     use lorebay_core::{SpaceHoldScope, change_space_hold};
     let id = request.to_string();
     let scope = SpaceHoldScope::Space(Uuid::parse_str(space)?);
@@ -991,7 +997,8 @@ async fn held_attachment_timeline(
     )
     .await?
     .1;
-    assert_eq!(reattached.request.as_deref(), Some(id.as_str()));
+    let return_request = reattached.request.context("space approval for return")?;
+    assert_ne!(return_request, id);
     run_reminders_cursor(state).await?;
     hold_for_review(state, tenant, scope).await?;
     clock.advance(3600);
@@ -1014,7 +1021,7 @@ async fn held_attachment_timeline(
     clock.advance(1860);
     run_reminders_cursor(state).await?;
     wait_for_events(&fixture.database, 1, reminder).await?;
-    Ok(())
+    Ok(return_request)
 }
 
 async fn assert_held_attachment_hidden(

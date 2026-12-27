@@ -13,10 +13,11 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, Knowled
 use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 
 use super::key::{KeyKind, format_key};
-use super::knowledge::{named_entry, readable_entry, with_moved_notice};
+use super::knowledge::{latest, named_entry, readable_entry, with_moved_notice};
 use super::knowledge_input::derive_knowledge_title;
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::short_links::knowledge_version_not_kept_notice;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
     KnowledgeEntry, KnowledgeError, KnowledgeProvenance, KnowledgeTarget, KnowledgeVersionKind,
@@ -125,17 +126,27 @@ pub async fn read_knowledge_version(
             async |handle| {
                 let space = history_space(handle, caller, space).await?;
                 caller.person()?;
+                if version < 1 {
+                    return Err(KnowledgeError::NotFound);
+                }
                 let entry = history_entry(handle, caller, &space, &target).await?;
-                let version = KnowledgeVersionRepository::builder()
+                let kept = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())
                     .build()
                     .find_by_number(&entry.id.to_string(), version)
-                    .await?
-                    .ok_or(KnowledgeError::VersionNotFound)?;
-                Ok(with_moved_notice(
-                    named_entry((state, caller), handle, entry, version).await?,
-                    &target,
-                ))
+                    .await?;
+                if let Some(kept) = kept {
+                    return Ok(with_moved_notice(
+                        named_entry((state, caller), handle, entry, kept).await?,
+                        &target,
+                    ));
+                }
+                let kept = latest(handle.transaction(), &entry).await?;
+                let latest_version = kept.version;
+                let mut current = named_entry((state, caller), handle, entry, kept).await?;
+                current.not_kept_notice =
+                    Some(knowledge_version_not_kept_notice(version, latest_version));
+                Ok(with_moved_notice(current, &target))
             },
         )
         .await

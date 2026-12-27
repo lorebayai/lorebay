@@ -23,10 +23,11 @@ interface ResultVerdictProps extends DialogPlacement {
   asker: string;
   phone: boolean;
   stacked?: boolean;
-  fill?: boolean;
   actionSize?: ButtonProps["size"];
   actionDensity?: ButtonProps["density"];
   stickyFooter?: boolean;
+  /** A short landscape bar, whose buttons share one row. */
+  compact?: boolean;
   confirmation?: boolean;
   compactTaskKey?: string;
   currentTaskKey?: string;
@@ -62,10 +63,10 @@ export function ResultVerdictActions({
   asker,
   phone,
   stacked,
-  fill,
   actionSize,
   actionDensity,
   stickyFooter,
+  compact,
   confirmation,
   compactTaskKey,
   currentTaskKey,
@@ -141,13 +142,13 @@ export function ResultVerdictActions({
         }}
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
-        fill={fill}
         disabled={disabled}
         focused={focused}
         compactTaskKey={compactTaskKey}
         actionSize={size}
         actionDensity={actionDensity}
         stickyFooter={stickyFooter}
+        compact={compact}
         confirmation={
           confirmation && !compactTaskKey
             ? {
@@ -201,7 +202,6 @@ export function ResultVerdictActions({
         }}
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
-        fill={fill}
         disabled={disabled}
         focused={focused}
         compactTaskKey={compactTaskKey}
@@ -209,6 +209,7 @@ export function ResultVerdictActions({
         actionSize={size}
         actionDensity={actionDensity}
         stickyFooter={stickyFooter}
+        compact={compact}
         confirmation={
           confirmation && !compactTaskKey
             ? {
@@ -248,8 +249,7 @@ export function ResultVerdictActions({
       dialog={Footer ? true : dialog}
       dialogShell={Footer ? true : dialogShell}
       dialogCancel={dialogCancel}
-      data-stacked={stacked || undefined}
-      data-fill={fill || undefined}
+      compact={compact}
     >
       {handoff}
       {canAccept && (

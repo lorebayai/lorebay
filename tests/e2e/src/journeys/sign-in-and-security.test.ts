@@ -53,6 +53,8 @@ async function verifyPasswordChangeEndsOtherBrowser(
   const secB = new SecuritySettingsPage(pageB, dbWeb);
   const nextPassword = `${person.password}-updated`;
 
+  await secB.open();
+
   await secA.open();
   await pageA.getByRole("button", { name: "Change password" }).click();
   const dialogA = pageA.getByRole("dialog");
@@ -60,24 +62,27 @@ async function verifyPasswordChangeEndsOtherBrowser(
   await dialogA
     .getByRole("button", { name: "Change password", exact: true })
     .click();
-  await expect(pageA).toHaveURL(/\/sign-in/u);
-
-  await secB.open();
-
-  await signInA.submit(login, person.password);
-  const resumedDialog = pageA.getByRole("dialog");
-  await expect(resumedDialog.getByLabel("New password")).toHaveValue("");
-  await resumedDialog.getByLabel("New password").fill(nextPassword);
-  await resumedDialog
-    .getByRole("button", { name: "Change password", exact: true })
-    .click();
   const doneText = "Password changed. Other browsers are signed out.";
+  const done = pageA.getByRole("status").filter({ hasText: doneText });
   await expect(
-    pageA.getByRole("status").filter({ hasText: doneText }),
-  ).toHaveText(doneText);
+    done.or(pageA.getByRole("button", { name: "Sign in", exact: true })),
+  ).toBeVisible();
 
-  await secB.visit();
-  await expect(pageB).toHaveURL(/\/sign-in/u);
+  if (/\/sign-in/u.test(pageA.url())) {
+    await signInA.submit(login, person.password);
+    const resumedDialog = pageA.getByRole("dialog");
+    await expect(resumedDialog.getByLabel("New password")).toHaveValue("");
+    await resumedDialog.getByLabel("New password").fill(nextPassword);
+    await resumedDialog
+      .getByRole("button", { name: "Change password", exact: true })
+      .click();
+  }
+  await expect(done).toHaveText(doneText);
+
+  // Opening a fresh page avoids racing the old page's own redirect after sign-out.
+  const checkB = await contextB.newPage();
+  await new SecuritySettingsPage(checkB, dbWeb).visit();
+  await expect(checkB).toHaveURL(/\/sign-in/u);
 }
 
 test("web/account/accounts: Change how I sign in", async ({

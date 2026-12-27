@@ -73,9 +73,9 @@ function ResultPreview({
   return (
     <div className={css.preview}>
       <header className={css.head}>
-        <h3>{t("web.knowledge.reviewEvidence.previewAsApproved")}</h3>
+        <h3>{t("web.knowledgeReview.reviewEvidence.previewAsApproved")}</h3>
         <p className={css.meta}>
-          {t.rich("web.knowledge.reviewEvidence.folderLabel", {
+          {t.rich("web.knowledgeReview.reviewEvidence.folderLabel", {
             folder,
             value: (name) => <bdi>{name}</bdi>,
           })}
@@ -85,7 +85,7 @@ function ResultPreview({
         <h4>{entry?.name ?? proposal.title}</h4>
         {removed ? (
           <p>
-            {t.rich("web.knowledge.reviewEvidence.removedFrom", {
+            {t.rich("web.knowledgeReview.reviewEvidence.removedFrom", {
               folder,
               value: (name) => <bdi>{name}</bdi>,
             })}
@@ -102,7 +102,7 @@ function ResultPreview({
           </>
         ) : (
           <p>
-            {t.rich("web.knowledge.reviewEvidence.noNewEntry", {
+            {t.rich("web.knowledgeReview.reviewEvidence.noNewEntry", {
               folder,
               value: (name) => <bdi>{name}</bdi>,
             })}
@@ -242,7 +242,7 @@ export function ChangeEvidence({
             )}
             {!!change.similar?.length && (
               <p className={css.effect}>
-                {t("web.knowledge.reviewEvidence.similarEntries", {
+                {t("web.knowledgeReview.reviewEvidence.similarEntries", {
                   entries: change.similar.map(isolate).join(" · "),
                 })}
               </p>

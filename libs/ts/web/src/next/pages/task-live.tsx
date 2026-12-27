@@ -211,7 +211,6 @@ export default withAreas(
     "ui.diffView",
     "ui.files",
     "ui.goalLive",
-    "ui.goals",
     "web.knowledge",
     "web.outlines",
     "web.requestReview",

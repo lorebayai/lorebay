@@ -279,7 +279,7 @@ export function ChangeActions({
   const progress = (
     <span
       className={
-        dialog ? css.dialogProgress : (progressClassName ?? css.evidence)
+        dialog ? css.dialogProgress : (progressClassName ?? css.rowProgress)
       }
       id={progressId}
       aria-live="polite"
@@ -292,13 +292,14 @@ export function ChangeActions({
       })}
     </span>
   );
-  return (
+  // A shared row holds only buttons, so its progress stands above it.
+  const above = !dialog && !className;
+  const row = (
     <ActionRow
       className={className}
       dialog={dialog}
       dialogShell={dialogShell}
       dialogCancel={dialogCancel}
-      data-stacked={actionSize === "touch" || undefined}
     >
       {dialog && progress}
       {(ready || !viewedAll || canReviewMore) && (
@@ -333,7 +334,15 @@ export function ChangeActions({
             : t("web.requests.knowledgeReview.nextChange")}
         </Button>
       )}
-      {!dialog && progress}
+      {!dialog && !above && progress}
     </ActionRow>
+  );
+  return above ? (
+    <>
+      {progress}
+      {row}
+    </>
+  ) : (
+    row
   );
 }
