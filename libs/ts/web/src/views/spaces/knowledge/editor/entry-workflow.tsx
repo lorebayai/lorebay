@@ -77,8 +77,10 @@ export interface EntryVersion {
   draft?: Draft;
   person: string;
   date: string;
-  kind: "approved" | "written" | "removed" | "restored" | "voided" | "erased";
+  kind: "approved" | "written" | "removed" | "restored" | "erased";
   from?: number;
+  takenBack?: { version: number; person: string };
+  mayTakeBack?: boolean;
   /** Who wrote an approved version; unset when no one did. */
   writer?: { name: string; forWhom?: string };
   /** How an approval was given; unset when unknown. */
@@ -93,24 +95,26 @@ export type EntryDialog =
   | "discard"
   | "remove"
   | "restore"
-  | "not-me"
   | "erase"
   | "erase-version"
   | "erase-proposal";
 
+export type EntryHistoryDialog = EntryDialog | "not-me";
+
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function versionWords(t: Translate, revision: EntryVersion) {
+  if (revision.takenBack) {
+    return t("web.library.history.voidedBy", {
+      person: isolate(revision.takenBack.person),
+      from: revision.takenBack.version,
+    });
+  }
   switch (revision.kind) {
     case "removed":
       return t("web.library.history.removed");
     case "restored":
       return t("web.library.history.restoredBy", {
-        person: isolate(revision.person),
-        from: revision.from ?? "",
-      });
-    case "voided":
-      return t("web.library.history.voidedBy", {
         person: isolate(revision.person),
         from: revision.from ?? "",
       });
@@ -158,9 +162,12 @@ export function historyActionsFor(
   canRestore: boolean,
   canVoid: (version: EntryVersion) => boolean,
 ) {
-  if (!version?.draft || version.kind === "erased") return undefined;
+  if (!version) return undefined;
   const restore =
-    canRestore && (version.n !== currentVersion || version.kind === "removed");
+    Boolean(version.draft) &&
+    version.kind !== "erased" &&
+    canRestore &&
+    (version.n !== currentVersion || version.kind === "removed");
   const takeBack = canVoid(version);
   return restore || takeBack ? { restore, takeBack } : undefined;
 }
@@ -171,7 +178,7 @@ export type EntryHistoryActionsProps = {
   takeBack?: boolean;
   asProposal: boolean;
   disabled?: boolean;
-  onDialog: (dialog: EntryDialog) => void;
+  onDialog: (dialog: EntryHistoryDialog) => void;
 };
 
 export function EntryHistoryActions({
@@ -210,7 +217,6 @@ export function EntryHistoryActions({
           size={size}
           variant="secondary"
           data-confirm="not-me"
-          disabled={disabled}
           onClick={() => {
             onDialog("not-me");
           }}
@@ -251,7 +257,7 @@ export type EntryHistoryProps = SceneNavigation & {
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   onSelect: (n: number) => void;
   onBack: () => void;
-  onDialog: (dialog: EntryDialog) => void;
+  onDialog: (dialog: EntryHistoryDialog) => void;
 };
 
 export function EntryHistory({
@@ -406,7 +412,7 @@ export function EntryHistory({
                       chosen,
                       current?.n,
                       canRestore && canWrite,
-                      (version) => canWrite && canVoid(version),
+                      canVoid,
                     )}
                     phone={false}
                     {...{ asProposal, disabled, onDialog }}
@@ -786,7 +792,6 @@ export type EntryConfirmationProps = SceneNavigation & {
   contributor: boolean;
   pathTaken?: boolean;
   pathConflict?: (name: string) => boolean;
-  relayedHasLater?: boolean;
   ruleLimit: { used: number; max: number };
   recordId: string;
   revision: string | number;
@@ -823,7 +828,6 @@ export function EntryConfirmation({
   contributor,
   pathTaken,
   pathConflict,
-  relayedHasLater,
   ruleLimit,
   onClose,
   onConfirm,
@@ -853,8 +857,7 @@ export function EntryConfirmation({
     dialog === "erase" ||
     dialog === "erase-version" ||
     dialog === "erase-proposal";
-  const versionAction =
-    dialog === "erase-version" || dialog === "restore" || dialog === "not-me";
+  const versionAction = dialog === "erase-version" || dialog === "restore";
   const allowed =
     (dialog === "discard" ||
       navigation.permissions?.has("write_content") === true) &&
@@ -1033,7 +1036,6 @@ export function EntryConfirmation({
 
   const publishing = dialog === "publish";
   const restoring = dialog === "restore";
-  const takingBack = dialog === "not-me";
   const target = restoring ? (version?.draft ?? draft) : draft;
   const impact = ruleImpact(
     t,
@@ -1045,13 +1047,9 @@ export function EntryConfirmation({
   );
   const normalizedPath = path.trim();
   const collision = Boolean(pathTaken && pathConflict?.(normalizedPath));
-  let title = t("web.library.confirm.notMeTitle");
-  let description: ReactNode = relayedHasLater
-    ? t("web.library.confirm.notMeDescriptionLater")
-    : t("web.library.confirm.notMeDescriptionRestore", {
-        version: (version?.n ?? 2) - 1,
-      });
-  let verb = t("web.library.confirm.notMeVerb");
+  let title = t("web.library.confirm.publishTitle");
+  let description: ReactNode = t("web.library.confirm.publishDescription");
+  let verb = t("web.library.confirm.publish");
   if (publishing) {
     title = contributor
       ? t("web.library.confirm.askApprovalTitle")
@@ -1093,12 +1091,12 @@ export function EntryConfirmation({
   );
   const decide = (
     <Button
-      variant={takingBack ? "secondary" : "primary"}
+      variant="primary"
       data-decision=""
       size={size}
       disabled={
         cannotSubmit ||
-        (!takingBack && Boolean(impact.restriction)) ||
+        Boolean(impact.restriction) ||
         Boolean(pathTaken && (!normalizedPath || collision))
       }
       type="submit"
@@ -1124,10 +1122,7 @@ export function EntryConfirmation({
       className={css.confirmationForm}
       onSubmit={(event) => {
         event.preventDefault();
-        if (
-          (!takingBack && impact.restriction) ||
-          (pathTaken && (!normalizedPath || collision))
-        )
+        if (impact.restriction || (pathTaken && (!normalizedPath || collision)))
           return;
         confirm(normalizedPath || undefined);
       }}
@@ -1139,12 +1134,6 @@ export function EntryConfirmation({
           </b>
           <p dir="auto">{target.summary}</p>
         </div>
-      )}
-      {takingBack && version?.relayedBy && version.reply && (
-        <p className={css.byline}>
-          <Agent name={version.relayedBy} label />
-          <q>{version.reply}</q>
-        </p>
       )}
       {pathTaken && (
         <Field className={css.rename}>
@@ -1187,10 +1176,10 @@ export function EntryConfirmation({
           ]}
         />
       )}
-      {!takingBack && ruleLimit.max > 0 && (base.rule || target.rule) && (
+      {ruleLimit.max > 0 && (base.rule || target.rule) && (
         <p dir="auto">{impact.text}</p>
       )}
-      {!takingBack && target.attachment && (
+      {target.attachment && (
         <p>
           {t.rich("web.library.confirm.attaches", {
             name: target.attachment,
@@ -1198,7 +1187,7 @@ export function EntryConfirmation({
           })}
         </p>
       )}
-      {!takingBack && contributor && (
+      {contributor && (
         <EntryFold title={t("web.library.confirm.previewAsApproved")}>
           <MarkdownView markdown={target.body} entries={entryLinks} />
         </EntryFold>

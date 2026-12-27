@@ -1272,10 +1272,7 @@ fn record_verdict_event(
     if let Some(record) = reference.record.as_mut() {
         record.key = Some(format_key(KeyKind::Task, task.number));
     }
-    let mut recipients = vec![result_row.person_id];
-    if is_relay && !recipients.contains(&verdict.decided_by) {
-        recipients.push(verdict.decided_by);
-    }
+    let recipients = vec![result_row.person_id];
     let mut metadata = BTreeMap::from([
         ("before".into(), json!(result_row.review_state)),
         ("after".into(), json!(verdict.verdict)),
@@ -1290,6 +1287,7 @@ fn record_verdict_event(
         metadata.insert("request".into(), json!(request_id));
     }
     if is_relay {
+        metadata.insert("recorded_for".into(), json!(verdict.decided_by));
         if let Some(agent_id) = caller.agent_id() {
             metadata.insert("relay_agent".into(), json!(agent_id));
         }

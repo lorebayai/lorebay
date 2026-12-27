@@ -272,37 +272,33 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         </code>
       </div>
     );
+    const question = interaction.ask && (
+      <p className={styles.question}>
+        {t("ui.account.secretOnceField.closeQuestion")}
+      </p>
+    );
     const actions = open && token && (
       <>
-        {interaction.ask && (
-          <p className={styles.question}>
-            {t("ui.account.secretOnceField.closeQuestion")}
-          </p>
-        )}
-        <ClipboardCompletion value={finishClipboardCopy}>
-          <CopyButton
-            key={token.id}
-            ref={interaction.ask ? copyAndClose : firstCopy}
-            variant="primary"
-            size="page-action"
-            text={token.value}
-            label={
-              interaction.ask
-                ? t("ui.account.secretOnceField.copyAndClose")
-                : t("ui.account.secretOnceField.copy")
+        <CopyButton
+          key={token.id}
+          ref={interaction.ask ? copyAndClose : firstCopy}
+          variant="primary"
+          size="page-action"
+          text={token.value}
+          label={
+            interaction.ask
+              ? t("ui.account.secretOnceField.copyAndClose")
+              : t("ui.account.secretOnceField.copy")
+          }
+          selectionRef={selection}
+          persistFailure
+          onClick={(event) => {
+            if (!startTokenCopy(interaction.ask ? "copy-and-close" : "copy")) {
+              event.preventDefault();
             }
-            selectionRef={selection}
-            persistFailure
-            onClick={(event) => {
-              if (
-                !startTokenCopy(interaction.ask ? "copy-and-close" : "copy")
-              ) {
-                event.preventDefault();
-              }
-            }}
-            onResult={finishTokenCopy}
-          />
-        </ClipboardCompletion>
+          }}
+          onResult={finishTokenCopy}
+        />
         <Button
           size="page-action"
           variant="ghost"
@@ -334,15 +330,19 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
               ) : undefined
             }
             aria-describedby={descriptionId}
+            initialFocus={() => firstCopy.current}
             finalFocus={focus}
           >
             <div className={styles.tokenSheetBody}>
               {status}
               {value}
             </div>
-            <div className={styles.footer} data-sheet="">
-              {actions}
-            </div>
+            {question}
+            <ClipboardCompletion value={finishClipboardCopy}>
+              <DialogFooter className={styles.footer} data-sheet="">
+                {actions}
+              </DialogFooter>
+            </ClipboardCompletion>
           </PhoneSheetContent>
         </PhoneSheet>
       );
@@ -362,6 +362,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         <DialogContent
           className={styles.dialog}
           data-token-receipt=""
+          initialFocus={() => firstCopy.current}
           finalFocus={focus}
           aria-describedby={descriptionId}
         >
@@ -379,7 +380,10 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
             {status}
             {value}
           </DialogBody>
-          <div className={styles.footer}>{actions}</div>
+          {question}
+          <ClipboardCompletion value={finishClipboardCopy}>
+            <DialogFooter className={styles.footer}>{actions}</DialogFooter>
+          </ClipboardCompletion>
         </DialogContent>
       </Dialog>
     );
@@ -632,24 +636,16 @@ function BackupCodes({
   );
 
   const acknowledgement = (
-    <>
-      {!setup && !saved && (
-        <p className={styles.reason} id={lockId}>
-          <Icon icon={Lock} />
-          <span>{t("ui.account.secretOnceField.saveFirst")}</span>
-        </p>
-      )}
-      <Button
-        variant="primary"
-        size={setup ? "page-action" : sheet ? "touch" : "md"}
-        disabled={!codes || (!setup && !saved)}
-        focusableWhenDisabled={!setup}
-        aria-describedby={setup || saved ? undefined : lockId}
-        onClick={onAcknowledge}
-      >
-        {t("ui.account.secretOnceField.saved")}
-      </Button>
-    </>
+    <Button
+      variant="primary"
+      size={setup ? "page-action" : sheet ? "touch" : "md"}
+      disabled={!codes || (!setup && !saved)}
+      focusableWhenDisabled={!setup}
+      aria-describedby={setup || saved ? undefined : lockId}
+      onClick={onAcknowledge}
+    >
+      {t("ui.account.secretOnceField.saved")}
+    </Button>
   );
 
   if (setup) {
@@ -677,7 +673,13 @@ function BackupCodes({
       data-variant={sheet ? "sheet" : "dialog"}
     >
       {contents}
-      <div className={styles.footer}>{acknowledgement}</div>
+      {!saved && (
+        <p className={styles.reason} id={lockId}>
+          <Icon icon={Lock} />
+          <span>{t("ui.account.secretOnceField.saveFirst")}</span>
+        </p>
+      )}
+      <DialogFooter className={styles.footer}>{acknowledgement}</DialogFooter>
     </div>
   );
 }

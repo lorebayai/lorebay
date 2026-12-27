@@ -295,7 +295,8 @@ export function TaskClient({
         })
       : undefined;
   const permissions = scene.navigation.permissions;
-  const writable = permissions?.has("write_content") ?? false;
+  const writable =
+    !space.closed && (permissions?.has("write_content") ?? false);
   const canAct = writable && canActInSpace(space);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canAdd =
@@ -319,7 +320,7 @@ export function TaskClient({
     canAdd,
     onRefresh: refresh,
   });
-  const offer = useTaskOffer(source, refresh);
+  const offer = useTaskOffer(source, refresh, canAct);
   const allowCheck =
     writable &&
     reader !== undefined &&
@@ -394,10 +395,15 @@ export function TaskClient({
     }
     return items;
   }, [t, task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
-  const cancel = useTaskCancel(source, canCancel, (canceled) => {
-    if (canceled) setAnswered(canceled);
-    refresh();
-  });
+  const cancel = useTaskCancel(
+    source,
+    canCancel,
+    Boolean(space.closed),
+    (canceled) => {
+      if (canceled) setAnswered(canceled);
+      refresh();
+    },
+  );
   const filing = useTaskFiling(source, canFile, (updated) => {
     if (updated) {
       setGoalOverride({
@@ -594,7 +600,7 @@ export function TaskClient({
     task.agent_id !== null &&
     isTaskSponsor(task, reader);
   const activeVerdictNotMe =
-    verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
+    writable && verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
       ? verdictNotMe
       : undefined;
   const notMeTarget = activeVerdictNotMe
@@ -844,7 +850,8 @@ export function TaskClient({
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
-        canCancelTask={canCancel || cancel.held}
+        readOnly={Boolean(space.closed)}
+        canCancelTask={canCancel || (!space.closed && cancel.held)}
         offer={{
           ...offer,
           people: offerPeople,
@@ -978,10 +985,11 @@ export function TaskClient({
       <FocusedRequestClient
         variant="drawer"
         model={focusedRequest}
+        closed={space.closed}
         navigation={navigation}
         phone={phone}
       />
-      {notMePreview && (
+      {activeVerdictNotMe && notMePreview && (
         <TakeBackDialog
           effects={notMePreview.items.filter(
             (item): item is string => typeof item === "string",

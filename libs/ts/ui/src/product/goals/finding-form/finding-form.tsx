@@ -25,6 +25,7 @@ import {
   DialogBackdrop,
   DialogClose,
   DialogContent,
+  DialogFooter,
   DialogDescription,
   DialogTitle,
 } from "../../../primitives/dialog";
@@ -773,10 +774,10 @@ function FindingFormForCheck({
           {variant === "dialog" ? (
             <>
               {reasons}
-              <div className={styles.dialogButtons}>
+              <DialogFooter className={styles.dialogButtons}>
                 {cancelAction}
                 {saveAction}
-              </div>
+              </DialogFooter>
             </>
           ) : (
             <>

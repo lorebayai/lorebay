@@ -35,7 +35,18 @@ pub async fn approve_host_request(
     let space = row.space_id.map(|id| id.to_string());
     let id = row.id.to_string();
     match (row.status.as_str(), row.decided_by) {
-        ("pending", _) => resolve(write, tenant, row, (reason.code, words)).await?,
+        ("pending", _) => {
+            resolve(
+                write,
+                tenant,
+                row,
+                (
+                    reason.code,
+                    words.message(write.handle().catalogs()).english(),
+                ),
+            )
+            .await?
+        }
         // Only the server's own approval resolves such a request with no decider.
         ("resolved", None) => write.finish_without_record(),
         ("resolved", Some(_)) => {

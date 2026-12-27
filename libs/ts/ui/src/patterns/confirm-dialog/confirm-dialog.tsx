@@ -34,6 +34,7 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -444,7 +445,6 @@ function ConfirmDialogBody(
   const cancelDisabled = confirmLoading === true;
   const cancelAction = (
     <Close
-      key="cancel"
       data-confirm-cancel=""
       {...(cancelDisabled
         ? { "aria-disabled": true, "data-disabled": "" }
@@ -452,21 +452,13 @@ function ConfirmDialogBody(
       onClick={(event) => {
         if (cancelDisabled) event.preventDefault();
       }}
-      render={
-        <Button
-          size="page-action"
-          variant={
-            props.layout === "membership-departure" ? "ghost" : "secondary"
-          }
-        />
-      }
+      render={<Button size="page-action" variant="secondary" />}
     >
       {cancelLabel}
     </Close>
   );
   const confirmAction = (
     <Close
-      key="confirm"
       {...(blocked ? { "aria-disabled": true, "data-blocked": "" } : undefined)}
       value="confirm"
       action={onConfirm}
@@ -624,15 +616,14 @@ function ConfirmDialogBody(
         )}
         {children}
       </div>
-      <div
+      <DialogFooter
         className={styles.actions}
-        data-stacked={stacked || undefined}
+        data-column={stacked || undefined}
         data-drawer-no-drag=""
       >
-        {stacked
-          ? [confirmAction, cancelAction]
-          : [cancelAction, confirmAction]}
-      </div>
+        {cancelAction}
+        {confirmAction}
+      </DialogFooter>
     </>
   );
 }
