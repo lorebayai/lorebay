@@ -13,7 +13,7 @@ use crate::erasure::{RowScopes, deleted_scopes};
 use crate::preferences::preferences_for_accounts;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
-use crate::types::{WAITING_KEY, is_question, is_waiting_question};
+use crate::types::{DECISIONS_RECORDED_TYPE_KEY, WAITING_KEY, is_question, is_waiting_question};
 use crate::zone::read_time_zones;
 use crate::{
     EmailPace, EmailSettings, IdenticalAsk, NotificationPreferences, NotificationType,
@@ -22,7 +22,7 @@ use crate::{
 
 use super::effects::{DeliveryEffects, Destination};
 use super::projection::Projection;
-use super::{PROFILE_CHANGE, PreparedUpdate, Recipient, Recipients};
+use super::{PROFILE_CHANGE, PreparedUpdate, PreparedView, Recipient, Recipients, View};
 
 pub(super) async fn prepare(
     database: &Database,
@@ -38,26 +38,7 @@ pub(super) async fn prepare(
     let accounts_by_tenant = tenant_accounts(directory, &updates, events).await?;
     let profiles = profile_accounts(events, &accounts_by_tenant);
     let mut lookups = RecipientLookups::new(database, profiles.values().copied()).await?;
-    let mut by_event = HashMap::new();
-    // Core reads continuations and parked replays on their own, with a fresh allowance.
-    let mut budget = FAN_OUT_PART;
-    for (event, notice, projection, delivery) in updates {
-        let recipients = event_recipients(event, notice, &delivery, &accounts_by_tenant)?;
-        // Core only stops the write on Part, which needs an advancing recipient cursor.
-        let part_limit = budget.max(1);
-        budget = budget.saturating_sub(recipients.len());
-        lookups.add(event, notice, &recipients, &delivery);
-        by_event.insert(
-            event.id,
-            PreparedUpdate {
-                projection,
-                delivery,
-                recipients,
-                part_limit,
-                identical: HashSet::new(),
-            },
-        );
-    }
+    let mut by_event = prepare_updates(updates, registry, &mut lookups, &accounts_by_tenant)?;
 
     let deleting = read_deleting(database, directory, lookups.accounts).await?;
     apply_namespaces(directory, &lookups.personal, &mut by_event, &deleting).await?;
@@ -87,6 +68,43 @@ pub(super) async fn prepare(
         preferences,
         zones,
     })
+}
+
+fn prepare_updates(
+    updates: Vec<PreparedMoment<'_>>,
+    registry: &TypeRegistry,
+    lookups: &mut RecipientLookups,
+    accounts: &HashMap<Uuid, HashMap<Uuid, Uuid>>,
+) -> Result<HashMap<Uuid, PreparedUpdate>> {
+    let mut by_event = HashMap::new();
+    // Core reads continuations and parked replays on their own, with a fresh allowance.
+    let mut budget = FAN_OUT_PART;
+    for (event, mut update) in updates {
+        let recipients = event_recipients(event, registry, &update, accounts)?;
+        // Core only stops the write on Part, which needs an advancing recipient cursor.
+        let part_limit = budget.max(1);
+        budget = budget.saturating_sub(recipients.len());
+        for view in update.views() {
+            let notice = registry
+                .get(&view.projection.type_key)
+                .context("missing prepared type")?;
+            let own: Vec<_> = recipients
+                .iter()
+                .filter(|recipient| {
+                    update
+                        .view(recipient)
+                        .is_some_and(|own| own.projection.type_key == view.projection.type_key)
+                })
+                .copied()
+                .collect();
+            lookups.add(event, notice, &own, &view.delivery);
+        }
+        update.recipients = recipients;
+        update.part_limit = part_limit;
+        by_event.insert(event.id, update);
+    }
+
+    Ok(by_event)
 }
 
 struct RecipientLookups {
@@ -139,14 +157,40 @@ impl RecipientLookups {
     }
 }
 
-type PreparedMoment<'a> = (&'a Event, &'a NotificationType, Projection, DeliveryEffects);
+type PreparedMoment<'a> = (&'a Event, PreparedUpdate);
 
 fn prepare_projection<'a>(
-    registry: &'a TypeRegistry,
+    registry: &TypeRegistry,
     settings: &PipelineSettings,
     event: &'a Event,
 ) -> Option<PreparedMoment<'a>> {
-    let notice = registry.types_for(&event.kind, event.schema_version)?;
+    let primary = registry
+        .types_for(&event.kind, event.schema_version)
+        .and_then(|notice| prepare_view(notice, settings, event));
+    let relayed = recorded_for(event).and_then(|person| {
+        let notice = registry.get(DECISIONS_RECORDED_TYPE_KEY)?;
+        Some((prepare_view(notice, settings, event)?, person))
+    });
+    if primary.is_none() && relayed.is_none() {
+        return None;
+    }
+    Some((
+        event,
+        PreparedUpdate {
+            primary,
+            relayed,
+            recipients: Vec::new(),
+            part_limit: 0,
+            identical: HashSet::new(),
+        },
+    ))
+}
+
+fn prepare_view(
+    notice: &NotificationType,
+    settings: &PipelineSettings,
+    event: &Event,
+) -> Option<PreparedView> {
     if notice
         .surface
         .is_some_and(|surface| !(settings.released)(surface))
@@ -158,7 +202,14 @@ fn prepare_projection<'a>(
     if policy.update_kind.is_none() && delivery.pace.is_none() && !delivery.relay.enabled() {
         return None;
     }
-    Some((event, notice, projection, delivery))
+    Some(PreparedView {
+        projection,
+        delivery,
+    })
+}
+
+fn recorded_for(event: &Event) -> Option<Uuid> {
+    event.metadata.get("recorded_for")?.as_str()?.parse().ok()
 }
 
 async fn tenant_accounts(
@@ -167,15 +218,18 @@ async fn tenant_accounts(
     events: &[Event],
 ) -> Result<HashMap<Uuid, HashMap<Uuid, Uuid>>> {
     let mut requested = BTreeMap::<_, BTreeSet<_>>::new();
-    for (event, _, _, delivery) in updates {
+    for (event, update) in updates {
         if let Some(tenant_id) = event.tenant_id
-            && !delivery.addressed()
-            && !event.recipients.is_empty()
+            && update.views().any(|view| !view.delivery.addressed())
+            && (!event.recipients.is_empty() || update.relayed.is_some())
         {
-            requested
-                .entry(tenant_id)
-                .or_default()
-                .extend(event.recipients.iter().copied());
+            requested.entry(tenant_id).or_default().extend(
+                event
+                    .recipients
+                    .iter()
+                    .copied()
+                    .chain(update.relayed.as_ref().map(|(_, person)| *person)),
+            );
         }
     }
     for (tenant, person) in events.iter().filter_map(profile_person) {
@@ -216,6 +270,38 @@ fn profile_accounts(
 }
 
 fn event_recipients(
+    event: &Event,
+    registry: &TypeRegistry,
+    update: &PreparedUpdate,
+    by_tenant: &HashMap<Uuid, HashMap<Uuid, Uuid>>,
+) -> Result<Vec<Recipient>> {
+    let mut recipients = if let Some(view) = &update.primary {
+        let notice = registry
+            .get(&view.projection.type_key)
+            .context("missing primary type")?;
+        primary_recipients(event, notice, &view.delivery, by_tenant)?
+    } else {
+        Vec::new()
+    };
+    if let Some((_, person)) = &update.relayed {
+        recipients.retain(|recipient| recipient.person_id != Some(*person));
+        if let Some(account) = event
+            .tenant_id
+            .and_then(|tenant| by_tenant.get(&tenant))
+            .and_then(|accounts| accounts.get(person))
+        {
+            let mut relayed =
+                recipient(event, DECISIONS_RECORDED_TYPE_KEY, *account, Some(*person));
+            relayed.view = View::Relayed;
+            recipients.push(relayed);
+        }
+    }
+    recipients.sort_unstable_by_key(|recipient| (recipient.id, recipient.person_id));
+    recipients.dedup_by_key(|recipient| recipient.id);
+    Ok(recipients)
+}
+
+fn primary_recipients(
     event: &Event,
     notice: &NotificationType,
     delivery: &DeliveryEffects,
@@ -278,6 +364,7 @@ fn recipient(event: &Event, type_key: &str, id: Uuid, person_id: Option<Uuid>) -
         tenant_id: event.tenant_id,
         person_id,
         personal: None,
+        view: View::Primary,
     }
 }
 
@@ -302,7 +389,11 @@ async fn apply_namespaces(
         let update = updates
             .get_mut(event_id)
             .context("missing prepared Personal update")?;
-        for recipient in &mut update.recipients {
+        for recipient in update
+            .recipients
+            .iter_mut()
+            .filter(|recipient| recipient.view == View::Primary)
+        {
             recipient.personal = namespaces.get(&recipient.id).copied();
             if recipient.personal.is_none() && !deleting.contains(&recipient.id) {
                 return Err(HandlerFailure {
@@ -324,13 +415,20 @@ async fn read_addresses(
     deleting: &HashSet<Uuid>,
 ) -> Result<()> {
     for event in events {
-        if let Some(update) = updates.get_mut(&event.id) {
-            classify_destination(event, update, deleting);
+        if let Some(update) = updates.get_mut(&event.id)
+            && let Some(view) = &mut update.primary
+        {
+            classify_destination(event, view, &update.recipients, deleting);
         }
     }
     let ids = updates
         .iter()
-        .filter(|(_, update)| update.delivery.destination == Destination::Previous)
+        .filter(|(_, update)| {
+            update
+                .primary
+                .as_ref()
+                .is_some_and(|view| view.delivery.destination == Destination::Previous)
+        })
         .map(|(id, _)| *id)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -343,6 +441,7 @@ async fn read_addresses(
     for event in events {
         let Some(update) = updates
             .get_mut(&event.id)
+            .and_then(|update| update.primary.as_mut())
             .filter(|update| update.delivery.pace.is_some())
         else {
             continue;
@@ -361,12 +460,16 @@ async fn read_addresses(
     Ok(())
 }
 
-fn classify_destination(event: &Event, update: &mut PreparedUpdate, deleting: &HashSet<Uuid>) {
+fn classify_destination(
+    event: &Event,
+    update: &mut PreparedView,
+    recipients: &[Recipient],
+    deleting: &HashSet<Uuid>,
+) {
     if event.kind != EMAIL_CHANGED
         || update.delivery.pace.is_none()
         || update.delivery.addressed()
-        || update
-            .recipients
+        || recipients
             .iter()
             .all(|recipient| deleting.contains(&recipient.id))
     {
@@ -433,16 +536,20 @@ fn batched_questions(
 ) -> Vec<Question> {
     events
         .iter()
-        .filter_map(|event| Some((event, updates.get(&event.id)?)))
-        .filter(|(_, update)| {
+        .filter_map(|event| {
+            let update = updates.get(&event.id)?;
+            Some((event, update, update.primary.as_ref()?))
+        })
+        .filter(|(_, _, update)| {
             update.delivery.pace == Some(EmailPace::Batched)
                 && is_waiting_question(&update.projection.type_key, &update.projection.fields)
                 && update.projection.occurred_at + skipped.emails.give_up_after() > skipped.now
         })
-        .flat_map(|(event, update)| {
+        .flat_map(|(event, prepared, update)| {
             let request_id = update.projection.record_id;
-            let recipients = update.recipients.iter().filter(|recipient| {
-                !skipped.deleting.contains(&recipient.id)
+            let recipients = prepared.recipients.iter().filter(|recipient| {
+                recipient.view == View::Primary
+                    && !skipped.deleting.contains(&recipient.id)
                     && update.delivery.opted_in(recipient.id, skipped.preferences)
             });
             recipients.filter_map(move |recipient| {

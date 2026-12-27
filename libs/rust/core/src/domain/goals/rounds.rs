@@ -97,7 +97,21 @@ pub async fn add_round(
     .await?;
     mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
-    let updated = update_goal(write, &row, Some(&pursuit.row), now).await?;
+    // Refresh once after both inputs so one round emits only one crossing line.
+    let updated = match input.spend {
+        Some(spend) => {
+            super::spend::record(
+                write,
+                caller,
+                &row,
+                spend,
+                super::spend::SpendSource::Round(round.id),
+            )
+            .await?
+            .1
+        }
+        None => update_goal(write, &row, Some(&pursuit.row), now).await?,
+    };
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
     let at = (write.transaction(), write.state());
     let rendered = recorded_many(at, caller, updated, &space, findings).await?;

@@ -109,6 +109,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_goal_plan_milestone",
     "space_goal_plan_milestone_check",
     "space_goal_round",
+    "space_goal_spend_report",
     "space_goal_round_decision",
     "space_goal_round_found",
     "space_goal_verifier",

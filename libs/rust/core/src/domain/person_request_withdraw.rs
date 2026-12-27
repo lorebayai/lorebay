@@ -15,7 +15,7 @@ use super::person_request_events::request_event_metadata;
 use super::person_requests::{is_asking_agent, person_request_result, unknown_request};
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::{request_name, withdrawal_reason};
-use super::request_ask::{clean_text, invalid};
+use super::request_ask::invalid;
 use super::request_decide::{
     HoldAction, close_sibling_join_requests, event_parts, lock_attached_join_spaces,
     lock_request_in_tenant, open_request_spaces, recheck_attached_join_spaces, settle_or_take_back,
@@ -24,10 +24,7 @@ use super::request_routing::lock_held_void_entries;
 use super::space_access::{READ_ROLES, check_active_person, check_space_membership, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
-use super::{
-    PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest, PersonRequestError, SpaceAccessError,
-    lock_tenant_for_write,
-};
+use super::{PersonRequest, PersonRequestError, SpaceAccessError, lock_tenant_for_write};
 use crate::entity::{space_knowledge_proposal as proposal, space_person_request as request};
 use crate::events::{REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_WITHDRAWN};
 use crate::messages;
@@ -38,8 +35,8 @@ use crate::repository::{
     PersonRequestRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, EventKind, LibraryState, OperationHandle, SpaceEntry, TargetKind,
-    TextSanitizer, Write, WriteOperation,
+    CallTarget, Caller, EventKind, LibraryState, OperationHandle, SpaceEntry, StoredReason,
+    TargetKind, Write, WriteOperation, host_reason_values,
 };
 
 /// The member-removed cause of a join a Host held until its request was withdrawn.
@@ -48,7 +45,7 @@ pub(super) const JOIN_WITHDRAWN_CAUSE: &str = "join_withdrawn";
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostReason {
     pub code: &'static str,
-    pub words: String,
+    pub words: Message,
 }
 
 /// What a server does to a Host kind's request.
@@ -70,13 +67,6 @@ impl HostDecision {
                 message!(messages, "core-validation-failed-host-withdrawal"),
             )),
             Self::Approval | Self::Withdrawal => Ok(()),
-        }
-    }
-
-    fn location(self) -> &'static str {
-        match self {
-            Self::Approval => "host approval",
-            Self::Withdrawal => "host withdrawal",
         }
     }
 
@@ -151,7 +141,7 @@ pub(super) async fn prepare_host_decision(
     request: Uuid,
     reason: &HostReason,
     decision: HostDecision,
-) -> Result<(String, request::Model), PersonRequestError> {
+) -> Result<(StoredReason, request::Model), PersonRequestError> {
     write.begin_server_operation_as(decision.operation())?;
     if !valid_host_reason_code(reason.code) {
         return Err(invalid(
@@ -159,15 +149,12 @@ pub(super) async fn prepare_host_decision(
             message!(messages, "core-validation-failed-host-reason-code"),
         ));
     }
-    let mut sanitizer = TextSanitizer::new();
-    let mut words = reason.words.clone();
-    clean_text(
-        &mut sanitizer,
-        &mut words,
-        decision.location(),
-        "words",
-        PERSON_REQUEST_REASON_MAX_CHARACTERS,
-    )?;
+    let values = host_reason_values(write.handle().catalogs(), reason.code, &reason.words)
+        .ok_or_else(|| anyhow::anyhow!("Unregistered Host reason: {}", reason.code))?;
+    let words = StoredReason::Coded {
+        code: reason.code.into(),
+        values,
+    };
     lock_tenant_for_write(write.transaction(), tenant)
         .await
         .map_err(|err| unknown_request(SpaceAccessError::from(err).into()))?;
@@ -195,7 +182,7 @@ pub(super) fn apply_withdrawal<'a>(
     write: &'a mut Write<'_>,
     tenant: &'a str,
     row: request::Model,
-    (code, words, actor): (&'a str, &'a str, Option<Uuid>),
+    (code, words, actor): (&'a str, &'a StoredReason, Option<Uuid>),
     now: chrono::DateTime<Utc>,
 ) -> BoxFuture<'a, Result<request::Model, PersonRequestError>> {
     async move {
@@ -204,7 +191,10 @@ pub(super) fn apply_withdrawal<'a>(
         let mut updated = row.clone().into_active_model();
         updated.status = Set("withdrawn".into());
         updated.cause = Set(Some(code.into()));
-        updated.reason = Set(Some(words.into()));
+        let (words, reason_code, values) = words.columns();
+        updated.reason = Set(words);
+        updated.reason_code = Set(reason_code);
+        updated.reason_values = Set(values);
         updated.open_task_id = Set(None);
         updated.waits_on = Set(None);
         updated.decided_by = Set(actor);
@@ -453,11 +443,9 @@ pub(super) async fn withdrawn_error(
         .as_ref()
         .unwrap_or(&request.details.requested_by);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
-    let task_key = request.details.task.as_ref().map(|task| task.key.as_str());
     let detail = withdrawn_receipt(
         parent,
         write.handle().catalogs(),
-        task_key,
         (actor, at.with_timezone(&Utc)),
     );
     Ok(PersonRequestError::Withdrawn(detail))
@@ -466,7 +454,6 @@ pub(super) async fn withdrawn_error(
 fn withdrawn_receipt(
     parent: &request::Model,
     catalogs: &lorebay_messages::Catalogs,
-    task_key: Option<&str>,
     (actor, at): (&str, DateTime<Utc>),
 ) -> Message {
     let name = request_name(parent);
@@ -484,22 +471,28 @@ fn withdrawn_receipt(
         zone: None,
         style: TimeStyle::Time,
     };
-    let ended = task_key
-        .filter(|_| parent.reason.is_none() && parent.cause.as_deref() == Some("task_ended"));
-    if let Some(task) = ended {
-        return message!(
-            messages,
-            "request-already-withdrawn-task-ended",
-            request = label("the-start"),
-            task = Value::Text(task.to_owned())
-        );
-    }
-    if let Some(reason) = withdrawal_reason(parent, catalogs, task_key) {
+    if let Some(reason) = withdrawal_reason(parent, catalogs) {
+        if reason.english().ends_with(['.', '!', '?']) {
+            message!(
+                messages,
+                "request-already-withdrawn-reason",
+                request = label("the-start"),
+                reason = Value::Message(reason)
+            )
+        } else {
+            message!(
+                messages,
+                "request-already-withdrawn-reason-period",
+                request = label("the-start"),
+                reason = Value::Message(reason)
+            )
+        }
+    } else if let Some(cause) = parent.cause.as_deref() {
         message!(
             messages,
-            "request-already-withdrawn-reason",
+            "request-already-withdrawn-reason-period",
             request = label("the-start"),
-            reason = Value::Text(reason)
+            reason = Value::Text(cause.replace('_', " "))
         )
     } else if parent.status == "withdrawn" && parent.decided_by.is_none() {
         // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.

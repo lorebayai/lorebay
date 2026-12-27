@@ -4,7 +4,7 @@ import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { type ExportRecord } from "../../api/exports";
-import { getJoinPrompt } from "../../api/space-settings";
+import { getJoinPrompt, writesClosed } from "../../api/space-settings";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { getConfig } from "../../server/config";
@@ -47,7 +47,7 @@ async function readSettings(
   page: Awaited<ReturnType<typeof readSpacePage>>,
 ) {
   const [joinPrompt, discovery, timeZone, initialExport] = await Promise.all([
-    page.space.state === "archived"
+    writesClosed(page.space) === "archived"
       ? null
       : call(getJoinPrompt, {
           namespace: page.namespace.slug,
@@ -150,8 +150,6 @@ async function SpaceSettingsPage({
           state: space.state,
           held: space.held ?? false,
           hold: space.hold ?? null,
-          archivedBy: space.archived_by ?? null,
-          archivedAt: space.archived_at ?? null,
           agentOk: space.agent_ok ?? false,
           agentRole: space.agent_role === "viewer" ? "viewer" : "contributor",
         }}

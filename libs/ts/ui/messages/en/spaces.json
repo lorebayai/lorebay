@@ -42,6 +42,7 @@
   },
   "directory": {
     "private": "Private",
+    "archived": "Archived",
     "archivedBy": "Archived by",
     "peopleInSpace": "People in {space}",
     "personCount": "{count, plural, one {# person} other {# people}}",

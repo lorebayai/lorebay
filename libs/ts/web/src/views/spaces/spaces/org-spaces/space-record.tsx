@@ -55,7 +55,7 @@ export function SpaceRecord({
   origin: RefObject<HTMLElement | null>;
 }) {
   const t = useTranslations();
-  const privateTeaser = !openHref && space.visibility === "Private";
+  const privateTeaser = !space.joined && space.visibility === "Private";
   const size = phone ? "touch" : "lg";
   const open = openHref && (
     <Button
@@ -87,15 +87,20 @@ export function SpaceRecord({
   );
   const footer =
     space.archived && canRestore && !offline ? (
-      <Button
-        size={size}
-        variant="secondary"
-        onClick={() => {
-          onRestore(space);
-        }}
-      >
-        {t("web.spaces.spaceRecord.restore")}
-      </Button>
+      <>
+        {open}
+        <Button
+          size={size}
+          variant="secondary"
+          loading={outcome?.kind === "pending"}
+          focusableWhenDisabled
+          onClick={() => {
+            onRestore(space);
+          }}
+        >
+          {t("web.spaces.spaceRecord.restore")}
+        </Button>
+      </>
     ) : (
       open || join
     );
@@ -114,8 +119,11 @@ export function SpaceRecord({
         </>
       }
       footer={footer}
+      equalActions={Boolean(
+        space.archived && canRestore && !offline && openHref,
+      )}
     >
-      {openHref && space.archived && (
+      {space.joined && space.archived && (
         <>
           <ArchiveCredit space={space} />
           <p>{t("web.spaces.spaceRecord.readOnly")}</p>

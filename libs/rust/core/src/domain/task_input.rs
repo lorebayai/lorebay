@@ -134,6 +134,8 @@ impl CheckpointStepsError {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewCheckpoint {
+    #[builder(default = None)]
+    pub spend: Option<super::SpendInput>,
     pub headline: CheckpointHeadline,
     pub body: Option<CheckpointBody>,
     pub steps: Option<CheckpointSteps>,

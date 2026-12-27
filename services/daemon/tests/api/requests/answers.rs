@@ -247,7 +247,12 @@ async fn wait_for_reply(server: &Server, bearer: &str, needle: &str) -> Result<V
     .with_context(|| format!("Sam's Reply update containing {needle}"))
 }
 
-async fn take_back_relay(server: &Server, dana: &Value, slug: &str, req_id: &str) -> Result<()> {
+pub(super) async fn take_back_relay(
+    server: &Server,
+    dana: &Value,
+    slug: &str,
+    req_id: &str,
+) -> Result<()> {
     let req_path = format!("{}/requests/{req_id}", namespace_space_path(slug));
     let current: Value = request(server, dana, Method::GET, &req_path, Value::Null)
         .await
@@ -422,7 +427,7 @@ async fn start_mail_server(iss: &Value, stub_url: &Url, send_at_once: Option<usi
     .await
 }
 
-async fn ask_person_question(
+pub(super) async fn ask_person_question(
     server: &Server,
     asker: &Value,
     slug: &str,
@@ -450,7 +455,7 @@ async fn ask_person_question(
     Ok(done_result(payload))
 }
 
-async fn answer_with(
+pub(super) async fn answer_with(
     server: &Server,
     decider: &Value,
     slug: &str,

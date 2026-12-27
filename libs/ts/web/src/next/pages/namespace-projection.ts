@@ -7,7 +7,7 @@ export interface NamespaceQuery {
   q?: string;
   page: number;
   morePage: number;
-  visibility?: "open" | "private";
+  visibility?: "open" | "private" | "archived";
   request?: string;
 }
 
@@ -16,7 +16,7 @@ export function namespaceQuery(search: Search): NamespaceQuery {
     q: words(search.q),
     page: pageNumber(search.page),
     morePage: pageNumber(search.more),
-    visibility: oneOf(search.visibility, ["open", "private"]),
+    visibility: oneOf(search.visibility, ["open", "private", "archived"]),
     request: words(search.request),
   };
 }

@@ -122,13 +122,15 @@ async fn claim_planned_task(
         let names =
             stored_agent_names(write.transaction(), &caller.tenant_id, &[task.space_id]).await?;
         let agent_label = agent_name(&names, agent)?;
-        let reason = message!(
-            messages,
-            "core-offer-reason-claimed",
-            task = Value::Text(format_key(KeyKind::Task, task.number)),
-            agent = Value::Text(agent_label)
-        )
-        .english();
+        let reason = crate::StoredReason::coded(
+            "request_withdrawn.task_claimed",
+            message!(
+                messages,
+                "request-withdrawn-task-claimed",
+                task = Value::Text(format_key(KeyKind::Task, task.number)),
+                agent = Value::Text(agent_label)
+            ),
+        );
         end_offer_rows(write, caller, task, offers, ("task_claimed", &reason))
             .await
             .map_err(anyhow::Error::from)?;
