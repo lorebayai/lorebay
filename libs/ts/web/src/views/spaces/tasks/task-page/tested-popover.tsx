@@ -478,14 +478,13 @@ function Evidence({
   const t = useTranslations();
   const scope = useContext(TaskNavigation);
   const { evidence, outcomes } = item;
-  const file = evidence
-    ? view.files.find(
-        ({ id, filename }) =>
-          id === evidence ||
-          id === item.evidenceFileKey ||
-          filename === evidence,
-      )
-    : undefined;
+  const file =
+    view.files.find(
+      ({ id }) => id === item.evidenceFileKey || id === evidence,
+    ) ??
+    (evidence && !item.evidenceFileKey
+      ? view.files.find(({ filename }) => filename === evidence)
+      : undefined);
   const evidenceNotice = file?.tombstone ?? item.evidenceTombstone;
   const showItemEvidence =
     Boolean(evidence) &&

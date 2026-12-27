@@ -27,7 +27,7 @@ export type MarkdownEditorProps = Omit<
   value: string;
   onValueChange: (value: string) => void;
   entries?: readonly MarkdownEditorEntry[];
-  /** Extra ID/slug links for Preview when stored bodies reference entries by keys outside `entries`. */
+  /** Resolved `entry:` references for Preview, keyed by lowercase path, key, ID or last segment. */
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   defaultMode?: "write" | "preview";
   placeholder?: string;

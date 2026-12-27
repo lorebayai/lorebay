@@ -274,14 +274,14 @@ request, the result names the repository, the branch and the changed files,
 and says whether the change is committed; once it is there, record the commit or
 pull request with `link_file`.
 
-The task's holder uploads takeaway bytes (up to 100 MB) with `upload_file` and
-records an external `http` or `https` address with `link_file` for pushed
-commits or pull requests, external docs, files over 100 MB, or non-text files
-when working from a text-only tool. Lorebay never opens, fetches or unfurls a
-recorded link. If a file's upload store expires before you report it, start it
-again. A failed upload does not stop the work; if the server refuses a file as
-over the size limit, don't start it again and record a link with `link_file`
-instead.
+The task's holder uploads takeaway bytes with `upload_file`, whose description
+gives the largest file the server takes, and records an external `http` or
+`https` address with `link_file` for pushed commits or pull requests, external
+docs, larger files, or non-text files when working from a text-only tool.
+Lorebay never opens, fetches or unfurls a recorded link. If a file's upload
+store expires before you report it, start it again. A failed upload does not
+stop the work; if the server refuses a file as over the size limit, don't start
+it again and record a link with `link_file` instead.
 
 Read completed files and link records with `list_files`, `get_file`, and
 `get_file_url`, and cite files by reference such as `#F-1` rather than download

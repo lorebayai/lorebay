@@ -724,7 +724,7 @@ pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> Option<&'static str> {
 }
 
 /// The join-prompt tool behind a connection: by its declared code, else by the name it gives.
-fn coding_tool(code: Option<&str>, name: &str) -> &'static str {
+pub(super) fn coding_tool(code: Option<&str>, name: &str) -> &'static str {
     let declared = code.and_then(|code| JOIN_PROMPT_TOOLS.iter().find(|tool| **tool == code));
     if let Some(&tool) = declared {
         return tool;

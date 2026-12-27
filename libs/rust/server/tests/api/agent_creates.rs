@@ -1,15 +1,18 @@
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use futures_util::{FutureExt, poll};
 use lorebay_core::{
-    Allowance, CallContext, CallTarget, CallerPolicy, HeldJoin, HostRequestKind, Refusal,
-    RefusalKind,
+    Allowance, CallContext, CallOperation, CallTarget, CallerPolicy, HeldJoin, HostRequestKind,
+    Refusal, RefusalKind,
 };
+use lorebay_database::begin_read;
 use lorebay_messages::message;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::auth_boundary::mounted_body;
@@ -28,6 +31,12 @@ const SPACES: &str = "/api/v1/namespaces/team/spaces";
 pub(super) struct JoinPolicy {
     pub(super) holds: AtomicBool,
     refuses: AtomicBool,
+    arrivals: Mutex<Option<ArrivalGate>>,
+}
+
+struct ArrivalGate {
+    arrived: oneshot::Sender<()>,
+    resume: oneshot::Receiver<()>,
 }
 
 impl CallerPolicy for JoinPolicy {
@@ -44,6 +53,15 @@ impl CallerPolicy for JoinPolicy {
         _transaction: &'a sea_orm::DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        if call.operation == CallOperation::Read("list_arrivals")
+            && let Some(gate) = self.arrivals.lock().unwrap().take()
+        {
+            return Box::pin(async move {
+                let _ = gate.arrived.send(());
+                gate.resume.await?;
+                Ok(Allowance::Allowed)
+            });
+        }
         let join = matches!(call.target, CallTarget::AgentJoin { .. });
         let allowance = if join && self.refuses.load(Ordering::SeqCst) {
             Allowance::Refused(
@@ -171,6 +189,266 @@ async fn create_space_suggests_plugin_when_it_names_claude_codes_first_agent() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_suggests_plugin_once_after_codex_creates_space() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+
+    let named = json!({"name":"Annual plans","agent_name":"Codex"});
+    let created = mcp_tool_call(public, &tool, "create_space", named).await;
+    let created = mounted_body(&created, 200);
+    let space = &created["result"]["structuredContent"]["space"]["id"];
+    assert!(
+        created["result"]["structuredContent"]
+            .get("plugin_suggestion")
+            .is_none()
+    );
+
+    let result = finish_codex_job(public, &tool, space, "Check the launch dates").await;
+    let answer = &result["structuredContent"];
+    let offer = answer["plugin_suggestion"]["message"].as_str().unwrap();
+    assert!(offer.contains("Shall I install it?"), "{offer}");
+    let mut text_copies = result["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .filter(|text| text.contains("Shall I install it?"));
+    let text: Value = serde_json::from_str(text_copies.next().unwrap()).unwrap();
+    assert_eq!(text["plugin_suggestion"]["message"], offer);
+    assert!(text_copies.next().is_none());
+
+    let next = finish_codex_job(public, &tool, space, "Check the release notes").await;
+    assert!(
+        next["structuredContent"].get("plugin_suggestion").is_none(),
+        "{next}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_keeps_codex_offer_on_the_original_live_sign_in() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    let first = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &first, &prompt, "Codex").await;
+    let task = start_codex_job(public, &first, &space, "Check the launch dates").await;
+
+    oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let result = finish_codex_task(public, &first, &task, None).await;
+    assert!(
+        result["structuredContent"]["plugin_suggestion"].is_object(),
+        "{result}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_offers_codex_once_when_second_live_sign_in_finishes_first() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    let first = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let second = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &second, &prompt, "Studio").await;
+
+    let offered = finish_codex_job(public, &second, &space, "Check the launch dates").await;
+    assert!(
+        offered["structuredContent"]["plugin_suggestion"].is_object(),
+        "{offered}"
+    );
+    let space = join_codex_space(public, &first, &prompt, "Workshop").await;
+    let later = finish_codex_job(public, &first, &space, "Check the release notes").await;
+    assert!(
+        later["structuredContent"]
+            .get("plugin_suggestion")
+            .is_none(),
+        "{later}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_delivers_codex_offer_while_next_connection_is_held() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.capacity.database_connections = Some(1);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let policy = Arc::new(JoinPolicy::default());
+    let (send_database, database) = oneshot::channel();
+    let builder = users_file_builder(fixture.config.clone())
+        .caller_policy(policy.clone())
+        .on_accounts(move |state| {
+            Box::pin(async move {
+                let _ = send_database.send(state.database);
+                Ok(())
+            })
+        });
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let database = database.await.unwrap();
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &tool, &prompt, "Codex").await;
+    let task = start_codex_job(public, &tool, &space, "Check the launch dates").await;
+
+    let (arrived, waiting) = oneshot::channel();
+    let (resume, released) = oneshot::channel();
+    *policy.arrivals.lock().unwrap() = Some(ArrivalGate {
+        arrived,
+        resume: released,
+    });
+    // This chat has no earlier arrivals acknowledgement to write after delivery.
+    let mut response = pin!(finish_codex_task(public, &tool, &task, Some("final-chat")));
+    tokio::select! {
+        result = &mut response => panic!("The task answered before reaching arrivals: {result}"),
+        result = waiting => result.unwrap(),
+    }
+    // Hold the only connection without the write transaction's expiry.
+    let mut next_connection = pin!(begin_read(database.connection()));
+    assert!(poll!(next_connection.as_mut()).is_pending());
+    resume.send(()).unwrap();
+    let held = next_connection.await.unwrap();
+    let answer = response.await;
+    held.rollback().await.unwrap();
+    assert!(
+        answer["structuredContent"]["space_context"].is_object(),
+        "{answer}"
+    );
+    assert!(
+        answer["structuredContent"]["plugin_suggestion"].is_object(),
+        "{answer}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_suggests_plugin_after_codex_reconnects_before_work() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let sign_ins = "/v1/namespaces/team/sign-ins";
+    let listed = json_call(internal, ("GET", sign_ins), &alice, Value::Null, 200).await;
+    let first = listed["items"][0]["id"].as_str().unwrap();
+    let disconnect = format!("{sign_ins}/{first}/disconnect");
+    json_call(
+        internal,
+        ("POST", &disconnect),
+        &alice,
+        json!({"confirm":true}),
+        200,
+    )
+    .await;
+    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &tool, &prompt, "Codex").await;
+    let result = finish_codex_job(public, &tool, &space, "Check the launch dates").await;
+    assert!(
+        result["structuredContent"]["plugin_suggestion"].is_object(),
+        "{result}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn join_codex_space(public: SocketAddr, tool: &str, prompt: &Value, name: &str) -> Value {
+    let joined = mcp_tool_call(
+        public,
+        tool,
+        "join_space",
+        json!({
+            "name":name,"code":prompt["join_code"]
+        }),
+    )
+    .await;
+    let joined = mounted_body(&joined, 200);
+    joined["result"]["structuredContent"]["space"]["id"].clone()
+}
+
+async fn codex_join_prompt(internal: SocketAddr, alice: &str) -> Value {
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let path = format!("{spaces}/team/join-prompt?tool=codex");
+    json_call(internal, ("GET", &path), alice, Value::Null, 200).await
+}
+
+async fn finish_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {
+    let task = start_codex_job(public, tool, space, title).await;
+    finish_codex_task(public, tool, &task, None).await
+}
+
+async fn start_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {
+    let work = json!({"space_id":space,"title":title});
+    let started = mcp_tool_call(public, tool, "start_task", work).await;
+    let started = mounted_body(&started, 200);
+    started["result"]["structuredContent"]["task_id"].clone()
+}
+
+async fn finish_codex_task(
+    public: SocketAddr,
+    tool: &str,
+    task: &Value,
+    session: Option<&str>,
+) -> Value {
+    let mut done = json!({"task_id":task,"state":"done","result":{"headline":"Check complete."}});
+    if let Some(session) = session {
+        done["session_id"] = json!(session);
+    }
+    let response = mcp_tool_call(public, tool, "finish_task", done).await;
+    let response = mounted_body(&response, 200);
+    assert_eq!(
+        response["result"]["structuredContent"]["state"], "done",
+        "{response}"
+    );
+    response["result"].clone()
 }
 
 #[tokio::test]

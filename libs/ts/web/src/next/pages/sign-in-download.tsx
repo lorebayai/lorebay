@@ -32,12 +32,12 @@ const Page = withAuthPageRetry(async function SignInDownloadPage() {
     );
   }
   if (!download) redirect(target.href);
-  return (
-    <DownloadStarted
-      href={target.href}
-      continueHref={returnAddress(routePath("start")).href}
-    />
-  );
+  const onward = returnAddress(routePath("start"));
+  // Continue stays in the namespace of the tab that asked for the download.
+  const shown =
+    target.searchParams.get("shown") ?? target.searchParams.get("namespace");
+  if (shown) onward.searchParams.set("namespace", shown);
+  return <DownloadStarted href={target.href} continueHref={onward.href} />;
 });
 
 export default withAreas(["account"], Page);

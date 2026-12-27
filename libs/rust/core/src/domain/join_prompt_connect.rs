@@ -92,7 +92,7 @@ pub(crate) fn connect_message(
         ConnectGoal::JoinSpace { slug, .. } => format!("join my space \"{slug}\""),
     };
     Some(format!(
-        "Please connect {name} to Lorebay and {outcome}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, {web}.\n\n{steps}\n\nDo only these steps. If Lorebay's answer has a question for me, ask it; asking installs nothing. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop."
+        "Please connect {name} to Lorebay and {outcome}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, {web}.\n\n{steps}\n\nThese are the steps for connecting. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop."
     ))
 }
 
@@ -135,12 +135,12 @@ fn codex_steps(
     format!(
         r#"First run "codex mcp get lorebay".
 - It finds nothing: start at step 1.
-- It shows an address that ends in {namespace_id}: go to step 3, or to step 1 if you don't have the {needed} tool of the lorebay server.
+- It matches {address} (the organization slug may differ, and it ends in {namespace_id}): go to step 3 if its {needed} tool is loaded and "codex mcp list" shows OAuth for that server and ID. Otherwise start at step 1.
 - It shows another address: Codex is connected to another organization. Tell me which one, by the part of that address before its ID, and that new chats will work in {namespace_slug} instead; its sign-in stays. Then start at step 1.
 
-1. Add the connection. This adds Lorebay's address to your Codex settings. This step installs no program. The command needs network access and changes your Codex settings, so ask me to approve it. It opens my browser, where I sign in and press Connect; wait for it to finish.
+1. Add the connection to your Codex settings. This step installs no program.
 {add}
-2. Lorebay's tools load in a new chat. Stop there and ask me to start one and paste this message again.
+2. If adding didn't complete a fresh sign-in at that address, run "codex mcp login lorebay" once the entry matches it. Wait for me to sign in and press Connect. If setup fails for lack of network access, retry once with Codex's network approval prompt: use step 1 if the entry is missing or still has the old address, or login at the exact address above. Once sign-in succeeds, run "codex mcp list". Only if it shows the expected server and ID with OAuth, ask me to paste this message into a new chat. If setup or the check fails, say what failed in one sentence and point me to "Do it by hand" on Lorebay's Agents page. Stop.
 3. {last}"#
     )
 }
@@ -221,10 +221,13 @@ pub(crate) fn connect_step(
             )
             .english()
         }
-        "codex" => format!(
-            "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:\n```bash\n{}\n```\nThen start a new chat in Codex and paste the message above.",
-            add_codex(address)
-        ),
+        "codex" => message!(
+            messages,
+            "join-prompt-connect-step-codex",
+            address = Value::Text(address.to_owned()),
+            command = Value::Text(add_codex(address))
+        )
+        .english(),
         "antigravity" => message!(
             messages,
             "join-prompt-connect-step-antigravity",

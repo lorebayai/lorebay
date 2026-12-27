@@ -29,7 +29,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { readSpace } from "../../server/space";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
-import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
+import { fileVersionHref } from "./files-data";
 import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
 import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
@@ -483,19 +483,12 @@ function servedResultReview(
   } = task;
   const result = task.result;
   if (!agentId || !bareName || !result || task.result_version <= 0) return;
-  const fileHref = (path: string, version?: number) =>
+  const fileHref = (fileId: string, version?: number) =>
     fileVersionHref(
-      routePath("file", { namespace, space: task.space.slug, path }),
+      routePath("file", { namespace, space: task.space.slug, path: fileId }),
       version,
     );
   const files = deliverableFiles(result.deliverables, task, {
-    duplicateNames: duplicateStoredFileNames(
-      task.files.map((file) =>
-        "link" in file
-          ? { name: "", link: file.link }
-          : { name: `${task.key}/${file.file_name}` },
-      ),
-    ),
     fileHref,
     t,
     clock,
@@ -503,7 +496,7 @@ function servedResultReview(
   const deliverables = files.flatMap((file, index) => {
     const item = result.deliverables[index];
     if (!item) return [];
-    const shortLink = file.href ?? (file.url ? fileHref(item.key) : undefined);
+    const shortLink = file.href ?? (file.url ? fileHref(file.id) : undefined);
     return [
       {
         id: file.id,

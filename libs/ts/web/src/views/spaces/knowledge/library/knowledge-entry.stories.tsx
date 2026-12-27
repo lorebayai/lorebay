@@ -4,7 +4,10 @@ import { cloneElement, useState } from "react";
 import { expect, fireEvent, waitFor, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
-import { spaceKnowledgeRoot } from "../../../../sample/knowledge";
+import {
+  knowledgeLinkSample,
+  spaceKnowledgeRoot,
+} from "../../../../sample/knowledge";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
@@ -144,6 +147,35 @@ export const Contents: Story = {
 export const ContentsPhone: Story = {
   ...story("contents", true),
   name: "Contents and links on a phone",
+};
+const linkSample = knowledgeLinkSample();
+
+export const EntryLinkReferences: Story = {
+  ...story("contents"),
+  name: "Entry links by path, key, ID and last segment",
+  args: {
+    state: "contents",
+    entryId: linkSample.entryId,
+    linkedLibrary: {
+      root: linkSample.root,
+      space: linkSample.space,
+      onChange: () => {},
+    },
+  },
+  play: async ({ canvas }) => {
+    for (const name of linkSample.labels) {
+      await expect(canvas.getByRole("link", { name })).toHaveAttribute(
+        "href",
+        linkSample.targetHref,
+      );
+    }
+    await expect(
+      canvas.getByText(linkSample.ambiguousLabel, {
+        selector: "s",
+        exact: true,
+      }),
+    ).toBeVisible();
+  },
 };
 export const Search: Story = { ...story("search"), name: "Folder search" };
 export const SearchPhone: Story = {

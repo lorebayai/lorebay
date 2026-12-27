@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::agents::agent_files::helpers::{complete, prepare, registration};
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
-    create_password_session_ok, observe_postgres_event_log, password_session, request,
+    DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
+    create_password_session_ok, mcp_call, observe_postgres_event_log, password_session, request,
 };
 use crate::tasks::helpers::SPACE;
 
@@ -154,7 +154,7 @@ async fn get_file_preview_reads_failed_when_over_limit_or_without_preview() {
     let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let big = large_image(&server, &agent, &task, "big.png").await;
+    let big = large_image(&server, &agent, &task, ("big.png", 52_000_000)).await;
     let response = preview(&server, &browser, big["file"]["id"].as_str().unwrap(), "1").await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
@@ -172,6 +172,42 @@ async fn get_file_preview_reads_failed_when_over_limit_or_without_preview() {
         assert_eq!(body["detail"], "no preview for this kind");
         assert_eq!(body["renditions"], json!([]));
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn store_file_and_read_preview_name_configured_limit_when_file_is_past_it() {
+    let server = Server::start().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let old = large_image(&server, &agent, &task, ("old.png", 11_000_000)).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |settings| {
+        settings["files"]["largest_file"] = json!("10MB");
+    })
+    .await;
+
+    let refused = registration(
+        &server,
+        &agent,
+        SPACE,
+        task["task_id"].as_str().unwrap(),
+        json!({"name":"scan.png","size":11_000_000,"description":"Scan"}),
+    )
+    .await;
+
+    let problem = assert_problem(refused, StatusCode::UNPROCESSABLE_ENTITY, "file.too_large").await;
+    assert_eq!(
+        problem["detail"],
+        "scan.png is 11 MB; this server takes files up to 10 MB. Record a link instead."
+    );
+    let response = preview(&server, &browser, old["file"]["id"].as_str().unwrap(), "1").await;
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["detail"], "11 MB; previews stop at 10 MB");
+    let token = agent["access_token"].as_str().unwrap();
+    let response = mcp_call(&server, "tools/list", NEWEST_VERSION, token).await;
+    let tools = response.text().await.unwrap();
+    assert!(tools.contains("up to 10 MB"), "{tools}");
     server.stop().await;
 }
 
@@ -653,20 +689,25 @@ pub(crate) async fn ready_state(server: &Server, browser: &Value, file: &str) ->
     .unwrap()
 }
 
-pub(crate) async fn large_image(server: &Server, agent: &Value, task: &Value, name: &str) -> Value {
+pub(crate) async fn large_image(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    (name, size): (&str, usize),
+) -> Value {
     let response = registration(
         server,
         agent,
         SPACE,
         task["task_id"].as_str().unwrap(),
-        json!({"name":name,"size":52_000_000,"description":"Large image"}),
+        json!({"name":name,"size":size,"description":"Large image"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let mut store: Value = response.json().await.unwrap();
     let mut offset = 0;
-    while offset < 52_000_000 {
-        let count = (52_000_000 - offset).min(8 * 1024 * 1024);
+    while offset < size {
+        let count = (size - offset).min(8 * 1024 * 1024);
         let response = server
             .client
             .post(format!(
@@ -682,7 +723,7 @@ pub(crate) async fn large_image(server: &Server, agent: &Value, task: &Value, na
         assert_eq!(response.status(), StatusCode::OK);
         offset += count;
     }
-    store["declared_size"] = json!(52_000_000);
+    store["declared_size"] = json!(size);
     let response = complete(server, agent, &store).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     store

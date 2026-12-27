@@ -1,7 +1,9 @@
 use std::str;
 
 use anyhow::Result;
-use lorebay_renderer::{Breaks, Facts, HiddenRun, LINES_MAX_BYTES, LineLimits, PreviewText, lines};
+use lorebay_renderer::{
+    Breaks, Facts, HiddenRun, LINES_MAX_BYTES, LineLimits, PreviewText, RenditionKind, lines,
+};
 use lorebay_storage::StorageError;
 use lorebay_types::{TextHiddenRun, character_hidden_runs};
 use tokio::task::spawn_blocking;
@@ -13,8 +15,8 @@ use super::dispatch::AttemptFailure;
 use super::kinds::PreviewFileKind;
 use super::renditions::{Rendition, pack_text};
 use super::{code, markdown};
-use crate::FileStreams;
 use crate::entity::space_agent_file_version as version;
+use crate::{FileStreams, PreviewWork};
 
 // The two extra bytes hold the CRLF that ends a line at the byte limit, the other three finish a character.
 const KEPT_BYTES: u64 = LINES_MAX_BYTES as u64 + 5;
@@ -35,16 +37,21 @@ pub(super) async fn convert(
     streams: &FileStreams,
     row: &version::Model,
     (kind, name): (PreviewFileKind, String),
+    work: PreviewWork,
 ) -> Result<Rendition, AttemptFailure> {
     let text = read_text(streams, row).await?;
     spawn_blocking(move || {
-        let mut preview = preview_text(&text, kind)?;
+        let mut preview = preview_text(&text, kind, &work)?;
         if let PreviewText::Lines(shown) = &mut preview
             && matches!(kind, PreviewFileKind::Code | PreviewFileKind::Json)
         {
-            code::highlight(shown, &name);
+            code::highlight(shown, &name, &work);
         }
-        pack_text(&preview, Facts::default())
+        pack_text(
+            &preview,
+            Facts::default(),
+            work.rendition_bound(RenditionKind::Text),
+        )
     })
     .await
     .map_err(|error| AttemptFailure::Failed(error.into()))?
@@ -70,9 +77,10 @@ pub(super) fn source_text(source: &[u8]) -> Result<StoredText> {
 pub(super) fn preview_text(
     text: &StoredText,
     kind: PreviewFileKind,
+    work: &PreviewWork,
 ) -> Result<PreviewText, AttemptFailure> {
     if kind == PreviewFileKind::Markdown {
-        return Ok(PreviewText::Markdown(markdown::blocks(text)?));
+        return Ok(PreviewText::Markdown(markdown::blocks(text, work)?));
     }
     let totals = (text.lines, text.bytes);
     let limits = LineLimits::default();

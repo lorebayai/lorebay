@@ -20,8 +20,8 @@ use lorebay_core::{
     revise_plan, set_goal, space_storage_in,
 };
 use lorebay_core::{
-    FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
-    parked_events, previews_consumer, register_positions,
+    FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
+    log_jobs, parked_events, previews_consumer, register_positions,
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -55,6 +55,8 @@ use crate::task_claims::StepClock;
 use crate::task_outline::{checkpoint, plan_child};
 use crate::tenant_foreign_keys::{seed_beaten_hold, seed_handoff_assignment, submit_task_proposal};
 use crate::tenants::observe_space_deletion;
+
+const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
 
 #[tokio::test]
 async fn deleted_space_id_is_not_found_and_slugs_stay_with_live_space() {
@@ -384,8 +386,8 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
     with_local_blob_stores(async |store| {
         let f = &store.fixture;
         let consumers = [
-            change_index_consumer(Arc::new(Hints::default()), []),
-            previews_consumer(Vec::new()),
+            change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN),
+            previews_consumer(Vec::new(), FileSettings::default().largest_preview),
         ];
         register_positions(&store.runtime, &consumers)
             .await
