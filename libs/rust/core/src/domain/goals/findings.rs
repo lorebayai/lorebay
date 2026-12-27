@@ -1506,6 +1506,7 @@ pub(in crate::domain) async fn complete_goal_file(
     if version.refused_at.is_some() {
         return Err(ended_store_error(&version, caller, &write.state().settings().catalogs).into());
     }
+    part_open(&version, received(&version)?)?;
     let call = stored_attach_call(&version)?;
     let wording = match check_goal_commit_ready(write, caller, &row, &call).await {
         Ok(wording) => wording,

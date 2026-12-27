@@ -402,13 +402,10 @@ pub async fn read_started_agent_file(
             async |handle| {
                 let row = authorized_started_store(handle, caller, file_id).await?;
                 let parent = file_parent(handle.transaction(), row.file_id, false).await?;
-                if parent.goal_id.is_some()
-                    && (row.completed_at.is_some() || row.version_number.is_some())
-                {
-                    return read_started_goal_file(state, handle, caller, (parent, row)).await;
+                if !is_scrubbed_removed_goal_file(&parent, &row) {
+                    check_store_owner(caller, &row)?;
+                    check_scopes(handle.transaction(), &row).await?;
                 }
-                check_store_owner(caller, &row)?;
-                check_scopes(handle.transaction(), &row).await?;
                 if parent.goal_id.is_some() {
                     return read_started_goal_file(state, handle, caller, (parent, row)).await;
                 }
@@ -451,6 +448,15 @@ pub async fn read_started_agent_file(
             },
         )
         .await
+}
+
+fn is_scrubbed_removed_goal_file(parent: &file::Model, row: &version::Model) -> bool {
+    parent.goal_id.is_some()
+        && row.version_number.is_some()
+        && row.erased_at.is_some()
+        && row.person_id.is_none()
+        && row.person_sign_in_id.is_none()
+        && row.agent_id.is_none()
 }
 
 async fn authorized_started_store(
