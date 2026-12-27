@@ -447,10 +447,10 @@ export function RequestDetail({
   );
   const shownActions =
     keptAnswer && !actionOverride ? (
-      <>
+      <div className={css.questionActions}>
         {resolved}
         <UnsentWords words={draft} phone={phone} />
-      </>
+      </div>
     ) : (
       actions
     );

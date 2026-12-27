@@ -1350,7 +1350,10 @@ function InboxContent(projection: InboxViewProps) {
     ),
   ]);
   const leftList = Object.entries(written).flatMap(([id, text]) =>
-    text.trim() && !openIds.has(id) && paneRecordId !== id
+    text.trim() &&
+    !openIds.has(id) &&
+    paneRecordId !== id &&
+    !busy.has(`decision:${id}`)
       ? [{ id, text, title: writtenTitles[id] }]
       : [],
   );
