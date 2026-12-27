@@ -126,7 +126,14 @@ async fn pursue_goal_names_pursuer_on_goal_and_lists() {
             value["pursuer"]["words"]
         );
         assert_eq!(value["no_agent"], Value::Null);
-        assert_eq!(value["health"]["reason"], "New");
+        assert!(
+            value["health"]["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("New · first update due "),
+            "{}",
+            value["health"]["reason"]
+        );
         assert_pursuer_lists(f, &quill, goal.id).await;
         let again = pursue(&f.state, &quill, "G-1").await.unwrap();
         assert_eq!(again.revision, goal.revision);
