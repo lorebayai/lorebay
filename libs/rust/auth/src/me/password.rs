@@ -144,6 +144,22 @@ pub(crate) async fn change(
     Ok(answer(body))
 }
 
+pub(super) fn require_key(
+    state: &AuthState,
+    headers: &HeaderMap,
+) -> Result<IdempotencyKey, AuthProblem> {
+    let kept = state.library.settings().core.write_replay;
+    let (Some(key), _) = check_idempotency_headers(headers, kept)? else {
+        return Err(field_problem(
+            "Idempotency-Key",
+            "required",
+            message!(messages, "auth-validation-failed-idempotency-key"),
+        )
+        .into());
+    };
+    Ok(key)
+}
+
 /// Signed out: a setup link's code stands for the sign-in.
 async fn change_by_code(
     state: &AuthState,
@@ -207,19 +223,6 @@ async fn session_branch(
     settings
         .map(|flow| (flow, PasswordChangeReason::Settings))
         .ok_or_else(|| feature_unsupported("sign_in_security").into())
-}
-
-fn require_key(state: &AuthState, headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
-    let kept = state.library.settings().core.write_replay;
-    let (Some(key), _) = check_idempotency_headers(headers, kept)? else {
-        return Err(field_problem(
-            "Idempotency-Key",
-            "required",
-            message!(messages, "auth-validation-failed-idempotency-key"),
-        )
-        .into());
-    };
-    Ok(key)
 }
 
 fn refuse_other_fields(body: &BTreeMap<String, Secret<Value>>) -> Result<(), AuthProblem> {

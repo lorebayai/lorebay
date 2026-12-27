@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+mod attached_files;
 mod bearings;
 mod changes;
 mod confirming;

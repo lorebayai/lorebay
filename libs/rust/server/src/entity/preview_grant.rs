@@ -9,7 +9,7 @@ pub struct Model {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub space_id: Uuid,
-    pub task_id: Uuid,
+    pub record_id: Uuid,
     pub file_id: Uuid,
     pub version_id: Uuid,
     pub person_id: Uuid,

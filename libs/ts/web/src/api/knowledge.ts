@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker, notMe } from "./requests";
+import { asker, notMe, requestDetailResolution } from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -34,7 +34,11 @@ const listItem = z.object({
 
 const versionKind = z.enum(["content", "deletion"]);
 
-const named = z.object({ id: z.string(), name: z.string() });
+const named = z.object({
+  id: z.string(),
+  name: z.string(),
+  former: z.boolean().optional(),
+});
 
 const knowledgePutBack = z.object({
   change: z.enum(["restored", "taken_back"]),
@@ -364,6 +368,7 @@ const spaceRequestDetail = spaceRequest.extend({
   from_task_key: nullableStr.optional(),
   decided_by: nullableStr,
   decided_at: time.nullable(),
+  resolution: requestDetailResolution.nullish(),
 });
 
 export const listKnowledgeRequests = {

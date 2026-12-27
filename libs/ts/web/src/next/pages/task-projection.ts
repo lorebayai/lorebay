@@ -33,7 +33,7 @@ import {
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
-import { quietWords, taskAgent } from "./tasks-data";
+import { quietWords, taskAgent, taskOwnerSponsor } from "./tasks-data";
 
 export { taskAgent } from "./tasks-data";
 
@@ -230,6 +230,11 @@ function goalFacts(t: Translate, task: TaskDetail): Fact[] {
     : [];
 }
 
+function taskPageAgent(task: TaskDetail) {
+  const agent = taskAgent(task);
+  return { ...agent, sponsor: taskOwnerSponsor(task, agent.sponsor) };
+}
+
 function taskFacts(
   t: Translate,
   task: TaskDetail,
@@ -239,7 +244,7 @@ function taskFacts(
   primaryRequestId?: string,
   offerFact?: Fact,
 ): Fact[] {
-  const { name, harness, sponsor } = taskAgent(task);
+  const { name, harness, sponsor } = taskPageAgent(task);
   const agent = name && agentName(t, name, sponsor, reader);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
@@ -752,10 +757,13 @@ function agentMarks(
   selected?: TaskResultVersion,
   result?: TaskResult | null,
 ): Record<string, TaskActor> {
-  const agent = taskAgent(task);
+  const agent = taskPageAgent(task);
   const names = [
     selected
-      ? { name: selected.agent_name, sponsor: selected.agent_sponsor }
+      ? {
+          name: selected.agent_name,
+          sponsor: taskOwnerSponsor(task, selected.agent_sponsor),
+        }
       : agent,
     ...(!selected
       ? [
@@ -970,7 +978,7 @@ function waitingAsk(
   if (!waitingItem) return undefined;
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
-  const agent = taskAgent(task);
+  const agent = taskPageAgent(task);
   const {
     name: who,
     bareName,
@@ -1278,6 +1286,7 @@ export function projectTask(
       space: task.space.slug,
       viewer: isSponsor ? task.person : "",
       sponsor: task.person,
+      sponsorFormer: task.person_former,
       agent: review.maker,
       personIsAgentSponsor:
         !selectedRow && taskAgent(task).sponsor?.id === task.person_id,
@@ -1386,7 +1395,7 @@ export function projectTask(
     };
   }
 
-  const { name, harness, sponsor } = taskAgent(task);
+  const { name, harness, sponsor } = taskPageAgent(task);
   const agent = name ? agentName(t, name, sponsor, reader) : task.person;
   const ask =
     waitingAsk(t, task, reader, clock, waitingRequest, requestHref) ??
@@ -1401,6 +1410,7 @@ export function projectTask(
     // Keep viewer strictly for the sponsor so namesakes do not resolve as "you".
     viewer: isSponsor ? task.person : "",
     sponsor: task.person,
+    sponsorFormer: task.person_former,
     agent,
     harness,
     personIsAgentSponsor: sponsor?.id === task.person_id,

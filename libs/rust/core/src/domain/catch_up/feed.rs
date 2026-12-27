@@ -212,6 +212,9 @@ pub struct FeedActor {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub name: String,
+    /// Present only when a person actor has left or was removed from the tenant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
     pub sponsor: Option<FeedPerson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -223,6 +226,9 @@ pub struct FeedPerson {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub name: String,
+    /// Present only when the person has left or was removed from the tenant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, ToSchema, TypedBuilder)]

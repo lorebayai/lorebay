@@ -11,15 +11,17 @@ use lorebay_auth::{
     AuthState, ClaimsConfig, ConfirmLinkEmail, NewOrg, NewSetupLink, OrgRole, SetupLinkAcceptance,
     SetupLinkError, SetupLinkJoined, SetupLinkUsed, SetupLinkUsedCallback,
     accept_setup_link_in_transaction, confirm_link_send_in, create_org, create_setup_link,
-    create_setup_link_in_transaction, delete_account, give_setup_link, keyed_hash,
-    normalized_address, org_role_in, preview_add_person, read_setup_link_in,
+    create_setup_link_in_transaction, delete_account, end_setup_links_in, give_setup_link,
+    keyed_hash, normalized_address, org_role_in, preview_add_person,
+    read_setup_link_by_confirm_code_in, read_setup_link_in,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, AskHostRequest, CallContext, Caller, CallerPolicy,
     ChangeConsumer, Event, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
     KindOperation, PersonAddOffer, PersonAddVia, PersonRequestError, Preview, Refusal, RefusalKind,
     RequestApproval, RequestForm, RequestKinds, RouteAsk, TenantDetails, TenantKind, Write,
-    WriteOperation, approve_request_in_namespace, ask_request, remove_person,
+    WriteOperation, approve_request_in_namespace, ask_request, lock_tenant_for_person_change,
+    remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_messages::message;
@@ -32,7 +34,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     TestDatabase, auth_request_with_headers, create_browser_session, messages, response_json,
-    token, wait_for_events, with_database,
+    token, token_sub, wait_for_events, with_database,
 };
 use super::driver::IdentityDriver;
 use crate::org_creation::{TestHostRows, create_host_rows, host_row_count, setup_link_rule};
@@ -420,6 +422,46 @@ async fn setup_link_accept_by_existing_member_answers_already_in_without_person_
                 .count(),
             1
         );
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn end_setup_links_keeps_link_ended_when_address_gets_new_one() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, org, account) = fixture(db).await?;
+        let mut state = driver.state().clone();
+        state.confirm_link_email = ConfirmLinkEmail(true);
+        let state = &state;
+        let link = create_setup_link(state, offer(org, OrgRole::Member)).await?;
+        let holder = create_browser_session(state, "bob").await?;
+        let key = Uuid::now_v7().to_string();
+        let confirm = confirm_code(state, link.id, token(&holder)?, &key).await?;
+        let bob = token_sub(&holder)?;
+        let other = Uuid::now_v7();
+        driver.create_org(other, "other-offer-org").await?;
+        for (tenant, expected) in [(other, Ok(())), (org, Err("not_found.generic"))] {
+            let tx = state.database.begin_write().await?;
+            lock_tenant_for_person_change(&tx, &tenant.to_string()).await?;
+            end_setup_links_in(&tx, state, tenant, &[link.id]).await?;
+            let found = read_setup_link_by_confirm_code_in(&tx, state, org, bob, &confirm).await;
+            assert_eq!(found.map(drop).map_err(|error| error.code()), expected);
+            tx.commit().await?;
+        }
+        let replacement = create_setup_link(state, offer(org, OrgRole::Member)).await?;
+        assert_ne!(link.id, replacement.id);
+        let mut new = request(org, account, replacement.id, replacement.revision);
+        new.code = Some(replacement.code.context("new setup code")?);
+        let tx = state.database.begin_write().await?;
+        preview_add_person(state, &tx, &new).await?;
+        let mut old = request(org, account, link.id, link.revision);
+        old.code = link.code;
+        assert!(matches!(
+            accept_setup_link_in_transaction(state, &tx, old).await,
+            Err(SetupLinkError::Ended)
+        ));
+        tx.rollback().await?;
         driver.finish().await
     })
     .await

@@ -691,6 +691,7 @@ async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), Db
         .col(text(AccountLink::Purpose))
         .col(text_null(AccountLink::CodeHash))
         .col(text_null(AccountLink::SignUpHash))
+        .col(text_null(AccountLink::NewAddress))
         .col(timestamp_with_time_zone(AccountLink::ExpiresAt))
         .col(timestamp_with_time_zone(AccountLink::CreatedAt))
         .col(timestamp_with_time_zone(AccountLink::UpdatedAt))
@@ -733,7 +734,18 @@ fn add_account_link_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "account_link_purpose_check",
-            Expr::col(AccountLink::Purpose).is_in(["recovery", "sign_up"]),
+            Expr::col(AccountLink::Purpose).is_in(["email_change", "recovery", "sign_up"]),
+        ))
+        .check((
+            "account_link_new_address_check",
+            Expr::col(AccountLink::Purpose)
+                .eq("email_change")
+                .eq(Expr::col(AccountLink::NewAddress).is_not_null())
+                .and(
+                    Expr::col(AccountLink::NewAddress)
+                        .is_null()
+                        .or(length(AccountLink::NewAddress).between(1, 254)),
+                ),
         ))
         .check((
             "account_link_sign_up_hash_check",
