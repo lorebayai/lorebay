@@ -972,6 +972,12 @@ impl From<lorebay_core::GoalError> for ApiProblem {
             lorebay_core::GoalError::DeciderNotAllowed(_) => {
                 Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
+            lorebay_core::GoalError::File(_) => {
+                let lorebay_core::GoalError::File(file_error) = error else {
+                    unreachable!();
+                };
+                file_error.into()
+            }
             _ => error
                 .problem()
                 .map_or_else(|| Self::internal(&error), Into::into),

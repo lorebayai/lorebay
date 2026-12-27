@@ -6,9 +6,9 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, TryStreamExt};
 use lorebay_core::resolve_caller_namespace as read_namespace;
 use lorebay_core::{
-    AgentFileError, Caller, FileAt, LibraryState, StartedAgentFile, StorePart, StoreReport,
-    TenantError, complete_agent_file, find_repeat, prepare_agent_file_report, put_agent_file_part,
-    read_started_agent_file, resolve_path_target, upload_address_caller,
+    AgentFileError, Caller, CompletedUpload, FileAt, LibraryState, StartedAgentFile, StorePart,
+    StoreReport, TenantError, complete_upload, find_repeat, prepare_agent_file_report,
+    put_agent_file_part, read_started_agent_file, resolve_path_target, upload_address_caller,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{AUTH_UNAUTHORIZED, HttpLimits, WriteOutcome, malformed};
@@ -300,8 +300,8 @@ async fn report<S: WebApiState>(
         Some(outcome) => Written::Repeated(outcome),
         None => finish_report(state, caller, (&space, &file, &query.store, sent), call).await?,
     };
-    let file = match written {
-        Written::First(file) => file,
+    let completed = match written {
+        Written::First(completed) => completed,
         Written::Repeated(outcome) => match read_started_agent_file(
             state.library(),
             caller,
@@ -309,13 +309,23 @@ async fn report<S: WebApiState>(
         )
         .await?
         {
-            StartedAgentFile::Completed(file) => file,
+            StartedAgentFile::Completed(file) => CompletedUpload::Task(file),
+            StartedAgentFile::Finding(finding) => CompletedUpload::Finding(finding),
             StartedAgentFile::Open(_) => {
                 return Err(anyhow::anyhow!("Recorded file report is incomplete").into());
             }
         },
     };
-    Ok((StatusCode::CREATED, Json(FileAnswer::try_from(file)?)).into_response())
+    match completed {
+        CompletedUpload::Task(file) => {
+            Ok((StatusCode::CREATED, Json(FileAnswer::try_from(file)?)).into_response())
+        }
+        CompletedUpload::Finding(finding) => Ok((
+            StatusCode::CREATED,
+            Json(lorebay_http::WriteResult::done(*finding)),
+        )
+            .into_response()),
+    }
 }
 
 async fn resolve_report_target<S: WebApiState>(
@@ -343,7 +353,7 @@ async fn finish_report<S: WebApiState>(
     caller: &Caller,
     (space, file, store, sent): (&str, &str, &str, u64),
     call: WriteCall<'_>,
-) -> Result<Written<lorebay_core::AgentFileCompleted>, ApiProblem> {
+) -> Result<Written<CompletedUpload>, ApiProblem> {
     let prepared = prepare_agent_file_report(
         state.library(),
         state.file_streams(),
@@ -355,14 +365,31 @@ async fn finish_report<S: WebApiState>(
         },
     )
     .await?;
-    write_once(state.library(), call, async |write| {
-        let file = complete_agent_file(write, caller, prepared).await?;
+    if let Some(outcome) = find_repeat::<ApiProblem>(state.library(), &call).await? {
+        return Ok(Written::Repeated(outcome));
+    }
+    let completed = complete_upload(state.library(), caller, prepared).await?;
+    if let Some(keyed) = call.keyed {
+        let store_id = Uuid::parse_str(store).map_err(anyhow::Error::from)?;
         let outcome = RecordedOutcome {
             status: 201_u16,
-            result_ids: vec![Uuid::parse_str(store).map_err(anyhow::Error::from)?],
+            result_ids: vec![store_id],
             erasure_entry_id: None,
         };
-        Ok::<_, ApiProblem>((file, outcome))
-    })
-    .await
+        let _ = write_once(
+            state.library(),
+            WriteCall {
+                caller,
+                keyed: Some(keyed),
+                operation: call.operation,
+                target: call.target,
+            },
+            async |write| {
+                write.finish_without_record();
+                Ok::<_, ApiProblem>(((), outcome))
+            },
+        )
+        .await?;
+    }
+    Ok(Written::First(completed))
 }

@@ -38,9 +38,57 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
             return ApiProblem::invalid(field, "invalid", error.message());
         }
         AgentFileError::FileTooLarge
+        | AgentFileError::NotCheckFile
         | AgentFileError::PartMisaligned
         | AgentFileError::SecretFound { .. }
         | AgentFileError::ScanUnfinished { .. } => (422, 2, error.message()),
+        AgentFileError::GoalRefused { code, detail } => {
+            let static_code = match code.as_str() {
+                "goal.check_changed" => "goal.check_changed",
+                "goal.check_wording_removed" => "goal.check_wording_removed",
+                "goal.state_invalid" => "goal.state_invalid",
+                "access.role_not_allowed" => "access.role_not_allowed",
+                "space.archived" => "space.archived",
+                "space.held" => "space.held",
+                "not_found.generic" => "not_found.generic",
+                _ => "validation.failed",
+            };
+            let status = match static_code {
+                "access.role_not_allowed" => 403,
+                "not_found.generic" => 404,
+                "goal.check_changed"
+                | "goal.check_wording_removed"
+                | "goal.state_invalid"
+                | "space.archived"
+                | "space.held" => 409,
+                _ => 422,
+            };
+            let exit_code = match status {
+                404 => 4,
+                422 => 2,
+                _ => 1,
+            };
+            return ApiProblem::new(
+                ErrorCode {
+                    code: static_code,
+                    status,
+                    title: "File refused",
+                    exit_code,
+                },
+                detail.clone(),
+            );
+        }
+        AgentFileError::RemovePreview { preview } => {
+            let mut problem = lorebay_http::validation_failed(vec![
+                lorebay_problem::InvalidField::builder()
+                    .field("confirm")
+                    .code("required")
+                    .detail(error.message())
+                    .build(),
+            ]);
+            problem.preview = Some(preview.clone());
+            return problem.into();
+        }
         AgentFileError::LargerThanDeclared => (413, 2, error.message()),
         AgentFileError::PartChanged { received } => (409, 1, part_changed(*received)),
         AgentFileError::StoreIncomplete { received } => (409, 1, store_incomplete(*received)),

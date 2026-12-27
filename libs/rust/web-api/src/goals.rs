@@ -82,7 +82,12 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bind",
             post(writes::bind::<S>),
         )
-        .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
+        .merge(lorebay_http::apply_limits(
+            Router::new().route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
+            lorebay_http::RouteLimits::builder()
+                .body_limit(crate::files::INLINE_START_BODY)
+                .build(),
+        ))
         .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
         .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))

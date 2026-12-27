@@ -2,7 +2,7 @@ use axum::Router;
 use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use lorebay_core::{INLINE_STORE_LIMIT, PART_SIZE_LIMIT};
 use lorebay_http::{BodyWhole, RouteLimits, apply_limits, idempotency_layer};
 
@@ -16,18 +16,20 @@ pub(crate) use start::__path_start;
 pub(crate) use upload::__path_upload;
 
 pub(crate) use records::{__path_list, __path_read, __path_storage, SpaceFileResponse};
+pub(crate) use remove::__path_remove;
 pub(crate) mod content;
 pub(crate) mod headers;
 mod latest;
 mod link;
 mod problems;
 mod records;
+mod remove;
 mod slots;
-mod start;
+pub(crate) mod start;
 mod upload;
 
 // JSON can escape each file byte in six bytes; metadata has its own allowance.
-const INLINE_START_BODY: usize = 6 * INLINE_STORE_LIMIT as usize + 64 * 1024;
+pub(crate) const INLINE_START_BODY: usize = 6 * INLINE_STORE_LIMIT as usize + 64 * 1024;
 
 /// Authenticated content routes, relative to the API's `/v1` base.
 pub fn routes<S: WebApiState>() -> Router<S> {
@@ -56,6 +58,10 @@ pub fn routes<S: WebApiState>() -> Router<S> {
         ),
         RouteLimits::builder().build(),
     );
+    let remove = apply_limits(
+        Router::new().route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>)),
+        RouteLimits::builder().build(),
+    );
     let download = apply_limits(
         Router::new()
             .route("/namespaces/{namespace}/files", get(latest::latest::<S>))
@@ -80,6 +86,7 @@ pub fn routes<S: WebApiState>() -> Router<S> {
     start
         .merge(upload)
         .merge(link)
+        .merge(remove)
         .layer(idempotency_layer())
         .merge(download)
         .layer(map_response(secure_response))
