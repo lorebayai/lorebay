@@ -1997,7 +1997,8 @@ here.
   actions are 48px tall below `breakpoint-sm` and in sheets. When the
   title and one or two actions would take more than half the screen's
   height, as long labels or large text can, nothing stays pinned and the
-  whole dialog scrolls. A goal decision keeps its own scrolling body.
+  whole dialog scrolls; a resize then keeps the keyboard-focused action in
+  view. A goal decision keeps its own scrolling body.
   When a long form has a validation count needed to submit, keep it
   visible with the action as the form content scrolls. The divided 600px
   layout puts the close control on the title line, with rules below the

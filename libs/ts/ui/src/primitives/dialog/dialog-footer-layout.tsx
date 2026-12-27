@@ -91,6 +91,27 @@ function observeFooter(
     frame = requestAnimationFrame(measure);
   }
 
+  function showFocusedAction() {
+    const active = footer.ownerDocument.activeElement;
+    if (
+      dialog?.hasAttribute("data-crowded") &&
+      footer.contains(active) &&
+      active?.matches(":focus-visible")
+    )
+      active.scrollIntoView({ block: "nearest" });
+  }
+
+  // A resize can push the keyboard-focused action out of a crowded dialog.
+  let settled = 0;
+  function handleResize() {
+    scheduleMeasurement();
+    cancelAnimationFrame(settled);
+    // Two frames: the measurement, then any reordering of the actions.
+    settled = requestAnimationFrame(() => {
+      settled = requestAnimationFrame(showFocusedAction);
+    });
+  }
+
   const sizes = new ResizeObserver(scheduleMeasurement);
   sizes.observe(footer);
 
@@ -105,15 +126,16 @@ function observeFooter(
 
   const fonts = footer.ownerDocument.fonts;
   fonts.addEventListener("loadingdone", scheduleMeasurement);
-  window.addEventListener("resize", scheduleMeasurement);
+  window.addEventListener("resize", handleResize);
   measure();
 
   return () => {
     cancelAnimationFrame(frame);
+    cancelAnimationFrame(settled);
     sizes.disconnect();
     content.disconnect();
     fonts.removeEventListener("loadingdone", scheduleMeasurement);
-    window.removeEventListener("resize", scheduleMeasurement);
+    window.removeEventListener("resize", handleResize);
     dialog?.removeAttribute("data-crowded");
   };
 }

@@ -531,6 +531,11 @@
   overscroll-behavior: auto !important;
 }
 
+/* Room for the focus ring when a button is scrolled into view. */
+[data-crowded] .footer :focus-visible {
+  scroll-margin-block: var(--space-xs);
+}
+
 [data-crowded]:has(.footer) > * {
   flex-basis: auto !important;
   flex-shrink: 0 !important;
