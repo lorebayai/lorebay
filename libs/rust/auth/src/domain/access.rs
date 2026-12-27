@@ -414,6 +414,7 @@ pub(super) async fn lock_sponsored_control_links(
     tenant_id: Uuid,
     actor: (Uuid, Uuid),
     target: (Uuid, Uuid),
+    tenant_lock: AgentTenantLock,
 ) -> Result<(Option<account_person::Model>, Option<account_person::Model>), AccessError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     match target.0.cmp(&actor.0) {
@@ -430,15 +431,15 @@ pub(super) async fn lock_sponsored_control_links(
         }
     }
     refuse_inactive_account(transaction, actor.0).await?;
-    if target.0 != actor.0
-        && let Err(error) = refuse_deleted_account(transaction, target.0).await
-    {
-        return Err(match error {
-            AccessError::AccountDeleted => AccessError::Tenant(TenantError::NotFound),
-            other => other,
-        });
+    match tenant_lock {
+        AgentTenantLock::Write => {
+            lock_tenant_for_write(transaction, &tenant_id.to_string()).await?
+        }
+        AgentTenantLock::PersonChange => {
+            lorebay_core::lock_tenant_for_person_change(transaction, &tenant_id.to_string())
+                .await?;
+        }
     }
-    lock_tenant_for_write(transaction, &tenant_id.to_string()).await?;
     let links = AccountPersonRepository::builder()
         .connection(transaction)
         .build();

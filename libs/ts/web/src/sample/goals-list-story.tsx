@@ -679,7 +679,9 @@ function GoalsListScenario({
               : undefined
           }
           initialCheck={
-            opened.checks.find(({ state }) => state === "failed")?.id
+            phone
+              ? undefined
+              : opened.checks.find(({ state }) => state === "failed")?.id
           }
 
           phone={phone}

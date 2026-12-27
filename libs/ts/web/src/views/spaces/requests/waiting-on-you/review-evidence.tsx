@@ -15,6 +15,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { LtrValue } from "@lorebay/ui/ltr-value";
@@ -24,6 +25,7 @@ import {
 } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats, type Formats } from "@lorebay/ui/format";
@@ -67,6 +69,7 @@ import { declineKnowledge, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
 import { markedRevision } from "./marked-difference";
+import { usePressHold } from "../use-press-hold";
 import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
 
@@ -178,6 +181,8 @@ const verifiedStates = {
   failed: "failed",
   not_run: "not-run",
 } as const;
+const isOutcomeCode = (outcome: string) =>
+  outcome === "pass" || outcome === "fail" || outcome === "not_run";
 const relatedReviews = {
   unreviewed: "to-review",
   accepted: "accepted",
@@ -259,16 +264,17 @@ function VerifiedItem({
       )}
       {claims && (
         <p className={css.muted}>
-          {item.outcome
-            ? t.rich("web.requestReview.evidence.agentSaysOutcome", {
+          {!item.outcome || isOutcomeCode(item.outcome)
+            ? t.rich("web.requestReview.evidence.agentOutcome", {
                 agent: agent.name,
-                outcome: item.outcome,
+                outcome: item.outcome || "none",
                 bdi: (chunks) => <bdi>{chunks}</bdi>,
-                q: (chunks) => <q>{chunks}</q>,
               })
-            : t.rich("web.requestReview.evidence.agentOutcomeNone", {
+            : t.rich("web.requestReview.evidence.agentSays", {
                 agent: agent.name,
+                text: item.outcome,
                 bdi: (chunks) => <bdi>{chunks}</bdi>,
+                q: (chunks) => <q dir="auto">{chunks}</q>,
               })}
         </p>
       )}
@@ -320,9 +326,12 @@ export function ResultReview({
   renderCheckpoint,
   headingLevel = 3,
   label,
+  sheet,
   ...context
 }: ReviewNavigation & {
   headingLevel?: EvidenceHeadingLevel;
+  /** Draws what is decided in a band, for a decision's own sheet. */
+  sheet?: { why?: ReactNode };
   /** The region's accessible name; distinct when two reviews share a page. */
   label?: string;
   review: ResultRead;
@@ -372,11 +381,26 @@ export function ResultReview({
       })
     : noneStated;
   const AskedHeading = section.heading;
-  return (
-    <section
-      aria-label={label ?? t("web.requestReview.evidence.defaultLabel")}
-      className={css.review}
-    >
+  const nextStep = {
+    term: t("web.requestReview.evidence.nextStep"),
+    description: result.next || <NoneStated />,
+  };
+  const confidence = result.confidence && {
+    term: t("web.requestReview.evidence.confidence"),
+    description: t("web.requestReview.evidence.confidenceLevel", {
+      level: result.confidence.level,
+    }),
+    reason: result.confidence.reason.trim()
+      ? t.rich("web.requestReview.evidence.agentSays", {
+          agent: task.agent.name,
+          text: result.confidence.reason,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+          q: (chunks) => <q dir="auto">{chunks}</q>,
+        })
+      : undefined,
+  };
+  const decided = (
+    <>
       <Title className={css.title}>
         {t("web.requestReview.evidence.resultVersion", {
           version: result.version,
@@ -417,6 +441,21 @@ export function ResultReview({
             <span>{checksWords}</span>
           </div>
         </div>
+      )}
+    </>
+  );
+  return (
+    <section
+      aria-label={label ?? t("web.requestReview.evidence.defaultLabel")}
+      className={sheet ? [css.review, css.sheetReview].join(" ") : css.review}
+    >
+      {sheet ? (
+        <>
+          <SheetBand>{decided}</SheetBand>
+          {sheet.why}
+        </>
+      ) : (
+        decided
       )}
       <div className={css.sections}>
         <EvidenceSection
@@ -518,39 +557,49 @@ export function ResultReview({
             </ul>
           )}
         </EvidenceSection>
-        <DescriptionList
-          className={css.facts}
-          items={[
-            {
-              term: t("web.requestReview.evidence.nextStep"),
-              description: result.next || <NoneStated />,
-            },
-            ...(result.confidence
-              ? [
-                  {
-                    term: t("web.requestReview.evidence.confidence"),
-                    description: (
-                      <>
-                        {t("web.requestReview.evidence.confidenceLevel", {
-                          level: result.confidence.level,
-                        })}
-                        {result.confidence.reason.trim() && (
-                          <p className={css.muted}>
-                            {t.rich("web.requestReview.evidence.agentSays", {
-                              agent: task.agent.name,
-                              text: result.confidence.reason,
-                              bdi: (chunks) => <bdi>{chunks}</bdi>,
-                              q: (chunks) => <q dir="auto">{chunks}</q>,
-                            })}
-                          </p>
-                        )}
-                      </>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
+        {sheet ? (
+          <>
+            <FactList
+              variant="sheet"
+              facts={[
+                { label: nextStep.term, value: nextStep.description },
+                ...(confidence
+                  ? [
+                      {
+                        label: confidence.term,
+                        value: confidence.description,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+            {confidence?.reason && (
+              <p className={css.muted}>{confidence.reason}</p>
+            )}
+          </>
+        ) : (
+          <DescriptionList
+            className={css.facts}
+            items={[
+              nextStep,
+              ...(confidence
+                ? [
+                    {
+                      term: confidence.term,
+                      description: (
+                        <>
+                          {confidence.description}
+                          {confidence.reason && (
+                            <p className={css.muted}>{confidence.reason}</p>
+                          )}
+                        </>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        )}
         <EvidenceSection
           {...section}
           label={t("web.requestReview.evidence.relatedTasks")}
@@ -733,7 +782,11 @@ const leaf = (path: string) => segments(path).at(-1) ?? "";
 /** What approving does besides changing the text, read from the entry before and after. */
 function proposalFacts(
   { before, change: { entry }, effects, rule_change }: Proposal,
-  { around, topLevel }: { around?: { named?: boolean }; topLevel: string },
+  {
+    around,
+    sheet,
+    topLevel,
+  }: { around?: { named?: boolean }; sheet: boolean; topLevel: string },
 ): ChangeFacts {
   const facts: ChangeFacts = {
     effects,
@@ -743,7 +796,7 @@ function proposalFacts(
         ? "becomes"
         : before?.rule && !entry?.rule
           ? "stops"
-          : around && rule_change
+          : around && rule_change && (!sheet || entry?.rule)
             ? "changes"
             : undefined,
   };
@@ -780,21 +833,27 @@ export function KnowledgeProposal({
   entries,
   phone,
   approve,
+  decidable,
   decline,
   canDecline = false,
   takeBack,
   suspended,
   around,
+  sheet,
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
+  /** Draws the evidence on a decision's own sheet, around what that page adds. */
+  sheet?: { why?: ReactNode; details?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
   phone: boolean;
   approve?: () => void;
+  /** The changes listed with this one that can be decided: when one goes, the rest move up. */
+  decidable?: string;
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
   /** Tells the outdated notice that the parent offers Decline without rendering a button here. */
   canDecline?: boolean;
@@ -804,6 +863,7 @@ export function KnowledgeProposal({
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
+  const tooSoon = usePressHold(decidable ?? proposal.id);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -872,9 +932,31 @@ export function KnowledgeProposal({
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
+  const state = proposal.state !== "open" && (
+    <span className={css.sectionMeta}>
+      {t("web.requestReview.evidence.proposalState", {
+        state: proposal.state,
+      })}
+    </span>
+  );
+  const facts = proposalFacts(proposal, {
+    around,
+    sheet: Boolean(sheet),
+    topLevel: topLevelText(t),
+  });
   const evidence = (
-    <div className={css.body}>
+    <div className={sheet ? css.sheetBody : css.body}>
       <ChangeToDecide
+        sheet={
+          sheet && {
+            ...sheet,
+            heading: !around?.named && (
+              <Title className={css.title} dir="auto">
+                {proposal.title} {state}
+              </Title>
+            ),
+          }
+        }
         context={
           !around && (
             <>
@@ -912,10 +994,7 @@ export function KnowledgeProposal({
             ? undefined
             : (proposal.rationale ?? undefined)
         }
-        facts={proposalFacts(proposal, {
-          around,
-          topLevel: topLevelText(t),
-        })}
+        facts={sheet ? withReplaced(proposal, facts) : facts}
         details={
           <>
             <p className={css.muted} dir="auto">
@@ -1034,7 +1113,7 @@ export function KnowledgeProposal({
             surface="embedded"
             context={proposal.rule_change ? "full" : "folded"}
             header="legend"
-            headingLevel={sub === 4 ? 3 : 2}
+            headingLevel={sub === 2 ? 1 : sub === 3 ? 2 : 3}
           />
         )}
       </ChangeToDecide>
@@ -1073,7 +1152,13 @@ export function KnowledgeProposal({
             data-sticky={around ? true : undefined}
           >
             {approve && (
-              <Button size={actionSize} onClick={approve} disabled={suspended}>
+              <Button
+                size={actionSize}
+                onClick={(event) => {
+                  if (!tooSoon(event.detail > 0)) approve();
+                }}
+                disabled={suspended}
+              >
                 {t("web.requestReview.evidence.approveChange")}
               </Button>
             )}
@@ -1090,9 +1175,9 @@ export function KnowledgeProposal({
                 ref={declineButton}
                 size={actionSize}
                 disabled={suspended}
-                onClick={() => {
-                  if (proposer.kind === "lorebay") declines("");
-                  else setDeclining(true);
+                onClick={(event) => {
+                  if (proposer.kind !== "lorebay") setDeclining(true);
+                  else if (!tooSoon(event.detail > 0)) declines("");
                 }}
               >
                 {proposer.kind !== "lorebay"
@@ -1107,7 +1192,7 @@ export function KnowledgeProposal({
       )}
     </div>
   );
-  if (around?.named)
+  if (around?.named || sheet)
     return (
       <div ref={root} className={css.proposal}>
         {evidence}
@@ -1119,13 +1204,7 @@ export function KnowledgeProposal({
         <DisclosureTrigger ref={heading} className={css.trigger}>
           <span className={css.sectionHead}>
             <span>{proposal.title}</span>
-            {proposal.state !== "open" && (
-              <span className={css.sectionMeta}>
-                {t("web.requestReview.evidence.proposalState", {
-                  state: proposal.state,
-                })}
-              </span>
-            )}
+            {state}
           </span>
         </DisclosureTrigger>
       </Title>
@@ -1134,6 +1213,23 @@ export function KnowledgeProposal({
       </DisclosurePanel>
     </Disclosure>
   );
+}
+
+/** A sheet shows both sides of a new name or address, not only where it lands. */
+function withReplaced(
+  { before, change: { entry } }: Proposal,
+  facts: ChangeFacts,
+): ChangeFacts {
+  if (!before || !entry) return facts;
+  const moved = before.path !== entry.path;
+  return {
+    ...facts,
+    address: moved ? entry.path : undefined,
+    was: {
+      title: before.name === entry.name ? undefined : before.name,
+      address: moved ? before.path : undefined,
+    },
+  };
 }
 
 type GoalRead = Extract<DecisionReview, { kind: "goal-terms" }>;
@@ -1297,8 +1393,11 @@ export function GoalProposal({
   review,
   showPreview = true,
   headingLevel = 3,
+  sheet,
 }: {
   headingLevel?: EvidenceHeadingLevel;
+  /** Draws the changed fields in a band, for a decision's own sheet. */
+  sheet?: { why?: ReactNode; claim?: string };
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   showPreview?: boolean;
 }) {
@@ -1426,11 +1525,8 @@ export function GoalProposal({
   }
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
-  return (
-    <section
-      aria-label={t("web.requestReview.evidence.goal.changeLabel")}
-      className={css.review}
-    >
+  const head = (
+    <>
       <Title className={css.title}>
         {keepTogether(
           t("web.requestReview.evidence.goal.changeTitle", {
@@ -1444,37 +1540,64 @@ export function GoalProposal({
         person={person.name}
         at={at}
       />
-      <p>
-        {t.rich("web.requestReview.evidence.goal.rationale", {
-          agent: agent.name,
-          text: change.rationale,
-          bdi: (chunks) => <bdi>{chunks}</bdi>,
-          q: (chunks) => <q dir="auto">{chunks}</q>,
-        })}
-      </p>
-      <dl className={css.changes}>
-        {change.fields.map((field, index) => (
-          <div key={index}>
-            <dt>
-              {t("web.requestReview.evidence.goal.field", {
-                name: field.field.toLowerCase(),
-                raw: field.field,
-              })}{" "}
-              {field.tag && (
-                <span className={css.aside}>{keepTogether(field.tag)}</span>
-              )}
-            </dt>
-            <dd>
-              <TermDifference
-                field={field.field}
-                before={field.before}
-                after={field.after}
-                headingLevel={headingLevel}
-              />
-            </dd>
-          </div>
-        ))}
-      </dl>
+    </>
+  );
+  const rationale = (
+    <p>
+      {t.rich("web.requestReview.evidence.goal.rationale", {
+        agent: agent.name,
+        text: change.rationale,
+        bdi: (chunks) => <bdi>{chunks}</bdi>,
+        q: (chunks) => <q dir="auto">{chunks}</q>,
+      })}
+    </p>
+  );
+  const fields = (
+    <dl className={css.changes}>
+      {change.fields.map((field, index) => (
+        <div key={index}>
+          <dt>
+            {t("web.requestReview.evidence.goal.field", {
+              name: field.field.toLowerCase(),
+              raw: field.field,
+            })}{" "}
+            {field.tag && (
+              <span className={css.aside}>{keepTogether(field.tag)}</span>
+            )}
+          </dt>
+          <dd>
+            <TermDifference
+              field={field.field}
+              before={field.before}
+              after={field.after}
+              headingLevel={headingLevel}
+            />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+  return (
+    <section
+      aria-label={t("web.requestReview.evidence.goal.changeLabel")}
+      className={css.review}
+    >
+      {sheet ? (
+        <>
+          <SheetBand>
+            {head}
+            {fields}
+          </SheetBand>
+          {change.rationale !== sheet.claim && rationale}
+          {sheet.why}
+        </>
+      ) : (
+        <>
+          {head}
+          {rationale}
+          {fields}
+        </>
+      )}
       {!!change.effects.length && <TextLines lines={change.effects} />}
       {showPreview && (
         <>
@@ -1513,6 +1636,7 @@ export function SelectedReview({
   knowledge,
   knowledgeSuspended,
   headShown,
+  sheet,
 }: {
   request: Request;
   navigation: RouteNavigation;
@@ -1521,20 +1645,48 @@ export function SelectedReview({
   knowledgeSuspended?: boolean;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
+  /** Bands what is decided on the request's sheet, with its why after the band. */
+  sheet?: { why?: ReactNode };
 }) {
   const review = request.review;
   const context = { navigation, spaceId: request.target.spaceId };
   if (request.reviewError)
-    return <Notice tone="warning">{request.reviewError}</Notice>;
-  if (!review) return null;
+    return (
+      <>
+        {sheet?.why}
+        <Notice tone="warning">{request.reviewError}</Notice>
+      </>
+    );
+  if (!review) return sheet?.why;
   switch (review.kind) {
     case "result":
-      return <ResultReview {...context} phone={phone} review={review} />;
+      return (
+        <ResultReview
+          {...context}
+          phone={phone}
+          review={review}
+          sheet={sheet}
+        />
+      );
     case "goal":
+      return <GoalProposal review={review} sheet={sheet} />;
     case "goal-terms":
-      return <GoalProposal review={review} />;
-    case "knowledge":
-      return review.proposals.map((proposal) => (
+      return (
+        <>
+          {sheet?.why}
+          <GoalProposal review={review} />
+        </>
+      );
+    case "knowledge": {
+      const decidable = review.proposals
+        .filter(
+          ({ id, state }) =>
+            state === "open" &&
+            (knowledge?.approve(id) || knowledge?.decline(id)),
+        )
+        .map(({ id }) => id)
+        .join();
+      const proposals = review.proposals.map((proposal) => (
         <KnowledgeProposal
           key={`${proposal.id}:${proposal.change.hash}`}
           {...context}
@@ -1547,10 +1699,18 @@ export function SelectedReview({
               : undefined
           }
           approve={knowledge?.approve(proposal.id)}
+          decidable={decidable}
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
           suspended={knowledgeSuspended}
         />
       ));
+      return (
+        <>
+          {sheet?.why}
+          {proposals}
+        </>
+      );
+    }
   }
 }

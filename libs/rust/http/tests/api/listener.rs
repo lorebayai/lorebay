@@ -18,8 +18,8 @@ use http::{HeaderMap, HeaderValue, Request as HttpRequest, StatusCode};
 use ipnet::IpNet;
 use lorebay_config::{SectionSources, load_sections};
 use lorebay_http::{
-    BodyWhole, ClientIp, Config, ListenerKind, ProblemSettings, RouteLimits, apply_limits,
-    apply_listener, apply_problems, serve,
+    BodyWhole, ClientIp, Config, ListenerKind, ProblemSettings, ResponseDeadline, RouteLimits,
+    apply_limits, apply_listener, apply_problems, serve,
 };
 use lorebay_problem::ExitCodes;
 use reqwest::Client;
@@ -684,11 +684,22 @@ async fn unread(request: Request) -> Json<()> {
     reason = "a failed fixture stream fails the scenario"
 )]
 async fn read_chunks(request: Request, consumed: Arc<Notify>) -> Json<usize> {
-    let mut stream = request.into_body().into_data_stream();
+    let (parts, body) = request.into_parts();
+    let deadline = parts
+        .extensions
+        .get::<ResponseDeadline>()
+        .expect("the route supplies a response deadline");
+    assert!(deadline.remaining().is_none());
+    let mut stream = body.into_data_stream();
     let mut length = 0;
     while let Some(bytes) = stream.next().await {
         length += bytes.expect("the fixture stream yields bytes").len();
         consumed.notify_one();
     }
+    assert!(
+        deadline
+            .remaining()
+            .is_some_and(|left| !left.is_zero() && left <= ROUTE_BUDGET)
+    );
     Json(length)
 }

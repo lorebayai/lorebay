@@ -221,6 +221,7 @@ export function FocusedRequestClient({
   const [optimisticOutcome, setOptimisticOutcome] = useState<
     OptimisticOutcome | undefined
   >();
+  const [acceptedSend, setAcceptedSend] = useState<string>();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
   const failedDecline =
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
@@ -236,6 +237,7 @@ export function FocusedRequestClient({
     if (tracked?.id !== model?.id) {
       setError(undefined);
       setErrorCode(undefined);
+      setAcceptedSend(undefined);
       setFailedWrite(undefined);
       setSettled({});
     } else if (model?.status !== "pending" && !failedDecline) {
@@ -320,7 +322,7 @@ export function FocusedRequestClient({
         answer: optimisticOutcome.answer,
         message:
           optimisticOutcome.reason !== undefined
-            ? t("web.requestPages.focused.declineOutcome", {
+            ? t("web.focusedRequest.focused.declineOutcome", {
                 verb: optimisticOutcome.verb,
                 reason: `\u2068${optimisticOutcome.reason}\u2069`,
               })
@@ -388,11 +390,13 @@ export function FocusedRequestClient({
             });
             return;
           }
+          setAcceptedSend(currentModel.id);
           setOptimisticOutcome({ verb: "Answered", answer: intent.label });
           router.refresh();
           return;
         }
         case "text":
+          setAcceptedSend(currentModel.id);
           setOptimisticOutcome({ verb: "Answered", answer: intent.text });
           router.refresh();
           return;
@@ -588,9 +592,9 @@ export function FocusedRequestClient({
         }
         unsentLabel={
           failedWrite.intent.kind === "text"
-            ? t("web.requestPages.focused.unsentAnswer")
+            ? t("web.focusedRequest.focused.unsentAnswer")
             : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
-              ? t("web.requestPages.focused.unsentReason")
+              ? t("web.focusedRequest.focused.unsentReason")
               : undefined
         }
         unsentText={
@@ -673,6 +677,7 @@ export function FocusedRequestClient({
       }
       actionsSuspended={busy || Boolean(closed)}
       writesClosed={Boolean(closed)}
+      answerSent={acceptedSend === currentModel.id}
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
       error={displayedError}

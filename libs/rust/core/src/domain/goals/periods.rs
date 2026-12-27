@@ -1,14 +1,16 @@
+use std::slice::from_ref;
+
 use chrono::{DateTime, Utc};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
-use std::slice::from_ref;
 
 use super::{GoalError, health};
 use crate::domain::id::primary_key;
 use crate::entity::{space_goal, space_goal_period, space_goal_pursuit, space_goal_terms};
 use crate::operation::object_refs;
 use crate::repository::{GoalPeriodRepository, GoalPursuitRepository, GoalTermsRepository};
-use crate::{GOAL_UPDATE_MISSED, Write};
+use crate::{GOAL_UPDATE_MISSED, Write, messages};
 
 pub(super) fn due_date(date: Date, cadence: &str, due_day: i32) -> anyhow::Result<Date> {
     Ok(match cadence {
@@ -122,6 +124,20 @@ pub(super) fn pursued_at(pursuits: &[space_goal_pursuit::Model], at: DateTime<Ut
         .any(|p| p.started_at <= at && p.ended_at.is_none_or(|end| end > at))
 }
 
+pub(super) fn active_periods(
+    periods: &[space_goal_period::Model],
+    active_since: DateTime<Utc>,
+) -> Vec<&space_goal_period::Model> {
+    let start = periods
+        .iter()
+        .rposition(|p| p.outcome.as_deref() == Some("ended"))
+        .map_or(0, |index| index + 1);
+    periods[start..]
+        .iter()
+        .filter(|p| p.starts_at >= active_since)
+        .collect()
+}
+
 /// Advances one elapsed boundary while the caller holds the goal lock.
 pub(super) async fn advance(
     write: &mut Write<'_>,
@@ -136,20 +152,18 @@ pub(super) async fn advance(
         .build()
         .for_goals(&[row.id])
         .await?;
-    let periods: Vec<_> = periods
-        .into_iter()
-        .filter(|p| p.starts_at >= row.active_since)
-        .collect();
+    let active = active_periods(&periods, row.active_since.with_timezone(&Utc));
     let pursuits = GoalPursuitRepository::builder()
         .connection(write.transaction())
         .build()
         .for_goal(row.id)
         .await?;
-    let Some(last) = periods.last() else {
+    let Some(last) = active.last().copied() else {
         return Ok(false);
     };
-    let missing = periods
+    let missing = active
         .iter()
+        .copied()
         .find(|p| p.outcome.is_none() && p.missing_at <= now);
     if let Some(period) = missing.filter(|p| last.due_at > p.missing_at || last.due_at > now) {
         return mark_missing(write, row, period, &pursuits, now).await;
@@ -239,10 +253,7 @@ pub(super) fn next_boundary(
     periods: &[space_goal_period::Model],
     active_since: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
-    let active: Vec<_> = periods
-        .iter()
-        .filter(|p| p.starts_at >= active_since)
-        .collect();
+    let active = active_periods(periods, active_since);
     active
         .last()
         .map(|p| p.due_at.with_timezone(&Utc))
@@ -259,6 +270,7 @@ pub(super) fn next_boundary(
 pub(super) async fn end(
     write: &Write<'_>,
     row: &space_goal::Model,
+    ending: &super::finish::Ending,
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, GoalError> {
     let periods = GoalPeriodRepository::builder()
@@ -266,9 +278,38 @@ pub(super) async fn end(
         .build()
         .for_goals(&[row.id])
         .await?;
+    let returned_reason = matches!(ending, super::finish::Ending::ReturnedToProposed).then(|| {
+        message!(
+            messages,
+            "goal-health-ended",
+            state = MessageValue::Text("proposed".into())
+        )
+        .english()
+    });
     // Several grace windows can still be open after an outage; the goal ends them together.
-    for period in periods.iter().filter(|p| p.outcome.is_none()) {
-        settle(write, period, "ended", now).await?;
+    for period in &periods {
+        if (returned_reason.is_none() && period.outcome.is_some())
+            || (returned_reason.is_some() && period.health_reason.is_some())
+        {
+            continue;
+        }
+        let mut active = period.clone().into_active_model();
+        if period.outcome.is_none() {
+            active.outcome = Set(Some("ended".to_owned()));
+            active.ended_at = Set(Some(now.fixed_offset()));
+        }
+        if let Some(reason) = &returned_reason {
+            active.health = Set(None);
+            active.health_reason = Set(Some(reason.clone()));
+        }
+        GoalPeriodRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(active)
+            .await?;
+    }
+    if returned_reason.is_some() {
+        return Ok(None);
     }
     Ok(periods
         .iter()

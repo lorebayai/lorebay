@@ -10,4 +10,5 @@ export { storyLiveNowInput } from "../widgets/live-now/live-now.fixtures";
 export { storyMyGoals } from "../widgets/my-goals/my-goals.fixtures";
 export { storyPinnedInput } from "../widgets/pinned/pinned.fixtures";
 export { storyStorageInput } from "../widgets/storage/storage.fixtures";
+export { EnlargedText } from "./enlarged-text";
 export { rightToLeft } from "./right-to-left";

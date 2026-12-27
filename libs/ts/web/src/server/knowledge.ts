@@ -47,6 +47,7 @@ export interface ResolvedKnowledgeEntry {
   key: string;
   version: number | undefined;
   olderVersion?: { viewing: number; latest: number; removal?: string };
+  notKeptVersion?: { requested: number; current: number };
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -137,6 +138,7 @@ function entryFromListItem(item: KnowledgeListItem): Entry | undefined {
   if (!slug) return undefined;
   return {
     id: item.id,
+    key: item.key,
     slug,
     canonicalPath: segments.slice(0, -1),
     name: item.name,
@@ -236,6 +238,7 @@ export function projectEntry(
   const slug = segments.at(-1) ?? entry.key;
   return {
     id: entry.id,
+    key: entry.key,
     slug,
     canonicalPath: segments.slice(0, -1),
     changedAt: entry.provenance?.put_back?.at ?? entry.provenance?.at,
@@ -377,7 +380,9 @@ async function readVersionSafely(
       entry: entryPath,
       r: version,
     });
-    return { status: "ok", value };
+    return value.not_kept_notice !== undefined
+      ? { status: "erased" }
+      : { status: "ok", value };
   } catch (error) {
     if (error instanceof WebApiError && error.code === "not_found.generic") {
       return { status: "erased" };
@@ -650,8 +655,15 @@ async function resolveEntryAddress(
             timeZone,
           ).detail
         : undefined;
+    const notKeptVersion =
+      requestedEntry.not_kept_notice !== undefined && viewing !== undefined
+        ? { requested: requestedVersion, current: viewing }
+        : undefined;
     const olderVersion =
-      viewing !== undefined && latest !== undefined && viewing !== latest
+      !notKeptVersion &&
+      viewing !== undefined &&
+      latest !== undefined &&
+      viewing !== latest
         ? { viewing, latest, removal }
         : undefined;
     const { root, entry } = mergeEntry(
@@ -664,8 +676,9 @@ async function resolveEntryAddress(
       path: entry.canonicalPath ?? [],
       entry,
       key: latestEntry.key,
-      version: latest,
+      version: notKeptVersion?.current ?? latest,
       olderVersion,
+      notKeptVersion,
     };
   }
 

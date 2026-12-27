@@ -412,7 +412,11 @@ async function shortNotice(
     offer_join: canJoin ? true : undefined,
   });
   if (link.kind === "space" && link.join_offer && joinOfferLinks.has(id)) {
-    if (frame === "shell" && link.namespace.id !== namespace.id) {
+    // Joining reloads this address, so it must name the organization drawn here.
+    if (
+      frame === "shell" &&
+      (!query.has("namespace") || link.namespace.id !== namespace.id)
+    ) {
       return { switchNamespace: link.namespace.id };
     }
     const record = await readSpaceAddress(
@@ -450,7 +454,14 @@ async function shortNotice(
     link.kind === "file" ||
     link.kind === "knowledge"
   ) {
-    return redirectWithPageQuery(host.bases.web, link.address, query, [
+    const destination =
+      link.kind === "file"
+        ? webAddress(
+            host.bases,
+            routePath("file", { ...addressScope, path: link.id }),
+          ).href
+        : link.address;
+    return redirectWithPageQuery(host.bases.web, destination, query, [
       "namespace",
     ]);
   }

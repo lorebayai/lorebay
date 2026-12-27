@@ -30,7 +30,7 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import { activityTime, verbForRequest } from "./inbox-projection";
+import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
 
 const minute = 60_000;
 
@@ -568,10 +568,17 @@ export function projectFocusedRequest(
   const why = words && "why" in words ? (words.why ?? undefined) : undefined;
   const ifNoAnswer =
     words && "if_no_answer" in words ? words.if_no_answer?.text : undefined;
-  const due =
-    words && "if_no_answer" in words && words.if_no_answer
-      ? (Date.parse(words.if_no_answer.by) - ctx.now) / minute
-      : undefined;
+  const ifNoAnswerAt =
+    words && "if_no_answer" in words ? words.if_no_answer?.by : undefined;
+  const due = ifNoAnswerAt
+    ? (Date.parse(ifNoAnswerAt) - ctx.now) / minute
+    : undefined;
+  const ifNoAnswerTime = ifNoAnswerBy(
+    ifNoAnswerAt,
+    ctx.locale,
+    ctx.now,
+    ctx.timeZone,
+  );
 
   const approval =
     kind === "Approval" && words && "values" in words
@@ -721,6 +728,7 @@ export function projectFocusedRequest(
     meanwhile: words?.meanwhile ?? undefined,
     alreadyHolds: req.already_holds ?? undefined,
     ifNoAnswer,
+    ifNoAnswerBy: ifNoAnswerTime,
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
     person: !req.requester_agent_id,
     approval,

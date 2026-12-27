@@ -363,7 +363,8 @@ async function updateDestination(
     case "task":
       return routePath(record.kind, { ...pageScope, key: record.key });
     case "file":
-      return routePath("file", { ...pageScope, path: record.key });
+      if (!record.id) return;
+      return routePath("file", { ...pageScope, path: record.id });
     case "knowledge": {
       try {
         const entry = await call(getKnowledge, {

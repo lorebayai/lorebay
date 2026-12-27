@@ -47,7 +47,13 @@ import {
 } from "../../../../shell/route-navigation";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { isReleased } from "../../../../capabilities";
-import { ChecksTab, type ChecksTabProps } from "./checks-tab";
+import {
+  ChecksTab,
+  CheckSubView,
+  openedCheck,
+  useCheckRowFocus,
+  type ChecksTabProps,
+} from "./checks-tab";
 import { DetailsTab, type DetailsTabProps } from "./details-tab";
 import {
   elapsedDays,
@@ -300,6 +306,9 @@ function GoalPage(input: GoalPageViewProps) {
         return {
           ...check,
           proof: check.proof && href ? { ...check.proof, href } : undefined,
+          proofWords: href
+            ? check.proofWords
+            : (check.proof?.label ?? check.proofWords),
         };
       }),
       evidenceHref: evidenceHref && ((check) => source(evidenceHref(check))),
@@ -361,6 +370,21 @@ function GoalPage(input: GoalPageViewProps) {
     details,
     onNavigate,
   } = props;
+  const opened =
+    tab === "checks"
+      ? openedCheck(
+          checks.checks,
+          checks.openCheck,
+          phone && !checks.evidenceHref,
+        )
+      : undefined;
+  const article = useCheckRowFocus(opened?.id);
+  const checkThis =
+    canWrite && canCheck
+      ? (checkId: string) => {
+          onDialog({ kind: "check", checkId });
+        }
+      : undefined;
   const pin = props.pin;
   const pinMore = phone ? pin : undefined;
   const moreTrigger = (
@@ -409,26 +433,16 @@ function GoalPage(input: GoalPageViewProps) {
     ({ state }) => state !== "passed",
   ).length;
   const panels = {
-    checks: (
-      <ChecksTab
-        {...checks}
-        phone={phone}
-        onCheck={
-          canWrite && canCheck
-            ? (checkId) => {
-                onDialog({ kind: "check", checkId });
-              }
-            : undefined
-        }
-      />
-    ),
+    checks: <ChecksTab {...checks} phone={phone} onCheck={checkThis} />,
     updates: <UpdatesTab {...updates} />,
     work: <WorkTab {...work} />,
     details: <DetailsTab {...details} />,
   };
   return (
     <article
+      ref={article}
       className={css.page}
+      data-page-column="wide"
       data-phone={phone || undefined}
       onClick={(event) => {
         if (!(event.target instanceof Element)) return;
@@ -438,7 +452,7 @@ function GoalPage(input: GoalPageViewProps) {
         if (href) followRouteLink(event, href, onNavigate);
       }}
     >
-      <div className={css.layout}>
+      <div className={css.layout} hidden={Boolean(opened)}>
         <header className={css.header}>
           <div className={css.titleRow}>
             {(onComments || Boolean(menu?.length) || Boolean(pin)) && (
@@ -566,7 +580,18 @@ function GoalPage(input: GoalPageViewProps) {
           </Tabs>
         </div>
       </div>
-      {phone && (
+      {opened && (
+        <CheckSubView
+          key={opened.id}
+          check={opened}
+          headingLevel={1}
+          onBack={() => {
+            checks.onOpenCheck(undefined);
+          }}
+          onCheck={checkThis}
+        />
+      )}
+      {phone && !opened && (
         <Dock
           className={css.phoneDock}
           action={waiting}

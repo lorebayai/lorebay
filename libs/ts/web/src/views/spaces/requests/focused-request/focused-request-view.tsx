@@ -50,6 +50,7 @@ export interface FocusedRequestViewProps {
   isDecisionAllowed: (verb: string) => boolean;
   actionsSuspended?: boolean;
   writesClosed?: boolean;
+  answerSent?: boolean;
   navigation: RouteNavigation;
   phone: boolean;
   offline?: boolean;
@@ -93,7 +94,7 @@ export function FocusedRequestRecovery({
           {detail && <span>{detail}</span>}
           {unsentText && (
             <span className={css.unsentText}>
-              {t.rich("web.requestPages.focused.unsent", {
+              {t.rich("web.focusedRequest.focused.unsent", {
                 hasLabel: unsentLabel ? "yes" : "no",
                 label: unsentLabel ?? "",
                 text: unsentText,
@@ -108,7 +109,7 @@ export function FocusedRequestRecovery({
             loading={busy}
             onClick={onRetry}
           >
-            {t("web.requestPages.focused.tryAgain")}
+            {t("web.focusedRequest.focused.tryAgain")}
           </Button>
         )}
       </div>
@@ -140,7 +141,7 @@ function RequestDrawerFrame({
 }) {
   const t = useTranslations();
   const drawerTitle = useRef<HTMLHeadingElement>(null);
-  const backLabel = back ?? t("web.requestPages.focused.back");
+  const backLabel = back ?? t("web.focusedRequest.focused.back");
   // The row may be gone, answered or never drawn; the Overview behind takes focus then.
   const returnFocus =
     finalFocus &&
@@ -187,7 +188,7 @@ function RequestDrawerFrame({
           </DrawerTitle>
           <IconButton
             icon={X}
-            label={t("web.requestPages.focused.close")}
+            label={t("web.focusedRequest.focused.close")}
             onClick={onClose}
           />
         </header>
@@ -222,7 +223,7 @@ export function FailedRequestDrawer({
     <RequestDrawerFrame
       phone={phone}
       open={open}
-      title={t("web.requestPages.focused.request")}
+      title={t("web.focusedRequest.focused.request")}
       back={back}
       onClose={onClose}
       finalFocus={finalFocus}
@@ -255,6 +256,7 @@ export function FocusedRequestView({
   isDecisionAllowed,
   actionsSuspended = false,
   writesClosed,
+  answerSent,
   navigation,
   phone,
   offline = false,
@@ -271,10 +273,10 @@ export function FocusedRequestView({
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
   const heading = request.targetRequestId
-    ? t("web.requestPages.focused.requestWithId", {
+    ? t("web.focusedRequest.focused.requestWithId", {
         id: request.targetRequestId,
       })
-    : t("web.requestPages.focused.request");
+    : t("web.focusedRequest.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
   const detailSpace = variant === "page" && back ? undefined : space;
@@ -297,6 +299,7 @@ export function FocusedRequestView({
       isDecisionAllowed={isDecisionAllowed}
       actionsSuspended={actionsSuspended}
       writesClosed={writesClosed}
+      answerSent={answerSent}
       navigation={navigation}
       viewed={viewed}
       onView={(changes) => {

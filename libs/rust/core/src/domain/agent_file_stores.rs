@@ -4,13 +4,13 @@ use std::ops::Range;
 use std::slice::from_ref;
 use std::str;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
-use lorebay_messages::{Catalogs, message};
+use lorebay_messages::{Catalogs, Value as MessageValue, message};
 use lorebay_problem::Problem;
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
@@ -57,13 +57,12 @@ use crate::repository::{
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
-    FileStreams, FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, Settings, StorageOrigin, TargetKind,
-    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
+    FileStreams, FileVersionState, LibraryState, NewAgentFile, OperationHandle, PART_MIN_SIZE,
+    Settings, StorageOrigin, TargetKind, TaskTarget, UPLOADS_SURFACE, Write, WriteOperation,
+    lock_tenant_for_write, messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
-const PREPARED_TEXT_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Debug)]
 pub enum ByteRange {
@@ -281,12 +280,14 @@ pub fn store_start_upload_refusal(state: &LibraryState, has_inline: bool) -> Opt
     if has_inline || state.settings().released.contains(UPLOADS_SURFACE) {
         return None;
     }
+    let limit = MessageValue::Size(state.settings().core.files.inline_upload);
     Some(
         Problem::builder()
             .code(SERVER_FEATURE_UNSUPPORTED)
             .detail(message!(
                 messages,
-                "core-server-feature-unsupported-uploads"
+                "core-server-feature-unsupported-uploads",
+                limit = limit
             ))
             .build(),
     )
@@ -300,8 +301,13 @@ pub async fn start_agent_file_store(
     target: TaskTarget<'_>,
     input: NewAgentFileStore,
 ) -> Result<AgentFileStore, AgentFileError> {
-    if input.size > STORE_SIZE_LIMIT {
-        return Err(AgentFileError::FileTooLarge);
+    let limit = write.state().settings().core.files.largest_file;
+    if input.size > limit {
+        return Err(AgentFileError::FileTooLarge {
+            name: String::from(input.file.file_name.clone()),
+            size: input.size,
+            limit,
+        });
     }
     write
         .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
@@ -323,7 +329,7 @@ pub async fn start_agent_file_store(
         ObjectKind::Versions,
         Uuid::now_v7(),
     )?;
-    let expires = SystemTime::now() + write.state().settings().core.upload_store_lifetime;
+    let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
     let multipart = Multipart::new()?;
     let store = version::ActiveModel {
         id: Set(id),
@@ -468,6 +474,7 @@ pub async fn put_agent_file_part(
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_write(&scope_chain(&row)?).await?;
     let overrun = Arc::new(OnceLock::new());
+    let part_size = state.settings().core.files.part_size;
     let body = stream::iter(first.map(Ok)).chain(body).boxed();
     let sealed = seal_part(
         &key,
@@ -477,12 +484,17 @@ pub async fn put_agent_file_part(
             offset: part.offset,
             object_len: declared_size,
         },
-        counted(body, declared_size, part.offset, overrun.clone()),
+        counted(
+            body,
+            declared_size - part.offset.min(declared_size),
+            part_size,
+            overrun.clone(),
+        ),
     )
     .await;
     match overrun.get() {
         Some(Overrun::Declared) => return end_oversized(state, streams, caller, &part).await,
-        Some(Overrun::Part) => return Err(AgentFileError::PartTooLarge),
+        Some(Overrun::Part) => return Err(AgentFileError::PartTooLarge { limit: part_size }),
         None => {}
     }
     let sealed = sealed.map_err(|error| match error {
@@ -700,7 +712,7 @@ async fn persist_completed_file(
             .lines
             .map(i64::try_from)
             .transpose()
-            .map_err(|_| AgentFileError::FileTooLarge)?);
+            .map_err(|_| StorageError::Corrupt)?);
     }
     row.version_number = Set(Some(number));
     row.state = Set(Some(state.as_str().to_owned()));
@@ -899,7 +911,8 @@ pub async fn read_agent_file(
             async |handle| read_agent_file_record(state, handle, caller, file_id, version).await,
         )
         .await?;
-    read_file_text(streams, detail, download, text_ref).await
+    let limit = state.settings().core.files.scanned_text;
+    read_file_text(streams, detail, download, text_ref, limit).await
 }
 
 pub(super) type FileTextRef = (Location, u64, ScopeChain);
@@ -909,10 +922,11 @@ pub(super) async fn read_file_text(
     mut detail: FileDetailBody,
     download: Option<String>,
     text_ref: Option<FileTextRef>,
+    text_limit: usize,
 ) -> Result<AgentFileRead, AgentFileError> {
     if let Some((location, plain_size, chain)) = text_ref {
         let key = streams.keys.for_read(&chain).await?;
-        let rendered = read_texts_object(streams, &key, &location, plain_size).await?;
+        let rendered = read_texts_object(streams, &key, &location, plain_size, text_limit).await?;
         if let FileDetailBody::Live(detail) = &mut detail {
             detail.file.file.text = Some(rendered.text);
         }
@@ -1167,6 +1181,9 @@ pub(super) fn unknown_file(error: AgentFileError) -> AgentFileError {
         error => error,
     }
 }
+
+// A `texts` object this small is read whole; a larger one only in the ranges an agent is shown.
+const TEXTS_READ_WHOLE: u64 = 1 << 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -2311,18 +2328,17 @@ fn report_ready(
 
 fn counted<'a>(
     body: ByteStream<'a>,
-    declared_size: u64,
-    offset: u64,
+    remaining: u64,
+    part_size: u64,
     overrun: Arc<OnceLock<Overrun>>,
 ) -> ByteStream<'a> {
-    let remaining = declared_size.saturating_sub(offset);
-    let limit = PART_SIZE_LIMIT.min(remaining);
+    let limit = part_size.min(remaining);
     let mut received = 0;
     body.map(move |chunk| {
         let chunk = chunk?;
         received += chunk.len() as u64;
         if received > limit {
-            let _ = overrun.set(if PART_SIZE_LIMIT < remaining {
+            let _ = overrun.set(if part_size < remaining {
                 Overrun::Part
             } else {
                 Overrun::Declared
@@ -2750,7 +2766,7 @@ pub(super) fn encode_text(
     let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
         .checked_add(runs_json.len() as u64)
         .and_then(|len| len.checked_add(raw_bytes.len() as u64))
-        .ok_or(AgentFileError::FileTooLarge)?;
+        .ok_or(StorageError::Corrupt)?;
     Ok(EncodedText {
         runs_len_be,
         runs_json,
@@ -2907,7 +2923,8 @@ async fn scan_and_prepare_text(
         });
     };
     let name = input.name.to_owned();
-    let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes))
+    let files = state.settings().core.files;
+    let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes, &files))
         .await
         .map_err(anyhow::Error::from)?;
     let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(input.name) {
@@ -2981,7 +2998,7 @@ async fn reserve_extracted_text(
     let live = part_open(&row, received(&row)?)?;
     if live {
         let now = purge_time(write.transaction()).await?;
-        let expires = SystemTime::from(now) + PREPARED_TEXT_LIFETIME;
+        let expires = SystemTime::from(now) + write.state().settings().core.files.prepared_text;
         record_bytes_many(
             write.transaction(),
             from_ref(location),
@@ -3016,11 +3033,12 @@ async fn read_texts_object(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
-    if plain_size <= INLINE_STORE_LIMIT {
-        read_texts_inline(streams, key, location, plain_size).await
+    if plain_size <= TEXTS_READ_WHOLE {
+        read_texts_inline(streams, key, location, plain_size, text_limit).await
     } else {
-        read_texts_ranged(streams, key, location, plain_size).await
+        read_texts_ranged(streams, key, location, plain_size, text_limit).await
     }
 }
 
@@ -3029,6 +3047,7 @@ async fn read_texts_inline(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
     let bytes = collect_stream(
         content_bytes(streams, key, location, sealed_len(plain_size), None).await?,
@@ -3052,7 +3071,7 @@ async fn read_texts_inline(
     )?;
     let raw_text = str::from_utf8(bytes.get(runs_end..).ok_or(StorageError::Corrupt)?)
         .map_err(|_| StorageError::Corrupt)?;
-    file_scan::render_agent_text(raw_text, &runs)
+    file_scan::render_agent_text(raw_text, &runs, text_limit)
 }
 
 async fn read_texts_ranged(
@@ -3060,12 +3079,13 @@ async fn read_texts_ranged(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
     let sealed = sealed_len(plain_size);
     let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
     let raw_len = plain_size - text_offset;
     let merged = file_scan::merged_hidden_spans(&runs, raw_len)?;
-    let plan = file_scan::visible_read_plan(&merged, raw_len, FRAME_LEN as u64);
+    let plan = file_scan::visible_read_plan(&merged, raw_len, FRAME_LEN as u64, text_limit);
     let mut chunks = Vec::with_capacity(plan.ranges.len());
     for range in &plan.ranges {
         let bytes = collect_stream(
@@ -3090,6 +3110,7 @@ async fn read_texts_ranged(
         &merged,
         plan.total_stripped_bytes,
         runs.len() as u64,
+        text_limit,
     )
 }
 

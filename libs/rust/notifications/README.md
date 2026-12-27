@@ -96,5 +96,5 @@ is missing. Email requires a valid API URL and at least one usable sender.
   Supply only the kind's IDs, versions, enumerated values, numbers and
   recorded keys. The type handler supplies Core's notification text at
   render time.
-- Raise the library or Host handler version (`notification_handler_version`)
-  whenever a type is added or a change affects what the consumer writes.
+- Add a `NOTIFICATIONS_HANDLER_CHANGES` line for each new type or write change;
+  never remove one. Hosts raise `notification_handler_version` instead.

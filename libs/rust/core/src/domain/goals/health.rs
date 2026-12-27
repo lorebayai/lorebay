@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
+use lorebay_messages::message;
 use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,7 +23,6 @@ use crate::repository::{
     CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermsRepository,
 };
 use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
-use lorebay_messages::message;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -225,11 +225,11 @@ pub(super) fn record_change(
         ("from".into(), json!(before.health)),
         ("to".into(), json!(derived.health())),
     ]);
-    // Only active goals notify health changes; ending or activating/reactivating one does not.
+    // Only active goals notify health changes; ending, returning to proposed, or activating/reactivating one does not.
     if before.state == "active"
         && !matches!(
             operation,
-            WriteOperation::ConfirmGoal | WriteOperation::DropGoal
+            WriteOperation::ConfirmGoal | WriteOperation::DropGoal | WriteOperation::NotMeRequest
         )
     {
         metadata.insert("recipients".into(), json!([before.owner_person_id]));
@@ -304,10 +304,8 @@ impl LoadedFacts {
     ) {
         let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
         if row.state == "active" {
-            let active: Vec<_> = periods
-                .iter()
-                .filter(|p| p.starts_at >= row.active_since)
-                .collect();
+            let active =
+                super::periods::active_periods(periods, row.active_since.with_timezone(&Utc));
             let update = self.updates.get(&row.id).filter(|u| {
                 latest.is_some_and(|p| p.ended_at.is_none() && p.id == u.pursuit_id)
                     && u.created_at >= row.active_since
@@ -369,15 +367,7 @@ pub(super) async fn load_facts(
     {
         standings.entry(check.goal_id).or_default().push(check);
     }
-    let mut totals = HashMap::<_, HashMap<_, _>>::new();
-    for (goal, unit, amount) in GoalSpendReportRepository::builder()
-        .connection(tx)
-        .build()
-        .totals(&ids)
-        .await?
-    {
-        totals.entry(goal).or_default().insert(unit, amount);
-    }
+    let totals = load_spend_totals(tx, goals).await?;
     let mut periods = HashMap::<_, Vec<_>>::new();
     for period in crate::repository::GoalPeriodRepository::builder()
         .connection(tx)
@@ -403,4 +393,22 @@ pub(super) async fn load_facts(
         totals,
         waiting: super::confirmation::waiting_goals(write, &ids).await?,
     })
+}
+
+async fn load_spend_totals(
+    tx: &sea_orm::DatabaseTransaction,
+    goals: &[space_goal::Model],
+) -> Result<HashMap<Uuid, HashMap<String, f64>>, DbErr> {
+    let mut by_tenant = HashMap::<_, Vec<_>>::new();
+    for goal in goals {
+        by_tenant.entry(goal.tenant_id).or_default().push(goal.id);
+    }
+    let reports = GoalSpendReportRepository::builder().connection(tx).build();
+    let mut totals = HashMap::<_, HashMap<_, _>>::new();
+    for (tenant, ids) in by_tenant {
+        for (goal, unit, amount) in reports.totals(tenant, &ids).await? {
+            totals.entry(goal).or_default().insert(unit, amount);
+        }
+    }
+    Ok(totals)
 }

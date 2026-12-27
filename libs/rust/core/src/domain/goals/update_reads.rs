@@ -1,8 +1,6 @@
-use crate::domain::people_names;
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use crate::messages;
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use jiff::{Timestamp, tz::TimeZone};
 use lorebay_http::ApiTime;
@@ -16,7 +14,9 @@ use super::words::enum_value;
 use super::{GoalError, GoalHealth, GoalHealthPeriod, GoalUpdate, NewRoundUsed, health, periods};
 use crate::domain::comments::PersonRef;
 use crate::domain::notification_reads::format_month_day;
+use crate::domain::people_names;
 use crate::entity::{space_goal, space_goal_period, space_goal_terms, space_goal_update};
+use crate::messages;
 use crate::repository::{
     GoalPeriodRepository, GoalTermsRepository, GoalUpdateRepository, GoalUpdateResultRepository,
     TaskRepository,
@@ -95,13 +95,11 @@ impl UpdateReads {
     }
 
     pub(super) fn missing(&self, row: &space_goal::Model) -> bool {
-        let period = self
-            .periods
-            .get(&row.id)
+        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let period = periods::active_periods(periods, row.active_since.with_timezone(&Utc))
             .into_iter()
-            .flatten()
             .rev()
-            .find(|p| p.starts_at >= row.active_since && p.outcome.is_some());
+            .find(|p| p.outcome.is_some());
         period.is_some_and(|p| {
             p.outcome.as_deref() == Some("missing")
                 && self
@@ -121,13 +119,11 @@ impl UpdateReads {
             return Ok(None);
         }
         let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
-        if let Some(period) = periods
-            .iter()
-            .find(|p| p.starts_at >= row.active_since && p.outcome.is_none())
-        {
+        let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
+        if let Some(period) = active.iter().copied().find(|p| p.outcome.is_none()) {
             return Ok(Some(period.due_at));
         }
-        let Some(last) = periods.last() else {
+        let Some(last) = active.last().copied() else {
             return Ok(None);
         };
         let terms = self.terms.get(&row.id).ok_or(GoalError::NotFound)?;
@@ -162,10 +158,8 @@ impl UpdateReads {
         now: DateTime<Utc>,
     ) -> Result<GoalHealth, GoalError> {
         let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
-        let first = periods
-            .iter()
-            .find(|p| p.starts_at >= row.active_since)
-            .map(|p| p.due_at);
+        let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
+        let first = active.first().map(|p| p.due_at);
         let ready = first.is_some_and(|due| due <= now);
         let stated = self.updates.get(&row.id).filter(|u| {
             pursuer.is_some_and(|p| p.agent.id == u.agent_id && p.since <= api_time(u.created_at))
@@ -485,7 +479,7 @@ async fn budget_reason(
     let totals = crate::repository::GoalSpendReportRepository::builder()
         .connection(write.transaction())
         .build()
-        .totals(&[row.id])
+        .totals(row.tenant_id, &[row.id])
         .await?;
     let total = totals
         .into_iter()
@@ -509,12 +503,10 @@ impl UpdateReads {
         row: &space_goal::Model,
         due: DateTime<FixedOffset>,
     ) -> Result<String, GoalError> {
-        let period = self
-            .periods
-            .get(&row.id)
+        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let period = periods::active_periods(periods, row.active_since.with_timezone(&Utc))
             .into_iter()
-            .flatten()
-            .find(|p| p.starts_at >= row.active_since && p.outcome.is_none());
+            .find(|p| p.outcome.is_none());
         let zone = period
             .map(|p| p.zone.as_str())
             .or_else(|| self.zones.get(&row.owner_person_id).map(String::as_str))

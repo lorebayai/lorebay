@@ -172,7 +172,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         navigation={page.navigation}
         back={{
           href: backHref,
-          label: t("web.requestPages.focused.backToSpace", {
+          label: t("web.focusedRequest.focused.backToSpace", {
             name: `\u2068${page.space.name}\u2069`,
           }),
         }}
@@ -187,7 +187,7 @@ export default withAreas(
     "ui.files",
     "goals",
     "web.knowledge",
-    "web.requestPages",
+    "web.focusedRequest",
     "web.requestReview",
     "requests",
     "spaces",

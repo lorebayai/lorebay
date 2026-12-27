@@ -20,6 +20,9 @@ pub const TOOLS: &[&str] = &[
     "cancel_task",
     "change_task",
     "claim_task",
+    "approve_goal",
+    "decline_goal",
+    "propose_goal",
     "confirm_goal",
     "propose_knowledge",
     "create_space",
@@ -256,6 +259,11 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
         | "pursue_goal"
         | "confirm_goal" => json!({"goal_id":target.goal["id"]}),
         "bind_goal" => json!({"goal_id":target.goal["id"], "goal_mode":"Work until done"}),
+        "approve_goal" => json!({"goal_id":target.goal["id"],"version":1,"quote":"Approved"}),
+        "decline_goal" => {
+            json!({"goal_id":target.goal["id"],"version":1,"reason":"Not needed","quote":"Not needed"})
+        }
+        "propose_goal" => proposal_arguments(target),
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],
@@ -415,6 +423,12 @@ fn personal_context_arguments(target: &Target) -> Value {
         "text": "tenant-private-marker",
         "revision": "00000000-0000-0000-0000-000000000000",
     })
+}
+
+fn proposal_arguments(target: &Target) -> Value {
+    let mut body = super::routes::proposal_body();
+    body["space_id"] = target.space["id"].clone();
+    body
 }
 
 fn goal_report_arguments(name: &str, target: &Target) -> Value {

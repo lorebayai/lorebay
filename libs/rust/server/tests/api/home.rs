@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::reference_host::{body, start};
+use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
+use crate::listeners::{configure, serve};
 
 #[tokio::test]
 async fn create_home_layout_returns_same_home_when_called_twice() -> Result<()> {
@@ -197,6 +199,45 @@ async fn change_home_layout_returns_layout_changed_when_saved_widget_loses_its_s
 }
 
 #[tokio::test]
+async fn change_home_pins_returns_too_many_pins_when_person_holds_configured_number() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.release.insert("home".into(), true);
+    fixture.config.spaces.advanced.home_pins = Some(3);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    let space = json!({"name":"Pins"});
+    let space = json_call(internal, ("POST", spaces), &alice, space, 201).await;
+    let knowledge = format!("{spaces}/{}/knowledge", space["slug"].as_str().unwrap());
+    let mut pins = Vec::new();
+    for name in ["one.md", "two.md", "three.md", "four.md"] {
+        let entry = json!({"path":name,"summary":"Guide","content":"Steps"});
+        let entry = json_call(internal, ("POST", &knowledge), &alice, entry, 201).await;
+        pins.push(json!({"add":{"kind":"entry","id":entry["id"]}}));
+    }
+    let layout = ("POST", "/v1/namespaces/team/home/layout");
+    json_call(internal, layout, &alice, json!({}), 201).await;
+    let path = ("PATCH", "/v1/namespaces/team/home/pins");
+    for pin in &pins[..3] {
+        json_call(internal, path, &alice, pin.clone(), 200).await;
+    }
+
+    let refused = json_call(internal, path, &alice, pins[3].clone(), 409).await;
+
+    assert_eq!(refused["code"], "home.too_many_pins");
+    assert_eq!(
+        refused["detail"],
+        "Home holds up to 3 pins. Unpin one to pin another."
+    );
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Result<()> {
     let (server, tenants) = served().await?;
     let org = tenants.org_a.as_ref().unwrap();
@@ -334,7 +375,7 @@ async fn get_figure_serves_returned_failed_and_preserves_done_lately() -> Result
         json!({}),
     )
     .await?;
-    let unserved = get(format!("{figures}/agent-spend")).await?;
+    let unserved = get(format!("{figures}/agent-activity")).await?;
     let unknown = get(format!("{figures}/done-lately?since=1")).await?;
     let other = uuid::Uuid::now_v7();
     let beside = get(format!(
@@ -362,6 +403,52 @@ async fn get_figure_serves_returned_failed_and_preserves_done_lately() -> Result
     problem(unserved, StatusCode::NOT_IMPLEMENTED, unsupported).await?;
     problem(unknown, StatusCode::BAD_REQUEST, "validation.malformed").await?;
     problem(beside, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    server.finish().await
+}
+
+#[tokio::test]
+async fn get_agent_spend_serves_the_space_subject_and_refuses_agent_selectors() -> Result<()> {
+    let (server, tenants) = served().await?;
+    let space = space(&server, &tenants).await?;
+    let found = send(&server, Method::GET, &space, &tenants.alice, json!({})).await?;
+    let found = body(found, StatusCode::OK).await?;
+    let id = found["id"].as_str().unwrap();
+    let org = &tenants.org_a.as_ref().unwrap().slug;
+    let route = format!("/v1/namespaces/{org}/figures/agent-spend");
+    let get = async |path: &str| send(&server, Method::GET, path, &tenants.alice, json!({})).await;
+    let answer = body(
+        get(&format!("{route}?space_id={id}")).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(answer["figure"], "agent-spend");
+    assert_eq!(answer["subject"]["id"], id);
+    assert_eq!(answer["window"]["unit"], "day");
+    assert_eq!(answer["items"], json!([]));
+    let spec = body(get("/v1/openapi.json").await?, StatusCode::OK).await?;
+    let parameters =
+        spec["paths"]["/v1/namespaces/{namespace}/figures/agent-spend"]["get"]["parameters"]
+            .as_array()
+            .unwrap();
+    let mut query: Vec<_> = parameters
+        .iter()
+        .filter(|parameter| parameter["in"] == "query")
+        .map(|parameter| parameter["name"].as_str().unwrap())
+        .collect();
+    query.sort_unstable();
+    assert_eq!(query, ["cursor", "limit", "space", "space_id"]);
+    for path in [
+        route.clone(),
+        format!("{route}?space_id={id}&agent=Scout"),
+        format!("{route}?space_id={id}&agents={id}"),
+    ] {
+        problem(
+            get(&path).await?,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    }
     server.finish().await
 }
 

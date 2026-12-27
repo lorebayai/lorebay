@@ -6,9 +6,11 @@ mod appearance;
 mod bot_checks;
 mod client_documents;
 mod conformance;
+mod email_reservations;
 mod fresh_sign_in;
 mod helpers;
 mod host_reads;
+mod invite_person;
 mod named_agents;
 mod notification_reads;
 mod org_creation;
@@ -27,3 +29,5 @@ mod tenant_rows;
 mod tokens;
 
 mod profile_sessions;
+
+mod control_operations;

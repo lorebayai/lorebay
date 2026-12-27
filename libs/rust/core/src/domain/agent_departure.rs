@@ -161,53 +161,127 @@ pub struct AgentRemoval {
 pub async fn readable_agent_departure(
     state: &LibraryState,
     caller: &Caller,
-    mut effects: AgentDeparture,
+    effects: AgentDeparture,
 ) -> Result<AgentDeparture, AgentMembershipError> {
     caller.person()?;
     state
         .run_server_read(async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(SpaceAccessError::from)?;
-            let spaces = effects
-                .canceled_task_keys
-                .iter()
-                .chain(&effects.returned_task_keys)
-                .chain(&effects.withdrawn_request_keys)
-                .chain(&effects.released_goal_keys)
-                .map(|item| require_stored_id(&item.space_id))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            let roles = super::space_access::roles_in_spaces(
-                handle,
-                caller,
-                &spaces.into_iter().collect::<Vec<_>>(),
-            )
-            .await?;
-            let (readable_tasks, readable_requests, readable_goals) = readable_work_spaces(
-                state,
-                handle.transaction(),
-                caller,
-                &roles.keys().copied().collect::<Vec<_>>(),
-            )
-            .await?;
-            effects
-                .canceled_task_keys
-                .retain(|item| readable_tasks.contains(&item.space_id));
-            effects
-                .returned_task_keys
-                .retain(|item| readable_tasks.contains(&item.space_id));
-            effects
-                .withdrawn_request_keys
-                .retain(|item| readable_requests.contains(&item.space_id));
-            effects
-                .released_goal_keys
-                .retain(|item| readable_goals.contains(&item.space_id));
-            effects.work_transitions.clear();
-            effects.removal_task_keys.clear();
-            Ok(effects)
+            readable_agent_departure_in(state, handle.transaction(), caller, effects).await
         })
         .await
+}
+
+/// Filters departure keys in the transaction where an approval is prepared.
+async fn readable_agent_departure_in(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    mut effects: AgentDeparture,
+) -> Result<AgentDeparture, AgentMembershipError> {
+    let handle = OperationHandle::Read(transaction, &state.settings().catalogs);
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let spaces = effects
+        .canceled_task_keys
+        .iter()
+        .chain(&effects.returned_task_keys)
+        .chain(&effects.withdrawn_request_keys)
+        .chain(&effects.released_goal_keys)
+        .map(|item| require_stored_id(&item.space_id))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let roles = super::space_access::roles_in_spaces(
+        handle,
+        caller,
+        &spaces.into_iter().collect::<Vec<_>>(),
+    )
+    .await?;
+    let (readable_tasks, readable_requests, readable_goals) = readable_work_spaces(
+        state,
+        handle.transaction(),
+        caller,
+        &roles.keys().copied().collect::<Vec<_>>(),
+    )
+    .await?;
+    effects
+        .canceled_task_keys
+        .retain(|item| readable_tasks.contains(&item.space_id));
+    effects
+        .returned_task_keys
+        .retain(|item| readable_tasks.contains(&item.space_id));
+    effects
+        .withdrawn_request_keys
+        .retain(|item| readable_requests.contains(&item.space_id));
+    effects
+        .released_goal_keys
+        .retain(|item| readable_goals.contains(&item.space_id));
+    effects.work_transitions.clear();
+    effects.removal_task_keys.clear();
+    Ok(effects)
+}
+
+/// The complete departure counts and the work keys the approver may read, in the current write.
+pub async fn agent_departure_approval_values(
+    write: &Write<'_>,
+    approver: &Caller,
+    input: &AgentDepartureInput,
+) -> Result<Vec<crate::ApprovalValue>, AgentMembershipError> {
+    let effects = preview_agent_departure(write.transaction(), &approver.tenant_id, input).await?;
+    let effects =
+        readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
+    let summary = format!(
+        "{} spaces, {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+        effects.spaces,
+        effects.released_goals,
+        effects.working_tasks,
+        effects.planned_assignments,
+        effects.requests
+    );
+    let groups = [
+        ("Tasks canceled", effects.canceled_task_keys),
+        ("Planned tasks returned", effects.returned_task_keys),
+        ("Requests withdrawn", effects.withdrawn_request_keys),
+        ("Goals released", effects.released_goal_keys),
+    ];
+    let ids = groups
+        .iter()
+        .flat_map(|(_, keys)| keys.iter())
+        .map(|key| require_stored_id(&key.space_id))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let spaces = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .identities(
+            &approver.tenant_id,
+            &ids.into_iter().collect::<Vec<_>>(),
+            &write.state().settings().catalogs,
+        )
+        .await?;
+    let mut values = vec![
+        crate::ApprovalValue::builder()
+            .name("Effects")
+            .value(summary)
+            .build(),
+    ];
+    for (name, keys) in groups {
+        let named = keys
+            .iter()
+            .filter_map(|key| {
+                let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
+                Some(format!("{} in {}", key.key, space.name))
+            })
+            .collect::<Vec<_>>();
+        if !named.is_empty() {
+            values.push(
+                crate::ApprovalValue::builder()
+                    .name(name)
+                    .value(named.join(", "))
+                    .build(),
+            );
+        }
+    }
+    Ok(values)
 }
 
 fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
@@ -902,7 +976,7 @@ pub(super) async fn end_sponsored_work_in_spaces(
     };
     let spaces = member_spaces(&members);
     let in_scope = |space, agent| pairs.contains(&(space, agent));
-    let locked = (person.id, None, &[][..]);
+    let locked = (person.id, &[][..], &[][..]);
     lock_sponsor_work(transaction, (&spaces, &agents), &[], locked, in_scope).await?;
     let rows = departure_rows_in_spaces(
         transaction,
@@ -1000,7 +1074,7 @@ async fn locked_sponsored_rows(
         transaction,
         (&spaces, &agents),
         &member_ids,
-        (require_stored_id(person)?, None, &[]),
+        (require_stored_id(person)?, &[][..], &[]),
         |_, _| true,
     )
     .await?;
@@ -1246,26 +1320,7 @@ async fn remove_agent_in(
     )
     .await?;
     let effects = if confirm && matches!(member.state.as_str(), "active" | "pending") {
-        let effects = end_agent_work(write, &caller.tenant_id, &departure).await?;
-        write.record_metadata(
-            WriteOperation::RemoveAgent,
-            &caller.tenant_id,
-            vec![object_refs(
-                "agent",
-                require_stored_id(agent)?,
-                Some(require_stored_id(&space.id)?),
-            )],
-            BTreeMap::from([
-                ("cause".into(), serde_json::json!(departure.cause)),
-                ("before_state".into(), serde_json::json!(member.state)),
-                (
-                    "effects".into(),
-                    serde_json::to_value(&effects).map_err(anyhow::Error::from)?,
-                ),
-            ]),
-        );
-        write.record_departure(&effects)?;
-        effects
+        apply_agent_removal(write, caller, &member, &departure).await?
     } else {
         write.finish_without_record();
         preview_agent_departure(write.transaction(), &caller.tenant_id, &departure).await?
@@ -2219,7 +2274,7 @@ pub(super) async fn lock_sponsor_work(
     transaction: &DatabaseTransaction,
     (spaces, agents): (&[Uuid], &[Uuid]),
     member_ids: &[Uuid],
-    (person, approved, owned): (Uuid, Option<Uuid>, &[Uuid]),
+    (person, approved, owned): (Uuid, &[Uuid], &[Uuid]),
     in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> anyhow::Result<()> {
     let scope = DepartureSpaces::Selected(spaces);
@@ -2252,7 +2307,7 @@ pub(super) async fn lock_sponsor_work(
         .iter()
         .chain(&waiting)
         .map(|row| row.id)
-        .chain(approved)
+        .chain(approved.iter().copied())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -2492,12 +2547,14 @@ async fn end_memberships(
             "sponsor_removed" => "sponsor_removed",
             _ => "agent_removed",
         };
+        let return_needs_ok =
+            input.cause == "agent_removed" && input.space_id.is_some() && actor_name.is_some();
         MemberRepository::builder()
             .connection(write.transaction())
             .build()
             .end_agents_with_cause(
                 &members.iter().map(|row| row.id).collect::<Vec<_>>(),
-                removed_cause,
+                (removed_cause, return_needs_ok),
                 actor_name,
                 input.now,
             )
@@ -2595,7 +2652,7 @@ async fn removal_replay_space(
     Ok(identity)
 }
 
-async fn removal_input(
+pub(super) async fn removal_input(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     agent: &str,
@@ -3128,4 +3185,92 @@ fn departure_request_agent(
                         .and_then(|row| row.agent_id)
                 })
         })
+}
+
+/// Locks Core's departure rows before auth's approval locks any request.
+pub async fn lock_agent_control_departure(
+    write: &Write<'_>,
+    tenant: &str,
+    (person, agent): (Uuid, Uuid),
+    (space, approved): (Option<Uuid>, Uuid),
+) -> anyhow::Result<()> {
+    let tx = write.transaction();
+    PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id(tenant, &person.to_string())
+        .await?;
+    let members = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .current_agents(
+            DepartureSpaces::Tenant(require_stored_id(tenant)?, None),
+            Some(&[agent]),
+            None,
+        )
+        .await?;
+    let members = if let Some(space) = space {
+        members
+            .into_iter()
+            .filter(|row| row.space_id == space)
+            .collect()
+    } else {
+        members
+    };
+    let spaces = member_spaces(&members);
+    MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_spaces(&spaces)
+        .await?;
+    let mut extra = vec![approved];
+    if space.is_none() {
+        extra.extend(
+            open_outside_requests(tx, tenant, OutsideAsker::Agent(agent))
+                .await?
+                .into_iter()
+                .map(|row| row.id),
+        );
+    }
+    let member_ids = members.iter().map(|row| row.id).collect::<Vec<_>>();
+    lock_sponsor_work(
+        tx,
+        (&spaces, &[agent]),
+        &member_ids,
+        (person, &extra, &[]),
+        |_, _| true,
+    )
+    .await
+}
+
+pub(super) async fn apply_agent_removal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    member: &member::Model,
+    departure: &AgentDepartureInput,
+) -> Result<AgentDeparture, AgentMembershipError> {
+    let effects = end_agent_work(write, &caller.tenant_id, departure).await?;
+    write.record_metadata(
+        WriteOperation::RemoveAgent,
+        &caller.tenant_id,
+        vec![object_refs(
+            "agent",
+            require_stored_id(&departure.agent_id)?,
+            departure
+                .space_id
+                .as_deref()
+                .map(require_stored_id)
+                .transpose()?,
+        )],
+        BTreeMap::from([
+            ("cause".into(), serde_json::json!(departure.cause)),
+            ("before_state".into(), serde_json::json!(member.state)),
+            (
+                "effects".into(),
+                serde_json::to_value(&effects).map_err(anyhow::Error::from)?,
+            ),
+        ]),
+    );
+    write.record_departure(&effects)?;
+    Ok(effects)
 }

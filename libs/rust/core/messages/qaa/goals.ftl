@@ -40,6 +40,7 @@ goal-spend-total = [qaa] Spend { $total } of { $budget }
 goal-spend-nothing-budget = [qaa] { $budget } budget · nothing reported
 goal-spend-nothing = [qaa] Nothing reported yet
 goal-spend-figure = [qaa] { $amount } · { $basis } · { $age }
+agent-spend-series = [qaa] Agent spend · { $agent } · { $days } days · { $amounts } · today incomplete
 goal-spend-over-budget = [qaa] Spend { $percent }% of budget
 goal-spend-zero-budget = [qaa] Spend { $total } over a { $budget } budget
 goal-spend-bounds = [qaa] Each agent's own tool enforces its limits.
@@ -87,5 +88,6 @@ goal-update-done = [qaa] { $agent } reports done · { $passed } of { $total } ch
 
 goal-health-ended = [qaa] { $state ->
     [achieved] Achieved
+    [proposed] Returned to proposed
    *[dropped] Dropped
 }

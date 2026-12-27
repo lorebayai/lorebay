@@ -124,6 +124,11 @@
   padding: var(--space-2xs) var(--space-2xs) var(--space-md);
 }
 
+.sheetBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .items {
   display: grid;
   gap: var(--space-sm);
@@ -309,6 +314,19 @@
 
 .askCard q {
   display: block;
+}
+
+.sheetReview .sections > p {
+  padding-block-end: var(--space-sm);
+}
+
+/* The sheet's band already sets these apart. */
+.sheetReview .asked,
+.sheetReview .askCard {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .askedChecks {

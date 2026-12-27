@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::take;
 
+use chrono::Utc;
 use lorebay_messages::message;
 use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
@@ -55,10 +56,12 @@ pub async fn add_goal_update(
         .build()
         .for_goals(&[row.id])
         .await?;
-    let period = all
+    let active = periods::active_periods(&all, row.active_since.with_timezone(&Utc));
+    let period = active
         .iter()
-        .find(|p| p.starts_at >= row.active_since && p.outcome.is_none())
-        .or_else(|| all.last())
+        .copied()
+        .find(|p| p.outcome.is_none())
+        .or_else(|| active.last().copied())
         .ok_or_else(|| anyhow::anyhow!("Missing goal update period"))?;
     let (update, base) = write_report(
         write,

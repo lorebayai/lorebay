@@ -65,3 +65,14 @@ pub(super) fn widgets(code: &str) -> Option<Vec<LayoutWidget>> {
     };
     Some(widgets.iter().map(widget).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TEMPLATES;
+
+    #[test]
+    fn templates_have_maximum_of_six_widgets() {
+        let largest = TEMPLATES.iter().map(|(_, widgets)| widgets.len()).max();
+        assert_eq!(largest, Some(6));
+    }
+}

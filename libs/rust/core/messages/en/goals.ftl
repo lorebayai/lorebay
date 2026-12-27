@@ -177,7 +177,7 @@ goal-state-invalid-finding-ended = { $state ->
     [achieved] { $goal } is achieved, so its checks take no findings.
    *[dropped] { $goal } is dropped, so its checks take no findings.
 }
-goal-state-invalid-proposed = { $goal } isn't started yet. It's still proposed, so agents wait until { $owner } approves it.
+goal-state-invalid-proposed = { $goal } isn't started yet. It's still proposed, so agents wait until { $owner } approves it{ $at }.
 goal-unit-mismatch =
     .title = Unit mismatch
 goal-unit-mismatch-baseline = Not recorded: the baseline of C-{ $check } is in { $given }, not { $expected }.
@@ -185,14 +185,20 @@ goal-unit-mismatch-reading = Not recorded: C-{ $check } takes readings in { $exp
 goal-version-changed = { $goal }'s terms are at v{ $current } now; this change was made against v{ $given }. Read { $goal } again and send version { $current }.
     .title = Goal version changed
 request-already-decided-goal = Nothing new was recorded. { $request } was already { $answer ->
+    [approved] approved
+    [declined] declined
     [confirmed] confirmed
    *[not_yet] answered Not yet
 } by { $decider }.
 request-already-decided-goal-former = Nothing new was recorded. { $request } was already { $answer ->
+    [approved] approved
+    [declined] declined
     [confirmed] confirmed
    *[not_yet] answered Not yet
 } by a former member.
 request-already-decided-goal-unnamed = Nothing new was recorded. { $request } was already { $answer ->
+    [approved] approved
+    [declined] declined
     [confirmed] confirmed
    *[not_yet] answered Not yet
 } by a person.
@@ -230,6 +236,21 @@ core-feed-goal-health =
 core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
 core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }
 
+goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } planned { $count ->
+    [one] task
+   *[other] tasks
+}.
+
+core-validation-failed-goal-proposal-clean-parts = Remove hidden text or secrets from quoted and inferred parts before proposing the goal.
+
+goal-proposal-version-changed = { $goal }'s proposal is at v{ $current } now; this decision names v{ $given }. Read { $goal } again and send version { $current }.
+
+goal-state-invalid-proposal = { $goal } is { $state }. There isn't a goal proposal waiting to decide.
+core-validation-failed-goal-proposal-request = More than one goal request is waiting: { $requests }. Give the request ID or key you read.
+
+goal-propose-agent-only = Only agents propose goals. Set yours with lorebay goal set.
+
+goal-take-back-proposal-only = Returns { $goal } to Proposed.
 
 goal-spend-not-joined = The caller holds no work on { $goal }.
 goal-spend-required = A spend report needs { $field }.
@@ -241,6 +262,7 @@ goal-spend-total = Spend { $total } of { $budget }
 goal-spend-nothing-budget = { $budget } budget · nothing reported
 goal-spend-nothing = Nothing reported yet
 goal-spend-figure = { $amount } · { $basis } · { $age }
+agent-spend-series = Agent spend · { $agent } · { $days } days · { $amounts } · today incomplete
 goal-spend-over-budget = Spend { $percent }% of budget
 goal-spend-zero-budget = Spend { $total } over a { $budget } budget
 goal-spend-bounds = Each agent's own tool enforces its limits.
@@ -288,5 +310,6 @@ goal-update-done = { $agent } reports done · { $passed } of { $total } checked
 
 goal-health-ended = { $state ->
     [achieved] Achieved
+    [proposed] Returned to proposed
    *[dropped] Dropped
 }

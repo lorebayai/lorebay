@@ -33,6 +33,7 @@ import {
 import { RequestTarget } from "../../requests/request-target";
 import { needsStepUp } from "../../requests/request";
 import { ProofCheck } from "../../requests/step-up/evidence";
+import { usePressHold } from "../../requests/use-press-hold";
 import {
   canDecideResult,
   claimedChecks,
@@ -148,6 +149,7 @@ function ApprovalTarget({ view, ask }: { view: LiveView; ask: Ask }) {
   return (
     <section
       className={css.target}
+      data-flat
       aria-label={t("web.goalOutlines.request.paymentDecision")}
     >
       <p className={css.context}>
@@ -190,6 +192,7 @@ function ResultTarget({ ask, result }: { ask: Ask; result?: Thing }) {
   return (
     <section
       className={css.target}
+      data-flat
       aria-label={t("web.goalOutlines.request.reviewResult")}
     >
       <p className={css.context}>{t("web.goalOutlines.request.result")}</p>
@@ -445,6 +448,8 @@ export function RequestPanel({
   const [notYet, setNotYet] = useState(false);
   const [restore, setRestore] = useState<QuestionPick>();
   const { request } = ask;
+  // The panel shows the next request where the decided one stood.
+  const tooSoon = usePressHold(request.id);
   const question = request.kind === "Question";
   const subject =
     question &&
@@ -541,7 +546,7 @@ export function RequestPanel({
       )}
       {request.kind === "Approval" && <ApprovalTarget view={view} ask={ask} />}
       {providing && (
-        <section className={css.target}>
+        <section className={css.target} data-flat>
           <strong>{request.target.title}</strong>
           {providedEffect && <p className={css.paragraph}>{providedEffect}</p>}
         </section>
@@ -748,7 +753,7 @@ export function RequestPanel({
         }
         phone={view.phone}
         stacked={!compactFoot}
-        fill={compactFoot}
+        compact={compactFoot}
         actionSize="page-action"
         actionDensity={view.phone ? undefined : "compact"}
         stickyFooter={compactFoot}
@@ -761,7 +766,8 @@ export function RequestPanel({
         canAccept={permitsResult("accept_task")}
         canRequestChanges={permitsResult("return_task")}
         canDecline={permitsResult("decline_task")}
-        onDecide={(decision, reason, _pointer, details) => {
+        onDecide={(decision, reason, pointer, details) => {
+          if (tooSoon(pointer)) return;
           const operation = {
             accepted: "accept_task",
             changes: "return_task",
@@ -828,6 +834,7 @@ export function RequestPanel({
       actionDensity={view.phone ? undefined : "compact"}
       stacked={view.phone && !compactFoot}
       stickyFooter={compactFoot}
+      compact={compactFoot}
       overlay
       send={(reason) => {
         if (reason)
@@ -903,14 +910,16 @@ export function RequestPanel({
       <>
         {actions}
         {canDecide && !held && ask.chat && (
-          <WaitingHint>
-            {ask.chat === "asking-agent"
-              ? t.rich("web.goalOutlines.request.askingAgentChat", {
-                  agent: request.asker,
-                  name: (text) => <bdi>{text}</bdi>,
-                })
-              : t("web.goalOutlines.request.ownAgentChat")}
-          </WaitingHint>
+          <div className={css.closing}>
+            <WaitingHint>
+              {ask.chat === "asking-agent"
+                ? t.rich("web.goalOutlines.request.askingAgentChat", {
+                    agent: request.asker,
+                    name: (text) => <bdi>{text}</bdi>,
+                  })
+                : t("web.goalOutlines.request.ownAgentChat")}
+            </WaitingHint>
+          </div>
         )}
       </>
     ),

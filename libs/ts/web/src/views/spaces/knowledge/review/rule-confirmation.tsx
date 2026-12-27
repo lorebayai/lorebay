@@ -70,20 +70,20 @@ export function ruleImpact(
     const afterLabel =
       minAfter === maxAfter
         ? format.percent(minAfter / 100)
-        : t("web.knowledge.ruleConfirmation.range", {
+        : t("web.knowledgeReview.ruleConfirmation.range", {
             min: format.percent(minAfter / 100),
             max: format.percent(maxAfter / 100),
           });
     const needed = Math.ceil(additional / step);
     const leftKind = share > 100 ? "zero" : share === 100 ? "underOne" : "some";
     return {
-      text: t("web.knowledge.ruleConfirmation.impactTextFormatted", {
+      text: t("web.knowledgeReview.ruleConfirmation.impactTextFormatted", {
         before: format.percent(share / 100),
         after: afterLabel,
       }),
       restriction:
         additional > 0 && minUsed + additional > max
-          ? t("web.knowledge.ruleConfirmation.restriction", {
+          ? t("web.knowledgeReview.ruleConfirmation.restriction", {
               needed: format.percent(needed / 100),
               leftKind,
               zero: format.percent(0),
@@ -97,13 +97,13 @@ export function ruleImpact(
   const { used } = ruleLimit;
   const next = Math.max(0, used + additional);
   return {
-    text: t("web.knowledge.ruleConfirmation.impactTextFormatted", {
+    text: t("web.knowledgeReview.ruleConfirmation.impactTextFormatted", {
       before: formatExactPercent(format, used, max),
       after: formatExactPercent(format, next, max),
     }),
     restriction:
       next > max && additional > 0
-        ? t("web.knowledge.ruleConfirmation.restriction", {
+        ? t("web.knowledgeReview.ruleConfirmation.restriction", {
             needed: formatExactPercent(format, additional, max),
             leftKind: "some",
             zero: format.percent(0),
@@ -154,17 +154,20 @@ export function RuleConfirmation({
   const operation = ruleOperation(rule, context);
   const space = context.space.name;
   const summary = summaryRevision(rule);
-  const consequence = t.rich("web.knowledge.ruleConfirmation.consequence", {
-    operation,
-    space,
-    value: (name) => <bdi>{name}</bdi>,
-  });
+  const consequence = t.rich(
+    "web.knowledgeReview.ruleConfirmation.consequence",
+    {
+      operation,
+      space,
+      value: (name) => <bdi>{name}</bdi>,
+    },
+  );
   return (
     <>
       {snapshot ? (
         <div className={css.ruleWords}>
           <p className={css.meta}>
-            {t("web.knowledge.ruleConfirmation.snapshotMeta", {
+            {t("web.knowledgeReview.ruleConfirmation.snapshotMeta", {
               proposal: snapshot.proposal,
               revision: snapshot.revision,
             })}
@@ -172,7 +175,7 @@ export function RuleConfirmation({
           <h2>{rule.title}</h2>
           <dl className={css.ruleSnapshot}>
             <div>
-              <dt>{t("web.knowledge.ruleConfirmation.before")}</dt>
+              <dt>{t("web.knowledgeReview.ruleConfirmation.before")}</dt>
               <dd>
                 <MarkdownView
                   markdown={rule.before}
@@ -182,7 +185,7 @@ export function RuleConfirmation({
               </dd>
             </div>
             <div>
-              <dt>{t("web.knowledge.ruleConfirmation.after")}</dt>
+              <dt>{t("web.knowledgeReview.ruleConfirmation.after")}</dt>
               <dd>
                 <MarkdownView
                   markdown={after}
@@ -193,7 +196,9 @@ export function RuleConfirmation({
             </div>
           </dl>
           <div className={css.ruleClaim}>
-            <strong>{t("web.knowledge.ruleConfirmation.agentClaim")}</strong>
+            <strong>
+              {t("web.knowledgeReview.ruleConfirmation.agentClaim")}
+            </strong>
             <AgentMark {...snapshot.agent} />
             <p>{snapshot.claim}</p>
           </div>
@@ -221,7 +226,8 @@ export function RuleConfirmation({
       <div className={css.consequence}>
         <p>{consequence}</p>
         <p className={css.meta}>
-          {impact?.text ?? t("web.knowledge.ruleConfirmation.unavailable")}
+          {impact?.text ??
+            t("web.knowledgeReview.ruleConfirmation.unavailable")}
         </p>
         {impact?.restriction && (
           <p className={css.outcome} role="status">

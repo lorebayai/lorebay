@@ -71,6 +71,7 @@ import {
 import { keepTogether } from "../../space-words";
 import { goalDate } from "../goal-page/goal-model";
 import { ChecksFigure, GoalListRecord, healthTone } from "./goal-list-record";
+import { openedCheck } from "../goal-page/checks-tab";
 import {
   checkTally,
   goalGroup,
@@ -431,7 +432,7 @@ function ScopedGoalsList({
   const pageSize = useWebSettings().lists.rows;
   const [localFolded, setFoldedOpen] = useState(false);
   const foldedOpen = finishedOpen ?? localFolded;
-  const [openedCheck, setOpenedCheck] = useState<{
+  const [chosenCheck, setChosenCheck] = useState<{
     goal: string;
     id?: string;
   }>();
@@ -514,6 +515,9 @@ function ScopedGoalsList({
           canCheck:
             mayCheck && !!check.canCheck && Boolean(check.wordingVersion),
           proof: href && check.proof ? { ...check.proof, href } : undefined,
+          proofWords: href
+            ? check.proofWords
+            : (check.proof?.label ?? check.proofWords),
         };
       }),
       request:
@@ -571,12 +575,14 @@ function ScopedGoalsList({
       ? selected.checks.find(({ id, canCheck }) => canCheck && id === dialog.id)
       : undefined;
   const checkId =
-    selected && openedCheck?.goal === selected.key
-      ? openedCheck.id
+    selected && chosenCheck?.goal === selected.key
+      ? chosenCheck.id
       : (initialCheck ??
-        selected?.checks.find(
-          ({ state, canCheck }) => canCheck && state === "failed",
-        )?.id);
+        (phone
+          ? undefined
+          : selected?.checks.find(
+              ({ state, canCheck }) => canCheck && state === "failed",
+            )?.id));
   function readCheck({ goalId, checkId }: { goalId: string; checkId: string }) {
     const goal = eligible.find(({ id }) => id === goalId);
     const check = goal?.checks.find(
@@ -717,25 +723,37 @@ function ScopedGoalsList({
 
   function row(goal: GoalListGoal) {
     const status = goal.finished ?? goal.health;
+    const canOpen = Boolean(sceneRouteHref(webBase, scope, "goal", goal.key));
+    const compact = phone && canOpen;
+    const latestUpdate =
+      compact &&
+      goal.request?.kind !== "proposal" &&
+      goal.updates?.updates.length
+        ? [...goal.updates.updates].sort(
+            (a, b) => Date.parse(b.date) - Date.parse(a.date),
+          )[0]
+        : undefined;
+    const line = latestUpdate ? latestUpdate.title : goal.reason;
     return (
       <Row
         key={goal.key}
         title={goal.title}
-        reason={keepTogether(goal.reason)}
+        reason={keepTogether(line)}
         wrapReason
-        leading={<Face name={goal.owner} />}
+        wholeReason={compact}
+        leading={compact ? null : <Face name={goal.owner} />}
         status={status ? healthLabel(t, status) : undefined}
         tone={healthTone(status)}
-        figure={<ChecksFigure checks={goal.checks} />}
+        figure={compact ? undefined : <ChecksFigure checks={goal.checks} />}
         selected={selected?.key === goal.key}
         onOpen={
-          sceneRouteHref(webBase, scope, "goal", goal.key)
+          canOpen
             ? () => {
                 returnFocus.current =
                   document.activeElement instanceof HTMLElement
                     ? document.activeElement
                     : null;
-                setOpenedCheck(undefined);
+                setChosenCheck(undefined);
                 onAddress({ ...address, record: goal.key });
               }
             : undefined
@@ -983,7 +1001,21 @@ function ScopedGoalsList({
       fallbackLabel={t("web.goalPages.list.goalPromptManual")}
     />
   );
-  const footer = phone ? (
+  const checkPage = selected && openedCheck(selected.checks, checkId, phone);
+  const checkFooter = checkPage && canCheckId(checkPage.id) && (
+    <div className={css.panelDock}>
+      <Button
+        variant="primary"
+        size="touch"
+        onClick={() => {
+          onDialog({ kind: "check", id: checkPage.id });
+        }}
+      >
+        {t("web.goalPages.list.checkThis")}
+      </Button>
+    </div>
+  );
+  const goalFooter = phone ? (
     <div className={css.panelDock}>
       {waiting && (
         <>
@@ -1001,17 +1033,6 @@ function ScopedGoalsList({
       )}
       {copyPrompt}
       {openGoal}
-      {selected?.mayCheck && !selected.finished && checkId && (
-        <Button
-          size="touch"
-          disabled={!canCheckId(checkId)}
-          onClick={() => {
-            if (canCheckId(checkId)) onDialog({ kind: "check", id: checkId });
-          }}
-        >
-          {t("web.goalPages.list.checkThis")}
-        </Button>
-      )}
     </div>
   ) : (
     <div className={css.panelActions}>
@@ -1095,7 +1116,7 @@ function ScopedGoalsList({
                 title={selected.title}
                 onClose={closeRecord}
                 returnFocus={returnFocus}
-                footer={footer}
+                footer={checkPage ? checkFooter : goalFooter}
               >
                 <GoalListRecord
                   key={selected.key}
@@ -1111,7 +1132,7 @@ function ScopedGoalsList({
                   openUpdates={openUpdates}
                   openWork={openWork}
                   onOpenCheck={(id) => {
-                    setOpenedCheck({ goal: selected.key, id });
+                    setChosenCheck({ goal: selected.key, id });
                   }}
                   onCheck={(id) => {
                     if (canCheckId(id)) onDialog({ kind: "check", id });

@@ -1,23 +1,19 @@
-.page,
-.titleLine {
-  width: min(100%, 1120px);
-  min-width: 0;
-  margin-inline: auto;
-}
-
 .page .tabList {
   padding-inline: 0;
 }
 
-/* Match the centered Inbox column across the top bar's 4px and 8px inset differences. */
-.titleWrap {
-  min-width: 0;
-  margin-inline: 4px -8px;
+.page[data-empty] .tabList {
+  min-inline-size: 0;
+  margin-inline: auto;
 }
 
-.page[data-phone] .titleWrap,
-.page:not([data-framed]) .titleWrap {
-  margin-inline: 0;
+.page[data-empty] .split {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.titleWrap,
+.titleLine {
+  min-width: 0;
 }
 
 .page[data-phone] .titleLine {
@@ -31,6 +27,12 @@
   gap: var(--space-3xs) var(--space-md);
 }
 
+.titleLine[data-empty] {
+  justify-content: center;
+  justify-items: center;
+  text-align: center;
+}
+
 .titleWrap h1 {
   margin: 0;
   color: var(--color-on-surface);
@@ -39,6 +41,8 @@
 
 .page {
   --lost-access-parent-gap: var(--space-sm);
+
+  min-width: 0;
 
   display: grid;
   align-content: start;
@@ -409,12 +413,18 @@
   font: var(--type-body-sm);
 }
 
+.knowledgeReceipt {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .resolved {
   scroll-margin-block-end: var(--space-lg);
 }
 
 @media (width <= 1024px) {
-  .page:not([data-phone]) .split {
+  .page:not([data-phone], [data-empty]) .split {
     grid-template-columns: minmax(260px, 0.7fr) minmax(0, 1fr);
     gap: var(--space-md);
   }
@@ -552,4 +562,9 @@
   margin: 0;
   font: var(--type-headline-md);
   overflow-wrap: anywhere;
+}
+
+.unsentBlock {
+  display: grid;
+  gap: var(--space-xs);
 }

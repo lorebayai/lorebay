@@ -1,0 +1,62 @@
+import type { TaskFileAdding } from "../views/spaces/tasks/task-page/add-file";
+
+const noop = () => {};
+
+export const taskUploadAddOnly: TaskFileAdding = {
+  onChoose: noop,
+  onDrop: noop,
+  onDismiss: noop,
+  rows: [],
+};
+
+export const taskUploadSending: TaskFileAdding = {
+  ...taskUploadAddOnly,
+  onRetry: noop,
+  rows: [
+    {
+      key: "row-1",
+      name: "signed-catering-quote-final-revision-from-vendor.pdf",
+      size: 14_680_064,
+      phase: "sending",
+      received: 10_485_760,
+    },
+    {
+      key: "row-2",
+      name: "launch-venue-floorplan.jpg",
+      size: 2_400_000,
+      phase: "queued",
+      received: 0,
+    },
+  ],
+};
+
+export const taskUploadSecretRefusal: TaskFileAdding = {
+  ...taskUploadAddOnly,
+  rows: [
+    {
+      key: "row-secret",
+      name: "staging-config-notes.txt",
+      size: 4_820,
+      phase: "refused",
+      received: 0,
+      code: "file.secret_found",
+      detail:
+        "staging-config-notes.txt holds a secret on line 14; remove it and store again.",
+    },
+  ],
+};
+
+export const taskUploadFailed: TaskFileAdding = {
+  ...taskUploadAddOnly,
+  onRetry: noop,
+  rows: [
+    {
+      key: "row-failed",
+      name: "signed-catering-quote.pdf",
+      size: 14_680_064,
+      phase: "failed",
+      received: 5_242_880,
+      code: "network",
+    },
+  ],
+};

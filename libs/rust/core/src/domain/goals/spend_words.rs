@@ -19,7 +19,7 @@ use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
 use crate::repository::{GoalSpendReportRepository, TaskRepository, unique_uuids};
 use crate::{Caller, LibraryState, PersonRef, messages};
 
-pub(super) fn amount(amount: f64, unit: &str) -> String {
+pub(in crate::domain) fn amount(amount: f64, unit: &str) -> String {
     if unit.eq_ignore_ascii_case("usd") {
         format!("${amount}")
     } else {
@@ -74,7 +74,7 @@ pub(super) async fn reads(
     let reports = GoalSpendReportRepository::builder()
         .connection(tx)
         .build()
-        .latest_for(&ids)
+        .latest_for(require_stored_id(&caller.tenant_id)?, &ids)
         .await?;
     let agents = unique_uuids(&reports.iter().map(|row| row.agent_id).collect::<Vec<_>>());
     let agents = named_agents(

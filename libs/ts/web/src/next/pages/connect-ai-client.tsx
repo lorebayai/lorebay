@@ -10,9 +10,13 @@ import {
   type ToolConnectAnswer,
 } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
-import type { RouteId } from "../../routes";
+import { routePath, type RouteId } from "../../routes";
 import { useAppRefresh } from "../../shell/navigation";
-import { basedRouteHref, routeIsVisible } from "../../shell/route-navigation";
+import {
+  basedRouteHref,
+  namespacedHref,
+  routeIsVisible,
+} from "../../shell/route-navigation";
 import {
   AgentsAtWork,
   ConnectAiCard,
@@ -276,7 +280,12 @@ export function ConnectAi({
           title={emptyTitle}
           href={
             isReleased("my_agents", released)
-              ? basedRouteHref(webBase, "my_agents")
+              ? namespacedHref(
+                  webBase,
+                  basedRouteHref(webBase, "my_agents") ??
+                    routePath("my_agents"),
+                  namespace.slug,
+                )
               : undefined
           }
         />

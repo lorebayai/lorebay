@@ -23,6 +23,7 @@ use crate::account_store::FlowMode;
 use crate::bot_check::verify_bot_check;
 use crate::caller::bearer;
 use crate::domain::appearance::drain_display_hints;
+use crate::domain::confirmation;
 use crate::domain::person_sign_in::{self, Tokens};
 use crate::domain::recovery_proof::recovery_flow;
 use crate::domain::session::{
@@ -72,9 +73,9 @@ struct SessionFields {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     login: Option<Value>,
-    /// The sign-in method: `password`, `hosted` or `recovery`.
+    /// The sign-in method: `password`, `hosted`, `recovery` or `email_link`.
     method: String,
-    /// The one-time recovery code, for method `recovery` alone.
+    /// The one-time code, for method `recovery` or `email_link`.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     code: Option<Secret<Value>>,
@@ -177,6 +178,29 @@ impl From<SessionCreated> for SignedInSession {
     }
 }
 
+/// The session a setup code signs in, nested under `session` for account creation.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CreatedAccountSession {
+    session: SessionSummary,
+    #[schema(value_type = String)]
+    access_token: Secret<String>,
+    #[schema(value_type = String)]
+    refresh_token: Secret<String>,
+    expires_at: ApiTime,
+}
+
+impl From<SessionCreated> for CreatedAccountSession {
+    fn from(created: SessionCreated) -> Self {
+        Self::builder()
+            .session(session_summary(&created))
+            .access_token(created.access_token)
+            .refresh_token(created.refresh_token)
+            .expires_at(created.expires_at)
+            .build()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionSummary {
@@ -244,15 +268,15 @@ impl From<HostedSessionError> for AuthProblem {
     ),
     request_body(
         content = CreateSessionRequest,
-        description = "For method password, use anonymous authentication and supply login and password. For method recovery, supply method and code; the response includes a recovery reference and the link deadline, and this session is never a fresh sign-in. For method hosted, supply the bearer token from the outside identity provider in Authorization, omit login and password, and optionally name the provider, which becomes the session's method. Every method accepts optional language and language_detected tags from the server's offered locales. Send only the fields for the selected method and those optional language fields.",
+        description = "For method password, use anonymous authentication and supply login and password. For method email_link, supply method and code to confirm the address and sign in. For method recovery, supply method and code; the response includes a recovery reference and the link deadline, and this session is never a fresh sign-in. For method hosted, supply the bearer token from the outside identity provider in Authorization, omit login and password, and optionally name the provider, which becomes the session's method. Every method accepts optional language and language_detected tags from the server's offered locales. Send only the fields for the selected method and those optional language fields.",
     ),
     responses(
         (status = 200, description = "Existing hosted session. The response omits access_token, refresh_token, and expires_at.", body = CreateSessionResponse),
         (status = 201, description = "New session. Password sign-in includes access_token, refresh_token, and expires_at. Hosted sign-in omits them.", body = CreateSessionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; session.ended; sign_in.failed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "sign_up.not_allowed; sign_up.provider_email_unverified", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic for an unknown, used, expired or ended recovery code", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "sign_in.email_unconfirmed; sign_up.not_allowed; sign_up.provider_email_unverified", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic for an unknown, used, expired or ended emailed code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "bot_check.failed; validation.failed, including a fresh_challenge that is not a string of 1 to 2048 bytes", body = ProblemDocument, content_type = "application/problem+json"),
@@ -295,7 +319,7 @@ pub(crate) async fn create(
     };
     // A gated field answers for its surface before any field is checked.
     require_provider_surface(&state, &request)?;
-    require_recovery_surface(&state, &request)?;
+    require_link_surface(&state, &request)?;
     require_step_up_surface(&state, &request)?;
     check_idempotency_headers(&headers, state.library.settings().core.write_replay)?;
     let device = device_headers(&headers)?;
@@ -315,7 +339,9 @@ async fn dispatch_create(
     address: IpAddr,
 ) -> Result<Response, AuthProblem> {
     match request.method.as_str() {
-        RECOVERY_METHOD => create_recovery(state, device, request, languages).await,
+        RECOVERY_METHOD | "email_link" => {
+            create_link_session(state, device, request, languages).await
+        }
         HOSTED_METHOD => create_hosted(state, headers, device, (request, languages), address).await,
         method => {
             let fresh_challenge = parse_fresh_challenge(request)?;
@@ -401,7 +427,7 @@ pub(crate) async fn refresh(
     Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }
 
-async fn create_recovery(
+async fn create_link_session(
     state: &AuthState,
     device: &DeviceHeaders<'_>,
     request: &SessionFields,
@@ -430,8 +456,12 @@ async fn create_recovery(
     let code = password_field(request.code.as_ref().map(Secret::expose))?;
     require_non_empty("code", code)?;
     let drain = languages.language.is_some();
-    let created =
-        create_recovery_session(state, &Secret::from(code.to_owned()), device, languages).await?;
+    let code = Secret::from(code.to_owned());
+    let created = if request.method == "email_link" {
+        confirmation::create_session(state, &code, device, languages).await?
+    } else {
+        create_recovery_session(state, &code, device, languages).await?
+    };
     if drain {
         drain_display_hints(state).await;
     }
@@ -552,8 +582,18 @@ fn unaccepted_password_member(request: &SessionFields) -> Option<&str> {
         .or(request.code.is_some().then_some("code"))
 }
 
-/// Refuses a hosted sign-in's recovery claim where this server takes none.
-fn require_recovery_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
+fn require_link_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
+    if request.method == "email_link" {
+        if !state
+            .library
+            .settings()
+            .released
+            .contains(Surface("sign_in"))
+        {
+            return Err(feature_unsupported("sign_in").into());
+        }
+        return super::confirmation_links::require_confirmation_store(state);
+    }
     let claimed = request.method == HOSTED_METHOD && request.recovery_expires_at.is_some();
     let released = &state.library.settings().released;
     let mode = if request.method == RECOVERY_METHOD {

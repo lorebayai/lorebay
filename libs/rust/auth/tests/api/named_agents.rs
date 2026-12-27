@@ -47,9 +47,9 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED,
-    aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json, auth_request,
-    auth_request_with_headers, authorize_registered_client, change_space_member_role, cli_sign_in,
-    create_browser_session, hold_row, join_agent_setup, messages, past_org_id,
+    agent_sign_in, aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json,
+    auth_request, auth_request_with_headers, authorize_registered_client, change_space_member_role,
+    cli_sign_in, create_browser_session, hold_row, join_agent_setup, messages, past_org_id,
     read_sign_in_request, register_and_authorize, register_and_authorize_with, resolve_agent,
     response_json, token, token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events,
     with_database,
@@ -206,7 +206,7 @@ async fn get_link_answers_hand_off_as_unknown_when_caller_is_agent() -> Result<(
     .await
 }
 
-async fn share_connection(
+pub(super) async fn share_connection(
     auth: &AuthState,
     (sponsor, tool): (&str, &Value),
     prompt: &SpaceJoinPrompt,
@@ -889,7 +889,7 @@ async fn assert_binding_limits(
     Ok(())
 }
 
-async fn set_org_person_role(
+pub(super) async fn set_org_person_role(
     accounts: &lorebay_auth::AuthState,
     actor: &str,
     people_path: &str,
@@ -1317,6 +1317,32 @@ pub(super) async fn seed_joined_agent(
 }
 
 #[tokio::test]
+async fn create_space_returns_agent_entitlement_refusal() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let (_, tool) = agent_sign_in(&auth, token(&alice)?, "Helper").await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("agent")?;
+        let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit::CreateSpace))?;
+        let refused = lorebay_auth::create_space_for_agent(
+            &limited,
+            &agent,
+            NewSpace::new("New space".into(), None)?,
+            None,
+        )
+        .await
+        .unwrap_err();
+        let problem = Problem::from(refused);
+        assert_eq!(problem.code.code, "test.join_limit");
+        assert_eq!(problem.detail, "Ask your person about the space limit.");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn create_space_locks_tenant_before_sponsor_link() -> Result<()> {
     with_database(async |db| {
         let Some(observer) = &db.observer else {
@@ -1707,7 +1733,8 @@ async fn create_space_as_named_answers_departure_notice_after_refusing_other_cas
         assert!(refused.is_err());
         let (_, _, notice) = create_named(&auth, &unnamed, input, None).await?;
         let notice = notice.context("create notice")?;
-        assert!(notice.contains("disconnected Helper"), "{notice}");
+        assert!(notice.contains("Helper was removed from"), "{notice}");
+        assert!(notice.ends_with("can let it back in."), "{notice}");
         let after = start(&auth, token(&tool)?, "").await?;
         assert!(after.get("notice").is_none());
         Ok(())
@@ -4009,6 +4036,38 @@ async fn assert_departure_on_plugin_reads(
 }
 
 #[tokio::test]
+async fn person_join_returns_same_policy_refusal_for_open_private_and_unknown_spaces() -> Result<()>
+{
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "eve"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let open = team_prompt(&auth, &alice).await?.space.id;
+        let private =
+            NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let private = create_space_as_owner(&auth.library, &owner, private)
+            .await?
+            .id;
+        let eve = cli_sign_in(&auth, "eve").await?;
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::PersonJoin))?;
+        for space in [open, private, Uuid::now_v7().to_string()] {
+            let refused = join_body(
+                &limited,
+                token(&eve)?,
+                &space,
+                json!({}),
+                StatusCode::PAYMENT_REQUIRED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "test.join_limit");
+            assert_eq!(refused["detail"], "This Host limits joining.");
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn agent_join_refuses_nonmember_sponsor_in_private_space_before_host_check() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
@@ -4499,7 +4558,10 @@ async fn concurrent_agent_and_sign_in_disconnects_preserve_other_identity() -> R
     .await
 }
 
-async fn verified(auth: &lorebay_auth::AuthState, bearer: &str) -> Result<VerifiedCaller> {
+pub(super) async fn verified(
+    auth: &lorebay_auth::AuthState,
+    bearer: &str,
+) -> Result<VerifiedCaller> {
     let (mut parts, ()) = Request::builder()
         .uri("/namespaces/org-a/session-start")
         .extension(ListenerKind::Internal)
@@ -5377,7 +5439,11 @@ impl CallerPolicy for JoinLimit {
                     );
                     join
                 }
-                Self::LockedRole(_) | Self::Members => false,
+                Self::PersonJoin => {
+                    !call.caller.is_agent()
+                        && call.operation == CallOperation::Write(WriteOperation::JoinSpace)
+                }
+                Self::CreateSpace | Self::LockedRole(_) | Self::Members => false,
                 Self::Observe(calls) => {
                     if join {
                         calls.fetch_add(1, Ordering::SeqCst);
@@ -5393,10 +5459,12 @@ impl CallerPolicy for JoinLimit {
 #[derive(Debug)]
 pub(super) enum JoinLimit {
     Admissions,
+    CreateSpace,
     Join,
     LockedRole(Uuid),
     Members,
     Observe(Arc<AtomicUsize>),
+    PersonJoin,
 }
 
 fn join_limit_answer(refuse: bool) -> Allowance {
@@ -5420,6 +5488,15 @@ impl lorebay_core::Entitlements for JoinLimit {
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if matches!(self, Self::CreateSpace) && ask.caller.is_some_and(Caller::is_agent) {
+                return Ok(Allowance::Refused(
+                    lorebay_core::Refusal::builder()
+                        .kind(lorebay_core::RefusalKind::Limit)
+                        .code("test.join_limit")
+                        .sentence("Ask your person about the space limit.")
+                        .build(),
+                ));
+            }
             if let Self::LockedRole(person) = self {
                 let hash = Func::cust(Alias::new("hashtextextended"))
                     .args([Expr::val(person.to_string()), Expr::val(0_i64)]);
@@ -5435,7 +5512,8 @@ impl lorebay_core::Entitlements for JoinLimit {
                 })));
             }
             Ok(join_limit_answer(
-                matches!(self, Self::Join) && ask.operation == WriteOperation::JoinSpace
+                matches!(self, Self::CreateSpace)
+                    || matches!(self, Self::Join) && ask.operation == WriteOperation::JoinSpace
                     || matches!(self, Self::Members) && ask.operation == WriteOperation::AddMember,
             ))
         })
@@ -5451,10 +5529,10 @@ impl lorebay_core::Entitlements for JoinLimit {
     }
 
     fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
-        let operations: &[WriteOperation] = if matches!(self, Self::Members) {
-            &[WriteOperation::AddMember]
-        } else {
-            &[WriteOperation::JoinSpace, WriteOperation::ChangePerson]
+        let operations: &[WriteOperation] = match self {
+            Self::CreateSpace => &[WriteOperation::CreateSpace],
+            Self::Members => &[WriteOperation::AddMember],
+            _ => &[WriteOperation::JoinSpace, WriteOperation::ChangePerson],
         };
         lorebay_core::EntitlementsCapabilities::builder()
             .limits_shown(false)
@@ -9464,7 +9542,7 @@ async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
         let NamedAgentError::Departure { sentence, source } = err else {
             anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
         };
-        assert!(sentence.contains("disconnected Comet"), "{sentence}");
+        assert!(sentence.contains("Comet was removed from"), "{sentence}");
         assert!(matches!(
             *source,
             NamedAgentError::Validation {
@@ -9548,7 +9626,7 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
         let NamedAgentError::Departure { sentence, source } = err else {
             anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
         };
-        assert!(sentence.contains("disconnected Alpha"), "{sentence}");
+        assert!(sentence.contains("Alpha was removed from"), "{sentence}");
         assert!(matches!(
             *source,
             NamedAgentError::Validation {

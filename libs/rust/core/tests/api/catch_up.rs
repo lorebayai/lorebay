@@ -62,6 +62,8 @@ use super::helpers::{
 };
 use super::isolation::other_tenant;
 
+const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
+
 #[tokio::test]
 async fn registered_change_index_advances_past_foreign_history_and_parks_core_versions() {
     on_both_backends(async |db| {
@@ -69,6 +71,7 @@ async fn registered_change_index_advances_past_foreign_history_and_parks_core_ve
         let consumer = change_index_consumer(
             bus.clone(),
             [BTreeMap::from([("agent.disconnected".into(), vec![1])])],
+            GROUPED_WITHIN,
         );
         assert_registered_versions(consumer.after_commit().unwrap());
         let now = Utc::now();
@@ -200,7 +203,7 @@ async fn verify_retention(db: &EventsDatabase, now: chrono::DateTime<Utc>, survi
 async fn claim_and_membership_transitions_publish_only_counted_changes() {
     on_both_backends(async |db| {
         let bus = Arc::new(Hints::default());
-        let consumer = change_index_consumer(bus.clone(), []);
+        let consumer = change_index_consumer(bus.clone(), [], GROUPED_WITHIN);
         let handler = consumer.after_commit().unwrap();
         let mut batch = Vec::new();
         let mut expected = BTreeSet::new();
@@ -277,7 +280,7 @@ async fn overlapping_postgres_batches_consume_anchors_that_share_a_lock() {
             return;
         }
         let bus = Arc::new(Hints::default());
-        let consumer = change_index_consumer(bus.clone(), []);
+        let consumer = change_index_consumer(bus.clone(), [], GROUPED_WITHIN);
         let handler = consumer.after_commit().unwrap();
         // These distinct task UUIDs share the same 32-bit advisory key.
         let first = anchored_task(76_505);
@@ -330,7 +333,7 @@ async fn check_purge(fixture: &Fixture) {
     };
     mark(fixture, knowledge, version, ErasureCause::Removal).await;
     let bus = Arc::new(Hints::default());
-    let consumer = change_index_consumer(bus.clone(), []);
+    let consumer = change_index_consumer(bus.clone(), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     let mut approval = knowledge.clone();
     approval.kind = "knowledge.approved".into();
@@ -423,7 +426,7 @@ async fn delete_and_purge(
 async fn record_purge_resumes_past_a_full_part() {
     on_both_backends(async |db| {
         let bus = Arc::new(Hints::default());
-        let consumer = change_index_consumer(bus, []);
+        let consumer = change_index_consumer(bus, [], GROUPED_WITHIN);
         let handler = consumer.after_commit().unwrap();
         let event = anchored_task(19);
         let batch: Vec<_> = (0..251)
@@ -676,7 +679,7 @@ async fn check_feed(fixture: &Fixture) {
         .iter()
         .find(|event| event.kind == "knowledge.written")
         .unwrap();
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
 
     let base = Utc::now();
@@ -1962,7 +1965,7 @@ async fn seed_seen_cards(fixture: &Fixture, events: &[Event]) -> [Event; 5] {
         .with_nanosecond(123_456_000)
         .unwrap();
     let old = feed_event(result, old_at);
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     apply_batch(&fixture.runtime, handler, from_ref(&old))
         .await
@@ -2043,7 +2046,7 @@ pub(super) async fn index_change_at(
     event: &Event,
     at: DateTime<Utc>,
 ) -> Result<()> {
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     apply_batch(&fixture.runtime, handler, &[feed_event(event, at)]).await
 }
@@ -2271,7 +2274,7 @@ async fn check_seen_point(fixture: &Fixture) {
         .find(|event| event.kind == "task.finished")
         .unwrap();
     let earlier = feed_event(result, Utc::now() - TimeDelta::minutes(1));
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     apply_batch(&fixture.runtime, handler, from_ref(&earlier))
         .await
@@ -2643,7 +2646,7 @@ async fn check_mark_parts(fixture: &Fixture) {
         .find(|event| event.kind == "task.finished")
         .unwrap();
     let at = event.occurred_at + TimeDelta::seconds(1);
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     let actor = &events
         .iter()
@@ -3018,7 +3021,7 @@ async fn check_bounded_later_parts(fixture: &Fixture) {
         .iter()
         .find(|event| event.kind == "task.finished")
         .unwrap();
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     let base = Utc::now();
     let batch: Vec<_> = (0..1_000)
@@ -3116,7 +3119,7 @@ async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
             .await
             .unwrap();
         let (ev1, ev2) = relay_and_void_goal_decisions(fixture, &state, &juno, goal_at).await;
-        let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
         let handler = consumer.after_commit().unwrap();
         let base = Utc::now();
         let (f1, f2) = (
@@ -3316,7 +3319,7 @@ async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRe
         .await
         .unwrap();
     let events: Vec<_> = events.into_iter().filter(matches).collect();
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     apply_batch(&fixture.runtime, handler, &events)
         .await
@@ -3504,7 +3507,7 @@ async fn check_feed_within(fixture: &Fixture) {
         .with_timezone(&Utc);
     task_events[0] = feed_event(&task_events[0], base);
     task_events[1] = feed_event(&task_events[1], base + TimeDelta::minutes(10));
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     apply_batch(&fixture.runtime, handler, &task_events)
         .await
@@ -4474,7 +4477,7 @@ async fn feed_goal_confirmation_keeps_claimed_evidence_attribution() {
             .into_iter()
             .find(is_confirmation)
             .unwrap();
-        let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
         apply_batch(
             &f.runtime,
             consumer.after_commit().unwrap(),
@@ -4772,7 +4775,7 @@ async fn index_goal_record(f: &Fixture, record_id: Uuid) {
         "timed out waiting for goal report event with report_id, round_id or update_id {record_id}"
     );
     let events = result.unwrap();
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     apply_batch(&f.runtime, consumer.after_commit().unwrap(), &events)
         .await
         .unwrap();

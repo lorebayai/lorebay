@@ -1,8 +1,8 @@
+use lorebay_messages::{Value, message};
 use lorebay_renderer::{FileKind, PreviewKind, RenditionKind};
 
-use super::super::file_scan::{classify_file_kind, decimal_mb_tenths};
-
-pub const PREVIEW_SIZE_LIMIT: u64 = 40_000_000;
+use super::super::file_scan::{classify_file_kind, format_decimal_mb};
+use crate::messages;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PreviewFileKind {
@@ -97,26 +97,30 @@ impl Reason {
         }
     }
 
-    pub fn detail(&self, size: u64) -> String {
+    pub fn detail(&self, size: u64, largest: u64) -> String {
         match self {
             Self::Failed | Self::PasswordProtected => "preview failed".into(),
             Self::NoPreview => "no preview for this kind".into(),
             Self::SourceTooLarge => "too large to preview".into(),
-            Self::OverLimit => {
-                let tenths = decimal_mb_tenths(size);
-                let mb = if tenths.is_multiple_of(10) {
-                    (tenths / 10).to_string()
-                } else {
-                    format!("{}.{}", tenths / 10, tenths % 10)
-                };
-                format!("{mb} MB; previews stop at 40 MB")
-            }
+            Self::OverLimit => message!(
+                messages,
+                "file-preview-over-limit",
+                size = Value::Text(format_decimal_mb(size)),
+                limit = Value::Size(largest)
+            )
+            .english(),
         }
     }
 }
 
-pub(super) fn plan(name: &str, size: u64, renderer: &[PreviewKind], scanned: bool) -> Planned {
-    if size > PREVIEW_SIZE_LIMIT {
+/// The renditions of a file, none for one larger than `largest`.
+pub(super) fn plan(
+    name: &str,
+    (size, largest): (u64, u64),
+    renderer: &[PreviewKind],
+    scanned: bool,
+) -> Planned {
+    if size > largest {
         return Planned::Failed(Reason::OverLimit);
     }
     let Some(kind) = file_kind(name) else {

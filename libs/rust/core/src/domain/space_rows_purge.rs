@@ -30,6 +30,7 @@ use crate::entity::{
     space_goal_term_check as term_check, space_goal_terms as terms,
     space_goal_update as goal_update, space_goal_update_result as update_result,
     space_goal_verifier as verifier, space_hold as hold, space_knowledge as knowledge,
+    space_knowledge_mark as knowledge_mark, space_knowledge_mark_outcome as knowledge_mark_outcome,
     space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
     space_knowledge_version as knowledge_version, space_person_request as request,
     space_personal_context as context, space_personal_context_proposal as context_proposal,
@@ -385,11 +386,7 @@ fn goal_and_space_batch(id: Uuid, step: usize, limit: u64) -> Result<DeleteState
             limit,
         ),
         40 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
-        41 => delete_batch(
-            spend_report::Entity,
-            spend_report::Column::GoalId.in_subquery(goal_ids(id)),
-            limit,
-        ),
+        41 => delete_batch(spend_report::Entity, spend_reports_in_space(id), limit),
         42 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
         43 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
         44 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
@@ -538,7 +535,7 @@ async fn clear_proposals(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Resu
     Ok(tx.execute(&proposals).await?.rows_affected())
 }
 
-// Tasks' Knowledge links go before the entries and tasks they name.
+// Tasks' Knowledge links, mark outcomes and marks go before the versions and entries they name.
 async fn clear_knowledge_versions(
     tx: &DatabaseTransaction,
     id: Uuid,
@@ -550,6 +547,24 @@ async fn clear_knowledge_versions(
         limit,
     );
     let removed = tx.execute(&links).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
+    let outcomes = delete_batch(
+        knowledge_mark_outcome::Entity,
+        knowledge_mark_outcome::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&outcomes).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
+    let marks = delete_batch(
+        knowledge_mark::Entity,
+        knowledge_mark::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&marks).await?.rows_affected();
     if removed != 0 {
         return Ok(removed);
     }
@@ -595,6 +610,17 @@ async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Res
 
 fn goal_ids(id: Uuid) -> SelectStatement {
     ids(goal::Entity, goal::Column::Id, goal::Column::SpaceId.eq(id))
+}
+
+fn spend_reports_in_space(id: Uuid) -> Condition {
+    let tenant = ids(
+        space::Entity,
+        space::Column::TenantId,
+        space::Column::Id.eq(id),
+    );
+    Condition::all()
+        .add(spend_report::Column::TenantId.in_subquery(tenant))
+        .add(spend_report::Column::GoalId.in_subquery(goal_ids(id)))
 }
 
 fn plan_ids(id: Uuid) -> SelectStatement {

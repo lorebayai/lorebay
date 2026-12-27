@@ -369,7 +369,7 @@ const longNamespaceNames = [
 ];
 
 export function accountTokens(state: string): Token[] {
-  if (state === "none-yet") return [];
+  if (state === "none-yet" || state === "nothing-yet") return [];
   const tokens = ordinaryTokens
     .filter(({ id }) => state !== "revoked" || id !== "ci-export")
     .map((item): Token => {

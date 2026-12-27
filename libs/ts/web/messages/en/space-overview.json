@@ -55,7 +55,6 @@
     "seeAllTasks": "See all tasks",
     "latestResults": "Latest results",
     "returnedAndFailed": "Returned and failed",
-    "returnedReason": "{code, select, incomplete {Incomplete} needs_evidence {Needs evidence} has_errors {Has errors} duplicate {Duplicate} not_needed {Not needed} wrong_approach {Wrong approach} failed_by_rule {Failed by rule} failed_by_agent {Failed by agent} other {Other reason}} · {count, number}",
     "sinceYouLooked": "Since you looked",
     "feed": "Feed",
     "nothingHappenedYet": "Nothing happened yet",
@@ -63,17 +62,7 @@
     "pinned": "Pinned",
     "spaceCounts": "<members>{people, plural, one {# person} other {# people}}</members> · {agents, plural, one {# agent} other {# agents}}",
     "spaceCountsPlain": "{people, plural, one {# person} other {# people}} · {agents, plural, one {# agent} other {# agents}}",
-    "recordGoal": "Goal",
-    "recordTask": "Task",
-    "recordKnowledge": "Knowledge",
-    "recordRequest": "Request",
-    "recordSpace": "Space",
-    "recordPerson": "Person",
-    "recordAgent": "Agent",
     "you": "You"
-  },
-  "header": {
-    "readOnly": "This space is read-only."
   },
   "layout": {
     "templateBalancedName": "Balanced",

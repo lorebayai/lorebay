@@ -25,7 +25,9 @@ use crate::repository::{GoalSpendReportRepository, GoalTermsRepository, TaskRepo
 use crate::{CallTarget, Caller, SPEND_REPORT_ADDED, TargetKind, Write, WriteOperation, messages};
 
 // All writers compare budget amounts at six decimal places.
-const AMOUNT_PRECISION: f64 = 1_000_000.0;
+pub(in crate::domain) const AMOUNT_PRECISION: f64 = 1_000_000.0;
+// Reporting status and a goal's spend coverage use the same cutoff.
+pub(in crate::domain) const SPEND_REPORT_COVERAGE: chrono::TimeDelta = chrono::TimeDelta::days(2);
 // A future figure must not mask later reports across servers with different clocks.
 const MAX_REPORT_SKEW: TimeDelta = TimeDelta::minutes(5);
 
@@ -262,7 +264,7 @@ async fn budget_total(
     let totals = GoalSpendReportRepository::builder()
         .connection(write.transaction())
         .build()
-        .totals(&[goal.id])
+        .totals(goal.tenant_id, &[goal.id])
         .await?;
     let unit_key = unit.to_lowercase();
     Ok(Some((

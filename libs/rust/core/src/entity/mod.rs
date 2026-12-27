@@ -57,6 +57,8 @@ pub mod space_goal_update_result;
 pub mod space_goal_verifier;
 pub mod space_hold;
 pub mod space_knowledge;
+pub mod space_knowledge_mark;
+pub mod space_knowledge_mark_outcome;
 pub mod space_knowledge_proposal;
 pub mod space_knowledge_proposal_revision;
 pub mod space_knowledge_version;

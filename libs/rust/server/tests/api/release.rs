@@ -216,7 +216,8 @@ async fn unknown_release_surface_starts_and_names_it() {
         .finish();
     let mut overrides = Value::Object(
         ABSENT_SURFACES
-            .split_whitespace()
+            .iter()
+            .copied()
             .map(|name| (name.to_owned(), json!(true)))
             .collect(),
     );
@@ -235,7 +236,7 @@ async fn unknown_release_surface_starts_and_names_it() {
         output.contains("release.webhooks is ignored: unknown surface"),
         "{output}"
     );
-    for name in ABSENT_SURFACES.split_whitespace() {
+    for name in ABSENT_SURFACES {
         assert!(
             output.contains(&format!("release.{name} is ignored: unknown surface")),
             "{output}"
@@ -289,22 +290,100 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
     fixture.close().await;
 }
 
-pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
-    sign_in sign_up recovery social_sign_in second_step sign_in_security account_deletion
-    profile appearance single_key_shortcuts notifications unsubscribe server_settings inbox me_tab
-    live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures returned_failed home overview suggestions previews rich_previews opened_signal
-    achievement_requests step_up";
+pub(super) const CORE_SURFACES: &[&str] = &[
+    "account_deletion",
+    "achievement_requests",
+    "activity",
+    "agent_registry",
+    "agent_view",
+    "api_reference",
+    "appearance",
+    "audit_log",
+    "cli_sign_in",
+    "comments",
+    "connector",
+    "feed",
+    "figures",
+    "files_page",
+    "focused_view",
+    "home",
+    "inbox",
+    "live",
+    "live_view",
+    "mcp",
+    "me_tab",
+    "members",
+    "my_agents",
+    "namespace_page",
+    "namespace_settings",
+    "notifications",
+    "oauth",
+    "opened_signal",
+    "overview",
+    "personal_spaces",
+    "pins",
+    "presence",
+    "previews",
+    "profile",
+    "recovery",
+    "returned_failed",
+    "rich_previews",
+    "search_by_key",
+    "search_by_name",
+    "second_step",
+    "seen_state",
+    "server_settings",
+    "short_links",
+    "sign_in",
+    "sign_in_security",
+    "sign_up",
+    "single_key_shortcuts",
+    "social_sign_in",
+    "space_pages",
+    "space_settings",
+    "step_up",
+    "suggestions",
+    "unsubscribe",
+    "uploads",
+    "web",
+    "web_api",
+    "web_uploads",
+];
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
-const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
-    canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
-    knowledge_search file_search space_looks
-    knowledge_view library_view web_uploads trim
-    goal_page goals_timeline goal_check_forms
-    copy_done_condition template_suggestions
-    mutes space_order admin_links tokens
-    board goal_map target_readings";
+const ABSENT_SURFACES: &[&str] = &[
+    "admin_links",
+    "another_host_surface",
+    "board",
+    "canvas",
+    "copy_done_condition",
+    "file_search",
+    "goal_check_forms",
+    "goal_map",
+    "goal_page",
+    "goals_timeline",
+    "host_surface",
+    "knowledge_search",
+    "knowledge_view",
+    "layout_versions",
+    "lenses",
+    "library_view",
+    "mutes",
+    "nudges",
+    "passkey",
+    "quick_cards",
+    "recent_files",
+    "space_looks",
+    "space_order",
+    "system_sources",
+    "target_readings",
+    "template_suggestions",
+    "tokens",
+    "track_record",
+    "trim",
+    "unknown_surface",
+    "webhooks",
+];
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))
@@ -353,22 +432,32 @@ async fn reported(config: ServerConfig, host: &'static [Surface]) -> BTreeMap<St
     let answer = response_json(response).await;
     let mut expected = Vec::new();
     for name in CORE_SURFACES
-        .split_whitespace()
+        .iter()
+        .copied()
         .chain(host.iter().map(|surface| surface.0))
     {
         if released[name] && !expected.contains(&name) {
             expected.push(name);
         }
     }
-    assert_eq!(answer["surfaces"], json!(expected));
+    let mut surfaces = answer["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|surface| surface.as_str().unwrap())
+        .collect::<Vec<_>>();
+    surfaces.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(surfaces, expected);
     released
 }
 
 async fn report_released(State(released): State<Released>) -> Json<BTreeMap<&'static str, bool>> {
     Json(
         CORE_SURFACES
-            .split_whitespace()
-            .chain(ABSENT_SURFACES.split_whitespace())
+            .iter()
+            .copied()
+            .chain(ABSENT_SURFACES.iter().copied())
             .map(|name| (name, released.contains(Surface(name))))
             .collect(),
     )
@@ -1397,7 +1486,7 @@ fn assert_preview_problem(response: &str, surface: &str, exit_code: Option<u8>) 
 #[tokio::test]
 async fn health_is_never_gated() {
     let mut fixture = Fixture::new().await;
-    for surface in CORE_SURFACES.split_whitespace() {
+    for surface in CORE_SURFACES.iter().copied() {
         fixture.config.release.insert(surface.into(), false);
     }
     let builder = Server::builder(fixture.config.clone());

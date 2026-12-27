@@ -1,7 +1,6 @@
 .history {
   inline-size: 100%;
   container-type: inline-size;
-  max-inline-size: 75rem;
   display: grid;
   gap: var(--space-md);
 }

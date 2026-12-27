@@ -763,7 +763,15 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
         let route = (path.space.as_str(), key, ROTATE_ROUTE);
-        return ask_for_change(&state, &caller, route, ("rotate_join_code", json!({}))).await;
+        return ask_for_change(
+            state.library(),
+            &caller,
+            ("POST", Some(route.0), route.1, route.2),
+            Vec::new(),
+            ("rotate_join_code", json!({})),
+        )
+        .await
+        .map_err(ApiProblem::from);
     }
     let space = if key.is_some() {
         resolve_write_space(
@@ -1135,17 +1143,7 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<ChangeSpaceRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
-        if request.expected_name.is_some() {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "only an agent reads this refusal"
-            )]
-            let detail = Message::verbatim("Agents cannot send expected_name.");
-            return Err(ApiProblem::invalid("expected_name", "unsupported", detail));
-        }
-        let route = (path.space.as_str(), key, SPACE_ROUTE);
-        let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
-        return ask_for_change(&state, &caller, route, ("change_space", arguments)).await;
+        return ask_space_change(state.library(), &caller, (&path.space, key), &request).await;
     }
     let changes = request.clone().try_into()?;
     let space = if key.is_some() {
@@ -1203,6 +1201,33 @@ pub(crate) struct ArchiveSpaceRequest {
     confirm: bool,
 }
 
+async fn ask_space_change(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    (space, key): (&str, Option<IdempotencyKey>),
+    request: &ChangeSpaceRequest,
+) -> Result<Response, ApiProblem> {
+    if request.expected_name.is_some() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "only an agent reads this refusal"
+        )]
+        let detail = Message::verbatim("Agents cannot send expected_name.");
+        return Err(ApiProblem::invalid("expected_name", "unsupported", detail));
+    }
+    let route = (space, key, SPACE_ROUTE);
+    let arguments = serde_json::to_value(request).map_err(anyhow::Error::from)?;
+    ask_for_change(
+        library,
+        caller,
+        ("PATCH", Some(route.0), route.1, route.2),
+        Vec::new(),
+        ("change_space", arguments),
+    )
+    .await
+    .map_err(ApiProblem::from)
+}
+
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/archive", operation_id = "archive_space",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = ArchiveSpaceRequest,
     responses((status = 200, body = WriteResult<SpaceResponse>),
@@ -1221,7 +1246,15 @@ pub(crate) async fn archive<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
         let ask = (path.space.as_str(), key, ARCHIVE_ROUTE);
-        return ask_for_change(&state, &caller, ask, ("archive_space", json!({}))).await;
+        return ask_for_change(
+            state.library(),
+            &caller,
+            ("POST", Some(ask.0), ask.1, ask.2),
+            Vec::new(),
+            ("archive_space", json!({})),
+        )
+        .await
+        .map_err(ApiProblem::from);
     }
     write_space_state(state.library(), &caller, &path.space, key, Some(request))
         .await
@@ -1430,8 +1463,12 @@ pub(crate) struct AgentSpacePath {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveAgentRequest {
     sponsor: Option<String>,
-    #[serde(default)]
-    confirm: bool,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    confirm: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1512,18 +1549,40 @@ impl From<AgentDeparture> for AgentEffectsResponse {
     }
 }
 
-#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
+#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse),(status=202,description="An agent asks its person to approve; nothing changes yet")))]
 pub(crate) async fn remove_agent<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<AgentSpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RemoveAgentRequest>,
-) -> Result<Json<RemoveAgentResponse>, ApiProblem> {
-    let space = if key.is_some() {
-        lorebay_core::read_agent_removal_space(
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let mut arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
+        arguments["agent"] = json!(path.agent);
+        return ask_for_change(
             state.library(),
             &caller,
+            ("DELETE", Some(path.space.as_str()), key, REMOVE_AGENT_ROUTE),
+            Vec::new(),
+            ("remove_agent", arguments),
+        )
+        .await
+        .map_err(ApiProblem::from);
+    }
+    remove_agent_as_person(state.library(), &caller, (&path, key), request).await
+}
+
+async fn remove_agent_as_person(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    (path, key): (&AgentSpacePath, Option<IdempotencyKey>),
+    request: RemoveAgentRequest,
+) -> Result<Response, ApiProblem> {
+    let space = if key.is_some() {
+        lorebay_core::read_agent_removal_space(
+            library,
+            caller,
             &path.space,
             &path.agent,
             request.sponsor.as_deref(),
@@ -1545,21 +1604,25 @@ pub(crate) async fn remove_agent<S: WebApiState>(
             Vec::new()
         },
     );
-    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let keyed = keyed_write(
+        caller,
+        key,
+        call,
+        Some(&json!({"confirm": request.confirm.unwrap_or_default(), "sponsor": request.sponsor})),
+    )?;
     let result = lorebay_core::remove_agent_for_sponsor_keyed(
-        state.library(),
-        &caller,
+        library,
+        caller,
         &space,
         lorebay_core::RemoveAgentInput::builder()
-            .agent(path.agent)
+            .agent(path.agent.clone())
             .sponsor(request.sponsor)
-            .confirm(request.confirm)
+            .confirm(request.confirm.unwrap_or_default())
             .build(),
         keyed.as_ref(),
     )
     .await?;
-    let effects =
-        lorebay_core::readable_agent_departure(state.library(), &caller, result.effects).await?;
+    let effects = lorebay_core::readable_agent_departure(library, caller, result.effects).await?;
     Ok(Json(RemoveAgentResponse {
         outcome: result.outcome,
         agent: AgentIdentityResponse {
@@ -1568,7 +1631,8 @@ pub(crate) async fn remove_agent<S: WebApiState>(
         },
         space: result.space.into(),
         effects: effects.into(),
-    }))
+    })
+    .into_response())
 }
 
 const SPACES_ROUTE: &str = "/v1/namespaces/{namespace}/spaces";

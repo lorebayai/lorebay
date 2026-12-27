@@ -136,7 +136,8 @@ function StoryPage({
   }
 
   function navigate(href: string) {
-    if (href.endsWith(routePath("inbox"))) setInbox(true);
+    if (href.replace(/\?namespace=[^&#]*$/u, "").endsWith(routePath("inbox")))
+      setInbox(true);
     else if (href.startsWith(spaceHref)) setInbox(false);
   }
 

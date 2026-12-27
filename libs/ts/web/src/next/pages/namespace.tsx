@@ -196,7 +196,16 @@ async function PersonalUpdates({
       "row" in item
         ? requestRowActivity(
             item.row,
-            requestView(t, locale, item.row, scope, data.readAt),
+            requestView(
+              t,
+              locale,
+              item.row,
+              scope,
+              data.readAt,
+              undefined,
+              undefined,
+              timeZone,
+            ),
             data.readAt,
             false,
             resolutionOutcome(t, item.row, namespace.person_id),
@@ -406,7 +415,7 @@ async function NamespacePage({
             "ui.files",
             "ui.goals",
             "web.knowledge",
-            "web.requestPages",
+            "web.focusedRequest",
             "web.requestReview",
             "requests",
           ]}
@@ -434,7 +443,7 @@ async function NamespacePage({
           "ui.goals",
           "web.home",
           "web.knowledge",
-          "web.requestPages",
+          "web.focusedRequest",
           "web.requestReview",
           "requests",
           "ui.spaces",

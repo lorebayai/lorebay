@@ -127,6 +127,21 @@ pub const GOAL_SET: EventKind = EventKind {
     name: "goal.set",
     version: 1,
 };
+/// An agent proposed a new goal for its owner.
+pub const GOAL_PROPOSED: EventKind = EventKind {
+    name: "goal.proposed",
+    version: 1,
+};
+/// The owner activated a proposed goal.
+pub const GOAL_APPROVED: EventKind = EventKind {
+    name: "goal.approved",
+    version: 1,
+};
+/// The owner declined a proposed goal.
+pub const GOAL_DECLINED: EventKind = EventKind {
+    name: "goal.declined",
+    version: 1,
+};
 /// A goal passed to its next eligible owner.
 pub const GOAL_OWNER_CHANGED: EventKind = EventKind {
     name: "goal.owner_changed",
@@ -499,6 +514,14 @@ pub const KNOWLEDGE_DISMISSED: EventKind = EventKind {
     name: "knowledge.dismissed",
     version: 1,
 };
+pub const KNOWLEDGE_MARKED_UP_TO_DATE: EventKind = EventKind {
+    name: "knowledge.marked_up_to_date",
+    version: 1,
+};
+pub const KNOWLEDGE_REVIEW_DATE_SET: EventKind = EventKind {
+    name: "knowledge.review_date_set",
+    version: 1,
+};
 pub const KNOWLEDGE_TAKEN_BACK: EventKind = EventKind {
     name: "knowledge.taken_back",
     version: 1,
@@ -522,8 +545,13 @@ const CORE_KINDS: &[EventKind] = &[
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
+    GOAL_PROPOSED,
+    GOAL_APPROVED,
+    GOAL_DECLINED,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
+    KNOWLEDGE_MARKED_UP_TO_DATE,
+    KNOWLEDGE_REVIEW_DATE_SET,
     KNOWLEDGE_TAKEN_BACK,
     AGENT_DECLINED,
     AGENT_OK_GIVEN,
@@ -635,6 +663,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::ApproveGoal => "ApproveGoal",
+        WriteOperation::DeclineGoal => "DeclineGoal",
+        WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -755,6 +786,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RemoveMember => "RemoveMember",
         WriteOperation::RemovePerson => "RemovePerson",
         WriteOperation::ReturnTask => "ReturnTask",
+        WriteOperation::ReviewDateKnowledge => "ReviewDateKnowledge",
         WriteOperation::ReviewTask => "ReviewTask",
         WriteOperation::RevisePersonRequest => "RevisePersonRequest",
         WriteOperation::RevokeExports => "RevokeExports",
@@ -764,6 +796,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RestoreSpace => "RestoreSpace",
         WriteOperation::RotateJoinCode => "RotateJoinCode",
         WriteOperation::RuleKnowledge => "RuleKnowledge",
+        WriteOperation::UpToDateKnowledge => "UpToDateKnowledge",
         WriteOperation::SetPersonalContext => "SetPersonalContext",
         WriteOperation::StartTask => "StartTask",
         WriteOperation::SubmitPersonRequest => "SubmitPersonRequest",
@@ -790,6 +823,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
+        WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
@@ -906,6 +941,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
         WriteOperation::RemovePerson => Some(PERSON_REMOVED),
         WriteOperation::ReturnTask => Some(TASK_RETURNED),
+        WriteOperation::ReviewDateKnowledge => Some(KNOWLEDGE_REVIEW_DATE_SET),
         WriteOperation::ReviewTask => Some(TASK_REVIEW_ASKED),
         WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
         WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
@@ -915,6 +951,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RestoreSpace => Some(SPACE_RESTORED),
         WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),
         WriteOperation::RuleKnowledge => Some(KNOWLEDGE_RULE_CHANGED),
+        WriteOperation::UpToDateKnowledge => Some(KNOWLEDGE_MARKED_UP_TO_DATE),
         WriteOperation::AddExportContents => None,
         WriteOperation::CreateExport => Some(EXPORT_CREATED),
         WriteOperation::DeleteReadyExports => None,
@@ -1041,6 +1078,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::ApproveGoal
+        | WriteOperation::DeclineGoal
+        | WriteOperation::ProposeGoal
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -1167,6 +1207,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
         | WriteOperation::ReturnTask
+        | WriteOperation::ReviewDateKnowledge
         | WriteOperation::ReviewTask
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RollBackKnowledgeEntry
@@ -1175,6 +1216,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
+        | WriteOperation::UpToDateKnowledge
         | WriteOperation::SetPersonalContext
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest

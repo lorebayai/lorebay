@@ -20,13 +20,18 @@ Stories in Storybook
 
 ## Goals list on a phone
 
-The same rows fit three lines. The opened record holds its actions, with New goal at the foot of the list when the reader may create one.
+Each row shows its title, what happened last (or its reason when there is no
+update) and health; owner and checks passed are in the opened record. A check
+opens in it as [its own page](../goal-page/wireframes.md#a-check-on-a-phone).
+New goal is at the foot of the list when the reader may create one.
 
 Stories in Storybook
 
 - Goals list on a phone
 - Waiting on people · phone
 - Worst first · phone
+- Worst case on a phone
+- Large text on a phone
 
 ## Goals, empty
 

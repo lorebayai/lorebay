@@ -1,4 +1,4 @@
-import { world } from "@lorebay/ui/story-data";
+import { EnlargedText, world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
 import { expect, fn, within } from "storybook/test";
 import { useRef, useState } from "react";
@@ -37,7 +37,18 @@ export const Default = {
 
 export const DefaultPhone = {
   ...scenario("default", true),
+  tags: ["rtl"],
   name: "Waiting on you on a phone, every kind",
+};
+
+export const LargeTextPhone: Story = {
+  ...scenario("default", true),
+  name: "Waiting on you large text on a phone",
+  render: (args) => (
+    <EnlargedText>
+      <InboxStory {...args} />
+    </EnlargedText>
+  ),
 };
 
 export const NewForYou: Story = {

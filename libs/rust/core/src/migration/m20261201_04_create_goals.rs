@@ -163,6 +163,7 @@ fn terms() -> TableCreateStatement {
         .col(json_binary(Gates))
         .col(boolean(ReopenedFromAchieved).default(false))
         .col(uuid(MadeByPersonId))
+        .col(uuid_null(DecisionId))
         .col(text(MadeChannel))
         .col(timestamp_with_time_zone(MadeAt))
         .col(timestamp_with_time_zone(CreatedAt))
@@ -811,7 +812,7 @@ fn terms_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_terms_made_channel_check",
-            Expr::col(MadeChannel).is_in(["web", "cli", "chat"]),
+            Expr::col(MadeChannel).is_in(["web", "cli", "chat", "step_up"]),
         ))
         .check(("space_goal_terms_deadline_check", length(Deadline).eq(10)))
         .check((
@@ -943,9 +944,10 @@ async fn create_spend_reports(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
     manager.create_table(spend_report()).await?;
     manager
         .create_index(index(
-            "space_goal_spend_report_goal_id_agent_id_as_of_idx",
+            "space_goal_spend_report_tenant_id_goal_id_agent_id_as_of_idx",
             SpaceGoalSpendReport::Table,
             [
+                SpaceGoalSpendReport::TenantId,
                 SpaceGoalSpendReport::GoalId,
                 SpaceGoalSpendReport::AgentId,
                 SpaceGoalSpendReport::AsOf,
