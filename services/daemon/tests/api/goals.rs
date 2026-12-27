@@ -1683,3 +1683,51 @@ async fn finding_keeps_stored_unit_after_limit_is_lowered() {
     assert_eq!(stored["terms"]["checks"][0]["target"]["unit"], unit);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn bind_goal_keeps_unchanged_mode_and_reports_changed_length() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let mode = "x".repeat(200);
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":mode}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["title"] = json!(20);
+    })
+    .await;
+    let rebound = call(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":mode}),
+    )
+    .await;
+    assert_eq!(rebound["goal_mode"]["words"], mode);
+    let refused = call_error(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":"x".repeat(21)}),
+    )
+    .await;
+    let detail = refused["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("21") && detail.contains("20"), "{refused}");
+    server.stop().await;
+}
