@@ -22,14 +22,18 @@ use utoipa::ToSchema;
 use crate::account_store::FlowMode;
 use crate::bot_check::verify_bot_check;
 use crate::caller::bearer;
+use crate::domain::appearance::drain_display_hints;
 use crate::domain::person_sign_in::{self, Tokens};
 use crate::domain::recovery_proof::recovery_flow;
 use crate::domain::session::{
-    PasswordSessionInput, SessionCreated, create_password_session, create_recovery_session,
-    reset_address_limit, valid_device_id,
+    PasswordSessionInput, SessionCreated, SignInLanguages, create_password_session,
+    create_recovery_session, reset_address_limit, valid_device_id,
 };
 use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
-use crate::hosted::{DeviceHeaders, HostedSessionError, HostedSessionInput, start_hosted_session};
+use crate::hosted::{
+    DeviceHeaders, HostedSession, HostedSessionError, HostedSessionInput, start_hosted_session,
+};
+use crate::me::appearance::parse_language;
 use crate::oauth::no_store_headers;
 use crate::oidc_verifier::valid_method;
 use crate::problem::{
@@ -90,6 +94,14 @@ struct SessionFields {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 8, max_length = 8)]
     request_link: Option<Value>,
+    /// Offered language chosen before signing in; adopted only if the account has none.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    language: Option<Value>,
+    /// Offered language matched from the browser's Accept-Language header.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    language_detected: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -232,7 +244,7 @@ impl From<HostedSessionError> for AuthProblem {
     ),
     request_body(
         content = CreateSessionRequest,
-        description = "For method password, use anonymous authentication and supply login and password. For method recovery, supply only method and code; the response includes a recovery reference and the link deadline, and this session is never a fresh sign-in. For method hosted, supply the bearer token from the outside identity provider in Authorization, omit login and password, and optionally name the provider, which becomes the session's method. Send only the fields for the selected method.",
+        description = "For method password, use anonymous authentication and supply login and password. For method recovery, supply method and code; the response includes a recovery reference and the link deadline, and this session is never a fresh sign-in. For method hosted, supply the bearer token from the outside identity provider in Authorization, omit login and password, and optionally name the provider, which becomes the session's method. Every method accepts optional language and language_detected tags from the server's offered locales. Send only the fields for the selected method and those optional language fields.",
     ),
     responses(
         (status = 200, description = "Existing hosted session. The response omits access_token, refresh_token, and expires_at.", body = CreateSessionResponse),
@@ -287,11 +299,26 @@ pub(crate) async fn create(
     require_step_up_surface(&state, &request)?;
     check_idempotency_headers(&headers, state.library.settings().core.write_replay)?;
     let device = device_headers(&headers)?;
+    let languages = parse_sign_in_languages(
+        &state,
+        request.language.as_ref(),
+        request.language_detected.as_ref(),
+    )?;
+    dispatch_create(&state, &headers, &device, (&request, languages), address).await
+}
+
+async fn dispatch_create(
+    state: &AuthState,
+    headers: &HeaderMap,
+    device: &DeviceHeaders<'_>,
+    (request, languages): (&SessionFields, SignInLanguages),
+    address: IpAddr,
+) -> Result<Response, AuthProblem> {
     match request.method.as_str() {
-        RECOVERY_METHOD => create_recovery(&state, &device, &request).await,
-        HOSTED_METHOD => create_hosted(&state, &headers, &device, &request, address).await,
+        RECOVERY_METHOD => create_recovery(state, device, request, languages).await,
+        HOSTED_METHOD => create_hosted(state, headers, device, (request, languages), address).await,
         method => {
-            let fresh_challenge = parse_fresh_challenge(&request)?;
+            let fresh_challenge = parse_fresh_challenge(request)?;
             let login = password_field(request.login.as_ref())?;
             let password = password_field(request.password.as_ref().map(Secret::expose))?;
             let request_link = parse_request_link(request.request_link.as_ref())?;
@@ -299,11 +326,11 @@ pub(crate) async fn create(
                 let detail = message!(messages, "auth-validation-failed-sign-in-method");
                 return Err(field_problem("method", "invalid", detail).into());
             }
-            if let Some(field) = unaccepted_password_member(&request) {
+            if let Some(field) = unaccepted_password_member(request) {
                 return Err(unaccepted_field(field));
             }
             create_password(
-                &state,
+                state,
                 PasswordSessionInput::builder()
                     .address(address)
                     .client_agent(device.client_agent)
@@ -312,11 +339,29 @@ pub(crate) async fn create(
                     .password(Secret::from(password.to_owned()))
                     .fresh_challenge(fresh_challenge)
                     .request_link(request_link)
+                    .languages(languages)
                     .build(),
             )
             .await
         }
     }
+}
+
+fn parse_sign_in_languages(
+    state: &AuthState,
+    language: Option<&Value>,
+    detected: Option<&Value>,
+) -> Result<SignInLanguages, AuthProblem> {
+    let language = language
+        .map(|value| parse_language(state, "language", value))
+        .transpose()?;
+    let detected = detected
+        .map(|value| parse_language(state, "language_detected", value))
+        .transpose()?;
+    Ok(SignInLanguages::builder()
+        .language(language)
+        .detected(detected)
+        .build())
 }
 
 #[utoipa::path(
@@ -360,6 +405,7 @@ async fn create_recovery(
     state: &AuthState,
     device: &DeviceHeaders<'_>,
     request: &SessionFields,
+    languages: SignInLanguages,
 ) -> Result<Response, AuthProblem> {
     let forbidden = request
         .extra
@@ -383,7 +429,12 @@ async fn create_recovery(
     }
     let code = password_field(request.code.as_ref().map(Secret::expose))?;
     require_non_empty("code", code)?;
-    let created = create_recovery_session(state, &Secret::from(code.to_owned()), device).await?;
+    let drain = languages.language.is_some();
+    let created =
+        create_recovery_session(state, &Secret::from(code.to_owned()), device, languages).await?;
+    if drain {
+        drain_display_hints(state).await;
+    }
     Ok((
         StatusCode::CREATED,
         no_store_headers(),
@@ -398,7 +449,11 @@ async fn create_password(
 ) -> Result<Response, AuthProblem> {
     require_non_empty("login", &input.login)?;
     require_non_empty("password", input.password.expose())?;
+    let drain = input.languages.language.is_some();
     let created = create_password_session(state, input).await?;
+    if drain {
+        drain_display_hints(state).await;
+    }
     Ok((
         StatusCode::CREATED,
         no_store_headers(),
@@ -411,7 +466,7 @@ async fn create_hosted(
     state: &AuthState,
     headers: &HeaderMap,
     device: &DeviceHeaders<'_>,
-    request: &SessionFields,
+    (request, languages): (&SessionFields, SignInLanguages),
     address: IpAddr,
 ) -> Result<Response, AuthProblem> {
     let fresh_challenge = parse_fresh_challenge(request)?;
@@ -440,15 +495,24 @@ async fn create_hosted(
         .as_ref()
         .map(parse_recovery_expiry)
         .transpose()?;
+    let drain = languages.language.is_some();
     let input = HostedSessionInput::builder()
         .fresh_challenge(fresh_challenge)
         .provider(provider)
         .recovery_expires_at(recovery_expires_at)
+        .languages(languages)
         .build();
     let hosted = start_hosted_session(state, &bearer, device, input).await?;
     if hosted.created {
         reset_address_limit(state, address).await?;
+        if drain {
+            drain_display_hints(state).await;
+        }
     }
+    Ok(hosted_response(hosted))
+}
+
+fn hosted_response(hosted: HostedSession) -> Response {
     let status = if hosted.created {
         StatusCode::CREATED
     } else {
@@ -472,7 +536,7 @@ async fn create_hosted(
         )
         .recovery_reference(hosted.recovery.map(|proof| proof.reference))
         .build();
-    Ok((status, no_store_headers(), Json(response)).into_response())
+    (status, no_store_headers(), Json(response)).into_response()
 }
 
 fn unaccepted_password_member(request: &SessionFields) -> Option<&str> {

@@ -290,7 +290,9 @@ export const RelayedPage: Story = {
   },
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByText(/relayed by Harbor, which raised R-12/),
+      canvas.getByText(
+        /in chat, relayed by Harbor \(Claude\), which raised R-12/,
+      ),
     ).toBeVisible();
     await expect(
       canvas.getByText(/Go with Dec 10 before the call/),

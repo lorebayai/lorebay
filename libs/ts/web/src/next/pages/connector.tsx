@@ -13,6 +13,7 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 
 export const generateMetadata = authPageMetadata("connector");
@@ -42,14 +43,16 @@ const Page = withAuthPageRetry(async function ConnectorPage({
       : undefined;
 
   return (
-    <ConnectorView
-      state="ready"
-      title={copy.title}
-      name={copy.name}
-      address={address}
-      settings={copy.settings}
-      diagrams={copy.diagrams}
-    />
+    <SignedOutLanguage show={!access.viewer}>
+      <ConnectorView
+        state="ready"
+        title={copy.title}
+        name={copy.name}
+        address={address}
+        settings={copy.settings}
+        diagrams={copy.diagrams}
+      />
+    </SignedOutLanguage>
   );
 });
 

@@ -468,6 +468,7 @@ pub const LIVE_VIEW_SURFACE: Surface = Surface("live_view");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
+pub const RETURNED_FAILED_SURFACE: Surface = Surface("returned_failed");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");

@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::Group;
+use lorebay_config::{DurationText, Group};
 use lorebay_http::DEFAULT_QUICK_REQUEST_TIMEOUT;
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
@@ -58,6 +58,8 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    pub account_changes: Duration,
+    pub sign_in_clean_up: Duration,
     /// From `sign_in`: `SignInConfig::check` sets these sixteen, to `clock`, over the defaults.
     pub browser_idle: Duration,
     pub cli_idle: Duration,
@@ -107,6 +109,8 @@ pub struct Settings {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub account_changes: Option<DurationText>,
+    pub sign_in_clean_up: Option<DurationText>,
     /// The leading bits of an IPv6 address that count as one client, 48 to 64; 64 by default.
     pub ipv6_group: Option<i64>,
     /// Account changes one pass finishes side by side, 1 to 64; 8 by default.
@@ -252,6 +256,8 @@ impl Default for Settings {
             provider_timeout: lorebay_storage::Settings::default().provider_timeout,
             ipv6_group: DEFAULT_IPV6_GROUP,
             account_changes_at_once: DEFAULT_ACCOUNT_CHANGES_AT_ONCE,
+            account_changes: Duration::from_secs(30),
+            sign_in_clean_up: Duration::from_secs(300),
         }
     }
 }
@@ -274,6 +280,7 @@ impl CapacityConfig {
             ACCOUNT_CHANGES_AT_ONCE_RANGE,
         );
         settings.account_changes_at_once = at_once.value;
+        self.check_paces(group, settings);
     }
 }
 
@@ -372,4 +379,24 @@ fn validate_issuer_url(value: &str) -> Result<Url, &'static str> {
         return Err("a URL without a fragment");
     }
     Ok(url)
+}
+
+impl CapacityConfig {
+    /// Checks the pace keys in the server capacity tables.
+    fn check_paces(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        group.group("advanced").group("paces").durations([
+            (
+                "account_changes",
+                self.account_changes.as_ref(),
+                &mut settings.account_changes,
+                Duration::from_secs(1)..=Duration::from_secs(600),
+            ),
+            (
+                "sign_in_clean_up",
+                self.sign_in_clean_up.as_ref(),
+                &mut settings.sign_in_clean_up,
+                Duration::from_secs(10)..=Duration::from_secs(3600),
+            ),
+        ]);
+    }
 }

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_audit::AuditRetention;
@@ -15,8 +14,6 @@ use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 
 use crate::digest_sections::ServerDigestSections;
 use crate::preview_grants::PreviewGrantRetentionJob;
-
-const CREDENTIAL_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
 
 pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<dyn Job>>> {
     let identity = parts
@@ -37,7 +34,7 @@ pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<d
             ),
             Arc::new(PreviewGrantRetentionJob::new(clock, identity.browser_idle)),
         ],
-        lorebay_auth::jobs(CREDENTIAL_CLEANUP_INTERVAL, &identity),
+        lorebay_auth::jobs(&identity),
     ]
     .concat())
 }

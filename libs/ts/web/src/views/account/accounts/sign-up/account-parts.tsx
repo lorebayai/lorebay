@@ -31,7 +31,8 @@ import type {
 } from "react";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { filled } from "../../../../slots";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { LanguageSlotContext } from "../language-slot";
 import styles from "./account-parts.module.css";
 import { validation } from "./account-validation";
 
@@ -642,6 +643,18 @@ export function NewAccountNotice({ children }: { children?: ReactNode }) {
   ) : null;
 }
 
+function combineFooter(footer: ReactNode, language: ReactNode) {
+  if (footer == null && language == null) return undefined;
+  return (
+    <>
+      {footer}
+      {language != null && (
+        <div className={styles.languageFooter}>{language}</div>
+      )}
+    </>
+  );
+}
+
 export function AccountAuthPanel({
   title,
   description,
@@ -694,6 +707,7 @@ export function AccountAuthPanel({
   children?: ReactNode;
 }) {
   const t = useTranslations();
+  const language = useContext(LanguageSlotContext);
   const generatedId = useId();
   const id = formId ?? generatedId;
   const submitId = useId();
@@ -701,6 +715,7 @@ export function AccountAuthPanel({
   const needsCheck = challenge !== undefined && showsCheckNotice(challenge);
   const alertFirst = noticeBeforeProviders || needsCheck || !providers;
   const disabled = busy !== undefined || offline || submitDisabled;
+  const combinedFooter = combineFooter(footer, language);
   const alert = (
     <AccountAlert
       notice={challengeNotice(challenge, {
@@ -717,7 +732,7 @@ export function AccountAuthPanel({
       fullScreen
       title={title}
       description={description}
-      footer={footer}
+      footer={combinedFooter}
     >
       {before}
       {alertFirst && alert}
@@ -763,14 +778,18 @@ export function AccountAuthPanel({
 
 export function AccountFocused({
   title,
+  footer,
   ...props
 }: Omit<ComponentProps<typeof FocusedPage>, "brand" | "fullScreen">) {
+  const language = useContext(LanguageSlotContext);
+  const combinedFooter = combineFooter(footer, language);
   return (
     <FocusedPage
       {...props}
       fullScreen
       brand={<Logo />}
       title={<h1>{title}</h1>}
+      footer={combinedFooter}
     />
   );
 }

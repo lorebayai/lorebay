@@ -24,6 +24,7 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { SignUpClient } from "./sign-up-client";
 
@@ -99,7 +100,11 @@ export async function SignUpPageContent({
 const Page = withAuthPageRetry(async function SignUpPage() {
   const access = await gate("sign_up");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
-  return SignUpPageContent({});
+  return (
+    <SignedOutLanguage show={!access.viewer}>
+      {await SignUpPageContent({})}
+    </SignedOutLanguage>
+  );
 });
 
 export default withAreas(["account"], Page);

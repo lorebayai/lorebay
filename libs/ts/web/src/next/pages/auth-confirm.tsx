@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
+import type { ReactNode } from "react";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
@@ -23,6 +24,7 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
 import { NewPasswordClient } from "./new-password-client";
@@ -31,13 +33,20 @@ export const generateMetadata = authPageMetadata("auth_confirm");
 
 const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const { url } = await authRequest();
+  const holdsCode =
+    url.searchParams.has("code") || url.searchParams.has("email");
   const code = opaqueCode.safeParse(singleQuery(url.searchParams, "code"));
   const kind = confirmationKind.safeParse(
     singleQuery(url.searchParams, "kind"),
   );
   const access = await gateConfirmation(kind.success ? kind.data : undefined);
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
-  if (!code.success || !kind.success) return <InvalidAuthLink />;
+  const wrap = (page: ReactNode) => (
+    <SignedOutLanguage show={!access.viewer} holdsCode={holdsCode}>
+      {page}
+    </SignedOutLanguage>
+  );
+  if (!code.success || !kind.success) return wrap(<InvalidAuthLink />);
   const discovery = await readAccountDiscovery();
   const released = releasedSurfaces(discovery);
   const link = { code: code.data, kind: kind.data };
@@ -50,7 +59,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
     discovery.capabilities.flow_modes.recovery === "hosted"
   ) {
     const locale = await getLocale();
-    return (
+    return wrap(
       <NewPasswordClient
         action={recoveryLinkAction.bind(null, code.data)}
         passwordRule={host.passwordRule?.(locale).sentence}
@@ -60,11 +69,11 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
           webBase: host.bases.web,
           replacesSession: true,
         }}
-      />
+      />,
     );
   }
   if (!hostedSignUpLink(kind.data, discovery))
-    return (
+    return wrap(
       <AuthConfirmClient
         action={confirmAuthAction.bind(null, link)}
         kind={kind.data}
@@ -73,16 +82,16 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
             ? forgotPassword
             : releasedEntryAddress("sign_in", released)
         }
-      />
+      />,
     );
   const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));
-  if (!email.success) return <InvalidAuthLink />;
+  if (!email.success) return wrap(<InvalidAuthLink />);
   const signUpAgain =
     signUpOffered(discovery, false) && emailSignUpOffered(discovery)
       ? releasedEntryAddress("sign_up", released)
       : undefined;
   const locale = await getLocale();
-  return (
+  return wrap(
     <AuthConfirmClient
       action={confirmAuthAction.bind(null, { ...link, email: email.data })}
       kind={kind.data}
@@ -98,7 +107,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
         forgotPasswordHref: forgotPassword,
         inviteOnly: discovery.capabilities.sign_up === "invite_only",
       }}
-    />
+    />,
   );
 });
 

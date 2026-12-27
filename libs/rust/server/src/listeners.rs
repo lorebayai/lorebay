@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -103,11 +104,17 @@ impl ServerListeners {
         self,
         routers: Routers,
         stopped: watch::Receiver<bool>,
+        accept_retry: Duration,
     ) -> Result<()> {
         tokio::try_join!(
-            serve_optional(self.public, routers.public, stopped.clone()),
-            serve(self.internal, routers.internal, stopped.clone()),
-            serve_optional(self.render, routers.render, stopped),
+            serve_optional(self.public, routers.public, stopped.clone(), accept_retry),
+            serve(
+                self.internal,
+                routers.internal,
+                stopped.clone(),
+                accept_retry
+            ),
+            serve_optional(self.render, routers.render, stopped, accept_retry),
         )?;
         Ok(())
     }
@@ -140,9 +147,10 @@ async fn serve_optional(
     listener: Option<TcpListener>,
     router: Router,
     stopped: watch::Receiver<bool>,
+    accept_retry: Duration,
 ) -> Result<()> {
     if let Some(listener) = listener {
-        serve(listener, router, stopped).await?;
+        serve(listener, router, stopped, accept_retry).await?;
     }
     Ok(())
 }

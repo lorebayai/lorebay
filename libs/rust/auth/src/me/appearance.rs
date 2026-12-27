@@ -358,7 +358,11 @@ fn offers_language(state: &AuthState, tag: &str) -> bool {
         .any(|locale| locale.as_str() == tag)
 }
 
-fn parse_language(state: &AuthState, field: &str, value: &Value) -> Result<String, AuthProblem> {
+pub(crate) fn parse_language(
+    state: &AuthState,
+    field: &str,
+    value: &Value,
+) -> Result<String, AuthProblem> {
     if let Some(tag) = value.as_str().filter(|tag| offers_language(state, tag)) {
         return Ok(tag.to_owned());
     }

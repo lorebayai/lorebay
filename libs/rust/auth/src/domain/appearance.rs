@@ -189,13 +189,18 @@ pub(crate) async fn change_appearance_keyed(
     }
     .await;
     let changed = finish_write(&state.library, transaction, result, "appearance change").await?;
-    if changed
-        && let Some(bus) = state.library.live_bus()
+    if changed {
+        drain_display_hints(state).await;
+    }
+    Ok(())
+}
+
+pub(crate) async fn drain_display_hints(state: &AuthState) {
+    if let Some(bus) = state.library.live_bus()
         && let Err(error) = bus.drain(&state.database, Duration::ZERO).await
     {
         tracing::warn!(%error, "appearance hint drain failed");
     }
-    Ok(())
 }
 
 async fn write_appearance_change(
@@ -262,7 +267,7 @@ async fn write_appearance_change(
     Ok(PreparedWrite::records(display_changed, vec![record]))
 }
 
-async fn save_language(
+pub(crate) async fn save_language(
     accounts: &AccountRepository<'_, DatabaseTransaction>,
     account_id: Uuid,
     language: Option<&Option<String>>,
@@ -305,7 +310,7 @@ async fn save_appearance(
     Ok(())
 }
 
-async fn publish_display_change(
+pub(crate) async fn publish_display_change(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,

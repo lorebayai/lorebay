@@ -1753,7 +1753,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
     let database = Database::connect(&options).await.unwrap();
     let mut storage = fixture.config.storage.clone();
     storage.path = Some(fixture.config.data_directory.join("blobs"));
-    let blobs = default_blob_store(&storage, StorageSettings::default().storage_timeout)
+    let blobs = default_blob_store(&storage, &StorageSettings::default())
         .await
         .unwrap();
     let keys = Arc::new(LocalKeyFile::new(Some(

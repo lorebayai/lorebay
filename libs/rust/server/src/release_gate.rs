@@ -9,7 +9,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
 use lorebay_auth::{AuthState, MCP_SURFACE, WEB_API_SURFACE, verify_web_api_bearer};
 use lorebay_core::{
-    ACTIVITY_SURFACE, COMMENTS_SURFACE, CallerError, FEED_SURFACE, entry_comment_address,
+    ACTIVITY_SURFACE, COMMENTS_SURFACE, CallerError, FEED_SURFACE, RETURNED_FAILED_SURFACE,
+    entry_comment_address,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
@@ -107,6 +108,35 @@ pub(crate) fn gate_entry_comments(router: Router<AppState>, state: &AppState) ->
         return router;
     }
     router.layer(from_fn_with_state(state.clone(), check_entry_comments))
+}
+
+pub(crate) fn gate_returned_failed(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    if Released::from_ref(state).contains(RETURNED_FAILED_SURFACE) {
+        return router;
+    }
+    router
+        .method_not_allowed_fallback(fallback::method_not_allowed)
+        .layer(from_fn_with_state(state.clone(), check_returned_failed))
+}
+
+async fn check_returned_failed(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|path| path.as_str().ends_with("/figures/returned-failed"))
+    {
+        return check(
+            State((state, RETURNED_FAILED_SURFACE, Some(WEB_API_SURFACE))),
+            request,
+            next,
+        )
+        .await;
+    }
+    next.run(request).await
 }
 
 async fn check_entry_comments(

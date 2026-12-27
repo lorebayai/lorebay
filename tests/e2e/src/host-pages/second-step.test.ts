@@ -77,8 +77,21 @@ test("web/account/accounts: Finish a held session with a code and land on the pa
       secure: true,
       httpOnly: true,
     },
+    {
+      name: "__Host-lorebay-language",
+      value: "qaa",
+      domain: new URL(web).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+    },
   ]);
   await page.goto(secondStepAddress(web));
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === "__Host-lorebay-language",
+    ),
+  ).toBeDefined();
   await fillCode(page, "Authenticator code", secondStepFixture.code);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL(web + settings);
@@ -87,15 +100,39 @@ test("web/account/accounts: Finish a held session with a code and land on the pa
       ({ name }) => name === "__Host-lorebay-fresh",
     ),
   ).toBeUndefined();
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === "__Host-lorebay-language",
+    ),
+  ).toBeUndefined();
 
   hostRun.backend.set({ secondStep: "on" });
-  await page.goto(secondStepAddress(discovery.bases.web));
+  await page.context().addCookies([
+    {
+      name: "__Host-lorebay-language",
+      value: "qaa",
+      domain: new URL(web).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+    },
+  ]);
+  await page.goto(
+    discovery.bases.web +
+      "/sign-in/second-step?next=" +
+      encodeURIComponent(settings),
+  );
   await page.getByRole("link", { name: "Use a backup code" }).click();
   await fillCode(page, "Backup code", secondStepFixture.backupCode);
   // The store passes the session while the form is open, then sends it back to the step.
   hostRun.backend.set({ secondStep: "passed" });
   await page.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL(discovery.bases.web + settings);
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === "__Host-lorebay-language",
+    ),
+  ).toBeUndefined();
 });
 
 test("web/account/accounts: Set up a new authenticator after a backup code", async ({
@@ -106,8 +143,19 @@ test("web/account/accounts: Set up a new authenticator after a backup code", asy
 }) => {
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
+  const web = discovery.bases.web;
   hostRun.backend.set({ secondStep: "on" });
-  await page.goto(secondStepAddress(discovery.bases.web));
+  await page.context().addCookies([
+    {
+      name: "__Host-lorebay-language",
+      value: "qaa",
+      domain: new URL(web).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+    },
+  ]);
+  await page.goto(secondStepAddress(web));
   await useBackupCode(page);
   await page.getByRole("button", { name: "Set up authenticator" }).click();
   await fillCode(
@@ -119,8 +167,16 @@ test("web/account/accounts: Set up a new authenticator after a backup code", asy
   await expect(
     page.getByRole("list", { name: "10 backup codes" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "Language", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === "__Host-lorebay-language",
+    ),
+  ).toBeUndefined();
   await page.getByRole("link", { name: "I saved them" }).click();
-  await page.waitForURL(discovery.bases.web + settings);
+  await page.waitForURL(web + settings);
 });
 
 test("web/account/accounts: Return to an unfinished setup without another backup code", async ({

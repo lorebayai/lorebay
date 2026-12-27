@@ -17,6 +17,7 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { ForgotPasswordClient } from "./forgot-password-client";
 
@@ -34,17 +35,19 @@ const Page = withAuthPageRetry(async function ForgotPasswordPage() {
   const next = supplied === undefined ? undefined : returnPath(supplied);
   const botCheck = await documentBotCheck(capabilities.bot_check);
   return (
-    <ForgotPasswordClient
-      action={forgotPasswordAction.bind(null, next)}
-      entry={{ returnTo: next }}
-      signInHref={
-        access.viewer
-          ? undefined
-          : releasedEntryAddress("sign_in", releasedSurfaces(discovery), next)
-      }
-      botCheck={botCheck}
-      delivery={botCheck ? await challengeDelivery() : undefined}
-    />
+    <SignedOutLanguage show={!access.viewer}>
+      <ForgotPasswordClient
+        action={forgotPasswordAction.bind(null, next)}
+        entry={{ returnTo: next }}
+        signInHref={
+          access.viewer
+            ? undefined
+            : releasedEntryAddress("sign_in", releasedSurfaces(discovery), next)
+        }
+        botCheck={botCheck}
+        delivery={botCheck ? await challengeDelivery() : undefined}
+      />
+    </SignedOutLanguage>
   );
 });
 

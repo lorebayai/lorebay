@@ -20,6 +20,7 @@ use tracing::Dispatch;
 use tracing::instrument::WithSubscriber;
 use tracing::warn;
 
+use crate::Settings;
 use crate::in_process::{bus_capacity, message_stream};
 use crate::outbox::{drain_cutoff, oldest_row, take_rows, write_hints};
 use crate::payload::{WAKE_PAYLOAD, pack, pack_presence, unpack};
@@ -32,6 +33,15 @@ pub struct PostgresLiveBus {
 }
 
 impl PostgresLiveBus {
+    /// Sets the outbox claim cadence and the listener reconnect wait before use.
+    pub fn with_paces(mut self, drain: Duration, reconnect: Duration) -> Self {
+        self.drains.every = drain;
+        if let Some(listener) = Arc::get_mut(&mut self.listener) {
+            listener.reconnect = reconnect;
+        }
+        self
+    }
+
     /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
     pub fn new(database: Database, url: Secret<String>, queued_changes: usize) -> Self {
         Self {
@@ -40,6 +50,7 @@ impl PostgresLiveBus {
                 url,
                 local: broadcast::channel(bus_capacity(queued_changes)).0,
                 task: OnceCell::new(),
+                reconnect: Settings::default().bus_reconnect,
             }),
             drains: DrainPace::default(),
         }
@@ -97,14 +108,22 @@ impl LiveBus for PostgresLiveBus {
 }
 
 const CHANNEL: &str = "live";
-const DRAIN_EVERY: Duration = Duration::from_millis(100);
 const LISTENER_STOPPED: &str = "PostgreSQL live listener stopped; create a new PostgresLiveBus";
-const RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 
-#[derive(Default)]
 struct DrainPace {
+    every: Duration,
     last_claim: Arc<AsyncMutex<Option<Instant>>>,
     pending: Mutex<Vec<DrainRequest>>,
+}
+
+impl Default for DrainPace {
+    fn default() -> Self {
+        Self {
+            every: Settings::default().outbox_drain,
+            last_claim: Arc::default(),
+            pending: Mutex::default(),
+        }
+    }
 }
 
 impl DrainPace {
@@ -156,7 +175,7 @@ impl DrainPace {
     async fn wait_to_claim(&self) -> OwnedMutexGuard<Option<Instant>> {
         let guard = self.last_claim.clone().lock_owned().await;
         if let Some(last) = *guard {
-            sleep_until(last + DRAIN_EVERY).await;
+            sleep_until(last + self.every).await;
         }
         guard
     }
@@ -188,6 +207,7 @@ impl DrainRequest {
 }
 
 struct Listener {
+    reconnect: Duration,
     url: Secret<String>,
     local: broadcast::Sender<LiveMessage>,
     task: OnceCell<ListenerTask>,
@@ -205,6 +225,7 @@ impl Listener {
                     self.url.clone(),
                     self.local.clone(),
                     ready,
+                    self.reconnect,
                 ));
                 Ok::<_, anyhow::Error>(ListenerTask { handle, readiness })
             })
@@ -268,6 +289,7 @@ async fn listen(
     url: Secret<String>,
     local: broadcast::Sender<LiveMessage>,
     ready: watch::Sender<bool>,
+    reconnect_delay: Duration,
 ) {
     loop {
         // A dropped listening connection may have lost notifications, so every stream resyncs.
@@ -277,7 +299,7 @@ async fn listen(
         if let Err(error) = disconnected {
             warn!(%error, "PostgreSQL live listener disconnected");
         }
-        listener = reconnect(&url).await;
+        listener = reconnect(&url, reconnect_delay).await;
         let _ = local.send(LiveMessage::Resync(Resync::All));
         ready.send_replace(true);
     }
@@ -316,9 +338,9 @@ async fn receive(
     Ok(())
 }
 
-async fn reconnect(url: &Secret<String>) -> PgListener {
+async fn reconnect(url: &Secret<String>, delay: Duration) -> PgListener {
     loop {
-        sleep(RECONNECT_BACKOFF).await;
+        sleep(delay).await;
         match connect_listener(url).await {
             Ok(listener) => return listener,
             Err(error) => warn!(%error, "PostgreSQL live listener reconnect failed"),

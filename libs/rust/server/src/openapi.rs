@@ -378,6 +378,9 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/mark-seen"
         | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
         "/v1/namespaces/{namespace}/figures/{figure}" => &["web_api", "figures"],
+        "/v1/namespaces/{namespace}/figures/returned-failed" => {
+            &["web_api", "figures", "returned_failed"]
+        }
         path if path.starts_with("/v1/namespaces/{namespace}/home/") => &["web_api", "home"],
         "/v1/namespaces/{namespace}/views/{view}" => &["web_api", "live_view"],
         "/v1/namespaces/{namespace}/spaces/{space}/layout"

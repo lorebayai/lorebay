@@ -109,7 +109,7 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
     )?;
     p.insert(library);
     p.insert(e);
-    p.insert(default_blob_store(&s, StorageSettings::default().storage_timeout).await?);
+    p.insert(default_blob_store(&s, &StorageSettings::default()).await?);
     p.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
     p.insert(
         default_key_provider(&s, StorageSettings::default().key_file_limit) as Arc<dyn KeyProvider>,

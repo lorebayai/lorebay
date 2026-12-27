@@ -46,11 +46,14 @@ export function goalOutcome(
     you?: boolean;
     name?: string;
     reason?: string;
+    showChannelSeparately?: boolean;
   },
 ): Outcome {
-  const { you, name = "", reason = "" } = answered;
+  const { you, name = "", reason = "", showChannelSeparately } = answered;
+  const where = decisionChannel(answered);
   const values = {
-    ...decisionChannel(answered),
+    ...where,
+    channel: showChannelSeparately ? "none" : where.channel,
     actor: you ? "you" : name.trim() ? "named" : "someone",
     name,
   };
@@ -62,8 +65,9 @@ export function goalOutcome(
     verb: confirmed ? "Confirmed" : "Not yet",
     actor: name || undefined,
     answer: "",
-    // Empty, so a receipt doesn't say a second time where it was answered.
-    channel: "",
+    channel: showChannelSeparately
+      ? t("web.requests.channel.words", where)
+      : "",
     message: t.markup(words, { ...values, reason, bdi: (text) => text }),
     // A name or reason in the other direction keeps its own punctuation.
     rich: t.rich(words, {

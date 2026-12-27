@@ -1,12 +1,13 @@
 # The refusals lorebay-web-api words.
 
-figures-subject-not-offered = done-lately doesn't take { $flag }.
+figures-subject-not-offered = { $figure } doesn't take { $flag }.
     .title = Not offered
 previews-grant-refused = This preview has ended. Open the file again in Lorebay.
     .title = Preview ended
 previews-purpose-not-offered = This file has no preview of that kind.
 setup-card-hide-body = Send what to hide, and for whom.
 web-api-auth-unauthorized = Sign in to continue.
+web-api-figures-check-needs-goal = Send the goal that has this check.
 web-api-figures-goals = Send mine or all, without a space.
 web-api-figures-space-id = Send a space's ID.
 web-api-figures-unknown = Choose one of agent-activity, agent-spend, spend-pace, goal-activity, tasks-ended, returned-failed, file-arrivals, storage-trend, done-lately, wait-age and target-readings.
