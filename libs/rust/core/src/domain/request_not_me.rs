@@ -186,15 +186,13 @@ pub async fn read_not_me_states(
     targets: &[DecisionTarget],
     settings: &LibrarySettings,
 ) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
-    read_not_me_states_within(c, tenant_id, reader, None, targets, settings).await
+    read_not_me_states_within(c, (tenant_id, reader, None), targets, settings).await
 }
 
 /// Reads exact decisions under the reader's current request access, narrowed to `token_space` if given.
 pub async fn read_not_me_states_within(
     c: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    reader: Uuid,
-    token_space: Option<Uuid>,
+    (tenant_id, reader, token_space): (Uuid, Uuid, Option<Uuid>),
     targets: &[DecisionTarget],
     settings: &LibrarySettings,
 ) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {

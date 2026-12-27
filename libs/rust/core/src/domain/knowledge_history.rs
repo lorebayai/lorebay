@@ -294,9 +294,11 @@ async fn history_not_me(
         .collect();
     read_not_me_states_within(
         handle.transaction(),
-        super::stored::require_stored_id(&caller.tenant_id)?,
-        reader,
-        caller.token_space(),
+        (
+            super::stored::require_stored_id(&caller.tenant_id)?,
+            reader,
+            caller.token_space(),
+        ),
         &targets,
         state.settings(),
     )

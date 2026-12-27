@@ -38,7 +38,7 @@ pub async fn agent_has_space<C: ConnectionTrait>(
 ) -> Result<bool, DbErr> {
     let members = MemberRepository::builder().connection(connection).build();
     let spaces = members
-        .latest_agent_spaces(tenant, sponsor, agent, None, 1)
+        .latest_agent_spaces((tenant, sponsor, None), agent, 1)
         .await?;
     Ok(!spaces.is_empty())
 }

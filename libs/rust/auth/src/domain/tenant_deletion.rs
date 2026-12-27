@@ -386,27 +386,7 @@ pub(super) async fn end_locked_tenant_credentials(
         }
         CliTenantEnding::Retain { now, reason } => {
             end_person_sign_ins(transaction, &person_ids, now, reason).await?;
-            let live_tokens: Vec<_> = locked
-                .token_rows
-                .into_iter()
-                .filter(|row| row.ended_at.is_none() && row.expires_at.timestamp_millis() > now)
-                .collect();
-            if !live_tokens.is_empty() {
-                let namespace = tenants_by_id(transaction, &[tenant_id.to_string()])
-                    .await
-                    .map_err(|e| DbErr::Custom(e.to_string()))?
-                    .remove(&tenant_id.to_string())
-                    .ok_or_else(|| DbErr::RecordNotFound("Token namespace was not found".into()))?;
-                let line = format!("you left {}", namespace.name);
-                personal_token_lifecycle::stop(
-                    library.events(),
-                    transaction,
-                    live_tokens,
-                    ("left_org", &line),
-                    now,
-                )
-                .await?;
-            }
+            stop_live_tenant_tokens(library, transaction, tenant_id, locked.token_rows, now).await?;
         }
     }
     DeviceSignInRequestRepository::builder()
@@ -418,6 +398,36 @@ pub(super) async fn end_locked_tenant_credentials(
         delete_setup_links(transaction, tenant_id).await?;
     }
     Ok(())
+}
+
+async fn stop_live_tenant_tokens(
+    library: &lorebay_core::LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    token_rows: Vec<personal_token::Model>,
+    now: i64,
+) -> Result<(), DbErr> {
+    let live_tokens: Vec<_> = token_rows
+        .into_iter()
+        .filter(|row| row.ended_at.is_none() && row.expires_at.timestamp_millis() > now)
+        .collect();
+    if live_tokens.is_empty() {
+        return Ok(());
+    }
+    let namespace = tenants_by_id(transaction, &[tenant_id.to_string()])
+        .await
+        .map_err(|e| DbErr::Custom(e.to_string()))?
+        .remove(&tenant_id.to_string())
+        .ok_or_else(|| DbErr::RecordNotFound("Token namespace was not found".into()))?;
+    let line = format!("you left {}", namespace.name);
+    personal_token_lifecycle::stop(
+        library.events(),
+        transaction,
+        live_tokens,
+        ("left_org", &line),
+        now,
+    )
+    .await
 }
 
 pub(super) async fn end_tenant_credentials(

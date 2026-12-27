@@ -317,9 +317,7 @@ async fn inbox_not_me(
         .map_err(anyhow::Error::from)?;
     let mut states = read_not_me_states_within(
         &tx,
-        scope.tenant_id,
-        scope.person_id,
-        token_space,
+        (scope.tenant_id, scope.person_id, token_space),
         &[target],
         state.library.settings(),
     )

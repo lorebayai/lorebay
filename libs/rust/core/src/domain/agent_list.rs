@@ -444,14 +444,9 @@ async fn load_space_catalog(
         .by_spaces_and_account(&ids, &reader_id.to_string())
         .await?;
     let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
-    let findable_ids = load_findable_ids(
-        tx,
-        tenant,
-        (reader_id, &reader_ids, token_space),
-        open_ids,
-        sees_open,
-    )
-    .await?;
+    let findable_ids =
+        load_findable_ids(tx, tenant, (reader_id, &reader_ids, token_space), open_ids, sees_open)
+            .await?;
     Ok(SpaceCatalog {
         ids,
         active_ids,

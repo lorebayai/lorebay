@@ -14,6 +14,7 @@ use super::agent_list::{
 use super::key::{ItemRef, KeyKind, format_key};
 use super::short_links::request_short_link;
 use super::stored::{require_stored_id, stored_time};
+use crate::entity::{space, space_task};
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
     TaskResultOpenNoteRepository, TaskResultRepository,
@@ -293,6 +294,34 @@ async fn build_follow_up_prompt(
     })
 }
 
+async fn retry_task(
+    repo: &TaskRepository<'_, DatabaseTransaction>,
+    (tenant, reader): (Uuid, Uuid),
+    raw_task: &str,
+) -> Result<(space_task::Model, space::Model), AgentPromptError> {
+    match ItemRef::parse(KeyKind::Task, raw_task) {
+        ItemRef::Id(id) => repo
+            .visible_by_random_id(tenant, reader, id)
+            .await?
+            .ok_or(AgentPromptError::NotFound),
+        ItemRef::Key(number) => {
+            let mut rows = repo.visible_by_key_number(tenant, reader, number).await?;
+            match rows.len() {
+                0 => Err(AgentPromptError::NotFound),
+                1 => Ok(rows.remove(0)),
+                _ => Err(AgentPromptError::Validation {
+                    field: "task",
+                    code: "ambiguous",
+                    detail: message!(
+                        messages,
+                        "core-validation-failed-agent-prompt-task-ambiguous"
+                    ),
+                }),
+            }
+        }
+    }
+}
+
 async fn build_retry_prompt(
     tx: &DatabaseTransaction,
     (tenant, reader, token_space): (Uuid, Uuid, Option<Uuid>),
@@ -304,29 +333,7 @@ async fn build_retry_prompt(
         .connection(tx)
         .token_space(token_space)
         .build();
-    let (task, space) = match ItemRef::parse(KeyKind::Task, raw_task) {
-        ItemRef::Id(id) => repo
-            .visible_by_random_id(tenant, reader, id)
-            .await?
-            .ok_or(AgentPromptError::NotFound)?,
-        ItemRef::Key(number) => {
-            let mut rows = repo.visible_by_key_number(tenant, reader, number).await?;
-            match rows.len() {
-                0 => return Err(AgentPromptError::NotFound),
-                1 => rows.remove(0),
-                _ => {
-                    return Err(AgentPromptError::Validation {
-                        field: "task",
-                        code: "ambiguous",
-                        detail: message!(
-                            messages,
-                            "core-validation-failed-agent-prompt-task-ambiguous"
-                        ),
-                    });
-                }
-            }
-        }
-    };
+    let (task, space) = retry_task(&repo, (tenant, reader), raw_task).await?;
     let owns_task = task.holder == Some(input.agent_id) || task.agent_id == Some(input.agent_id);
     if !owns_task || task.state != "failed" {
         return Err(AgentPromptError::Validation {
@@ -370,7 +377,7 @@ async fn build_rename_prompt(
     let space = MemberRepository::builder()
         .connection(tx)
         .build()
-        .latest_agent_spaces(tenant, sponsor, input.agent_id, token_space, 1)
+        .latest_agent_spaces((tenant, sponsor, token_space), input.agent_id, 1)
         .await?
         .into_iter()
         .next();

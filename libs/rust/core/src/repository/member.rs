@@ -1169,10 +1169,8 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
 
     pub async fn latest_agent_spaces(
         &self,
-        tenant: Uuid,
-        sponsor: Uuid,
+        (tenant, sponsor, token_space): (Uuid, Uuid, Option<Uuid>),
         agent: Uuid,
-        token_space: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<space::Model>, DbErr> {
         let spaces = space::Entity::find()
