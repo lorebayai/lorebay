@@ -113,6 +113,7 @@ export interface ReviewProposal {
     channel: string;
     sponsor: string;
     quote: string | null;
+    takenBackBy?: string;
     notMe?: ReviewNotMeTarget;
   };
   condition?: "revised" | "own-party" | "decided" | "reversing" | "viewer";

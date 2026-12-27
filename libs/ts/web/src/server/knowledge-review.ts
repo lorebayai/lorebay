@@ -271,6 +271,7 @@ function approvalRelay(
     channel: channelWords(t, resolution),
     sponsor: resolution.relay.sponsor.name,
     quote: resolution.relay.quote,
+    takenBackBy: target?.state === "voided" ? target.voided_by.name : undefined,
     notMe:
       target?.state === "available" &&
       target.operation === "not_me_knowledge" &&

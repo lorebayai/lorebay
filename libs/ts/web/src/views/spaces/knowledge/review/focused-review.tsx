@@ -122,6 +122,14 @@ function ApprovalRelay({
       <ProvenanceLine
         segments={[
           { kind: "channel", text: relay.channel },
+          ...(relay.takenBackBy !== undefined
+            ? [
+                {
+                  kind: "text" as const,
+                  text: words.takenBackBy(relay.takenBackBy),
+                },
+              ]
+            : []),
           ...(relay.quote
             ? [
                 {
