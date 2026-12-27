@@ -386,8 +386,14 @@ async fn finish_report<S: WebApiState>(
     let store_id = Uuid::parse_str(store).map_err(anyhow::Error::from)?;
     // Complete and claim the idempotency key in one transaction so a reused key cannot publish.
     let written = write_once(state.library(), call, async |write| {
-        let (_is_goal, result) = complete_upload_in_write(write, caller, prepared).await?;
-        let status = if result.is_ok() { 201_u16 } else { 409_u16 };
+        let result = complete_upload_in_write(write, caller, prepared).await?;
+        let status = match &result {
+            Ok(_) => 201_u16,
+            Err(lorebay_core::GoalError::NotFound) => 404_u16,
+            Err(lorebay_core::GoalError::RoleNotAllowed(_)) => 403_u16,
+            Err(lorebay_core::GoalError::Validation { .. }) => 422_u16,
+            Err(_) => 409_u16,
+        };
         let outcome = RecordedOutcome {
             status,
             result_ids: vec![store_id],
