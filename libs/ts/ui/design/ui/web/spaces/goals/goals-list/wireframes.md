@@ -20,7 +20,7 @@ Stories in Storybook
 
 ## Goals list on a phone
 
-The same rows fit three lines. The opened record holds its actions, with New goal at the foot of the list when the reader may create one.
+The same rows fit three lines. The opened record holds its actions, and a check opens in it as [its own page](../goal-page/wireframes.md#a-check-on-a-phone). New goal is at the foot of the list when the reader may create one.
 
 Stories in Storybook
 

@@ -83,7 +83,13 @@ button.row:hover {
 .evidence[hidden] {
   display: none;
 }
-.evidence p {
+.pageEvidence {
+  display: grid;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+}
+.evidence p,
+.pageEvidence p {
   margin: 0;
 }
 .evidenceActions,

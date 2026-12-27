@@ -280,7 +280,8 @@
     "./manual-copy": "./src/product/shared/manual-copy/index.ts",
     "./outcome-line": "./src/patterns/outcome-line/index.ts",
     "./load-more": "./src/patterns/load-more/index.ts",
-    "./capability-line": "./src/patterns/capability-line/index.ts"
+    "./capability-line": "./src/patterns/capability-line/index.ts",
+    "./unsent-words": "./src/patterns/unsent-words/index.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "catalog:",

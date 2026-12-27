@@ -166,7 +166,7 @@ The heading and compact widgets follow the single ordered layout under
 the phone header, which holds the namespace menu and Search. Waiting on
 you leads while a request waits. The question names its asker, presents
 the recommended option first and links the other requests in its foot. A
-goal's health and check pips share one line when they fit.
+goal's row is its title, what happened last and its health.
 
 For an owner, Edit layout sits under the heading.
 

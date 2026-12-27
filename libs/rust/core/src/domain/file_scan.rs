@@ -13,12 +13,9 @@ use lorebay_types::{TextHiddenKind, TextHiddenRun, character_hidden_runs};
 use typed_builder::TypedBuilder;
 
 use super::AgentFileError;
-use crate::messages;
 use crate::text_safety::find_first_secret;
+use crate::{FileSettings, messages};
 
-pub(crate) const AGENT_TEXT_LIMIT: usize = 1_000_000;
-// Joined page text stays within a single in-memory scanning budget.
-pub(crate) const MAX_PDF_TEXT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const RUNS_LEN_BYTES: usize = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -172,10 +169,10 @@ pub(crate) fn is_named_inline(file_name: &str) -> bool {
 }
 
 /// Extracts and checks raw text; callers run this CPU-bound work on a blocking thread.
-pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8]) -> ScanOutcome {
+pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8], files: &FileSettings) -> ScanOutcome {
     let kind = classify_file_kind(file_name);
     if kind == "pdf" {
-        return scan_pdf(bytes);
+        return scan_pdf(bytes, files);
     }
     let Ok(text) = str::from_utf8(bytes) else {
         return ScanOutcome {
@@ -261,11 +258,12 @@ pub(crate) fn visible_read_plan(
     merged: &[Range<u64>],
     raw_len: u64,
     coalesce_gap: u64,
+    limit: usize,
 ) -> VisibleReadPlan {
     let total_hidden: u64 = merged.iter().map(|span| span.end - span.start).sum();
     let total_stripped_bytes = raw_len.saturating_sub(total_hidden);
     let mut needed = Vec::new();
-    let mut remaining = AGENT_TEXT_LIMIT as u64;
+    let mut remaining = limit as u64;
     let mut pos = 0;
     for span in merged {
         push_visible_span(&mut needed, &mut remaining, pos..span.start);
@@ -291,9 +289,10 @@ pub(crate) fn visible_read_plan(
 pub(crate) fn render_agent_text(
     raw_text: &str,
     runs: &[TextHiddenRun],
+    limit: usize,
 ) -> Result<RenderedAgentText, AgentFileError> {
     let merged = merged_hidden_spans(runs, raw_text.len() as u64)?;
-    let mut stripped = String::with_capacity(raw_text.len().min(AGENT_TEXT_LIMIT));
+    let mut stripped = String::with_capacity(raw_text.len().min(limit));
     let mut pos = 0usize;
     for span in &merged {
         let start = usize::try_from(span.start).map_err(|_| StorageError::Corrupt)?;
@@ -313,10 +312,10 @@ pub(crate) fn render_agent_text(
         );
     }
     let total_stripped_bytes = stripped.len() as u64;
-    let text_cut = if stripped.len() > AGENT_TEXT_LIMIT {
-        let end = stripped.floor_char_boundary(AGENT_TEXT_LIMIT);
+    let text_cut = if stripped.len() > limit {
+        let end = stripped.floor_char_boundary(limit);
         stripped.truncate(end);
-        Some(format_text_cut(total_stripped_bytes))
+        Some(format_text_cut(total_stripped_bytes, limit))
     } else {
         None
     };
@@ -332,14 +331,14 @@ pub(crate) fn render_ranged_chunks(
     merged: &[Range<u64>],
     total_stripped_bytes: u64,
     hidden_runs: u64,
+    limit: usize,
 ) -> Result<RenderedAgentText, AgentFileError> {
-    let cap = usize::try_from(total_stripped_bytes.min(AGENT_TEXT_LIMIT as u64))
-        .unwrap_or(AGENT_TEXT_LIMIT);
+    let cap = usize::try_from(total_stripped_bytes.min(limit as u64)).unwrap_or(limit);
     let mut visible = Vec::with_capacity(cap);
     for (base, bytes) in chunks {
         collect_chunk_visible(&mut visible, *base, bytes, merged);
     }
-    let truncated = total_stripped_bytes > AGENT_TEXT_LIMIT as u64;
+    let truncated = total_stripped_bytes > limit as u64;
     let text = match str::from_utf8(&visible) {
         Ok(valid) => valid.to_owned(),
         Err(error) if truncated && error.error_len().is_none() => {
@@ -352,17 +351,34 @@ pub(crate) fn render_ranged_chunks(
     Ok(RenderedAgentText {
         text,
         hidden_runs,
-        text_cut: truncated.then(|| format_text_cut(total_stripped_bytes)),
+        text_cut: truncated.then(|| format_text_cut(total_stripped_bytes, limit)),
     })
 }
 
-pub(crate) fn decimal_mb_tenths(bytes: u64) -> u64 {
-    bytes.div_ceil(TEXT_CUT_STEP_BYTES)
+/// A file's size in decimal megabytes, rounded up to a tenth, such as `11 MB` or `2.5 MB`.
+pub(crate) fn format_decimal_mb(bytes: u64) -> String {
+    let tenths = bytes.div_ceil(TENTH_MEGABYTE);
+    match tenths % 10 {
+        0 => format!("{} MB", tenths / 10),
+        rest => format!("{}.{rest} MB", tenths / 10),
+    }
 }
 
-pub(crate) fn format_text_cut(total_stripped_bytes: u64) -> String {
-    let tenths = decimal_mb_tenths(total_stripped_bytes).max(MIN_OVER_LIMIT_TENTHS);
-    format!("first 1 MB of {}.{} MB", tenths / 10, tenths % 10)
+/// How much of a longer text a read gives; both sizes are rounded up, so the total stays above.
+fn format_text_cut(total_stripped_bytes: u64, limit: usize) -> String {
+    let total = if total_stripped_bytes < 10 * TENTH_MEGABYTE {
+        format!("{} KB", total_stripped_bytes.div_ceil(1_000))
+    } else {
+        let tenths = total_stripped_bytes.div_ceil(TENTH_MEGABYTE);
+        format!("{}.{} MB", tenths / 10, tenths % 10)
+    };
+    message!(
+        messages,
+        "file-text-cut",
+        limit = Value::Size(limit as u64),
+        total = Value::Text(total)
+    )
+    .english()
 }
 
 /// Markdown, plain text, code, JSON and CSV, whose text is their bytes.
@@ -409,12 +425,7 @@ pub fn classify_file_kind(file_name: &str) -> &'static str {
     }
 }
 
-// Upload scanning must bound inflated object and cross-reference streams before extraction.
-const MAX_PDF_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
-// lopdf rebuilds the page tree per extraction call, so cap that quadratic work.
-const MAX_PDF_PAGES: usize = 1024;
-const MIN_OVER_LIMIT_TENTHS: u64 = 11;
-const TEXT_CUT_STEP_BYTES: u64 = 100_000;
+const TENTH_MEGABYTE: u64 = 100_000;
 
 /// Allows backspace, tab, LF, form feed, CR and ESC alongside printable and non-ASCII UTF-8 bytes.
 fn is_text_byte(byte: u8) -> bool {
@@ -455,8 +466,9 @@ fn push_visible_span(needed: &mut Vec<Range<u64>>, remaining: &mut u64, span: Ra
 pub(crate) fn reread_pdf(
     bytes: &[u8],
     rendered: &[PageText],
+    files: &FileSettings,
 ) -> Option<Result<ExtractedText, usize>> {
-    let mut pages = pdf_pages(bytes).ok()?;
+    let mut pages = pdf_pages(bytes, files).ok()?;
     if pages.len() != rendered.len() {
         return None;
     }
@@ -469,15 +481,15 @@ pub(crate) fn reread_pdf(
     if !changed {
         return None;
     }
-    match compose(&pages) {
+    match compose(&pages, files.scanned_pdf_size) {
         Ok(extracted) => Some(Ok(extracted)),
         Err(ComposeError::Secret(page)) => Some(Err(page)),
         Err(ComposeError::TooLarge) => None,
     }
 }
 
-fn scan_pdf(bytes: &[u8]) -> ScanOutcome {
-    let pages = match pdf_pages(bytes) {
+fn scan_pdf(bytes: &[u8], files: &FileSettings) -> ScanOutcome {
+    let pages = match pdf_pages(bytes, files) {
         Ok(pages) => pages,
         Err(verdict) => {
             return ScanOutcome {
@@ -486,7 +498,7 @@ fn scan_pdf(bytes: &[u8]) -> ScanOutcome {
             };
         }
     };
-    match compose(&pages) {
+    match compose(&pages, files.scanned_pdf_size) {
         Ok(extracted) => ScanOutcome {
             verdict: Verdict::Clean,
             extracted: Some(extracted),
@@ -502,21 +514,25 @@ fn scan_pdf(bytes: &[u8]) -> ScanOutcome {
     }
 }
 
-fn pdf_pages(bytes: &[u8]) -> Result<Vec<PdfPage>, Verdict> {
-    let mut document = load_pdf(bytes)?;
+fn pdf_pages(bytes: &[u8], files: &FileSettings) -> Result<Vec<PdfPage>, Verdict> {
+    let mut document = load_pdf(bytes, files.scanned_pdf_size)?;
     let pages = document.get_pages();
-    if pages.is_empty() || pages.len() > MAX_PDF_PAGES {
+    if pages.is_empty() || pages.len() > files.scanned_pdf_pages {
         return Err(Verdict::CannotScan(Reason::TextLayerUnreadable));
     }
-    let raw_pages = extract_raw_pages(&document, &pages)?;
+    let raw_pages = extract_raw_pages(&document, &pages, files.scanned_pdf_size)?;
     check_raw_secrets(&raw_pages)?;
-    Ok(mark_page_gaps(&mut document, raw_pages))
+    Ok(mark_page_gaps(
+        &mut document,
+        raw_pages,
+        files.scanned_pdf_size,
+    ))
 }
 
-fn load_pdf(bytes: &[u8]) -> Result<Document, Verdict> {
+fn load_pdf(bytes: &[u8], text_limit: usize) -> Result<Document, Verdict> {
     let document = match Document::load_mem_with_options(
         bytes,
-        LoadOptions::with_max_decompressed_size(MAX_PDF_DECOMPRESSED_BYTES),
+        LoadOptions::with_max_decompressed_size(text_limit),
     ) {
         Ok(document) => document,
         Err(Error::Decryption(_)) => return Err(Verdict::CannotScan(Reason::Encrypted)),
@@ -531,6 +547,7 @@ fn load_pdf(bytes: &[u8]) -> Result<Document, Verdict> {
 fn extract_raw_pages(
     document: &Document,
     pages: &BTreeMap<u32, ObjectId>,
+    text_limit: usize,
 ) -> Result<Vec<(u32, ObjectId, String)>, Verdict> {
     let mut used = 0_usize;
     let mut result = Vec::with_capacity(pages.len());
@@ -538,7 +555,7 @@ fn extract_raw_pages(
         if !result.is_empty() {
             used = used.saturating_add(1);
         }
-        let Some(remaining) = MAX_PDF_TEXT_BYTES.checked_sub(used) else {
+        let Some(remaining) = text_limit.checked_sub(used) else {
             return Err(Verdict::CannotScan(Reason::TextLayerUnreadable));
         };
         let Ok(page_text) = document.extract_text_with_limit(&[page_num], remaining) else {
@@ -573,14 +590,21 @@ fn check_raw_secrets(raw_pages: &[(u32, ObjectId, String)]) -> Result<(), Verdic
 fn mark_page_gaps(
     document: &mut Document,
     raw_pages: Vec<(u32, ObjectId, String)>,
+    text_limit: usize,
 ) -> Vec<PdfPage> {
     // Finish one page at a time so cloned drawing operations never accumulate across pages;
     // reextract_page only swaps the page's Contents reference temporarily and never mutates streams.
     raw_pages
         .into_iter()
         .map(|(page_num, page_id, raw_text)| {
-            let inspection = inspect_page(document, page_id);
-            finish_page_gap(document, (page_num, page_id), raw_text, inspection)
+            let inspection = inspect_page(document, page_id, text_limit);
+            finish_page_gap(
+                document,
+                (page_num, page_id),
+                raw_text,
+                inspection,
+                text_limit,
+            )
         })
         .collect()
 }
@@ -591,16 +615,15 @@ enum PageInspection {
     Whole,
 }
 
-fn inspect_page(document: &Document, page_id: ObjectId) -> PageInspection {
+fn inspect_page(document: &Document, page_id: ObjectId, text_limit: usize) -> PageInspection {
     let Ok(fonts) = document.get_page_fonts(page_id) else {
         return PageInspection::Whole;
     };
-    let unmapped = unmapped_type0_fonts(document, &fonts);
+    let unmapped = unmapped_type0_fonts(document, &fonts, text_limit);
     if unmapped.is_empty() {
         return PageInspection::Clean;
     }
-    let Ok(bytes) = document.get_page_content_with_limit(page_id, MAX_PDF_DECOMPRESSED_BYTES)
-    else {
+    let Ok(bytes) = document.get_page_content_with_limit(page_id, text_limit) else {
         return PageInspection::Whole;
     };
     let Ok(content) = Content::decode(&bytes) else {
@@ -670,14 +693,17 @@ fn finish_page_gap(
     (page_num, page_id): (u32, ObjectId),
     raw_text: String,
     inspection: PageInspection,
+    text_limit: usize,
 ) -> PdfPage {
     match inspection {
         PageInspection::Whole => empty_whole_page(),
         PageInspection::Clean => strip_replacement_marks(raw_text, false),
-        PageInspection::Filtered(ops) => match reextract_page(document, page_id, page_num, ops) {
-            Some(text) => strip_replacement_marks(text, true),
-            None => empty_whole_page(),
-        },
+        PageInspection::Filtered(ops) => {
+            match reextract_page(document, page_id, page_num, ops, text_limit) {
+                Some(text) => strip_replacement_marks(text, true),
+                None => empty_whole_page(),
+            }
+        }
     }
 }
 
@@ -719,6 +745,7 @@ fn reextract_page(
     page_id: ObjectId,
     page_num: u32,
     operations: Vec<Operation>,
+    text_limit: usize,
 ) -> Option<String> {
     let encoded = Content { operations }.encode().ok()?;
     let orig_contents = document
@@ -730,7 +757,7 @@ fn reextract_page(
         .get_dictionary_mut(page_id)
         .ok()?
         .set("Contents", Object::Reference(temp_id));
-    let extracted = document.extract_text_with_limit(&[page_num], MAX_PDF_TEXT_BYTES);
+    let extracted = document.extract_text_with_limit(&[page_num], text_limit);
     if let Ok(dict) = document.get_dictionary_mut(page_id) {
         match orig_contents {
             Some(orig) => dict.set("Contents", orig),
@@ -746,6 +773,7 @@ fn reextract_page(
 fn unmapped_type0_fonts(
     document: &Document,
     fonts: &BTreeMap<Vec<u8>, &Dictionary>,
+    text_limit: usize,
 ) -> BTreeSet<Vec<u8>> {
     fonts
         .iter()
@@ -755,7 +783,7 @@ fn unmapped_type0_fonts(
                 .ok()
                 .is_some_and(|subtype| subtype == b"Type0")
                 && matches!(
-                    dict.get_font_encoding_with_limit(document, MAX_PDF_DECOMPRESSED_BYTES),
+                    dict.get_font_encoding_with_limit(document, text_limit),
                     Ok(Encoding::OneByteEncoding(_))
                 )
         })
@@ -763,7 +791,7 @@ fn unmapped_type0_fonts(
         .collect()
 }
 
-fn compose(pages: &[PdfPage]) -> Result<ExtractedText, ComposeError> {
+fn compose(pages: &[PdfPage], text_limit: usize) -> Result<ExtractedText, ComposeError> {
     let any_content = pages
         .iter()
         .any(|page| page.gap != Gap::None || !page.text.is_empty());
@@ -801,7 +829,7 @@ fn compose(pages: &[PdfPage]) -> Result<ExtractedText, ComposeError> {
                 extracted_bytes = extracted_bytes.saturating_add(page.text.len());
             }
         }
-        if extracted_bytes > MAX_PDF_TEXT_BYTES {
+        if extracted_bytes > text_limit {
             return Err(ComposeError::TooLarge);
         }
     }
@@ -974,10 +1002,10 @@ mod tests {
     use lorebay_types::character_hidden_runs;
 
     use super::{
-        AGENT_TEXT_LIMIT, RenderedAgentText, VisibleReadPlan, classify_file_kind,
-        merged_hidden_spans, render_agent_text, render_ranged_chunks, scan_and_extract,
-        visible_read_plan,
+        RenderedAgentText, VisibleReadPlan, classify_file_kind, merged_hidden_spans,
+        render_agent_text, render_ranged_chunks, scan_and_extract, visible_read_plan,
     };
+    use crate::FileSettings;
 
     #[test]
     fn scan_attributes_raw_secrets_and_explains_unreadable_text() {
@@ -1022,7 +1050,8 @@ mod tests {
             ),
         ];
         for (name, bytes, code, place) in cases {
-            let refusal = scan_and_extract(name, bytes).verdict.refusal(name);
+            let files = FileSettings::default();
+            let refusal = scan_and_extract(name, bytes, &files).verdict.refusal(name);
             let error = refusal.unwrap_or_else(|| panic!("{name} was accepted"));
             assert_eq!(error.code(), *code);
             assert!(error.to_string().contains(place), "{error}");
@@ -1037,7 +1066,8 @@ mod tests {
         use lorebay_renderer::{ExtractedRun, HiddenKind, PageText};
 
         let pdf = shared_content_pdf();
-        let parsed = pdf_pages(&pdf).unwrap();
+        let files = FileSettings::default();
+        let parsed = pdf_pages(&pdf, &files).unwrap();
         assert_eq!(parsed.len(), 2);
         assert!(
             parsed
@@ -1063,14 +1093,20 @@ mod tests {
                 .unread(false)
                 .build(),
         ];
-        assert_eq!(reread_pdf(&pdf, &secret_split).unwrap().unwrap_err(), 1);
+        assert_eq!(
+            reread_pdf(&pdf, &secret_split, &files)
+                .unwrap()
+                .unwrap_err(),
+            1
+        );
     }
 
     #[test]
     fn notes_past_text_budget_and_in_word_recovery_succeed() {
-        use super::{Gap, MAX_PDF_TEXT_BYTES, PdfPage, apply_rendered_page, compose};
+        use super::{Gap, PdfPage, apply_rendered_page, compose};
         use lorebay_renderer::PageText;
 
+        let text_limit = FileSettings::default().scanned_pdf_size;
         let pages = vec![
             PdfPage {
                 text: String::new(),
@@ -1078,18 +1114,19 @@ mod tests {
                 hidden_runs: Vec::new(),
             },
             PdfPage {
-                text: "a".repeat(MAX_PDF_TEXT_BYTES - 1),
+                text: "a".repeat(text_limit - 1),
                 gap: Gap::None,
                 hidden_runs: Vec::new(),
             },
         ];
-        let composed = compose(&pages).expect("notes do not exhaust extracted text budget");
+        let composed =
+            compose(&pages, text_limit).expect("notes do not exhaust extracted text budget");
         assert!(
             composed
                 .text
                 .starts_with("[Page 1: its text can't be read]\n")
         );
-        assert!(composed.text.len() > MAX_PDF_TEXT_BYTES);
+        assert!(composed.text.len() > text_limit);
 
         let mut partial = PdfPage {
             text: "日語".to_owned(),
@@ -1169,11 +1206,12 @@ mod tests {
 
     #[test]
     fn render_agent_text_and_range_plan_cut_and_strip_runs() {
+        let scanned_text = FileSettings::default().scanned_text;
         for (why, raw, expected_text, expected_count, expected_cut, expected_ranges) in
             render_cases()
         {
             let runs = character_hidden_runs(&raw);
-            let rendered = render_agent_text(&raw, &runs).expect(why);
+            let rendered = render_agent_text(&raw, &runs, scanned_text).expect(why);
             assert_eq!(
                 rendered,
                 RenderedAgentText {
@@ -1184,7 +1222,7 @@ mod tests {
                 "{why}"
             );
             let merged = merged_hidden_spans(&runs, raw.len() as u64).expect(why);
-            let plan = visible_read_plan(&merged, raw.len() as u64, 65_536);
+            let plan = visible_read_plan(&merged, raw.len() as u64, 65_536, scanned_text);
             let total_stripped =
                 raw.len() as u64 - merged.iter().map(|span| span.end - span.start).sum::<u64>();
             assert_eq!(
@@ -1210,6 +1248,7 @@ mod tests {
                 &merged,
                 plan.total_stripped_bytes,
                 runs.len() as u64,
+                scanned_text,
             )
             .expect(why);
             assert_eq!(ranged, rendered, "{why}");
@@ -1230,6 +1269,7 @@ mod tests {
     }
 
     fn render_cases() -> Vec<RenderCase> {
+        let scanned_text = FileSettings::default().scanned_text;
         vec![
             (
                 "plain text stays unchanged with zero hidden runs",
@@ -1249,32 +1289,32 @@ mod tests {
             ),
             (
                 "text 1 byte past 1 MB formats as 1.1 MB",
-                "x".repeat(AGENT_TEXT_LIMIT + 1),
-                "x".repeat(AGENT_TEXT_LIMIT),
+                "x".repeat(scanned_text + 1),
+                "x".repeat(scanned_text),
                 0,
                 Some("first 1 MB of 1.1 MB".to_owned()),
-                ranges(&[(0, AGENT_TEXT_LIMIT as u64)]),
+                ranges(&[(0, scanned_text as u64)]),
             ),
             (
                 "2.4 MB text formats as 2.4 MB",
                 "a".repeat(2_400_000),
-                "a".repeat(AGENT_TEXT_LIMIT),
+                "a".repeat(scanned_text),
                 0,
                 Some("first 1 MB of 2.4 MB".to_owned()),
-                ranges(&[(0, AGENT_TEXT_LIMIT as u64)]),
+                ranges(&[(0, scanned_text as u64)]),
             ),
             (
                 "multi-byte UTF-8 character at 1 MB boundary is not split",
-                format!("{}é", "a".repeat(AGENT_TEXT_LIMIT - 1)),
-                "a".repeat(AGENT_TEXT_LIMIT - 1),
+                format!("{}é", "a".repeat(scanned_text - 1)),
+                "a".repeat(scanned_text - 1),
                 0,
                 Some("first 1 MB of 1.1 MB".to_owned()),
-                ranges(&[(0, AGENT_TEXT_LIMIT as u64)]),
+                ranges(&[(0, scanned_text as u64)]),
             ),
             (
                 "hidden block larger than coalesce gap splits into two range reads",
                 format!("head<!--{}-->{}", "h".repeat(70_000), "b".repeat(1_199_996)),
-                format!("head{}", "b".repeat(AGENT_TEXT_LIMIT - 4)),
+                format!("head{}", "b".repeat(scanned_text - 4)),
                 1,
                 Some("first 1 MB of 1.2 MB".to_owned()),
                 ranges(&[(0, 4), (70_011, 1_070_007)]),

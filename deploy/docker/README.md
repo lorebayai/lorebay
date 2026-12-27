@@ -96,5 +96,5 @@ All supplied paths are absolute; every bind refuses a missing source.
 
 nginx forwards IPs and limits callers; one app budget is raised. Custom API prefixes
 update the upload location and device map. Change the
-subnet in `compose.yml` and `lorebayd.json` together. nginx's 9 MiB body limit covers fixed
+subnet in `compose.yml` and `lorebayd.json` together. nginx's 9 MiB limit fits
 8 MiB parts; run `nginx -t`, reload, then `moon run deploy:check`. [Keys](../../services/daemon/README.md#configuration).

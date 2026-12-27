@@ -20,6 +20,8 @@ export interface WebSettings {
     readonly toastMs: number;
     readonly botCheckWaitMs: number;
     readonly seenDelayMs: number;
+    /** How long a decision that has just appeared takes no pointer press; 0 takes it at once. */
+    readonly decisionPressDelayMs: number;
     readonly diffCells: number;
   };
 }
@@ -51,6 +53,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     toastMs: 10_000,
     botCheckWaitMs: 15_000,
     seenDelayMs: 55,
+    decisionPressDelayMs: 600,
     diffCells: 250_000,
   }),
 });
