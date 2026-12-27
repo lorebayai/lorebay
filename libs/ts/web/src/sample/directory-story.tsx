@@ -701,7 +701,10 @@ export function DirectoryStory({
           navigation={{
             namespace:
               matchRoute(createNamespace)?.params.namespace ?? world.org.slug,
-            spaces: frameSpaces,
+            spaces: [
+              ...frameSpaces,
+              ...rows.filter((space) => space.joined && space.archived),
+            ],
             permissions: new Set(["read_tenant", "read_content"]),
             released: base.released,
             onNavigate: navigate,
@@ -718,7 +721,16 @@ export function DirectoryStory({
           dialog={dialog}
           canJoin={served ? false : !held}
           canJoinAsOwner={served ? false : owner}
-          canRestore={served ? false : owner && !held}
+          restorable={
+            served || !owner || held
+              ? undefined
+              : new Set(
+                  rows
+                    .filter((space) => space.joined && space.archived)
+                    .map(({ id }) => id),
+                )
+          }
+          showArchivedFilter={!served}
           create={createState}
           receipt={receipt}
           onQuery={setQuery}
