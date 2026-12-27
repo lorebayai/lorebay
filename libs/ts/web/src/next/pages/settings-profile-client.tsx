@@ -3,7 +3,10 @@
 import { useTranslations } from "#translator";
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
-import { isRedirectError } from "next/dist/client/components/redirect-error";
+import {
+  isRedirectError,
+  type RedirectError,
+} from "next/dist/client/components/redirect-error";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -142,6 +145,24 @@ type DeleteAccountResume = ResumeEntryBase & {
   readonly viewerId: string;
   readonly confirm: string;
 };
+
+function isAccountDeletedRedirect(
+  error: RedirectError,
+  basePath: string,
+): boolean {
+  const rawUrl = error.digest.split(";").slice(2, -2).join(";");
+  if (!rawUrl) return false;
+  try {
+    const target = new URL(rawUrl, window.location.origin);
+    const expectedPath = `${basePath.replace(/\/+$/u, "")}${routePath("account_deleted")}`;
+    return (
+      target.origin === window.location.origin &&
+      target.pathname === expectedPath
+    );
+  } catch {
+    return false;
+  }
+}
 
 function isDeleteAccountResume(
   raw: unknown,
@@ -384,10 +405,14 @@ export function SettingsProfileClient({
         })
         .catch((error: unknown) => {
           if (isRedirectError(error)) {
-            clearHeldDeletion(idempotencyKey);
             const base = basePathRef.current.replace(/\/+$/u, "");
-            window.location.replace(`${base}${routePath("account_deleted")}`);
-            return;
+            if (isAccountDeletedRedirect(error, base)) {
+              clearHeldDeletion(idempotencyKey);
+              window.location.replace(`${base}${routePath("account_deleted")}`);
+              return;
+            }
+            consumeDeletedAccountOrgs(viewerId);
+            throw error;
           }
           consumeDeletedAccountOrgs(viewerId);
           pendingDeleteRetry.current = {
