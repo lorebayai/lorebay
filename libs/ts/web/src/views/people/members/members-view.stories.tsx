@@ -456,7 +456,9 @@ export const RoleResumedChangedPreview: Story = {
         "What this change does is different now. Check the list above and confirm to continue.",
       ),
     ).toBeVisible();
-    await expect(inside.getByText(/^1 goal in 1 private space/u)).toBeVisible();
+    await expect(
+      inside.getByText(/^1 goal and 2 requests in 1 private space/u),
+    ).toBeVisible();
     await expect(
       canvas.getByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
