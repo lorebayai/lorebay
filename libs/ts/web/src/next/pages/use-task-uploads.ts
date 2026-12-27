@@ -59,18 +59,10 @@ export function useTaskUploads({
   const metaRef = useRef(new Map<string, UploadMeta>());
   const [rows, setRows] = useState<readonly TaskUploadRowData[]>([]);
   const runningRef = useRef(false);
-  const mountedRef = useRef(true);
   const canAddRef = useRef(canAdd);
   const accountIdRef = useRef(accountId);
   const onRefreshRef = useRef(onRefresh);
   const webBaseRef = useRef(webBase);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     canAddRef.current = canAdd;
@@ -81,7 +73,7 @@ export function useTaskUploads({
 
   function commit(next: TaskUploadRowData[]) {
     rowsRef.current = next;
-    if (mountedRef.current) setRows(next);
+    setRows(next);
   }
 
   function patch(key: string, update: Partial<TaskUploadRowData>) {
@@ -368,7 +360,7 @@ export function useTaskUploads({
     });
     if (next.length !== rowsRef.current.length) {
       rowsRef.current = next;
-      if (mountedRef.current) setRows(next);
+      setRows(next);
     }
   }, []);
 
