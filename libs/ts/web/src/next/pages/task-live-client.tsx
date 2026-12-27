@@ -493,7 +493,8 @@ export function TaskLiveClient({
   const asking = request && {
     ...task,
     state:
-      task.state === "working" && request.blocking
+      (task.state === "done" && !isReview(request)) ||
+      (task.state === "working" && request.blocking)
         ? ("waiting" as const)
         : task.state,
     waiting_requests: [
@@ -581,6 +582,20 @@ export function TaskLiveClient({
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
         answerNote={decision.answerNote}
+        openRequestIds={
+          canAct
+            ? own
+                .filter(
+                  (entry) =>
+                    entry.kind === "question" &&
+                    entry.status === "pending" &&
+                    entry.decisions.some(
+                      ({ operation }) => operation === "answer_request",
+                    ),
+                )
+                .map(({ id }) => id)
+            : []
+        }
         requestPager={
           position >= 0 && own.length > 1
             ? {

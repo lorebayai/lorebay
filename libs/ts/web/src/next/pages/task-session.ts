@@ -740,12 +740,8 @@ export function useTaskCancel(
     undefined,
   );
   const pending = useRef(false);
-  // An answer needs the dialog, even after the reader may no longer cancel.
-  const held = open && (answer !== undefined || readOnly);
-  if (open && !allowed && !held) setOpen(false);
-
   async function onCancel(typed: string) {
-    if (readOnly || pending.current) return;
+    if (!allowed || readOnly || pending.current) return;
     pending.current = true;
     setAnswer({ pending: true });
     const reason = oneLine(typed);
@@ -795,7 +791,6 @@ export function useTaskCancel(
 
   return {
     open,
-    held,
     pending: answer?.pending ?? false,
     error: answer?.error,
     refused: answer?.refused,

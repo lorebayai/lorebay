@@ -506,11 +506,11 @@ function Roster({
   const canWrite = Boolean(
     !held && !spaceArchived && navigation.permissions?.has("write_content"),
   );
+  const canAdd = Boolean(add && canWrite);
   const addKey = viewStateKey(add?.initialId, add?.initialName);
   const [addDraft, setAddDraft] = useState<{ key: string; name: string }>();
-  if (addDraft && (dialog?.kind !== "add" || (!canWrite && !spaceArchived)))
-    setAddDraft(undefined);
-  const keptAdd = spaceArchived && Boolean(addDraft?.name);
+  if (addDraft && dialog?.kind !== "add") setAddDraft(undefined);
+  const keptAdd = !canAdd && Boolean(addDraft?.name);
   const size = phone ? "touch" : "lg";
   const rows = personal
     ? suppliedRows
@@ -1543,35 +1543,33 @@ function Roster({
           </table>
         </Modal>
       )}
-      {!personal &&
-        dialog?.kind === "add" &&
-        (keptAdd || (add && canWrite)) && (
-          <AddPeople
-            key={keptAdd ? addDraft?.key : addKey}
-            {...add}
-            candidates={canWrite ? (add?.candidates ?? []) : []}
-            availableRoles={canWrite ? (add?.availableRoles ?? []) : []}
-            name={
-              keptAdd || addDraft?.key === addKey
-                ? (addDraft?.name ?? "")
-                : (add?.initialName ?? "")
-            }
-            onNameChange={(name) => {
-              setAddDraft({ key: addKey, name });
-            }}
-            readOnly={!canWrite}
-            current={current}
-            phone={phone}
-            space={space}
-            spaceId={spaceId}
-            addPeopleOutside={canWrite ? addPeopleOutside : undefined}
-            org={organization}
-            onClose={() => {
-              onDialog();
-            }}
-            onAdd={onAdd}
-          />
-        )}
+      {!personal && dialog?.kind === "add" && (keptAdd || canAdd) && (
+        <AddPeople
+          key={keptAdd ? addDraft?.key : addKey}
+          {...(add ?? {})}
+          candidates={canAdd ? (add?.candidates ?? []) : []}
+          availableRoles={canAdd ? (add?.availableRoles ?? []) : []}
+          name={
+            keptAdd || addDraft?.key === addKey
+              ? (addDraft?.name ?? "")
+              : (add?.initialName ?? "")
+          }
+          onNameChange={(name) => {
+            setAddDraft({ key: addKey, name });
+          }}
+          readOnly={!canAdd}
+          current={current}
+          phone={phone}
+          space={space}
+          spaceId={spaceId}
+          addPeopleOutside={canAdd ? addPeopleOutside : undefined}
+          org={organization}
+          onClose={() => {
+            onDialog();
+          }}
+          onAdd={onAdd}
+        />
+      )}
       <ConfirmDialogPresence
         presentation={({ data }) =>
           phone && !data.refusal ? "full" : "dialog"
