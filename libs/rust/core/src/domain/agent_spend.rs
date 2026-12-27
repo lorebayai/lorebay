@@ -192,7 +192,7 @@ fn at(millis: i64) -> anyhow::Result<ApiTime> {
     ApiTime::from_millis(millis).ok_or_else(|| anyhow::anyhow!("Spend time is out of range"))
 }
 
-fn window(now: ApiTime, zone: Option<&str>) -> anyhow::Result<(String, Vec<AgentSpendPoint>)> {
+fn window(now: ApiTime, zone: Option<&str>) -> anyhow::Result<(String, Vec<SpendDay>)> {
     let (name, zone) = zone
         .and_then(|name| TimeZone::get(name).ok().map(|zone| (name, zone)))
         .unwrap_or(("UTC", TimeZone::UTC));
@@ -207,9 +207,9 @@ fn window(now: ApiTime, zone: Option<&str>) -> anyhow::Result<(String, Vec<Agent
                 .to_zoned_datetime(zone.clone())?
                 .timestamp()
                 .as_millisecond())?;
-            Ok(AgentSpendPoint {
+            Ok(SpendDay {
                 start,
-                amount: 0.0,
+                amount: SpendSum::default(),
                 incomplete: days == 0,
             })
         })
@@ -220,17 +220,72 @@ fn window(now: ApiTime, zone: Option<&str>) -> anyhow::Result<(String, Vec<Agent
 type SeriesKey = (Uuid, String);
 type Goals = HashMap<Uuid, goal::Model>;
 
+#[derive(Clone)]
+struct SpendDay {
+    start: ApiTime,
+    amount: SpendSum,
+    incomplete: bool,
+}
+
+#[derive(Clone)]
+struct SpendSum {
+    sum: f64,
+    correction: f64,
+    scale: f64,
+}
+
+impl Default for SpendSum {
+    fn default() -> Self {
+        Self {
+            sum: 0.0,
+            correction: 0.0,
+            scale: 1.0,
+        }
+    }
+}
+
+impl SpendSum {
+    fn add(&mut self, amount: f64) {
+        let mut term = amount * self.scale;
+        let mut sum = self.sum + term;
+        // An intermediate sum can exceed the float range before later terms cancel.
+        if sum.is_infinite() {
+            self.scale *= 0.5;
+            self.sum *= 0.5;
+            self.correction *= 0.5;
+            term *= 0.5;
+            sum = self.sum + term;
+        }
+        self.correction += if self.sum.abs() >= term.abs() {
+            (self.sum - sum) + term
+        } else {
+            (term - sum) + self.sum
+        };
+        self.sum = sum;
+    }
+
+    fn rounded(&self) -> anyhow::Result<f64> {
+        let amount = (self.sum + self.correction) / self.scale;
+        anyhow::ensure!(amount.is_finite(), "Reported spend sum is out of range");
+        let magnitude = amount.abs();
+        if magnitude.next_up() - magnitude > AMOUNT_PRECISION.recip() {
+            return Ok(amount);
+        }
+        Ok((amount * AMOUNT_PRECISION).round() / AMOUNT_PRECISION)
+    }
+}
+
 struct Series<'a> {
     latest: &'a Report,
-    active: bool,
-    points: Vec<AgentSpendPoint>,
+    points: Vec<SpendDay>,
     intervals: Vec<AgentSpendInterval>,
-    total: AgentSpendTotal,
+    total: SpendSum,
+    bases: BTreeSet<String>,
 }
 
 fn aggregate<'a>(
     goals: &Goals,
-    days: &[AgentSpendPoint],
+    days: &[SpendDay],
     reports: &'a [Report],
 ) -> BTreeMap<SeriesKey, Series<'a>> {
     let mut series = BTreeMap::new();
@@ -242,19 +297,18 @@ fn aggregate<'a>(
             .entry((latest.agent_id, latest.unit_key.clone()))
             .or_insert_with(|| Series {
                 latest,
-                active: false,
                 points: days.to_vec(),
                 intervals: Vec::new(),
-                total: AgentSpendTotal::default(),
+                total: SpendSum::default(),
+                bases: BTreeSet::new(),
             });
         let order = |row: &Report| (row.as_of, row.created_at, row.id);
         if order(latest) > order(series.latest) {
             series.latest = latest;
         }
-        series.total.amount += latest.amount;
-        series.total.bases.insert(latest.basis.clone());
+        series.total.add(latest.amount);
+        series.bases.insert(latest.basis.clone());
         let goal = &goals[&latest.goal_id];
-        series.active |= goal.state == "active";
         let start = ApiTime(goal.created_at.min(group[0].as_of).to_utc());
         series.add_goal(days, group, start);
     }
@@ -262,7 +316,7 @@ fn aggregate<'a>(
 }
 
 impl Series<'_> {
-    fn add_goal(&mut self, days: &[AgentSpendPoint], reports: &[Report], start: ApiTime) {
+    fn add_goal(&mut self, days: &[SpendDay], reports: &[Report], start: ApiTime) {
         let at = |row: &Report| ApiTime(row.as_of.to_utc());
         let day = |time| days.partition_point(|point| point.start <= time);
         let mut previous = (day(start), 0.0, start);
@@ -275,12 +329,14 @@ impl Series<'_> {
                 let baseline = if start == end {
                     amount
                 } else {
-                    // Reports are ordered by as_of, then creation time and ID.
-                    let first = &rows[rows.partition_point(|row| at(row) == to) - 1];
-                    self.add_interval((start, end), first.amount - amount, (from, to));
-                    first.amount
+                    let first_amount = rows[0].amount;
+                    self.add_interval((start, end), first_amount - amount, (from, to));
+                    first_amount
                 };
-                self.points[end - 1].amount += last.amount - baseline;
+                let sum = &mut self.points[end - 1].amount;
+                // Subtracting before summing can erase a small correction across goals.
+                sum.add(-baseline);
+                sum.add(last.amount);
             }
             previous = (end, last.amount, at(last));
         }
@@ -310,15 +366,25 @@ impl Series<'_> {
         let latest = self.latest;
         let unit = latest.unit.clone();
         let as_of = ApiTime(latest.as_of.to_utc());
-        let amounts = self
+        let points = self
             .points
-            .iter_mut()
+            .into_iter()
             .map(|point| {
-                point.amount = rounded(point.amount)?;
-                Ok(spend_amount(point.amount, &unit))
+                Ok(AgentSpendPoint {
+                    start: point.start,
+                    amount: point.amount.rounded()?,
+                    incomplete: point.incomplete,
+                })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        self.total.amount = rounded(self.total.amount)?;
+        let amounts = points
+            .iter()
+            .map(|point| spend_amount(point.amount, &unit))
+            .collect::<Vec<_>>();
+        let total = AgentSpendTotal {
+            amount: self.total.rounded()?,
+            bases: self.bases,
+        };
         self.intervals
             .sort_by_key(|interval| (interval.from, interval.to));
         let line = message!(
@@ -334,7 +400,7 @@ impl Series<'_> {
             refs: [AgentSpendRef { id, name }],
             unit,
             sponsor,
-            points: self.points,
+            points,
             intervals: self.intervals,
             latest: AgentSpendLatest {
                 amount: latest.amount,
@@ -345,15 +411,10 @@ impl Series<'_> {
                     name: goal.title.clone(),
                 },
             },
-            total: self.total,
+            total,
             reporting: end.0 - as_of.0 <= SPEND_REPORT_COVERAGE,
         })
     }
-}
-
-fn rounded(amount: f64) -> anyhow::Result<f64> {
-    anyhow::ensure!(amount.is_finite(), "Reported spend sum is out of range");
-    Ok(amount.trunc() + (amount.fract() * AMOUNT_PRECISION).round() / AMOUNT_PRECISION)
 }
 
 async fn series_page(
@@ -367,7 +428,8 @@ async fn series_page(
         .into_iter()
         .filter(|(key, series)| {
             after.as_ref().is_none_or(|after| key > after)
-                && (ApiTime(series.latest.as_of.to_utc()) >= start || series.active)
+                && (ApiTime(series.latest.as_of.to_utc()) >= start
+                    || goals[&series.latest.goal_id].state == "active")
         })
         .take(limit + 1)
         .collect();
