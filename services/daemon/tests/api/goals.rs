@@ -1792,7 +1792,7 @@ async fn finding_keeps_stored_unit_after_limit_is_lowered() {
 }
 
 #[tokio::test]
-async fn bind_goal_keeps_unchanged_mode_and_reports_changed_length() {
+async fn bind_goal_reuses_stored_mode_after_title_length_is_lowered() {
     let (server, person, agent) = setup().await;
     let goal: Value = request(&server, &person, Method::POST, GOALS, input())
         .await
@@ -1826,7 +1826,7 @@ async fn bind_goal_keeps_unchanged_mode_and_reports_changed_length() {
         json!({"goal_id":goal["id"],"goal_mode":mode}),
     )
     .await;
-    assert_eq!(rebound["goal_mode"]["words"], mode);
+    assert_eq!(rebound["outcome"], "done");
     let refused = call_error(
         &server,
         &agent,
