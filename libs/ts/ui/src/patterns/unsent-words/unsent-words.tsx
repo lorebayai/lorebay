@@ -7,14 +7,21 @@ import { cx } from "../../styles/cx";
 import css from "./unsent-words.module.css";
 
 export type UnsentWordsProps = {
-  /** Typed words that were never sent; blank or whitespace renders nothing. */
+  /** Typed words that were never sent from this page; blank or whitespace renders nothing. */
   words: string;
+  /** Optional question label when more than one unsent answer is shown. */
+  title?: string;
   phone?: boolean;
   className?: string;
 };
 
 /** Keeps unsent text selectable with Copy after its input leaves the page. */
-export function UnsentWords({ words, phone, className }: UnsentWordsProps) {
+export function UnsentWords({
+  words,
+  title,
+  phone,
+  className,
+}: UnsentWordsProps) {
   const t = useTranslations();
   const textRef = useRef<HTMLParagraphElement>(null);
   if (!words.trim()) return null;
@@ -24,6 +31,11 @@ export function UnsentWords({ words, phone, className }: UnsentWordsProps) {
       data-unsent-words=""
       data-phone={phone || undefined}
     >
+      {title && (
+        <p className={css.title} dir="auto">
+          {title}
+        </p>
+      )}
       <p className={css.label}>{t("ui.patterns.unsentWords.notSent")}</p>
       <p ref={textRef} className={css.text} dir="auto">
         {words}

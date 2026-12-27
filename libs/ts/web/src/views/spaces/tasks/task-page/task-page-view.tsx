@@ -709,10 +709,7 @@ function TaskPage({
   const unsentAnswers = view.unsentAnswers.length > 0 && (
     <>
       {view.unsentAnswers.map(({ id, title, words }) => (
-        <div key={id}>
-          {title && <p dir="auto">{title}</p>}
-          <UnsentWords words={words} phone={phone} />
-        </div>
+        <UnsentWords key={id} title={title} words={words} phone={phone} />
       ))}
     </>
   );

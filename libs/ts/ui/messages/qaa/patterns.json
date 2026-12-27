@@ -10,6 +10,6 @@
     "errorDetail": "[qaa] It’s on our side, and nothing you did is lost. Try again in a minute."
   },
   "unsentWords": {
-    "notSent": "[qaa] Not sent"
+    "notSent": "[qaa] Not sent from this page"
   }
 }

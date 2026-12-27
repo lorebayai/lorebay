@@ -8,6 +8,13 @@
   background: var(--color-surface-sunken);
 }
 
+.title {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  overflow-wrap: anywhere;
+}
+
 .label {
   margin: 0;
   color: var(--color-on-surface-muted);

@@ -181,20 +181,6 @@ function withSettledProposals(
   };
 }
 
-function canRetryWrite(
-  target: FocusedRequestModel | undefined,
-  intent: WriteIntent,
-) {
-  if (!target || target.status !== "pending") return false;
-  if (intent.kind === "text" || intent.kind === "option") {
-    return (
-      target.allowedVerbs.includes("Answered") &&
-      target.decisionVersions.answer === intent.version
-    );
-  }
-  return true;
-}
-
 export function FocusedRequestClient({
   variant,
   model,
@@ -238,7 +224,6 @@ export function FocusedRequestClient({
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [answerPending, setAnswerPending] = useState(false);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [acceptedAnswer, setAcceptedAnswer] = useState<{
     requestId: string;
@@ -370,31 +355,25 @@ export function FocusedRequestClient({
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     const targetId = currentModel.id;
-    const isAnswer = intent.kind === "text" || intent.kind === "option";
     setBusy(true);
-    if (isAnswer) setAnswerPending(true);
     setError(undefined);
     setErrorCode(undefined);
     try {
       const result = await networkResult(() =>
         sendDecision(currentModel.writeTarget, intent, idempotencyKey),
       );
-      const canRetry =
-        latestModel.current?.id === targetId &&
-        canRetryWrite(latestModel.current, intent);
 
       if (!result.ok) {
         if (result.code === "unavailable") {
-          if (canRetry)
-            setFailedWrite({
-              intent,
-              idempotencyKey,
-              error: {
-                messageKey: result.messageKey,
-                detail: result.detail,
-                fallback: "decision",
-              },
-            });
+          setFailedWrite({
+            intent,
+            idempotencyKey,
+            error: {
+              messageKey: result.messageKey,
+              detail: result.detail,
+              fallback: "decision",
+            },
+          });
           return;
         }
         setFailedWrite(undefined);
@@ -517,7 +496,6 @@ export function FocusedRequestClient({
       }
     } finally {
       setBusy(false);
-      if (isAnswer) setAnswerPending(false);
     }
   }
 
@@ -640,33 +618,31 @@ export function FocusedRequestClient({
         }
       : undefined;
 
-  const recovery =
-    failedWrite && canRetryWrite(currentModel, failedWrite.intent) ? (
-      <FocusedRequestRecovery
-        detail={showClientError(t, failedWrite.error) ?? requestUnavailable(t)}
-        unsentLabel={
-          failedWrite.intent.kind === "text"
-            ? t("web.requestPages.focused.unsentAnswer")
-            : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
-              ? t("web.requestPages.focused.unsentReason")
-              : undefined
-        }
-        unsentText={
-          failedWrite.intent.kind === "text"
-            ? failedWrite.intent.text
-            : failedWrite.intent.kind === "decline"
-              ? failedWrite.intent.reason
-              : undefined
-        }
-        busy={busy}
-        phone={phone}
-        onRetry={() => {
-          if (busy || !canRetryWrite(latestModel.current, failedWrite.intent))
-            return;
-          void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
-        }}
-      />
-    ) : undefined;
+  const recovery = failedWrite ? (
+    <FocusedRequestRecovery
+      detail={showClientError(t, failedWrite.error) ?? requestUnavailable(t)}
+      unsentLabel={
+        failedWrite.intent.kind === "text"
+          ? t("web.requestPages.focused.unsentAnswer")
+          : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
+            ? t("web.requestPages.focused.unsentReason")
+            : undefined
+      }
+      unsentText={
+        failedWrite.intent.kind === "text"
+          ? failedWrite.intent.text
+          : failedWrite.intent.kind === "decline"
+            ? failedWrite.intent.reason
+            : undefined
+      }
+      busy={busy}
+      phone={phone}
+      onRetry={() => {
+        if (busy) return;
+        void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
+      }}
+    />
+  ) : undefined;
 
   const renderedError = showClientError(t, error);
   const displayedError =
@@ -730,7 +706,6 @@ export function FocusedRequestClient({
           ? acceptedAnswer.text
           : undefined
       }
-      answerPending={answerPending}
       written={drafts[currentModel.id]}
       onWrite={(text) => {
         setDrafts((prior) =>

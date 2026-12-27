@@ -370,7 +370,6 @@ function buildResolvedState(
     answer: res.outcome_bare ? "" : res.outcome,
     channel: res.channel,
     message: res.by ? undefined : res.outcome,
-    byReader: isReader,
   };
   const when = clockAt(res.resolved_at, ctx);
   const stale = staleDecisionText(t, req, ctx);

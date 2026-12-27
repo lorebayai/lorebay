@@ -29,7 +29,7 @@ export const Default: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText("Not sent")).toBeVisible();
+    await expect(canvas.getByText("Not sent from this page")).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
   },
 };

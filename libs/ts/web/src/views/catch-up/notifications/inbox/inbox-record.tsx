@@ -678,7 +678,6 @@ export function InboxRecord({
         written={written[id]}
         answerSent={Boolean(view.answerSent?.[id])}
         sentAnswerText={view.answerSent?.[id]?.text}
-        answerPending={view.answerPending?.has(id)}
         onWrite={(text) => {
           onWrite(id, text);
         }}

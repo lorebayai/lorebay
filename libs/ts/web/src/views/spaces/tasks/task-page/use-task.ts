@@ -339,7 +339,6 @@ export interface TaskPageViewProps extends SceneNavigation {
   ) => void;
   onAnswerSent?: (requestId: string, text?: string) => void;
   sentAnswerIds?: ReadonlySet<string>;
-  reconcilingAnswerIds?: ReadonlySet<string>;
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
@@ -505,7 +504,6 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
-  const [pendingAnswerId, setPendingAnswerId] = useState<string>();
   const [ownAnswerDrafts, setOwnAnswerDrafts] = useState<
     Record<string, string>
   >({});
@@ -933,10 +931,8 @@ export function useTask(
     drafts: answerDrafts,
     titles: ownAnswerTitles,
     activeIds: new Set(openAnswerIds),
-    pendingId: pendingAnswerId,
     heldId: held ? answerRecord?.id : undefined,
     sentIds: sentAnswerIds,
-    reconcilingIds: props.reconcilingAnswerIds,
   });
   const holdMove = useContext(HoldMove);
   const hasDraft =
@@ -1272,7 +1268,6 @@ export function useTask(
     const token = ++activeWrite.current;
     setRequestError(undefined);
     setRequestPending(true);
-    if (requestId) setPendingAnswerId(requestId);
     const release = (
       message: string,
       code?: string,
@@ -1297,17 +1292,11 @@ export function useTask(
           },
         )
         .finally(() => {
-          if (activeWrite.current === token) {
-            setRequestPending(false);
-            setPendingAnswerId(undefined);
-          }
+          if (activeWrite.current === token) setRequestPending(false);
         });
     } catch {
       release(fallback);
-      if (activeWrite.current === token) {
-        setRequestPending(false);
-        setPendingAnswerId(undefined);
-      }
+      if (activeWrite.current === token) setRequestPending(false);
     }
   }
 

@@ -576,7 +576,9 @@ export const WithdrawnWithTypedAnswer: Story = {
       canvas.getByRole("button", { name: "Withdraw request" }),
     );
     await expect(await canvas.findByText("Request withdrawn")).toBeVisible();
-    await expect(await canvas.findByText("Not sent")).toBeVisible();
+    await expect(
+      await canvas.findByText("Not sent from this page"),
+    ).toBeVisible();
     await expect(
       canvas.getByText(focusedRecoverySample.unsentText),
     ).toBeVisible();

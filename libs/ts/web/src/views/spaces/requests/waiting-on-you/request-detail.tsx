@@ -91,7 +91,6 @@ export function RequestDetail({
   onWrite,
   answerSent,
   sentAnswerText,
-  answerPending,
   notice,
   management,
   actionOverride,
@@ -139,8 +138,6 @@ export function RequestDetail({
   answerSent?: boolean;
   /** The trimmed text accepted by this view; keeps newer edits if set. */
   sentAnswerText?: string;
-  /** True while this view's own answer write is in flight. */
-  answerPending?: boolean;
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
@@ -180,17 +177,11 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const trimmedDraft = draft.trim();
-  const matchesOwnOutcome = Boolean(
-    outcome?.byReader &&
-    outcome.verb === "Answered" &&
-    outcome.answer.trim() === trimmedDraft,
+  const sent = Boolean(
+    answerSent &&
+    (sentAnswerText === undefined || sentAnswerText === trimmedDraft),
   );
-  const sent =
-    Boolean(
-      answerSent &&
-      (sentAnswerText === undefined || sentAnswerText === trimmedDraft),
-    ) || matchesOwnOutcome;
-  // Clear only once the reader's own answer landed; a held pick can still be undone.
+  // Clear only once this page's own answer landed; a held pick can still be undone.
   if (draft && !held && sent) setDraft("");
   const boxShown =
     waiting &&
@@ -201,12 +192,7 @@ export function RequestDetail({
     isDecisionAllowed("Answered");
   const boxHiddenByOverride = waiting && Boolean(actionOverride);
   const unsent =
-    !boxShown &&
-    !boxHiddenByOverride &&
-    !held &&
-    !answerPending &&
-    !sent &&
-    trimmedDraft
+    !boxShown && !boxHiddenByOverride && !held && !sent && trimmedDraft
       ? draft
       : "";
   const holdMove = useContext(HoldMove);
