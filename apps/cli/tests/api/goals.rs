@@ -2067,3 +2067,42 @@ async fn goal_update_from_the_terminal_links_its_body_and_prints_the_answer() {
     assert_success(&shown);
     assert!(String::from_utf8_lossy(&shown.stdout).contains("Update recorded"));
 }
+
+#[tokio::test]
+async fn goal_check_attaches_file_shows_attached_to_and_removes() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Sign-off attached"]).await);
+    let file_path = server.directory.path().join("sign-off.txt");
+    fs::write(&file_path, b"signed off by team").unwrap();
+    let attached = check_goal(
+        &server,
+        &space,
+        "C-1",
+        &["--pass", "--file", file_path.to_str().unwrap(), "--json"],
+    )
+    .await;
+    assert_success(&attached);
+    let key = body(&attached)["finding"]["evidence"]["file"]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shown = server.run(&["file", "show", &key, "--space", &space]).await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("Attached to: G-1 · C-1 by "), "{text}");
+
+    let removed = server
+        .run(&["file", "remove", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&removed);
+    let removed_text = String::from_utf8_lossy(&removed.stdout);
+    assert!(removed_text.contains("removed by "), "{removed_text}");
+
+    // Repeating file remove --yes on an existing tombstone resolves IDs via preview and succeeds.
+    let removed_again = server
+        .run(&["file", "remove", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&removed_again);
+    let again_text = String::from_utf8_lossy(&removed_again.stdout);
+    assert!(again_text.contains("removed by "), "{again_text}");
+}

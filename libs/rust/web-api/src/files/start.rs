@@ -63,13 +63,18 @@ struct FileRef {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct StoreAnswer {
+pub(crate) struct StoreAnswer {
     outcome: WriteOutcome,
     id: String,
     namespace_id: String,
     space_id: String,
-    #[schema(value_type = String)]
-    task_id: Secret<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    task_id: Option<Secret<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goal_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_id: Option<String>,
     file: FileRef,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u64>,
@@ -138,6 +143,8 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
             namespace_id: store.namespace_id,
             space_id: store.space_id,
             task_id: store.task_id,
+            goal_id: store.goal_id,
+            check_id: store.check_id,
             version: store.version,
             declared_size: store.declared_size,
             received: store.received,
@@ -183,46 +190,11 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
 
 impl StartRequest {
     fn inline(&self, largest: u64) -> Result<Option<Vec<u8>>, ApiProblem> {
-        let bytes = match (&self.content, self.encoding.as_deref()) {
-            (None, None) => return Ok(None),
-            (Some(content), Some("utf-8")) => content.as_bytes().to_vec(),
-            (Some(content), Some("base64")) => BASE64_STANDARD.decode(content).map_err(|_| {
-                ApiProblem::invalid(
-                    "content",
-                    "invalid",
-                    message!(messages, "web-api-file-content-base64"),
-                )
-            })?,
-            (None, Some(_)) => {
-                return Err(ApiProblem::invalid(
-                    "content",
-                    "required",
-                    message!(messages, "web-api-file-content-required"),
-                ));
-            }
-            (Some(_), None) => {
-                return Err(ApiProblem::invalid(
-                    "encoding",
-                    "required",
-                    message!(messages, "web-api-file-encoding-required"),
-                ));
-            }
-            (_, Some(_)) => {
-                return Err(ApiProblem::invalid(
-                    "encoding",
-                    "invalid",
-                    message!(messages, "web-api-file-encoding-invalid"),
-                ));
-            }
-        };
-        if bytes.len() as u64 > largest {
-            return Err(ApiProblem::invalid(
-                "content",
-                "too_large",
-                message!(messages, "web-api-file-content-too-large"),
-            ));
-        }
-        Ok(Some(bytes))
+        decode_inline_content(
+            self.content.as_deref(),
+            self.encoding.as_deref(),
+            (largest, ""),
+        )
     }
 
     /// The file this start declares; `content` it came with is counted for its size.
@@ -370,6 +342,55 @@ pub(super) async fn start<S: WebApiState>(
     complete_start(&state, &caller, store, content).await
 }
 
+pub(crate) fn decode_inline_content(
+    content: Option<&str>,
+    encoding: Option<&str>,
+    (largest, prefix): (u64, &str),
+) -> Result<Option<Vec<u8>>, ApiProblem> {
+    let content_field = || format!("{prefix}content");
+    let encoding_field = || format!("{prefix}encoding");
+    let bytes = match (content, encoding) {
+        (None, None) => return Ok(None),
+        (Some(content), Some("utf-8")) => content.as_bytes().to_vec(),
+        (Some(content), Some("base64")) => BASE64_STANDARD.decode(content).map_err(|_| {
+            ApiProblem::invalid(
+                &content_field(),
+                "invalid",
+                message!(messages, "web-api-file-content-base64"),
+            )
+        })?,
+        (None, Some(_)) => {
+            return Err(ApiProblem::invalid(
+                &content_field(),
+                "required",
+                message!(messages, "web-api-file-content-required"),
+            ));
+        }
+        (Some(_), None) => {
+            return Err(ApiProblem::invalid(
+                &encoding_field(),
+                "required",
+                message!(messages, "web-api-file-encoding-required"),
+            ));
+        }
+        (_, Some(_)) => {
+            return Err(ApiProblem::invalid(
+                &encoding_field(),
+                "invalid",
+                message!(messages, "web-api-file-encoding-invalid"),
+            ));
+        }
+    };
+    if bytes.len() as u64 > largest {
+        return Err(ApiProblem::invalid(
+            &content_field(),
+            "too_large",
+            message!(messages, "web-api-file-content-too-large"),
+        ));
+    }
+    Ok(Some(bytes))
+}
+
 async fn complete_start<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
@@ -381,6 +402,13 @@ async fn complete_start<S: WebApiState>(
             return Ok((
                 StatusCode::CREATED,
                 Json(StartAnswer::File(file.try_into()?)),
+            )
+                .into_response());
+        }
+        StartedAgentFile::Finding(finding) => {
+            return Ok((
+                StatusCode::CREATED,
+                Json(lorebay_http::WriteResult::done(*finding)),
             )
                 .into_response());
         }

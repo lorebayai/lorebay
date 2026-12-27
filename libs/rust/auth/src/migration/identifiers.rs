@@ -410,7 +410,7 @@ pub(super) enum SpaceAgentDelivery {
 }
 
 #[derive(DeriveIden)]
-pub(super) enum ConsentHandOff {
+pub(super) enum HandOff {
     AccountId,
     AgentId,
     AgentSignInId,
@@ -435,6 +435,7 @@ pub(crate) enum AccountLink {
     CodeHash,
     CreatedAt,
     ExpiresAt,
+    NewAddress,
     Purpose,
     SignUpHash,
     Table,

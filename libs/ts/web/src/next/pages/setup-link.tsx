@@ -53,7 +53,11 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
       </SignedOutLanguage>
     );
   if (access.viewer)
-    return signedInSetupLink(code, { path, viewerId: access.viewer.userId });
+    return signedInSetupLink(
+      code,
+      { path, viewerId: access.viewer.userId },
+      holdsCode,
+    );
   const document = await readAccountDocument();
   const link =
     document?.setup ??
@@ -104,7 +108,11 @@ async function passwordPage(code: string, signInHref?: string) {
   );
 }
 
-async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
+async function signedInSetupLink(
+  code: string,
+  viewer: SetupLinkViewer,
+  holdsCode: boolean,
+) {
   const postedOffer = await nativeSetupLinkOffer(code, viewer);
   let link: SetupLink | undefined;
   let refusal;
@@ -117,7 +125,11 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
     if (!refusal) throw error;
   }
   if (link && projectSetupLink(link).kind === "account")
-    return passwordPage(code);
+    return (
+      <SignedOutLanguage show={false} holdsCode={holdsCode}>
+        {await passwordPage(code)}
+      </SignedOutLanguage>
+    );
 
   const discovery = await readDiscovery();
   const profile =

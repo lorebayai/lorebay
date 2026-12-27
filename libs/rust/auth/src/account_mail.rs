@@ -11,6 +11,7 @@ pub trait AccountMail: Send + Sync {
 
 #[derive(Clone, Copy, Debug)]
 pub enum AccountEmailKind {
+    EmailChange,
     ExistingAccount,
     Recovery,
     SignUp,

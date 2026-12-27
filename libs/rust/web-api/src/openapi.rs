@@ -163,6 +163,7 @@ use crate::{
     files::latest,
     files::list,
     files::read,
+    files::remove,
     files::storage,
     files::link,
     files::start,

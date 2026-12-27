@@ -32,6 +32,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -127,6 +128,19 @@ function versionWords(t: Translate, revision: EntryVersion) {
     default:
       return approvedWords(t, revision);
   }
+}
+
+function versionRowWords(t: Translate, version: EntryVersion) {
+  if (version.person && !version.takenBack) {
+    const person = isolate(version.person);
+    if (version.kind === "written") {
+      return t("web.library.history.writtenBy", { person });
+    }
+    if (version.kind === "removed") {
+      return t("web.library.history.rowRemovedBy", { person });
+    }
+  }
+  return versionWords(t, version);
 }
 
 function approvedWords(t: Translate, { channel, writer }: EntryVersion) {
@@ -310,7 +324,14 @@ export function EntryHistory({
           key={item.n}
           leading={<Icon icon={FileText} />}
           title={t("web.library.history.versionShort", { version: item.n })}
-          reason={`${versionWords(t, item)} · ${item.date}`}
+          reason={
+            <>
+              {versionRowWords(t, item)}{" "}
+              <span className={css.historyDate}>
+                · <LtrValue>{item.date}</LtrValue>
+              </span>
+            </>
+          }
           wholeReason
           status={
             item.kind === "removed"
@@ -781,6 +802,7 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  waitingChanges?: number;
   spaceName: string;
   creating?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -818,6 +840,7 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  waitingChanges = 0,
   spaceName,
   creating = false,
   entryLinks,
@@ -987,7 +1010,9 @@ export function EntryConfirmation({
         }
         description={
           removing
-            ? t("web.library.confirm.removeDescription")
+            ? t("web.library.confirm.removeDescription", {
+                count: waitingChanges,
+              })
             : t("web.library.confirm.discardDescription")
         }
         confirmLabel={
@@ -1009,9 +1034,11 @@ export function EntryConfirmation({
         {removing && (
           <>
             {incoming?.length ? (
-              <section aria-label={t("web.library.confirm.linksThatWillBreak")}>
+              <section
+                aria-label={t("web.library.confirm.entriesThatLinkHere")}
+              >
                 <h3>
-                  {t("web.library.confirm.linksThatWillBreakCount", {
+                  {t("web.library.confirm.entriesThatLinkHereCount", {
                     count: format.number(incoming.length),
                   })}
                 </h3>

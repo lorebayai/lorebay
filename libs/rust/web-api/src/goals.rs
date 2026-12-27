@@ -22,14 +22,27 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use lorebay_http::idempotency_layer;
+
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::files::start_body_limit;
 use crate::idempotency::keyed_write;
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
 const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
+
+pub(crate) fn findings_route<S: WebApiState>(inline_upload: u64) -> Router<S> {
+    lorebay_http::apply_limits(
+        Router::new().route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
+        lorebay_http::RouteLimits::builder()
+            .body_limit(start_body_limit(inline_upload))
+            .build(),
+    )
+    .layer(idempotency_layer())
+}
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
@@ -45,7 +58,6 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
             get(read::<S>).patch(writes::change::<S>),
         )
-        .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
         .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
         .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
         .merge(goal_action_routes())

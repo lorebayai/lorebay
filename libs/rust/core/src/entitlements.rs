@@ -467,7 +467,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::DeclineAgent
-        | WriteOperation::DeleteExpiredConsentHandOffs
+        | WriteOperation::DeleteExpiredHandOffs
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::JoinSpace
@@ -503,6 +503,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeTenant
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
+        | WriteOperation::RemoveFile
         | WriteOperation::CreateAccount
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn

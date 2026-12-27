@@ -8,15 +8,15 @@ use uuid::Uuid;
 
 use super::{delete_matching_ids, expired_owner_page};
 use crate::domain::stored::stored_time;
-use crate::entity::consent_hand_off::{ActiveModel, Column, Entity, Model};
+use crate::entity::hand_off::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct ConsentHandOffRepository<'a, C> {
+pub(crate) struct HandOffRepository<'a, C> {
     pub connection: &'a C,
 }
 
-impl<C: ConnectionTrait> ConsentHandOffRepository<'_, C> {
+impl<C: ConnectionTrait> HandOffRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
@@ -43,18 +43,15 @@ impl<C: ConnectionTrait> ConsentHandOffRepository<'_, C> {
         now: i64,
         after: Option<Uuid>,
         limit: u64,
-    ) -> Result<Vec<Uuid>, DbErr> {
-        Ok(expired_owner_page::<Entity, Uuid>(
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        expired_owner_page::<Entity, Uuid>(
             self.connection,
-            (Column::Id, Column::TenantId),
+            (Column::Id, Column::AccountId),
             Column::ExpiresAt.lte(stored_time(now)?),
             after,
             limit,
         )
-        .await?
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect())
+        .await
     }
 
     pub async fn delete_expired(&self, ids: &[Uuid], now: i64) -> Result<Vec<Uuid>, DbErr> {
@@ -125,6 +122,14 @@ impl<C: ConnectionTrait> ConsentHandOffRepository<'_, C> {
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .filter(Column::AgentSignInId.is_in(ids.iter().copied()))
             .filter(Column::TakenAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_by_account(&self, account: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::AccountId.eq(account))
             .exec(self.connection)
             .await?;
         Ok(())

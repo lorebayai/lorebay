@@ -406,6 +406,49 @@ async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Resu
     .await
 }
 
+#[tokio::test]
+async fn knowledge_proposal_ended_names_remover_and_opens_request() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let entry = Uuid::now_v7();
+        let mut event = moment(
+            "knowledge.proposal_ended",
+            "DeleteKnowledgeEntry",
+            metadata(json!({"proposal_request": Uuid::now_v7(), "proposal_key": "R-17"}))?,
+        )?;
+        event.tenant_id = Some(TENANT);
+        event.recipients = vec![LARK];
+        event.actor = Some(person_actor(SAM));
+        event.refs = Refs::builder()
+            .space_id(Some(SPACE))
+            .record(Some(record("knowledge", entry, Some("K-19"))))
+            .build();
+        raise(db, &directory, &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let mut context = context(&directory_names())?;
+        context
+            .names
+            .insert(entry, MessageValue::Text("Launch notes".into()));
+        context
+            .space_paths
+            .insert(SPACE, "acme/annual-plans".into());
+        let text = TypeRegistry::new(core_types())?
+            .render(&row.type_key, &row.fields, &context)
+            .context("no renderer for the stored update")?;
+        assert_eq!(
+            text.lines,
+            ["Your change to Launch notes ended when Sam removed the entry · Annual plans"]
+        );
+        assert_eq!(
+            link(&text),
+            Some(format!("{PREFIXED_BASE}acme/annual-plans/requests/R-17"))
+        );
+        Ok(())
+    })
+    .await
+}
+
 #[test]
 fn knowledge_approved_links_the_entry_path() -> Result<()> {
     let key = "knowledge.approved";

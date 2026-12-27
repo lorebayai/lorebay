@@ -28,6 +28,7 @@ use crate::domain::person_request_list::{
     duplicate_entries, effective_requests, format_decline_reason, join_approval_action,
     knowledge_decision_outcome, request_blocking, request_wire_kind,
 };
+use crate::domain::person_requests::{is_party, withhold_change_words};
 use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
@@ -1009,6 +1010,7 @@ impl Records {
                 kind: "agent",
                 id,
                 name: self.agent_name(row.tenant_id, row.space_id, id)?,
+                former: false,
                 sponsor: row.actor_person_id.and_then(|id| self.person(id)),
                 vendor: self
                     .vendor_marks
@@ -1021,6 +1023,7 @@ impl Records {
             kind: "person",
             id: person.id,
             name: person.name,
+            former: person.former,
             sponsor: None,
             vendor: None,
         })
@@ -1054,6 +1057,7 @@ impl Records {
                 FeedPerson {
                     id,
                     name: row.name.clone(),
+                    former: row.removed_at.is_some(),
                 }
             })
     }
@@ -1269,16 +1273,17 @@ impl Records {
         record.version = row.version_number;
         let tombstoned = removed;
         let removed = removed || entry.deleted_at.is_some() || version.kind == "deletion";
-        record.path = (!removed).then(|| entry.path.clone());
+        let names_removal = removed
+            && !tombstoned
+            && row.subkind == "knowledge_removed"
+            && self.reader_kind != ReaderKind::SharedAgent;
+        record.path = (!removed || (names_removal && self.reader_kind == ReaderKind::Person))
+            .then(|| entry.path.clone());
         record.short_link = (!removed)
             .then_some(self.settings.as_ref())
             .flatten()
             .and_then(|settings| short_link(settings, LinkKind::Knowledge, &entry.link_token));
-        if removed
-            && self.reader_kind == ReaderKind::DirectAgent
-            && !tombstoned
-            && row.subkind == "knowledge_removed"
-        {
+        if names_removal {
             return Some(format!("Removed {}", resolved_display_name(entry)));
         }
         if removed {
@@ -1659,6 +1664,10 @@ async fn load_requests(
     let mut effective = Vec::with_capacity(requests.len());
     for chunk in requests.chunks(200) {
         effective.extend(effective_requests(access.tx, chunk, now).await?);
+    }
+    for row in &mut effective {
+        let party = is_party(access.caller, row);
+        withhold_change_words(row, party);
     }
     Ok(by_id!(effective))
 }

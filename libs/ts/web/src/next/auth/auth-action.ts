@@ -74,6 +74,7 @@ export type AuthForm<Value = undefined, Draft = undefined> = (
 
 export type AuthFlow =
   | { kind: "document"; href: string }
+  | { kind: "email_confirmed" }
   | { kind: "email_sent" }
   | { kind: "password_saved"; continueHref: string };
 
@@ -480,6 +481,8 @@ export async function localAuthAction(
       (await signedInAddress(options.signedInNext ?? answer.next)).href,
       RedirectType.replace,
     );
+  if (answer.kind === "email_confirmed")
+    return { ok: true, value: { kind: "email_confirmed" } };
   if (answer.kind === "password_saved") {
     const next = await signedInAddress(routePath("start"));
     return {

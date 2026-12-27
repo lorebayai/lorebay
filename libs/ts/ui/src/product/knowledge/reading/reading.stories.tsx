@@ -137,6 +137,24 @@ export const BrokenLinks: Story = {
   },
 };
 
+export const BrokenLinkCount: Story = {
+  ...Reference,
+  args: {
+    ...args,
+    body: world.knowledge
+      .filter(({ path }) => path !== entry.path)
+      .slice(0, 2)
+      .map(
+        ({ title, path }) => `See [${title}](entry:${path}) for the handoff.`,
+      )
+      .join("\n\n"),
+    entries: {},
+    outgoing: [],
+    backlinks: [],
+    brokenLinkCount: 2,
+  },
+};
+
 export const ReviewDatePassed: Story = {
   ...Reference,
   args: {

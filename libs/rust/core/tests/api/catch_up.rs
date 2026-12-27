@@ -3313,7 +3313,11 @@ async fn sams_harbor(fixture: &Fixture) -> (Caller, Caller) {
     (sam, harbor)
 }
 
-async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRef) -> bool) {
+pub(crate) async fn index_feed(
+    fixture: &Fixture,
+    minimum: usize,
+    wanted: impl Fn(&RecordRef) -> bool,
+) {
     let matches = |event: &Event| event.refs.record.as_ref().is_some_and(&wanted);
     let events = wait_for_events(&fixture.database, minimum, matches)
         .await
@@ -3782,6 +3786,10 @@ async fn check_removed_knowledge_title(fixture: &Fixture) {
     fixture.join_agent(&fixture.agent, SPACE).await;
     create_and_remove_guide(fixture).await;
     index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    let person_line = removed_knowledge_line(&fixture.state, &fixture.person).await;
+    assert_eq!(person_line.text, "Removed Launch guide");
+    assert_eq!(person_line.records[0].path.as_deref(), Some("Launch guide"));
+    assert!(person_line.records[0].short_link.is_none());
     assert_removed_knowledge_line(&fixture.state, &fixture.agent, "Removed Launch guide").await;
     let shared = shared_channel_state(fixture);
     assert_removed_knowledge_line(&shared, &fixture.agent, "Removed a Knowledge entry").await;
@@ -3820,7 +3828,7 @@ async fn create_and_remove_guide(fixture: &Fixture) {
         .unwrap();
 }
 
-async fn assert_removed_knowledge_line(state: &LibraryState, caller: &Caller, expected: &str) {
+async fn removed_knowledge_line(state: &LibraryState, caller: &Caller) -> lorebay_core::FeedLine {
     let page = list_feed(
         state,
         caller,
@@ -3830,12 +3838,16 @@ async fn assert_removed_knowledge_line(state: &LibraryState, caller: &Caller, ex
     )
     .await
     .unwrap();
-    let line = page
-        .items
+    page.items
         .iter()
         .flat_map(|card| flat_lines(&card.lines))
         .find(|line| line.text.contains("Removed"))
-        .unwrap();
+        .unwrap()
+        .clone()
+}
+
+async fn assert_removed_knowledge_line(state: &LibraryState, caller: &Caller, expected: &str) {
+    let line = removed_knowledge_line(state, caller).await;
     assert_eq!(line.text, expected);
     assert!(line.records[0].path.is_none());
     assert!(line.records[0].short_link.is_none());
