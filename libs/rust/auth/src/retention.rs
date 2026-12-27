@@ -7,7 +7,7 @@ use crate::Settings;
 const HOUR: Duration = Duration::from_secs(3_600);
 const AGENT_SIGN_IN_CHILDREN: &[RetentionChild] = &[
     RetentionChild {
-        table: "consent_hand_off",
+        table: "hand_off",
         foreign_key: "agent_sign_in_id",
         parent_key: "id",
     },

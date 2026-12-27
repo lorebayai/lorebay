@@ -1267,6 +1267,7 @@ impl AuthHarness {
             ("person_sign_in", "account_id"),
             ("oauth_code", "account_id"),
             ("device_sign_in_request", "account_id"),
+            ("hand_off", "account_id"),
         ] {
             total += count_where(
                 conn,

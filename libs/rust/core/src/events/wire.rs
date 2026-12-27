@@ -694,7 +694,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeleteComment => "DeleteComment",
         WriteOperation::DeleteExpiredAccountLinks => "DeleteExpiredAccountLinks",
         WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
-        WriteOperation::DeleteExpiredConsentHandOffs => "DeleteExpiredConsentHandOffs",
+        WriteOperation::DeleteExpiredHandOffs => "DeleteExpiredHandOffs",
         WriteOperation::DeleteExpiredDeviceSignInRequests => "DeleteExpiredDeviceSignInRequests",
         WriteOperation::DeleteExpiredSignIns => "DeleteExpiredSignIns",
         WriteOperation::DeleteKnowledgeEntry => "DeleteKnowledgeEntry",
@@ -840,7 +840,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeleteComment => Some(COMMENT_DELETED),
         WriteOperation::DeleteExpiredAccountLinks => None,
         WriteOperation::DeleteExpiredAuthorizationCodes => None,
-        WriteOperation::DeleteExpiredConsentHandOffs => None,
+        WriteOperation::DeleteExpiredHandOffs => None,
         WriteOperation::DeleteExpiredDeviceSignInRequests => None,
         WriteOperation::DeleteExpiredSignIns => None,
         WriteOperation::DeleteKnowledgeEntry => Some(KNOWLEDGE_REMOVED),
@@ -1098,7 +1098,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeleteComment
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
-        | WriteOperation::DeleteExpiredConsentHandOffs
+        | WriteOperation::DeleteExpiredHandOffs
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredSignIns
         | WriteOperation::DeleteKnowledgeEntry

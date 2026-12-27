@@ -48,14 +48,14 @@ use super::plugin_offer;
 use super::stored::{millis, require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
-use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
+use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, hand_off};
 use crate::messages;
 use crate::problem::{agent_only, not_found_problem};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
-use crate::repository::consent_hand_off::ConsentHandOffRepository;
+use crate::repository::hand_off::HandOffRepository;
 
 #[derive(Debug, Error)]
 pub enum NamedAgentError {
@@ -2111,7 +2111,7 @@ pub(crate) async fn resolve_hand_off(
     state: &AuthState,
     caller: &VerifiedCaller,
     token: &str,
-) -> Result<consent_hand_off::Model, NamedAgentError> {
+) -> Result<hand_off::Model, NamedAgentError> {
     let person = caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
@@ -2127,11 +2127,9 @@ async fn find_hand_off(
     token: &str,
     now_time: SystemTime,
     expected_tenant: Option<&str>,
-) -> Result<consent_hand_off::Model, NamedAgentError> {
+) -> Result<hand_off::Model, NamedAgentError> {
     let now = unix_millis(now_time).map_err(anyhow::Error::from)?;
-    let repo = ConsentHandOffRepository::builder()
-        .connection(transaction)
-        .build();
+    let repo = HandOffRepository::builder().connection(transaction).build();
     let row = if let Ok(id) = Uuid::parse_str(token) {
         repo.by_id(id).await?
     } else if valid_link_token(token) {
@@ -2419,9 +2417,9 @@ async fn lock_checked_hand_off(
     state: &AuthState,
     write: &Write<'_>,
     agent_caller: &AgentCaller,
-    discovered: &consent_hand_off::Model,
+    discovered: &hand_off::Model,
     (join_input, decision): (Option<&NamedJoinInput>, AuthorizationDecision),
-) -> Result<consent_hand_off::Model, HandOffDecisionError> {
+) -> Result<hand_off::Model, HandOffDecisionError> {
     locked_graph(
         state,
         write.transaction(),
@@ -2450,7 +2448,7 @@ async fn hand_off_allowance(
     state: &AuthState,
     write: &mut Write<'_>,
     agent_caller: &mut AgentCaller,
-    (discovered, join_input): (&consent_hand_off::Model, Option<&NamedJoinInput>),
+    (discovered, join_input): (&hand_off::Model, Option<&NamedJoinInput>),
     decision: AuthorizationDecision,
 ) -> Result<Allowance, HandOffDecisionError> {
     if decision == AuthorizationDecision::Decline {
@@ -2576,9 +2574,9 @@ fn hand_off_outcome(
 
 async fn lock_pending_hand_off(
     transaction: &DatabaseTransaction,
-    discovered: &consent_hand_off::Model,
-) -> Result<consent_hand_off::Model, NamedAgentError> {
-    ConsentHandOffRepository::builder()
+    discovered: &hand_off::Model,
+) -> Result<hand_off::Model, NamedAgentError> {
+    HandOffRepository::builder()
         .connection(transaction)
         .build()
         .lock_by_id(discovered.id)
@@ -2593,7 +2591,7 @@ async fn lock_pending_hand_off(
 
 async fn validate_hand_off_request(
     transaction: &DatabaseTransaction,
-    row: &consent_hand_off::Model,
+    row: &hand_off::Model,
     input: &HandOffDecisionInput<'_>,
 ) -> Result<(), HandOffDecisionError> {
     let carried = carried_agents(transaction, row.tenant_id, row.agent_sign_in_id).await?;
@@ -3412,7 +3410,7 @@ async fn save_binding(
 async fn complete_hand_off(
     write: &mut Write<'_>,
     agent_caller: &AgentCaller,
-    row: consent_hand_off::Model,
+    row: hand_off::Model,
     (intent, now): (Option<JoinIntent>, i64),
     decision: AuthorizationDecision,
 ) -> Result<JoinAttempt, NamedAgentError> {
@@ -3441,7 +3439,7 @@ async fn complete_hand_off(
 
 async fn consume_hand_off(
     transaction: &DatabaseTransaction,
-    row: consent_hand_off::Model,
+    row: hand_off::Model,
     decision: AuthorizationDecision,
     now: i64,
 ) -> Result<(), NamedAgentError> {
@@ -3453,7 +3451,7 @@ async fn consume_hand_off(
     row.decision = Set(Some(label.into()));
     row.taken_at = Set(Some(stored_time(now)?));
     row.updated_at = Set(stored_time(now)?);
-    ConsentHandOffRepository::builder()
+    HandOffRepository::builder()
         .connection(transaction)
         .build()
         .update(row)
@@ -3485,7 +3483,7 @@ fn hand_off_agent_caller(
 async fn prepare_hand_off(
     transaction: &DatabaseTransaction,
     person: &PersonCaller,
-    discovered: &consent_hand_off::Model,
+    discovered: &hand_off::Model,
 ) -> Result<(AgentCaller, Option<NamedJoinInput>), NamedAgentError> {
     let connection = AgentSignInRepository::builder()
         .connection(transaction)
@@ -4211,9 +4209,7 @@ async fn insert_or_reuse_hand_off(
 ) -> Result<String, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let sign_in = require_stored_id(&caller.agent_sign_in_id)?;
-    let repo = ConsentHandOffRepository::builder()
-        .connection(transaction)
-        .build();
+    let repo = HandOffRepository::builder().connection(transaction).build();
     if let Some(existing) = repo
         .open_hand_off((tenant, sign_in), (agent, name, kind), space, now)
         .await?
@@ -4222,7 +4218,7 @@ async fn insert_or_reuse_hand_off(
     }
     let id = Uuid::now_v7();
     let token = reserve_link_token(transaction, LinkKind::ConsentHandOff).await?;
-    let model = consent_hand_off::ActiveModel {
+    let model = hand_off::ActiveModel {
         id: Set(id),
         token: Set(token.clone()),
         account_id: Set(require_stored_id(&caller.account_id)?),
@@ -4293,7 +4289,7 @@ async fn waiting_hand_off(
 async fn confirm_sign_in_link(
     write: &mut Write<'_>,
     caller: &AgentCaller,
-    request: &consent_hand_off::Model,
+    request: &hand_off::Model,
     now: i64,
 ) -> Result<JoinAttempt, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -4337,7 +4333,7 @@ async fn confirm_sign_in_link(
 async fn confirm_link(
     write: &mut Write<'_>,
     caller: &AgentCaller,
-    request: &consent_hand_off::Model,
+    request: &hand_off::Model,
     intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
     let now = intent.now;
@@ -4812,7 +4808,7 @@ async fn apply_agent_disconnect(
         .build()
         .end_agent(target.tenant_id, target.id, departure.now, actor)
         .await?;
-    ConsentHandOffRepository::builder()
+    HandOffRepository::builder()
         .connection(write.transaction())
         .build()
         .cancel_agent(target.tenant_id, target.id, departure.now)

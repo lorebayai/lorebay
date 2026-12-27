@@ -20,7 +20,7 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_sign_in_agent()).await?;
         manager.create_table(agent_session()).await?;
         manager.create_table(space_agent_delivery()).await?;
-        manager.create_table(consent_hand_off()).await?;
+        manager.create_table(hand_off()).await?;
         manager.create_table(oauth_code()).await?;
         manager.create_table(refresh_token_history()).await?;
         manager.create_table(token_signing_key()).await?;
@@ -49,12 +49,13 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn agent_indexes() -> [IndexCreateStatement; 10] {
+fn agent_indexes() -> [IndexCreateStatement; 11] {
     [
+        hand_off_account_index(),
         index(
-            "consent_hand_off_tenant_id_agent_sign_in_id_idx",
-            ConsentHandOff::Table,
-            [ConsentHandOff::TenantId, ConsentHandOff::AgentSignInId],
+            "hand_off_tenant_id_agent_sign_in_id_idx",
+            HandOff::Table,
+            [HandOff::TenantId, HandOff::AgentSignInId],
         ),
         index(
             "agent_sign_in_account_tenant_id_idx",
@@ -106,6 +107,14 @@ fn agent_indexes() -> [IndexCreateStatement; 10] {
             [RefreshTokenHistory::RotatedAt],
         ),
     ]
+}
+
+fn hand_off_account_index() -> IndexCreateStatement {
+    index(
+        "hand_off_account_id_idx",
+        HandOff::Table,
+        [HandOff::AccountId],
+    )
 }
 
 fn oauth_client() -> TableCreateStatement {
@@ -698,89 +707,77 @@ fn space_agent_delivery() -> TableCreateStatement {
         .to_owned()
 }
 
-fn consent_hand_off() -> TableCreateStatement {
+fn hand_off() -> TableCreateStatement {
     let mut table = Table::create();
     table
-        .table(ConsentHandOff::Table)
-        .col(uuid(ConsentHandOff::Id).primary_key())
-        .col(text_uniq(ConsentHandOff::Token))
-        .col(uuid(ConsentHandOff::TenantId))
-        .col(uuid(ConsentHandOff::AccountId))
-        .col(uuid(ConsentHandOff::AgentSignInId))
-        .col(uuid_null(ConsentHandOff::AgentId))
-        .col(uuid_null(ConsentHandOff::SpaceId))
-        .col(text_null(ConsentHandOff::JoinCode))
+        .table(HandOff::Table)
+        .col(uuid(HandOff::Id).primary_key())
+        .col(text_uniq(HandOff::Token))
+        .col(uuid(HandOff::TenantId))
+        .col(uuid(HandOff::AccountId))
+        .col(uuid(HandOff::AgentSignInId))
+        .col(uuid_null(HandOff::AgentId))
+        .col(uuid_null(HandOff::SpaceId))
+        .col(text_null(HandOff::JoinCode))
+        .check(("hand_off_space_join_code_check", hand_off_space_join_code()))
+        .col(text(HandOff::Name))
         .check((
-            "consent_hand_off_space_join_code_check",
-            consent_hand_off_space_join_code(),
+            "hand_off_name_check",
+            length(HandOff::Name).between(1, INDEXED_LINE_CEILING),
         ))
-        .col(text(ConsentHandOff::Name))
+        .col(text(HandOff::Kind))
+        .col(text_null(HandOff::Decision))
+        .col(timestamp_with_time_zone(HandOff::CreatedAt))
+        .col(timestamp_with_time_zone(HandOff::ExpiresAt))
+        .col(timestamp_with_time_zone_null(HandOff::TakenAt))
+        .col(timestamp_with_time_zone(HandOff::UpdatedAt))
         .check((
-            "consent_hand_off_name_check",
-            length(ConsentHandOff::Name).between(1, INDEXED_LINE_CEILING),
-        ))
-        .col(text(ConsentHandOff::Kind))
-        .col(text_null(ConsentHandOff::Decision))
-        .col(timestamp_with_time_zone(ConsentHandOff::CreatedAt))
-        .col(timestamp_with_time_zone(ConsentHandOff::ExpiresAt))
-        .col(timestamp_with_time_zone_null(ConsentHandOff::TakenAt))
-        .col(timestamp_with_time_zone(ConsentHandOff::UpdatedAt))
-        .check((
-            "consent_hand_off_kind_check",
-            Expr::col(ConsentHandOff::Kind).is_in(["second_agent", "second_sign_in"]),
+            "hand_off_kind_check",
+            Expr::col(HandOff::Kind).is_in(["second_agent", "second_sign_in"]),
         ))
         .check((
-            "consent_hand_off_decision_check",
-            Expr::col(ConsentHandOff::Decision).is_in(["connect", "cancel"]),
+            "hand_off_decision_check",
+            Expr::col(HandOff::Decision).is_in(["connect", "cancel"]),
         ));
-    add_consent_hand_off_foreign_keys(&mut table);
+    add_hand_off_foreign_keys(&mut table);
     table
 }
 
-fn add_consent_hand_off_foreign_keys(table: &mut TableCreateStatement) {
+fn add_hand_off_foreign_keys(table: &mut TableCreateStatement) {
     table
         .foreign_key(
             ForeignKey::create()
-                .name("consent_hand_off_tenant_id_agent_sign_in_id_fkey")
-                .from(
-                    ConsentHandOff::Table,
-                    (ConsentHandOff::TenantId, ConsentHandOff::AgentSignInId),
-                )
+                .name("hand_off_tenant_id_agent_sign_in_id_fkey")
+                .from(HandOff::Table, (HandOff::TenantId, HandOff::AgentSignInId))
                 .to(AgentSignIn::Table, (AgentSignIn::TenantId, AgentSignIn::Id))
                 .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()
-                .name("consent_hand_off_tenant_id_agent_id_fkey")
-                .from(
-                    ConsentHandOff::Table,
-                    (ConsentHandOff::TenantId, ConsentHandOff::AgentId),
-                )
+                .name("hand_off_tenant_id_agent_id_fkey")
+                .from(HandOff::Table, (HandOff::TenantId, HandOff::AgentId))
                 .to(Agent::Table, (Agent::TenantId, Agent::Id))
                 .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()
-                .name("consent_hand_off_tenant_id_space_id_fkey")
-                .from(
-                    ConsentHandOff::Table,
-                    (ConsentHandOff::TenantId, ConsentHandOff::SpaceId),
-                )
+                .name("hand_off_tenant_id_space_id_fkey")
+                .from(HandOff::Table, (HandOff::TenantId, HandOff::SpaceId))
                 .to(Space::Table, (Space::TenantId, Space::Id))
                 .on_delete(ForeignKeyAction::NoAction),
         );
 }
 
-fn consent_hand_off_space_join_code() -> Cond {
+fn hand_off_space_join_code() -> Cond {
     Cond::any()
         .add(
-            Expr::col(ConsentHandOff::SpaceId)
+            Expr::col(HandOff::SpaceId)
                 .is_null()
-                .and(Expr::col(ConsentHandOff::JoinCode).is_null()),
+                .and(Expr::col(HandOff::JoinCode).is_null()),
         )
         .add(
-            Expr::col(ConsentHandOff::SpaceId)
+            Expr::col(HandOff::SpaceId)
                 .is_not_null()
-                .and(Expr::col(ConsentHandOff::JoinCode).is_not_null()),
+                .and(Expr::col(HandOff::JoinCode).is_not_null()),
         )
 }

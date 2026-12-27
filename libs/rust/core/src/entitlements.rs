@@ -472,7 +472,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::DeclineAgent
-        | WriteOperation::DeleteExpiredConsentHandOffs
+        | WriteOperation::DeleteExpiredHandOffs
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::JoinSpace
