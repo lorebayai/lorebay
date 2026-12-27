@@ -1,26 +1,33 @@
+use std::io::{Cursor, Read};
 use std::sync::Arc;
 
 use lorebay_core::{
-    AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, InboxPlace, InboxRequestFilters,
-    NewSpace, PageOptions, PersonDetails, PersonRequestFilters, PersonRequestListItem,
+    AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, ExportScope, FeedFilters,
+    FeedPosition, InboxPlace, InboxRequestFilters, LibraryState, NewSpace, PageOptions,
+    PersonDetails, PersonRequestError, PersonRequestFilters, PersonRequestListItem,
     PersonRequestStatus, PersonRequestTarget, RemovalConfirmation, RequestDecline, SpaceChanges,
     SpaceHoldScope, SpaceMemberError, SpaceMemberFilters, SpaceRole, WaitingRequestFilters,
     WriteOperation, add_space_member, ask_question, change_agent_member_role, change_person,
-    change_space, create_space_as_owner, decline_request, get_goal, list_arrivals,
+    change_space, create_space_as_owner, decline_request, get_goal, list_arrivals, list_feed,
     list_inbox_requests, list_person_requests, list_space_members, list_waiting_requests,
-    read_person_request, read_person_request_by_id, read_space, read_space_agent_member,
-    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id, set_goal,
-    withdraw_person_request,
+    read_export_content, read_person_request, read_person_request_by_id, read_space,
+    read_space_agent_member, read_space_member, remove_agent, remove_space_member,
+    resolve_tenant_person_id, set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
+use zip::ZipArchive;
 
+use super::super::agent_file_stores::support::{StoreFixture, bytes};
+use super::super::catch_up::index_feed;
+use super::super::exports::{build_export, fresh_state};
 use super::super::goals;
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, new_task, next_pid,
-    notification_reads, rm_person, wait_for_events, with_postgres, with_sqlite,
+    notification_reads, rm_person, wait_for_events, with_local_blob_stores, with_postgres,
+    with_sqlite,
 };
 use super::super::pins::RefuseWrite;
 use super::super::space_hold::hold_for_review;
@@ -129,6 +136,109 @@ fn assert_private(item: &PersonRequestListItem) -> anyhow::Result<()> {
     assert_eq!(words["values"], json!([]));
     assert!(item.target.is_none(), "{:?}", item.target);
     Ok(())
+}
+
+const DECLINE_REASON: &str = "Lee hands the work over first.";
+
+#[tokio::test]
+async fn decline_reason_of_member_change_reaches_its_parties_alone() {
+    with_local_blob_stores(async |store| reads_reason(store).await.unwrap()).await;
+}
+
+async fn reads_reason(store: &StoreFixture) -> anyhow::Result<()> {
+    let fixture = &store.fixture;
+    fixture.space().await;
+    person(fixture, "lee").await?;
+    let viewer = person(fixture, "vic").await?;
+    member(fixture, "vic", SpaceRole::Viewer).await?;
+    let owner = person(fixture, "olive").await?;
+    member(fixture, "olive", SpaceRole::Owner).await?;
+    let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    decline(fixture, &fixture.person, &id, Some(DECLINE_REASON)).await?;
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.resolved"
+    })
+    .await?;
+    index_feed(fixture, 2, |record| record.kind == "request").await;
+    let state = fresh_state(store, Gates::default());
+
+    for party in [&fixture.person, &fixture.agent] {
+        assert!(
+            read_texts(fixture, party, &id)
+                .await?
+                .iter()
+                .all(|read| read.contains(DECLINE_REASON))
+        );
+    }
+    let export = export_text(store, &state, &fixture.person, &id).await?;
+    assert!(export.iter().all(|file| file.contains(DECLINE_REASON)));
+
+    for other in [&viewer, &owner] {
+        for read in read_texts(fixture, other, &id).await? {
+            assert!(!read.contains(DECLINE_REASON), "{read}");
+        }
+    }
+    let repeated = decline(fixture, &owner, &id, None).await.unwrap_err();
+    assert_eq!(repeated.code(), "request.already_decided");
+    assert!(
+        !format!("{repeated:?}").contains(DECLINE_REASON),
+        "{repeated:?}"
+    );
+    for file in export_text(store, &state, &owner, &id).await? {
+        assert!(!file.contains(DECLINE_REASON), "{file}");
+    }
+    Ok(())
+}
+
+async fn decline(
+    fixture: &Fixture,
+    person: &Caller,
+    id: &str,
+    reason: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    let person = browser(person);
+    let declined = RequestDecline::builder()
+        .reason(reason.map(String::from))
+        .build();
+    fixture
+        .state
+        .run_write(async |w| decline_request(w, &person, SPACE, id, declined).await)
+        .await?;
+    Ok(())
+}
+
+/// The request alone, the space's requests and its Feed, as the reader gets them.
+async fn read_texts(fixture: &Fixture, reader: &Caller, id: &str) -> anyhow::Result<[String; 3]> {
+    let (read, _) = read_person_request_by_id(&fixture.state, reader, id).await?;
+    let page = PageOptions::new(None, None, PageSizes::default())?;
+    let filters = PersonRequestFilters::new(None, None)?;
+    let listed = list_person_requests(&fixture.state, reader, SPACE, page, filters).await?;
+    let (filters, position) = (FeedFilters::default(), FeedPosition::default());
+    let feed = list_feed(&fixture.state, reader, "team", filters, position).await?;
+    Ok([
+        serde_json::to_string(&read)?,
+        serde_json::to_string(&listed.items)?,
+        serde_json::to_string(&feed)?,
+    ])
+}
+
+/// The request's two files in a space export the reader starts and downloads.
+async fn export_text(
+    store: &StoreFixture,
+    state: &LibraryState,
+    reader: &Caller,
+    id: &str,
+) -> anyhow::Result<[String; 2]> {
+    let export = build_export(store, state, reader, ExportScope::Space(SPACE)).await;
+    let export = export.id.to_string();
+    let content = read_export_content(state, &store.streams, reader, &export, None).await?;
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await))?;
+    let mut files = [String::new(), String::new()];
+    for (file, extension) in files.iter_mut().zip(["json", "md"]) {
+        zip.by_name(&format!("requests/{id}.{extension}"))?
+            .read_to_string(file)?;
+    }
+    Ok(files)
 }
 
 #[tokio::test]

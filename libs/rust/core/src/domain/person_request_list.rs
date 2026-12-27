@@ -28,6 +28,7 @@ use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
+use super::person_requests::{is_party, withhold_change_words};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
 use super::request_reads::conceals_request_details;
@@ -1695,6 +1696,8 @@ impl RequestProjection<'_> {
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
         let resolution_relay = self.relay(row)?;
         let reader = self.mode.reader(self.caller);
+        let mut read = row.clone();
+        withhold_change_words(&mut read, reader.is_some_and(|r| is_party(r, row)));
         let web = reader.is_some_and(|r| !r.is_agent() && r.channel == Some(ActorChannel::Web));
         let (outcome, bare, names_take_back, detail) =
             match self.resolution_verdict(row, resolution_relay.as_ref())? {
@@ -1704,7 +1707,7 @@ impl RequestProjection<'_> {
                 }
                 None => {
                     let (outcome, bare) = knowledge.map_or_else(
-                        || (decision_outcome(row), web && own_words(row).is_none()),
+                        || (decision_outcome(&read), web && own_words(&read).is_none()),
                         |(_, outcome, bare)| (outcome, bare),
                     );
                     (outcome, bare, false, None)

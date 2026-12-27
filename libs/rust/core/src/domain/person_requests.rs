@@ -389,12 +389,7 @@ async fn add_approval_details(
     else {
         return Ok(());
     };
-    let party = if caller.is_agent() {
-        is_asking_agent(caller, &row)
-    } else {
-        decider || row.requested_by.to_string() == caller.person_id()
-    };
-    if !party {
+    if !is_party(caller, &row) {
         return Ok(());
     }
     if let Some(control) = control_operations::of(state.settings(), &row)? {
@@ -447,6 +442,25 @@ pub(super) async fn add_control_details(
             .await?;
     }
     Ok(())
+}
+
+/// The asking agent, or a person the request is asked for or waits on.
+pub(super) fn is_party(caller: &Caller, row: &person_request::Model) -> bool {
+    if caller.is_agent() {
+        return is_asking_agent(caller, row);
+    }
+    stored_id(caller.person_id()).is_some_and(|person| person_is_party(person, row))
+}
+
+pub(super) fn person_is_party(person: Uuid, row: &person_request::Model) -> bool {
+    row.requested_by == person || row.waits_on == Some(person)
+}
+
+/// A private change's decision words go to its parties alone, on every read.
+pub(super) fn withhold_change_words(row: &mut person_request::Model, party: bool) {
+    if row.details.is_some() && !party {
+        row.resolution_text = None;
+    }
 }
 
 /// An unnamed agent asked nothing, though a person's request names no agent either.
