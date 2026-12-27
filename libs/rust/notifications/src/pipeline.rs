@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
-use std::iter;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,7 +39,7 @@ use self::recipients::prepare;
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 26;
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 27;
 pub const INBOX_KIND: &str = "inbox";
 
 /// Turns events into Inbox updates and delivery intents for each moment's recipients.
@@ -230,9 +229,9 @@ impl LogHandler for NotificationConsumer {
                 .await?;
             if gate.delivers() {
                 let timing = (now, &self.settings.emails);
-                write_deliveries(transaction, update, &kept, &prepared.preferences, timing).await?;
-                let event_tenant = kept.event_tenant.iter();
-                write_relay_items(transaction, update, event_tenant, &prepared.zones).await?;
+                update
+                    .deliver(transaction, &kept, &prepared, timing)
+                    .await?;
             }
             if gate == Gate::Active {
                 publish(&*self.settings.bus, transaction, inserted, INBOX_KIND).await?;
@@ -333,9 +332,16 @@ struct Recipients {
     zones: HashMap<Uuid, TimeZone>,
 }
 
-struct PreparedUpdate {
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PreparedView {
     projection: Projection,
     delivery: DeliveryEffects,
+}
+
+struct PreparedUpdate {
+    primary: Option<PreparedView>,
+    relayed: Option<(PreparedView, Uuid)>,
     recipients: Vec<Recipient>,
     part_limit: usize,
     // People whose copy of this question repeats an open one: they get no intent, so the agent's hour counts nothing.
@@ -368,6 +374,13 @@ struct Recipient {
     tenant_id: Option<Uuid>,
     person_id: Option<Uuid>,
     personal: Option<(Uuid, Uuid)>,
+    view: View,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum View {
+    Primary,
+    Relayed,
 }
 
 impl Gate {
@@ -450,7 +463,8 @@ impl Recipients {
     fn check_previous(&self) -> Result<(), HandlerFailure> {
         self.by_event
             .values()
-            .try_for_each(|update| update.delivery.check_previous())
+            .flat_map(PreparedUpdate::views)
+            .try_for_each(|view| view.delivery.check_previous())
     }
 
     async fn claim_prefix(
@@ -521,7 +535,10 @@ impl Recipients {
         let (part, progress) = partition(&update.recipients, after, update.part_limit);
         (
             part.iter().filter(|recipient| {
-                update.delivery.addressed() || !self.deleting.contains(&recipient.id)
+                update
+                    .view(recipient)
+                    .is_some_and(|view| view.delivery.addressed())
+                    || !self.deleting.contains(&recipient.id)
             }),
             progress,
         )
@@ -529,28 +546,93 @@ impl Recipients {
 }
 
 impl PreparedUpdate {
-    fn row_scopes(&self, recipient: &Recipient) -> RowScopes {
+    async fn deliver(
+        &self,
+        transaction: &DatabaseTransaction,
+        kept: &Kept,
+        prepared: &Recipients,
+        timing: (DateTime<Utc>, &EmailSettings),
+    ) -> Result<()> {
+        for view in self.views() {
+            let kept = self.for_view(kept, view);
+            write_deliveries(
+                transaction,
+                view,
+                &kept,
+                (&prepared.preferences, &self.identical),
+                timing,
+            )
+            .await?;
+            write_relay_items(transaction, view, kept.event_tenant.iter(), &prepared.zones).await?;
+        }
+        Ok(())
+    }
+
+    fn views(&self) -> impl Iterator<Item = &PreparedView> {
+        self.primary
+            .iter()
+            .chain(self.relayed.iter().map(|(view, _)| view))
+    }
+
+    fn view(&self, recipient: &Recipient) -> Option<&PreparedView> {
+        match recipient.view {
+            View::Primary => self.primary.as_ref(),
+            View::Relayed => self.relayed.as_ref().map(|(view, _)| view),
+        }
+    }
+
+    fn for_view(&self, kept: &Kept, view: &PreparedView) -> Kept {
+        let belongs = |recipient: &&Recipient| {
+            self.view(recipient)
+                .is_some_and(|own| own.projection.type_key == view.projection.type_key)
+        };
+        Kept {
+            inbox: kept.inbox.iter().filter(belongs).copied().collect(),
+            event_tenant: kept.event_tenant.iter().filter(belongs).copied().collect(),
+        }
+    }
+
+    fn relay_people<'a>(
+        &'a self,
+        recipients: impl Iterator<Item = &'a Recipient> + 'a,
+    ) -> impl Iterator<Item = (&'a Recipient, Uuid, Uuid)> + 'a {
+        recipients
+            .filter(|recipient| {
+                self.view(recipient)
+                    .is_some_and(|view| view.delivery.relay.enabled())
+            })
+            .filter_map(|recipient| Some((recipient, recipient.tenant_id?, recipient.person_id?)))
+    }
+
+    fn row_scopes(&self, recipient: &Recipient) -> Option<RowScopes> {
+        let view = self.view(recipient)?;
         let (tenant_id, _) = recipient.inbox_scope();
-        RowScopes::builder()
-            .tenant_id(tenant_id)
-            .account_id((!self.delivery.addressed()).then_some(recipient.id))
-            .space_id(self.projection.space_id)
-            .record_id(self.projection.record_id)
-            .outermost_id(self.projection.outermost_id)
-            .build()
+        Some(
+            RowScopes::builder()
+                .tenant_id(tenant_id)
+                .account_id((!view.delivery.addressed()).then_some(recipient.id))
+                .space_id(view.projection.space_id)
+                .record_id(view.projection.record_id)
+                .outermost_id(view.projection.outermost_id)
+                .build(),
+        )
     }
 
     fn event_tenant_scopes(&self, recipient: &Recipient) -> Option<RowScopes> {
+        let view = self.view(recipient)?;
+        let row = self.row_scopes(recipient)?;
         let (inbox_tenant, _) = recipient.inbox_scope();
         let elsewhere = recipient.tenant_id != inbox_tenant;
-        (elsewhere && self.delivery.writes_in_event_tenant()).then(|| RowScopes {
+        (elsewhere && view.delivery.writes_in_event_tenant()).then_some(RowScopes {
             tenant_id: recipient.tenant_id,
-            ..self.row_scopes(recipient)
+            ..row
         })
     }
 
     fn scopes(&self, recipient: &Recipient) -> impl Iterator<Item = RowScopes> + use<> {
-        iter::once(self.row_scopes(recipient)).chain(self.event_tenant_scopes(recipient))
+        self.row_scopes(recipient)
+            .into_iter()
+            .chain(self.event_tenant_scopes(recipient))
     }
 
     fn kept<'a>(
@@ -559,7 +641,10 @@ impl PreparedUpdate {
         deleted: &HashSet<ErasureScope>,
     ) -> Kept {
         let inbox: Vec<_> = recipients
-            .filter(|recipient| !is_deleted(self.row_scopes(recipient), deleted))
+            .filter(|recipient| {
+                self.row_scopes(recipient)
+                    .is_some_and(|row| !is_deleted(row, deleted))
+            })
             .copied()
             .collect();
         let event_tenant = inbox
@@ -588,9 +673,10 @@ impl PreparedUpdate {
             .collect();
         let deleted = deleted_scopes(transaction, &rows).await?;
         let kept = self.kept(recipients.iter(), &deleted);
-        let covered = recipients
-            .iter()
-            .filter(|recipient| is_deleted(self.row_scopes(recipient), &deleted));
+        let covered = recipients.iter().filter(|recipient| {
+            self.row_scopes(recipient)
+                .is_some_and(|row| is_deleted(row, &deleted))
+        });
         // Codes assigned before the deletion committed stay held until retention frees them.
         let held = self
             .requests(covered)
@@ -609,15 +695,17 @@ impl PreparedUpdate {
         generation: i32,
         now: DateTime<Utc>,
     ) -> Result<Vec<notification::ActiveModel>> {
-        if self.projection.kind.is_none() {
-            return Ok(Vec::new());
-        }
         recipients
+            .filter(|recipient| {
+                self.view(recipient)
+                    .is_some_and(|view| view.projection.kind.is_some())
+            })
             .map(|recipient| {
+                let view = self.view(recipient).context("missing recipient view")?;
                 let code = codes
                     .get(&recipient.notification_id)
                     .context("missing notification code reservation")?;
-                Ok(self.projection.row(recipient, code, generation, now))
+                Ok(view.projection.row(recipient, code, generation, now))
             })
             .collect()
     }
@@ -626,13 +714,15 @@ impl PreparedUpdate {
         &'a self,
         recipients: impl Iterator<Item = &'a Recipient> + 'a,
     ) -> impl Iterator<Item = CodeRequest> + 'a {
-        recipients
-            .filter(|_| self.projection.kind.is_some())
-            .map(|recipient| CodeRequest {
+        recipients.filter_map(|recipient| {
+            let projection = &self.view(recipient)?.projection;
+            projection.kind.as_ref()?;
+            Some(CodeRequest {
                 account_id: recipient.id,
                 notification_id: recipient.notification_id,
-                occurred_at: self.projection.occurred_at,
+                occurred_at: projection.occurred_at,
             })
+        })
     }
 }
 
