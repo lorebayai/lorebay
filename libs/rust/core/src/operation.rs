@@ -227,6 +227,15 @@ impl Caller {
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
 pub trait CallerResolver: Send + Sync {
+    /// Claims a pending Codex offer in the caller's successful task write.
+    fn take_task_plugin_offer<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// The caller account's language preferences, or none when the host has no account language.
     fn account_language(&self, _account: Uuid) -> BoxFuture<'_, InterfaceResult<AccountLanguage>> {
         Box::pin(async { Ok(AccountLanguage::default()) })
@@ -1804,6 +1813,30 @@ impl<'a> Write<'a> {
 
     pub fn transaction(&self) -> &DatabaseTransaction {
         self.transaction
+    }
+
+    pub(crate) async fn take_task_plugin_offer(
+        &self,
+        caller: &Caller,
+        space: &str,
+    ) -> Option<crate::PluginSuggestion> {
+        match self
+            .state
+            .caller
+            .take_task_plugin_offer(self.transaction, caller)
+            .await
+        {
+            Ok(false) => None,
+            Ok(true) => Some(crate::plugin_suggestion(
+                "codex",
+                &self.state.settings().source_ref,
+                space,
+            )),
+            Err(error) => {
+                tracing::warn!(%error, "Could not take task plugin offer");
+                None
+            }
+        }
     }
 
     /// Asks the caller policy alone, with no call target, before a server-layer write takes its own locks; the next `begin_operation` for the same caller and operation, with no target, then asks only Entitlements.

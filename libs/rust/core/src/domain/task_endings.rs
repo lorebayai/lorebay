@@ -33,7 +33,7 @@ use crate::StoredReason;
 use crate::entity::space_task as task;
 use crate::operation::boxed;
 use crate::repository::TaskRepository;
-use crate::{Caller, TextSanitizer, Write, WriteOperation, messages};
+use crate::{Caller, PluginSuggestion, TextSanitizer, Write, WriteOperation, messages};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskEnding {
@@ -149,6 +149,34 @@ pub async fn finish_task(
     target: TaskTarget<'_>,
     input: TaskFinishInput,
 ) -> Result<TaskWrite, TaskError> {
+    let (task, _) = finish_task_transition(write, caller, target, input).await?;
+    Ok(task)
+}
+
+/// Finishes an agent's task and includes any plugin offer in the same committed answer.
+pub async fn finish_task_with_plugin_offer(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: TaskFinishInput,
+) -> Result<(TaskWrite, Option<PluginSuggestion>), TaskError> {
+    let (task, changed) = finish_task_transition(write, caller, target, input).await?;
+    let offer = if changed && task.read.task.state == TaskState::Done && caller.agent.is_some() {
+        write
+            .take_task_plugin_offer(caller, &task.read.space.name)
+            .await
+    } else {
+        None
+    };
+    Ok((task, offer))
+}
+
+async fn finish_task_transition(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: TaskFinishInput,
+) -> Result<(TaskWrite, bool), TaskError> {
     validate_finish_input(&input)?;
     write
         .begin_operation(caller, WriteOperation::FinishTask, target.into())
@@ -166,12 +194,14 @@ pub async fn finish_task(
         && input.reviewer.is_none()
     {
         write.finish_without_record();
-        return task_write_response(write, caller, task, Vec::new()).await;
+        let response = task_write_response(write, caller, task, Vec::new()).await?;
+        return Ok((response, false));
     }
     if !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
-    boxed(|| finish_active_task(write, caller, task, input)).await
+    let response = boxed(|| finish_active_task(write, caller, task, input)).await?;
+    Ok((response, true))
 }
 
 impl TaskFinishInput {

@@ -43,6 +43,7 @@ pub(super) enum AgentSignIn {
     ToolCode,
     ToolName,
     UnusedNotifiedAt,
+    PluginOfferPending,
     VendorCode,
     VendorName,
     VendorStrength,

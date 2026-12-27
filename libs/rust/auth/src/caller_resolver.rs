@@ -32,6 +32,7 @@ use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::personal_context::personal_context_access_in_transaction;
+use crate::domain::plugin_offer::take_codex_offer;
 use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::entity::session;
@@ -440,6 +441,17 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn take_task_plugin_offer<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            let now = unix_millis(self.clock.now())?;
+            Ok(take_codex_offer(transaction, caller, now).await?)
+        })
+    }
+
     fn account_language(&self, account: Uuid) -> BoxFuture<'_, Result<AccountLanguage>> {
         Box::pin(async move { Ok(crate::account_language_in(&self.connection, account).await?) })
     }

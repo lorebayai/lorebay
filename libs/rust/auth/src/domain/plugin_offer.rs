@@ -1,14 +1,15 @@
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{Caller, PluginSuggestion, has_plugin};
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{DatabaseTransaction, DbErr, TransactionTrait};
 use uuid::Uuid;
 
 use super::access::AgentCaller;
 use super::agent_session_start::discover_agent_caller;
-use super::agents::{live_sign_ins, retention_cutoff, sign_in_tool};
+use super::agents::{is_live_connection, live_sign_ins, retention_cutoff, sign_in_tool};
 use super::named_agents::{NamedAgentError, NamedJoin};
-use super::stored::{require_stored_id, wire_time};
+use super::personal_context::is_personal_tool;
+use super::stored::{require_stored_id, stored_id, wire_time};
 use crate::AuthState;
 use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -74,7 +75,9 @@ pub(super) fn suggestion_for(
     due: Option<&'static str>,
 ) -> Option<PluginSuggestion> {
     // The write says whether this was the first, so two calls at once can't both be.
-    let tool = due.filter(|_| answer.first_agent && answer.join.as_deref() == Some("joined"))?;
+    let tool = due.filter(|tool| {
+        *tool != "codex" && answer.first_agent && answer.join.as_deref() == Some("joined")
+    })?;
     let space = answer.space.as_ref()?;
     let source_ref = &state.library.settings().source_ref;
     Some(lorebay_core::plugin_suggestion(
@@ -105,14 +108,103 @@ async fn first_tool_due(
     let Some(current) = rows.iter().find(|row| row.id == connection) else {
         return Ok(None);
     };
-    let Some(tool) = sign_in_tool(current).filter(|_| awaits_plugin(current)) else {
-        return Ok(None);
-    };
+    Ok(first_personal_plugin_tool(current, &rows, cutoff))
+}
+
+fn first_personal_plugin_tool(
+    current: &agent_sign_in::Model,
+    rows: &[agent_sign_in::Model],
+    cutoff: i64,
+) -> Option<&'static str> {
+    let tool =
+        sign_in_tool(current).filter(|_| awaits_plugin(current) && is_personal_tool(current))?;
     // A sign-in disconnected longer ago than it is kept is gone, deleted yet or not.
     let connected_before = rows.iter().any(|row| {
         sign_in_tool(row) == Some(tool)
-            && row.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
+            && sign_in_is_kept(row, cutoff)
             && (row.created_at, row.id) < (current.created_at, current.id)
     });
-    Ok((!connected_before).then_some(tool))
+    (!connected_before).then_some(tool)
+}
+
+fn sign_in_is_kept(row: &agent_sign_in::Model, cutoff: i64) -> bool {
+    row.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
+}
+
+pub(super) async fn mark_codex_offer_pending(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    connection: agent_sign_in::Model,
+) -> Result<(), DbErr> {
+    if sign_in_tool(&connection) != Some("codex") || !is_personal_tool(&connection) {
+        return Ok(());
+    }
+    let repository = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build();
+    let rows = repository.for_account(connection.account_id).await?;
+    let cutoff = retention_cutoff(state)?;
+    let earlier_codex = rows.iter().any(|row| {
+        row.id != connection.id
+            && sign_in_tool(row) == Some("codex")
+            && sign_in_is_kept(row, cutoff)
+    });
+    if !earlier_codex {
+        repository
+            .set_plugin_offer_pending(connection, true)
+            .await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn take_codex_offer(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let Some(id) = caller.agent_sign_in_id.as_deref().and_then(stored_id) else {
+        return Ok(false);
+    };
+    let savepoint = transaction.begin().await?;
+    let result = consume_codex_offer(&savepoint, caller, id, now).await;
+    match result {
+        Ok(taken) => {
+            savepoint.commit().await?;
+            Ok(taken)
+        }
+        Err(error) => {
+            savepoint.rollback().await?;
+            Err(error)
+        }
+    }
+}
+
+async fn consume_codex_offer(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    id: Uuid,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let repository = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build();
+    let Some(connection) = repository
+        .lock_pending_plugin_offer(id)
+        .await?
+        .filter(|row| {
+            Some(row.account_id) == caller.account_id.as_deref().and_then(stored_id)
+                && Some(row.tenant_id) == stored_id(&caller.tenant_id)
+                && Some(row.sponsor_person_id) == stored_id(caller.person_id())
+                && sign_in_tool(row) == Some("codex")
+                && is_personal_tool(row)
+                && is_live_connection(row, now)
+                && awaits_plugin(row)
+        })
+    else {
+        return Ok(false);
+    };
+    repository
+        .set_plugin_offer_pending(connection, false)
+        .await?;
+    Ok(true)
 }

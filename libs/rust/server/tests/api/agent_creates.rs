@@ -174,6 +174,76 @@ async fn create_space_suggests_plugin_when_it_names_claude_codes_first_agent() {
 }
 
 #[tokio::test]
+async fn finish_task_suggests_plugin_once_after_codex_creates_space() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let path = format!("{spaces}/team/join-prompt?tool=codex");
+    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+
+    let named = json!({"name":"Annual plans","agent_name":"Codex"});
+    let created = mcp_tool_call(public, &tool, "create_space", named).await;
+    let created = mounted_body(&created, 200);
+    let space = &created["result"]["structuredContent"]["space"]["id"];
+    assert!(
+        created["result"]["structuredContent"]
+            .get("plugin_suggestion")
+            .is_none()
+    );
+
+    let result = finish_codex_job(public, &tool, space, "Check the launch dates").await;
+    let answer = &result["structuredContent"];
+    let offer = answer["plugin_suggestion"]["message"].as_str().unwrap();
+    assert!(offer.contains("Shall I install it?"), "{offer}");
+    assert!(
+        result["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|block| block["text"] == offer)
+    );
+
+    let next = finish_codex_job(public, &tool, space, "Check the release notes").await;
+    assert!(
+        next["structuredContent"].get("plugin_suggestion").is_none(),
+        "{next}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn finish_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {
+    let work = json!({"space_id":space,"title":title});
+    let started = mcp_tool_call(public, tool, "start_task", work).await;
+    let started = mounted_body(&started, 200);
+    let task = &started["result"]["structuredContent"]["task_id"];
+    let done = json!({"task_id":task,"state":"done","result":{"headline":"Check complete."}});
+    let response = mcp_tool_call(public, tool, "finish_task", done).await;
+    let response = mounted_body(&response, 200);
+    assert_eq!(
+        response["result"]["structuredContent"]["state"], "done",
+        "{response}"
+    );
+    response["result"].clone()
+}
+
+#[tokio::test]
 async fn create_space_without_agent_name_mints_tool_name_and_fallback_slug() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);

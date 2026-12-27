@@ -409,6 +409,23 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         one_unless_held(self.connection, live).await
     }
 
+    pub async fn lock_pending_plugin_offer(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let pending = Entity::find_by_id(id)
+            .filter(Column::PluginOfferPending.eq(true))
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::Posts.eq(false))
+            .filter(Column::RenewalTokenHash.is_null());
+        one_unless_held(self.connection, pending).await
+    }
+
+    pub async fn set_plugin_offer_pending(&self, row: Model, pending: bool) -> Result<(), DbErr> {
+        use sea_orm::{IntoActiveModel, Set};
+        let mut model = row.into_active_model();
+        model.plugin_offer_pending = Set(pending);
+        self.update(model).await?;
+        Ok(())
+    }
+
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let query = Entity::find().filter(Column::Id.eq(id));
         if self.connection.get_database_backend() == DbBackend::Postgres {

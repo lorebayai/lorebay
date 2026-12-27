@@ -16,6 +16,7 @@ use super::access::{
     lock_agent_graph, tenant_kind,
 };
 use super::agent_runs::exchange_run_code;
+use super::agents::coding_tool;
 use super::authorization::lists_redirect;
 use super::client_document::require_current_document;
 use super::device_sign_in::{DeviceError, exchange_device_code};
@@ -24,6 +25,7 @@ use super::person_sign_in::{
     LoginError, RefreshTransport, Tokens, issue_tokens, new_refresh_token, refresh_with_transport,
     token_audiences,
 };
+use super::plugin_offer::mark_codex_offer_pending;
 use super::primary_key;
 use super::tenant_deletion::end_agent_sign_ins;
 use super::token::{TokenKind, TokenSubject};
@@ -34,6 +36,7 @@ use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_client, oauth_code};
 use crate::problem::too_many_sign_ins_sentence;
 use crate::repository::OAuthClientRepository;
+use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::oauth_code::OauthCodeRepository;
 
@@ -238,7 +241,7 @@ async fn lock_code(
         .connection(transaction)
         .build();
     let hash = sha256_hex(input.code.expose());
-    let (discovered, _) = checked_code(
+    let (discovered, client) = checked_code(
         transaction,
         input,
         repository.read_by_hash(&hash).await?,
@@ -253,6 +256,16 @@ async fn lock_code(
     }
     let tenant = discovered.tenant_id.to_string();
     let lock_result = if discovered.exchanged_at.is_none() {
+        let metadata =
+            RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
+        if coding_tool(metadata.software_id.as_deref(), &client.client_name) == "codex" {
+            // The earlier-connection check spans organizations, so serialize Codex sign-ins by account.
+            AccountRepository::builder()
+                .connection(transaction)
+                .build()
+                .lock_for_no_key_update(discovered.account_id)
+                .await?;
+        }
         lock_agent_graph(
             transaction,
             discovered.account_id,
@@ -377,11 +390,12 @@ async fn create_agent(
         &refresh_token,
         (id, sponsor_person_id, now),
     )?;
-    AgentSignInRepository::builder()
+    let connection = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
         .insert(model)
         .await?;
+    mark_codex_offer_pending(state, transaction, connection).await?;
     OAuthClientRepository::new(transaction)
         .mark_authorized(code.oauth_client_id, now)
         .await?;
