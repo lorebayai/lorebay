@@ -3,6 +3,7 @@ import {
   inlineLink,
   wholeLink,
 } from "../markdown-view/link-destination";
+import { parseMarkdown } from "../markdown-view/parse-markdown";
 import {
   fenceMetadata,
   hasFenceMetadata,
@@ -221,8 +222,10 @@ type Span =
 // Keep formatted inline spans together so each run can render its Markdown safely.
 const word =
   /!?\[[^\[\]]*\]\([^()[\]\s]*\)|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|[$#@]?[\p{L}\p{N}]+(?:['’.,:/-][\p{L}\p{N}]+)*%?|\s+|\S/gu;
+// A source run keeps each address whole, so it can be drawn left to right.
+const sourceWord = new RegExp(`${bareAddress}|${word.source}`, "gu");
 const markdownWord = new RegExp(
-  `${inlineLink.source}|${bareAddress}|${word.source}`,
+  `${inlineLink.source}|${sourceWord.source}`,
   "gu",
 );
 function linkLabel(token: string) {
@@ -234,10 +237,11 @@ function wordDiff(
   before: string,
   after: string,
   budget: AlignmentBudget,
-  markdown = false,
+  token = word,
 ): Span[] {
-  const left = before.match(markdown ? markdownWord : word) ?? [];
-  const right = after.match(markdown ? markdownWord : word) ?? [];
+  const markdown = token === markdownWord;
+  const left = before.match(token) ?? [];
+  const right = after.match(token) ?? [];
   const matches = markdown
     ? matchingItems(left.map(linkLabel), right.map(linkLabel), budget)
     : matchingItems(left, right, budget);
@@ -309,7 +313,7 @@ export type LineRow =
 export function markdownSpanComparer(cells = maxAlignmentCells) {
   const budget = { remaining: cells };
   return (before: string, after: string) =>
-    wordDiff(before, after, budget, true);
+    wordDiff(before, after, budget, markdownWord);
 }
 
 function textLines(text: string) {
@@ -353,6 +357,14 @@ export type DiffRow =
   | { kind: "changed"; before: Block; after: Block; spans: Span[] }
   | { kind: "added" | "removed"; block: Block };
 
+// Edits to a table's pipes or padding leave every parsed cell the same.
+function drawnCells(block: Block) {
+  const [parsed] = parseMarkdown(block.source);
+  return parsed?.kind === "table"
+    ? JSON.stringify([parsed.columns, parsed.rows.map(({ cells }) => cells)])
+    : block.source;
+}
+
 function visibleBlock(block: Block, other?: Block): Block {
   const marker = (block: Block) =>
     block.kind === "code"
@@ -368,6 +380,7 @@ function visibleBlock(block: Block, other?: Block): Block {
     (other?.kind === block.kind &&
       (marker(block) !== marker(other) ||
         block.text === other.text ||
+        (block.kind === "table" && drawnCells(block) === drawnCells(other)) ||
         block.text.replace(/\s+/gu, " ").trim() ===
           other.text.replace(/\s+/gu, " ").trim()))
     ? { ...block, kind: "source", text: block.source }
@@ -412,9 +425,11 @@ export function diffMarkdown(
             left.text,
             right.text,
             budget,
-            left.kind !== "source" &&
-              left.kind !== "code" &&
-              left.kind !== "table",
+            left.kind === "source"
+              ? sourceWord
+              : left.kind === "code" || left.kind === "table"
+                ? word
+                : markdownWord,
           ),
         });
         i++;

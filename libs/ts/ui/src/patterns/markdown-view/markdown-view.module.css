@@ -182,7 +182,7 @@
 }
 
 .address,
-.body pre.wrapCode code.source {
+.destination {
   unicode-bidi: isolate-override;
 }
 

@@ -525,6 +525,8 @@ export function RequestDetail({
         </div>
       )
     ));
+  // An Approval's action is approved as written, so a long value in it wraps.
+  const wrapValues = Boolean(request.approval);
   const why = request.why && (
     <p className={css.subdued} dir="auto">
       {isolateValues(request.why)}
@@ -619,10 +621,10 @@ export function RequestDetail({
         dir="auto"
       >
         {request.person ? (
-          isolateValues(request.question)
+          isolateValues(request.question, "", wrapValues)
         ) : (
           <>
-            “<bdi>{isolateValues(request.question)}</bdi>”
+            “<bdi>{isolateValues(request.question, "", wrapValues)}</bdi>”
           </>
         )}
       </h2>

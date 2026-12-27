@@ -60,10 +60,8 @@ export async function readKnowledgeBatch(
               await call(readKnowledge, {
                 ...scope,
                 entry: proposal.entry.id,
-                r:
-                  proposal.out_of_date && folded
-                    ? undefined
-                    : (proposal.written_for ?? undefined),
+                // Core compares an open proposal with the latest version, whatever it was written for.
+                r: folded ? undefined : (proposal.written_for ?? undefined),
               })
             ).content ?? "")
           : undefined;

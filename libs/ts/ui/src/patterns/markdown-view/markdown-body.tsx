@@ -10,6 +10,8 @@ import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 import {
   hasFenceMetadata,
   reviewAddress,
+  reviewProse,
+  reviewSource,
   reviewText,
   sourceSyntax,
 } from "./review-text";
@@ -125,12 +127,15 @@ export function renderMarkdownInline(
   entries: Entries | undefined,
   options?: {
     review?: boolean;
+    /** Shows every unseen character as its code, for a change that would not show otherwise. */
+    reveal?: boolean;
     showAddress?: (address: string) => ReactNode;
     labelOnly?: boolean;
   },
 ): ReactNode[] {
-  const { review, showAddress, labelOnly } = options ?? {};
-  const words = (text: string) => (review ? reviewText(text) : text);
+  const { review, reveal, showAddress, labelOnly } = options ?? {};
+  const words = (text: string) =>
+    !review ? text : reveal ? reviewText(text) : reviewProse(text);
   const nodes: ReactNode[] = [];
   const marks = new RegExp(
     `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]*)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${bareAddress})`,
@@ -158,7 +163,7 @@ export function renderMarkdownInline(
     if (code !== undefined) {
       node = (
         <code key={index} dir="ltr">
-          {words(code)}
+          {review ? reviewText(code) : code}
         </code>
       );
     } else if (strong !== undefined) {
@@ -349,7 +354,7 @@ export function MarkdownBody({
       ) {
         return (
           <pre className={styles.wrapCode} dir="ltr" key={block.line}>
-            <code className={styles.source}>{reviewText(source)}</code>
+            <code>{reviewSource(source)}</code>
           </pre>
         );
       }

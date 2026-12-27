@@ -25,7 +25,13 @@ import {
   orderedListStart,
   parseMarkdown,
 } from "../markdown-view/parse-markdown";
-import { reviewAddress, reviewText } from "../markdown-view/review-text";
+import {
+  drawnText,
+  reviewAddress,
+  reviewProse,
+  reviewSource,
+  reviewText,
+} from "../markdown-view/review-text";
 import { blockMarkdown, markdownSpanComparer, type DiffRow } from "./diff";
 import styles from "./diff-view.module.css";
 
@@ -158,11 +164,7 @@ function RedlineBlock({
             }
             dir="ltr"
           >
-            <code
-              className={block.kind === "source" ? markdown.source : undefined}
-            >
-              {children}
-            </code>
+            <code>{children}</code>
           </pre>
         </div>
       );
@@ -186,7 +188,7 @@ function addressChange(
   return (
     <>
       {shown?.image || !shown?.label
-        ? reviewText(shown?.label ?? "")
+        ? reviewProse(shown?.label ?? "")
         : renderMarkdownInline(text, entries, { review: true })}
       {side !== "after" && (
         <DiffMark kind="removal">
@@ -201,6 +203,9 @@ function addressChange(
     </>
   );
 }
+
+const looksAlike = ({ removed, added }: { removed: string; added: string }) =>
+  drawnText(removed) === drawnText(added);
 
 function Redline({
   row,
@@ -221,15 +226,17 @@ function Redline({
         ? row.before
         : row.after
       : row.block;
-  const render = (text: string, changed = false) =>
-    block.kind === "source" ||
-    block.kind === "code" ||
-    (changed && !text.trim())
-      ? reviewText(text, changed && !text.trim())
+  const render = (text: string, changed = false, reveal = false) => {
+    const blank = changed && !text.trim();
+    if (block.kind === "source") return reviewSource(text, blank);
+    return block.kind === "code" || blank
+      ? reviewText(text, blank)
       : renderMarkdownInline(text, entries, {
           review: true,
+          reveal,
           showAddress: changed ? reviewAddress : undefined,
         });
+  };
   const renderSpans = (spans: Extract<DiffRow, { kind: "changed" }>["spans"]) =>
     spans.map((span, index) => (
       <Fragment key={index}>
@@ -240,10 +247,14 @@ function Redline({
         ) : (
           <>
             {side !== "after" && span.removed && (
-              <DiffMark kind="removal">{render(span.removed, true)}</DiffMark>
+              <DiffMark kind="removal">
+                {render(span.removed, true, looksAlike(span))}
+              </DiffMark>
             )}
             {side !== "before" && span.added && (
-              <DiffMark kind="addition">{render(span.added, true)}</DiffMark>
+              <DiffMark kind="addition">
+                {render(span.added, true, looksAlike(span))}
+              </DiffMark>
             )}
           </>
         )}
@@ -330,7 +341,7 @@ function Redline({
       renderSpans(row.spans)
     ) : (
       <DiffMark kind={row.kind === "added" ? "addition" : "removal"}>
-        {render(block.text, true)}
+        {render(block.text, true, !drawnText(block.text))}
       </DiffMark>
     );
   return (
