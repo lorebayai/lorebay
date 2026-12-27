@@ -274,7 +274,9 @@ export function ResultPage({ view }: { view: TaskView }) {
   const t = useTranslations();
   const delivered = view.scene.kind === "delivered";
   const body = delivered ? view.content.delivered : undefined;
-  const hasBody = Boolean(body?.markdown || body?.document);
+  const hasBody = Boolean(
+    body?.markdown || body?.document || body?.notices?.length,
+  );
   const found = resultItems(view);
   const attachments = view.files.filter(({ addedBy }) => addedBy !== undefined);
   const summaryTab = hasBody && found.length > 0;

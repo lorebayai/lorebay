@@ -1,5 +1,4 @@
 import { useTranslations } from "#translator";
-import type { Translate } from "@lorebay/ui/messages";
 import { FileStatus } from "@lorebay/ui/file-list-row";
 import { FilePreview } from "@lorebay/ui/file-preview";
 import { fileDownload } from "./file-download";
@@ -31,12 +30,6 @@ export function FileWarning({ file }: { file?: FileRecord }) {
   ) : (
     <FileStatus warning>{warning}</FileStatus>
   );
-}
-
-function deletedText(t: Translate, version: number | undefined) {
-  return version === undefined
-    ? t("web.tasks.taskPage.fileDeleted")
-    : t("web.tasks.taskPage.fileVersionNumberDeleted", { version });
 }
 
 /** One file's record: what it is, a notice if it needs one, and its content. */
@@ -93,7 +86,7 @@ export function FileCard({
       version={file.version}
       unavailable={
         file.tombstone
-          ? deletedText(t, file.version)
+          ? file.tombstone
           : file.preview === "scanning"
             ? t("web.tasks.taskPage.preparingPreview")
             : file.preview === "none"
