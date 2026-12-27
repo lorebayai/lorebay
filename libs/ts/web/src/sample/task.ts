@@ -227,6 +227,7 @@ const baseVariants = {
     ask: undefined,
   },
   returned: returning,
+  "files-person-added": scenes.delivered,
   "files-returned": returning,
   "returned-other": { ...returning, viewer: "Elena Ortiz", ask: undefined },
   "ask-for-review": scenes.delivered,
@@ -1253,7 +1254,7 @@ function baseTaskSample(
           ? requested.slice(0, 1)
           : requested,
     files: (delivered
-      ? [summaryFile]
+      ? [summaryFile, ...records.filter(({ addedBy }) => addedBy !== undefined)]
       : ["failed", "canceled", "planned"].includes(scene.kind)
         ? []
         : records
