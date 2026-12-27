@@ -75,7 +75,10 @@ import {
   namespaceNotice,
   noticeWayBack,
 } from "./notice-namespace";
-import { isDeletedVersion } from "../handlers/file-content";
+import {
+  deletedVersionFields,
+  isDeletedVersion,
+} from "../handlers/file-content";
 import { FileNoticeClient } from "./file-notice-client";
 import { Messages } from "../messages";
 import {
@@ -597,10 +600,24 @@ export default async function LinkNoticePage() {
         access.kind === "open" && audience === "space_lead",
       ).catch(async (error: unknown) => {
         if (isDeletedVersion(error)) {
-          const t = await getTranslations();
+          const [t, locale, timeZone] = await Promise.all([
+            getTranslations(),
+            getLocale(),
+            readFrameTimeZone(),
+          ]);
+          const fields = deletedVersionFields(error);
           return {
             change: serverChange(
-              error.detail ?? t("web.account.linkChange.fileVersionDeleted"),
+              fileTombstoneText(
+                t,
+                {
+                  ...fields,
+                  tombstone:
+                    fields.tombstone ??
+                    t("web.account.linkChange.fileVersionDeleted"),
+                },
+                { locale, timeZone, now: Date.now() },
+              ),
             ),
           };
         }

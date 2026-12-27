@@ -491,6 +491,10 @@ function latestCheckpoint(
   };
 }
 
+function escapeMarkdownLine(text: string): string {
+  return text.replace(/\r?\n/gu, " ").replace(/([\\*_`[\]<>~#])/gu, "\\$1");
+}
+
 function formatDeliverable(
   t: Translate,
   item: TaskResult["deliverables"][number],
@@ -499,7 +503,9 @@ function formatDeliverable(
   if ("tombstone" in item)
     return t("web.tasks.taskPage.deliverableTombstone", {
       key: item.key,
-      tombstone: clock ? fileTombstoneText(t, item, clock) : item.tombstone,
+      tombstone: escapeMarkdownLine(
+        clock ? fileTombstoneText(t, item, clock) : item.tombstone,
+      ),
     });
   if (item.link)
     return t("web.tasks.taskPage.deliverableLink", {
@@ -1463,7 +1469,7 @@ export function deliverableFiles(
             : item.role === "link"
               ? "links"
               : "support",
-        summary: tombstone,
+        summary: "",
         preview: "none",
         tombstone,
       };
@@ -1572,6 +1578,10 @@ export function projectTested(
       claimedBy: item.outcome === "not_run" ? undefined : fallbackAgent,
       claimHarness: fallbackHarness,
       evidence: item.evidence ?? undefined,
+      evidenceFileKey: item.evidence_file_key,
+      evidenceTombstone: item.evidence_tombstone
+        ? fileTombstoneText(t, item.evidence_tombstone, clock)
+        : undefined,
       who: outcome
         ? verifier(outcome.by)
         : item.state === "not_run"

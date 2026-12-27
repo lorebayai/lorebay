@@ -180,6 +180,8 @@ export interface Tested {
   words?: string;
   outcomeEvidence?: string;
   evidence?: string;
+  evidenceFileKey?: string;
+  evidenceTombstone?: string;
   outcomes?: readonly TestedOutcome[];
 }
 

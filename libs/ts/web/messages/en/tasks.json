@@ -154,8 +154,6 @@
     "openRequestOnTask": "Open this request on the task",
     "readFilesFailed": "Couldn’t read task files.",
     "readRecordFailed": "Couldn’t read the task’s record.",
-    "deletedFileName": "File",
-    "fileVersionDeleted": "File version deleted.",
     "loadMoreCheckpointsFailed": "Couldn’t load more checkpoints.",
     "loadEarlierVerdictsFailed": "Couldn’t load earlier verdicts.",
     "loadMoreVerdictsFailed": "Couldn’t load more verdicts.",

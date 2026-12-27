@@ -2,7 +2,10 @@ import { z } from "zod";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { agentName } from "../../agent-name";
-import type { GoneFileClock } from "@lorebay/ui/file-tombstone";
+import {
+  fileTombstoneText,
+  type GoneFileClock,
+} from "@lorebay/ui/file-tombstone";
 
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
@@ -509,7 +512,13 @@ function servedResultReview(
           key: item.key,
           what: item.what,
           outcome: item.outcome,
-          evidence: reviewEvidenceFromText(item.evidence),
+          evidence: item.evidence_tombstone
+            ? {
+                label: item.evidence_tombstone.name,
+                href: null,
+                attached: fileTombstoneText(t, item.evidence_tombstone, clock),
+              }
+            : reviewEvidenceFromText(item.evidence),
           outcomes: item.outcomes.map((outcome) => ({
             pass: outcome.pass,
             by: {
