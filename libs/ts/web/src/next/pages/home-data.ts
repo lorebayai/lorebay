@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import "server-only";
 
@@ -19,6 +20,7 @@ import { listInbox } from "../../api/notifications";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { endSessionOnRefusal } from "../../server/session";
 import { routePath } from "../../routes";
 import type { PageNamespace } from "../../server/namespace";
@@ -50,6 +52,7 @@ export type HomeContext = {
   namespaceId: string;
   userId: string;
   personId: string;
+  readerPersonId?: string;
   released: ReadonlySet<string>;
   timeZone: string;
   webBase: string;
@@ -84,6 +87,7 @@ export function homeContext({
     namespace: namespace.slug,
     namespaceId: namespace.id,
     personId: namespace.person_id ?? read.userId,
+    readerPersonId: namespace.person_id,
     webBase: host.bases.web,
     nowMs: Date.now(),
   };
@@ -143,13 +147,15 @@ function waitingRequest(row: InboxRequest, context: HomeContext): Request {
       viewer: context.userId,
     },
     context.nowMs,
+    undefined,
+    context.readerPersonId,
   );
   const href = requestPage(row, context);
   const target = view.target.spaceOnly
     ? spaceOnlyTarget(
         context.t,
         view.target.spaceId,
-        row.asker.name ?? "",
+        view.askerLabel ?? view.asker,
         view.kind,
       )
     : view.target;
@@ -169,7 +175,8 @@ function knowledgeBatch(
       ? {
           kind: "agent" as const,
           id: row.asker.id,
-          name: row.asker.name,
+          name: request.askerLabel ?? request.asker,
+          bareName: row.asker.name,
           harness: row.asker.vendor?.name,
         }
       : {
@@ -263,14 +270,17 @@ function feedRow(
     id: card.id,
     object: card.record.title,
     title: card.record.title,
-    by: actor?.kind === "agent" ? actor.name : undefined,
-    byId: actor?.kind === "agent" ? actor.id : undefined,
-    bySponsor:
-      actor?.kind === "agent" &&
-      actor.sponsor?.name &&
-      actor.sponsor.id !== context.personId
-        ? actor.sponsor.name
+    by:
+      actor?.kind === "agent"
+        ? agentName(
+            context.t,
+            actor.name,
+            actor.sponsor,
+            context.readerPersonId,
+          )
         : undefined,
+    byId: actor?.kind === "agent" ? actor.id : undefined,
+    byBareName: actor?.kind === "agent" ? actor.name : undefined,
     byHarness: actor?.kind === "agent" ? actor.vendor?.name : undefined,
     actor: actor?.kind === "person" ? actor.name : undefined,
     note: line?.text ?? "",
@@ -448,8 +458,14 @@ function resultCard(
   return {
     id: result.task.task_id,
     title: result.task.title,
-    agent: result.agent.name,
+    agent: agentName(
+      context.t,
+      result.agent.name,
+      result.agent.sponsor,
+      context.readerPersonId,
+    ),
     agentId: result.agent.id,
+    agentBareName: result.agent.name,
     harness: result.agent.vendor?.name,
     spaceId: result.space.id,
     href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
@@ -540,7 +556,7 @@ export async function attempt<T>(
 export async function readPersonalUpdates(context: HomeContext) {
   const { items } = await call(listInbox, {
     namespace: context.namespace,
-    limit: 20,
+    limit: getConfig().lists.rows,
   });
   return items.map((update) => {
     const activity = listUpdateActivity(update, context.nowMs);

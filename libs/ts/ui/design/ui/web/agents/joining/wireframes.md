@@ -14,6 +14,7 @@ data terms:
 Sign-in returns to this computer.
 
 Works only in Rowanfield.
+mcp.lorebay.example.com/rowanfield
 Can work in the spaces it joins and pass on your answers.
 Codex gets what it reads there and your Personal context, under Codex's terms ›
 
@@ -98,15 +99,20 @@ Stories in Storybook
 
 A tool whose sign-in names no org opens the consent page with one
 question above its rows: which namespace the tool works in, the person's
-own or an org they're in, as the CLI code page asks. The person picks one
-before Connect. The heading and "Works only in Acme." then name the one
-picked. A person who may act in one namespace alone gets no question.
+own or an org they're in. The picker gives each choice's name and MCP
+address without its scheme, so two orgs with the same name can be told apart.
+The person picks one before Connect. The heading and "Works only in Acme."
+then name the one picked, with its address below the permissions line.
+A person who may act in one namespace alone gets no question and still
+sees the address under its name.
 Without script, the page asks with a select and Review permissions, then
-names the one picked and shows where the tool posts.
+shows the reviewed organization and where the tool posts. Change
+returns to the picker. Connect is available after reviewing a choice.
 
 Stories in Storybook
 
 - Choose the org
+- Choose the org on a phone
 - Choose the namespace without script
 - Choose the namespace without script on a phone
 - Review permissions without script

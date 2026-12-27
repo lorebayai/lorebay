@@ -1,4 +1,4 @@
-export { CommentComposer } from "./comment-composer";
+export { CommentComposer, ReadOnlyCommentComposer } from "./comment-composer";
 export type {
   CommentComposerDraft,
   CommentComposerProps,

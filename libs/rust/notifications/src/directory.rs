@@ -4,7 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask};
+use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, TargetKind};
 use lorebay_messages::{AccountLanguage, Value};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -307,6 +307,9 @@ pub struct NotificationFacts {
     /// Current comment facts, read only for an authorized recipient.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
+    /// Current facts for a Reply or Relayed update, read only for its authorized recipient.
+    #[builder(default = None)]
+    pub decision: Option<Box<DecisionFacts>>,
     /// The ID and current name of the person of the update's agent; none once they are erased.
     /// A request's names already word its agent with the person, so its answer may omit this.
     #[builder(default = None)]
@@ -349,8 +352,11 @@ pub struct RequestFacts {
     /// The asker as this reader calls them: a name, or a phrase such as `qualified_agent` builds.
     pub provenance: Value,
     pub target_key: Option<String>,
-    /// None for a request with no target, which is named by its space alone.
+    /// The current title if the recipient may read it.
     pub target_title: Option<String>,
+    /// A target removed since the request was written.
+    #[builder(default = None)]
+    pub missing_target: Option<TargetKind>,
     /// The asker's own words; for an Achievement request, the wordings of the goal's checks.
     pub words: String,
     pub options: Vec<String>,
@@ -378,6 +384,29 @@ pub struct RelayDecision {
     pub space_id: Uuid,
     /// The decision, its target, time and provenance for this reader.
     pub text: RenderedText,
+}
+
+/// Authorized facts of a decision on a request or recorded in the reader’s name.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecisionFacts {
+    pub decider_id: Option<Uuid>,
+    pub decision: Option<String>,
+    pub request_kind: String,
+    pub target_key: Option<String>,
+    pub target_title: Option<String>,
+    pub words: Option<String>,
+    pub space_id: Option<Uuid>,
+    pub decided_at: Option<DateTime<Utc>>,
+    pub link: Option<Url>,
+    #[builder(default = None)]
+    pub agent_id: Option<Uuid>,
+    #[builder(default = None)]
+    pub vendor_name: Option<String>,
+    #[builder(default = None)]
+    pub option_label: Option<String>,
+    #[builder(default = false)]
+    pub voided: bool,
 }
 
 impl Debug for AccountEmailState {

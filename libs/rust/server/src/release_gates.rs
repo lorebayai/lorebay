@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, ACTIVITY_SURFACE, FEED_SURFACE, FIGURES_SURFACE, HOME_SURFACE,
-    OPENED_SIGNAL_SURFACE, OVERVIEW_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE,
-    SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE, STEP_UP_SURFACE,
-    SUGGESTIONS_SURFACE, UPLOADS_SURFACE,
+    OPENED_SIGNAL_SURFACE, OVERVIEW_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE,
+    RETURNED_FAILED_SURFACE, RICH_PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
+    SEEN_STATE_SURFACE, STEP_UP_SURFACE, SUGGESTIONS_SURFACE, UPLOADS_SURFACE,
 };
 use lorebay_types::{Released, Surface};
 
@@ -54,6 +54,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("social_sign_in"), true),
     (Surface("second_step"), true),
     (Surface("sign_in_security"), true),
+    (Surface("account_deletion"), true),
     (Surface("profile"), true),
     (Surface("appearance"), true),
     (Surface("single_key_shortcuts"), true),
@@ -87,6 +88,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (ACTIVITY_SURFACE, true),
     (SEEN_STATE_SURFACE, true),
     (FIGURES_SURFACE, true),
+    (RETURNED_FAILED_SURFACE, true),
     (HOME_SURFACE, true),
     (OVERVIEW_SURFACE, true),
     (SUGGESTIONS_SURFACE, true),

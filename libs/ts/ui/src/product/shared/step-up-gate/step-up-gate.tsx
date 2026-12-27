@@ -26,6 +26,7 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogTitle,
   DialogTrigger,
 } from "../../../primitives/dialog";
@@ -244,14 +245,21 @@ export function StepUpGate({
         {identity}
         <DialogTitle className={styles.title}>{title}</DialogTitle>
         {confirmed ? (
-          <div className={styles.confirmActions}>
-            <DialogClose data-keep-setting="" render={<Button />}>
+          <DialogFooter className={styles.confirmFooter}>
+            <DialogClose
+              data-keep-setting=""
+              render={<Button size="page-action" />}
+            >
               {confirmation.cancelLabel}
             </DialogClose>
-            <Button variant="danger" onClick={closeForConfirmation}>
+            <Button
+              size="page-action"
+              variant="danger"
+              onClick={closeForConfirmation}
+            >
               {confirmation.confirmLabel}
             </Button>
-          </div>
+          </DialogFooter>
         ) : (
           <>
             <DialogDescription

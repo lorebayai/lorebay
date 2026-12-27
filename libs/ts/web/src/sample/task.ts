@@ -197,6 +197,7 @@ const baseVariants = {
     headline: "Merged the discount rules into one rule.",
     why: "Quill says “Merged the discount rules into one rule.”",
     tone: "ok",
+    status: "delivered",
     word: "Done",
     facts: [
       scenes.waiting.facts[0] ?? {
@@ -217,6 +218,7 @@ const baseVariants = {
   "accepted-others": {
     ...scenes.review,
     viewer: "Miles Carter",
+    status: "accepted",
     word: "Accepted",
     tone: "ok",
     statusBy: "Elena Ortiz",
@@ -225,6 +227,7 @@ const baseVariants = {
     ask: undefined,
   },
   returned: returning,
+  "files-person-added": scenes.delivered,
   "files-returned": returning,
   "returned-other": { ...returning, viewer: "Elena Ortiz", ask: undefined },
   "ask-for-review": scenes.delivered,
@@ -400,6 +403,7 @@ Object.assign(variants, {
   "no-reviewer": {
     ...scenes.review,
     tone: "ok",
+    status: "delivered",
     word: "Done",
     why: "No reviewer yet",
     role: "viewer",
@@ -410,6 +414,7 @@ Object.assign(variants, {
   "already-answered": {
     ...scenes.waiting,
     tone: "live",
+    status: "working",
     word: "Working",
     why: "Send date confirmed",
     ask: undefined,
@@ -1169,14 +1174,14 @@ function baseTaskSample(
           ? "reviewers"
           : "ask",
     tab:
-      state === "file-open" || fileState
+      state === "file-open" || (!delivered && fileState)
         ? "files"
         : empty || state === "delivered-details" || state === "details-record"
           ? "details"
           : "result",
     initialDetails:
       state === "file-open" ||
-      Boolean(fileState) ||
+      (!delivered && Boolean(fileState)) ||
       state === "delivered-details" ||
       state === "details-record",
     initialTested:
@@ -1249,7 +1254,7 @@ function baseTaskSample(
           ? requested.slice(0, 1)
           : requested,
     files: (delivered
-      ? [summaryFile]
+      ? [summaryFile, ...records.filter(({ addedBy }) => addedBy !== undefined)]
       : ["failed", "canceled", "planned"].includes(scene.kind)
         ? []
         : records
@@ -1317,6 +1322,7 @@ function baseTaskSample(
                     {
                       author: "Harbor",
                       label: "Harbor asks you:",
+                      reviewLine: review.title,
                       words: review.title,
                     },
                   ],

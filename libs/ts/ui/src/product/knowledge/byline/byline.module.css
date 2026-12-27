@@ -78,7 +78,8 @@ button.identity:hover strong,
   min-inline-size: 0;
 }
 
-.approval {
+.approval,
+.putBack {
   inline-size: max-content;
   max-inline-size: 100%;
 }
@@ -214,7 +215,8 @@ button.identity:hover strong,
     }
   }
 
-  .approval {
+  .approval,
+  .putBack {
     grid-column: 1 / -1;
   }
 }

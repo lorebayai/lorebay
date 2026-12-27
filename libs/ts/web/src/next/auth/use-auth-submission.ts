@@ -31,7 +31,7 @@ export function useAuthSubmission<State extends AuthState<unknown, unknown>>(
   return { result, formAction, pending, onSubmit };
 }
 
-function stripCodeFromAddress() {
+export function stripCodeFromAddress() {
   // A soft entry still needs its code for the challenge document's GET.
   if (challengeDocumentPending()) return;
   const url = new URL(window.location.href);

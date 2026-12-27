@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use lorebay_core::{FilePreview, require_preview_browser};
 use lorebay_http::{ApiTime, RequestLanguage};
-use lorebay_messages::{Locale, Message, message};
+use lorebay_messages::{Locale, Message, Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -108,7 +108,7 @@ impl fmt::Debug for IssuedGrant {
 #[derive(Clone, Debug)]
 #[expect(
     clippy::large_enum_variant,
-    reason = "grant issue slots sit in a short-lived Vec of at most 100 items"
+    reason = "grant issue slots sit in a short-lived Vec of at most 500 items"
 )]
 pub enum IssueItem {
     Grant(IssuedGrant),
@@ -122,7 +122,6 @@ pub enum RenewItem {
     Renewed(DateTime<Utc>),
 }
 
-const MAX_GRANT_ITEMS: usize = 100;
 const PURPOSE_NOT_OFFERED_CODE: &str = "previews.purpose_not_offered";
 pub(crate) const GRANT_REFUSED_CODE: &str = "previews.grant_refused";
 
@@ -221,7 +220,7 @@ pub(crate) async fn issue<S: WebApiState>(
     ApiJson(body): ApiJson<Value>,
 ) -> Result<(HeaderMap, Json<IssueGrantsResponse>), ApiProblem> {
     require_preview_browser(state.library(), &caller).map_err(refusal)?;
-    let (requests, hints) = parse_issue_body(body)?;
+    let (requests, hints) = parse_issue_body(body, state.library().settings().core.filter_ids)?;
     let items = state
         .issue_preview_grants(&caller, &namespace, &requests, hints.as_ref())
         .await
@@ -263,14 +262,19 @@ pub(crate) async fn renew<S: WebApiState>(
     ApiJson(body): ApiJson<Value>,
 ) -> Result<(HeaderMap, Json<RenewGrantsResponse>), ApiProblem> {
     require_preview_browser(state.library(), &caller).map_err(refusal)?;
+    let filter_ids = state.library().settings().core.filter_ids;
     let body: RenewBody = serde_json::from_value(body)
         .ok()
-        .filter(|body: &RenewBody| !body.tokens.is_empty() && body.tokens.len() <= MAX_GRANT_ITEMS)
+        .filter(|body: &RenewBody| !body.tokens.is_empty() && body.tokens.len() <= filter_ids)
         .ok_or_else(|| {
             ApiProblem::invalid(
                 "tokens",
                 "invalid",
-                message!(messages, "web-api-preview-grants-tokens-range"),
+                message!(
+                    messages,
+                    "web-api-preview-grants-tokens-range",
+                    max = MessageValue::Count(i64::try_from(filter_ids).unwrap_or(i64::MAX))
+                ),
             )
         })?;
     let items = state
@@ -296,15 +300,22 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
 }
 
-fn parse_issue_body(body: Value) -> Result<(Vec<GrantRequest>, Option<ClientHints>), ApiProblem> {
+fn parse_issue_body(
+    body: Value,
+    filter_ids: usize,
+) -> Result<(Vec<GrantRequest>, Option<ClientHints>), ApiProblem> {
     let body: IssueBody = serde_json::from_value(body)
         .ok()
-        .filter(|body: &IssueBody| !body.items.is_empty() && body.items.len() <= MAX_GRANT_ITEMS)
+        .filter(|body: &IssueBody| !body.items.is_empty() && body.items.len() <= filter_ids)
         .ok_or_else(|| {
             ApiProblem::invalid(
                 "items",
                 "invalid",
-                message!(messages, "web-api-preview-grants-items-range"),
+                message!(
+                    messages,
+                    "web-api-preview-grants-items-range",
+                    max = MessageValue::Count(i64::try_from(filter_ids).unwrap_or(i64::MAX))
+                ),
             )
         })?;
     let mut requests = Vec::with_capacity(body.items.len());

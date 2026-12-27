@@ -1,3 +1,5 @@
+import { agentName } from "../../agent-name";
+import { relayProvenance } from "../../relay-provenance";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { formats } from "@lorebay/ui/format";
@@ -36,7 +38,10 @@ import {
   type Request,
   type Target,
 } from "../../views/spaces/requests/request";
-import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
+import {
+  channelWords,
+  goalOutcome,
+} from "../../views/spaces/requests/goal-outcome";
 import type { InboxDetail, InboxFocus, InboxScope } from "../actions/inbox";
 import type {
   InboxFilters,
@@ -248,11 +253,11 @@ function isAgentJoin(row: InboxRequest) {
   );
 }
 
-function shownTitle(t: Translate, row: InboxRequest) {
+function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   if (row.target) return row.target.title;
-  if (isAgentJoin(row)) return agentJoinName(t, row);
+  if (isAgentJoin(row)) return agentJoinName(t, row, reader);
   if (row.kind === "proposal")
-    return knowledgeProposalName(t, { ...row, target: null });
+    return knowledgeProposalName(t, { ...row, target: null }, reader);
   return undefined;
 }
 
@@ -285,7 +290,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(t, row) ?? "");
+              : (shownTitle(t, row, reader) ?? "");
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;
@@ -312,7 +317,7 @@ export function requestView(
   const askingPerson = row.asker.kind === "person";
   const askerLabel =
     reader && row.asker.kind === "agent" && row.asker.name
-      ? inboxAgentLabel(t, row.asker, reader)
+      ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : undefined;
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
@@ -325,7 +330,7 @@ export function requestView(
       : {
           spaceId: space?.id ?? "",
           section,
-          title: shownTitle(t, row) ?? "",
+          title: shownTitle(t, row, reader) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
         };
@@ -416,6 +421,7 @@ export function resolutionOutcome(
       you: Boolean(reader) && by?.id === reader,
       name: by?.name,
       reason: outcome,
+      showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
   const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
   const answer = resolution.outcome_bare
@@ -425,7 +431,7 @@ export function resolutionOutcome(
     verb,
     actor: resolution.by?.name,
     answer,
-    channel: resolution.channel,
+    channel: channelWords(t, resolution),
     message: resolution.by ? undefined : resolution.outcome,
   };
 }
@@ -497,16 +503,6 @@ function receiptReversal(target: NotMe | null | undefined) {
   };
 }
 
-function inboxAgentLabel(t: Translate, agent: InboxAgent, reader?: string) {
-  const sponsor = agent.sponsor;
-  return sponsor?.name && sponsor.id !== reader
-    ? t("web.catchUp.inbox.agentForPerson", {
-        agent: `\u2068${agent.name}\u2069`,
-        sponsor: `\u2068${sponsor.name}\u2069`,
-      })
-    : agent.name;
-}
-
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -519,7 +515,7 @@ export function requestRowActivity(
   const item = requestActivity(request, outcome);
   const asker =
     row.asker.kind === "agent" && row.asker.name
-      ? inboxAgentLabel(t, row.asker, reader)
+      ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : request.asker;
   item.spaceName = row.space?.name;
   if (row.task?.title) {
@@ -538,10 +534,16 @@ export function requestRowActivity(
     if (!outcome && row.asker.kind === "agent" && row.asker.name) {
       item.actor = asker;
       item.actorType = "agent";
+      item.actorInitial = Array.from(row.asker.name)[0];
     }
     return item;
   }
   const target = row.resolution.not_me;
+  const attribution = row.resolution.relay?.attribution ?? undefined;
+  const goalProvenance =
+    row.kind === "achievement" &&
+    attribution &&
+    relayProvenance(item.receipt.channel, attribution);
   const taken =
     target?.state === "voided" && !row.resolution.outcome_names_take_back
       ? t("web.catchUp.inbox.takenBackBy", {
@@ -553,14 +555,15 @@ export function requestRowActivity(
     actor: row.resolution.by?.name,
     actorIsYou: undefined,
     noteKind: undefined,
-    note: row.resolution.relay?.attribution ?? row.resolution.by?.name ?? "",
+    note: goalProvenance ? "" : (attribution ?? row.resolution.by?.name ?? ""),
+    state: goalProvenance ? [item.state, " · ", goalProvenance] : item.state,
     after: taken,
     minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,
     receipt: {
       ...item.receipt,
       reply: row.resolution.relay?.quote ?? undefined,
       replyBy: row.resolution.relay?.sponsor.name ?? row.resolution.by?.name,
-      attribution: row.resolution.relay?.attribution ?? undefined,
+      attribution,
       ...(canReverse ? receiptReversal(target) : {}),
     },
   };
@@ -578,12 +581,26 @@ export function canReverseUpdate({
   );
 }
 
+export function updateRowActivity(
+  update: InboxUpdate,
+  now: number,
+  t: Translate,
+  reader?: string,
+): Activity {
+  const item = listUpdateActivity(update, now);
+  if (!update.agent) return item;
+  const { name, sponsor } = update.agent;
+  const actor = agentName(t, name, sponsor, reader);
+  return { ...item, actor, by: actor, actorInitial: Array.from(name)[0] };
+}
+
 export function updateActivity(
   update: InboxUpdate,
   now: number,
   base: string,
   detail: Extract<InboxDetail, { kind: "update" }> | undefined,
   t: Translate,
+  reader?: string,
 ): Activity {
   const show = detail?.update;
   const nav = detail?.navigation;
@@ -609,7 +626,7 @@ export function updateActivity(
   };
   const action = show?.action;
   const href = action && link(action.url);
-  const baseActivity = listUpdateActivity(update, now);
+  const baseActivity = updateRowActivity(update, now, t, reader);
   return {
     ...baseActivity,
     text: show?.text ?? baseActivity.text,
@@ -710,7 +727,7 @@ export function inboxFilterChoices(
       label: t("web.catchUp.inbox.filterAgent"),
       options: [...agents].map(([value, agent]) => ({
         value,
-        label: inboxAgentLabel(t, agent, reader),
+        label: agentName(t, agent.name, agent.sponsor, reader),
       })),
     },
     ...(tab === "all"

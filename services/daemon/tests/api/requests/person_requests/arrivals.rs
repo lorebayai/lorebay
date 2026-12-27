@@ -396,6 +396,48 @@ async fn list_arrivals_gives_return_and_decline_with_reviewer_reason() {
 }
 
 #[tokio::test]
+async fn get_session_start_keeps_resumed_returns_in_tasks() {
+    let (server, owner, agent) = fixture().await;
+    session_start(&server, &agent, "sess-a").await;
+    let question = ask_question(&server, &agent, "sess-a", None, "alice").await;
+    let returned = create_task(&server, &agent, "team", "Returned work").await;
+    let declined = create_task(&server, &agent, "team", "Declined work").await;
+    finish_result(&server, &agent, &returned).await;
+    finish_result(&server, &agent, &declined).await;
+    return_result(&server, &owner, &returned).await;
+    decline_result(&server, &owner, &declined, &returned).await;
+    answer_question(&server, &owner, &question).await;
+    let args = json!({"session_id":"sess-a"});
+    let start = call(&server, &agent, "get_session_start", args.clone()).await;
+    assert_eq!(start["tasks"].as_array().unwrap().len(), 2, "{start}");
+    let items = start["arrived"]["items"].as_array().unwrap();
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item["kind"].as_str(), Some("return" | "decline")))
+    );
+    assert!(items.iter().any(|item| item["kind"] == "answer"), "{start}");
+    let repeated = call(&server, &agent, "get_session_start", args).await;
+    assert_eq!(repeated["tasks"], start["tasks"]);
+    let read = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":returned["task_id"],"session_id":"sess-a"}),
+    )
+    .await;
+    assert!(
+        read["arrived"]["items"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "{read}"
+    );
+    let later = session_start(&server, &agent, "sess-a").await;
+    assert_eq!(later["tasks"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn get_session_start_names_returned_and_declined_tasks_once() {
     let (server, owner, agent) = fixture().await;
     session_start(&server, &agent, "sess-a").await;
@@ -673,6 +715,88 @@ async fn cancel_task_delivers_cancellation_to_holding_session() {
         list_arrivals_mcp(&server, &agent, "sess-a", None).await["items"],
         json!([])
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn archive_cancellation_reaches_a_fresh_agent_session() {
+    let (server, owner, agent) = fixture().await;
+    let task = session_task(&server, &agent, "working").await;
+    post_json(
+        &server,
+        &owner,
+        &format!("{}/archive", namespace_space_path(server.space_id())),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    let ended = list_page(
+        &server,
+        &owner,
+        task_path(&task, "").trim_end_matches('/'),
+        &[],
+    )
+    .await;
+    assert_eq!(ended["state_reason"], "Team was archived");
+    let refusal = call_error(
+        &server,
+        &agent,
+        "list_tasks",
+        json!({"space_id":server.space_id(),"session_id":"fresh"}),
+    )
+    .await;
+    assert_eq!(refusal["code"], "space.archived");
+    let start = call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"session_id":"fresh"}),
+    )
+    .await;
+    let items = start["arrived"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["kind"], "cancellation");
+    assert_eq!(items[0]["task_id"], task["task_id"]);
+    assert!(
+        items[0]["words"]
+            .as_str()
+            .unwrap()
+            .ends_with("Team was archived")
+    );
+    let next = list_arrivals_mcp(&server, &agent, "another", None).await;
+    assert_eq!(next["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn archive_cancellation_requires_current_sponsor_membership() {
+    let (server, owner, _) = fixture().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob helper").await;
+    session_task(&server, &agent, "working").await;
+    let space = namespace_space_path(server.space_id());
+    post_json(
+        &server,
+        &owner,
+        &format!("{space}/archive"),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    let pending = list_arrivals_mcp(&server, &agent, "working", None).await;
+    assert_eq!(pending["items"][0]["kind"], "cancellation");
+    post_json(
+        &server,
+        &owner,
+        &format!("{space}/restore"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+    space_member(&server, &owner, Method::DELETE, "").await;
+    let items = list_arrivals_mcp(&server, &agent, "fresh", None).await;
+    assert_eq!(items["items"], json!([]));
     server.stop().await;
 }
 

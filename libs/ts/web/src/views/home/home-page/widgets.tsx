@@ -351,7 +351,8 @@ function AgentFace({
   asks?: boolean;
 }) {
   const t = useTranslations();
-  const name = request.who ?? request.asker;
+  const bareName = request.who ?? request.asker;
+  const name = request.who ?? request.askerLabel ?? request.asker;
   const harness = request.who ? undefined : request.askerHarness;
   const speaker = (
     <>
@@ -359,7 +360,11 @@ function AgentFace({
       {harness && (
         <>
           {" "}
-          <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
+          <HarnessLogo
+            harness={harness}
+            namedBy={bareName}
+            presentation="nested"
+          />
         </>
       )}
     </>
@@ -369,7 +374,7 @@ function AgentFace({
       <Tile
         size={compact ? "xs" : "sm"}
         tone={widgetTint[actor?.tint ?? 1]}
-        letter={Array.from(name)[0] ?? ""}
+        letter={Array.from(bareName)[0] ?? ""}
       />
       <span>
         {asks
@@ -685,7 +690,7 @@ export function QuestionContext({
       {request.meanwhile && (
         <p>
           {t.rich("web.home.widgets.meanwhile", {
-            asker: request.asker,
+            asker: request.askerLabel ?? request.asker,
             text: request.meanwhile,
             askerMark: (chunks) => <bdi>{chunks}</bdi>,
             textMark: (chunks) => <bdi>{chunks}</bdi>,

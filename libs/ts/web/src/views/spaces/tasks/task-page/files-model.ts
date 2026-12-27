@@ -10,6 +10,7 @@ import {
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
+import { fileAttribution } from "../../files/file-attribution";
 
 type FileGroup = "review" | "support" | "links";
 type FileMark = "Checked" | "Returned" | "Accepted";
@@ -44,6 +45,7 @@ export type FileRecord = {
   newerCopy?: { number: number; href: string };
   versionOne?: string;
   summary: string;
+  addedBy?: string;
   place?: string;
   mark?: FileMark;
   hiddenRun?: { label: string; words: string };
@@ -146,6 +148,10 @@ export function fileWarning(t: Translate, file: FileRecord) {
   )
     return t("web.tasks.taskPage.notScannedForSecrets");
   return undefined;
+}
+
+export function fileSummary(t: Translate, file: FileRecord) {
+  return fileAttribution(t, file.addedBy) ?? file.summary;
 }
 
 export function atVersion(file: FileRecord, version: number): FileRecord {

@@ -181,6 +181,7 @@ async function SpaceFrontPage({
             key={viewStateKey(page.namespace.id, page.space.id, asked.ref)}
             variant="drawer"
             model={asked.model}
+            closed={page.closed}
             failure={asked.failure}
             navigation={navigation}
             // The row was drawn again on the way here, so focus returns to it by address.
@@ -217,7 +218,6 @@ async function SpaceFrontPage({
 
 export default withAreas(
   [
-    "web.agents",
     "ui.charts",
     "web.connectAi",
     "ui.diffView",
@@ -225,6 +225,8 @@ export default withAreas(
     "ui.homeWidgets",
     "ui.goals",
     "web.knowledge",
+    "web.requestPages",
+    "web.requestReview",
     "requests",
     "spaceOverview",
     "spaces",

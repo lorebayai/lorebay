@@ -89,9 +89,16 @@ pub(super) fn format_handoff(
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
     let words = if shared {
-        generic_request_notice(
-            &address,
-            crate::PersonRequestStatus::try_from(request.status.as_str())?,
+        let status = crate::PersonRequestStatus::try_from(request.status.as_str())?;
+        address.as_deref().map_or_else(
+            || {
+                if status == crate::PersonRequestStatus::Pending {
+                    "A request is waiting".to_owned()
+                } else {
+                    "A request has ended".to_owned()
+                }
+            },
+            |address| generic_request_notice(address, status),
         )
     } else {
         passing_words(
@@ -108,7 +115,7 @@ pub(super) fn format_handoff(
             .request_id(Some(request.id.to_string()))
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
-            .address(Some(address))
+            .address(address)
             .short_link(private_short_link(lookups, request))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
@@ -127,26 +134,13 @@ pub(super) fn request_name(request: &space_person_request::Model) -> Option<Stri
     Some(format!("\u{201c}{words}\u{201d}"))
 }
 
-/// Why a request was withdrawn, as a sentence's end; none where its asker withdrew it.
+/// Why a request was withdrawn; none where its asker withdrew it.
 pub(super) fn withdrawal_reason(
     request: &space_person_request::Model,
     catalogs: &lorebay_messages::Catalogs,
-    task_key: Option<&str>,
-) -> Option<String> {
-    let cause = request.cause.as_deref()?;
-    let reason = match StoredReason::request(request) {
-        Some(reason) => reason.message(catalogs).english(),
-        None if cause == "task_ended" => {
-            task_key.map_or_else(|| "task ended".to_owned(), |task| format!("{task} ended"))
-        }
-        None => cause.replace('_', " "),
-    };
-    let stop = if reason.ends_with(['.', '!', '?']) {
-        ""
-    } else {
-        "."
-    };
-    Some(format!("{reason}{stop}"))
+) -> Option<lorebay_messages::Message> {
+    request.cause.as_ref()?;
+    StoredReason::request(request).map(|reason| reason.message(catalogs))
 }
 
 pub(super) fn format_withdrawal(
@@ -161,13 +155,22 @@ pub(super) fn format_withdrawal(
     let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared {
-        format!("A request was withdrawn · open in Lorebay: {address}")
+        address.as_deref().map_or_else(
+            || "A request was withdrawn".to_owned(),
+            |address| format!("A request was withdrawn · open in Lorebay: {address}"),
+        )
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
-        let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
-        let reason = withdrawal_reason(request, &lookups.settings.catalogs, task_key.as_deref())?;
-        format!("{label} was withdrawn: {reason}")
+        let reason = withdrawal_reason(request, &lookups.settings.catalogs)
+            .map(|reason| reason.english())
+            .or_else(|| request.cause.as_ref().map(|cause| cause.replace('_', " ")))?;
+        let stop = if reason.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        format!("{label} was withdrawn: {reason}{stop}")
     };
     Some(
         ArrivalItem::builder()
@@ -176,7 +179,7 @@ pub(super) fn format_withdrawal(
             .request_id(Some(request.id.to_string()))
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
-            .address(Some(address))
+            .address(address)
             .short_link(private_short_link(lookups, request))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
@@ -200,7 +203,10 @@ pub(super) fn format_taken_back(
     let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared {
-        format!("A decision was taken back · open in Lorebay: {address}")
+        address.as_deref().map_or_else(
+            || "A decision was taken back".to_owned(),
+            |address| format!("A decision was taken back · open in Lorebay: {address}"),
+        )
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
@@ -215,7 +221,7 @@ pub(super) fn format_taken_back(
             .request_id(Some(request.id.to_string()))
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
-            .address(Some(address))
+            .address(address)
             .short_link(private_short_link(lookups, request))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
@@ -268,7 +274,10 @@ pub(super) fn format_answer(
     let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared {
-        format!("A request was decided · open in Lorebay: {address}")
+        address.as_deref().map_or_else(
+            || "A request was decided".to_owned(),
+            |address| format!("A request was decided · open in Lorebay: {address}"),
+        )
     } else {
         answer_words(row, request, lookups)
     };
@@ -279,7 +288,7 @@ pub(super) fn format_answer(
             .request_id(Some(request.id.to_string()))
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
-            .address(Some(address))
+            .address(address)
             .short_link(private_short_link(lookups, request))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
@@ -1008,22 +1017,21 @@ fn request_web_address(
     lookups: &ArrivalLookups<'_>,
     request: &space_person_request::Model,
     key: Option<&str>,
-) -> String {
+) -> Option<String> {
     let words = lookups.words_input;
-    if request.space_id.is_none() {
+    let Some(space_id) = request.space_id else {
         let inbox = inbox_destination(&words.host, &words.namespace_id);
-        return inbox_with_request(&inbox, request.id);
-    }
-    if let (Some(space_id), Some(key)) = (request.space_id, key)
-        && let Some(slug) = lookups.space_slugs.get(&space_id)
-    {
-        return format!(
+        return Some(inbox_with_request(&inbox, request.id));
+    };
+    let slug = lookups.space_slugs.get(&space_id)?;
+    Some(match key {
+        Some(key) => format!(
             "{}/requests/{}",
             space_address(&words.host, &words.namespace, slug),
             key
-        );
-    }
-    inbox_destination(&words.host, &words.namespace_id)
+        ),
+        None => inbox_destination(&words.host, &words.namespace_id),
+    })
 }
 
 fn task_web_address(lookups: &ArrivalLookups<'_>, space_id: Uuid, key: &str) -> String {

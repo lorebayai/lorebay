@@ -27,9 +27,10 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState,
-    RequestAudience, ServerWordsInput, Write,
+    RequestAudience, ServerWordsInput, Write, read_roles_in_spaces,
 };
 
+use super::agent_departure::SPACE_ARCHIVED_REASON;
 use super::agent_names::{agent_names, agent_names_for_caller};
 use super::agent_only;
 use super::agent_waiting::{
@@ -105,6 +106,10 @@ pub struct ArrivalsList {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub news: Option<SpaceNews>,
+    /// The agent's last-space departure reason, where the endpoint asks for it.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +191,17 @@ impl NewArrival {
             captured_target: target_session,
             version: None,
             created_at,
+        }
+    }
+
+    pub(super) fn archive_cancellation(
+        (space, agent): (Uuid, Uuid),
+        task_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            source_id: Some(space),
+            ..Self::cancellation((space, agent), task_id, None, None, created_at)
         }
     }
 
@@ -602,7 +618,7 @@ enum ArrivalDelivery {
 struct RenderedArrivals {
     items: Vec<ArrivalItem>,
     max_seq: Option<i64>,
-    session_row_ids: Vec<Uuid>,
+    acknowledge_ids: Vec<Uuid>,
 }
 
 struct ArrivalContext {
@@ -614,6 +630,7 @@ struct ArrivalContext {
     allowed_agent_spaces: HashSet<Uuid>,
     join_answer_spaces: HashSet<Uuid>,
     withdrawal_spaces: HashSet<Uuid>,
+    archive_cancellation_spaces: HashSet<Uuid>,
     eligible_sponsor_spaces: HashSet<Uuid>,
     readable_waiting_spaces: HashSet<Uuid>,
 }
@@ -668,19 +685,19 @@ async fn read_session_arrivals(
             }
             // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
             let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
-            let mut rows = repo.lock_session_rows(key, bounds).await?;
+            let mut rows = repo.lock_delivery_rows(key, bounds).await?;
             rows.extend(
                 repo.audience_rows(key, person_id, bounds, ack.request_floor_seq)
                     .await?,
             );
-            rows.sort_by_key(|row| row.seq);
+            let named_seq = omit_start_named(&mut rows, ack.start_named.as_ref(), delivery)?;
             let rendered =
                 render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
             if matches!(delivery, ArrivalDelivery::Ordinary)
-                && let Some(seq) = rendered.max_seq
+                && let Some(seq) = rendered.max_seq.max(named_seq)
             {
                 ack = repo.advance_ack(ack, seq, now).await?;
-                repo.acknowledge_ids(key, &rendered.session_row_ids).await?;
+                repo.acknowledge_ids(key, &rendered.acknowledge_ids).await?;
             }
             write.finish_without_record();
             Ok::<_, PersonRequestError>((rendered.items, ack, began))
@@ -694,7 +711,33 @@ async fn read_session_arrivals(
         Some(moment) => Box::pin(answer_space_news(state, caller, &ack, (moment, began))).await,
         None => None,
     };
-    Ok(ArrivalsList { items, news })
+    Ok(ArrivalsList {
+        items,
+        news,
+        notice: None,
+    })
+}
+
+fn omit_start_named(
+    rows: &mut Vec<agent_arrival::Model>,
+    named: Option<&serde_json::Value>,
+    delivery: ArrivalDelivery,
+) -> Result<Option<i64>, PersonRequestError> {
+    rows.sort_by_key(|row| row.seq);
+    let named = named.filter(|_| matches!(delivery, ArrivalDelivery::Ordinary));
+    let Some(named) = named else { return Ok(None) };
+    let named: HashSet<Uuid> =
+        serde_json::from_value(named.clone()).map_err(anyhow::Error::from)?;
+    let mut max_seq = None;
+    rows.retain(|row| {
+        if named.contains(&row.id) {
+            max_seq = max_seq.max(Some(row.seq));
+            false
+        } else {
+            true
+        }
+    });
+    Ok(max_seq)
 }
 
 /// An answer that isn't a start shows that the agent read what its last MCP start named.
@@ -778,14 +821,14 @@ async fn acknowledge_session(
     ack: AckModel,
     now: DateTimeWithTimeZone,
 ) -> Result<AckModel, DbErr> {
-    let Some(seq) = repo.resolve_seen(key, person, id).await? else {
+    let Some(seen) = repo.resolve_seen(key, person, id).await? else {
         return Ok(ack);
     };
-    if seq <= ack.seen_seq {
+    if seen.seq <= ack.seen_seq && !is_archive_cancellation(&seen) {
         return Ok(ack);
     }
-    let ack = repo.advance_ack(ack, seq, now).await?;
-    repo.acknowledge_session_upto(key, seq).await?;
+    repo.acknowledge_upto(key, (ack.seen_seq, seen.seq)).await?;
+    let ack = repo.advance_ack(ack, seen.seq, now).await?;
     Ok(ack)
 }
 
@@ -822,7 +865,7 @@ async fn render_rows(
         return Ok(RenderedArrivals {
             items: Vec::new(),
             max_seq: None,
-            session_row_ids: Vec::new(),
+            acknowledge_ids: Vec::new(),
         });
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
@@ -834,7 +877,7 @@ async fn render_rows(
         return Ok(RenderedArrivals {
             items: Vec::new(),
             max_seq: None,
-            session_row_ids: Vec::new(),
+            acknowledge_ids: Vec::new(),
         });
     }
     lookups.projected_requests = load_projected_requests(
@@ -923,6 +966,8 @@ async fn load_context(
         .collect();
     let spaces =
         load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
+    let archive_spaces =
+        archive_cancellation_spaces(tx, caller, person_id, (rows, &spaces)).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
         .connection(tx)
@@ -942,9 +987,33 @@ async fn load_context(
         allowed_agent_spaces: spaces.active,
         join_answer_spaces: spaces.join_answer,
         withdrawal_spaces: spaces.withdrawal,
+        archive_cancellation_spaces: archive_spaces,
         eligible_sponsor_spaces: eligible.into_iter().collect(),
         readable_waiting_spaces: readable.into_iter().collect(),
     })
+}
+
+fn is_archive_cancellation(row: &agent_arrival::Model) -> bool {
+    row.kind == "cancellation" && row.source_id.is_some() && row.source_id == row.space_id
+}
+
+async fn archive_cancellation_spaces(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    person_id: Uuid,
+    (rows, spaces): (&[agent_arrival::Model], &AgentArrivalSpaces),
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    let candidates: Vec<_> = rows
+        .iter()
+        .filter(|row| is_archive_cancellation(row))
+        .filter_map(|row| row.space_id)
+        .filter(|space| spaces.withdrawal.contains(space))
+        .collect();
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    Ok(read_roles_in_spaces(tx, tenant, person_id, &candidates)
+        .await?
+        .into_keys()
+        .collect())
 }
 
 /// The agent's spaces its policy lets it read, by what each still tells it.
@@ -952,7 +1021,7 @@ async fn load_context(
 struct AgentArrivalSpaces {
     active: HashSet<Uuid>,
     join_answer: HashSet<Uuid>,
-    /// Every membership, since a space the agent has lost still tells it of a withdrawal.
+    /// Memberships that may still receive withdrawals and archive cancellations after departure.
     withdrawal: HashSet<Uuid>,
 }
 
@@ -1037,7 +1106,8 @@ async fn load_lookups(
     let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
     let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
-    let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
+    let space_slugs =
+        load_space_slugs((tx, &caller.tenant_id), context, rows, (&requests, &tasks)).await?;
     let names = load_people_names(
         tx,
         &caller.tenant_id,
@@ -1438,7 +1508,7 @@ async fn load_projected_requests(
         &caller.tenant_id,
         Some(caller),
         &readable_rows,
-        (RequestProjectionMode::Summary, context.now),
+        (RequestProjectionMode::ActiveAgentSummary, context.now),
     )
     .await?
     .into_iter()
@@ -1540,23 +1610,28 @@ async fn load_pending_approvals(
 }
 
 async fn load_space_slugs(
-    tx: &DatabaseTransaction,
+    (tx, tenant): (&DatabaseTransaction, &str),
+    context: &ArrivalContext,
     rows: &[agent_arrival::Model],
-    requests: &HashMap<Uuid, space_person_request::Model>,
-    tasks: &HashMap<Uuid, space_task::Model>,
+    (requests, tasks): (
+        &HashMap<Uuid, space_person_request::Model>,
+        &HashMap<Uuid, space_task::Model>,
+    ),
 ) -> Result<HashMap<Uuid, String>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter_map(|row| row.space_id)
         .chain(requests.values().filter_map(|req| req.space_id))
         .chain(tasks.values().map(|task| task.space_id))
+        .filter(|id| context.allowed_agent_spaces.contains(id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let tenant = require_stored_id(tenant)?;
     Ok(SpaceSlugRepository::builder()
         .connection(tx)
         .build()
-        .current_of(&ids)
+        .current_of_agent_active(&ids, (tenant, context.person_id, context.agent_id))
         .await?
         .into_iter()
         .map(|slug| (slug.space_id, slug.slug))
@@ -1633,6 +1708,20 @@ fn row_reaches_caller(
 ) -> bool {
     if row.kind == "request" {
         return request_row_reaches_caller(context, lookups, row, latest_request_seq);
+    }
+    if is_archive_cancellation(row) {
+        return row.agent_id == Some(context.agent_id)
+            && row
+                .space_id
+                .is_some_and(|id| context.archive_cancellation_spaces.contains(&id))
+            && row
+                .task_id
+                .and_then(|id| lookups.tasks.get(&id))
+                .is_some_and(|task| {
+                    Some(task.space_id) == row.space_id
+                        && task.state_reason_code.as_deref() == Some(SPACE_ARCHIVED_REASON)
+                        && task.ended_at == Some(row.created_at)
+                });
     }
     if row
         .space_id
@@ -1717,7 +1806,7 @@ fn space_reaches_non_request(
     row: &agent_arrival::Model,
     space: Uuid,
 ) -> bool {
-    if context.allowed_agent_spaces.contains(&space) {
+    if lookups.space_slugs.contains_key(&space) {
         return true;
     }
     if row.agent_id != Some(context.agent_id) {
@@ -1818,7 +1907,7 @@ fn assemble_items(
     let mut unreadable_count = 0_u64;
     let mut last_unreadable: Option<agent_arrival::Model> = None;
     let mut ordered: Vec<(i64, ArrivalItem)> = Vec::new();
-    let mut session_row_ids = Vec::new();
+    let mut acknowledge_ids = Vec::new();
     for row in filtered {
         if row.kind == "request" {
             if let Some((seq, item)) = render_request_row(context, lookups, &row) {
@@ -1830,8 +1919,8 @@ fn assemble_items(
             continue;
         }
         if let Some(item) = render_agent_row(&row, &format_lookups)? {
-            if row.route == "session" {
-                session_row_ids.push(row.id);
+            if row.route == "session" || is_archive_cancellation(&row) {
+                acknowledge_ids.push(row.id);
             }
             ordered.push((row.seq, item));
         }
@@ -1845,7 +1934,7 @@ fn assemble_items(
     Ok(RenderedArrivals {
         items,
         max_seq,
-        session_row_ids,
+        acknowledge_ids,
     })
 }
 

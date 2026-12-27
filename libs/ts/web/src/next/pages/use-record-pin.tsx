@@ -2,10 +2,23 @@
 
 import { useTranslations } from "#translator";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
-import { createToaster, ToastRegion } from "@lorebay/ui/toast";
+import {
+  createToaster,
+  LongToastDuration,
+  ToastRegion,
+} from "@lorebay/ui/toast";
 import { useRouter } from "next/navigation";
-import { useOptimistic, useState, useTransition } from "react";
+import {
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
+import type { WritesClosed } from "../../api/space-settings";
 import type { RecordPinState } from "../../server/record-pin-read";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { refreshPage } from "../../shell/navigation";
@@ -16,8 +29,7 @@ import { networkResult } from "./network-result";
 export type RecordPinSpace = {
   name?: string | null;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
-  archived: boolean;
-  held: boolean;
+  closed?: WritesClosed;
 };
 
 export type RecordPinTarget = {
@@ -46,13 +58,31 @@ export function useRecordPin({
   const [optimisticPin, setOptimisticPin] = useOptimistic(serverPin);
   const [, startPin] = useTransition();
   const pinFeedback = usePinUndoFeedback();
-  const [pinErrorToaster] = useState(() => createToaster({ duration: 10_000 }));
+  const longToastDuration = useContext(LongToastDuration);
+  const [pinErrorToaster] = useState(() =>
+    createToaster({ duration: longToastDuration }),
+  );
   const activePin =
     record && optimisticPin?.recordId === record.id ? optimisticPin : undefined;
   const canPin =
-    (space.role === "owner" || space.role === "admin") &&
-    !space.archived &&
-    !space.held;
+    (space.role === "owner" || space.role === "admin") && !space.closed;
+  const writableRecord = useRef<string>(undefined);
+  const undoKey = record && `${record.kind ?? "record"}:${record.id}`;
+  const dismissUndo = useEffectEvent((key: string) =>
+    pinFeedback?.dismiss(key),
+  );
+  useLayoutEffect(() => {
+    if (!undoKey) return;
+    if (!canPin) {
+      dismissUndo(undoKey);
+      return;
+    }
+    writableRecord.current = undoKey;
+    return () => {
+      writableRecord.current = undefined;
+      dismissUndo(undoKey);
+    };
+  }, [canPin, undoKey]);
   const displayedPin: RecordPinState | undefined = activePin
     ? activePin.pinned && activePin.version === record?.version
       ? activePin
@@ -65,6 +95,8 @@ export function useRecordPin({
     intent?: "undo",
     restore?: { place?: number; version?: number; by?: string },
   ) => {
+    const key = `${target.kind ?? "record"}:${target.id}`;
+    if (writableRecord.current !== key) return;
     const place =
       next && intent === "undo"
         ? restore?.place
@@ -81,7 +113,6 @@ export function useRecordPin({
       activePin?.pinned && activePin.recordId === target.id
         ? activePin.place
         : undefined;
-    const key = `${target.kind ?? "record"}:${target.id}`;
     const spaceName = space.name ?? "";
     const pinnedText = (translate: typeof t) =>
       translate("web.shell.recordPin.pinned", {
@@ -140,7 +171,7 @@ export function useRecordPin({
       }
       if (next) {
         pinFeedback?.pinned(key, pinnedText);
-      } else {
+      } else if (writableRecord.current === key) {
         const undoBy =
           activePin?.pinned && activePin.recordId === target.id
             ? activePin.by

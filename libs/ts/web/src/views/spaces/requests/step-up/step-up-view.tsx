@@ -53,7 +53,6 @@ import { ResultVerdictActions } from "../waiting-on-you/result-verdict";
 import {
   Evidence,
   goalProofAccessKey,
-  PersonMark,
   Provenance,
   TargetLink,
 } from "./evidence";
@@ -174,7 +173,6 @@ export function Frame({
 }
 
 export function InboxLink({
-  words = { back: "Back to Inbox" },
   href,
   phone,
   onNavigate,
@@ -182,8 +180,8 @@ export function InboxLink({
   href?: string;
   phone?: boolean;
   onNavigate?: (href: string) => void;
-  words?: { back: string };
 }) {
+  const t = useTranslations();
   if (!href) return null;
   return (
     <div className={css.inboxLink}>
@@ -196,17 +194,22 @@ export function InboxLink({
           followRouteLink(event, href, onNavigate);
         }}
       >
-        {words.back}
+        {t("web.requestReview.shared.backToInbox")}
       </Button>
     </div>
   );
 }
 
 function Loading() {
+  const t = useTranslations();
   return (
     <main aria-busy className={css.loadingPage}>
-      <VisuallyHidden render={<h1 />}>Loading the request…</VisuallyHidden>
-      <VisuallyHidden role="status">Loading the request…</VisuallyHidden>
+      <VisuallyHidden render={<h1 />}>
+        {t("web.requestPages.stepUpView.loading")}
+      </VisuallyHidden>
+      <VisuallyHidden role="status">
+        {t("web.requestPages.stepUpView.loading")}
+      </VisuallyHidden>
       <Card className={css.loading} aria-hidden="true">
         <Skeleton className={css.loadingTitle} />
         <div className={css.loadingByline}>
@@ -222,18 +225,17 @@ function Loading() {
 }
 
 export function Receipt({
-  words = { by: (name: string) => `by ${name}` },
   receipt,
   focusWhenOpened,
   live,
   tone = "success",
 }: {
   receipt: StepUpReceipt;
-  words?: { by: (name: string) => string };
   focusWhenOpened?: RefObject<boolean>;
   live?: boolean;
   tone?: "success" | "info";
 }) {
+  const t = useTranslations();
   const notice = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (focusWhenOpened?.current) notice.current?.focus();
@@ -249,8 +251,13 @@ export function Receipt({
         <p>
           {receipt.actor && (
             <>
-              {words.by(receipt.actor.name)}
-              {receipt.channel ? ` ${receipt.channel}` : ""} ·{" "}
+              {t.rich("web.requestReview.shared.by", {
+                name: receipt.actor.name,
+                hasChannel: receipt.channel ? "yes" : "no",
+                channel: receipt.channel ?? "",
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+              {" · "}
             </>
           )}
           <time dateTime={receipt.dateTime}>{receipt.time}</time>
@@ -262,35 +269,18 @@ export function Receipt({
 }
 
 function reasonFor(t: Translate, request: DecisionRequest): DecisionReason {
-  const fallback: Omit<DecisionReason, "submit"> = {
-    label: "Why decline?",
-    variant: "optional",
-    options: [],
+  const { kind } = request.subject;
+  const submitKind = kind === "goal-change" ? "goalChange" : kind;
+  const label = t("web.requestPages.stepUpView.reasonLabel", { kind });
+  const submit = t("web.requestPages.stepUpView.reasonSubmit", {
+    kind: submitKind,
+  });
+  return {
+    label,
+    variant: kind === "goal" ? "required" : "optional",
+    options: kind === "rule" ? declineKnowledge(t) : [],
+    submit,
   };
-  switch (request.subject.kind) {
-    case "goal":
-      return {
-        label: "What remains?",
-        variant: "required",
-        options: [],
-        submit: "Keep goal open",
-      };
-    case "goal-change":
-      return { ...fallback, submit: "Decline goal change" };
-    case "rule":
-      return {
-        label: "Note",
-        variant: "optional",
-        options: declineKnowledge(t),
-        submit: "Decline Rule change",
-      };
-    case "gate":
-      return { ...fallback, submit: "Decline payment" };
-    case "removal":
-      return { ...fallback, submit: "Decline removal" };
-    case "result":
-      return { ...fallback, submit: "Decline result" };
-  }
 }
 
 function DecisionScreen({
@@ -419,11 +409,11 @@ function DecisionScreen({
     subject.kind === "goal"
       ? claimedChecks(subject.preview).length - passes.length
       : 0;
-  const [refusal, setRefusal] = useState<string>();
+  const [refusal, setRefusal] = useState(false);
   const title = receipt
     ? submitted
       ? subject.title
-      : "Already decided"
+      : t("web.requestPages.stepUpView.alreadyDecided")
     : form === "decline" && "declineTitle" in subject
       ? subject.declineTitle
       : form === "changes" && subject.kind === "result"
@@ -431,13 +421,16 @@ function DecisionScreen({
         : subject.title;
   const consequence =
     form === "changes"
-      ? `${request.asker.name} gets your reason. The task is Returned.`
+      ? t.rich("web.requestPages.stepUpView.changesConsequence", {
+          name: request.asker.name,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        })
       : form === "decline" && subject.kind === "result"
-        ? "The task stays Done and leaves To review."
+        ? t("web.requestPages.stepUpView.declineResultConsequence")
         : form ||
             (subject.kind === "goal" && subject.preview.effects.length > 0)
           ? undefined
-          : subject.consequence;
+          : isolateValues(subject.consequence);
 
   const focusOnOpen = !!onBackToTask;
   useLayoutEffect(() => {
@@ -468,9 +461,7 @@ function DecisionScreen({
           )
         : undefined;
     if (subject.kind === "result" && action === "declined" && !decline) {
-      setRefusal(
-        "Choose a reason and enter another task in this space for a duplicate.",
-      );
+      setRefusal(true);
       return;
     }
     const intent: StepUpDecision = {
@@ -540,18 +531,25 @@ function DecisionScreen({
       />
       {!online && canDecide && !receipt && (
         <OfflineNotice onRetry={onRecovery}>
-          Reconnect to decide on this request.
+          {t("web.requestPages.stepUpView.offlineDecide")}
         </OfflineNotice>
       )}
       {request.claim && (
         <figure className={css.claim}>
-          <figcaption>{request.asker.name}’s claim</figcaption>
+          <figcaption>
+            {t("web.requestPages.stepUpView.claim", {
+              name: `\u2068${request.asker.name}\u2069`,
+            })}
+          </figcaption>
           <blockquote>
             <q dir="auto">{isolateValues(request.claim)}</q>
           </blockquote>
         </figure>
       )}
-      <section className={css.evidence} aria-label="What you’re deciding">
+      <section
+        className={css.evidence}
+        aria-label={t("web.requestPages.stepUpView.decidingLabel")}
+      >
         <Evidence
           request={request}
           phone={phone}
@@ -580,18 +578,18 @@ function DecisionScreen({
           />
         </>
       ) : !(canDecide && (mayConfirm || mayReturn || mayDecline)) ? (
-        <p className={css.next}>This request is read-only.</p>
+        <p className={css.next}>{t("web.requestPages.stepUpView.readOnly")}</p>
       ) : (
         <>
           <GoalDecisionNotice outcome={goalSubmission?.outcome} />
           {refusal && (
             <Notice tone="danger" role="alert">
-              {refusal}
+              {t("web.requestPages.stepUpView.duplicateRefusal")}
             </Notice>
           )}
           {consequence && (
             <p className={css.next} dir="auto">
-              {isolateValues(consequence)}
+              {consequence}
             </p>
           )}
           {subject.kind === "result" ? (
@@ -658,8 +656,12 @@ function DecisionScreen({
                     decide("confirm");
                   }}
                 >
-                  {subject.confirm}
-                  {outstanding > 0 && ` · ${String(outstanding)} to check`}
+                  {outstanding > 0
+                    ? t("web.requestPages.stepUpView.confirmToCheck", {
+                        label: subject.confirm,
+                        count: outstanding,
+                      })
+                    : subject.confirm}
                 </Button>
               )}
               {mayDecline && (
@@ -672,7 +674,11 @@ function DecisionScreen({
                     setForm("decline");
                   }}
                 >
-                  {subject.kind === "goal" ? "Not yet…" : "Decline…"}
+                  {t(
+                    subject.kind === "goal"
+                      ? "web.requestPages.stepUpView.notYet"
+                      : "web.requestPages.stepUpView.decline",
+                  )}
                 </Button>
               )}
             </div>
@@ -687,7 +693,7 @@ function DecisionScreen({
             leadingIcon={ArrowLeft}
             onClick={onBackToTask}
           >
-            Back to task
+            {t("web.requestPages.stepUpView.backToTask")}
           </Button>
         </div>
       )}
@@ -754,7 +760,7 @@ function OwnAgentScreen({
           </div>
           {!online && canDecide && open && (
             <OfflineNotice onRetry={onRecovery}>
-              Reconnect to decide on this request.
+              {t("web.requestPages.stepUpView.offlineDecide")}
             </OfflineNotice>
           )}
         </div>
@@ -770,7 +776,9 @@ function OwnAgentScreen({
             receipt ? (
               <Receipt receipt={receipt} live />
             ) : !canDecide ? (
-              <p className={css.next}>This request is read-only.</p>
+              <p className={css.next}>
+                {t("web.requestPages.stepUpView.readOnly")}
+              </p>
             ) : undefined
           }
           disabled={disabled}
@@ -801,7 +809,7 @@ function OwnAgentScreen({
               followRouteLink(event, inboxHref, navigation.onNavigate);
             }}
           >
-            Back to Inbox
+            {t("web.requestReview.shared.backToInbox")}
           </Button>
         )}
       </div>
@@ -862,41 +870,55 @@ function RelayScreen({
       <Provenance request={question} navigation={navigation} />
       {!online && canDecide && state !== "answered" && (
         <OfflineNotice onRetry={onRecovery}>
-          Reconnect to answer this question.
+          {t("web.requestPages.stepUpView.offlineAnswer")}
         </OfflineNotice>
       )}
       {view.state === "answered" ? (
         <Receipt receipt={view.receipt} focusWhenOpened={acted} />
       ) : (
-        <section className={css.evidence} aria-label="Answer">
+        <section
+          className={css.evidence}
+          aria-label={t("web.requestPages.stepUpView.answerLabel")}
+        >
           {state === "relayed" ? (
             <>
               <p>
-                <strong>Answered · {relay.reading}</strong>
+                <strong>
+                  {t("web.requestPages.stepUpView.answeredReading", {
+                    reading: relay.reading,
+                  })}
+                </strong>
               </p>
               <p className={css.author}>
-                <span>In chat, relayed by</span>
-                <AgentMark
-                  name={relay.agent.name}
-                  harness={relay.agent.harness}
-                  tone={relay.agent.tone}
-                />
-                <span>({relay.tool}) for</span>
-                <PersonMark person={relay.actor} />
-                <span>
-                  {relay.actor.name} ·{" "}
-                  <time dateTime={relay.dateTime}>{relay.time}</time>
-                </span>
+                {t.rich("web.requestPages.stepUpView.inChatRelayedBy", {
+                  agent: () => (
+                    <AgentMark
+                      name={relay.agent.name}
+                      bareName={relay.agent.bareName}
+                      harness={relay.agent.harness}
+                      tone={relay.agent.tone}
+                    />
+                  ),
+                })}
+                <time dateTime={relay.dateTime}>{relay.time}</time>
               </p>
               <dl className={css.facts}>
                 <div>
-                  <dt>{relay.actor.name}’s reply</dt>
+                  <dt>
+                    {t("web.requestPages.stepUpView.replyBy", {
+                      name: `\u2068${relay.actor.name}\u2069`,
+                    })}
+                  </dt>
                   <dd>
                     <q dir="auto">{relay.reply}</q>
                   </dd>
                 </div>
                 <div>
-                  <dt>{relay.agent.name} read it as</dt>
+                  <dt>
+                    {t("web.requestPages.stepUpView.readItAs", {
+                      agent: `\u2068${relay.agent.name}\u2069`,
+                    })}
+                  </dt>
                   <dd>
                     <q dir="auto">{relay.reading}</q>
                   </dd>
@@ -906,9 +928,9 @@ function RelayScreen({
           ) : (
             <p role="status">
               {state === "taken-back" ? (
-                <strong>Taken back</strong>
+                <strong>{t("web.requestPages.stepUpView.takenBack")}</strong>
               ) : (
-                "The question is waiting on you again."
+                t("web.requestPages.stepUpView.waitingAgain")
               )}
             </p>
           )}
@@ -926,7 +948,7 @@ function RelayScreen({
               });
             }}
           >
-            Not me
+            {t("web.requestPages.stepUpView.notMe")}
           </Button>
         </div>
       )}
@@ -942,7 +964,7 @@ function RelayScreen({
               });
             }}
           >
-            Undo
+            {t("web.requestPages.stepUpView.undo")}
           </Button>
         </div>
       )}
@@ -980,12 +1002,6 @@ function RelayScreen({
   );
 }
 
-const ownAnswer = {
-  id: "own",
-  label: "Write my own answer",
-  own: true as const,
-};
-
 function OpenQuestionActions({
   question,
   size,
@@ -1001,6 +1017,12 @@ function OpenQuestionActions({
     answer: Extract<StepUpDecision, { action: "answered" }>["answer"],
   ) => void;
 }) {
+  const t = useTranslations();
+  const ownAnswer = {
+    id: "own",
+    label: t("web.requestPages.stepUpView.writeOwnAnswer"),
+    own: true as const,
+  };
   const [selection, setSelection] = useState<string>();
   // Kept until the question is answered, so a failed send costs no words.
   const [draft, setDraft] = useState("");
@@ -1030,7 +1052,11 @@ function OpenQuestionActions({
   if (picked)
     return (
       <div className={css.actions} data-phone={size === "touch" || undefined}>
-        <p>Send “{picked.label}”?</p>
+        <p>
+          {t("web.requestPages.stepUpView.sendQuestion", {
+            label: `\u2068${picked.label}\u2069`,
+          })}
+        </p>
         <Button
           ref={confirm}
           size={size}
@@ -1040,7 +1066,7 @@ function OpenQuestionActions({
             if (!disabled) send({ optionId: picked.id });
           }}
         >
-          Confirm answer
+          {t("web.requestPages.stepUpView.confirmAnswer")}
         </Button>
         <Button
           size={size}
@@ -1050,7 +1076,7 @@ function OpenQuestionActions({
             setSelection(undefined);
           }}
         >
-          Back
+          {t("web.requestPages.stepUpView.back")}
         </Button>
       </div>
     );
@@ -1063,7 +1089,9 @@ function OpenQuestionActions({
         canSendWrittenAnswer={!disabled}
         variant="stacked"
         shortcuts={false}
-        labels={{ ownAnswerSubmit: "Send answer" }}
+        labels={{
+          ownAnswerSubmit: t("web.requestPages.stepUpView.sendAnswer"),
+        }}
         draft={draft}
         onDraftChange={setDraft}
         keepOpenOnPick
@@ -1247,6 +1275,7 @@ export function CapturedStepUpView({
   capture,
   ...input
 }: StepUpViewProps & { capture: DecisionCapture }) {
+  const t = useTranslations();
   const scope = useStepUpScope(input);
   const { view, phone, navigation } = input;
   const { base, inboxHref, targetHref } = scope;
@@ -1348,7 +1377,7 @@ export function CapturedStepUpView({
           state="offline"
           outside="decision"
           onRetry={view.onRetry}
-          detail="Reconnect to load this request."
+          detail={t("web.requestPages.stepUpView.offlineLoad")}
         />
       );
     case "not-yours":
@@ -1370,9 +1399,11 @@ export function CapturedStepUpView({
     case "stale":
       return (
         <Frame
-          title={
-            view.state === "withdrawn" ? "Request withdrawn" : "Request stale"
-          }
+          title={t(
+            view.state === "withdrawn"
+              ? "web.requestPages.stepUpView.withdrawnTitle"
+              : "web.requestPages.stepUpView.staleTitle",
+          )}
         >
           <TargetLink
             target={{ ...view.target, href: targetHref }}

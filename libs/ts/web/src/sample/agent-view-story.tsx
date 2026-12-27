@@ -110,6 +110,8 @@ function toolPromptLink(
 }
 
 const states: Readonly<Record<string, string>> = {
+  failed: "moss",
+  blocked: "cedar",
   quiet: "tern",
   "held-by-policy": "cedar",
   "no-tasks": "briar",
@@ -198,7 +200,11 @@ function AgentStory({
     routedFrame,
   );
   const [seedRecords] = useState<readonly AgentStoryRecord[]>(() =>
-    rosterSample("default").map((item) => {
+    rosterSample(
+      state === "failed" || state === "blocked"
+        ? "failed-and-blocked"
+        : "default",
+    ).map((item) => {
       if (item.id !== "moss")
         return { ...item, sponsor: item.sponsor ?? "Elena Ortiz" };
       const signsIn: SignIn[] = item.signsIn.map((tool) => ({

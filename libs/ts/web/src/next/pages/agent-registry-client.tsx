@@ -26,6 +26,7 @@ import {
   type RegistryStatusDetail,
 } from "../../views/agents/agents-registry/model";
 import {
+  agentStatusTask,
   pastRequest,
   registryCountsFromPage,
   registryPageChoices,
@@ -153,24 +154,17 @@ export function AgentRegistryClient({
   );
   const statusDetails = Object.fromEntries(
     roster.items.flatMap((item): [string, RegistryStatusDetail][] => {
-      const who =
+      const who = item.waiting_on_name ?? undefined;
+      const blockingTask =
         item.status === "blocked"
-          ? item.status_task?.key
-          : item.waiting_on_name;
+          ? agentStatusTask(item, namespace.slug, webBase)
+          : undefined;
       const since =
         item.status === "quiet" && item.last_write_at
           ? registryAgeMinutes(item.last_write_at, roster.nowMs)
           : undefined;
-      if (!who && since === undefined) return [];
-      return [
-        [
-          item.id,
-          {
-            ...(who ? { who } : {}),
-            ...(since !== undefined ? { since } : {}),
-          },
-        ],
-      ];
+      if (!who && !blockingTask && since === undefined) return [];
+      return [[item.id, { who, blockingTask, since }]];
     }),
   );
   const format = useFormats();

@@ -1,29 +1,39 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use lorebay_core::Event;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::moments::{ACTOR_PERSON_ID, SPACE_ID};
+use super::moments::{ACTOR_PERSON_ID, SPACE_ID, TENANT_ID};
 use super::{
-    Action, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    TaskNames, TypeHandler, UpdateKind, moments, open_label,
+    Action, EmailPace, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType,
+    RenderContext, RenderedText, TaskNames, TypeHandler, UpdateKind, activity_policy, moments,
+    open_label,
 };
 use crate::messages;
+use crate::zone::zoned_time;
 
 pub(crate) const SPACES_ADDED: &str = "spaces.added";
+pub(crate) const SPACES_ARCHIVED: &str = "spaces.archived";
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
 
+const AT: &str = "at";
 const CAUSE: &str = "cause";
 const GOAL_KEY: &str = "goal_key";
 const PERSON_ID: &str = "person_id";
 const ROLE: &str = "role";
 
-pub(super) fn types() -> [NotificationType; 4] {
+pub(super) fn types() -> [NotificationType; 5] {
     [
         (SPACES_ADDED, &["member.added"][..], SpaceNotice::Added),
+        (
+            SPACES_ARCHIVED,
+            &["space.archived"][..],
+            SpaceNotice::Archived,
+        ),
         (
             SPACES_REMOVED,
             &["member.removed"][..],
@@ -42,11 +52,30 @@ pub(super) fn types() -> [NotificationType; 4] {
         ),
     ]
     .map(|(key, moments, notice)| {
+        let (class, email) = match notice {
+            SpaceNotice::Archived => (
+                NotificationClass::Transactional,
+                EmailRule::Always {
+                    footer: message!(messages, "notifications-always-access"),
+                    listed: Some(message!(messages, "notifications-listed-access")),
+                    pace: EmailPace::AtOnce,
+                },
+            ),
+            _ => (
+                NotificationClass::Activity { category: None },
+                EmailRule::Never,
+            ),
+        };
+        let extra_policies = match notice {
+            SpaceNotice::GoalsReceived => vec![activity_policy(UpdateKind::Org)],
+            _ => Vec::new(),
+        };
         NotificationType::builder()
             .key(key)
-            .class(NotificationClass::Activity { category: None })
+            .class(class)
             .update_kind(Some(UpdateKind::Space))
-            .email(EmailRule::Never)
+            .email(email)
+            .extra_policies(extra_policies)
             .moments(
                 moments
                     .iter()
@@ -61,6 +90,7 @@ pub(super) fn types() -> [NotificationType; 4] {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SpaceNotice {
     Added,
+    Archived,
     Changed,
     GoalsReceived,
     Removed,
@@ -72,7 +102,10 @@ impl TypeHandler for SpaceNotice {
         let reach = event.metadata.get("reach") == Some(&Value::Bool(true));
         let cause = event.metadata.get("cause").and_then(Value::as_str);
         // Only a role change or departure passes on goals without a direct handover.
-        let passed = matches!(cause, Some("role_changed" | "member_left"));
+        let passed = matches!(
+            cause,
+            Some("role_changed" | "member_left" | "person_left" | "person_removed")
+        );
         match self {
             Self::Changed if !made_viewer && !reach => return None,
             Self::GoalsReceived if !passed => return None,
@@ -82,13 +115,18 @@ impl TypeHandler for SpaceNotice {
             (SPACE_ID.into(), json!(event.refs.space_id?)),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
         ]);
-        if made_viewer {
+        if *self == Self::Archived {
+            fields.insert(AT.into(), json!(event.occurred_at));
+        } else if made_viewer {
             fields.insert(ROLE.into(), json!("viewer"));
         }
         if *self == Self::GoalsReceived {
             fields.insert(CAUSE.into(), json!(cause?));
             fields.insert(PERSON_ID.into(), event.metadata.get("from")?.clone());
             fields.insert(GOAL_KEY.into(), event.metadata.get("key")?.clone());
+            if matches!(cause, Some("person_left" | "person_removed")) {
+                fields.insert(TENANT_ID.into(), json!(event.tenant_id?));
+            }
         }
         if *self == Self::Removed {
             let canceled = value_keys(event.metadata.get(moments::CANCELED_TASKS));
@@ -104,9 +142,15 @@ impl TypeHandler for SpaceNotice {
             Self::Added => {
                 (person.is_some() && person == moments::actor_person(event)).then(BTreeSet::new)
             }
-            Self::Changed | Self::GoalsReceived => None,
+            Self::Archived | Self::Changed | Self::GoalsReceived => None,
             Self::Removed => Some(person.into_iter().collect()),
         }
+    }
+
+    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
+        (*self == Self::GoalsReceived
+            && matches!(fields.text(CAUSE), Some("person_left" | "person_removed")))
+        .then(|| activity_policy(UpdateKind::Org))
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
@@ -121,6 +165,17 @@ impl TypeHandler for SpaceNotice {
                 let action = Action::open_in_lorebay(space.clone(), link);
                 let words = added_to(vec![space], actor);
                 Some(RenderedText::sentence(words, Some(action)))
+            }
+            Self::Archived => {
+                let missing = message!(messages, "notifications-someone-first");
+                let link = opening(space.clone()).or_else(|| context.home_link());
+                let words = message!(
+                    messages,
+                    "notifications-space-archived",
+                    actor = context.name_or(actor_id, missing),
+                    space = space,
+                );
+                Some(RenderedText::sentence(words, Action::button(link)))
             }
             Self::Removed => {
                 let actor = actor_id.map(|actor_id| {
@@ -158,6 +213,19 @@ impl TypeHandler for SpaceNotice {
             }
         }
     }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let mut text = self.render(fields, context)?;
+        if *self == Self::Archived {
+            let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
+            text.lines = vec![message!(
+                messages,
+                "notifications-space-archived-at",
+                time = zoned_time(at, &context.zone),
+            )];
+        }
+        Some(text)
+    }
 }
 
 fn made_viewer(space: MessageValue, actor: Option<MessageValue>) -> Message {
@@ -182,24 +250,40 @@ fn render_goals_received(
 ) -> Option<RenderedText> {
     let missing = message!(messages, "notifications-former-member");
     let person = context.name_or(fields.uuid(PERSON_ID), missing);
-    let goal = MessageValue::Text(fields.text(GOAL_KEY)?.into());
-    let link = context.space_page(space_id, "", open_label(space.clone()));
-    let sentence = if fields.text(CAUSE) == Some("member_left") {
-        message!(
+    let key = fields.text(GOAL_KEY)?;
+    let goal = MessageValue::Text(key.into());
+    let link = context.space_page(space_id, &format!("/goals/{key}"), open_label(goal.clone()));
+    let sentence = match fields.text(CAUSE) {
+        Some("member_left") => message!(
             messages,
             "notifications-goal-passed-left",
             person = person,
             space = space,
             goal = goal,
-        )
-    } else {
-        message!(
+        ),
+        Some("person_left") => message!(
+            messages,
+            "notifications-goal-passed-org-left",
+            person = person,
+            org = context.org_name(Some(fields.uuid(TENANT_ID)?)),
+            space = space,
+            goal = goal,
+        ),
+        Some("person_removed") => message!(
+            messages,
+            "notifications-goal-passed-org-removed",
+            person = person,
+            org = context.org_name(Some(fields.uuid(TENANT_ID)?)),
+            space = space,
+            goal = goal,
+        ),
+        _ => message!(
             messages,
             "notifications-goal-passed-viewer",
             person = person,
             space = space,
             goal = goal,
-        )
+        ),
     };
     Some(RenderedText::sentence(sentence, Action::button(link)))
 }

@@ -15,6 +15,7 @@ import {
   Pin,
   Tag,
   Target,
+  Undo2,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -86,6 +87,7 @@ export type OverviewClientProps = {
   /** A new one for each server render, which reads every source again. */
   asOf: number;
   spaceBanner?: ReactNode;
+  readOnly?: boolean;
   /** A request stands beside the Overview, so no See all panel does. */
   requestOpen?: boolean;
 };
@@ -125,7 +127,7 @@ function waitingBody(
     others: rows.map(({ request, waitsOnId, href }) => ({
       id: request.id,
       preview: false,
-      agent: request.asker,
+      agent: request.askerLabel ?? request.asker,
       q: request.question,
       who: request.assignedTo || nobody,
       whoId: waitsOnId,
@@ -144,6 +146,7 @@ function waitingBody(
                   kind: "agent" as const,
                   agent: {
                     ...spaceActor(request.asker),
+                    name: request.askerLabel ?? request.asker,
                     harness: request.askerHarness,
                   },
                 },
@@ -178,7 +181,13 @@ function deadlinesBody(
     );
   const credit = ({ request }: (typeof due)[number]) =>
     request.askerId
-      ? { kind: "agent" as const, agent: spaceActor(request.asker) }
+      ? {
+          kind: "agent" as const,
+          agent: {
+            ...spaceActor(request.asker),
+            name: request.askerLabel ?? request.asker,
+          },
+        }
       : {
           kind: "person" as const,
           person: {
@@ -197,7 +206,11 @@ function deadlinesBody(
       title: request.question,
       spaceId: space.id,
       asker: request.askerId
-        ? { ...spaceActor(request.asker), kind: "agent" }
+        ? {
+            ...spaceActor(request.asker),
+            name: request.askerLabel ?? request.asker,
+            kind: "agent",
+          }
         : { kind: "person", name: request.asker },
       recipient: request.assignedTo || nobody,
       recipientId: waitsOnId,
@@ -284,6 +297,7 @@ export function OverviewClient(props: OverviewClientProps) {
     namespace: props.namespaceId,
     space: space.id,
     released: navigation.released,
+    readOnly: props.readOnly,
     onEdit: () => {
       setPanel(undefined);
     },
@@ -346,6 +360,7 @@ export function OverviewClient(props: OverviewClientProps) {
   }
 
   const goals = answers.goals ?? [];
+  const returned = answers.returned ?? [];
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const only = own.length === 1 ? own[0] : undefined;
@@ -421,6 +436,18 @@ export function OverviewClient(props: OverviewClientProps) {
         },
       },
       empty: false,
+    }),
+    returned: widget(["returned"], {
+      title: t("web.spaceOverview.client.returnedAndFailed"),
+      icon: Undo2,
+      content: {
+        type: "returned",
+        data: {
+          records: returned,
+          seeAll: { href: routePath("tasks", params) },
+        },
+      },
+      empty: !returned.length,
     }),
     changes: widget(["seen"], {
       title: t("web.spaceOverview.client.sinceYouLooked"),
@@ -535,6 +562,7 @@ export function OverviewClient(props: OverviewClientProps) {
 
   // Drawn only in Edit layout, and kept for someone who loses the role there, to say why.
   const unpinList =
+    !props.readOnly &&
     navigation.released.has("pins") &&
     (answers.pins ? (
       <UnpinList
@@ -562,6 +590,7 @@ export function OverviewClient(props: OverviewClientProps) {
         spaceId={space.id}
         spaceSlug={space.slug}
         spaceRole={space.role}
+        readOnly={props.readOnly}
         phone={phone}
         state="ready"
         title={space.name}
@@ -601,7 +630,7 @@ export function OverviewClient(props: OverviewClientProps) {
           setPanel(undefined);
         }}
       />
-      {getStarted.aside}
+      {!props.readOnly && getStarted.aside}
     </>
   );
 }

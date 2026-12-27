@@ -20,7 +20,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { ProviderMark } from "@lorebay/ui/provider-mark";
 import { QrCode } from "@lorebay/ui/qr-code";
 import { SecretOnceField } from "@lorebay/ui/secret-once-field";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState } from "react";
 import { ActionDialog, EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAlert,
@@ -41,28 +41,6 @@ import {
   type SecuritySubmission,
 } from "./security-model";
 import styles from "./security-view.module.css";
-
-function Actions({
-  phone,
-  accept,
-  cancel,
-}: {
-  phone: boolean;
-  accept: ReactNode;
-  cancel?: ReactNode;
-}) {
-  return phone ? (
-    <>
-      {accept}
-      {cancel}
-    </>
-  ) : (
-    <>
-      {cancel}
-      {accept}
-    </>
-  );
-}
 
 function AuthenticatorField({
   label,
@@ -203,6 +181,7 @@ export function AuthenticatorSetupView({
       id={form}
       busy={busy}
       errors={controls && feedback?.message}
+      focusKey={controls && !busy ? feedback?.status : undefined}
       controls={controls}
       onSubmit={() => {
         if (ready) onVerify(code);
@@ -340,7 +319,12 @@ export function AuthenticatorSetupView({
       description={t("web.account.security.setup.description")}
       phone={phone}
       onClose={onClose}
-      actions={<Actions phone={phone} accept={accept} cancel={cancel} />}
+      actions={
+        <>
+          {cancel}
+          {accept}
+        </>
+      }
     >
       {body}
     </ActionDialog>
@@ -446,6 +430,7 @@ function PasswordDialog({
   const form = useId();
   const [password, setPassword] = useState(dialog.initialPassword ?? "");
   const [edited, setEdited] = useState(false);
+  const [missing, setMissing] = useState(false);
   return (
     <ActionDialog
       backLabel={t("web.account.security.setup.backLabel")}
@@ -459,34 +444,30 @@ function PasswordDialog({
       description={t("web.account.security.password.description")}
       onClose={onClose}
       actions={
-        <Actions
-          phone={phone}
-          accept={
-            <Button
-              type="submit"
-              form={form}
-              variant="primary"
-              size="page-action"
-              loading={dialog.busy}
-            >
-              {t(
-                dialog.isNew
-                  ? "web.account.security.password.setConfirm"
-                  : "web.account.security.password.changeTitle",
-              )}
-            </Button>
-          }
-          cancel={
-            <Button size="page-action" variant="ghost" onClick={onClose}>
-              {t("web.account.security.password.keepCurrent")}
-            </Button>
-          }
-        />
+        <>
+          <Button size="page-action" variant="ghost" onClick={onClose}>
+            {t("web.account.security.password.keepCurrent")}
+          </Button>
+          <Button
+            type="submit"
+            form={form}
+            variant="primary"
+            size="page-action"
+            loading={dialog.busy}
+          >
+            {t(
+              dialog.isNew
+                ? "web.account.security.password.setConfirm"
+                : "web.account.security.password.changeTitle",
+            )}
+          </Button>
+        </>
       }
     >
       <form
         id={form}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (!dialog.busy) {
@@ -495,6 +476,14 @@ function PasswordDialog({
             );
             const value =
               typeof livePassword === "string" ? livePassword : password;
+            if (!value) {
+              setMissing(true);
+              event.currentTarget
+                .querySelector<HTMLInputElement>("input")
+                ?.focus();
+              return;
+            }
+            setMissing(false);
             setPassword(value);
             setEdited(false);
             onSubmit({ kind: "password", password: value });
@@ -508,10 +497,17 @@ function PasswordDialog({
           value={password}
           hint={dialog.passwordRule}
           hintHidden={!edited && dialog.errorIsRule}
-          error={edited ? undefined : dialog.error}
+          error={
+            missing
+              ? t("web.account.validation.passwordMissing")
+              : edited
+                ? undefined
+                : dialog.error
+          }
           onChange={(next) => {
             setPassword(next);
             setEdited(true);
+            setMissing(false);
           }}
         />
       </form>
@@ -582,34 +578,30 @@ function FreshDialog({
       phone={phone}
       onClose={onClose}
       actions={
-        <Actions
-          phone={phone}
-          accept={
-            <Button
-              type="submit"
-              form={form}
-              variant="primary"
-              size="page-action"
-              disabled={blocked}
-            >
-              {!second && method && method.kind !== "password"
-                ? t.rich("web.account.security.fresh.continueWith", {
-                    name: () => <bdi>{securityMethodLabel(method, t)}</bdi>,
-                  })
-                : t("web.account.security.fresh.continue")}
-            </Button>
-          }
-          cancel={
-            <Button size="page-action" variant="ghost" onClick={onClose}>
-              {t("web.account.security.fresh.cancel")}
-            </Button>
-          }
-        />
+        <>
+          <Button size="page-action" variant="ghost" onClick={onClose}>
+            {t("web.account.security.fresh.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            form={form}
+            variant="primary"
+            size="page-action"
+            disabled={blocked}
+          >
+            {!second && method && method.kind !== "password"
+              ? t.rich("web.account.security.fresh.continueWith", {
+                  name: () => <bdi>{securityMethodLabel(method, t)}</bdi>,
+                })
+              : t("web.account.security.fresh.continue")}
+          </Button>
+        </>
       }
     >
       <form
         id={form}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (blocked) return;
@@ -960,24 +952,19 @@ export function SecurityOverlay({
             brand: t("brand"),
           })}
           actions={
-            <Actions
-              phone={phone}
-              accept={
-                <Button size="page-action" variant="primary" onClick={submit}>
-                  {t.rich(
-                    dialog.refused
-                      ? "web.account.security.provider.tryAgainWith"
-                      : "web.account.security.provider.continueWith",
-                    { name: () => <bdi>{name}</bdi> },
-                  )}
-                </Button>
-              }
-              cancel={
-                <Button size="page-action" variant="ghost" onClick={onClose}>
-                  {t("web.account.security.setup.cancel")}
-                </Button>
-              }
-            />
+            <>
+              <Button size="page-action" variant="ghost" onClick={onClose}>
+                {t("web.account.security.setup.cancel")}
+              </Button>
+              <Button size="page-action" variant="primary" onClick={submit}>
+                {t.rich(
+                  dialog.refused
+                    ? "web.account.security.provider.tryAgainWith"
+                    : "web.account.security.provider.continueWith",
+                  { name: () => <bdi>{name}</bdi> },
+                )}
+              </Button>
+            </>
           }
         >
           {dialog.refused && (

@@ -53,6 +53,7 @@ function saveCsvBlob(blob: Blob) {
 
 export function AuditLogClient({
   namespace,
+  reader,
   released,
   permissions,
   restrictedTo,
@@ -68,6 +69,7 @@ export function AuditLogClient({
   onRetry,
 }: {
   namespace: PeopleNamespace;
+  reader?: string;
   released: readonly string[];
   permissions: readonly string[];
   restrictedTo: readonly string[] | null;
@@ -144,6 +146,7 @@ export function AuditLogClient({
     >
       <AuditLogView
         namespace={namespace}
+        reader={reader}
         released={releasedSet}
         permissions={permissionsSet}
         restrictedTo={restrictedTo}

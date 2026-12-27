@@ -1,14 +1,21 @@
+import { agentName } from "../../agent-name";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
+import type { ReturnedAndFailedRecord } from "@lorebay/ui/returned-and-failed";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
 import type { HomeGoal } from "@lorebay/ui/widget-content";
 import { formats } from "@lorebay/ui/format";
 import "server-only";
 
-import { getSpaceUnseenCounts, listFeed } from "../../api/catch-up";
+import {
+  feedSentenceNamesActor,
+  getSpaceUnseenCounts,
+  listFeed,
+} from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
+import { getReturnedFailed } from "../../api/figures";
 import { listSpaceGoals } from "../../api/objects";
 import { listSpacePins } from "../../api/pins";
 import { listSpaceRequestRows } from "../../api/requests";
@@ -45,6 +52,7 @@ export type OverviewContext = {
   namespaceId: string;
   userId: string;
   personId: string;
+  readerPersonId?: string;
   space: { id: string; slug: string; name: string };
   locale: string;
   webBase: string;
@@ -72,7 +80,7 @@ function age({ locale, nowMs }: OverviewContext, iso: string) {
 
 function agentMark(id: string, name: string) {
   const { letter, tone } = spaceActor(name);
-  return { id, name, letter, tone };
+  return { id, name, bareName: name, letter, tone };
 }
 
 /** Every page of a list, so no count or list stops at the first. */
@@ -158,7 +166,7 @@ async function readWaiting(context: OverviewContext) {
       scope,
       context.nowMs,
       undefined,
-      context.personId,
+      context.readerPersonId,
     );
     // A row names its target beside these words, so they must not repeat it.
     const question =
@@ -188,7 +196,7 @@ function atWork(
   task: TaskSummary,
   context: OverviewContext,
 ): AtWorkNowRecord | undefined {
-  const { id, name, harness } = taskAgent(task);
+  const { id, name, harness, sponsor } = taskAgent(task);
   if (!id || !name) return undefined;
   const record = {
     id: task.key,
@@ -196,7 +204,8 @@ function atWork(
     agent: {
       ...agentMark(id, name),
       harness,
-      sponsor: { id: task.person_id, name: task.person },
+      name: agentName(context.t, name, sponsor, context.readerPersonId),
+      sponsor,
     },
     age: age(context, task.last_activity_at),
     headline: task.latest_checkpoint?.headline ?? task.title,
@@ -266,6 +275,12 @@ async function readMembers(context: OverviewContext) {
         : {
             agent: {
               ...agentMark(agent.id, agent.name),
+              name: agentName(
+                context.t,
+                agent.name,
+                person,
+                context.readerPersonId,
+              ),
               harness: agent.vendor?.name,
               sponsor: { id: person.id, name: person.name },
             },
@@ -297,6 +312,12 @@ async function readResults(context: OverviewContext) {
       space,
       agent: {
         ...agentMark(result.agent.id, result.agent.name),
+        name: agentName(
+          context.t,
+          result.agent.name,
+          result.agent.sponsor,
+          context.readerPersonId,
+        ),
         harness: result.agent.vendor?.name,
       },
       file: {
@@ -372,24 +393,35 @@ async function readActivity(context: OverviewContext) {
     limit: 8,
   });
   return items.map(({ id, record, lines }) => {
-    const actor = lines[0]?.actor;
+    const line = lines[0];
+    const actor = line?.actor;
     const name = actor?.name ?? "";
     const kindKey = recordKindKeys[record.kind];
     return {
       id,
       title: record.title || (kindKey ? context.t(kindKey) : record.kind),
       note: lines[0]?.text,
-      credit: !name
-        ? undefined
-        : actor?.kind === "agent"
-          ? {
-              kind: "agent" as const,
-              agent: { ...spaceActor(name), harness: actor.vendor?.name },
-            }
-          : {
-              kind: "person" as const,
-              person: { name, initial: Array.from(name)[0] ?? "" },
-            },
+      credit:
+        !name || (line && feedSentenceNamesActor(line))
+          ? undefined
+          : actor?.kind === "agent"
+            ? {
+                kind: "agent" as const,
+                agent: {
+                  ...spaceActor(name),
+                  name: agentName(
+                    context.t,
+                    name,
+                    actor.sponsor,
+                    context.readerPersonId,
+                  ),
+                  harness: actor.vendor?.name,
+                },
+              }
+            : {
+                kind: "person" as const,
+                person: { name, initial: Array.from(name)[0] ?? "" },
+              },
       href:
         record.key && (record.kind === "goal" || record.kind === "task")
           ? page(context, record.kind, { key: record.key })
@@ -401,7 +433,7 @@ async function readActivity(context: OverviewContext) {
 export async function readPins(
   context: Pick<
     OverviewContext,
-    "namespace" | "namespaceId" | "space" | "webBase" | "t"
+    "namespace" | "namespaceId" | "space" | "webBase" | "t" | "readerPersonId"
   >,
   kinds?: readonly string[],
 ) {
@@ -475,7 +507,16 @@ export async function readPins(
         state: task.state,
         by:
           agent.id && agent.name
-            ? { kind: "agent", ...agentMark(agent.id, agent.name) }
+            ? {
+                kind: "agent",
+                ...agentMark(agent.id, agent.name),
+                name: agentName(
+                  context.t,
+                  agent.name,
+                  agent.sponsor,
+                  context.readerPersonId,
+                ),
+              }
             : { kind: "person", name: task.person },
         summary: task.latest_checkpoint?.headline ?? task.state_reason ?? "",
       });
@@ -520,6 +561,7 @@ const sources = {
   members: readMembers,
   pins: readPins,
   results: readResults,
+  returned: readReturned,
   seen: readSeen,
   tasks: readTasks,
   waiting: readWaiting,
@@ -527,6 +569,62 @@ const sources = {
   OverviewSource,
   (context: OverviewContext) => Promise<unknown>
 >;
+
+async function readReturned({ namespaceId, space, t }: OverviewContext) {
+  const read = (cursor?: string) =>
+    call(getReturnedFailed, {
+      namespace: namespaceId,
+      space_id: space.id,
+      cursor,
+    });
+  const rows =
+    (await readReturnedPages(read)) ?? (await readReturnedPages(read));
+  if (rows === null)
+    throw new Error("Returned and failed changed during both reads");
+  return rows.map<ReturnedAndFailedRecord>(({ refs, points, reasons }) => {
+    const kinds = (point: (typeof points)[number]) => ({
+      checksFailed: point.checks_failed,
+      resultsReturned: point.results_returned,
+      resultsDeclined: point.results_declined,
+      tasksFailed: point.tasks_failed,
+    });
+    const previous = kinds(points[0]);
+    const current = kinds(points[1]);
+    const total = (period: typeof current) =>
+      Object.values(period).reduce((sum, count) => sum + count, 0);
+    return {
+      id: refs[0]?.id ?? "unfiled",
+      goal: refs[0]?.name,
+      spaceId: space.id,
+      previous: total(previous),
+      current: total(current),
+      previousKinds: previous,
+      currentKinds: current,
+      reasons: reasons.map(({ code, count }) =>
+        t("web.spaceOverview.client.returnedReason", { code, count }),
+      ),
+    };
+  });
+}
+
+async function readReturnedPages<T>(
+  read: (cursor?: string) => Promise<{
+    items: T[];
+    next_cursor: string | null;
+    version: string;
+  }>,
+) {
+  const first = await read();
+  const items = [...first.items];
+  let cursor = first.next_cursor;
+  while (cursor !== null) {
+    const next = await read(cursor);
+    if (next.version !== first.version) return null;
+    items.push(...next.items);
+    cursor = next.next_cursor;
+  }
+  return items;
+}
 
 export type OverviewAnswers = {
   [Source in OverviewSource]: Awaited<ReturnType<(typeof sources)[Source]>>;

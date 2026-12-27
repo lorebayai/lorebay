@@ -86,10 +86,25 @@ pub struct UpdateCodesConfig {
     pub crowding: Option<i64>,
 }
 
+/// The pace keys in the server capacity tables.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct CapacityConfig {
+    pub email_claim: Option<DurationText>,
+    pub digest_plan: Option<DurationText>,
+    pub relay_copy: Option<DurationText>,
+}
+
 /// How email is sent, checked.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EmailSettings {
+    #[builder(default = Duration::from_secs(1))]
+    pub email_claim: Duration,
+    #[builder(default = Duration::from_secs(60))]
+    pub digest_plan: Duration,
+    #[builder(default = Duration::from_secs(15))]
+    pub relay_copy: Duration,
     #[builder(default = 16)]
     pub send_at_once: usize,
     #[builder(default = 5)]
@@ -295,6 +310,32 @@ impl UpdateCodesConfig {
                 CODE_CROWDING_RANGE,
             )
             .value;
+    }
+}
+
+impl CapacityConfig {
+    /// Checks the pace keys in the server capacity tables.
+    pub fn check_paces(&self, group: &mut Group<'_>, settings: &mut EmailSettings) {
+        group.group("advanced").group("paces").durations([
+            (
+                "email_claim",
+                self.email_claim.as_ref(),
+                &mut settings.email_claim,
+                Duration::from_millis(100)..=Duration::from_secs(60),
+            ),
+            (
+                "digest_plan",
+                self.digest_plan.as_ref(),
+                &mut settings.digest_plan,
+                Duration::from_millis(250)..=Duration::from_secs(600),
+            ),
+            (
+                "relay_copy",
+                self.relay_copy.as_ref(),
+                &mut settings.relay_copy,
+                Duration::from_secs(1)..=Duration::from_secs(600),
+            ),
+        ]);
     }
 }
 

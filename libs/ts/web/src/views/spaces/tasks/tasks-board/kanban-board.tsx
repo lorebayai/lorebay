@@ -23,6 +23,7 @@ import {
 } from "react";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Agent, Face } from "@lorebay/ui/space-list";
+import { useWebSettings } from "../../../../shell/web-settings";
 import {
   isWaitingOnReader,
   taskStatusLabel,
@@ -84,7 +85,6 @@ const maxColumnWidth = 360;
 const columnGap = 12;
 const statusColumnCount = 5;
 const railWidth = 44;
-const pageSize = 20;
 const donePreview = 5;
 const agentGroups = ["failed", "returned", "working"] as const;
 
@@ -103,7 +103,7 @@ function oldestReview(t: Translate, tasks: readonly Task[]) {
       : age >= 60
         ? [Math.floor(age / 60), "hour"]
         : [age, "minute"];
-  return t("web.tasks.board.oldestReview", { unit, count });
+  return t("web.taskBoard.board.oldestReview", { unit, count });
 }
 
 function ColumnMark({
@@ -117,7 +117,8 @@ function ColumnMark({
   currentReader: string;
   currentReaderId?: string;
 }) {
-  if (column.agent) return <Agent name={column.agent} />;
+  if (column.agent)
+    return <Agent name={column.agent} {...column.tasks[0]?.agentInfo} />;
   if (groupBy === "goal") {
     return column.id.toLowerCase() === "unfiled" ? null : (
       <Target className={css.goalMark} size={16} aria-hidden="true" />
@@ -150,14 +151,18 @@ export function CardAgent({
     agent?.tint === 2 ? "tint-2" : agent?.tint === 3 ? "tint-3" : "tint-1";
   return (
     <span className={css.cardAgent}>
-      <Tile size="sm" tone={tone} letter={Array.from(name)[0] ?? "?"} />
+      <Tile
+        size="sm"
+        tone={tone}
+        letter={Array.from(agent?.bareName ?? name)[0] ?? "?"}
+      />
       <span className={css.agentName} dir="auto">
         {name}
       </span>
       {agent?.harness && (
         <HarnessLogo
           harness={agent.harness}
-          namedBy={name}
+          namedBy={agent.bareName ?? name}
           presentation="nested"
         />
       )}
@@ -177,11 +182,11 @@ function cardStatus(t: Translate, task: Task) {
 }
 
 function pullNote(t: Translate, task: Task) {
-  if (task.group === "waiting") return t("web.tasks.board.pullWaiting");
-  if (task.group === "review") return t("web.tasks.board.pullReview");
-  if (task.group === "done") return t("web.tasks.board.pullDone");
-  if (task.status === "failed") return t("web.tasks.board.pullFailed");
-  return t("web.tasks.board.pullAgent", { agent: isolate(task.agent) });
+  if (task.group === "waiting") return t("web.taskBoard.board.pullWaiting");
+  if (task.group === "review") return t("web.taskBoard.board.pullReview");
+  if (task.group === "done") return t("web.taskBoard.board.pullDone");
+  if (task.status === "failed") return t("web.taskBoard.board.pullFailed");
+  return t("web.taskBoard.board.pullAgent", { agent: isolate(task.agent) });
 }
 
 function TaskCard({
@@ -249,7 +254,7 @@ function TaskCard({
         aria-current={selected || undefined}
         aria-keyshortcuts={canReview ? "Shift+F10" : undefined}
         tabIndex={tabIndex}
-        title={t("web.tasks.board.cardTitle", {
+        title={t("web.taskBoard.board.cardTitle", {
           key: isolate(task.key),
           title: isolate(title),
         })}
@@ -326,7 +331,7 @@ function TaskCard({
           {waiter && (
             <span className={css.waiter}>
               {isWaitingOnReader(task, currentReader, currentReaderId) ? (
-                t("web.tasks.board.you")
+                t("web.taskBoard.board.you")
               ) : (
                 <Face name={waiter} size="sm" />
               )}
@@ -345,7 +350,7 @@ function TaskCard({
         )}
         {unseen && (
           <VisuallyHidden>
-            {t("web.tasks.board.changedSinceLooked")}
+            {t("web.taskBoard.board.changedSinceLooked")}
           </VisuallyHidden>
         )}
       </Card>
@@ -359,7 +364,7 @@ function TaskCard({
                 <IconButton
                   className={css.menuButton}
                   icon={Ellipsis}
-                  label={t("web.tasks.board.reviewActionsFor", {
+                  label={t("web.taskBoard.board.reviewActionsFor", {
                     title: isolate(task.title),
                   })}
                 />
@@ -368,7 +373,7 @@ function TaskCard({
             <MenuContent
               align="end"
               variant="compact"
-              aria-label={t("web.tasks.board.reviewActions")}
+              aria-label={t("web.taskBoard.board.reviewActions")}
             >
               {task.mayAccept && (
                 <MenuItem
@@ -381,7 +386,7 @@ function TaskCard({
                     );
                   }}
                 >
-                  {t("web.tasks.board.acceptVersion", {
+                  {t("web.taskBoard.board.acceptVersion", {
                     version: format.number(version, { useGrouping: false }),
                   })}
                 </MenuItem>
@@ -396,7 +401,7 @@ function TaskCard({
                   );
                 }}
               >
-                {t("web.tasks.board.requestChanges")}
+                {t("web.taskBoard.board.requestChanges")}
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -447,6 +452,7 @@ function Lane({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const pageSize = useWebSettings().lists.rows;
   const bodyRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(pageSize);
   const [doneExpanded, setDoneExpanded] = useState(false);
@@ -468,13 +474,13 @@ function Lane({
   const dragLabel =
     drag.active && target && drag.canTarget(target)
       ? target === "done"
-        ? t("web.tasks.board.acceptVersion", {
+        ? t("web.taskBoard.board.acceptVersion", {
             version:
               dragVersion === undefined
                 ? ""
                 : format.number(dragVersion, { useGrouping: false }),
           })
-        : t("web.tasks.board.requestChanges")
+        : t("web.taskBoard.board.requestChanges")
       : undefined;
   const oldest =
     column.id === "review" ? oldestReview(t, column.tasks) : undefined;
@@ -527,15 +533,28 @@ function Lane({
   };
 
   useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || previewDone || visible >= column.tasks.length) return;
+    if (body.scrollHeight - body.clientHeight < 128) {
+      setVisible((current) =>
+        Math.min(current + pageSize, column.tasks.length),
+      );
+    }
+  }, [column.tasks.length, pageSize, previewDone, visible]);
+
+  useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (settled && anchorIndex >= donePreview) setDoneExpanded(true);
+      if (settled && anchorIndex >= donePreview) {
+        setDoneExpanded(true);
+        setVisible((current) => Math.max(current, donePreview + pageSize));
+      }
       if (anchorPageSize > pageSize)
         setVisible((current) => Math.max(current, anchorPageSize));
     });
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [anchorIndex, anchorPageSize, settled]);
+  }, [anchorIndex, anchorPageSize, pageSize, settled]);
 
   useLayoutEffect(() => {
     if (!moreFocus.current || !doneExpanded) return;
@@ -571,7 +590,7 @@ function Lane({
             className={css.foldedButton}
             onClick={onFold}
             aria-expanded="false"
-            title={t("web.tasks.board.expandColumn", {
+            title={t("web.taskBoard.board.expandColumn", {
               name: isolate(column.label),
             })}
           >
@@ -599,7 +618,7 @@ function Lane({
                 <span className={css.headingFacts}>
                   <span
                     className={css.count}
-                    aria-label={t("web.tasks.board.columnTaskCount", {
+                    aria-label={t("web.taskBoard.board.columnTaskCount", {
                       count: column.tasks.length,
                     })}
                   >
@@ -612,7 +631,7 @@ function Lane({
                 <button
                   type="button"
                   className={css.foldButton}
-                  aria-label={t("web.tasks.board.foldColumn", {
+                  aria-label={t("web.taskBoard.board.foldColumn", {
                     name: isolate(column.label),
                   })}
                   aria-expanded="true"
@@ -651,9 +670,12 @@ function Lane({
                 onClick={() => {
                   moreFocus.current = true;
                   setDoneExpanded(true);
+                  setVisible((current) =>
+                    Math.max(current, donePreview + pageSize),
+                  );
                 }}
               >
-                {t("web.tasks.board.moreCount", { count: moreDone })}
+                {t("web.taskBoard.board.moreCount", { count: moreDone })}
                 <Icon icon={ChevronRight} />
               </button>
             )}
@@ -1074,7 +1096,7 @@ export function KanbanBoard({
   return (
     <section
       className={css.board}
-      aria-label={t("web.tasks.board.label")}
+      aria-label={t("web.taskBoard.board.label")}
       style={fitWidth === undefined ? undefined : { inlineSize: fitWidth }}
       data-panel-open={fit ? "" : undefined}
     >

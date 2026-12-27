@@ -16,12 +16,14 @@ import {
 } from "react";
 import type { Translate } from "@lorebay/ui/messages";
 
-import type { AgentListPage } from "../../api/agents";
+import { agentPromptResponse, type AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
+import { waitForTaskOpenings } from "../../shell/opening";
+import { useWebSettings } from "../../shell/web-settings";
 import {
   MyAgentsView,
   type MyAgentsViewProps,
@@ -42,6 +44,7 @@ import {
   type AgentPageFacts,
   type AgentsQuery,
 } from "./agents-data";
+import { fetchAgentPrompt } from "./agent-prompt-read";
 import { ConnectAi } from "./connect-ai-client";
 import type { Connect } from "./connect-ai-data";
 import { networkResult } from "./network-result";
@@ -69,6 +72,7 @@ import {
   type InitialJoin,
 } from "./use-join-control";
 import { usePhone } from "./use-phone";
+import { watchReadReturn } from "./use-fresh-read";
 
 function LiveToastMessage({ render }: { render: (t: Translate) => ReactNode }) {
   return render(useTranslations());
@@ -153,6 +157,7 @@ function MyAgentsClientInNamespace({
   const t = useTranslations();
   const locale = useLocale();
   const format = useFormats();
+  const searchDelayMs = useWebSettings().forms.searchDelayMs;
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
@@ -315,7 +320,7 @@ function MyAgentsClientInNamespace({
     if (willDispatchImmediately) {
       replaceUrl();
     } else if (!immediate) {
-      searchTimer.current = window.setTimeout(commit, 180);
+      searchTimer.current = window.setTimeout(commit, searchDelayMs);
     }
   };
 
@@ -339,6 +344,27 @@ function MyAgentsClientInNamespace({
       // Keep any offline or failure notice intact if retry fails.
     }
   };
+
+  const rereadFailedAgents = useEffectEvent(() => {
+    if (
+      document.visibilityState === "hidden" ||
+      !roster.liveItems.some(({ status }) => status === "failed")
+    )
+      return;
+    // Back can restore this roster before the task's keepalive opening completes.
+    void roster
+      .reloadFirstPage(waitForTaskOpenings(namespace.id))
+      .catch(() => undefined);
+  });
+  useLayoutEffect(() => {
+    rereadFailedAgents();
+    return watchReadReturn(
+      () => undefined,
+      () => {
+        rereadFailedAgents();
+      },
+    );
+  }, []);
 
   const disconnect = useAgentDisconnect({
     namespaceId: namespace.id,
@@ -734,11 +760,14 @@ function MyAgentsClientInNamespace({
           : undefined
       }
       empty={{
-        createSpaceHref:
-          canCreateSpace || openSpaces
-            ? basedRouteHref(webBase, "namespace", {
-                namespace: namespace.slug,
-              })
+        createSpaceHref: openSpaces
+          ? basedRouteHref(webBase, "namespace", {
+              namespace: namespace.slug,
+            })
+          : undefined,
+        onCreateSpace:
+          !openSpaces && canCreateSpace
+            ? frameContext.frame.onCreateSpace
             : undefined,
         openSpaces: openSpaces ? namespace.name : undefined,
         connect: connect && (
@@ -796,6 +825,18 @@ function MyAgentsClientInNamespace({
       myAgentsSetupLine={myAgentsSetupLine}
       setupCardLine={setupCardLine}
       agentRefusalEnd={agentRefusalEnd}
+      readRetryPrompt={async (agent, task) => {
+        const response = await fetchAgentPrompt(
+          webBase,
+          namespace.id,
+          agent,
+          "retry",
+          { task },
+        );
+        if (response.status === 401) router.refresh();
+        if (!response.ok) throw new Error("Couldn’t load the retry prompt.");
+        return agentPromptResponse.parse(await response.json()).prompt;
+      }}
     />
   );
 }

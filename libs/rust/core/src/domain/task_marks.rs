@@ -136,8 +136,8 @@ pub(super) fn verified_slots<'a>(
         .filter_map(outcome_slot)
 }
 
-pub(super) fn file_slot(file: &mut AgentFile) -> MarkSlot<'_> {
-    (&file.agent_id, &mut file.agent_mark)
+pub(super) fn file_slot(file: &mut AgentFile) -> Option<MarkSlot<'_>> {
+    named_slot(&file.agent_id, &file.agent_name, &mut file.agent_mark)
 }
 
 /// Each result's agent and the agents of its files.
@@ -147,7 +147,7 @@ pub(super) fn latest_slots(results: &mut [LatestResult]) -> Vec<MarkSlot<'_>> {
         slots.push((result.agent_id.as_str(), &mut result.agent_mark));
         for deliverable in &mut result.files {
             if let ResultDeliverable::File(file) = deliverable {
-                slots.push(file_slot(&mut file.file));
+                slots.extend(file_slot(&mut file.file));
             }
         }
     }
@@ -165,7 +165,7 @@ pub(super) fn outline_slots<'a>(
             header
                 .files
                 .iter_mut()
-                .map(|file| file_slot(&mut file.file)),
+                .filter_map(|file| file_slot(&mut file.file)),
         );
         let checks = header
             .draft
@@ -177,7 +177,7 @@ pub(super) fn outline_slots<'a>(
         match &mut object.content {
             Content::Checkpoint(checkpoint) => slots.push(checkpoint_slot(checkpoint)),
             Content::File(file) | Content::LinkStatus(file) => {
-                slots.push(file_slot(&mut file.file));
+                slots.extend(file_slot(&mut file.file));
             }
             Content::Result(version) => slots.extend(result_slots(version)),
             Content::VerificationOutcome(_, _, outcome) => slots.extend(outcome_slot(outcome)),
@@ -204,6 +204,10 @@ fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {
         &task.state_changed_agent_name,
         &mut task.state_changed_agent_mark,
     );
+    let consumer = task
+        .used_by
+        .as_ref()
+        .map(|agent| (agent.id.as_str(), &mut task.used_by_mark));
     let checks = task
         .result
         .iter_mut()
@@ -213,7 +217,7 @@ fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {
         .iter_mut()
         .chain(&mut task.blocks)
         .chain(&mut task.subtasks);
-    [agent, planner, changer]
+    [agent, planner, changer, consumer]
         .into_iter()
         .flatten()
         .chain(verified_slots(checks))

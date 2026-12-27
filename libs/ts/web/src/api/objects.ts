@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { asker } from "./requests";
 
 import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
@@ -156,6 +157,7 @@ const request = z.object({
   ]),
   requested_by: z.string(),
   requester_agent_name: z.string().nullable(),
+  asker: asker.optional(),
   waits_on: requestPerson.nullable(),
   task: z.object({ key: z.string() }).nullable(),
   target: z
@@ -244,6 +246,7 @@ export const getFile = {
     erasedVersionSchema,
     file.extend({
       title: z.string().optional(),
+      version: z.number().int().positive().optional(),
       space: space.optional(),
       task: taskRef.nullish(),
       attached_to: attachment.nullish(),

@@ -496,10 +496,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     person_request["requester_agent_name"] = json!(format!("{SECOND_USERNAME}'s Writer"));
     person_request["proposals"][0]["requester_agent_name"] =
         json!(format!("{SECOND_USERNAME}'s Writer"));
-    assert_eq!(
-        show_person_request(&server, &space, &request_key(1)).await,
-        person_request
-    );
+    assert_pending_entry_link(&server, &space, &mut person_request).await;
     assert_sponsor_cannot_revise(&server, &space, &person_request).await;
     let human = server
         .run(&["request", "show", &request_key(1), "--space", &space])
@@ -521,7 +518,26 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         show_person_request(&server, &space, &request_key(1)).await,
         approved
     );
-    assert_approved_entry_readback(&server, &space, &agent, &person_request).await;
+    assert_approved_entry_readback(&server, &space, &agent, &person_request, &approved).await;
+}
+
+async fn assert_pending_entry_link(server: &Server, space: &str, person_request: &mut Value) {
+    assert_eq!(person_request["target"]["short_link"], Value::Null);
+    assert_eq!(
+        person_request["proposals"][0]["target"]["short_link"],
+        Value::Null
+    );
+    assert_eq!(
+        person_request["words"]["proposals"][0]["target"]["short_link"],
+        Value::Null
+    );
+    let shown = show_person_request(server, space, &request_key(1)).await;
+    let entry_link = shown["target"]["short_link"].clone();
+    assert!(entry_link.is_string());
+    person_request["target"]["short_link"] = entry_link.clone();
+    person_request["proposals"][0]["target"]["short_link"] = entry_link.clone();
+    person_request["words"]["proposals"][0]["target"]["short_link"] = entry_link.clone();
+    assert_eq!(shown, *person_request);
 }
 
 async fn assert_approved_entry_readback(
@@ -529,7 +545,20 @@ async fn assert_approved_entry_readback(
     space: &str,
     agent: &Value,
     person_request: &Value,
+    approved: &Value,
 ) {
+    let agent_after = server
+        .json(
+            Method::GET,
+            &format!("{}/requests/{}", space_path(space), request_key(1)),
+            Value::Null,
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(
+        agent_after["target"]["short_link"],
+        approved["target"]["short_link"]
+    );
     let mut read = server
         .json(
             Method::GET,
@@ -1529,6 +1558,28 @@ async fn request_show_says_where_approval_is_clicked() {
     let note = format!("\nNote: Only a click in your browser approves {key}: {link}.");
     assert!(text.contains(&note), "{text}");
     assert!(!text.contains("request approve"), "{text}");
+}
+
+#[tokio::test]
+async fn request_show_names_renamed_space_when_approval_archives_it() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Writer").await;
+    let token = agent["access_token"].as_str();
+    let path = format!("{}/archive", space_path(&space));
+    let asked = server.json(Method::POST, &path, json!({}), token).await;
+    let person = server.credentials();
+    let token = person["access_token"].as_str();
+    let renamed = json!({"name":"Crew"});
+    server
+        .json(Method::PATCH, &space_path(&space), renamed, token)
+        .await;
+    let id = asked["request_id"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", id, "--space", &space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("\nSpace: Crew\n"), "{text}");
 }
 
 #[tokio::test]

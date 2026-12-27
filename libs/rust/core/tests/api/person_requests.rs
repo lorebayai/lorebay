@@ -1304,3 +1304,9 @@ mod relays;
 mod verdict_relays;
 
 mod keywords;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration assertions require successful public outcomes"
+)]
+mod join_offers;

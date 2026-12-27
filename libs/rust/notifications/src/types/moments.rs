@@ -10,9 +10,11 @@ pub(super) const ACTOR_PERSON_ID: &str = "actor_person_id";
 pub(super) const KIND: &str = "kind";
 pub(super) const BLOCKING: &str = "blocking";
 pub(super) const ASKER_AGENT: &str = "asker_agent";
+pub(super) const REQUEST_ASKER: &str = "asker";
 
 /// The record kinds the types read from an event's refs.
 pub(super) const AGENT_RECORD: &str = "agent";
+pub(super) const GOAL_RECORD: &str = "goal";
 pub(super) const KNOWLEDGE_RECORD: &str = "knowledge";
 pub(super) const PERSON_RECORD: &str = "person";
 pub(super) const REQUEST_RECORD: &str = "request";

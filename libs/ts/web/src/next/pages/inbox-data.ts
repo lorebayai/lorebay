@@ -1,4 +1,11 @@
 import { z } from "zod";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Translate } from "@lorebay/ui/messages";
+import { agentName } from "../../agent-name";
+import {
+  fileTombstoneText,
+  type GoneFileClock,
+} from "@lorebay/ui/file-tombstone";
 
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
@@ -8,6 +15,7 @@ import {
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
   getInboxRequest,
+  listAlsoDecide,
   listInboxRequests,
   listWaitingFirst,
   listWaitingNext,
@@ -16,6 +24,8 @@ import {
 import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
+import { readFrameTimeZone } from "../../server/frame";
 import { readSpace } from "../../server/space";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
@@ -24,7 +34,6 @@ import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
 import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
 
-const size = 50;
 const filter = z.string().min(1);
 export const inboxFilters = z.object({
   tab: z.enum(["waiting", "all"]),
@@ -57,6 +66,8 @@ export const inboxCursor = z.discriminatedUnion("tab", [
   z.object({ tab: z.literal("waiting"), cursor: filter }),
   /** A later page of New for you. */
   z.object({ tab: z.literal("new"), cursor: filter }),
+  /** A page of You can also decide. */
+  z.object({ tab: z.literal("also"), cursor: filter.optional() }),
   z.object({
     tab: z.literal("all"),
     requests: z
@@ -81,6 +92,10 @@ export type InboxData = {
   newWork?: Update[];
   newWorkTotal?: number;
   newWorkCursor?: string;
+  /** Additional You can also decide rows when the first read truncated them. */
+  alsoDecide?: Waiting["also_decide"];
+  alsoDecideCursor?: string;
+  alsoDecideHasMore?: boolean;
   unread: number;
   readAt: number;
   cursor?: InboxCursor;
@@ -118,6 +133,7 @@ async function readAll(
   { agent, space, kind, unread, order }: InboxFilters,
   cursor: Extract<InboxCursor, { tab: "all" }> | undefined,
 ) {
+  const size = getConfig().lists.largeRows;
   const readAt = Date.now();
   const requestCursor = cursor?.requests;
   const updateCursor = cursor?.updates;
@@ -203,7 +219,7 @@ async function readAll(
   return { items, cursor: next, readAt };
 }
 
-function waitingQuery(namespace: string, filter: InboxFilters) {
+function waitingQuery(namespace: string, filter: InboxFilters, size: number) {
   return {
     namespace,
     view: "waiting" as const,
@@ -224,6 +240,7 @@ async function readNewWork(
   namespaceId: string,
   cursor?: string,
 ) {
+  const size = getConfig().lists.largeRows;
   const page = await call(listInbox, {
     namespace,
     new_work: true,
@@ -254,8 +271,9 @@ export async function readInbox(
     return { ...all, waiting: null, unread: count.unread };
   }
 
+  const size = getConfig().lists.largeRows;
   const [waiting, count, finished] = await Promise.all([
-    call(listWaitingFirst, waitingQuery(namespace, filter)),
+    call(listWaitingFirst, waitingQuery(namespace, filter, size)),
     counts,
     readNewWork(namespace, namespaceId),
   ]);
@@ -270,6 +288,7 @@ export async function readInbox(
     items: [],
     ...finished,
     waiting,
+    alsoDecideHasMore: waiting.also_decide_count > waiting.also_decide.length,
     unread: count.unread,
     readAt: Date.parse(waiting.server_time),
     cursor: waitingCursor(waiting.next_cursor),
@@ -290,6 +309,24 @@ export async function readOlderInbox(
       unread: 0,
       readAt: Date.now(),
     };
+  if (cursor.tab === "also") {
+    const size = getConfig().lists.largeRows;
+    const page = await call(listAlsoDecide, {
+      ...waitingQuery(namespace, filter, size),
+      view: "also_decide",
+      cursor: cursor.cursor,
+    });
+    if (page.items.length > size) invalidProjection();
+    return {
+      items: [],
+      waiting: null,
+      alsoDecide: page.items,
+      alsoDecideCursor: page.next_cursor ?? undefined,
+      alsoDecideHasMore: page.next_cursor !== null,
+      unread: 0,
+      readAt: Date.parse(page.server_time),
+    };
+  }
   if (cursor.tab !== filter.tab) invalidProjection();
   if (cursor.tab === "all")
     return {
@@ -297,8 +334,9 @@ export async function readOlderInbox(
       waiting: null,
       unread: 0,
     };
+  const size = getConfig().lists.largeRows;
   const waiting = await call(listWaitingNext, {
-    ...waitingQuery(namespace, filter),
+    ...waitingQuery(namespace, filter, size),
     cursor: cursor.cursor,
   });
   if (waiting.items.length > size || waiting.items.length > waiting.head.total)
@@ -435,13 +473,16 @@ function reviewEvidenceFromText(
 function servedResultReview(
   task: TaskDetail,
   namespace: string,
+  t: Translate,
+  clock: GoneFileClock,
+  reader?: string,
 ): DecisionReview | undefined {
   const {
     state_changed_agent_id: agentId,
-    state_changed_agent_name: agentName,
+    state_changed_agent_name: bareName,
   } = task;
   const result = task.result;
-  if (!agentId || !agentName || !result || task.result_version <= 0) return;
+  if (!agentId || !bareName || !result || task.result_version <= 0) return;
   const fileHref = (path: string, version?: number) =>
     fileVersionHref(
       routePath("file", { namespace, space: task.space.slug, path }),
@@ -456,6 +497,8 @@ function servedResultReview(
       ),
     ),
     fileHref,
+    t,
+    clock,
   });
   const deliverables = files.flatMap((file, index) => {
     const item = result.deliverables[index];
@@ -471,13 +514,22 @@ function servedResultReview(
         hidden: [],
         ...(shortLink ? { short_link: shortLink } : {}),
         ...(file.tombstone ? { tombstone: file.tombstone } : {}),
+        ...("tombstone_code" in item && item.tombstone_code
+          ? { tombstone_code: item.tombstone_code }
+          : {}),
+        ...("tombstone_values" in item && item.tombstone_values
+          ? { tombstone_values: item.tombstone_values }
+          : {}),
       },
     ];
   });
   return {
     kind: "result",
     task: {
-      agent: { id: agentId, name: agentName },
+      agent: {
+        id: agentId,
+        name: agentName(t, bareName, task.state_changed_agent_sponsor, reader),
+      },
       result: {
         version: task.result_version,
         headline: result.headline ?? "",
@@ -490,10 +542,22 @@ function servedResultReview(
           key: item.key,
           what: item.what,
           outcome: item.outcome,
-          evidence: reviewEvidenceFromText(item.evidence),
+          evidence: item.evidence_tombstone
+            ? {
+                label: item.evidence_tombstone.name,
+                href: null,
+                attached: fileTombstoneText(t, item.evidence_tombstone, clock),
+              }
+            : reviewEvidenceFromText(item.evidence),
           outcomes: item.outcomes.map((outcome) => ({
             pass: outcome.pass,
-            by: outcome.by,
+            by: {
+              ...outcome.by,
+              name:
+                outcome.by.kind === "agent"
+                  ? agentName(t, outcome.by.name, outcome.by.sponsor, reader)
+                  : outcome.by.name,
+            },
             evidence: reviewEvidenceFromText(outcome.evidence),
             note: outcome.note,
             at: outcome.at,
@@ -562,7 +626,18 @@ export async function readInboxReview(
         "problem",
         "This task result changed. Open the request again.",
       );
-    return servedResultReview(task, namespace.slug);
+    const [t, locale, timeZone] = await Promise.all([
+      getTranslations(),
+      getLocale(),
+      readFrameTimeZone(),
+    ]);
+    return servedResultReview(
+      task,
+      namespace.slug,
+      t,
+      { locale, timeZone, now: Date.now() },
+      viewerPersonId,
+    );
   }
 
   if (target.kind === "goal") {

@@ -47,6 +47,8 @@ use crate::{
     lock_tenant_for_write,
 };
 
+pub(super) const SPACE_ARCHIVED_REASON: &str = "work_end.space_archived";
+
 /// Complete effects within the requested membership scope.
 ///
 /// Counts cover all effects; caller-filtered key lists may be shorter.
@@ -590,18 +592,19 @@ async fn apply_departure_with_reasons(
     tenant: &str,
     input: &AgentDepartureInput,
     mut rows: DepartureRows,
-    (space_reasons, request_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
+    (space_reasons, archive_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
 ) -> Result<AgentDeparture, AgentMembershipError> {
     if input.cause != "space_archived" {
         take_back_departure_holds(write, &mut rows.requests).await?;
     }
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
-    let canceled = end_tasks(write, tenant, &rows, input, space_reasons).await?;
+    let canceled = end_tasks(write, tenant, &rows, input, (space_reasons, archive_reason)).await?;
     let reasons = (&input.reason, space_reasons);
     end_departed_pursuits(write, tenant, &rows.pursuits, reasons).await?;
-    // An archived space tells no one of new work.
-    if input.cause != "space_archived" {
+    if archive_reason.is_some() {
+        queue_archive_cancellations(write, tenant, &rows, input.now)?;
+    } else {
         queue_departure_cancellations(write, tenant, &rows, input)?;
         queue_upstream_canceled(write, tenant, &canceled, &[]).await?;
         queue_pursuer_departure_cancellations(write, tenant, &rows.tasks, &canceled, input).await?;
@@ -637,7 +640,7 @@ async fn apply_departure_with_reasons(
         &rows,
         input,
         actor,
-        (space_reasons, request_reason),
+        (space_reasons, archive_reason),
     )
     .await?;
     queue_departure_withdrawals(write, &rows, input)?;
@@ -1552,7 +1555,7 @@ impl SpaceDeparture {
         };
         let rows = self.rows;
         let archived = StoredReason::coded(
-            "work_end.space_archived",
+            SPACE_ARCHIVED_REASON,
             message!(
                 messages,
                 "work-end-space-archived",
@@ -1800,7 +1803,7 @@ async fn end_tasks(
     tenant: &str,
     rows: &DepartureRows,
     input: &AgentDepartureInput,
-    space_reasons: &BTreeMap<Uuid, StoredReason>,
+    (space_reasons, archive_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
 ) -> Result<Vec<Uuid>, AgentMembershipError> {
     let transaction = write.transaction();
     let now = stored_time(input.now)?;
@@ -1826,9 +1829,9 @@ async fn end_tasks(
     let mut returned = BTreeMap::<_, Vec<_>>::new();
     let mut canceled = BTreeMap::<_, Vec<_>>::new();
     for task in &rows.tasks {
-        let reason = rows
-            .cascaded
-            .get(&task.id)
+        let reason = archive_reason
+            .filter(|_| task.holder.is_some())
+            .or_else(|| rows.cascaded.get(&task.id))
             .or_else(|| space_reasons.get(&task.space_id))
             .unwrap_or(&input.reason);
         let groups = if rows.returns(task) {
@@ -1845,6 +1848,23 @@ async fn end_tasks(
     repo.end_departed_tasks(&returned, model, true).await?;
     record_departure_flags(write, tenant, &rows.tasks, input.now).await?;
     Ok(canceled.into_values().flatten().collect())
+}
+
+fn queue_archive_cancellations(
+    write: &mut Write<'_>,
+    tenant: &str,
+    rows: &DepartureRows,
+    now: i64,
+) -> Result<(), AgentMembershipError> {
+    let tenant = require_stored_id(tenant)?;
+    let at = stored_time(now)?;
+    for task in rows.tasks.iter().filter(|task| !rows.returns(task)) {
+        if let Some(agent) = task.holder {
+            let arrival = NewArrival::archive_cancellation((task.space_id, agent), task.id, at);
+            write.queue_arrival(tenant, arrival);
+        }
+    }
+    Ok(())
 }
 
 fn queue_departure_cancellations(

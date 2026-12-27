@@ -1,6 +1,6 @@
 use axum::extract::{FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
@@ -8,19 +8,20 @@ use lorebay_core::{
     CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
     KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
     KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeProposalVendor,
-    KnowledgeProvenance, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
-    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
+    KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval,
+    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome,
+    KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
     PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
     VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
     move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version,
     read_space, read_submitted_person_requests, resolve_knowledge_target_id,
-    roll_back_knowledge_entry,
+    resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, present};
+use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -151,6 +152,16 @@ pub(crate) struct KnowledgeListItemResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgePutBackResponse {
+    change: KnowledgePutBackChange,
+    version: i64,
+    by: PersonRequestPerson,
+    at: ApiTime,
+    line: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeProvenanceResponse {
     #[schema(required = true)]
     written_by: Option<KnowledgeWriterResponse>,
@@ -164,6 +175,12 @@ pub(crate) struct KnowledgeProvenanceResponse {
     channel_values: serde_json::Map<String, serde_json::Value>,
     #[schema(required = true)]
     mark: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    put_back: Option<KnowledgePutBackResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    removed_by: Option<PersonRequestPerson>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -200,6 +217,9 @@ pub(crate) struct KnowledgeEntryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     rule_notice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    moved_notice: Option<String>,
     id: String,
     key: String,
     #[schema(required = true)]
@@ -235,6 +255,12 @@ pub(crate) struct KnowledgeVersionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     taken_back: Option<lorebay_core::KnowledgeTakenBackVersion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    previous_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    previous_name: Option<String>,
 }
 
 impl From<KnowledgeVersionKind> for ApiKnowledgeVersionKind {
@@ -289,6 +315,20 @@ impl TryFrom<ChangeRequest> for KnowledgeChanges {
     }
 }
 
+impl TryFrom<KnowledgePutBack> for KnowledgePutBackResponse {
+    type Error = ApiProblem;
+
+    fn try_from(put_back: KnowledgePutBack) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .change(put_back.change)
+            .version(put_back.version)
+            .by(put_back.by)
+            .at(api_time(put_back.at)?)
+            .line(put_back.line)
+            .build())
+    }
+}
+
 impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
     type Error = ApiProblem;
 
@@ -301,6 +341,13 @@ impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
             .channel_code(provenance.channel_code)
             .channel_values(provenance.channel_values)
             .mark(provenance.mark)
+            .put_back(
+                provenance
+                    .put_back
+                    .map(KnowledgePutBackResponse::try_from)
+                    .transpose()?,
+            )
+            .removed_by(provenance.removed_by)
             .build())
     }
 }
@@ -343,6 +390,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .space(entry.space.map(Into::into))
             .rule(entry.rule)
             .rule_notice(entry.rule_notice)
+            .moved_notice(entry.moved_notice.map(|notice| notice.english()))
             .id(entry.id)
             .key(entry.key)
             .short_link(entry.short_link)
@@ -385,6 +433,8 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
             .provenance(KnowledgeProvenanceResponse::try_from(version.provenance)?)
             .not_me(version.not_me)
             .taken_back(version.taken_back)
+            .previous_path(version.previous_path)
+            .previous_name(version.previous_name)
             .request_key(version.request_key)
             .build())
     }
@@ -563,15 +613,25 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
     ApiQuery(query): ApiQuery<ReadQuery>,
-) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+    language: RequestLanguage,
+) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
     let target = path.target()?;
-    let entry = match query.r {
+    let mut entry = match query.r {
         Some(version) => {
             read_knowledge_version(state.library(), &caller, &path.space, target, version).await?
         }
         None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
     };
-    Ok(Json(entry.try_into()?))
+    let notice = entry.moved_notice.take();
+    let mut response = KnowledgeEntryResponse::try_from(entry)?;
+    response.moved_notice = notice
+        .as_ref()
+        .and_then(|notice| notice.render(&language.locale()));
+    let mut headers = HeaderMap::new();
+    if notice.is_some() {
+        language.apply(&mut headers);
+    }
+    Ok((headers, Json(response)))
 }
 
 #[utoipa::path(
@@ -1183,6 +1243,11 @@ async fn dispatch_entry<S: WebApiState>(
         entry: path.rest,
     };
     let method = request.method().clone();
+    let language = request
+        .extensions()
+        .get::<RequestLanguage>()
+        .copied()
+        .unwrap_or(RequestLanguage { asked: None });
     let request_path = request.uri().path().to_owned();
     let primary_action = EntryAction::resolve(EntryOperation::Entry, &method);
     let suffix = suffix_pair(&entry_path.entry).map(|(_, op)| op);
@@ -1206,7 +1271,7 @@ async fn dispatch_entry<S: WebApiState>(
     let Some(action) = EntryAction::resolve(operation, &method) else {
         return Ok(method_refusal(&request_path, &method, operation.allow()));
     };
-    execute_operation(state, caller, (path, action), (prepared, key)).await
+    execute_operation(state, caller, (path, action), (prepared, key), language).await
 }
 
 async fn execute_operation<S: WebApiState>(
@@ -1214,18 +1279,19 @@ async fn execute_operation<S: WebApiState>(
     caller: lorebay_core::Caller,
     (path, action): (EntryPath, EntryAction),
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
+    language: RequestLanguage,
 ) -> Result<Response, ApiProblem> {
     let state_extract = State(state.clone());
     let caller = NamespaceCaller(caller);
     let path = ApiPath(path);
     match (action, prepared) {
         (EntryAction::Read, PreparedInput::Read(query)) => {
-            Ok(read(state_extract, caller, path, query)
+            Ok(read(state_extract, caller, path, query, language)
                 .await?
                 .into_response())
         }
         (EntryAction::Read, PreparedInput::HistoryOrRead { read_query, .. }) => {
-            Ok(read(state_extract, caller, path, read_query?)
+            Ok(read(state_extract, caller, path, read_query?, language)
                 .await?
                 .into_response())
         }
@@ -1286,43 +1352,28 @@ async fn resolve_operation<S: WebApiState>(
     let secondary = suffix
         .as_ref()
         .and_then(|(prefix, _)| KnowledgeTarget::from_reference(prefix.clone()).ok());
-    let mut primary_refusal = None;
-    if let (Some(action), Some(target)) = (primary_action, primary.as_ref()) {
-        match resolve_knowledge_target_id(
-            state.library(),
-            caller,
-            &path.space,
-            call_operation(action, has_version),
-            target,
-        )
-        .await
-        {
-            Ok(Some(id)) => {
-                path.entry = if keyed { id.to_string() } else { path.entry };
-                return Ok((path, EntryOperation::Entry));
-            }
-            Ok(None) => {}
-            Err(KnowledgeError::Caller(error @ CallerError::Refused(_)))
-                if secondary_action.is_some() =>
-            {
-                primary_refusal = Some(KnowledgeError::Caller(error));
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    if let (Some((prefix, operation)), Some(target)) = (suffix, secondary.as_ref())
-        && let Some(action) = secondary_action.or(primary_action)
-        && let Some(id) = resolve_knowledge_target_id(
-            state.library(),
-            caller,
-            &path.space,
-            call_operation(action, has_version),
-            target,
-        )
-        .await?
+    let primary_refusal = match resolve_live_operation(
+        (state, caller),
+        (has_version, keyed),
+        (primary_action, secondary_action),
+        (primary.as_ref(), suffix.as_ref(), secondary.as_ref()),
+        &mut path,
+    )
+    .await?
     {
-        path.entry = if keyed { id.to_string() } else { prefix };
-        return Ok((path, operation));
+        Ok(resolved) => return Ok(resolved),
+        Err(refusal) => refusal,
+    };
+    if let Some(resolved) = resolve_left_operation(
+        (state, caller),
+        (method, has_version),
+        (primary_action, secondary_action, primary_refusal.is_some()),
+        (primary.as_ref(), suffix, secondary.as_ref()),
+        &mut path,
+    )
+    .await?
+    {
+        return Ok(resolved);
     }
     if let Some(refusal) = primary_refusal {
         return Err(refusal.into());
@@ -1335,6 +1386,113 @@ async fn resolve_operation<S: WebApiState>(
         return Ok((path, EntryOperation::Entry));
     }
     Err(ApiProblem::not_found())
+}
+
+async fn resolve_live_operation<S: WebApiState>(
+    (state, caller): (&S, &lorebay_core::Caller),
+    (has_version, keyed): (bool, bool),
+    (primary_action, secondary_action): (Option<EntryAction>, Option<EntryAction>),
+    (primary, suffix, secondary): (
+        Option<&KnowledgeTarget>,
+        Option<&(String, EntryOperation)>,
+        Option<&KnowledgeTarget>,
+    ),
+    path: &mut EntryPath,
+) -> Result<Result<(EntryPath, EntryOperation), Option<KnowledgeError>>, ApiProblem> {
+    let mut primary_refusal = None;
+    if let (Some(action), Some(target)) = (primary_action, primary) {
+        match resolve_knowledge_target_id(
+            state.library(),
+            caller,
+            &path.space,
+            call_operation(action, has_version),
+            target,
+        )
+        .await
+        {
+            Ok(Some(id)) => {
+                if keyed {
+                    path.entry = id.to_string();
+                }
+                return Ok(Ok((path.clone(), EntryOperation::Entry)));
+            }
+            Ok(None) => {}
+            Err(KnowledgeError::Caller(error @ CallerError::Refused(_)))
+                if secondary_action.is_some() =>
+            {
+                primary_refusal = Some(KnowledgeError::Caller(error));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if let (Some((prefix, operation)), Some(target)) = (suffix, secondary)
+        && let Some(action) = secondary_action.or(primary_action)
+        && let Some(id) = resolve_knowledge_target_id(
+            state.library(),
+            caller,
+            &path.space,
+            call_operation(action, has_version),
+            target,
+        )
+        .await?
+    {
+        path.entry = if keyed {
+            id.to_string()
+        } else {
+            prefix.clone()
+        };
+        return Ok(Ok((path.clone(), *operation)));
+    }
+    Ok(Err(primary_refusal))
+}
+
+async fn resolve_left_operation<S: WebApiState>(
+    (state, caller): (&S, &lorebay_core::Caller),
+    (method, has_version): (&Method, bool),
+    (primary_action, secondary_action, has_primary_refusal): (
+        Option<EntryAction>,
+        Option<EntryAction>,
+        bool,
+    ),
+    (primary, suffix, secondary): (
+        Option<&KnowledgeTarget>,
+        Option<(String, EntryOperation)>,
+        Option<&KnowledgeTarget>,
+    ),
+    path: &mut EntryPath,
+) -> Result<Option<(EntryPath, EntryOperation)>, ApiProblem> {
+    let is_read = matches!(*method, Method::GET | Method::HEAD);
+    if !has_primary_refusal
+        && let (Some(action), Some(target)) = (primary_action, primary)
+        && let Some(id) = resolve_readable_knowledge_target_id(
+            state.library(),
+            caller,
+            &path.space,
+            call_operation(action, has_version),
+            target,
+        )
+        .await?
+    {
+        if !is_read {
+            path.entry = id.to_string();
+        }
+        return Ok(Some((path.clone(), EntryOperation::Entry)));
+    }
+    if let (Some((prefix, operation)), Some(target)) = (suffix, secondary)
+        && let Some(action) = secondary_action.or(primary_action)
+        && let Some(id) = resolve_readable_knowledge_target_id(
+            state.library(),
+            caller,
+            &path.space,
+            call_operation(action, has_version),
+            target,
+        )
+        .await?
+    {
+        path.entry = if is_read { prefix } else { id.to_string() };
+        return Ok(Some((path.clone(), operation)));
+    }
+    Ok(None)
 }
 
 #[derive(Serialize, ToSchema)]

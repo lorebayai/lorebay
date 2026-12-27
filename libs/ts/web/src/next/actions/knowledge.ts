@@ -11,6 +11,7 @@ import {
   withdrawKnowledgeProposal,
   editKnowledge,
   moveKnowledge,
+  notMeKnowledge,
   proposeKnowledge,
   readKnowledge,
   removeKnowledge,
@@ -89,6 +90,24 @@ const removeSchema = z.strictObject(entryVersionTarget);
 const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
+const notMeKnowledgeSchema = z
+  .strictObject({
+    namespace: z.uuidv7(),
+    space: z.uuidv7(),
+    entry: z.uuidv7(),
+    reader,
+    version: positive,
+    phase: z.enum(["preview", "confirm"]),
+    preview: z
+      .array(z.string().refine((item) => item.trim().length > 0))
+      .min(1)
+      .optional(),
+    idempotencyKey: z.uuidv7(),
+  })
+  .refine(
+    ({ phase, preview }) => phase !== "confirm" || preview !== undefined,
+    { error: "Preview is required before confirming." },
+  );
 const declineSchema = z.strictObject({
   ...proposalTarget,
   // The request page declines without one.
@@ -121,13 +140,18 @@ export type KnowledgeActionAnswer =
   | { kind: "proposed"; requestKey: string | null; removed: readonly string[] }
   | ({ kind: "conflict" } & KnowledgeConflict)
   | {
+      kind: "removed";
+      who?: string;
+      date?: string;
+    }
+  | {
       kind: "moved-partial";
       path: string;
       version: number;
       removed: readonly string[];
       error?: string;
       errorKey?: WebMessageKey;
-      conflict?: KnowledgeConflict["conflict"];
+      conflict?: KnowledgeConflict;
     };
 export type KnowledgeProposalOutcome =
   | { kind: "done" }
@@ -218,7 +242,9 @@ async function readConflict(
     readFrameTimeZone(),
     getLocale(),
   ]);
-  const writer = latest.provenance?.written_by;
+  const provenance = latest.provenance;
+  const writer = provenance?.written_by;
+  const putBack = provenance?.put_back;
   return {
     version: latest.version ?? fallbackVersion,
     conflict: {
@@ -227,9 +253,12 @@ async function readConflict(
       summary: latest.summary ?? "",
       body: latest.content ?? "",
       rule: latest.rule,
-      who: writer?.agent?.name ?? writer?.person.name,
-      date: latest.provenance
-        ? formats(locale, timeZone).date(latest.provenance.at, Date.now())
+      who: putBack?.by.name ?? writer?.agent?.name ?? writer?.person.name,
+      date: provenance
+        ? formats(locale, timeZone).date(
+            putBack?.at ?? provenance.at,
+            Date.now(),
+          )
         : "",
     },
   };
@@ -237,6 +266,33 @@ async function readConflict(
 
 const isVersionConflict = (error: unknown): error is WebApiError =>
   error instanceof WebApiError && error.code === "knowledge.version_changed";
+
+const isEntryNotFound = (error: unknown): error is WebApiError =>
+  error instanceof WebApiError && error.status === 404;
+
+async function readRemovedEntry(
+  namespace: string,
+  space: string,
+  entry: string,
+): Promise<Extract<KnowledgeActionAnswer, { kind: "removed" }> | undefined> {
+  try {
+    const [latest, timeZone, locale] = await Promise.all([
+      call(readKnowledge, { namespace, space, entry }),
+      readFrameTimeZone(),
+      getLocale(),
+    ]);
+    if (latest.state !== "removed") return undefined;
+    return {
+      kind: "removed",
+      who: latest.removed?.by.name,
+      date: latest.removed
+        ? formats(locale, timeZone).date(latest.removed.at, Date.now())
+        : undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 export async function writeEntryAction(input: z.input<typeof writeSchema>) {
   return runWritableAction(
@@ -265,6 +321,14 @@ export async function editEntryAction(input: z.input<typeof editSchema>) {
           await call(editKnowledge, body, { idempotencyKey }),
         );
       } catch (error) {
+        if (isEntryNotFound(error)) {
+          const removed = await readRemovedEntry(
+            body.namespace,
+            body.space,
+            body.entry,
+          );
+          if (removed) return removed;
+        }
         if (!isVersionConflict(error)) throw error;
         return {
           kind: "conflict",
@@ -333,6 +397,10 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             ),
           );
         } catch (error) {
+          if (isEntryNotFound(error)) {
+            const removed = await readRemovedEntry(namespace, space, entry);
+            if (removed) return removed;
+          }
           if (!isVersionConflict(error)) throw error;
           return {
             kind: "conflict",
@@ -349,6 +417,10 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           { idempotencyKey },
         );
       } catch (error) {
+        if (isEntryNotFound(error)) {
+          const removed = await readRemovedEntry(namespace, space, entry);
+          if (removed) return removed;
+        }
         if (!isVersionConflict(error)) throw error;
         return {
           kind: "conflict",
@@ -379,6 +451,10 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           removed: [...moved.removed_text, ...edited.removed_text],
         };
       } catch (error) {
+        if (isEntryNotFound(error)) {
+          const removed = await readRemovedEntry(namespace, space, moved.id);
+          if (removed) return removed;
+        }
         if (isVersionConflict(error)) {
           const conflict = await readConflict(
             namespace,
@@ -389,9 +465,9 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           return {
             kind: "moved-partial",
             path: moved.path,
-            version: conflict.version,
+            version: movedVersion,
             removed: moved.removed_text,
-            conflict: conflict.conflict,
+            conflict,
           };
         }
         const serverDetail =
@@ -523,6 +599,93 @@ export async function dismissProposalAction(
     async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
       await call(dismissKnowledge, body, { idempotencyKey });
       return { kind: "done" };
+    },
+  );
+}
+
+export type NotMeKnowledgeAnswer =
+  | { kind: "preview"; items: string[] }
+  | { kind: "preview-changed"; items: string[] | undefined }
+  | { kind: "done"; id: string; path: string };
+
+function isPreviewLines(items: unknown): items is string[] {
+  return (
+    Array.isArray(items) &&
+    items.length > 0 &&
+    items.every((item) => typeof item === "string" && item.trim().length > 0)
+  );
+}
+
+/** Previews or confirms taking back a relayed Knowledge approval. */
+export async function notMeKnowledgeAction(
+  input: z.input<typeof notMeKnowledgeSchema>,
+) {
+  return runWritableAction(
+    notMeKnowledgeSchema,
+    input,
+    {
+      detail: "Lorebay couldn’t take this approval back. Try again.",
+      messageKey: "web.knowledge.refusal.notMe",
+    },
+    async ({
+      idempotencyKey,
+      namespace,
+      space,
+      entry,
+      version,
+      phase,
+      preview,
+    }): Promise<NotMeKnowledgeAnswer> => {
+      try {
+        const answer = await call(
+          notMeKnowledge,
+          phase === "confirm"
+            ? { namespace, space, entry, version, confirm: true, preview }
+            : { namespace, space, entry, version },
+          { idempotencyKey },
+        );
+        if (phase === "preview") {
+          throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
+        }
+        if (
+          answer.entry.id !== entry ||
+          answer.entry.path.trim().length === 0
+        ) {
+          throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
+        }
+        return { kind: "done", id: answer.entry.id, path: answer.entry.path };
+      } catch (error) {
+        if (
+          phase === "preview" &&
+          error instanceof WebApiError &&
+          error.kind === "problem" &&
+          error.status === 422 &&
+          error.code === "validation.failed"
+        ) {
+          if (!isPreviewLines(error.preview)) {
+            throw new WebApiError(
+              422,
+              "server.invalid_answer",
+              "invalid_answer",
+              error.detail,
+            );
+          }
+          return { kind: "preview", items: error.preview };
+        }
+        if (
+          phase === "confirm" &&
+          error instanceof WebApiError &&
+          error.kind === "problem" &&
+          error.status === 409 &&
+          error.code === "request.preview_changed"
+        ) {
+          return {
+            kind: "preview-changed",
+            items: isPreviewLines(error.preview) ? error.preview : undefined,
+          };
+        }
+        throw error;
+      }
     },
   );
 }

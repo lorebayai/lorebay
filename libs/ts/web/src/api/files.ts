@@ -75,6 +75,8 @@ export const fileStateSchema = z.enum([
   "superseded",
 ]);
 
+export const fileAdderSchema = z.object({ id: z.string(), name: z.string() });
+
 export const spaceFileSummarySchema = z.object({
   id: z.string(),
   key: z.string(),
@@ -84,9 +86,11 @@ export const spaceFileSummarySchema = z.object({
   summary: z.string().optional(),
   role: z.enum(["requested", "supporting"]).optional(),
   text: z.string().optional(),
-  agent_id: z.string(),
-  agent_name: z.string(),
+  agent_id: z.string().optional(),
+  agent_name: z.string().optional(),
+  added_by: fileAdderSchema.optional(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
   size: z.number().int().nonnegative().optional(),
   scanned: z.boolean().optional(),
   version: z.number().int().positive().optional(),
@@ -128,15 +132,18 @@ const fileVersionSchema = z.union([
     id: z.string(),
     number: z.number().int().positive(),
     created_at: z.string(),
-    author: z.object({
-      kind: z.literal("agent"),
-      id: z.string(),
-      name: z.string(),
-      vendor: z
-        .object({ code: z.string().optional(), name: z.string() })
-        .optional(),
-      for: z.object({ id: z.string(), name: z.string() }),
-    }),
+    author: z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("agent"),
+        id: z.string(),
+        name: z.string(),
+        vendor: z
+          .object({ code: z.string().optional(), name: z.string() })
+          .optional(),
+        for: z.object({ id: z.string(), name: z.string() }),
+      }),
+      fileAdderSchema.extend({ kind: z.literal("person") }),
+    ]),
     size: z.number().int().nonnegative(),
     hash: z.string(),
     scanned: z.boolean(),
@@ -231,6 +238,7 @@ const latestResultSchema = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
+    sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
   }),
   files: z.array(spaceFileSummarySchema).readonly(),
 });

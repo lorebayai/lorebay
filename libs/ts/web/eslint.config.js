@@ -4,35 +4,6 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 
-// TODO(#1423): each screen conversion deletes its lines; remove this list when empty.
-const unconverted = [
-  //
-  //
-  //
-  //
-  //
-  //
-  //
-  "src/views/spaces/requests/*.{ts,tsx}",
-  "src/views/spaces/requests/{focused-request,hand-off,own-agent-approval,step-up,waiting-on-people}/**",
-  "src/views/spaces/requests/waiting-on-you/review-evidence.tsx",
-  //
-  "src/next/pages/focused-request*",
-  //
-  //
-  //
-  //
-  //
-  //
-  "src/views/account/accounts/sign-in/cli-sign-in-view.tsx",
-  //
-  "src/next/pages/{cli-code,consent,settings}*",
-  //
-  //
-  //
-  //
-];
-
 const serverReadMessage = "Views take plain props; pages read on the server.";
 const noNext = { regex: "^next(?:/|$)", message: serverReadMessage };
 const noNextButNavigation = {
@@ -261,7 +232,6 @@ export default defineConfig([
     rules: { "lorebay/views-gate-on-capabilities": "error" },
   },
   ...interfaceText({
-    unconverted,
     syntax: [...noWindowMessage, ...noHandPlacedEmptySeal],
   }),
 ]);

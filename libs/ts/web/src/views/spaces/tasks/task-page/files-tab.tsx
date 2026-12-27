@@ -11,6 +11,7 @@ import { fileDownload } from "./file-download";
 import {
   fileMarkLabel,
   fileMarkTone,
+  fileSummary,
   fileWarning,
   versionText,
   type FileRecord,
@@ -52,13 +53,14 @@ function fileLine(
   file: FileRecord,
   groupVersion: number | undefined,
 ) {
+  if (file.tombstone) return file.tombstone;
   return [
     file.preview === "none" ? t("web.tasks.taskPage.noPreview") : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
       ? versionText(t, file)
       : undefined,
     file.size === undefined ? undefined : formats(locale).size(file.size),
-    file.summary,
+    fileSummary(t, file),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -68,7 +70,6 @@ function Group({
   groupId,
   files,
   phone,
-  sceneWord,
   sceneStatus,
   openable,
   onOpen,
@@ -76,7 +77,6 @@ function Group({
   groupId: FileGroupId;
   files: readonly FileRecord[];
   phone: boolean;
-  sceneWord: string;
   sceneStatus?: TaskStatus;
   openable: (file: FileRecord) => boolean;
   onOpen: (file: FileRecord) => void;
@@ -93,9 +93,8 @@ function Group({
   const fold = groupId === "support";
   const visible = fold && !expanded ? files.slice(0, 5) : files;
   const canExpand = fold && files.length > 5;
-  const waitingOrReview = sceneStatus
-    ? sceneStatus === "to review" || sceneStatus === "waiting"
-    : sceneWord === "To review" || sceneWord.startsWith("Waiting");
+  const waitingOrReview =
+    sceneStatus === "to review" || sceneStatus === "waiting";
   const label =
     groupId === "review" && !waitingOrReview
       ? t("web.tasks.taskPage.fileGroupRequested")
@@ -118,10 +117,8 @@ function Group({
           const warning = fileWarning(t, file);
           const sameAsScene =
             file.mark !== undefined &&
-            (sceneStatus
-              ? (file.mark === "Accepted" && sceneStatus === "accepted") ||
-                (file.mark === "Returned" && sceneStatus === "returned")
-              : file.mark === sceneWord);
+            ((file.mark === "Accepted" && sceneStatus === "accepted") ||
+              (file.mark === "Returned" && sceneStatus === "returned"));
           return (
             <FileListRow
               key={file.id}
@@ -211,7 +208,6 @@ export interface FilesTabProps {
   onCloseFile: () => void;
   onNavigate?: (href: string) => void;
   phone: boolean;
-  sceneWord: string;
   sceneStatus?: TaskStatus;
 }
 
@@ -225,7 +221,6 @@ export function FilesTab({
   onCloseFile,
   onNavigate,
   phone,
-  sceneWord,
   sceneStatus,
 }: FilesTabProps) {
   const t = useTranslations();
@@ -313,7 +308,6 @@ export function FilesTab({
                 groupId={groupId}
                 files={files.filter((candidate) => candidate.group === groupId)}
                 phone={phone}
-                sceneWord={sceneWord}
                 sceneStatus={sceneStatus}
                 openable={openable}
                 onOpen={(next) => {

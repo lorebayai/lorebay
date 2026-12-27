@@ -591,10 +591,14 @@ impl McpServer {
         request: &CallToolRequestParams,
         origin: crate::ToolOrigin,
     ) -> Result<Option<String>, ToolError> {
-        let notice = lorebay_core::consume_departure_notice(&self.state, caller)
+        let notice = lorebay_core::read_departure_notice(&self.state, caller)
             .await
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
-        if origin == crate::ToolOrigin::Core
+        if origin == ToolOrigin::Core
+            && !matches!(
+                request.name.as_ref(),
+                "get_link" | "list_arrivals" | "withdraw_request"
+            )
             && let Some(ref notice) = notice
         {
             return Err(ToolError::from_host(

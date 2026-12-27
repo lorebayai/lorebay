@@ -1,3 +1,6 @@
+import type { WritesClosed } from "../../api/space-settings";
+import { agentName } from "../../agent-name";
+import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
@@ -7,7 +10,6 @@ import type {
   TaskRequestDetail,
   TaskResult,
   TaskResultVersion,
-  TaskSummary,
 } from "../../api/tasks";
 import {
   fileNameKind,
@@ -28,17 +30,19 @@ import type { NowContent } from "../../views/spaces/tasks/task-page/views";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import {
-  latestAgent,
   mergeEarlierVerdicts,
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
-import { quietWords } from "./tasks-data";
+import { quietWords, taskAgent } from "./tasks-data";
+
+export { taskAgent } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
 /** The reader's role in the task's space. */
 export interface TaskSpaceAccess {
+  closed?: WritesClosed;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
 }
 
@@ -54,8 +58,8 @@ export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
   return reader !== undefined && task.person_id === reader;
 }
 
-export function canActInSpace({ role }: TaskSpaceAccess) {
-  return Boolean(role) && role !== "viewer";
+export function canActInSpace({ role, closed }: TaskSpaceAccess) {
+  return !closed && Boolean(role) && role !== "viewer";
 }
 
 function isAbandoned({ state, flags }: TaskDetail) {
@@ -95,22 +99,20 @@ export function canFileTask(
   );
 }
 
-/** A returned plan keeps the agent that let it go, which may act for someone else. */
-export function taskAgent(task: TaskSummary) {
-  return task.state === "planned" && task.planner_agent_name !== null
-    ? {
-        id: task.planner_agent_id,
-        name: task.planner_agent_name,
-        harness: task.planner_agent_vendor?.name,
-      }
-    : latestAgent(task);
-}
-
-function stateActor(task: TaskDetail) {
+function stateActor(
+  t: Translate,
+  task: TaskDetail,
+  reader: string | undefined,
+) {
   return task.state_changed_agent_name === null
     ? { name: task.state_changed_by, harness: undefined }
     : {
-        name: task.state_changed_agent_name,
+        name: agentName(
+          t,
+          task.state_changed_agent_name,
+          task.state_changed_agent_sponsor,
+          reader,
+        ),
         harness: task.state_changed_agent_vendor?.name,
       };
 }
@@ -236,8 +238,10 @@ function taskFacts(
   clock: TaskClock,
   requestHref?: (key: string) => string | undefined,
   primaryRequestId?: string,
+  offerFact?: Fact,
 ): Fact[] {
-  const { name: agent, harness } = taskAgent(task);
+  const { name, harness, sponsor } = taskAgent(task);
+  const agent = name && agentName(t, name, sponsor, reader);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...goalFacts(t, task),
@@ -252,9 +256,12 @@ function taskFacts(
           },
         ]
       : []),
-    ...extraWaits.map((request) =>
-      waitFact(t, request, reader, clock, requestHref?.(request.key)),
-    ),
+    ...(offerFact ? [offerFact] : []),
+    ...extraWaits
+      .filter(({ id }) => !offerFact || id !== task.offer?.request_id)
+      .map((request) =>
+        waitFact(t, request, reader, clock, requestHref?.(request.key)),
+      ),
   ];
 }
 
@@ -393,6 +400,12 @@ export interface TaskFileOptions {
     version?: number;
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
+  t?: Translate;
+  clock?: TaskClock;
+}
+
+function isPersonFile(file: TaskFile) {
+  return "added_by" in file && file.added_by !== undefined;
 }
 
 export function taskFile(
@@ -437,13 +450,16 @@ export function taskFile(
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
     version: file.version,
-    summary: file.summary,
+    summary: file.summary ?? "",
+    addedBy: file.added_by?.name,
     extracted: file.scanned,
     download: downloadUrl?.(file.id, file.version),
   };
 }
 
 function taskChapter(
+  t: Translate,
+  reader: string | undefined,
   checkpoint: TaskCheckpoint,
   { locale, timeZone, now }: TaskClock,
 ): HistoryChapter {
@@ -453,7 +469,12 @@ function taskChapter(
     headline: checkpoint.headline,
     when: `${format.date(checkpoint.at, now)}, ${format.time(checkpoint.at)}`,
     dateTime: checkpoint.at,
-    author: checkpoint.agent.name,
+    author: agentName(
+      t,
+      checkpoint.agent.name,
+      checkpoint.agent_sponsor,
+      reader,
+    ),
     harness: checkpoint.agent_vendor?.name,
     body: checkpoint.body ?? undefined,
     steps: checkpoint.steps ?? undefined,
@@ -462,6 +483,8 @@ function taskChapter(
 
 /** The server's latest checkpoint has no agent or steps; only a loaded checkpoint does. */
 function latestCheckpoint(
+  t: Translate,
+  reader: string | undefined,
   { latest_checkpoint: latest }: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
 ): Pick<NowContent, "headline" | "headlineBy" | "headlineByHarness" | "steps"> {
@@ -469,7 +492,9 @@ function latestCheckpoint(
   const loaded = checkpoints.find(({ at }) => at === latest.at);
   return {
     headline: latest.headline,
-    headlineBy: loaded?.agent.name ?? null,
+    headlineBy: loaded
+      ? agentName(t, loaded.agent.name, loaded.agent_sponsor, reader)
+      : null,
     headlineByHarness: loaded?.agent_vendor?.name,
     steps: loaded?.steps
       ? { current: loaded.steps.done, total: loaded.steps.of }
@@ -477,15 +502,14 @@ function latestCheckpoint(
   };
 }
 
+function plainLine(text: string): string {
+  return text.replace(/\r?\n/gu, " ");
+}
+
 function formatDeliverable(
   t: Translate,
-  item: TaskResult["deliverables"][number],
+  item: Exclude<TaskResult["deliverables"][number], { tombstone: string }>,
 ): string {
-  if ("tombstone" in item)
-    return t("web.tasks.taskPage.deliverableTombstone", {
-      key: item.key,
-      tombstone: item.tombstone,
-    });
   if (item.link)
     return t("web.tasks.taskPage.deliverableLink", {
       key: item.key,
@@ -522,13 +546,21 @@ function formatDecision(
 function formatVerified(
   t: Translate,
   item: TaskResult["verified"][number],
+  clock?: TaskClock,
 ): string {
-  return item.evidence
+  const evidence = item.evidence_tombstone
+    ? plainLine(
+        clock
+          ? fileTombstoneText(t, item.evidence_tombstone, clock)
+          : item.evidence_tombstone.tombstone,
+      )
+    : item.evidence;
+  return evidence
     ? t("web.tasks.taskPage.verifiedItemEvidence", {
         key: item.key,
         what: item.what,
         stateLine: item.state_line,
-        evidence: item.evidence,
+        evidence,
       })
     : t("web.tasks.taskPage.verifiedItem", {
         key: item.key,
@@ -553,12 +585,24 @@ function openNoteText(
 }
 
 /** The structured result rendered as Markdown, or its headline when only that is present. */
-function resultText(t: Translate, result: TaskResult | null) {
+function resultText(
+  t: Translate,
+  result: TaskResult | null,
+  clock?: TaskClock,
+) {
   if (!result) return undefined;
   const sections: string[] = [];
-  if (result.deliverables.length > 0) {
+  const deliverables = result.deliverables.filter(
+    (
+      item,
+    ): item is Exclude<
+      TaskResult["deliverables"][number],
+      { tombstone: string }
+    > => !("tombstone" in item),
+  );
+  if (deliverables.length > 0) {
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${result.deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
@@ -566,10 +610,11 @@ function resultText(t: Translate, result: TaskResult | null) {
       `## ${t("web.tasks.taskPage.sectionDecisions")}\n\n${result.decisions.map((item) => formatDecision(t, item)).join("\n")}`,
     );
   }
-  if (result.verified.length > 0) {
+  const verified = result.verified.filter((item) => !item.evidence_tombstone);
+  if (verified.length > 0) {
     const count = result.verified_count ? `${result.verified_count}\n\n` : "";
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${result.verified.map((item) => formatVerified(t, item)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${verified.map((item) => formatVerified(t, item, clock)).join("\n")}`,
     );
   }
   if (result.open.length > 0) {
@@ -592,24 +637,74 @@ function resultText(t: Translate, result: TaskResult | null) {
   return result.headline?.trim() || undefined;
 }
 
+function resultNotices(
+  t: Translate,
+  result: TaskResult | null,
+  clock?: TaskClock,
+): string[] {
+  if (!result) return [];
+  const deliverables = result.deliverables
+    .filter(
+      (item): item is Extract<typeof item, { tombstone: string }> =>
+        "tombstone" in item,
+    )
+    .map((item) =>
+      plainLine(
+        `${item.key} — ${clock ? fileTombstoneText(t, item, clock) : item.tombstone}`,
+      ),
+    );
+  const verified = result.verified
+    .filter((item) => Boolean(item.evidence_tombstone))
+    .map((item) => formatVerified(t, item, clock).replace(/^- /u, ""));
+  return [...deliverables, ...verified];
+}
+
 /** A finished result's words, without what its page shows elsewhere. */
 function deliveredText(
   t: Translate,
   result: TaskResult,
   tabs: ReadonlySet<string>,
   placedNotes?: ReadonlySet<number>,
+  clock?: TaskClock,
 ) {
-  return resultText(t, {
-    ...result,
-    headline: null,
-    confidence: null,
-    deliverables: result.deliverables.filter(
-      (item) =>
-        ("link" in item && Boolean(item.link)) ||
-        (item.role !== "requested" && !("id" in item && tabs.has(item.id))),
-    ),
-    open: result.open.filter((_, index) => !placedNotes?.has(index)),
-  });
+  return resultText(
+    t,
+    {
+      ...result,
+      headline: null,
+      confidence: null,
+      deliverables: result.deliverables.filter(
+        (item) =>
+          !("tombstone" in item) &&
+          (("link" in item && Boolean(item.link)) ||
+            (item.role !== "requested" &&
+              !("id" in item && tabs.has(item.id)))),
+      ),
+      verified: result.verified.filter((item) => !item.evidence_tombstone),
+      open: result.open.filter((_, index) => !placedNotes?.has(index)),
+    },
+    clock,
+  );
+}
+
+function deliveredNotices(
+  t: Translate,
+  result: TaskResult,
+  tabs: ReadonlySet<string>,
+  clock: TaskClock,
+): string[] {
+  const deliverables = result.deliverables
+    .filter(
+      (item): item is Extract<typeof item, { tombstone: string }> =>
+        "tombstone" in item && item.role !== "requested" && !tabs.has(item.key),
+    )
+    .map((item) =>
+      plainLine(`${item.key} — ${fileTombstoneText(t, item, clock)}`),
+    );
+  const verified = result.verified
+    .filter((item) => Boolean(item.evidence_tombstone))
+    .map((item) => formatVerified(t, item, clock).replace(/^- /u, ""));
+  return [...deliverables, ...verified];
 }
 
 /** Where a task's linked records live; a record with no address is drawn without one. */
@@ -635,11 +730,14 @@ function taskReference(
   t: Translate,
   link: TaskDetail["blocked_by"][number],
   hrefs: TaskLinkHrefs | undefined,
+  reader: string | undefined,
 ) {
   return {
     label: link.title,
     href: hrefs?.task(link.key) ?? "",
-    agent: link.agent_name ?? undefined,
+    agent: link.agent_name
+      ? agentName(t, link.agent_name, link.agent_sponsor, reader)
+      : undefined,
     harness: link.agent_vendor?.name,
     state: taskStatusLabel(t, link.state),
   };
@@ -650,16 +748,66 @@ function subtaskContent(
   t: Translate,
   task: TaskDetail,
   hrefs: TaskLinkHrefs | undefined,
+  reader: string | undefined,
 ) {
   if (!task.subtasks) return undefined;
   return {
-    items: task.subtasks.map((link) => taskReference(t, link, hrefs)),
+    items: task.subtasks.map((link) => taskReference(t, link, hrefs, reader)),
     more: task.more_subtasks,
   };
 }
 
-function subtaskAgents(task: TaskDetail) {
-  return task.subtasks?.map(({ agent_name }) => agent_name) ?? [];
+function agentMarks(
+  t: Translate,
+  reader: string | undefined,
+  task: TaskDetail,
+  checkpoints: readonly TaskCheckpoint[],
+  selected?: TaskResultVersion,
+  result?: TaskResult | null,
+): Record<string, TaskActor> {
+  const agent = taskAgent(task);
+  const names = [
+    selected
+      ? { name: selected.agent_name, sponsor: selected.agent_sponsor }
+      : agent,
+    ...(!selected
+      ? [
+          {
+            name: task.planner_agent_name,
+            sponsor: task.planner_agent_sponsor,
+          },
+          {
+            name: task.state_changed_agent_name,
+            sponsor: task.state_changed_agent_sponsor,
+          },
+        ]
+      : []),
+    ...checkpoints.map(({ agent, agent_sponsor }) => ({
+      name: agent.name,
+      sponsor: agent_sponsor,
+    })),
+    ...[...task.blocked_by, ...task.blocks, ...(task.subtasks ?? [])].map(
+      ({ agent_name, agent_sponsor }) => ({
+        name: agent_name,
+        sponsor: agent_sponsor,
+      }),
+    ),
+    ...(result?.verified.flatMap(({ outcomes }) =>
+      outcomes.flatMap(({ by }) => (by.kind === "agent" ? [by] : [])),
+    ) ?? []),
+  ];
+  return Object.fromEntries(
+    names.flatMap(({ name, sponsor }) =>
+      name
+        ? [
+            [
+              agentName(t, name, sponsor, reader),
+              { agent: true, initials: name },
+            ],
+          ]
+        : [],
+    ),
+  );
 }
 
 function parentFacts(
@@ -683,12 +831,13 @@ function plannedContent(
   t: Translate,
   task: TaskDetail,
   hrefs: TaskLinkHrefs | undefined,
+  reader: string | undefined,
 ) {
   const references = (links: TaskDetail["blocked_by"]) =>
-    links.map((link) => ({
-      ...taskReference(t, link, hrefs),
-      agent: link.agent_name ?? t("web.tasks.taskPage.agentLabel"),
-    }));
+    links.map((link) => {
+      const row = taskReference(t, link, hrefs, reader);
+      return { ...row, agent: row.agent ?? t("web.tasks.taskPage.agentLabel") };
+    });
   return {
     brief: task.brief ?? undefined,
     status: blockedStatus(t, task),
@@ -706,24 +855,38 @@ function taskContent(
   t: Translate,
   task: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
-  { result, hrefs }: { result?: string; hrefs?: TaskLinkHrefs },
+  {
+    result,
+    notices,
+    hrefs,
+    reader,
+  }: {
+    result?: string;
+    notices?: readonly string[];
+    hrefs?: TaskLinkHrefs;
+    reader?: string;
+  },
 ): TaskPageViewProps["content"] {
-  const actor = stateActor(task);
+  const actor = stateActor(t, task, reader);
+  const plainNotices = notices?.length ? notices : undefined;
   switch (task.state) {
     case "planned":
-      return { planned: plannedContent(t, task, hrefs) };
+      return { planned: plannedContent(t, task, hrefs, reader) };
     case "working":
     case "waiting":
       return {
         now: {
-          ...latestCheckpoint(task, checkpoints),
+          ...latestCheckpoint(t, reader, task, checkpoints),
           result,
-          drafts: task.files.map((file) => {
-            const record = taskFile(file, task);
-            const { id, title, kind, size, host, url } = record;
-            const unscanned = Boolean(fileWarning(t, record));
-            return { id, label: title, kind, size, unscanned, host, url };
-          }),
+          notices: plainNotices,
+          drafts: task.files
+            .filter((file) => !isPersonFile(file))
+            .map((file) => {
+              const record = taskFile(file, task);
+              const { id, title, kind, size, host, url } = record;
+              const unscanned = Boolean(fileWarning(t, record));
+              return { id, label: title, kind, size, unscanned, host, url };
+            }),
         },
       };
     case "done":
@@ -738,6 +901,7 @@ function taskContent(
           needs: task.failure?.needs ?? undefined,
           next: task.failure?.next ?? undefined,
           result,
+          notices: plainNotices,
         },
       };
     case "canceled":
@@ -749,6 +913,7 @@ function taskContent(
           why: task.cancel_reason?.words ?? task.state_reason ?? undefined,
           sideEffect: task.side_effects ?? undefined,
           result,
+          notices: plainNotices,
         },
       };
   }
@@ -765,15 +930,23 @@ function decisionVersion(
 }
 
 export function requester(
+  t: Translate,
+  reader: string | undefined,
   {
     asker,
     requester_agent_name: name,
   }: Pick<TaskRequestDetail, "asker" | "requester_agent_name">,
-  agent: { name: string; harness?: string },
-  formerMember = "Former member",
-): { name: string; harness?: string } {
+  agent: { name: string; bareName?: string; harness?: string },
+  formerMember: string,
+): { name: string; bareName?: string; harness?: string } {
   if (asker?.kind === "person") return { name: asker.name ?? formerMember };
-  return name ? { name, harness: asker?.vendor?.name } : agent;
+  return name
+    ? {
+        name: agentName(t, name, asker?.sponsor, reader),
+        bareName: name,
+        harness: asker?.vendor?.name,
+      }
+    : agent;
 }
 
 function waitingAsk(
@@ -790,10 +963,19 @@ function waitingAsk(
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
   const agent = taskAgent(task);
-  const { name: who, harness } = requester(
+  const {
+    name: who,
+    bareName,
+    harness,
+  } = requester(
+    t,
+    reader,
     request,
     {
-      name: agent.name ?? task.person,
+      name: agent.name
+        ? agentName(t, agent.name, agent.sponsor, reader)
+        : task.person,
+      bareName: agent.name ?? undefined,
       harness: agent.harness,
     },
     t("web.tasks.taskPage.formerMember"),
@@ -821,6 +1003,7 @@ function waitingAsk(
       canDecide: isReader && version !== undefined,
       blocking: waitingItem.blocking,
       who,
+      bareName,
       harness,
       verb: t("web.tasks.taskPage.askedVerb"),
       age: askedAge,
@@ -829,6 +1012,8 @@ function waitingAsk(
       short: words.question,
       act: t("web.tasks.taskPage.answerAct"),
       options: words.options,
+      optionOnly: Boolean(words.take_option_id),
+      note: words.take_option_id ? (words.why ?? undefined) : undefined,
       answerer,
       meanwhile: words.meanwhile,
       fallback: words.if_no_answer?.text,
@@ -848,6 +1033,7 @@ function waitingAsk(
       canDecide: isReader && version !== undefined,
       blocking: waitingItem.blocking,
       who,
+      bareName,
       harness,
       verb: t("web.tasks.taskPage.askedForApprovalVerb"),
       age: askedAge,
@@ -880,7 +1066,8 @@ function failedRetryAsk(
   taskHref?: string,
 ): Ask | undefined {
   if (task.state !== "failed" || !isSponsor) return undefined;
-  const { name: agent, harness } = taskAgent(task);
+  const { name, harness, sponsor } = taskAgent(task);
+  const agent = name && agentName(t, name, sponsor, task.person_id);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const nextStep = task.failure?.next?.trim();
   const needs = task.failure?.needs?.trim();
@@ -922,11 +1109,12 @@ export interface InitialHold {
 }
 
 export function waitingHoldEntry(
+  t: Translate,
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
   clock: TaskClock,
 ): InitialHold | null {
-  const answer = waitingHoldAnswer(task, request, clock);
+  const answer = waitingHoldAnswer(t, task, request, clock);
   if (!answer || !request?.hold || request.hold.kind !== "pick") return null;
   if (request.hold.state !== "held") return null;
   const remainingMs = Math.max(
@@ -941,6 +1129,7 @@ export function waitingHoldEntry(
 }
 
 export function waitingHoldAnswer(
+  t: Translate,
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
   clock: TaskClock,
@@ -960,7 +1149,7 @@ export function waitingHoldAnswer(
     words: request.hold.option.label,
     date: day(request.hold.server_time, clock),
     due: clock.now + remaining,
-    channel: "on the web",
+    channel: t("web.tasks.taskPage.onTheWeb"),
   };
 }
 
@@ -980,6 +1169,7 @@ export function projectTask(
     fileHref,
     fileThumbnail,
     waitingRequest,
+    offerFact,
     taskHref,
     requestHref,
     linkHrefs,
@@ -1001,6 +1191,7 @@ export function projectTask(
     selectedRow?: TaskResultVersion;
     historyRows?: readonly TaskResultVersion[];
     waitingRequest?: TaskRequestDetail;
+    offerFact?: Fact;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
     linkHrefs?: TaskLinkHrefs;
@@ -1045,22 +1236,13 @@ export function projectTask(
       review.standing?.id,
       clock,
     );
-    const verifiedAgents =
-      completedResult?.verified.flatMap((item) =>
-        item.outcomes
-          .filter((outcome) => outcome.by.kind === "agent")
-          .map((outcome) => outcome.by.name),
-      ) ?? [];
-    const agents = [
-      review.maker,
-      selectedRow ? null : task.planner_agent_name,
-      selectedRow ? null : task.state_changed_agent_name,
-      ...checkpoints.map(({ agent }) => agent.name),
-      ...verifiedAgents,
-      ...subtaskAgents(task),
-    ].filter((name) => name !== null);
-    const actors: Record<string, TaskActor> = Object.fromEntries(
-      agents.map((name) => [name, { agent: true }]),
+    const actors = agentMarks(
+      t,
+      reader,
+      task,
+      checkpoints,
+      selectedRow,
+      completedResult,
     );
     const facts: Fact[] = [
       ...goalFacts(t, task),
@@ -1097,6 +1279,8 @@ export function projectTask(
       viewer: isSponsor ? task.person : "",
       sponsor: task.person,
       agent: review.maker,
+      personIsAgentSponsor:
+        !selectedRow && taskAgent(task).sponsor?.id === task.person_id,
       harness: review.makerHarness,
       status: review.sceneStatus,
       ...review.status,
@@ -1106,8 +1290,17 @@ export function projectTask(
       comments: 0,
     };
     const resultFiles = completedResult
-      ? deliverableFiles(completedResult.deliverables, task, fileOptions)
+      ? deliverableFiles(completedResult.deliverables, task, {
+          ...fileOptions,
+          t,
+          clock,
+        })
       : [];
+    const addedFiles = selectedRow
+      ? []
+      : files
+          .filter(isPersonFile)
+          .map((file) => taskFile(file, task, fileOptions));
     // A result waiting for review opens on its file, not on a summary.
     const opensOnFile =
       review.ask?.kind === "verdict" &&
@@ -1142,17 +1335,26 @@ export function projectTask(
                   completedResult,
                   new Set(documents.map(({ id }) => id)),
                   placedNotes,
+                  clock,
+                ),
+                notices: deliveredNotices(
+                  t,
+                  completedResult,
+                  new Set(documents.map(({ id }) => id)),
+                  clock,
                 ),
               }
             : {},
-        subtasks: subtaskContent(t, task, linkHrefs),
+        subtasks: subtaskContent(t, task, linkHrefs, reader),
         history: checkpoints.map((checkpoint) =>
-          taskChapter(checkpoint, clock),
+          taskChapter(t, reader, checkpoint, clock),
         ),
       },
-      files: resultFiles,
+      files: [...resultFiles, ...addedFiles],
       tested: completedResult
         ? projectTested(
+            t,
+            reader,
             completedResult.verified,
             review.maker,
             clock,
@@ -1184,8 +1386,8 @@ export function projectTask(
     };
   }
 
-  const { name, harness } = taskAgent(task);
-  const agent = name ?? task.person;
+  const { name, harness, sponsor } = taskAgent(task);
+  const agent = name ? agentName(t, name, sponsor, reader) : task.person;
   const ask =
     waitingAsk(t, task, reader, clock, waitingRequest, requestHref) ??
     failedRetryAsk(t, task, isSponsor, clock, taskHref);
@@ -1201,10 +1403,19 @@ export function projectTask(
     sponsor: task.person,
     agent,
     harness,
+    personIsAgentSponsor: sponsor?.id === task.person_id,
     status: task.state,
     ...taskStatus(t, task, reader, clock, waitingRequest?.id),
     facts: [
-      ...taskFacts(t, task, reader, clock, requestHref, waitingRequest?.id),
+      ...taskFacts(
+        t,
+        task,
+        reader,
+        clock,
+        requestHref,
+        waitingRequest?.id,
+        offerFact,
+      ),
       ...parentFacts(t, task, linkHrefs),
     ],
     headline: result?.headline ?? undefined,
@@ -1216,16 +1427,7 @@ export function projectTask(
         : undefined,
     comments: 0,
   };
-  const agents = [
-    task.agent_name,
-    task.planner_agent_name,
-    task.state_changed_agent_name,
-    ...checkpoints.map(({ agent }) => agent.name),
-    ...subtaskAgents(task),
-  ].filter((name) => name !== null);
-  const actors: Record<string, TaskActor> = Object.fromEntries(
-    agents.map((name) => [name, { agent: true }]),
-  );
+  const actors = agentMarks(t, reader, task, checkpoints);
   const activeRework = task.state === "working" || task.state === "waiting";
   return {
     scene,
@@ -1254,11 +1456,15 @@ export function projectTask(
         : undefined,
     content: {
       ...taskContent(t, task, checkpoints, {
-        result: resultText(t, result),
+        result: resultText(t, result, clock),
+        notices: resultNotices(t, result, clock),
         hrefs: linkHrefs,
+        reader,
       }),
-      subtasks: subtaskContent(t, task, linkHrefs),
-      history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
+      subtasks: subtaskContent(t, task, linkHrefs, reader),
+      history: checkpoints.map((checkpoint) =>
+        taskChapter(t, reader, checkpoint, clock),
+      ),
     },
     files: files.map((file) => taskFile(file, task, fileOptions)),
     tested: [] as readonly Tested[],
@@ -1347,6 +1553,10 @@ export function deliverableFiles(
   return deliverables.map((item) => {
     if ("tombstone" in item) {
       const link = item.role === "link";
+      const tombstone =
+        options.t && options.clock
+          ? fileTombstoneText(options.t, item, options.clock)
+          : item.tombstone;
       return {
         id: item.key,
         spaceId: task.space.id,
@@ -1360,9 +1570,9 @@ export function deliverableFiles(
             : item.role === "link"
               ? "links"
               : "support",
-        summary: item.tombstone,
+        summary: "",
         preview: "none",
-        tombstone: item.tombstone,
+        tombstone,
       };
     }
     if ("link" in item && item.link) {
@@ -1433,11 +1643,17 @@ function decidingOutcome(item: TaskResult["verified"][number]) {
 }
 
 export function projectTested(
+  t: Translate,
+  reader: string | undefined,
   verified: TaskResult["verified"],
   fallbackAgent: string,
   clock: TaskClock,
   fallbackHarness?: string,
 ): Tested[] {
+  const verifier = (
+    by: TaskResult["verified"][number]["outcomes"][number]["by"],
+  ) =>
+    by.kind === "agent" ? agentName(t, by.name, by.sponsor, reader) : by.name;
   return verified.map((item) => {
     const outcome = decidingOutcome(item);
     const state =
@@ -1452,14 +1668,28 @@ export function projectTested(
       id: item.key,
       title: item.what,
       state,
-      stateLine: item.state_line,
+      stateLine:
+        item.state === "not_run" || outcome?.by.kind === "person"
+          ? item.state_line
+          : t("web.tasks.taskReview.testedMetaFallback", {
+              state,
+              first: outcome ? verifier(outcome.by) : fallbackAgent,
+            }),
       claimedOutcome: item.outcome,
       claimedBy: item.outcome === "not_run" ? undefined : fallbackAgent,
       claimHarness: fallbackHarness,
       evidence: item.evidence ?? undefined,
-      who:
-        outcome?.by.name ??
-        (item.state === "not_run" ? undefined : fallbackAgent),
+      evidenceFileKey: item.evidence_file_key,
+      evidenceTombstone: item.evidence_tombstone
+        ? fileTombstoneText(t, item.evidence_tombstone, clock)
+        : undefined,
+      who: outcome
+        ? verifier(outcome.by)
+        : item.state === "not_run"
+          ? undefined
+          : fallbackAgent,
+      whoKind:
+        outcome?.by.kind ?? (item.state === "not_run" ? undefined : "agent"),
       harness: outcome ? outcome.by.vendor?.name : fallbackHarness,
       words: outcome?.note ?? undefined,
       outcomeEvidence: outcome?.evidence ?? undefined,
@@ -1467,7 +1697,11 @@ export function projectTested(
       outcomes: item.outcomes.map((entry) => ({
         id: entry.id,
         pass: entry.pass,
-        by: { ...entry.by, harness: entry.by.vendor?.name },
+        by: {
+          ...entry.by,
+          name: verifier(entry.by),
+          harness: entry.by.vendor?.name,
+        },
         at: day(entry.at, clock),
         evidence: entry.evidence ?? undefined,
         note: entry.note ?? undefined,

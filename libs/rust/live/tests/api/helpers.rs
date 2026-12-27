@@ -61,8 +61,10 @@ impl TestDatabase {
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {
+        let mut parts = lorebay_types::Parts::default();
+        parts.insert(lorebay_core::Settings::default());
         RunnerSettings::builder()
-            .parts(Arc::default())
+            .parts(Arc::new(parts))
             .database(self.database.clone())
             .leases(self.leases.clone())
             .roles(vec![ProcessRole::Work])

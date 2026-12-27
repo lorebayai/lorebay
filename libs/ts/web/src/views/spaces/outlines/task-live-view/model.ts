@@ -103,6 +103,8 @@ export interface TaskLiveQuestion {
   amount?: string;
   /** Set for a request this view can't decide: where to decide it. */
   reviewHref?: string;
+  /** The kind of request, used to name the action that opens it. */
+  kind?: "question" | "approval" | "request";
 }
 
 interface TaskLiveProposal {
@@ -184,18 +186,23 @@ export interface TaskLiveSuggestion extends SuggestionIdentity {
   }[];
 }
 
-type TaskLiveNotice = {
-  kind:
-    | "archived"
-    | "moved"
-    | "removed"
-    | "read-only"
-    | "kept-version"
-    | "expired-version"
-    | "offline";
-  text: string;
-  destination?: { href: string; label: string };
-};
+type TaskLiveNotice =
+  | {
+      kind:
+        | "archived"
+        | "moved"
+        | "removed"
+        | "read-only"
+        | "kept-version"
+        | "expired-version";
+      text: string;
+      destination?: { href: string; label: string };
+    }
+  | {
+      kind: "offline";
+      text?: string;
+      destination?: { href: string; label: string };
+    };
 
 export interface TaskLiveScene {
   id: string;
@@ -217,6 +224,7 @@ export interface TaskLiveScene {
   agent: string;
   harness?: string;
   sponsor: string;
+  personIsAgentSponsor?: boolean;
   viewer: string;
   viewerId?: string;
   goal: string;
@@ -449,6 +457,24 @@ export function laneFor(kind: RecordKind): LaneCode | undefined {
     default:
       return undefined;
   }
+}
+
+export function evidenceFile(
+  files: ReadonlyMap<string, TaskLiveFile>,
+  test: Tested | undefined,
+  id: string | undefined,
+): TaskLiveFile | undefined {
+  if (!id || test?.evidenceTombstone || test?.evidenceVersion === undefined)
+    return undefined;
+  const file = files.get(id);
+  if (
+    !file ||
+    file.id !== id ||
+    file.id !== test.evidence ||
+    file.version !== test.evidenceVersion
+  )
+    return undefined;
+  return file;
 }
 
 export function checkpointTally(t: Translate, chapter: TaskLiveChapter) {

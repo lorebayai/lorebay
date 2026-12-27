@@ -6,6 +6,7 @@ import {
   joinSpace,
   needsWithRefusals,
   personAt,
+  planChildTask,
   signInNeeds,
   spaceWith,
   toolRecord,
@@ -47,18 +48,11 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
 
   const { task_id, key } =
     await test.step("an agent plans a task while it works", async () => {
-      const parent = toolRecord<TaskRecord & { short_link: string | null }>(
-        await toolWrite(planner, "start_task", {
-          space_id: space.id,
-          title: "Prepare the release",
-        }),
-      );
-      const planned = toolRecord<{ task_id: string; key: string }>(
-        await toolWrite(planner, "create_task", {
-          space_id: space.id,
-          title: "Write the release notes",
-          parent: parent.task_id,
-        }),
+      const { parent, child: planned } = await planChildTask(
+        planner,
+        space,
+        "Prepare the release",
+        "Write the release notes",
       );
       const read = toolRecord<TaskRecord>(
         await planner.call("get_task", { task_id: planned.task_id }),

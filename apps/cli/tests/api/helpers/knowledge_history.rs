@@ -52,10 +52,7 @@ pub async fn read_entry_version(server: &Server, space: &str, entry: &str, versi
 }
 
 pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, versions: &[Value]) {
-    let expected: Vec<_> = versions.iter().rev().map(|version| json!({
-        "version":version["version"],"kind":version["kind"],"rule":version["rule"],"provenance":version["provenance"],
-        "request_key":null,"not_me":null,
-    })).collect();
+    let expected = expected_history_items(versions);
     for mode in ["human", "json"] {
         let mut output = server
             .run(&output_args(
@@ -68,18 +65,10 @@ pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, ver
             if mode == "json" {
                 assert_eq!(list_items(&output), chunk);
             } else {
-                let mut text = "Version\tKind\tWritten by\tApproved by\tAt\tRequest\n".to_owned();
-                for row in chunk {
-                    let provenance = &row["provenance"];
-                    text.push_str(&format!(
-                        "{}\t{}\t{}\t\t{}\t\n",
-                        row["version"],
-                        row["kind"].as_str().unwrap(),
-                        provenance["written_by"]["person"]["name"].as_str().unwrap(),
-                        human_time(&provenance["at"])
-                    ));
-                }
-                assert_eq!(String::from_utf8_lossy(&output.stdout), text);
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout),
+                    expected_history_text(chunk)
+                );
             }
             let hint = if mode == "json" {
                 assert!(output.stderr.is_empty());
@@ -100,6 +89,61 @@ pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, ver
             }
         }
     }
+}
+
+fn expected_history_items(versions: &[Value]) -> Vec<Value> {
+    versions
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, version)| {
+            let mut item = json!({
+                "version": version["version"],
+                "kind": version["kind"],
+                "rule": version["rule"],
+                "provenance": version["provenance"],
+                "request_key": null,
+                "not_me": null,
+            });
+            if let Some(previous) = index.checked_sub(1).map(|prev| &versions[prev]) {
+                if previous["path"] != version["path"] {
+                    item["previous_path"] = previous["path"].clone();
+                } else if previous["name"] != version["name"] {
+                    item["previous_name"] = previous["name"].clone();
+                }
+            }
+            item
+        })
+        .collect()
+}
+
+fn expected_history_text(chunk: &[Value]) -> String {
+    let mut text = "Version\tKind\tWritten by\tApproved by\tAt\tRequest\tChange\n".to_owned();
+    for row in chunk {
+        let provenance = &row["provenance"];
+        let mut parts = Vec::new();
+        if let Some(line) = provenance["put_back"]["line"].as_str() {
+            parts.push(line.to_owned());
+        }
+        if let Some(path) = row["previous_path"].as_str() {
+            parts.push(format!("Moved from {path}"));
+        }
+        if let Some(name) = row["previous_name"].as_str() {
+            parts.push(format!("Title was {name}"));
+        }
+        let at = provenance["put_back"]["at"]
+            .as_str()
+            .map_or(&provenance["at"], |_| &provenance["put_back"]["at"]);
+        text.push_str(&format!(
+            "{}\t{}\t{}\t\t{}\t\t{}\n",
+            row["version"],
+            row["kind"].as_str().unwrap(),
+            provenance["written_by"]["person"]["name"].as_str().unwrap(),
+            human_time(at),
+            parts.join(" · "),
+        ));
+    }
+    text
 }
 
 pub async fn assert_history_errors(server: &Server, space: &str) {
@@ -285,7 +329,8 @@ pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, v
     assert_eq!(restored["summary"], original["summary"]);
     let (restored, original) = (&restored["provenance"], &original["provenance"]);
     assert_eq!(restored["written_by"], original["written_by"]);
-    assert!(restored["at"].as_str().unwrap() >= original["at"].as_str().unwrap());
+    assert_eq!(restored["at"], original["at"]);
+    assert!(restored["put_back"]["at"].as_str().unwrap() >= original["at"].as_str().unwrap());
 }
 
 pub async fn assert_changed_history(server: &Server, space: &str, mut versions: Vec<Value>) {

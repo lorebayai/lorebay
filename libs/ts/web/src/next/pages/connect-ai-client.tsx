@@ -45,10 +45,13 @@ export type ConnectAiProps = {
   phone: boolean;
   /** The page a phone's person opens on their computer. */
   route: Extract<RouteId, "home" | "inbox" | "my_agents">;
+  computerAddress?: string;
+  emptyTitle?: ReactNode;
   line?: ReactNode;
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
   onSteps?: (open: boolean) => void;
+  refreshOnReturn?: boolean;
 };
 
 export function ConnectAi({
@@ -58,9 +61,12 @@ export function ConnectAi({
   restrictedTo,
   phone,
   route,
+  computerAddress,
+  emptyTitle,
   line,
   secondary,
   onSteps,
+  refreshOnReturn = true,
 }: ConnectAiProps) {
   const t = useTranslations();
   const tools = joinToolCatalog.map(({ code }) => ({
@@ -74,7 +80,7 @@ export function ConnectAi({
     Partial<Record<PluginTool, boolean>>
   >({});
   const connecting = state.kind === "card" || state.kind === "next";
-  useReadOnReturn(connecting, refresh);
+  useReadOnReturn(connecting && refreshOnReturn, refresh);
   const open = chosen !== undefined;
   useEffect(() => {
     onSteps?.(open);
@@ -233,9 +239,10 @@ export function ConnectAi({
       space !== undefined ||
       isReleased("personal_spaces", released));
   const address =
-    onlyNamespace && rootShowsCard
+    computerAddress ??
+    (onlyNamespace && rootShowsCard
       ? webBase.replace(/\/+$/u, "")
-      : `${basedRouteHref(webBase, route) ?? webBase}?namespace=${namespace.slug}`;
+      : `${basedRouteHref(webBase, route) ?? webBase}?namespace=${namespace.slug}`);
   return (
     <>
       {state.kind === "card" && (
@@ -251,6 +258,7 @@ export function ConnectAi({
       {next && <ConnectedNextCard {...next} secondary={secondary} />}
       {state.kind === "works" && (
         <AgentsAtWork
+          title={emptyTitle}
           agent={state.agent}
           space={state.space.name}
           href={
@@ -265,6 +273,7 @@ export function ConnectAi({
       )}
       {state.kind === "agents" && (
         <AgentsAtWork
+          title={emptyTitle}
           href={
             isReleased("my_agents", released)
               ? basedRouteHref(webBase, "my_agents")

@@ -1069,7 +1069,7 @@ function FileRecordView({
     offeredComments && commentNamespace
       ? {
           namespaceId: commentNamespace,
-          recordId: file.href,
+          recordId: viewStateKey("file", commentNamespace, spaceId, file.id),
           recordLabel: t("web.files.fileView.commentRecordLabel", {
             title: `\u2068${file.title}\u2069`,
           }),
@@ -2142,6 +2142,7 @@ function FileRecordView({
                     who: (chunks) => (
                       <AgentName
                         name={copy.author.name}
+                        bareName={copy.author.bareName}
                         harness={copy.author.harness}
                       >
                         {chunks}

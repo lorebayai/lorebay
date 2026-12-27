@@ -28,6 +28,7 @@ import {
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useWebSettings } from "../../../../shell/web-settings";
 import {
   cleanPaste,
   customFolderPathSegments,
@@ -141,10 +142,13 @@ function ConflictSection({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const diffCells = useWebSettings().forms.diffCells;
   const size = phone ? "page-action" : "lg";
   const fields = conflictFields(t, initial, latest);
   const marked = (before: string, after: string) =>
-    diffMarkdown(before, after).some(({ kind }) => kind !== "unchanged");
+    diffMarkdown(before, after, diffCells).some(
+      ({ kind }) => kind !== "unchanged",
+    );
   const bodyChanged = marked(initial.body, latest.body);
   const kept = rebaseDraft(draft, initial, latest, true);
   const theirs = draftChanges(kept.base, initial);
@@ -276,6 +280,44 @@ function ConflictSection({
   );
 }
 
+function RemovedSection({
+  removed: { who, date },
+  phone,
+  onKeepAsNew,
+}: {
+  removed: { who?: string; date?: string };
+  phone: boolean;
+  onKeepAsNew: () => void;
+}) {
+  const t = useTranslations();
+  const heading = t("web.library.editor.removedHeading");
+  const size = phone ? "page-action" : "lg";
+  return (
+    <section className={css.conflict} aria-label={heading} role="alert">
+      <h2>{heading}</h2>
+      <p>
+        {t.rich("web.library.editor.removedBody", {
+          hasWho: who ? "yes" : "no",
+          hasDate: date ? "yes" : "no",
+          who: who ?? "",
+          date: date ?? "",
+          person: (chunks) => (
+            <span className={css.inlinePerson}>
+              {who && <Face name={who} />}
+              <bdi>{chunks}</bdi>
+            </span>
+          ),
+        })}
+      </p>
+      <div className={css.decisionActions} data-phone={phone || undefined}>
+        <Button size={size} variant="primary" onClick={onKeepAsNew}>
+          {t("web.library.editor.keepAsNewEntry")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function EntryEditor({
   draft,
   spaceName,
@@ -288,11 +330,14 @@ export function EntryEditor({
   removedSecrets = 0,
   conflict,
   onResolveConflict,
+  removed,
+  onKeepAsNew,
   availableFolders,
   today,
   entryHref,
   entryLinks,
   impact,
+  blocked,
   onConfirm,
   formId,
   creating,
@@ -311,11 +356,14 @@ export function EntryEditor({
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  removed?: { who?: string; date?: string };
+  onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   impact: ReturnType<typeof ruleImpact>;
+  blocked?: string;
   onConfirm: (draft: Draft) => void;
   formId: string;
   creating: boolean;
@@ -504,7 +552,7 @@ export function EntryEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!hasDraftChanges(draft, initial)) return;
+        if (!hasDraftChanges(draft, initial) || blocked) return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
           refuse(t("web.library.editor.missingFields"));
           return;
@@ -547,6 +595,10 @@ export function EntryEditor({
           return;
         }
         if (impact.restriction) return;
+        if (removed) {
+          refuse(t("web.library.editor.resolveRemovedFirst"));
+          return;
+        }
         if (conflict) {
           refuse(t("web.library.editor.resolveConflictFirst"));
           return;
@@ -802,6 +854,16 @@ export function EntryEditor({
           })}
         </small>
       </div>
+      {removed && onKeepAsNew && (
+        <RemovedSection
+          removed={removed}
+          phone={phone}
+          onKeepAsNew={() => {
+            setRefusal(undefined);
+            onKeepAsNew();
+          }}
+        />
+      )}
       {conflict && (
         <ConflictSection
           conflict={conflict}

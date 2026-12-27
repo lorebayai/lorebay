@@ -14,6 +14,7 @@ import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { PinUndoScope } from "../../shell/pin-undo";
@@ -100,7 +101,7 @@ async function readTaskLivePage(
     call(readTaskOutline, {
       ...scope,
       order: choice.twin_order,
-      limit: "20",
+      limit: String(getConfig().lists.rows),
     }),
     pinPromise,
   ]);
@@ -164,6 +165,7 @@ async function TaskLivePage({
   const {
     namespace,
     space,
+    closed,
     navigation,
     detail,
     index,
@@ -190,8 +192,7 @@ async function TaskLivePage({
           space={{
             role: space.role,
             name: space.name,
-            archived: space.state === "archived",
-            held: space.held === true,
+            closed,
           }}
           pin={pin}
           choice={choice}
@@ -211,9 +212,9 @@ export default withAreas(
     "ui.files",
     "ui.goalLive",
     "ui.goals",
-    "web.goals",
-    "knowledge",
+    "web.knowledge",
     "web.outlines",
+    "web.requestReview",
     "requests",
     "spaces",
     "tasks",

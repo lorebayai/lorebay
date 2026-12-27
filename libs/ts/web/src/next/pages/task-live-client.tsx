@@ -22,6 +22,7 @@ import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
 import type { RecordPinState } from "../../server/record-pin-read";
 import { refreshPage } from "../../shell/navigation";
+import { useWebSettings } from "../../shell/web-settings";
 import {
   sceneRouteHref,
   type SceneNavigation,
@@ -55,6 +56,7 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { taskAgent } from "./tasks-data";
 import { useTaskDecision } from "./task-session";
 import { taskFileContentUrl } from "./task-texts";
 import { useDevice } from "./use-phone";
@@ -74,16 +76,17 @@ function zoomName(zoom: TaskLiveAddress["zoom"]): LiveViewChoice["zoom"] {
 }
 
 function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
+  const clockMs = useWebSettings().live.clockMs;
   const [now, setNow] = useState(clock.now);
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => {
       setNow(Date.now());
-    }, 60_000);
+    }, clockMs);
     return () => {
       clearInterval(timer);
     };
-  }, [running]);
+  }, [clockMs, running]);
   return useMemo(
     () => ({ ...clock, now: Math.max(now, clock.now) }),
     [clock, now],
@@ -97,8 +100,6 @@ export interface TaskLiveClientProps {
   reader: string;
   space: TaskSpaceAccess & {
     name?: string;
-    archived?: boolean;
-    held?: boolean;
   };
   pin?: RecordPinState;
   choice?: LiveViewChoice;
@@ -298,8 +299,7 @@ export function TaskLiveClient({
     space: {
       name: space.name,
       role: space.role,
-      archived: Boolean(space.archived),
-      held: Boolean(space.held),
+      closed: space.closed,
     },
     record: { id: detail.task_id, objectName: detail.key, kind: "live-view" },
     pin,
@@ -348,8 +348,7 @@ export function TaskLiveClient({
           : [],
       )[0]
     : undefined;
-  const settledBy =
-    settled && decided(settled, t("web.tasks.taskPage.liveResolved"), t);
+  const settledBy = settled && decided(settled, t);
   const request =
     current ??
     held ??
@@ -357,7 +356,7 @@ export function TaskLiveClient({
     own[0] ??
     answerable[0];
   const holds = own.flatMap(
-    (entry) => waitingHoldEntry(task, entry, clock) ?? [],
+    (entry) => waitingHoldEntry(t, task, entry, clock) ?? [],
   );
   const decision = useTaskDecision(
     source,
@@ -458,7 +457,7 @@ export function TaskLiveClient({
   const shown = offline
     ? {
         ...live,
-        notice: { kind: "offline" as const, text: "Can’t update this page." },
+        notice: { kind: "offline" as const },
       }
     : live;
 
@@ -529,7 +528,16 @@ export function TaskLiveClient({
             ? {
                 id: request.id,
                 title: requestWording(request, t),
-                asker: requester(request, { name: live.agent }).name,
+                asker: requester(
+                  t,
+                  reader,
+                  request,
+                  {
+                    name: live.agent,
+                    bareName: taskAgent(task).name ?? undefined,
+                  },
+                  t("web.tasks.taskPage.formerMember"),
+                ),
                 outcome:
                   settledBy &&
                   formats(clock.locale, clock.timeZone).list(
@@ -551,6 +559,7 @@ export function TaskLiveClient({
         {...scene}
         {...projected}
         canAct={canAct}
+        readOnly={Boolean(space.closed)}
         webBase={webBase}
         taskId={detail.task_id}
         taskKey={detail.key}
@@ -605,12 +614,7 @@ export function TaskLiveClient({
         phone={phone}
         pin={pinControls}
         shortcuts
-        actors={Object.fromEntries(
-          namedAgents(task, index, opened).map((name) => [
-            name,
-            { name, tint: 1 },
-          ]),
-        )}
+        actors={namedAgents(t, reader, task, index, opened)}
         availability={
           at !== undefined &&
           (number === undefined ||

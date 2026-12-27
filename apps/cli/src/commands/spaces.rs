@@ -435,7 +435,7 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
         .await
         .map_err(name_free_slug)?;
     cache_space_value(&session.store, session.sign_in.id, &body).await?;
-    Ok(space_output(body))
+    Ok(space_output(body).with_human_notice())
 }
 
 // A taken slug's refusal names its suggestion itself; a missing one's doesn't.
@@ -631,6 +631,13 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&["archive"])?;
+    // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
+    if store.agent.is_some() {
+        let answer = http
+            .authorized(&space.session, Method::POST, &path, Some(&json!({})))
+            .await?;
+        return Ok(Outcome::completion_with_body(answer, "Space archived."));
+    }
     let response = http
         .authorized_without_key(
             &space.session,

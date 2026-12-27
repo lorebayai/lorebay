@@ -55,8 +55,10 @@ import {
   EntryHistoryActions,
   historyActionsFor,
   type EntryDialog,
+  type EntryHistoryDialog,
   type EntryVersion,
 } from "../views/spaces/knowledge/editor/entry-workflow";
+import { TakeBackDialog } from "../views/spaces/requests/take-back-dialog";
 import {
   hasDraftChanges,
   newEntryDraft,
@@ -164,6 +166,7 @@ const editorStates = new Set([
 const historyStates = new Set([
   "history",
   "history-earlier",
+  "history-provenance",
   "relayed-approval",
   "removed-entry",
   "restore-taken",
@@ -349,6 +352,7 @@ function versionFacts({
   approver,
   writtenBy,
   markedUpToDateBy,
+  putBack,
   removed,
 }: Entry) {
   return {
@@ -359,6 +363,7 @@ function versionFacts({
     approver,
     writtenBy,
     markedUpToDateBy,
+    putBack,
     removed,
   };
 }
@@ -452,6 +457,52 @@ function versionsFor(
     body: current.body.replace(/\n\n##[^#]*(?=$)/u, "") || current.body,
   };
   const date = entry.approver?.date ?? "Nov 20";
+  const dana =
+    world.people.find((person) => person.id === "dana")?.name ?? "Dana Brooks";
+  if (state === "history-provenance") {
+    return [
+      {
+        n: 3,
+        draft: prior,
+        facts: {
+          ...facts,
+          writtenBy: { name: dana, initials: "DB", date: "Nov 18" },
+          putBack: { change: "restored", name: dana, date: today },
+          changedAt: knowledgeDate,
+        },
+        kind: "restored",
+        from: 1,
+        person: dana,
+        date: today,
+      },
+      {
+        n: 2,
+        draft: current,
+        facts: { ...facts, approver: undefined },
+        kind: "written",
+        takenBack: { version: 2, person: who },
+        mayTakeBack: false,
+        writer: writerOf(entry),
+        person: who,
+        date,
+      },
+      {
+        n: 1,
+        draft: prior,
+        facts: {
+          ...facts,
+          approver: undefined,
+          writtenBy: { name: dana, initials: "DB", date: "Nov 18" },
+          markedUpToDateBy: undefined,
+          changedAt: "2026-11-18",
+          fresh: undefined,
+        },
+        kind: "written",
+        person: dana,
+        date: "Nov 18",
+      },
+    ];
+  }
   const relayApproval = relayed
     ? {
         name: "Lark",
@@ -469,6 +520,7 @@ function versionsFor(
       facts,
       relayApproval,
       kind: "approved",
+      mayTakeBack: relayed,
       writer: writerOf(entry),
       channel: relayed
         ? {
@@ -772,6 +824,15 @@ function KnowledgeRecordStory({
     ...(state === "provenance" && {
       markedUpToDateBy: { name: who, date: "Nov 22" },
     }),
+    ...(state === "restored-entry" && {
+      putBack: {
+        change: "restored" as const,
+        name:
+          world.people.find((person) => person.id === "dana")?.name ??
+          "Dana Brooks",
+        date: today,
+      },
+    }),
     ...(state === "attachment" && {
       attachment: {
         name: "Rowanfield logo",
@@ -888,6 +949,9 @@ function KnowledgeRecordStory({
     )
       return state;
   });
+  const [takeBackEffects, setTakeBackEffects] = useState<
+    { version: RecordedVersion; effects: string[] } | undefined
+  >();
   const [info, setInfo] = useState<{ title: string; text: string }>();
   const [receipt, setReceipt] = useState<
     string | { entryId: string; proposalId: string; changeId: string }
@@ -1676,8 +1740,12 @@ function KnowledgeRecordStory({
 
   function updateEntry(
     value: Draft,
-    kind: "written" | "removed" | "restored" | "voided",
-    replay?: { from: number; source: RecordedVersion },
+    kind: "written" | "removed" | "restored",
+    replay?: {
+      from: number;
+      source: RecordedVersion;
+      takenBack?: { version: number; person: string };
+    },
   ) {
     const id = creating ? nextEntryId(value.name) : active.id;
     const n = creating ? 1 : (versions[0]?.n ?? 0) + 1;
@@ -1701,8 +1769,8 @@ function KnowledgeRecordStory({
       removed:
         kind === "removed"
           ? { name: actionActor, date: today }
-          : kind === "voided"
-            ? replay?.source.facts?.removed
+          : replay?.takenBack
+            ? replay.source.facts?.removed
             : undefined,
       approver:
         creating || kind === "written"
@@ -1727,6 +1795,8 @@ function KnowledgeRecordStory({
       date: today,
       kind,
       from: replay?.from,
+      takenBack: replay?.takenBack,
+      mayTakeBack: false,
     };
     const tree = replaceInTree(root, next, value.folder, creating);
     setRoot(tree);
@@ -1877,85 +1947,6 @@ function KnowledgeRecordStory({
           setMode("read");
         }
       }
-    }
-    if (dialog === "not-me" && chosen?.draft && canVoid(chosen)) {
-      const before = versions.find(
-        ({ n, draft }) => n < chosen.n && Boolean(draft),
-      );
-      const inForce = versions.find(({ draft }) => Boolean(draft));
-      const later = inForce?.n !== chosen.n;
-      const id =
-        later && !proposals.some(({ id }) => id === "R-56")
-          ? "R-56"
-          : nextProposalId();
-      const changeId = `${id}-change`;
-      const draftForReview = chosen.draft;
-      const proposer = chosen.facts.writtenBy;
-      const author = proposer?.name ?? chosen.person;
-      const difference = later
-        ? before?.draft
-          ? bodyChange(chosen.draft.body, before.draft.body)
-          : { before: "", after: chosen.draft.body }
-        : bodyChange(before?.draft?.body ?? "", chosen.draft.body);
-      const folder = entryAddress(publishedRoot, active.id)?.path ?? [];
-      submitProposal({
-        id,
-        title: later
-          ? `v${String(chosen.n)}’s change was taken back by ${actionActor} (Not me); review it.`
-          : `Review v${String(chosen.n)}’s change to ${active.name}`,
-        folder: folder.join("/") || root.id,
-        age: "now",
-        hours: 0,
-        agent: later ? "Lorebay" : author,
-        harness: later ? "" : (proposer?.harness ?? ""),
-        sponsor: later ? actionActor : (proposer?.forWhom?.name ?? author),
-        rationale: "",
-        group: "you",
-        condition: later ? "reversing" : undefined,
-        changes: [
-          {
-            id: changeId,
-            title: active.name,
-            entryId: active.id,
-            kind: !later && !before ? "new" : "edit",
-            ...difference,
-            placement: current.folder,
-            effects: later ? ["The current version remains in force."] : [],
-          },
-        ],
-      });
-      setProposalDrafts((prior) =>
-        new Map(prior).set(changeId, {
-          draft: draftForReview,
-          base: (authorRevisions[active.id] ?? 0) + (later ? 0 : 1),
-          version: later
-            ? (inForce?.n ?? chosen.n)
-            : (versions[0]?.n ?? chosen.n) + 1,
-          restoring: !later && !before,
-          relay: later ? "reversal" : "reopened",
-        }),
-      );
-      if (later) {
-        setMode("review");
-        setReceipt({ entryId: active.id, proposalId: id, changeId });
-      } else {
-        if (before?.draft)
-          updateEntry(before.draft, "voided", {
-            from: chosen.n,
-            source: before,
-          });
-        else updateEntry(current, "removed");
-        setReceipt(
-          `v${String(chosen.n)} taken back by ${actionActor} (Not me)`,
-        );
-      }
-      setVersions((history) =>
-        history.map((version) =>
-          version.n === chosen.n
-            ? { ...version, relayedBy: undefined }
-            : version,
-        ),
-      );
     }
     if (dialog === "erase" || dialog === "erase-version") {
       const remaining = versions.filter(
@@ -2217,8 +2208,114 @@ function KnowledgeRecordStory({
         ? [{ id: "/erase-rights", label: "Who can erase?" }]
         : []),
   ];
-  const canVoid = (version: EntryVersion) =>
-    Boolean(version.relayedBy) && version.person === actionActor;
+  const canVoid = (version: EntryVersion) => Boolean(version.mayTakeBack);
+
+  function handleHistoryDialog(next: EntryHistoryDialog) {
+    if (next === "not-me") {
+      if (!chosen || !canVoid(chosen)) return;
+      const inForce = versions.find(({ draft }) => Boolean(draft));
+      const later = inForce?.n !== chosen.n;
+      const effects = later
+        ? [
+            `Keeps v${String(inForce?.n ?? chosen.n)} of ${active.name} and opens a Proposal reversing v${String(chosen.n)}’s change`,
+          ]
+        : [
+            `Restores v${String(Math.max(1, chosen.n - 1))} of ${active.name} and reopens the change for you to review`,
+          ];
+      setTakeBackEffects({ version: chosen, effects });
+      return;
+    }
+    setDialog(next);
+  }
+
+  function confirmTakeBack() {
+    if (!takeBackEffects) return;
+    const target = takeBackEffects.version;
+    setTakeBackEffects(undefined);
+    const before = versions.find(
+      ({ n, draft }) => n < target.n && Boolean(draft),
+    );
+    const inForce = versions.find(({ draft }) => Boolean(draft));
+    const later = inForce?.n !== target.n;
+    const id =
+      later && !proposals.some(({ id }) => id === "R-56")
+        ? "R-56"
+        : nextProposalId();
+    const changeId = `${id}-change`;
+    const draftForReview = target.draft ?? current;
+    const proposer = target.facts?.writtenBy;
+    const author = proposer?.name ?? target.person;
+    const difference = later
+      ? before?.draft
+        ? bodyChange(draftForReview.body, before.draft.body)
+        : { before: "", after: draftForReview.body }
+      : bodyChange(before?.draft?.body ?? "", draftForReview.body);
+    const folder = entryAddress(publishedRoot, active.id)?.path ?? [];
+    submitProposal({
+      id,
+      title: later
+        ? `v${String(target.n)}’s change was taken back by ${actionActor} (Not me); review it.`
+        : `Review v${String(target.n)}’s change to ${active.name}`,
+      folder: folder.join("/") || root.id,
+      age: "now",
+      hours: 0,
+      agent: later ? "Lorebay" : author,
+      harness: later ? "" : (proposer?.harness ?? ""),
+      sponsor: later ? actionActor : (proposer?.forWhom?.name ?? author),
+      rationale: "",
+      group: "you",
+      condition: later ? "reversing" : undefined,
+      changes: [
+        {
+          id: changeId,
+          title: active.name,
+          entryId: active.id,
+          kind: !later && !before ? "new" : "edit",
+          ...difference,
+          placement: current.folder,
+          effects: later ? ["The current version remains in force."] : [],
+        },
+      ],
+    });
+    setProposalDrafts((prior) =>
+      new Map(prior).set(changeId, {
+        draft: draftForReview,
+        base: (authorRevisions[active.id] ?? 0) + (later ? 0 : 1),
+        version: later
+          ? (inForce?.n ?? target.n)
+          : (versions[0]?.n ?? target.n) + 1,
+        restoring: !later && !before,
+        relay: later ? "reversal" : "reopened",
+      }),
+    );
+    if (later) {
+      setMode("review");
+      setReceipt({ entryId: active.id, proposalId: id, changeId });
+    } else {
+      if (before?.draft)
+        updateEntry(before.draft, "restored", {
+          from: target.n,
+          source: before,
+          takenBack: { version: target.n, person: actionActor },
+        });
+      else updateEntry(current, "removed");
+      setReceipt(`v${String(target.n)} taken back by ${actionActor} (Not me)`);
+    }
+    setVersions((history) =>
+      history.map((version) =>
+        version.n === target.n
+          ? {
+              ...version,
+              relayedBy: undefined,
+              mayTakeBack: false,
+              takenBack: { version: target.n, person: actionActor },
+              relayApproval: undefined,
+              channel: undefined,
+            }
+          : version,
+      ),
+    );
+  }
   function navigateRecord(href: string) {
     if (
       pinJourney &&
@@ -2347,8 +2444,7 @@ function KnowledgeRecordStory({
     },
   };
   const inlineConfirmation =
-    !phone &&
-    (dialog === "publish" || dialog === "restore" || dialog === "not-me");
+    !phone && (dialog === "publish" || dialog === "restore");
   const reviewConfirmation =
     dialog === "erase-proposal" && !phone && mode === "review";
   const confirmation:
@@ -2380,7 +2476,6 @@ function KnowledgeRecordStory({
           (state === "restore-taken" ||
             restoreNameTaken(chosen?.draft?.name ?? active.name))
         }
-        relayedHasLater={Boolean(chosen && chosen.n < (versions[0]?.n ?? 0))}
         ruleLimit={ruleLimit}
         incoming={
           dialog === "remove"
@@ -2394,12 +2489,7 @@ function KnowledgeRecordStory({
         onClose={() => {
           setDialog(undefined);
           if (inlineConfirmation) {
-            const kind =
-              dialog === "not-me"
-                ? "not-me"
-                : dialog === "restore"
-                  ? "restore"
-                  : "publish";
+            const kind = dialog === "restore" ? "restore" : "publish";
             requestAnimationFrame(() => {
               document
                 .querySelector<HTMLButtonElement>(
@@ -2455,7 +2545,11 @@ function KnowledgeRecordStory({
     );
 
   const historyActions =
-    phone && mode === "history" && !addressBlocked && !dialog
+    phone &&
+    mode === "history" &&
+    !addressBlocked &&
+    !dialog &&
+    !takeBackEffects
       ? historyActionsFor(
           chosen ?? versions[0],
           versions.find(({ kind }) => kind !== "erased")?.n,
@@ -2747,6 +2841,7 @@ function KnowledgeRecordStory({
                     entryHref={entryHref}
                     entryLinks={entryLinks}
                     actions={<EntryEditorActions {...editorActions} />}
+                    contributor={editorActions.contributor}
                     overlay={phone ? confirmationPresence : undefined}
                     onBack={() => {
                       editorActions.onClose(hasDraftChanges(draft, base));
@@ -2782,7 +2877,7 @@ function KnowledgeRecordStory({
                     onBack={() => {
                       setMode("read");
                     }}
-                    onDialog={setDialog}
+                    onDialog={handleHistoryDialog}
                   />
                 )
               ) : undefined
@@ -2873,6 +2968,23 @@ function KnowledgeRecordStory({
         </>
       )}
       {!(phone && mode === "edit") && confirmationPresence}
+      {takeBackEffects && (
+        <TakeBackDialog
+          effects={takeBackEffects.effects}
+          phone={phone}
+          onConfirm={confirmTakeBack}
+          onClose={() => {
+            setTakeBackEffects(undefined);
+            requestAnimationFrame(() => {
+              document
+                .querySelector<HTMLButtonElement>(
+                  '[data-knowledge-view] button[data-confirm="not-me"]:not(:disabled)',
+                )
+                ?.focus({ preventScroll: true });
+            });
+          }}
+        />
+      )}
       {info && (
         <Dialog
           open
@@ -2946,7 +3058,7 @@ function KnowledgeRecordStory({
             phone
             asProposal={contributor}
             disabled={off}
-            onDialog={setDialog}
+            onDialog={handleHistoryDialog}
           />
         )
       }

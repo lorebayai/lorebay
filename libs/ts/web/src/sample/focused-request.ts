@@ -3,6 +3,7 @@ import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { agent, world } from "@lorebay/ui/story-data";
 import { routePath } from "../routes";
+import { agentName } from "../agent-name";
 import { knowledgeProposalName } from "../tables/request-name";
 import type {
   Outcome,
@@ -28,18 +29,20 @@ function agentIdentity(name: string): {
   actor: KindActor;
   provenance: readonly ProvenanceSegment[];
   sponsor: string;
+  displayName: string;
 } {
   const entry = requiredFixture(agent(name), `agent ${name}`);
+  const displayName = agentName(
+    englishTranslator,
+    entry.name,
+    { id: entry.sponsorId, name: entry.sponsor },
+    world.me.personal,
+  );
   return {
     actor: { name: entry.name, type: "agent", tint: entry.tint },
-    provenance: [
-      {
-        kind: "agent",
-        name: entry.name,
-        forName: entry.sponsor === world.me.name ? "you" : entry.sponsor,
-      },
-    ],
+    provenance: [{ kind: "agent", name: displayName }],
     sponsor: entry.sponsor,
+    displayName,
   };
 }
 
@@ -82,6 +85,7 @@ export const focusedStandaloneQuestion: Request = {
   targetRequestId: "R-12",
   kind: "Question",
   asker: focusedHarbor.actor.name,
+  askerLabel: focusedHarbor.displayName,
   askerSponsor: focusedHarbor.sponsor,
   age: launchDatePrompt.age,
   minutes: 840,
@@ -106,6 +110,7 @@ export const focusedTaskApproval: Request = {
   targetRequestId: "R-14",
   kind: "Approval",
   asker: focusedScout.actor.name,
+  askerLabel: focusedScout.displayName,
   askerSponsor: focusedScout.sponsor,
   age: tidewaterPaymentPrompt.age,
   minutes: 120,
@@ -164,6 +169,7 @@ export const focusedTaskQuestion: Request = {
   targetRequestId: "R-18",
   kind: "Question",
   asker: focusedHarbor.actor.name,
+  askerLabel: focusedHarbor.displayName,
   askerSponsor: focusedHarbor.sponsor,
   age: "25 min",
   minutes: 25,
@@ -193,6 +199,7 @@ export const focusedSpacelessQuestion: Request = {
   targetRequestId: undefined,
   kind: "Question",
   asker: focusedQuill.actor.name,
+  askerLabel: focusedQuill.displayName,
   askerSponsor: focusedQuill.sponsor,
   age: "6 min",
   minutes: 6,
@@ -267,7 +274,7 @@ export const focusedRecoverySample = {
 
 export const focusedRelayedReceipt: Receipt = {
   words: "You answered “Dec 10”",
-  detail: `in chat, relayed by ${focusedHarbor.actor.name} (Claude) · relayed by ${focusedHarbor.actor.name}, which raised ${focusedStandaloneQuestion.targetRequestId ?? focusedStandaloneQuestion.id} · ${world.me.name} said “Go with Dec 10 before the call.”`,
+  detail: `in chat, relayed by ${focusedHarbor.actor.name} (Claude), which raised ${focusedStandaloneQuestion.targetRequestId ?? focusedStandaloneQuestion.id} · ${world.me.name} said “Go with Dec 10 before the call.”`,
   when: "9:18 AM",
 };
 
@@ -285,6 +292,7 @@ export const focusedKnowledgeBatch: Request = {
   targetRequestId: "R-45",
   kind: "Review",
   asker: focusedQuill.actor.name,
+  askerLabel: focusedQuill.displayName,
   askerSponsor: focusedQuill.sponsor,
   age: "3 h",
   minutes: 180,

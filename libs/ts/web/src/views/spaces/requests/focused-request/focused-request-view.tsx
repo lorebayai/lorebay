@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Drawer,
@@ -48,6 +49,7 @@ export interface FocusedRequestViewProps {
   onDecision: (...details: Parameters<Decide>) => void;
   isDecisionAllowed: (verb: string) => boolean;
   actionsSuspended?: boolean;
+  writesClosed?: boolean;
   navigation: RouteNavigation;
   phone: boolean;
   offline?: boolean;
@@ -72,27 +74,43 @@ export function FocusedRequestRecovery({
   phone = false,
   onRetry,
 }: {
-  detail: string;
+  detail?: string;
   unsentLabel?: string;
   unsentText?: string;
   busy?: boolean;
   phone?: boolean;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
+  const t = useTranslations();
   return (
-    <Notice tone="danger" variant="boxed" role="alert">
+    <Notice
+      tone={onRetry ? "danger" : undefined}
+      variant="boxed"
+      role={onRetry ? "alert" : undefined}
+    >
       <div className={css.recovery} data-phone={phone || undefined}>
         <div className={css.recoveryCopy}>
-          <span>{detail}</span>
+          {detail && <span>{detail}</span>}
           {unsentText && (
             <span className={css.unsentText}>
-              {unsentLabel ? `${unsentLabel}: ` : ""}“<bdi>{unsentText}</bdi>”
+              {t.rich("web.requestPages.focused.unsent", {
+                hasLabel: unsentLabel ? "yes" : "no",
+                label: unsentLabel ?? "",
+                text: unsentText,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </span>
           )}
         </div>
-        <Button size={phone ? "touch" : "sm"} loading={busy} onClick={onRetry}>
-          Try again
-        </Button>
+        {onRetry && (
+          <Button
+            size={phone ? "touch" : "sm"}
+            loading={busy}
+            onClick={onRetry}
+          >
+            {t("web.requestPages.focused.tryAgain")}
+          </Button>
+        )}
       </div>
     </Notice>
   );
@@ -104,7 +122,7 @@ function RequestDrawerFrame({
   open,
   title,
   keyLabel,
-  back = "Back",
+  back,
   onClose,
   bodyRef,
   finalFocus,
@@ -120,7 +138,9 @@ function RequestDrawerFrame({
   finalFocus?: string;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   const drawerTitle = useRef<HTMLHeadingElement>(null);
+  const backLabel = back ?? t("web.requestPages.focused.back");
   // The row may be gone, answered or never drawn; the Overview behind takes focus then.
   const returnFocus =
     finalFocus &&
@@ -133,7 +153,7 @@ function RequestDrawerFrame({
         open={open}
         title={title}
         keyLabel={keyLabel}
-        back={back}
+        back={backLabel}
         close={onClose}
         bodyRef={bodyRef}
         finalFocus={returnFocus}
@@ -165,7 +185,11 @@ function RequestDrawerFrame({
           >
             {title}
           </DrawerTitle>
-          <IconButton icon={X} label="Close" onClick={onClose} />
+          <IconButton
+            icon={X}
+            label={t("web.requestPages.focused.close")}
+            onClick={onClose}
+          />
         </header>
         <div ref={bodyRef} className={css.drawerBody}>
           {children}
@@ -193,11 +217,12 @@ export function FailedRequestDrawer({
   onClose: () => void;
   onRetry: () => void;
 }) {
+  const t = useTranslations();
   return (
     <RequestDrawerFrame
       phone={phone}
       open={open}
-      title="Request"
+      title={t("web.requestPages.focused.request")}
       back={back}
       onClose={onClose}
       finalFocus={finalFocus}
@@ -229,6 +254,7 @@ export function FocusedRequestView({
   onDecision,
   isDecisionAllowed,
   actionsSuspended = false,
+  writesClosed,
   navigation,
   phone,
   offline = false,
@@ -240,12 +266,15 @@ export function FocusedRequestView({
   settled = emptySettled,
   finalFocus,
 }: FocusedRequestViewProps) {
+  const t = useTranslations();
   const answerScope = useRef<HTMLDivElement>(null);
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
   const heading = request.targetRequestId
-    ? `Request ${request.targetRequestId}`
-    : "Request";
+    ? t("web.requestPages.focused.requestWithId", {
+        id: request.targetRequestId,
+      })
+    : t("web.requestPages.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
   const detailSpace = variant === "page" && back ? undefined : space;
@@ -267,6 +296,7 @@ export function FocusedRequestView({
       onDecision={onDecision}
       isDecisionAllowed={isDecisionAllowed}
       actionsSuspended={actionsSuspended}
+      writesClosed={writesClosed}
       navigation={navigation}
       viewed={viewed}
       onView={(changes) => {

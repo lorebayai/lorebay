@@ -662,7 +662,7 @@ async fn call_create_task_returns_task_id_and_key() {
             json!({"task_id":created["task_id"]})
         )
         .await,
-        without_marks(tasks::without_next_chat_hint(task))
+        without_marks(tasks::without_reader_hints(task))
     );
     assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;

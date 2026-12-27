@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { defaultWebSettings } from "../web-settings";
 import {
   arrivalCount,
   combineWork,
@@ -53,6 +54,8 @@ type Options = {
   base: string;
   live: boolean;
   presence: boolean;
+  recheckMs?: number;
+  rows?: number;
   onRefused: (signal: AbortSignal) => void;
 };
 
@@ -60,8 +63,13 @@ const emptySnapshot = () => empty;
 const noSubscription = () => () => {};
 const refreshContent = { content: "all" } as const;
 
-function createSession(page: LiveOutlinePage, base: string) {
-  const client = outlineClient(page, base);
+function createSession(
+  page: LiveOutlinePage,
+  base: string,
+  recheckMs: number,
+  rows: number,
+) {
+  const client = outlineClient(page, base, rows);
   let state: Snapshot = {
     ...empty,
     index: page.index,
@@ -208,8 +216,8 @@ function createSession(page: LiveOutlinePage, base: string) {
     try {
       if (work.access)
         accessDeadline = {
-          expires: performance.now() + 10_000,
-          timer: setTimeout(refuse, 10_000),
+          expires: performance.now() + recheckMs,
+          timer: setTimeout(refuse, recheckMs),
         };
       let next: Partial<Snapshot> = {};
       if (paused) {
@@ -441,7 +449,14 @@ export function useLiveOutline(
   page: LiveOutlinePage | undefined,
   options: Options,
 ) {
-  const { base, live, presence, onRefused } = options;
+  const {
+    base,
+    live,
+    presence,
+    recheckMs = defaultWebSettings.live.recheckMs,
+    rows = defaultWebSettings.lists.rows,
+    onRefused,
+  } = options;
   const identity =
     page &&
     JSON.stringify([
@@ -453,6 +468,8 @@ export function useLiveOutline(
       page.space,
       page.task,
       page.key,
+      recheckMs,
+      rows,
     ]);
   const [visit, setVisit] = useState<{
     identity: string;
@@ -462,7 +479,7 @@ export function useLiveOutline(
   if (visit?.identity !== identity) {
     setVisit(
       page && identity
-        ? { identity, session: createSession(page, base) }
+        ? { identity, session: createSession(page, base, recheckMs, rows) }
         : undefined,
     );
   }

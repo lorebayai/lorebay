@@ -30,7 +30,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::WebApiState;
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_page, page_options};
@@ -227,6 +227,8 @@ pub(crate) struct CreatedSpaceResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     existing: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 type CreateAnswer = (StatusCode, Json<WriteResult<CreatedSpaceResponse>>);
@@ -844,7 +846,7 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
 )]
 pub(crate) async fn create<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    RecoveryCaller(caller, notice): RecoveryCaller,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateSpaceRequest>,
 ) -> Result<CreateAnswer, ApiProblem> {
@@ -857,7 +859,10 @@ pub(crate) async fn create<S: WebApiState>(
         target: CallTarget::None,
     };
     if caller.is_agent() {
-        return create_as_agent(&state, &caller, request, keyed).await;
+        let notice = notice.map(|notice| notice.sentence);
+        return create_as_agent(&state, &caller, request, keyed, notice.as_deref())
+            .await
+            .map_err(|error| error.with_departure(notice.as_deref()));
     }
     let input = request.try_into()?;
     caller.person()?;
@@ -877,7 +882,7 @@ pub(crate) async fn create<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    created(space, (None, None), None)
+    created(space, (None, None), None, None)
 }
 
 async fn create_as_agent<S: WebApiState>(
@@ -885,6 +890,7 @@ async fn create_as_agent<S: WebApiState>(
     caller: &Caller,
     request: CreateSpaceRequest,
     keyed: Option<KeyedWrite>,
+    notice: Option<&str>,
 ) -> Result<CreateAnswer, ApiProblem> {
     let refused: Vec<InvalidField> = [
         ("agent_ok", request.agent_ok.is_some()),
@@ -916,6 +922,7 @@ async fn create_as_agent<S: WebApiState>(
         created_space.space,
         (Some(created_space.address), Some(created_space.existing)),
         Some(session_start),
+        notice.map(str::to_owned),
     )
 }
 
@@ -923,12 +930,14 @@ fn created(
     space: Space,
     (address, existing): (Option<String>, Option<bool>),
     session_start: Option<Value>,
+    notice: Option<String>,
 ) -> Result<CreateAnswer, ApiProblem> {
     let response = CreatedSpaceResponse::builder()
         .space(SpaceResponse::try_from(space)?)
         .address(address)
         .session_start(session_start)
         .existing(existing)
+        .notice(notice)
         .build();
     Ok((StatusCode::CREATED, Json(WriteResult::done(response))))
 }
@@ -1222,8 +1231,11 @@ async fn ask_space_change(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/archive", operation_id = "archive_space",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = ArchiveSpaceRequest,
     responses((status = 200, body = WriteResult<SpaceResponse>),
-        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 409, body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = WaitingApprovalResponse),
+        (status = 403, description = "access.role_not_allowed: an agent's person isn't an Owner", body = ProblemDocument), (status = 404, body = ProblemDocument),
+        (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 501, description = "server.feature_unsupported: no approval page for an agent's ask", body = ProblemDocument),
         (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]
 pub(crate) async fn archive<S: WebApiState>(
     State(state): State<S>,
@@ -1231,8 +1243,14 @@ pub(crate) async fn archive<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ArchiveSpaceRequest>,
-) -> Result<Json<WriteResult<SpaceResponse>>, ApiProblem> {
-    write_space_state(state.library(), &caller, &path.space, key, Some(request)).await
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let ask = (path.space.as_str(), key, ARCHIVE_ROUTE);
+        return ask_for_change(&state, &caller, ask, ("archive_space", json!({}))).await;
+    }
+    write_space_state(state.library(), &caller, &path.space, key, Some(request))
+        .await
+        .map(IntoResponse::into_response)
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/restore", operation_id = "restore_space",

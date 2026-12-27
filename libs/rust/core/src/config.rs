@@ -86,15 +86,18 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    pub paces: Paces,
+    pub event_tries: u32,
     /// From `agents`: `AgentsConfig::check` sets it.
     pub agents: AgentSettings,
     pub agent_activity_saved_every: Duration,
     pub check_findings_shown: NonZeroU32,
     pub export_record_kept: Duration,
-    /// From `capacity`, as are `previews_at_once` and `pages`.
+    /// From `capacity`, as are `previews_at_once`, `pages` and `filter_ids`.
     pub exports_at_once: NonZeroUsize,
     pub previews_at_once: NonZeroUsize,
     pub pages: PageSizes,
+    pub filter_ids: usize,
     pub file_purge_step_rows: NonZeroU32,
     pub kept_slugs_max: NonZeroU32,
     pub purge_batch_rows: NonZeroU32,
@@ -311,6 +314,8 @@ impl Config {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            paces: Paces::default(),
+            event_tries: 3,
             agents: AgentSettings::default(),
             agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
@@ -318,6 +323,7 @@ impl Default for Settings {
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             previews_at_once: DEFAULT_PREVIEWS_AT_ONCE,
             pages: PageSizes::default(),
+            filter_ids: DEFAULT_FILTER_IDS,
             file_purge_step_rows: DEFAULT_FILE_PURGE_STEP_ROWS,
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
             purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,

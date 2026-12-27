@@ -4,6 +4,7 @@
     "openRequests": "{count, plural, one {# open request passes on} other {# open requests pass on}}",
     "privateGoals": "{goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "privateRequests": "{requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
+    "privateGoalsAndRequests": "{goals, plural, one {# goal} other {# goals}} and {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "nothing": "Nothing",
     "previewChanged": "What this change does is different now. Check the list above and confirm to continue.",
     "resumeAccountChanged": "Your signed-in account changed, so the role change wasn’t made.",
@@ -17,6 +18,13 @@
     "resumeCheckMember": "The role change may already have gone through. Open the member to check their current role.",
     "addressHidden": "[address hidden]"
   },
+  "removal": {
+    "resumeAccountChanged": "Your signed-in account changed, so nobody was removed.",
+    "resumeUnavailable": "This removal is no longer available, so nothing was changed.",
+    "resumeFreshSignInFailed": "A fresh sign-in is still required for this removal. Try again.",
+    "resumeNoAnswer": "No answer came back. Reload to see if the removal happened.",
+    "resumeCheckMember": "This removal may already have gone through. Open the member to check."
+  },
   "roles": {
     "adminLabel": "Admin",
     "adminDescription": "Manages people and the org's settings",
@@ -29,7 +37,7 @@
     "whatStops": "What stops",
     "whoTakesOver": "Who takes over",
     "otherEffects": "Other effects",
-    "pursuits": "{count, plural, one {# pursuit released} other {# pursuits released}}",
+    "pursuits": "{count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
     "tasks": "{count, plural, one {# task canceled} other {# tasks canceled}}",
     "plannedTasks": "{count, plural, one {# planned task returned to Planned} other {# planned tasks returned to Planned}}",
     "taskRequests": "{count, plural, one {# task request withdrawn} other {# task requests withdrawn}}",

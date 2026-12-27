@@ -3,8 +3,9 @@ use std::time::Duration;
 use lorebay_core::AgentFileError;
 use lorebay_http::payload_too_large;
 use lorebay_messages::{Message, Value, message};
-use lorebay_problem::{ErrorCode, Problem};
+use lorebay_problem::{ErrorCode, Problem, ProblemMembers};
 use lorebay_storage::StorageError;
+use serde_json::{Map, Value as JsonValue};
 
 use crate::messages;
 use crate::problems::ApiProblem;
@@ -46,9 +47,8 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::SentBelowReceived { received } => {
             return ApiProblem::invalid("sent", "invalid", sent_below_received(*received));
         }
-        AgentFileError::StoreEnded | AgentFileError::VersionDeleted { .. } => {
-            (409, 1, error.message())
-        }
+        AgentFileError::VersionDeleted { .. } => return version_deleted_problem(error),
+        AgentFileError::StoreEnded | AgentFileError::StoreNameTaken => (409, 1, error.message()),
         AgentFileError::Storage(StorageError::KeysUnavailable { retry_after, .. }) => {
             return keys_unavailable(error.message(), *retry_after);
         }
@@ -71,6 +71,42 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         },
         detail,
     )
+}
+
+fn version_deleted_problem(error: AgentFileError) -> ApiProblem {
+    let code = ErrorCode {
+        code: error.code(),
+        status: 409,
+        title: "File refused",
+        exit_code: 1,
+    };
+    let detail = error.message();
+    if let AgentFileError::VersionDeleted {
+        tombstone_code: Some(tombstone_code),
+        tombstone_values: Some(tombstone_values),
+        ..
+    } = error
+    {
+        let members = Map::from_iter([
+            (
+                "tombstone_code".to_owned(),
+                JsonValue::String(tombstone_code),
+            ),
+            (
+                "tombstone_values".to_owned(),
+                JsonValue::Object(tombstone_values),
+            ),
+        ]);
+        if let Ok(members) = ProblemMembers::try_from(members) {
+            return Problem::builder()
+                .code(code)
+                .detail(detail)
+                .members(members)
+                .build()
+                .into();
+        }
+    }
+    ApiProblem::new(code, detail)
 }
 
 fn part_changed(received: u64) -> Message {

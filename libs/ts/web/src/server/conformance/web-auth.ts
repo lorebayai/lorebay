@@ -242,6 +242,7 @@ export function webAuthCases(h: WebAuthHarness): readonly ConformanceCase[] {
                 method: "oidc",
                 provider: oidcProvider,
                 next: "/",
+                uiLocale: "en",
               });
               check(
                 answer.kind === "next_page" &&

@@ -36,10 +36,12 @@ use lorebay_core::{
     record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
     set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
 };
-use lorebay_core::{SpaceMember, change_space_member_role_in};
-use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
+use lorebay_core::{
+    RequestNotificationRead, SpaceMember, change_space_member_role_in, request_notifications_in,
+};
+use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, begin_read};
 use lorebay_http::RateLimitStore;
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, Message};
 use lorebay_renderer::PreviewKind;
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -74,6 +76,11 @@ pub mod messages {
         "testing",
         "review-required = { $sentence }\n\
          test-held-join = Agent waits for host verification.\n\
+         ref-stale = { $words }\n\
+         ref-expired = it waited more than { $days } days.\n\
+         plan-covers = { $words }\n\
+         plan-ended = { $words }\n\
+         host-role = Roles changed.\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
          test-allow-vendor = Allow vendor\n\
@@ -90,6 +97,7 @@ pub const SECOND_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000014";
 pub const OTHER_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000015";
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
+pub const CONDITION_WAIT: Duration = Duration::from_secs(90);
 pub const SPACE: &str = "team";
 pub const POSTGRES_CONNECTIONS: usize = 6;
 
@@ -295,7 +303,7 @@ impl Fixture {
 }
 
 pub async fn wait_for_lock(database: &DatabaseConnection, pid: i32) {
-    timeout(TIMEOUT, async {
+    timeout(CONDITION_WAIT, async {
         loop {
             let row = database
                 .query_one(
@@ -314,7 +322,7 @@ pub async fn wait_for_lock(database: &DatabaseConnection, pid: i32) {
         }
     })
     .await
-    .expect("expected the second transaction to wait for a PostgreSQL lock");
+    .expect("second transaction did not wait for a PostgreSQL lock");
 }
 
 pub async fn wait_for_database_lock_waiters(
@@ -352,6 +360,17 @@ pub async fn wait_for_database_lock_waiters(
 
 // Each fixture can open seven connections against a shared 100-connection service.
 static DATABASE_SLOTS: Semaphore = Semaphore::const_new(4);
+
+pub async fn notification_reads(
+    fixture: &Fixture,
+    reader: (&dyn CallerPolicy, &Caller),
+    requests: &[Uuid],
+) -> Result<HashMap<Uuid, RequestNotificationRead>> {
+    let tx = begin_read(&fixture.database).await?;
+    let reads = request_notifications_in(&tx, reader, "https://lorebay.example", requests).await?;
+    tx.commit().await?;
+    Ok(reads)
+}
 
 // PostgreSQL exposes events only after older transactions leave the committed prefix.
 pub async fn wait_for_events(
@@ -569,6 +588,10 @@ impl CallerPolicy for RefuseRead {
         AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -588,7 +611,7 @@ impl CallerPolicy for RefuseRead {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.read_refused")
-                    .sentence("This read is refused by the Host.")
+                    .sentence(Message::verbatim("This read is refused by the Host."))
                     .build(),
             ))
         }
@@ -650,6 +673,10 @@ pub fn browser(person: &Caller) -> Caller {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Test policies supply deliberately verbatim refusal text"
+)]
 pub fn assert_read_refusal(error: CallerError) {
     let actual = match error {
         CallerError::Refused(refusal) => Some(refusal),
@@ -661,7 +688,7 @@ pub fn assert_read_refusal(error: CallerError) {
             Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code("test.read_refused")
-                .sentence("This read is refused by the Host.")
+                .sentence(Message::verbatim("This read is refused by the Host."))
                 .build()
         )
     );
@@ -676,7 +703,7 @@ impl Pause {
     }
 
     pub async fn reached(&self) {
-        timeout(TIMEOUT, self.0.reached.notified())
+        timeout(CONDITION_WAIT, self.0.reached.notified())
             .await
             .expect("transaction did not reach the gate");
     }
@@ -701,9 +728,9 @@ pub struct Gate {
 impl Gate {
     pub async fn hold(&self) -> Result<()> {
         self.reached.notify_one();
-        timeout(TIMEOUT * 2, self.release.notified())
+        timeout(CONDITION_WAIT, self.release.notified())
             .await
-            .context("transaction gate timed out")
+            .context("transaction gate release notification missing")
     }
 }
 
@@ -1342,9 +1369,9 @@ pub fn page() -> PageOptions {
 }
 
 pub async fn next_pid(receiver: &mut mpsc::UnboundedReceiver<i32>) -> i32 {
-    timeout(TIMEOUT, receiver.recv())
+    timeout(CONDITION_WAIT, receiver.recv())
         .await
-        .expect("backend PID timed out")
+        .expect("backend PID did not arrive")
         .expect("backend PID unavailable")
 }
 

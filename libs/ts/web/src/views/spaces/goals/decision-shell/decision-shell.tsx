@@ -110,11 +110,9 @@ export function DecisionShell({
         </header>
         <ScrollBody className={css.body}>{children}</ScrollBody>
         <footer className={css.footer}>
-          {phone ? (
-            actionBar
-          ) : (
-            <DialogFooter className={css.actions}>{actions}</DialogFooter>
-          )}
+          <DialogFooter className={css.actions} data-phone={phone || undefined}>
+            {actions}
+          </DialogFooter>
           {actionHint && (
             <div className={css.hint}>
               <WaitingHint>{actionHint}</WaitingHint>

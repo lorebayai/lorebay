@@ -36,7 +36,7 @@ use crate::FactName;
 use crate::STALE_PLAN_RERUNS;
 use crate::TenantSlug;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
-use crate::domain::agent_departure_notice::take_departure;
+use crate::domain::agent_departure_notice::read_departure_notice;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::created_join_waiting;
 use crate::domain::live_database_now;
@@ -45,14 +45,12 @@ use crate::domain::validate_agent_session_key;
 use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
-use crate::repository::{
-    AgentArrivalRepository, AgentDepartureNoticeRepository, PersonRequestRepository, TaskRepository,
-};
+use crate::repository::{AgentArrivalRepository, PersonRequestRepository, TaskRepository};
 use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, HeldRequest, Limit, LimitSubject,
     OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
     SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
     VendorStrength, WriteAsk, WriteOutcome, WriteSubject, lock_tenant_for_person_change,
@@ -470,6 +468,7 @@ pub const LIVE_VIEW_SURFACE: Surface = Surface("live_view");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
+pub const RETURNED_FAILED_SURFACE: Surface = Surface("returned_failed");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
@@ -1110,39 +1109,7 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<WriteOutcome<T>, E> {
-        let mut context = Write {
-            state: self,
-            transaction,
-            operations: 0,
-            created_spaces: HashSet::new(),
-            opened_spaces: Mutex::new(BTreeSet::new()),
-            created_tenants: HashSet::new(),
-            progress: WriteProgress::Empty,
-            caller: None,
-            caller_policy_asked: None,
-            setup_link_joiner: None,
-            person_removal_allowed: None,
-            tenant_deletion_allowed: None,
-            task_operation: None,
-            current_operation: None,
-            planned_space: None,
-            stale_plan: AtomicBool::new(false),
-            task_time: OnceLock::new(),
-            pick_clock: OnceCell::new(),
-            first_authorized_caller: None,
-            records: Vec::new(),
-            erasure_records: Vec::new(),
-            rate_limit_reservation: None,
-            rate_limit_savepoint: None,
-            deferred_agent_write_limit: None,
-            unchanged_person: None,
-            write_limit_charged: false,
-            join_new_agent: false,
-            setup_link_tenant: None,
-            archived_removal: None,
-            pending_arrival_moves: BTreeMap::new(),
-            pending_arrivals: Vec::new(),
-        };
+        let mut context = Write::new(self, transaction);
         // Domain callbacks must not inflate every enclosing transaction future.
         let value = match Box::pin(write(&mut context)).await {
             Ok(value) => value,
@@ -1269,7 +1236,7 @@ impl LibraryState {
                     | Err(ReadFailure::Operation(_))
                     | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
             )
-            && let Some(notice) = self.take_agent_departure(caller).await?
+            && let Some(notice) = read_departure_notice(self, caller).await?
         {
             return Err(notice.into_refusal().into());
         }
@@ -1297,44 +1264,6 @@ impl LibraryState {
                 result
             }
             Ok(()) => result,
-        }
-    }
-
-    pub(crate) async fn take_agent_departure(
-        &self,
-        caller: &Caller,
-    ) -> InterfaceResult<Option<crate::ConsumedDeparture>> {
-        let agent = require_stored_id(caller.agent()?)?;
-        let tenant = require_stored_id(&caller.tenant_id)?;
-        let exists = self
-            .run_server_read(async |handle| {
-                AgentDepartureNoticeRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_agent(agent, tenant)
-                    .await
-                    .map_err(anyhow::Error::from)
-            })
-            .await?
-            .is_some();
-        if !exists {
-            return Ok(None);
-        }
-        let transaction = self.database.begin_write().await?;
-        let result = take_departure(&transaction, caller).await;
-        match result {
-            Ok(Some(notice)) => {
-                self.database.commit_write(transaction, &[]).await?;
-                Ok(Some(notice))
-            }
-            Ok(None) => {
-                self.database.abandon_write(transaction).await?;
-                Ok(None)
-            }
-            Err(error) => {
-                self.database.abandon_write(transaction).await?;
-                Err(error)
-            }
         }
     }
 
@@ -1642,6 +1571,8 @@ pub struct Write<'a> {
     current_operation: Option<WriteOperation>,
     planned_space: Option<Option<Uuid>>,
     stale_plan: AtomicBool,
+    /// The space a held request may pass in, with what it carries.
+    held_request: Option<(Uuid, HeldRequest)>,
     task_time: OnceLock<i64>,
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
@@ -1797,6 +1728,43 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
+    fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
+        Self {
+            state,
+            transaction,
+            operations: 0,
+            created_spaces: HashSet::new(),
+            opened_spaces: Mutex::new(BTreeSet::new()),
+            created_tenants: HashSet::new(),
+            progress: WriteProgress::Empty,
+            caller: None,
+            caller_policy_asked: None,
+            setup_link_joiner: None,
+            person_removal_allowed: None,
+            tenant_deletion_allowed: None,
+            task_operation: None,
+            current_operation: None,
+            planned_space: None,
+            stale_plan: AtomicBool::new(false),
+            held_request: None,
+            task_time: OnceLock::new(),
+            pick_clock: OnceCell::new(),
+            first_authorized_caller: None,
+            records: Vec::new(),
+            erasure_records: Vec::new(),
+            rate_limit_reservation: None,
+            rate_limit_savepoint: None,
+            deferred_agent_write_limit: None,
+            unchanged_person: None,
+            write_limit_charged: false,
+            join_new_agent: false,
+            setup_link_tenant: None,
+            archived_removal: None,
+            pending_arrival_moves: BTreeMap::new(),
+            pending_arrivals: Vec::new(),
+        }
+    }
+
     pub fn clock_time(&self) -> DateTime<Utc> {
         self.state.read_time()
     }
@@ -2283,6 +2251,18 @@ impl<'a> Write<'a> {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
         }
         Ok(allowed)
+    }
+
+    /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
+    pub async fn removal_needs_fresh_sign_in(
+        &self,
+        caller: &Caller,
+        person_id: &str,
+    ) -> InterfaceResult<bool> {
+        self.state
+            .caller_policy()
+            .removal_needs_fresh_sign_in(self.transaction(), caller, person_id)
+            .await
     }
 
     fn take_tenant_deletion_approval(
@@ -3223,6 +3203,16 @@ impl<'a> Write<'a> {
             return Err(SpaceAccessError::StalePlan);
         }
         Ok(())
+    }
+
+    pub(crate) fn carry_request(&mut self, space: Uuid, request: Option<HeldRequest>) {
+        self.held_request = request.map(|request| (space, request));
+    }
+
+    pub(crate) fn carried_request(&self, space: Uuid) -> Option<HeldRequest> {
+        self.held_request
+            .filter(|(carried, _)| *carried == space)
+            .map(|(_, request)| request)
     }
 
     /// Records that running the whole write again can clear the stale plan it is about to return.

@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -23,6 +24,7 @@ import { flushSync } from "react-dom";
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import type { InboxAgent } from "../../api/notifications";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
+import { leaveBackStep } from "../../shell/back-step";
 import {
   requiresInboxHandoff,
   type InboxOperation,
@@ -52,7 +54,10 @@ import type {
   InboxSubject,
   InboxWriteReceipt,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
+import {
+  InboxView,
+  inboxEmptyTitle,
+} from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
 import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
@@ -107,6 +112,7 @@ import {
   type SettledProposals,
 } from "./inbox-projection";
 import { networkResult } from "./network-result";
+import { refreshErrorCodes } from "./request-decision";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -258,6 +264,24 @@ function appendNewWork(base: InboxData, page: InboxPageData): InboxData {
       ...(base.newWork ?? []),
       ...(page.newWork ?? []).filter(({ id }) => !ids.has(id)),
     ],
+  };
+}
+
+function appendAlsoDecide(base: InboxData, page: InboxPageData): InboxData {
+  if (!base.waiting) return base;
+  const ids = new Set(base.waiting.also_decide.map(({ id }) => id));
+  return {
+    ...base,
+    readAt: page.readAt,
+    alsoDecideCursor: page.alsoDecideCursor,
+    alsoDecideHasMore: page.alsoDecideHasMore,
+    waiting: {
+      ...base.waiting,
+      also_decide: [
+        ...base.waiting.also_decide,
+        ...(page.alsoDecide ?? []).filter(({ id }) => !ids.has(id)),
+      ],
+    },
   };
 }
 
@@ -504,6 +528,7 @@ export function InboxClient({
   const [loading, setLoading] = useState(false);
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
   const [newOlder, setNewOlder] = useState<Older>("idle");
+  const [alsoOlder, setAlsoOlder] = useState<Older>("idle");
   const [failedWrites, setFailedWrites] = useState<
     { accepted: Accepted; detail: ClientText }[]
   >([]);
@@ -694,6 +719,7 @@ export function InboxClient({
       setLoading(true);
       setOlder("idle");
       setNewOlder("idle");
+      setAlsoOlder("idle");
       publishWindow({
         ...latest.current,
         origin,
@@ -715,6 +741,7 @@ export function InboxClient({
       });
       setOlder((before) => (before === "loading" ? "idle" : before));
       setNewOlder((before) => (before === "loading" ? "idle" : before));
+      setAlsoOlder((before) => (before === "loading" ? "idle" : before));
       return;
     }
     setFocusError(undefined);
@@ -722,6 +749,7 @@ export function InboxClient({
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
     setNewOlder("idle");
+    setAlsoOlder("idle");
   }
 
   const replaceOrigin = useEffectEvent(() => {
@@ -755,6 +783,7 @@ export function InboxClient({
     setLoading(false);
     setOlder(data.cursor ? "idle" : "done");
     setNewOlder("idle");
+    setAlsoOlder("idle");
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -947,21 +976,23 @@ export function InboxClient({
   }, [activeReversal, focusAttempt]);
 
   function changeFilters(next: InboxFilters) {
-    const url = new URL(window.location.href);
-    const keys = {
-      view: next.tab === "all" ? "all" : undefined,
-      sort: next.order === "default" ? undefined : next.order,
-      kind: next.kind,
-      space: next.space,
-    };
-    for (const [key, value] of Object.entries(keys)) {
-      if (value) url.searchParams.set(key, value);
-      else url.searchParams.delete(key);
-    }
-    url.searchParams.delete("request");
-    window.history.replaceState(null, "", url);
-    select(undefined);
-    void refresh(next, true);
+    void leaveBackStep().then(() => {
+      const url = new URL(window.location.href);
+      const keys = {
+        view: next.tab === "all" ? "all" : undefined,
+        sort: next.order === "default" ? undefined : next.order,
+        kind: next.kind,
+        space: next.space,
+      };
+      for (const [key, value] of Object.entries(keys)) {
+        if (value) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+      }
+      url.searchParams.delete("request");
+      window.history.replaceState(null, "", url);
+      select(undefined);
+      void refresh(next, true);
+    });
   }
 
   async function loadPage(
@@ -992,8 +1023,13 @@ export function InboxClient({
     const current = latest.current;
     publishWindow({ ...current, data: merge(current.data, result.value) });
     setState(
-      result.value.cursor || result.value.newWorkCursor ? "idle" : "done",
+      result.value.cursor ||
+        result.value.newWorkCursor ||
+        result.value.alsoDecideHasMore
+        ? "idle"
+        : "done",
     );
+    return result.value;
   }
 
   function loadOlder() {
@@ -1007,6 +1043,24 @@ export function InboxClient({
       setNewOlder,
       appendNewWork,
     );
+  }
+
+  async function loadAlsoDecide() {
+    let cursor = latest.current.data.alsoDecideCursor;
+    const before = new Set(
+      latest.current.data.waiting?.also_decide.map(({ id }) => id),
+    );
+    while (latest.current.data.alsoDecideHasMore || cursor) {
+      const next = await loadPage(
+        { tab: "also", cursor },
+        setAlsoOlder,
+        appendAlsoDecide,
+      );
+      if (!next) return;
+      if (next.alsoDecide?.some(({ id }) => !before.has(id))) return;
+      cursor = next.alsoDecideCursor;
+      if (!cursor) return;
+    }
   }
 
   function recordError(row: string, detail?: ClientText) {
@@ -1077,10 +1131,11 @@ export function InboxClient({
           previous.filter((item) => item.accepted !== accepted),
         );
         if (
-          intent.kind === "decision" &&
-          (intent.operation === "approve_knowledge" ||
-            intent.operation === "decline_knowledge" ||
-            intent.operation === "dismiss_knowledge")
+          refreshErrorCodes.has(response.code) ||
+          (intent.kind === "decision" &&
+            (intent.operation === "approve_knowledge" ||
+              intent.operation === "decline_knowledge" ||
+              intent.operation === "dismiss_knowledge"))
         )
           void refresh(latest.current.filters);
         return false;
@@ -1730,6 +1785,7 @@ export function InboxClient({
             : show.navigation,
         },
         t,
+        reader,
       ),
       show?.update.not_me,
       Boolean(show && canReverseUpdate(show)),
@@ -1810,11 +1866,16 @@ export function InboxClient({
       ? [
           {
             kind: "agent",
-            name: focusedRow.asker.name,
+            name: agentName(
+              t,
+              focusedRow.asker.name,
+              focusedRow.asker.sponsor,
+              reader,
+            ),
+            bareName: focusedRow.asker.name,
             harness: focusedRow.asker.vendor
               ? { harness: focusedRow.asker.vendor.name }
               : undefined,
-            forName: focusedRow.asker.sponsor.name,
           },
         ]
       : [{ kind: "text", text: focusedRow.asker.name ?? "" }]
@@ -2231,6 +2292,11 @@ export function InboxClient({
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
       emptyCardIsOffer={offer}
+      emptyCardSaysNothingWaiting={
+        connect !== undefined &&
+        connect.state.kind !== "card" &&
+        connect.state.kind !== "next"
+      }
       emptyCard={
         connect &&
         !(offer && resolvedToday) && (
@@ -2241,6 +2307,7 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
+            emptyTitle={inboxEmptyTitle(t, frame.namespace.name)}
             line={inboxEmpty}
             secondary={hasOpenBanner}
           />
@@ -2413,6 +2480,17 @@ export function InboxClient({
           : undefined
       }
       onLoadNewWork={loadNewWork}
+      alsoDecideOlder={
+        windowState.matches &&
+        (current.alsoDecideHasMore ||
+          current.alsoDecideCursor ||
+          alsoOlder === "done")
+          ? alsoOlder
+          : undefined
+      }
+      onLoadAlsoDecide={() => {
+        void loadAlsoDecide();
+      }}
       onRetry={() => {
         if (
           readError ||

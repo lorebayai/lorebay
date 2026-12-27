@@ -21,6 +21,7 @@ import { call, callWithStatus, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { setupLinkOffer } from "../../server/setup-link";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   newPasswordInput,
   validation,
@@ -73,8 +74,14 @@ export async function setupPasswordAction(
       password: formText(form, "password") ?? "",
     });
   if (!input.success) return validationFailure(input.error);
+  const languages = await signInLanguages();
   return localAuthAction(
-    () => host.auth.recover({ step: "setup_password", ...input.data }),
+    () =>
+      host.auth.recover({
+        step: "setup_password",
+        ...input.data,
+        ...(languages && { languages }),
+      }),
     { device: true, builtInPassword: hosted ? undefined : input.data.password },
   );
 }
@@ -91,25 +98,36 @@ type AcceptanceContext = SetupLinkViewer & {
   timeZone: string;
 };
 
+type OfferChange = {
+  code: "person.setup_link_changed" | "not_found.generic";
+  detail?: string;
+};
+
 export type OfferDraft = {
   revision: number;
   offer: SetupLinkOffer;
   acceptance: SetupLink["acceptance"];
   selected: string[];
   submit?: AcceptSetupLink;
-  reloadRequired?: boolean;
+  refresh?: OfferChange;
 };
 
-export type AcceptSetupLinkResult = AuthState<
-  {
-    message: string;
-    messageCode?: string;
-    messageValues?: { name: string; org: string };
-    organization: string;
-    href: string;
-  },
-  OfferDraft
-> & { attempt?: AcceptAttempt };
+type JoinedResult = {
+  organization: string;
+  href: string;
+  skippedSpaces: string[];
+} & (
+  | { state: "joined" }
+  | {
+      state: "already_in";
+      message: string;
+      messageValues?: z.output<typeof alreadyInValues>;
+    }
+);
+
+export type AcceptSetupLinkResult = AuthState<JoinedResult, OfferDraft> & {
+  attempt?: AcceptAttempt;
+};
 export type AcceptSetupLink = (
   previous: AcceptSetupLinkResult | null,
   form: FormData,
@@ -168,12 +186,13 @@ export function offerDraft(
   selected: readonly unknown[],
   email?: string,
 ): OfferDraft {
+  const offer = setupLinkOffer(locale, link, timeZone);
   return {
     revision: link.revision,
-    offer: { ...setupLinkOffer(locale, link, timeZone), email },
+    offer: { ...offer, email },
     acceptance: link.acceptance,
     selected:
-      link.open_spaces
+      offer.openSpaces
         ?.filter(({ id }) => selected.includes(id))
         .map(({ id }) => id) ?? [],
   };
@@ -182,7 +201,7 @@ export function offerDraft(
 async function refreshOffer(
   context: AcceptanceContext,
   draft: OfferDraft,
-  detail: string | undefined,
+  change: OfferChange,
 ): Promise<AcceptSetupLinkResult> {
   try {
     const updated = await call(getSetupLink, { code: context.code });
@@ -191,7 +210,11 @@ async function refreshOffer(
     return {
       ok: false,
       code: "person.setup_link_changed",
-      detail,
+      detail: change.detail,
+      messageKey:
+        change.code === "not_found.generic"
+          ? "web.account.setupLink.openSpacesChanged"
+          : undefined,
       draft: await continueOffer(
         { ...context, link: updated },
         offerDraft(
@@ -206,12 +229,9 @@ async function refreshOffer(
   } catch (error) {
     endSessionOnRefusal(error, context.path);
     if (!(error instanceof WebApiError)) throw error;
-    if (!uncertain(error)) return refused(error);
     return {
-      ok: false,
-      code: "person.setup_link_changed",
-      detail,
-      draft: await continueOffer(context, { ...draft, reloadRequired: true }),
+      ...refused(error),
+      draft: await continueOffer(context, { ...draft, refresh: change }),
     };
   }
 }
@@ -244,7 +264,7 @@ async function acceptSetupLinkAction(
       attempt?.spaces ?? [],
       context.email,
     ),
-    reloadRequired: previous?.draft?.reloadRequired,
+    refresh: previous?.draft?.refresh,
   };
   if (!(await mayUseSetupLink(context)))
     return {
@@ -253,11 +273,11 @@ async function acceptSetupLinkAction(
       draft: await continueOffer(context, draft),
       attempt: previous?.attempt,
     };
-  if (draft.reloadRequired || formText(form, "refresh") === "yes")
+  if (draft.refresh || formText(form, "refresh") === "yes")
     return refreshOffer(
       context,
       draft,
-      previous?.ok === false ? previous.detail : undefined,
+      draft.refresh ?? { code: "person.setup_link_changed" },
     );
 
   const revision = Number(formText(form, "revision"));
@@ -297,48 +317,48 @@ async function acceptSetupLinkAction(
     endSessionOnRefusal(error, path);
     if (!(error instanceof WebApiError)) throw error;
     const refusal = refused(error);
-    if (!refusal.ok && refusal.code === "person.setup_link_changed")
-      return refreshOffer(context, draft, refusal.detail);
-    // An ID lookup hides an expired link from outsiders as generic not-found; recheck the code.
-    if (!refusal.ok && refusal.code === "not_found.generic") {
-      try {
-        await call(getSetupLink, { code });
-      } catch (recheckError) {
-        endSessionOnRefusal(recheckError, path);
-        if (
-          recheckError instanceof WebApiError &&
-          recheckError.code === "setup_link.ended"
-        ) {
-          return {
-            ...refused(recheckError),
-            draft: await continueOffer(context, draft),
-          };
-        }
-      }
-    }
+    if (
+      !refusal.ok &&
+      (refusal.code === "person.setup_link_changed" ||
+        refusal.code === "not_found.generic")
+    )
+      return refreshOffer(context, draft, {
+        code: refusal.code,
+        detail: refusal.detail,
+      });
     return {
       ...refusal,
       draft: await continueOffer(context, draft),
       attempt: uncertain(error) ? attempt : undefined,
     };
   }
-  if (result.status === 201) redirect(href);
-  const parsedValues =
+  const joined = new Set(result.answer.spaces?.map(({ id }) => id));
+  const skippedSpaces =
+    draft.offer.openSpaces
+      ?.filter(({ id }) => draft.selected.includes(id) && !joined.has(id))
+      .map(({ name }) => name) ?? [];
+  if (result.status === 201 && !skippedSpaces.length) redirect(href);
+
+  const request = await headers();
+  if (!request.has("next-action")) nativeOffers.set(request, context);
+  const outcome = { organization: link.tenant.name, href, skippedSpaces };
+  if (result.status === 201)
+    return {
+      ok: true,
+      value: { ...outcome, state: "joined" },
+    };
+  const messageValues =
     result.answer.message_code === "person.already_in"
-      ? alreadyInValues.safeParse(result.answer.message_values)
+      ? alreadyInValues.safeParse(result.answer.message_values).data
       : undefined;
   return {
     ok: true,
     value: {
+      ...outcome,
+      state: "already_in",
       message: result.answer.message,
-      ...(parsedValues?.success && {
-        messageCode: "person.already_in",
-        messageValues: parsedValues.data,
-      }),
-      organization: parsedValues?.success
-        ? parsedValues.data.org
-        : link.tenant.name,
-      href,
+      messageValues,
+      organization: messageValues?.org ?? outcome.organization,
     },
   };
 }

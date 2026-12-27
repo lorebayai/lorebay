@@ -80,6 +80,7 @@ export interface ReviewViewProps extends SceneNavigation {
   commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
   editOnApprove?: boolean;
   approveAll?: boolean;
+  writesClosed?: boolean;
 }
 
 export function ReviewView(props: ReviewViewProps) {
@@ -173,6 +174,7 @@ function KnowledgeReview({
   commentsFor,
   editOnApprove = true,
   approveAll = true,
+  writesClosed = false,
 }: ReviewViewProps & {
   webBase: string;
   baseHref: string;
@@ -243,6 +245,12 @@ function KnowledgeReview({
         };
   }
   const [selected, setSelected] = useState<string | undefined | null>(initial);
+  const [declineDraft, setDeclineDraft] = useState<{
+    proposal: ReviewProposal;
+    wasReadOnly: boolean;
+  }>();
+  if (writesClosed && declineDraft && !declineDraft.wasReadOnly)
+    setDeclineDraft({ ...declineDraft, wasReadOnly: true });
   const [openingRevision] = useState(() => {
     const proposal = proposals.find(({ id }) => id === initial);
     return proposal && proposalRevision(proposal);
@@ -286,7 +294,14 @@ function KnowledgeReview({
       : !phone
         ? queue.find(({ proposal }) => proposal.group === "you")?.proposal.id
         : undefined;
-  const current = proposals.find(({ id }) => id === active);
+  const liveProposal = proposals.find(({ id }) => id === active);
+  const keptProposal =
+    declineDraft?.wasReadOnly &&
+    (selected === undefined || selected === declineDraft.proposal.id)
+      ? declineDraft.proposal
+      : undefined;
+  const current = liveProposal ?? keptProposal;
+  const paneReadOnly = writesClosed || !liveProposal;
   const outcome =
     current &&
     capture.results.get(viewStateKey(namespace, spaceId, current.id));
@@ -336,6 +351,7 @@ function KnowledgeReview({
   }
 
   function choose(id: string, keyboard: boolean) {
+    if (id !== current?.id) setDeclineDraft(undefined);
     setRefusal(undefined);
     restoreRow.current = id;
     setFocusPane(keyboard);
@@ -380,6 +396,7 @@ function KnowledgeReview({
   }
 
   function backFromReview() {
+    setDeclineDraft(undefined);
     setSelected(null);
     requestAnimationFrame(() => {
       const row = rowButtons().find(
@@ -402,6 +419,7 @@ function KnowledgeReview({
           id={proposal.id}
           actor={{
             name: proposal.agent,
+            initial: Array.from(proposal.bareAgentName ?? proposal.agent)[0],
             type: proposal.person ? "person" : "agent",
           }}
           kind="Review"
@@ -428,15 +446,11 @@ function KnowledgeReview({
                     <HarnessLogo
                       className={css.harness}
                       harness={proposal.harness}
-                      namedBy={proposal.agent}
+                      namedBy={proposal.bareAgentName ?? proposal.agent}
                       presentation="nested"
                     />{" "}
                   </>
                 )}
-                {t.rich("web.knowledge.focusedReview.forSponsor", {
-                  sponsor: proposal.sponsor,
-                  person: (name) => <bdi>{name}</bdi>,
-                })}
               </>
             )
           }
@@ -547,10 +561,24 @@ function KnowledgeReview({
           <FocusedReview
             key={viewStateKey(current.id, Boolean(current.erasure))}
             proposal={
-              !canWrite && !current.erasure && current.condition !== "decided"
+              (!canWrite || paneReadOnly) &&
+              !current.erasure &&
+              current.condition !== "decided"
                 ? { ...current, condition: "viewer" }
                 : current
             }
+            writesClosed={paneReadOnly}
+            onDeclineDraftChange={(written) => {
+              setDeclineDraft((previous) => {
+                if (written)
+                  return previous?.proposal.id === current.id
+                    ? previous
+                    : { proposal: current, wasReadOnly: paneReadOnly };
+                return previous?.proposal.id === current.id
+                  ? undefined
+                  : previous;
+              });
+            }}
             decisions={decisions}
             completedAction={completedAction}
             paneRef={paneRef}

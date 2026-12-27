@@ -144,6 +144,8 @@ export function FocusedReview({
   editOnApprove = true,
   approveAll = true,
   outcome,
+  writesClosed = false,
+  onDeclineDraftChange,
 }: {
   proposal: Proposal;
   decisions: Decisions;
@@ -166,6 +168,8 @@ export function FocusedReview({
   editOnApprove?: boolean;
   approveAll?: boolean;
   outcome?: WriteOutcome;
+  writesClosed?: boolean;
+  onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -274,6 +278,7 @@ export function FocusedReview({
       : null;
   });
   const [formDraft, setFormDraft] = useState<FormDraft>({ focus: true });
+  const [keptDecline, setKeptDecline] = useState(false);
   const activeHeading = useRef<HTMLHeadingElement>(null);
   const paneBody = useRef<HTMLDivElement>(null);
   const itemTriggers = useRef(new Map<string, HTMLButtonElement>());
@@ -309,9 +314,23 @@ export function FocusedReview({
       (formChange.stale
         ? reviewChangeKey(proposal.id, formChange)
         : undefined));
-  const form =
-    formState?.revision === formRevision ? (formState?.mode ?? null) : null;
+  const typedDecline = Boolean(
+    formState?.mode === "decline" && formDraft.decline?.text,
+  );
+  if (writesClosed && typedDecline && !keptDecline) setKeptDecline(true);
+  if (!typedDecline && keptDecline) setKeptDecline(false);
+  const readOnlyDecline =
+    typedDecline &&
+    (writesClosed || (keptDecline && proposal.condition === "decided"));
+  const form = readOnlyDecline
+    ? "decline"
+    : formState?.revision === formRevision
+      ? (formState?.mode ?? null)
+      : null;
   if (formState && !form) setForm(null);
+  useLayoutEffect(() => {
+    onDeclineDraftChange?.(form === "decline" && typedDecline);
+  }, [form, typedDecline, onDeclineDraftChange]);
   const actionSize = phone ? "touch" : "lg";
   const ownParty = proposal.condition === "own-party";
   const decidedElsewhere = proposal.condition === "decided";
@@ -437,7 +456,7 @@ export function FocusedReview({
       batchReady,
       pending,
       approvalAllowed: !ownParty && !reversalBlocked,
-      decisionAllowed: !viewer && !decidedElsewhere,
+      decisionAllowed: !writesClosed && !viewer && !decidedElsewhere,
     };
     if (lostViewed) onViewedChange?.([...seen.keys()]);
   });
@@ -656,6 +675,7 @@ export function FocusedReview({
       }),
     decidedElsewhere,
     form,
+    readOnlyDecline,
     draft: formDraft,
     reviewer,
     agent: proposal.agent,
@@ -928,14 +948,21 @@ export function FocusedReview({
           {reversing ? (
             t("web.knowledge.focusedReview.brandByRule", { brand: t("brand") })
           ) : (
-            <AgentMark name={proposal.agent} harness={proposal.harness} />
-          )}{" "}
-          <span>
-            {t.rich("web.knowledge.focusedReview.forSponsor", {
-              sponsor: proposal.sponsor,
-              person: (name) => <bdi>{name}</bdi>,
-            })}
-          </span>
+            <AgentMark
+              name={proposal.agent}
+              bareName={proposal.bareAgentName}
+              harness={proposal.harness}
+            />
+          )}
+          {reversing && (
+            <>
+              {" "}
+              {t.rich("web.knowledge.focusedReview.forSponsor", {
+                sponsor: proposal.sponsor,
+                person: (name) => <bdi>{name}</bdi>,
+              })}
+            </>
+          )}
         </>
       )}
     </span>
@@ -1003,7 +1030,8 @@ export function FocusedReview({
     return viewer &&
       !decisions[change.id] &&
       !change.stale &&
-      !change.withdrawn ? (
+      !change.withdrawn &&
+      !readOnlyDecline ? (
       viewerFoot
     ) : (
       <ReviewChangeActions change={change} {...actions} />
@@ -1394,6 +1422,9 @@ export function FocusedReview({
           </>
         )}
       </>,
+      readOnlyDecline && formChange && (
+        <ReviewChangeActions change={formChange} {...actions} />
+      ),
     );
   }
 

@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
+import { useWebSettings } from "../../../../shell/web-settings";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -102,7 +103,8 @@ export interface OrgSpacesViewProps {
   dialog?: DirectoryDialogState;
   canJoin: boolean;
   canJoinAsOwner: boolean;
-  canRestore: boolean;
+  restorable?: ReadonlySet<string>;
+  restores?: Readonly<Partial<Record<string, WriteOutcome>>>;
   showVisibility?: boolean;
   showArchivedFilter?: boolean;
   create?: Omit<
@@ -135,12 +137,11 @@ type DirectorySelection =
   | { kind: "space" | "owner"; space: DirectorySpace }
   | { kind: "create"; create: NonNullable<OrgSpacesViewProps["create"]> };
 
-const pageSize = 12;
 function isSpaceFilter(value: unknown): value is SpaceFilter {
   return typeof value === "string" && Object.hasOwn(filterKeys, value);
 }
 
-function pageOf<T>(items: readonly T[], page: number) {
+function pageOf<T>(items: readonly T[], page: number, pageSize: number) {
   const last = Math.max(0, Math.ceil(items.length / pageSize) - 1);
   const shown = Math.max(0, Math.min(page, last));
   return {
@@ -153,11 +154,13 @@ function SpacePages({
   label,
   total,
   page,
+  pageSize,
   onPage,
 }: {
   label: string;
   total: number;
   page: number;
+  pageSize: number;
   onPage: (value: number) => void;
 }) {
   const t = useTranslations();
@@ -207,7 +210,8 @@ export function OrgSpacesView({
   dialog,
   canJoin,
   canJoinAsOwner,
-  canRestore,
+  restorable,
+  restores = {},
   showVisibility = true,
   showArchivedFilter = true,
   create,
@@ -283,8 +287,9 @@ export function OrgSpacesView({
   const others = spaces.filter(
     (space) => !ledgerIds.has(space.id) && matches(space),
   );
-  const yourPages = pageOf(yours, page);
-  const morePages = pageOf(others, morePage);
+  const pageSize = useWebSettings().lists.cards;
+  const yourPages = pageOf(yours, page, pageSize);
+  const morePages = pageOf(others, morePage, pageSize);
   const rows = yourPages.rows;
   const selectedId = dialog && "id" in dialog ? dialog.id : undefined;
   const selected = spaces.find(({ id }) => id === selectedId);
@@ -445,14 +450,17 @@ export function OrgSpacesView({
             showGoals={routeIsVisible(navigation, "goals")}
             canJoin={mayJoin(shown.space)}
             canRestore={
-              canRestore &&
+              restorable?.has(shown.space.id) === true &&
               Boolean(shown.space.archived) &&
-              Boolean(href) &&
               state === "ready"
             }
             onClose={close}
             joining={joinPending(shown.space)}
-            outcome={dialogOutcome(shown.space)}
+            outcome={
+              shown.space.archived
+                ? restores[shown.space.id]
+                : dialogOutcome(shown.space)
+            }
             onJoin={(space) => {
               if (lifecycle.open && canChangeMembership && mayJoin(space))
                 join(space);
@@ -575,7 +583,7 @@ export function OrgSpacesView({
                 </button>
               )}
             </h3>
-            {href && space.archived ? (
+            {space.joined && space.archived ? (
               <ArchiveCredit space={space} />
             ) : privateSpace ? (
               <p className={css.visibility}>
@@ -668,7 +676,7 @@ export function OrgSpacesView({
           }}
           showShortcutHint={singleKeys}
         />
-        {showVisibility && (
+        {(showVisibility || showArchivedFilter) && (
           <Select
             value={filter}
             onValueChange={(value) => {
@@ -690,7 +698,11 @@ export function OrgSpacesView({
             >
               <SelectList>
                 {(Object.keys(filterKeys) as SpaceFilter[])
-                  .filter((key) => showArchivedFilter || key !== "archived")
+                  .filter((key) =>
+                    key === "archived"
+                      ? showArchivedFilter
+                      : key === "all" || showVisibility,
+                  )
                   .map((key) => (
                     <SelectItem key={key} value={key}>
                       {t(filterKeys[key])}
@@ -810,6 +822,7 @@ export function OrgSpacesView({
                 label={t("web.spaces.orgSpaces.yourSpacesPages")}
                 total={yours.length}
                 page={yourPages.shown}
+                pageSize={pageSize}
                 onPage={onPage}
               />
             }
@@ -827,6 +840,7 @@ export function OrgSpacesView({
                 label={morePagesLabel}
                 total={others.length}
                 page={morePages.shown}
+                pageSize={pageSize}
                 onPage={onMorePage}
               />
             </section>

@@ -233,6 +233,8 @@ export default withAreas(
     "ui.files",
     "ui.goals",
     "web.knowledge",
+    "web.requestPages",
+    "web.requestReview",
     "requests",
   ],
   InboxPage,

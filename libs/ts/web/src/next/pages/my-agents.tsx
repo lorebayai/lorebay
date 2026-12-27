@@ -269,10 +269,13 @@ async function MyAgentsPage({
 
 export default withAreas(
   [
+    "web.agentPages",
     "agents",
     "web.connectAi",
     "ui.files",
     "goals",
+    "web.requestReview",
+    "web.requestProjection",
     "requests",
     "spaces",
     "ui.widgets",

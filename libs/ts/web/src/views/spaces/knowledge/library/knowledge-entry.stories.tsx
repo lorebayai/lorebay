@@ -1,5 +1,21 @@
+import { Button } from "@lorebay/ui/button";
+import { world } from "@lorebay/ui/story-data";
+import { cloneElement, useState } from "react";
+import { expect, fireEvent, waitFor, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
+import { spaceKnowledgeRoot } from "../../../../sample/knowledge";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
+import {
+  removeTargetMatches,
+  seedDraft,
+  type KnowledgeDraftTarget,
+  type RemoveTarget,
+} from "../editor/entry-draft";
+import { EntryConfirmation } from "../editor/entry-workflow";
+import { entriesIn } from "./model";
 const meta = {
   title: "Spaces/Knowledge/Entry page/Entry record",
   component: KnowledgeEntryStory,
@@ -59,6 +75,22 @@ export const RelayedApproval: Story = {
 export const RelayedApprovalPhone: Story = {
   ...story("relayed-approval", true),
   name: "Relayed approval on a phone",
+};
+export const HistoryProvenance: Story = {
+  ...story("history-provenance"),
+  name: "Entry history · taken back and restored",
+};
+export const HistoryProvenancePhone: Story = {
+  ...story("history-provenance", true),
+  name: "Entry history · taken back and restored on a phone",
+};
+export const RestoredEntry: Story = {
+  ...story("restored-entry"),
+  name: "Restored entry",
+};
+export const RestoredEntryPhone: Story = {
+  ...story("restored-entry", true),
+  name: "Restored entry on a phone",
 };
 export const RemovedEntry: Story = {
   ...story("removed-entry"),
@@ -278,4 +310,116 @@ export const ProposalFilePin: Story = {
 export const ProposalFilePinPhone: Story = {
   ...story("proposal-file-pin", true),
   name: "A file in an open proposal on a phone",
+};
+
+function removeFixture() {
+  const root = spaceKnowledgeRoot("crew");
+  const [entry] = entriesIn(root);
+  const space =
+    world.spaces.find((item) => item.id === "crew") ?? world.spaces[0];
+  if (!entry || !space) throw new Error("Missing sample Knowledge entry.");
+  return { root, entry, space };
+}
+const {
+  root: removeRoot,
+  entry: removeEntry,
+  space: removeSpace,
+} = removeFixture();
+
+function RemoveGuardStory({ phone }: { phone: boolean }) {
+  const draft = seedDraft(removeEntry, removeRoot.name);
+  const [version, setVersion] = useState(1);
+  const [target, setTarget] = useState<RemoveTarget>();
+  const resolved: KnowledgeDraftTarget = {
+    mode: "entry",
+    path: removeEntry.canonicalPath ?? [],
+    entry: removeEntry,
+    version,
+  };
+  const open = removeTargetMatches(target, resolved, false, true);
+  const confirmation =
+    target && open ? (
+      <EntryConfirmation
+        namespace={world.org.slug}
+        spaceId={removeSpace.id}
+        spaceSlug={removeSpace.id}
+        webBase="/preview/team"
+        navigation={sampleNavigation(arrangeFrame, undefined, true)}
+        dialog="remove"
+        spaceName={removeSpace.name}
+        name={removeEntry.name}
+        base={draft}
+        draft={draft}
+        version={undefined}
+        phone={phone}
+        contributor={false}
+        ruleLimit={{ used: 0, max: 0 }}
+        recordId={target.entryId}
+        revision={target.version}
+        onClose={() => {
+          setTarget(undefined);
+        }}
+        onConfirm={() => undefined}
+      />
+    ) : undefined;
+  return (
+    <FrameWebBase.Provider value="/preview/team">
+      <div role="toolbar" aria-label="Simulate version change">
+        <Button
+          onClick={() => {
+            setTarget({ entryId: removeEntry.id, version });
+          }}
+        >
+          Open remove
+        </Button>
+        <Button
+          onClick={() => {
+            setVersion(2);
+          }}
+        >
+          Publish newer version
+        </Button>
+      </div>
+      <ConfirmDialogPresence
+        selection={confirmation}
+        presentation={phone ? "sheet" : "dialog"}
+      >
+        {(modal, presence) => cloneElement(modal, { presence })}
+      </ConfirmDialogPresence>
+    </FrameWebBase.Provider>
+  );
+}
+
+const playRemoveClosed: Story["play"] = async ({
+  canvas,
+  canvasElement,
+  userEvent,
+}) => {
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(canvas.getByRole("button", { name: "Open remove" }));
+  await waitFor(async () => {
+    await expect(
+      page.getByRole("alertdialog", { name: "Remove this entry?" }),
+    ).toBeVisible();
+  });
+  await fireEvent.click(
+    canvas.getByRole("button", { name: "Publish newer version", hidden: true }),
+  );
+  await waitFor(async () => {
+    await expect(
+      page.queryByRole("alertdialog", { name: "Remove this entry?" }),
+    ).not.toBeInTheDocument();
+  });
+};
+
+export const RemoveClosesWhenChanged: Story = {
+  name: "Remove dialog closes when entry changes",
+  render: () => <RemoveGuardStory phone={false} />,
+  play: playRemoveClosed,
+};
+export const RemoveClosesWhenChangedPhone: Story = {
+  name: "Remove dialog closes when entry changes on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <RemoveGuardStory phone />,
+  play: playRemoveClosed,
 };

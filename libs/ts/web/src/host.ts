@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { ZodObject } from "zod";
 
 import type { Capabilities } from "./api/discovery";
 import { isRouteId, routes, type HintKind } from "./routes";
@@ -197,6 +198,8 @@ export interface Host {
   readonly restrictedTo?: NavMode;
   /** The page `/` shows signed-out visitors, or an address it redirects them to; unset, sign-in. */
   readonly signedOutHome?: string | ComponentType;
+  /** The host's own `WEB__` environment schema, checked with the shared settings at start. */
+  readonly environment?: ZodObject;
 }
 
 /** Reports all host configuration problems, one per line. */

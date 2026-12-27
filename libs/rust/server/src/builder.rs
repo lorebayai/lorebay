@@ -230,7 +230,7 @@ impl ServerBuilder {
     pub async fn build(mut self) -> Result<Router> {
         self.build_settings()?;
         let bases = self.validate_static()?;
-        let (routers, ready, _, _) = self.assemble(bases).await?;
+        let (routers, ready, _, _) = Box::pin(self.assemble(bases)).await?;
         ready.store(true, Ordering::Release);
         Ok(routers.public)
     }
@@ -519,7 +519,7 @@ impl ServerBuilder {
         if shutdown_ready(shutdown.as_mut()).await {
             return Ok(());
         }
-        let (routers, ready, database, hub_stop) = self.assemble(bases).await?;
+        let (routers, ready, database, hub_stop) = Box::pin(self.assemble(bases)).await?;
         let result = async {
             if shutdown_ready(shutdown.as_mut()).await {
                 return Ok(());
@@ -528,9 +528,17 @@ impl ServerBuilder {
                 .parts
                 .get::<ServerLimits>()
                 .context("missing ServerLimits")?;
+            let accept_retry = self
+                .parts
+                .get::<lorebay_http::HttpLimits>()
+                .context("missing HttpLimits")?
+                .accept_retry;
             let settings = RunnerSettings::builder()
                 .database(self.parts.get::<Database>().context("missing Database")?)
-                .leases(job_leases(&self.config)?)
+                .leases(job_leases(
+                    &self.config,
+                    &self.parts.get::<JobLimits>().context("missing JobLimits")?,
+                )?)
                 .limits(self.parts.get::<JobLimits>().context("missing JobLimits")?)
                 .roles(self.config.roles)
                 .parts(Arc::new(self.parts))
@@ -545,7 +553,7 @@ impl ServerBuilder {
                 routers,
                 ready,
                 jobs,
-                (shutdown, hub_stop.clone(), server),
+                (shutdown, hub_stop.clone(), server, accept_retry),
             )
             .await
         }
@@ -766,7 +774,13 @@ impl ServerBuilder {
             take(&mut self.consumers),
         ]
         .concat();
-        let wake = EventWake::default().with_bus(bus.clone());
+        let core = self
+            .parts
+            .get::<lorebay_core::Settings>()
+            .context("missing Core Settings")?;
+        let wake = EventWake::default()
+            .with_paces(core.paces.event_wake, core.paces.event_wake_window)
+            .with_bus(bus.clone());
         let mut jobs = log_jobs(&consumers, &wake)?;
         // Every process sends the bus wakes for its own writes, so the wake takes a role this process runs.
         let role = if self.config.roles.contains(&ProcessRole::Work) {
@@ -775,7 +789,14 @@ impl ServerBuilder {
             ProcessRole::Serve
         };
         jobs.push(Arc::new(EventWakeJob::new(wake.clone(), role)));
-        jobs.push(Arc::new(LiveOutboxJob::new(bus.clone())));
+        jobs.push(Arc::new(
+            LiveOutboxJob::new(bus.clone()).with_check(
+                self.parts
+                    .get::<lorebay_live::Settings>()
+                    .context("missing live Settings")?
+                    .outbox_check,
+            ),
+        ));
         self.parts
             .insert(EventLog::new(consumers.clone(), wake.clone()));
         self.parts.insert(consumers);
@@ -867,7 +888,7 @@ impl ServerBuilder {
             &self.config.live,
             database.clone(),
             self.config.database_url.clone(),
-            live.queued_changes,
+            &live,
         )?;
         self.parts.insert(bus.clone());
         let web_base = self
@@ -918,7 +939,7 @@ impl ServerBuilder {
             .parts
             .get::<lorebay_storage::Settings>()
             .context("missing storage Settings")?;
-        let blobs = default_blob_store(&self.config.storage, storage.storage_timeout)
+        let blobs = default_blob_store(&self.config.storage, &storage)
             .await
             .context("could not open the blob store selected by storage.blob_store")?;
         self.parts.insert(blobs.clone());
@@ -1380,12 +1401,13 @@ async fn serve_until_shutdown(
         impl Future<Output = ()> + Send,
         CancellationToken,
         ServerLimits,
+        Duration,
     ),
 ) -> Result<()> {
-    let (shutdown, hub_stop, limits) = shutdown;
+    let (shutdown, hub_stop, limits, accept_retry) = shutdown;
     let (stop, stopped) = watch::channel(false);
     addresses.log();
-    let server = listeners.serve(routers, stopped);
+    let server = listeners.serve(routers, stopped, accept_retry);
     tokio::pin!(server);
     ready.store(true, Ordering::Release);
     tracing::info!("ready");
@@ -1441,15 +1463,21 @@ async fn stop_jobs(jobs: RunningJobs, limit: Duration) {
     }
 }
 
-fn job_leases(config: &ServerConfig) -> Result<Arc<dyn JobLeases>> {
+fn job_leases(
+    config: &ServerConfig,
+    limits: &lorebay_jobs::JobLimits,
+) -> Result<Arc<dyn JobLeases>> {
     Ok(match config.jobs.leases {
         LeaseBackend::InProcess => Arc::new(InProcessLeases::default()),
-        LeaseBackend::Postgres => Arc::new(PostgresLeases::new(
-            config
-                .database_url
-                .clone()
-                .context("missing database_url")?,
-        )),
+        LeaseBackend::Postgres => Arc::new(
+            PostgresLeases::new(
+                config
+                    .database_url
+                    .clone()
+                    .context("missing database_url")?,
+            )
+            .with_session_time(limits.lease_session_time()),
+        ),
     })
 }
 

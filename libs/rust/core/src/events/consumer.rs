@@ -15,8 +15,6 @@ use super::Event;
 
 pub const BATCH_SIZE: u64 = 100;
 pub const FAN_OUT_PART: usize = 500;
-pub const TRIES: u32 = 3;
-pub const TRY_INTERVAL: Duration = Duration::from_secs(1);
 pub const UNSUPPORTED_VERSION: &str = "unsupported_version";
 pub const APPLY_FAILED: &str = "apply_failed";
 

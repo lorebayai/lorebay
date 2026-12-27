@@ -377,7 +377,10 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
-    values.splice(1..1, words_fields(request));
+    let words = space_field(request)
+        .into_iter()
+        .chain(words_fields(request));
+    values.splice(1..1, words);
     values.extend(assignment_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(&body["words"], proposal, unapprovable));
@@ -395,6 +398,13 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ));
     }
     Outcome::new(response, Fields::builder().values(values).build())
+}
+
+// Words such as "Archive this space" leave the space to this line.
+fn space_field(request: &Value) -> Option<Field> {
+    let target = &request["target"];
+    let title = target["title"].as_str()?;
+    (target["kind"] == "space").then(|| Field::SingleLine("Space", title.to_owned()))
 }
 
 pub(super) fn outdated_guidance(failure: Failure) -> Failure {
@@ -431,7 +441,9 @@ async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> R
     let store = &named.store;
     let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
     let call = (Method::POST, place.path(&[&key, "withdraw"])?);
-    request(place.session(), call, Some(&json!({})), None).await
+    request(place.session(), call, Some(&json!({})), None)
+        .await
+        .map(Outcome::with_human_notice)
 }
 
 async fn change(

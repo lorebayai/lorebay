@@ -320,7 +320,10 @@ export const LongProvider: Story = {
     method: { kind: "platform", name: world.worstCase.org.name },
   },
 };
-export const Confirmed: Story = { args: { initial: "confirmed" } };
+export const Confirmed: Story = {
+  args: { initial: "confirmed" },
+  tags: ["rtl"],
+};
 export const Unlinked: Story = { args: { initial: "unlinked" } };
 export const AskOnPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },

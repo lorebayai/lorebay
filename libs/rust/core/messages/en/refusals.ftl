@@ -27,7 +27,7 @@ core-space-slug-taken = { $slug } is already taken. Try { $suggestion }.
 core-validation-failed-empty = Must not be empty.
 core-validation-failed-id-shaped-slug = Must not have the shape of an ID.
 core-validation-failed-nul-byte = Must not contain NUL bytes.
-core-validation-failed-people-filter-ids = Send at most 100 `person_id` values.
+core-validation-failed-people-filter-ids = Send at most { $max } `person_id` values.
 core-validation-failed-space-adders = Use leads or contributors.
 core-validation-failed-space-agent-role = An agent joins as contributor or viewer.
 core-validation-failed-space-archive-confirm = Review the archive before continuing.
@@ -123,7 +123,6 @@ core-access-role-not-allowed-member-removed = Only an Owner or Admin can add { $
 member-not-in-tenant = User not found
     .title = Not in the namespace
 core-validation-failed-member-agent-role = An agent's role can't exceed Contributor or its sponsor's space role.
-core-validation-failed-member-words = Words must be 1 to 2,000 characters without NUL bytes.
 core-validation-failed-member-goal-conflict = A goal was named twice with different recipients.
 core-validation-failed-member-goal = Name only your goals in this space.
 core-validation-failed-member-recipient = Choose an active member of this space who isn't a Viewer.
@@ -150,3 +149,5 @@ core-space-limit-reached = { $max ->
     [one] This org has reached this server's limit of { $max } space; a Server admin can raise it.
    *[other] This org has reached this server's limit of { $max } spaces; a Server admin can raise it.
     }
+
+agent-declined-withdrawn-reason-period = { $agent }'s request to join { $space } was withdrawn: { $reason }.

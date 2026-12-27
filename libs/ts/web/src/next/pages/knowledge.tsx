@@ -220,8 +220,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     page.namespace.permissions.has("write_content") &&
     Boolean(page.space.role) &&
     page.space.role !== "viewer" &&
-    page.space.state !== "archived" &&
-    !page.space.held;
+    !page.closed;
   const needsTool =
     emptyForWriter && (await lacksWritingAgent(scope.namespace, page.space.id));
 
@@ -275,6 +274,7 @@ async function KnowledgePage({
   const {
     namespace,
     space,
+    closed,
     navigation,
     resolved,
     review,
@@ -311,7 +311,14 @@ async function KnowledgePage({
   );
 
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
-  const readOnly = space.state === "archived" || space.held === true;
+  const holdReason = closed === "held" ? space.hold?.sentence : undefined;
+  const readOnlyReason = !closed
+    ? undefined
+    : closed === "archived"
+      ? t("web.library.client.archivedSpaceReason", {
+          space: `\u2068${space.name}\u2069`,
+        })
+      : (holdReason ?? t("web.library.client.readOnly"));
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
     namespace.person_id
@@ -325,13 +332,10 @@ async function KnowledgePage({
                     space: `\u2068${space.name}\u2069`,
                   }),
                 }
-              : readOnly
+              : closed
                 ? {
                     kind: "clear",
-                    // The server refuses an archived space's writes before a hold's.
-                    reason:
-                      (space.state !== "archived" && space.hold?.sentence) ||
-                      t("web.library.client.readOnly"),
+                    reason: holdReason || t("web.library.client.readOnly"),
                   }
                 : { kind: "write" },
         }
@@ -353,7 +357,8 @@ async function KnowledgePage({
           webBase={webBase}
           spaceName={space.name}
           role={space.role}
-          readOnly={readOnly}
+          closed={closed}
+          readOnlyReason={readOnlyReason}
           pin={pin}
           personalContext={personalContext}
           viewer={viewer}

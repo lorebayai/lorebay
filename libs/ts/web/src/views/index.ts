@@ -505,6 +505,7 @@ export {
   type EntryEditorActionsProps,
   type EntryEditorPageProps,
   type EntryHistoryActionsProps,
+  type EntryHistoryDialog,
   type EntryHistoryProps,
   type EntryVersion,
 } from "./spaces/knowledge/editor/entry-workflow";

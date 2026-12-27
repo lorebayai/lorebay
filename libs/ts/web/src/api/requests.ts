@@ -39,7 +39,7 @@ const pickHold = history.safeExtend({
   kind: z.literal("pick"),
   option,
 });
-const decisionChannel = {
+export const decisionChannel = {
   channel: z.string(),
   channel_code: z.string().nullish(),
   channel_values: z.record(z.string(), z.unknown()).optional(),
@@ -407,6 +407,20 @@ export const listWaitingNext = {
   }),
 } as const;
 
+export const listAlsoDecide = {
+  ...listRequests,
+  input: input.extend({
+    view: z.literal("also_decide"),
+    cursor: z.string().min(1).optional(),
+  }),
+  answer: waiting.pick({
+    server_time: true,
+    items: true,
+    next_cursor: true,
+  }),
+  surface: "inbox",
+} as const;
+
 // One unreadable row fails the read, so a count of a space's requests is never short.
 export const listSpaceRequestRows = {
   method: "GET",
@@ -431,14 +445,14 @@ export const listInboxRequests = {
   ...listRequests,
   input: input.omit({ cursor: true, kind: true }).extend({
     view: z.literal("inbox"),
-    limit: positive.max(50).optional(),
+    limit: positive.max(100).optional(),
     order: z.enum(["newest", "oldest"]).optional(),
     after: z.string().min(1).optional(),
     as_of: time.optional(),
   }),
   answer: z.object({
     as_of: time,
-    items: readable(z.intersection(requestRow, position), 50),
+    items: readable(z.intersection(requestRow, position), 100),
     next_cursor: z.string().min(1).nullable(),
   }),
   surface: "inbox",

@@ -1,5 +1,8 @@
 import "server-only";
 
+import { agentName } from "../agent-name";
+import { requestAskerName } from "../tables/request-name";
+
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
@@ -206,12 +209,14 @@ function declineReasonText(
   if (formatted) return formatted;
   if (!item.decline_reason) return undefined;
   return item.decline_reason === "duplicate" && item.decline_duplicate_of
-    ? t("web.knowledge.server.duplicateOf", {
+    ? t("web.knowledgeServer.server.duplicateOf", {
         target: isolate(
           item.decline_duplicate_of.path || item.decline_duplicate_of.key,
         ),
       })
-    : t("web.knowledge.server.declineReason", { reason: item.decline_reason });
+    : t("web.knowledgeServer.server.declineReason", {
+        reason: item.decline_reason,
+      });
 }
 
 function mapDecision(
@@ -269,12 +274,12 @@ function withdrawalCause(
   if (!req.cause) return undefined;
   if (req.cause === "task_ended") {
     const taskKey = req.task?.key ?? req.from_task_key;
-    return t("web.knowledge.server.taskEnded", {
+    return t("web.knowledgeServer.server.taskEnded", {
       hasKey: taskKey ? "yes" : "no",
       key: taskKey ?? "",
     });
   }
-  return t("web.knowledge.server.unknownCause");
+  return t("web.knowledgeServer.server.unknownCause");
 }
 
 function mapWithdrawal(
@@ -283,11 +288,17 @@ function mapWithdrawal(
   req: SpaceRequestDetail,
   timeZone: string,
   nowMs: number,
+  reader: string | undefined,
   item?: KnowledgeProposalItem,
 ): ProposalWithdrawal {
   const cause = withdrawalCause(t, req);
-  const agent =
-    item?.requester_agent_name ?? req.requester_agent_name ?? undefined;
+  const bareName = item?.requester_agent_name ?? req.requester_agent_name;
+  const sponsor =
+    req.asker.kind === "agent" &&
+    (!item?.requester_agent_name || item.requester_agent_id === req.asker.id)
+      ? req.asker.sponsor
+      : undefined;
+  const agent = bareName ? agentName(t, bareName, sponsor, reader) : undefined;
   const requester = item?.requested_by ?? req.requested_by;
   const rawActor = item?.decided_by ?? req.decided_by ?? undefined;
   const at = item?.decided_at ?? req.decided_at ?? undefined;
@@ -324,7 +335,7 @@ function proposalTitle(t: Translate, req: SpaceRequest): string {
     first?.new_name ??
     first?.base_name ??
     req.key ??
-    t("web.knowledge.server.reviewChanges")
+    t("web.knowledgeServer.server.reviewChanges")
   );
 }
 
@@ -373,7 +384,8 @@ function waitingBar(
       : {}),
     ...(oneAsker
       ? {
-          actor: req.requester_agent_name ?? req.requested_by,
+          actor: requestAskerName(t, req, viewerPersonId),
+          bareName: req.requester_agent_name ?? undefined,
           agent: Boolean(req.requester_agent_name),
           harness: harnessOf(req),
         }
@@ -636,7 +648,7 @@ export async function readKnowledgeReviewData({
       (req.proposals.length > 0 &&
         req.proposals.every((p) => p.status === "withdrawn"));
     const withdrawal = withdrawn
-      ? mapWithdrawal(t, locale, req, timeZone, nowMs)
+      ? mapWithdrawal(t, locale, req, timeZone, nowMs, viewerPersonId)
       : undefined;
     const mine = whoseChange(req, viewerPersonId);
     const condition: ReviewProposal["condition"] = withdrawn
@@ -750,7 +762,7 @@ export async function readKnowledgeReviewData({
         folderPath: targetSegments,
         placement: moves
           ? leafChanged
-            ? t("web.knowledge.server.movesToLeaf", {
+            ? t("web.knowledgeServer.server.movesToLeaf", {
                 folder: isolate(folderName),
                 leaf: isolate(newLeaf),
               })
@@ -778,7 +790,17 @@ export async function readKnowledgeReviewData({
               }
             : {}),
         ...(!withdrawn && item.status === "withdrawn"
-          ? { withdrawn: mapWithdrawal(t, locale, req, timeZone, nowMs, item) }
+          ? {
+              withdrawn: mapWithdrawal(
+                t,
+                locale,
+                req,
+                timeZone,
+                nowMs,
+                viewerPersonId,
+                item,
+              ),
+            }
           : {}),
         revision: String(item.revision),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
@@ -810,7 +832,8 @@ export async function readKnowledgeReviewData({
         ).at(0) ?? "knowledge",
       age,
       hours,
-      agent: req.requester_agent_name ?? req.requested_by,
+      agent: requestAskerName(t, req, viewerPersonId),
+      bareAgentName: req.requester_agent_name ?? undefined,
       harness: harnessOf(req),
       sponsor: req.requested_by,
       ...(person ? { person } : {}),

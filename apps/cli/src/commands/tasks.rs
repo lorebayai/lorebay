@@ -1079,7 +1079,17 @@ fn format_verified(result: &Value) -> String {
                 display_value(&item["what"]),
                 display_value(&item["state_line"])
             );
-            if let Some(evidence) = item["evidence"].as_str() {
+            if let Some(tombstone) = item["evidence_tombstone"]["tombstone"].as_str() {
+                let key = item["evidence_file_key"]
+                    .as_str()
+                    .or_else(|| item["evidence_tombstone"]["key"].as_str())
+                    .unwrap_or_default();
+                if key.is_empty() {
+                    line.push_str(&format!(" — {tombstone}"));
+                } else {
+                    line.push_str(&format!(" — {key} — {tombstone}"));
+                }
+            } else if let Some(evidence) = item["evidence"].as_str() {
                 line.push_str(&format!(" — {evidence}"));
             }
             append_checkpoint(&mut line, item);
@@ -1135,10 +1145,14 @@ fn append_checkpoint(line: &mut String, item: &Value) {
 }
 
 fn task_files(files: &Value) -> String {
+    let files = files.as_array().map(Vec::as_slice).unwrap_or_default();
+    let author_column = if files.iter().any(|file| file["added_by"].is_object()) {
+        "Author"
+    } else {
+        "Agent name"
+    };
     let rows: Vec<_> = files
-        .as_array()
-        .into_iter()
-        .flatten()
+        .iter()
         .map(|file| {
             let link = &file["link"];
             let (name, size) = if link.is_object() {
@@ -1159,7 +1173,10 @@ fn task_files(files: &Value) -> String {
                 name,
                 size,
                 display_value(&file["summary"]),
-                display_value(&file["agent_name"]),
+                file["added_by"]["name"].as_str().map_or_else(
+                    || display_value(&file["agent_name"]),
+                    |name| format!("Added by {name}"),
+                ),
                 display_time(&file["created_at"]),
                 display_time(&file["completed_at"]),
                 display_value(&file["short_link"]),
@@ -1175,7 +1192,7 @@ fn task_files(files: &Value) -> String {
             "Name",
             "Size",
             "Summary",
-            "Agent name",
+            author_column,
             "Created at",
             "Completed at",
             "Short link",

@@ -47,6 +47,7 @@ pub struct HistoryAdvanced {
 }
 
 /// What the crates built from `history`, past what sits in Core's and auth's settings.
+#[derive(Debug)]
 pub(crate) struct BuiltHistory {
     audit: AuditRetention,
     deletion_late: DeletionLate,

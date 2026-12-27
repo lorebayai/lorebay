@@ -12,8 +12,10 @@ import {
 } from "../../api/catch-up";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readAllSpaces } from "../../server/frame";
 import { walkMembers } from "../../server/people-data";
+import { feedUnseenLimit } from "../../web-settings";
 import type { Search } from "./query-values";
 
 export const kindValues = [
@@ -195,7 +197,7 @@ async function spaceActors(
   views: boolean[],
 ): Promise<ActorSource[number]> {
   const groups = await Promise.all(
-    views.map((former) => walkMembers(namespace, space.slug, former)),
+    views.map((former) => walkMembers(namespace, space.id, former)),
   ).catch((error: unknown) => {
     const refused =
       error instanceof WebApiError && [403, 404].includes(error.status);
@@ -218,10 +220,9 @@ async function spaceActors(
   return { spaceId: space.id, actors: [...actors.values()] };
 }
 
-const ACTOR_SPACES_AT_ONCE = 8;
-
 /** Former members and removed agents too, except in Personal, as Members lists. */
 export async function readActors(namespace: string, space?: string) {
+  const spacesAtOnce = getConfig().lists.spacesAtOnce;
   const [{ kind }, ordinary, archived] = await Promise.all([
     call(getNamespace, { namespace }),
     readAllSpaces(namespace),
@@ -231,12 +232,12 @@ export async function readActors(namespace: string, space?: string) {
     [...ordinary, ...archived].map((item) => [item.id, item]),
   );
   const spaces = [...byId.values()].filter(
-    ({ slug }) => !space || slug === space,
+    ({ id, slug }) => !space || id === space || slug === space,
   );
   const views = kind === "personal" ? [false] : [false, true];
   const actors: ActorSource = [];
-  for (let next = 0; next < spaces.length; next += ACTOR_SPACES_AT_ONCE) {
-    const batch = spaces.slice(next, next + ACTOR_SPACES_AT_ONCE);
+  for (let next = 0; next < spaces.length; next += spacesAtOnce) {
+    const batch = spaces.slice(next, next + spacesAtOnce);
     actors.push(
       ...(await Promise.all(
         batch.map((item) => spaceActors(namespace, item, views)),
@@ -251,8 +252,9 @@ export async function readFeed(
   seen: boolean,
   activity: boolean,
 ) {
+  const unseenLimit = feedUnseenLimit(getConfig().lists.largeRows);
   const [unseen, ordinary, unfiltered] = await Promise.all([
-    seen ? readUnseen(scope, activity ? 25 : 50) : undefined,
+    seen ? readUnseen(scope, activity ? 25 : unseenLimit) : undefined,
     readList(scope),
     scope.agent || scope.person || scope.kind.length
       ? readList({ namespace: scope.namespace, space: scope.space, kind: [] })
@@ -293,7 +295,9 @@ export async function readFeed(
           kind: "agent",
           id: selectedAgent.id,
           name: selectedAgent.name,
-          sponsor: null,
+          sponsor: selectedAgent.sponsor_name
+            ? { id: selectedAgent.sponsor, name: selectedAgent.sponsor_name }
+            : null,
         },
       ],
     });

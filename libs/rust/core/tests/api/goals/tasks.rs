@@ -1,4 +1,3 @@
-use crate::request_reads::RequestReadExt;
 use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
@@ -14,14 +13,17 @@ use lorebay_core::{
     NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN,
     Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding,
     TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup,
-    TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings,
-    TaskState, add_finding, answer_request, ask_question, change_goal, change_goal_gates,
-    change_lapsed_claims, change_person, change_task, claim_task, confirm_goal, create_space,
-    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
-    list_namespace_tasks, list_task_groups, plan_task, pursue_goal, read_person_request, read_task,
-    remove_agent,
+    TaskGroupQuery, TaskGroups, TaskOffering, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskSettings, TaskState, add_finding, answer_request, ask_question, change_goal,
+    change_goal_gates, change_lapsed_claims, change_person, change_task, claim_task, confirm_goal,
+    create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal,
+    list_arrivals, list_namespace_tasks, list_task_groups, plan_task, pursue_goal,
+    read_person_request, read_task, remove_agent,
 };
+use lorebay_messages::Message;
 use serde_json::{Value, json};
+
+use crate::request_reads::RequestReadExt;
 
 use super::pursuit::at;
 use super::{databases, input, member, set};
@@ -575,6 +577,7 @@ async fn drop_goal_cancels_planned_tasks_and_tells_working_agents() {
         let preview = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", false)).await.unwrap_err();
         assert!(matches!(preview, GoalError::DropPreview { ref preview, .. } if preview.iter().map(|line| line.english()).collect::<Vec<_>>() == vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]));
         assert_eq!(read_t(&f.state, &f.person, SPACE, &p1.key).await.state, TaskState::Planned);
+        assert_eq!(read_task(&f.state, &f.person, SPACE, &w4.key, None).await.unwrap().offering, Some(TaskOffering::ByAgent));
         list_arrivals(&f.state, &f.agent, None).await.unwrap();
         drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", true)).await.unwrap();
         assert_drop_effects(f, &goal.owner.name, (&p1, &p2, &w4, &unfiled)).await;
@@ -594,10 +597,11 @@ async fn assert_drop_effects(
             (TaskState::Canceled, Some(expected_reason.as_str()))
         );
     }
-    assert_eq!(
-        read_t(&f.state, &f.person, SPACE, &w4.key).await.state,
-        TaskState::Working
-    );
+    let working = read_task(&f.state, &f.person, SPACE, &w4.key, None)
+        .await
+        .unwrap();
+    assert_eq!(working.task.state, TaskState::Working);
+    assert_eq!(working.offering, None);
     assert_eq!(
         read_t(&f.state, &f.person, SPACE, &unfiled.key).await.state,
         TaskState::Planned
@@ -1267,6 +1271,10 @@ impl CallerPolicy for HideGoalReads {
         AllowAll.permissions(tx, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         _: &'a DatabaseTransaction,
@@ -1280,7 +1288,7 @@ impl CallerPolicy for HideGoalReads {
                 return Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Rule,
                     code: "access.role_not_allowed",
-                    sentence: "Hidden goal".into(),
+                    sentence: Message::verbatim("Hidden goal"),
                     members: Default::default(),
                 }));
             }

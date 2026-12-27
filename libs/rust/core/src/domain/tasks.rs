@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::cleanup_file_versions;
-use super::agent_files::{agent_file_refs, file_agent, link_person_names};
+use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
@@ -36,7 +36,7 @@ use super::space_access::{
     read_operation_allowed,
 };
 use super::space_files::FileVisibility;
-use super::space_hold::HoldEpisodes;
+use super::space_hold::{EffectiveClaim, HoldEpisodes};
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{
     GoalLocks, TaskAccessError, TaskAction, TaskCheck, TaskStateHint, check_file_task, check_task,
@@ -379,6 +379,9 @@ pub struct Task {
     #[builder(default = None)]
     pub used_by: Option<AgentIdentity>,
     #[builder(default = None)]
+    #[serde(skip)]
+    pub used_by_mark: Option<Box<AgentMark>>,
+    #[builder(default = None)]
     pub return_reason: Option<String>,
     #[builder(default = None)]
     pub return_tag: Option<TaskReturnTag>,
@@ -459,11 +462,20 @@ pub struct TaskOffer {
     pub taken: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// How the reader can offer the task, subject to their space role.
+pub enum TaskOffering {
+    ByAgent,
+    ByHand,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
     pub waiting_requests: Vec<RequestRead<TaskWaitingRequest>>,
     pub offer: Option<RequestRead<TaskOffer>>,
+    #[builder(default = None)]
+    pub offering: Option<TaskOffering>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
@@ -1151,7 +1163,7 @@ pub async fn add_checkpoint(
         task
     };
     let marks = (write.state(), caller);
-    let mut added = checkpoint_added(marks, write.transaction(), &task, checkpoint.clone()).await?;
+    let mut added = checkpoint_added(marks, write.handle(), &task, checkpoint.clone()).await?;
     added.removed = sanitizer.into_removals();
     let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
     refs.outermost = Some(object_ref("task", task.id));
@@ -1462,7 +1474,7 @@ pub async fn delete_task(
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
     }
-    let deleted_reason = message!(messages, "core-offer-reason-deleted").english();
+    let deleted_reason = super::request_decide::deleted_offer_reason();
     let offers = end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
         .await
         .map_err(anyhow::Error::from)?;
@@ -1761,7 +1773,7 @@ pub async fn read_checkpoint(
                     .await?
                     .ok_or(TaskError::CheckpointNotFound)?;
                 let marks = (state, caller);
-                checkpoint_added(marks, handle.transaction(), &task, checkpoint).await
+                checkpoint_added(marks, handle, &task, checkpoint).await
             },
         )
         .await
@@ -2396,20 +2408,30 @@ pub(super) async fn goals_for(
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
 ) -> Result<HashMap<Uuid, TaskGoal>, DbErr> {
+    Ok(goal_references(&goal_rows_for(handle, tasks).await?))
+}
+
+fn goal_references(rows: &[space_goal::Model]) -> HashMap<Uuid, TaskGoal> {
+    rows.iter()
+        .map(|goal| (goal.id, TaskGoal::from(goal)))
+        .collect()
+}
+
+async fn goal_rows_for(
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+) -> Result<Vec<space_goal::Model>, DbErr> {
     let mut ids = tasks
         .iter()
         .filter_map(|task| task.goal_id)
         .collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
-    Ok(GoalRepository::builder()
+    GoalRepository::builder()
         .connection(handle.transaction())
         .build()
         .by_ids(&ids)
-        .await?
-        .into_iter()
-        .map(|goal| (goal.id, TaskGoal::from(&goal)))
-        .collect())
+        .await
 }
 
 fn related_goal(
@@ -2431,7 +2453,7 @@ pub(super) fn named_task(
     (now, episodes, timers, settings): (i64, &HoldEpisodes, &TaskSettings, &LibrarySettings),
     grouped: bool,
     (parents, goals): (&HashMap<Uuid, ParentTask>, &HashMap<Uuid, TaskGoal>),
-) -> Result<Task, TaskError> {
+) -> Result<(Task, Option<EffectiveClaim>), TaskError> {
     let name = names
         .get(&task.person_id.to_string())
         .cloned()
@@ -2484,7 +2506,7 @@ pub(super) fn named_task(
         .holder_id
         .as_ref()
         .and_then(|id| names.get(id).cloned());
-    Ok(result)
+    Ok((result, claim))
 }
 
 /// `Skip` for an answer that shows no agent, or that fills its marks after adding to the read.
@@ -2515,7 +2537,18 @@ pub(super) fn full_task(
     checkpoints: Option<Page<Checkpoint>>,
     time: (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> impl Future<Output = Result<TaskRead, TaskError>> {
-    boxed(move || read_full_task(reader, handle, task, checkpoints, time))
+    boxed(async move || {
+        let mut read = read_full_task(reader, handle, task, checkpoints, time).await?;
+        filter_task_files(
+            (reader.0, reader.1),
+            handle,
+            &read.space.id,
+            &mut read.files,
+            read.task.result.iter_mut(),
+        )
+        .await?;
+        Ok(read)
+    })
 }
 
 async fn read_full_task(
@@ -2528,7 +2561,8 @@ async fn read_full_task(
     let tx = handle.transaction();
     let task = load_snapshot_task(tx, task.id, db_now, timers.claim_lease).await?;
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
-    let goals = goals_for(handle, from_ref(&task)).await?;
+    let goal_rows = goal_rows_for(handle, from_ref(&task)).await?;
+    let goals = goal_references(&goal_rows);
     let holding = PersonRequestRepository::builder()
         .connection(tx)
         .build()
@@ -2547,12 +2581,13 @@ async fn read_full_task(
     let silent_flag =
         waiting_silent_flag(tx, &caller.tenant_id, &task, (now, timers.stalled_after)).await?;
     let result = boxed(|| load_single_task_result(tx, (caller, state.settings()), &task)).await?;
-    let (task_id, task_space_id, task_goal_id) = (task.id, task.space_id, task.goal_id);
+    let task_id = task.id;
+    let filing = (task.space_id, task_id, task.goal_id);
     let episodes = task_episodes(tx, from_ref(&task))
         .await?
         .remove(&task.space_id)
         .unwrap_or_default();
-    let mut task = named_task(
+    let (mut task, claim) = named_task(
         task,
         &names,
         (now, &episodes, timers, state.settings()),
@@ -2568,21 +2603,40 @@ async fn read_full_task(
         (db_now, timers.claim_lease),
     )
     .await?;
-    boxed(|| {
-        add_plan_flag(
-            (tx, caller),
-            &mut task,
-            (task_space_id, task_id, task_goal_id),
-        )
-    })
-    .await?;
+    boxed(|| add_plan_flag((tx, caller), &mut task, filing)).await?;
     let review = (open_result, space.name.as_str(), &names);
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     read.offer = build_task_offer(latest_offer, &names)?.map(RequestRead::Full);
+    read.offering = task_offering(caller, &read, goal_rows.first(), (claim, now));
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
+}
+
+fn task_offering(
+    caller: &Caller,
+    read: &TaskRead,
+    goal: Option<&space_goal::Model>,
+    (claim, now): (Option<EffectiveClaim>, i64),
+) -> Option<TaskOffering> {
+    if caller.is_agent()
+        || read.space.state != "active"
+        || read.space.hold.is_some()
+        || goal.is_some_and(|goal| goal.state != "active")
+    {
+        return None;
+    }
+    let task = &read.task;
+    match task.state {
+        TaskState::Planned => Some(TaskOffering::ByHand),
+        TaskState::Working if task.person_id == caller.person_id() => match claim {
+            Some(claim) if claim.grace_ended(now) => None,
+            Some(claim) if claim.is_lapsed => Some(TaskOffering::ByHand),
+            _ => task.holder_id.as_ref().map(|_| TaskOffering::ByAgent),
+        },
+        _ => None,
+    }
 }
 
 async fn load_snapshot_task(
@@ -2988,6 +3042,7 @@ fn task_record(
     Ok(TaskRead {
         waiting_requests: Vec::new(),
         offer: None,
+        offering: None,
         space,
         task,
         outline: checkpoints,
@@ -3073,19 +3128,15 @@ async fn completed_agent_files(
         return Ok(Vec::new());
     }
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
-    let people = link_person_names(transaction, &caller.tenant_id, &rows).await?;
     let versions = FileVisibility::load(transaction, &rows).await?;
+    let people = file_person_names(transaction, &caller.tenant_id, &rows, versions.rows()).await?;
     let turned_down = TurnedDown::load(transaction, &rows).await?;
     rows.into_iter()
         .filter(|row| versions.visible(row))
         .map(|row| {
             let id = row.id;
             let version = versions.version(id);
-            let name = agent_name(
-                &names,
-                file_agent(version.map_or(row.agent_id, |row| row.agent_id))?,
-            )?;
-            let mut file = AgentFile::from_row(row, version, name, &people, settings)?;
+            let mut file = AgentFile::from_row(row, version, &names, &people, settings)?;
             turned_down.mark(id, &mut file);
             Ok(file)
         })
@@ -3139,10 +3190,11 @@ const ALL_RESULT_SECTIONS: [ResultSection; 7] = [
 
 async fn checkpoint_added(
     (state, caller): (&LibraryState, &Caller),
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     task: &task::Model,
     checkpoint: checkpoint::Model,
 ) -> Result<CheckpointAdded, TaskError> {
+    let transaction = handle.transaction();
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
     let cp_id = checkpoint.id;
     let mut checkpoint = named_checkpoint(&names, checkpoint)?;
@@ -3155,14 +3207,18 @@ async fn checkpoint_added(
     )
     .await?;
     checkpoint.result = snapshots.remove(&cp_id);
-    let lacks = checkpoint_lacks(
-        transaction,
-        state.settings(),
-        caller,
-        task,
-        checkpoint.result.as_ref(),
+    filter_task_files(
+        (state, caller),
+        handle,
+        &task.space_id.to_string(),
+        &mut Vec::new(),
+        checkpoint
+            .result
+            .iter_mut()
+            .map(|snapshot| &mut snapshot.result),
     )
     .await?;
+    let lacks = checkpoint_lacks(handle, (state, caller), task, checkpoint.result.as_ref()).await?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
@@ -3177,21 +3233,33 @@ async fn checkpoint_added(
 }
 
 async fn checkpoint_lacks(
-    transaction: &DatabaseTransaction,
-    settings: &LibrarySettings,
-    caller: &Caller,
+    handle: OperationHandle<'_>,
+    (state, caller): (&LibraryState, &Caller),
     task: &task::Model,
     snapshot: Option<&CheckpointResult>,
 ) -> Result<Vec<CheckpointLack>, TaskError> {
     if let Some(snapshot) = snapshot {
         return Ok(lacks_from_result(&snapshot.result));
     }
-    if let Some(current) = load_single_task_result(transaction, (caller, settings), task).await? {
+    let (transaction, settings) = (handle.transaction(), state.settings());
+    let mut current = load_single_task_result(transaction, (caller, settings), task).await?;
+    let mut files = if current.is_none() {
+        completed_agent_files(transaction, settings, caller, task).await?
+    } else {
+        Vec::new()
+    };
+    filter_task_files(
+        (state, caller),
+        handle,
+        &task.space_id.to_string(),
+        &mut files,
+        current.iter_mut(),
+    )
+    .await?;
+    if let Some(current) = current {
         return Ok(lacks_from_result(&current));
     }
-    let has_files = !completed_agent_files(transaction, settings, caller, task)
-        .await?
-        .is_empty();
+    let has_files = !files.is_empty();
     Ok(ALL_RESULT_SECTIONS
         .into_iter()
         .filter(|section| !(has_files && *section == ResultSection::Deliverables))
@@ -3372,13 +3440,11 @@ async fn task_with(
         (state, caller),
         handle,
         &read.space.id,
-        &mut read.files,
-        read.task.result.iter_mut().chain(
-            read.results
-                .iter_mut()
-                .flat_map(|page| &mut page.items)
-                .map(|version| &mut version.result),
-        ),
+        &mut Vec::new(),
+        read.results
+            .iter_mut()
+            .flat_map(|page| &mut page.items)
+            .map(|version| &mut version.result),
     )
     .await?;
     let slots = read_slots(&mut read);
@@ -3527,7 +3593,7 @@ pub(super) async fn namespace_task_items(
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
             let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let mut task = named_task(
+            let (mut task, _) = named_task(
                 row,
                 &names,
                 (now, pause, timers, state.settings()),

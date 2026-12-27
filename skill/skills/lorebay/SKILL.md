@@ -334,8 +334,9 @@ now. When you stop, call `release_goal` with the reason.
 
 If your person starts your tool's goal mode with a goal's done condition, take
 up the pursuit first if you don't hold it, then call `bind_goal` with the goal
-mode. Record its "met" verdict as your own findings, each with its evidence and
-that done condition's terms version. It never means the goal is achieved.
+mode. Before goal mode ends with "met", record your own passes or target
+readings on the goal, each with its evidence and that done condition's terms
+version. It never means the goal is achieved.
 
 ## When stopping and ending
 
@@ -464,14 +465,15 @@ with `ask_approval` and `task_id`. Leave `to` out to ask the person you act for.
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder.
 
-A space's settings, join code and members are yours to ask for, not to change.
+A space's settings, join code, members and archiving are yours to ask for, not
+to do.
 Call `ask_approval` with `operation` and its `arguments` in place of `to`,
 `action` and `task_id`: `change_space`; `rotate_join_code`; `add_member` with
 `person` and, unless the space's joining role will do, `role`; `change_member`
 with `member` and `role`, and `sponsor` when the member is someone's agent;
-`remove_member` with `member`; or `leave_space` with optional `goals` (goal ID
+`remove_member` with `member`; `leave_space` with optional `goals` (goal ID
 or key to recipient username or person ID) and `requests` (recipient username
-or person ID). An agent's place is asked for the same way: `remove_agent`
+or person ID); or `archive_space`, which only an Owner's agent may ask. An agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
 and takes no `space_id`. Add `sponsor` when the agent is another person's.
@@ -485,7 +487,7 @@ them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.
 When they say they clicked, read it once with `get_request`, and act only if it
 reads approved; after an approval that ends your own access, such as
-`leave_space` or disconnecting you, your person tells you the outcome. If they
+`leave_space`, `archive_space` or disconnecting you, your person tells you the outcome. If they
 say no, record it with `decline_request` in their words; a no to a change you
 asked for with `operation` is theirs to record, at that link. A Question or a
 review of your work is different: their words in chat

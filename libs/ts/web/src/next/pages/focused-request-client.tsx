@@ -1,6 +1,8 @@
 "use client";
 
+import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { usePathname, useRouter } from "next/navigation";
 import {
   useCallback,
@@ -9,7 +11,7 @@ import {
   useState,
   useTransition,
 } from "react";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -47,6 +49,7 @@ import {
 import type { FocusedRequestModel } from "./request-projection";
 import { usePhone } from "./use-phone";
 
+// TODO(#1778): drop once request.already_decided carries channel_code and channel_values.
 function normalizeAlreadyDecidedText(detail: string): string {
   return detail
     .replaceAll(` CLI, ${unnamedComputer} `, " via CLI ")
@@ -58,10 +61,35 @@ function normalizeAlreadyDecidedText(detail: string): string {
     .replace(/ CLI at (\d{1,2}:\d{2} [AP]M):/u, " via CLI at $1:");
 }
 
+type ClientError = {
+  messageKey?: Parameters<Translate>[0];
+  detail?: string;
+  fallback: "decision" | "notMe";
+};
+
+function showClientError(
+  t: Translate,
+  entry: ClientError | undefined,
+): string | undefined {
+  if (!entry) return undefined;
+  return (
+    refusalText(t, entry) ??
+    (entry.fallback === "notMe"
+      ? t("web.requests.notMe.unavailable", { brand: t("brand") })
+      : requestUnavailable(t))
+  );
+}
+
+type OptimisticOutcome = {
+  verb: string;
+  answer: string;
+  reason?: string;
+};
+
 type FailedWrite = {
   intent: WriteIntent;
   idempotencyKey: string;
-  detail: string;
+  error: ClientError;
 };
 
 function sameWriteIntent(
@@ -156,6 +184,7 @@ export function FocusedRequestClient({
   variant,
   model,
   failure,
+  closed,
   navigation,
   phone: phoneOverride,
   back,
@@ -166,6 +195,7 @@ export function FocusedRequestClient({
   model: FocusedRequestModel | undefined;
   /** The request couldn't be read, so the drawer offers to read it again. */
   failure?: { detail?: string };
+  closed?: WritesClosed;
   navigation: RouteNavigation;
   phone?: boolean;
   back?: { href: string; label: string };
@@ -189,10 +219,12 @@ export function FocusedRequestClient({
     { decisionId: string; until: number } | undefined
   >(() => clientNotMeHold(model?.notMeHold));
   const [optimisticOutcome, setOptimisticOutcome] = useState<
-    Outcome | undefined
+    OptimisticOutcome | undefined
   >();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
-  const [error, setError] = useState<string>();
+  const failedDecline =
+    failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
+  const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState<
@@ -206,7 +238,7 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setFailedWrite(undefined);
       setSettled({});
-    } else if (model?.status !== "pending") {
+    } else if (model?.status !== "pending" && !failedDecline) {
       setFailedWrite(undefined);
     }
     setHold(clientHold(model?.hold));
@@ -218,7 +250,8 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold !== undefined ||
-    failedWrite !== undefined;
+    (failedWrite !== undefined &&
+      (model?.status === "pending" || Boolean(closed && failedDecline)));
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
     [keepingWork, holdMove],
@@ -281,10 +314,24 @@ export function FocusedRequestClient({
 
   const currentModel = model;
   const activeHold = currentModel.status === "pending" ? hold : undefined;
+  const renderedOptimistic: Outcome | undefined = optimisticOutcome
+    ? {
+        verb: optimisticOutcome.verb,
+        answer: optimisticOutcome.answer,
+        message:
+          optimisticOutcome.reason !== undefined
+            ? t("web.requestPages.focused.declineOutcome", {
+                verb: optimisticOutcome.verb,
+                reason: `\u2068${optimisticOutcome.reason}\u2069`,
+              })
+            : undefined,
+      }
+    : undefined;
   const outcome =
-    optimisticOutcome ?? holdOutcome(activeHold, currentModel.outcome);
+    renderedOptimistic ?? holdOutcome(activeHold, currentModel.outcome);
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
+    if (closed) return;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
@@ -298,13 +345,21 @@ export function FocusedRequestClient({
           setFailedWrite({
             intent,
             idempotencyKey,
-            detail: result.detail ?? requestUnavailable(t),
+            error: {
+              messageKey: result.messageKey,
+              detail: result.detail,
+              fallback: "decision",
+            },
           });
           return;
         }
         setFailedWrite(undefined);
         setErrorCode(result.code);
-        setError(result.detail ?? requestUnavailable(t));
+        setError({
+          messageKey: result.messageKey,
+          detail: result.detail,
+          fallback: "decision",
+        });
         if (
           refreshErrorCodes.has(result.code) ||
           intent.kind === "approve_knowledge" ||
@@ -353,7 +408,7 @@ export function FocusedRequestClient({
           setOptimisticOutcome({
             verb,
             answer: currentModel.request.question,
-            message: intent.reason ? `${verb} · ${intent.reason}` : undefined,
+            reason: intent.reason || undefined,
           });
           router.refresh();
           return;
@@ -362,11 +417,18 @@ export function FocusedRequestClient({
         case "decline_knowledge": {
           const value = result.value;
           if ("kind" in value && value.kind === "waiting") {
-            setError(
-              "detail" in value && typeof value.detail === "string"
-                ? value.detail
-                : requestUnavailable(t),
-            );
+            const messageKey =
+              "messageKey" in value && typeof value.messageKey === "string"
+                ? (value.messageKey as Parameters<Translate>[0])
+                : undefined;
+            setError({
+              messageKey,
+              detail:
+                "detail" in value && typeof value.detail === "string"
+                  ? value.detail
+                  : undefined,
+              fallback: "decision",
+            });
             router.refresh();
             return;
           }
@@ -423,7 +485,7 @@ export function FocusedRequestClient({
 
   async function runNotMe(decisionId: string, phase: "hold" | "undo") {
     const space = currentModel.writeTarget.space;
-    if (!space || busy) return;
+    if (!space || busy || closed) return;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
@@ -437,10 +499,11 @@ export function FocusedRequestClient({
         idempotencyKey: newIdempotencyKey(),
       });
       if (!result.ok) {
-        setError(
-          result.detail ??
-            t("web.requests.notMe.unavailable", { brand: t("brand") }),
-        );
+        setError({
+          messageKey: result.messageKey,
+          detail: result.detail,
+          fallback: "notMe",
+        });
         if (refreshErrorCodes.has(result.code)) {
           if (phase === "undo") setNotMeHold(undefined);
           refresh();
@@ -466,7 +529,7 @@ export function FocusedRequestClient({
         refresh();
       }
     } catch {
-      setError(t("web.requests.notMe.unavailable", { brand: t("brand") }));
+      setError({ fallback: "notMe" });
     } finally {
       setBusy(false);
     }
@@ -478,7 +541,7 @@ export function FocusedRequestClient({
     settled,
   );
   const knowledgeReview: KnowledgeReviewActions | undefined =
-    currentModel.status === "pending"
+    !closed && currentModel.status === "pending"
       ? {
           approve: (id) => {
             if (settled[id]) return undefined;
@@ -513,61 +576,77 @@ export function FocusedRequestClient({
         }
       : undefined;
 
-  const recovery = failedWrite ? (
-    <FocusedRequestRecovery
-      detail={failedWrite.detail}
-      unsentLabel={
-        failedWrite.intent.kind === "text"
-          ? "Unsent answer"
-          : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
-            ? "Unsent reason"
-            : undefined
-      }
-      unsentText={
-        failedWrite.intent.kind === "text"
-          ? failedWrite.intent.text
-          : failedWrite.intent.kind === "decline"
-            ? failedWrite.intent.reason
-            : undefined
-      }
-      busy={busy}
-      phone={phone}
-      onRetry={() => {
-        if (busy) return;
-        void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
-      }}
-    />
-  ) : undefined;
+  const recovery =
+    failedWrite &&
+    ((!closed && currentModel.status === "pending") ||
+      (closed && failedDecline)) ? (
+      <FocusedRequestRecovery
+        detail={
+          closed
+            ? undefined
+            : (showClientError(t, failedWrite.error) ?? requestUnavailable(t))
+        }
+        unsentLabel={
+          failedWrite.intent.kind === "text"
+            ? t("web.requestPages.focused.unsentAnswer")
+            : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
+              ? t("web.requestPages.focused.unsentReason")
+              : undefined
+        }
+        unsentText={
+          failedWrite.intent.kind === "text"
+            ? failedWrite.intent.text
+            : failedWrite.intent.kind === "decline"
+              ? failedWrite.intent.reason
+              : undefined
+        }
+        busy={busy}
+        phone={phone}
+        onRetry={
+          closed
+            ? undefined
+            : () => {
+                if (busy) return;
+                void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
+              }
+        }
+      />
+    ) : undefined;
 
+  const renderedError = showClientError(t, error);
   const displayedError =
     errorCode === "request.already_decided"
       ? (currentModel.staleDecisionText ??
-        (error ? normalizeAlreadyDecidedText(error) : undefined))
-      : error;
+        (renderedError
+          ? normalizeAlreadyDecidedText(renderedError)
+          : undefined))
+      : renderedError;
 
-  const receipt = notMeHold
-    ? {
-        words: t("web.requests.notMe.takenBack"),
-        when: currentModel.receipt?.when ?? "",
-        action: {
-          label: t("web.requests.notMe.undo"),
-          run: () => {
-            void runNotMe(notMeHold.decisionId, "undo");
-          },
-        },
-      }
-    : currentModel.receipt && currentModel.notMe?.mode === "hold"
+  const receipt = closed
+    ? currentModel.receipt
+    : notMeHold
       ? {
-          ...currentModel.receipt,
+          words: t("web.requests.notMe.takenBack"),
+          when: currentModel.receipt?.when ?? "",
           action: {
-            label: t("web.requests.notMe.notMe"),
+            label: t("web.requests.notMe.undo"),
             run: () => {
-              const target = currentModel.notMe;
-              if (target) void runNotMe(target.decisionId, "hold");
+              void runNotMe(notMeHold.decisionId, "undo");
             },
           },
         }
-      : currentModel.receipt;
+      : currentModel.receipt && currentModel.notMe?.mode === "hold"
+        ? {
+            ...currentModel.receipt,
+            action: {
+              label: t("web.requests.notMe.notMe"),
+              run: () => {
+                const target = currentModel.notMe;
+                if (target) void runNotMe(target.decisionId, "hold");
+              },
+            },
+          }
+        : currentModel.receipt;
 
   const view = (
     <FocusedRequestView
@@ -583,15 +662,17 @@ export function FocusedRequestClient({
       receipt={receipt}
       notice={currentModel.notice}
       held={activeHold ? { until: activeHold.until } : undefined}
-      onUndo={activeHold ? handleUndo : undefined}
+      onUndo={!closed && activeHold ? handleUndo : undefined}
       onDecision={handleDecision}
       isDecisionAllowed={(verb) =>
+        !closed &&
         currentModel.status === "pending" &&
         !activeHold &&
         !optimisticOutcome &&
         currentModel.allowedVerbs.includes(verb)
       }
-      actionsSuspended={busy}
+      actionsSuspended={busy || Boolean(closed)}
+      writesClosed={Boolean(closed)}
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
       error={displayedError}
@@ -603,17 +684,17 @@ export function FocusedRequestClient({
   );
   return (
     <>
-      {variant === "page" && currentModel.spaceSlug && (
+      {variant === "page" && currentModel.writeTarget.space && (
         <Opening
-          namespace={currentModel.namespace}
-          space={currentModel.spaceSlug}
-          object={{ kind: "request", id: currentModel.id }}
+          namespace={currentModel.writeTarget.namespace}
+          space={currentModel.writeTarget.space}
+          object={{ kind: "request", id: currentModel.writeTarget.request }}
         />
       )}
       {currentModel.waitsOnReader && (
         <OpenedSignal
-          namespace={currentModel.namespace}
-          request={currentModel.id}
+          namespace={currentModel.writeTarget.namespace}
+          request={currentModel.writeTarget.request}
         />
       )}
       {view}

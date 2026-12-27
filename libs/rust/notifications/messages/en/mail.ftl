@@ -21,11 +21,13 @@ notifications-kind-task = Task
 
 # Footers.
 notifications-always-access = Lorebay always sends emails about changes to your access. You can't turn them off.
+notifications-always-answers = Lorebay always sends answers to your requests.
 notifications-always-confirm-links = Lorebay always sends confirm links.
 notifications-always-exports = Lorebay always sends emails about your exports. You can't turn them off.
 notifications-always-security = Lorebay always sends security emails. You can't turn them off.
 # The settings page's entries for mail a person can't turn off.
 notifications-listed-access = changes to your access
+notifications-listed-answers = answers to your requests
 notifications-listed-exports = your exports
 notifications-why-account = You're receiving this email because it's about your Lorebay account.
 notifications-why-address = You're receiving this email because this address was entered on Lorebay.
@@ -138,13 +140,23 @@ notifications-agent-ok-given = { $actor } gave { $agent }'s OK, so { $agent } ca
 # Space notices.
 notifications-space-added = You were added to { $spaces }
 notifications-space-added-by = You were added to { $spaces } by { $actor }
+notifications-space-archived = { $actor } archived { $space }
+notifications-space-archived-at = The archive took effect at { $time }.
 notifications-space-removed = You were removed from { $space }
 notifications-space-removed-by = You were removed from { $space } by { $actor }
 notifications-space-viewer = You were made a Viewer of { $space }
 notifications-space-viewer-by = You were made a Viewer of { $space } by { $actor }
 notifications-space-joined-by-reach = { $actor } joined { $space } as an Owner through reach into every space
 notifications-goal-passed-left = { $person } left { $space }: { $goal } passed to you
+notifications-goal-passed-org-left = { $person } left { $org }: { $goal } in { $space } passed to you
+notifications-goal-passed-org-removed = { $person } was removed from { $org }: { $goal } in { $space } passed to you
 notifications-goal-passed-viewer = { $person } became a Viewer of { $space }: { $goal } passed to you
+
+# Goal notices. $goal is "G-1 Launch plan", or "G-1" when the title cannot be read.
+notifications-goal-health-at-risk = At risk
+notifications-goal-health-off-track = Off track
+notifications-goal-health-changed = { $goal } is { $health } · { $space }
+notifications-goal-health-cleared = { $goal } is no longer { $health } · { $space }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.
 notifications-space-removed-canceled = { $count ->
         [one] You were removed from { $space } · your agent's { $tasks } canceled
@@ -394,6 +406,8 @@ notifications-request-reminder-target = { $kind ->
        *[other] Still waiting on you since { $since }: { $asker }'s request on { $title } · { $place }
     }
 notifications-request-header = { $provenance } · { $place }
+notifications-request-a-task = a task
+notifications-request-a-goal = a goal
 notifications-request-header-target = { $provenance } · { $place } · { $title }
 notifications-request-header-keyed = { $provenance } · { $place } · { $key } { $title }
 notifications-request-words = "{ $words }"
@@ -408,6 +422,59 @@ notifications-request-passed-left = It was waiting on { $from }, who is no longe
 notifications-request-passed-role = It was waiting on { $from }, whose role in { $place } no longer allows it.
 notifications-request-answer = Answer in Lorebay
 notifications-request-open = Open in Lorebay
+
+# Replies to a person's questions and approvals.
+notifications-answer-heading = { $kind ->
+        [answered] { $decider } answered your question
+        [dismissed] { $decider } dismissed your question
+        [approved] { $decider } approved your request
+       *[declined] { $decider } declined your request
+    }
+notifications-answer-heading-target = { $kind ->
+        [answered] { $decider } answered your question on { $target }
+        [dismissed] { $decider } dismissed your question on { $target }
+        [approved] { $decider } approved your request on { $target }
+       *[declined] { $decider } declined your request on { $target }
+    }
+notifications-answer-heading-words = { $kind ->
+        [answered] { $decider } answered your question: "{ $words }"
+        [dismissed] { $decider } dismissed your question: "{ $words }"
+        [approved] { $decider } approved your request
+       *[declined] { $decider } declined your request: "{ $words }"
+    }
+notifications-answer-heading-target-words = { $kind ->
+        [answered] { $decider } answered your question on { $target }: "{ $words }"
+        [dismissed] { $decider } dismissed your question on { $target }: "{ $words }"
+        [approved] { $decider } approved your request on { $target }
+       *[declined] { $decider } declined your request on { $target }: "{ $words }"
+    }
+notifications-answer-subject = { $kind ->
+        [answered] { $decider } answered your question · { $place }
+        [dismissed] { $decider } dismissed your question · { $place }
+        [approved] { $decider } approved your request · { $place }
+       *[declined] { $decider } declined your request · { $place }
+    }
+notifications-answer-subject-target = { $kind ->
+        [answered] { $decider } answered your question on { $target } · { $place }
+        [dismissed] { $decider } dismissed your question on { $target } · { $place }
+        [approved] { $decider } approved your request on { $target } · { $place }
+       *[declined] { $decider } declined your request on { $target } · { $place }
+    }
+notifications-answer-subject-words = { $kind ->
+        [answered] { $decider } answered your question: "{ $words }" · { $place }
+        [dismissed] { $decider } dismissed your question: "{ $words }" · { $place }
+        [approved] { $decider } approved your request · { $place }
+       *[declined] { $decider } declined your request: "{ $words }" · { $place }
+    }
+notifications-answer-subject-target-words = { $kind ->
+        [answered] { $decider } answered your question on { $target }: "{ $words }" · { $place }
+        [dismissed] { $decider } dismissed your question on { $target }: "{ $words }" · { $place }
+        [approved] { $decider } approved your request on { $target } · { $place }
+       *[declined] { $decider } declined your request on { $target }: "{ $words }" · { $place }
+    }
+notifications-answer-context = This request is in { $place }.
+notifications-answer-context-target = This request is on { $title } in { $place }.
+notifications-answer-context-keyed = This request is on { $key } { $title } in { $place }.
 
 # Requests waiting on the reader, gathered in one mail or counted on one.
 notifications-batched-subject = More from { $agent } are waiting
@@ -471,3 +538,27 @@ notifications-digest-daily = Sent daily at { $time } { $zone }.
 notifications-digest-daily-news = Sent daily at { $time } { $zone } when something is new.
 notifications-digest-weekly = Sent each Monday at { $time } { $zone }.
 notifications-digest-weekly-news = Sent each Monday at { $time } { $zone } when something is new.
+
+notifications-relayed-agent = { $agent } ({ $vendor })
+notifications-relayed-target = { $place } · { $target }
+notifications-relayed-decision =
+    { $agent } recorded your { $operation ->
+        [answer_request] answer
+        [decline_request] decline
+        [dismiss_question] dismissal
+        [approve_request] approval
+        [approve_knowledge] approval
+        [decline_knowledge] decline
+        [accept_task] acceptance
+        [decline_task] decline
+        [return_task] return
+        [confirm_goal] confirmation
+        [not_yet_goal] Not yet
+       *[other] decision
+    }: { $words }{ $voided ->
+        [true] (taken back)
+       *[false] { "" }
+    }
+notifications-relayed-words = "{ $words }"
+notifications-relayed-option-words = "{ $option }": "{ $words }"
+notifications-relayed-place = { $place }

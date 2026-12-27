@@ -1,6 +1,14 @@
+import { useFormats } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
+import { world } from "@lorebay/ui/story-data";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
+import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
+import {
+  knowledgeDate,
+  spaceKnowledgeRoot,
+} from "../../../../sample/knowledge";
 import {
   admittedSampleDestination,
   sampleRouteAddress,
@@ -12,6 +20,15 @@ import {
   useSpaceStorySession,
 } from "../../../../sample/story-session";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  resolveKeptKnowledge,
+  ruleImpact,
+  seedDraft,
+  type Draft,
+  type KnowledgeDraftTarget,
+} from "../editor/entry-draft";
+import { EntryEditorActions, EntryEditorPage } from "../editor/entry-workflow";
+import { entriesIn } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 const meta = {
@@ -338,5 +355,189 @@ export const EntryAliasAfterEditing: Story = {
       canvas.getByRole("button", { name: "Return to the editor" }),
     );
     await expect(canvas.getByText("Entry removed")).toBeVisible();
+  },
+};
+
+function keptFixture() {
+  const root = spaceKnowledgeRoot("crew");
+  const [first, second] = entriesIn(root);
+  const space =
+    world.spaces.find((item) => item.id === "crew") ?? world.spaces[0];
+  if (!first || !second || !space)
+    throw new Error("Missing sample Knowledge entry.");
+  return { root, first, second, space };
+}
+const {
+  root: keptRoot,
+  first: keptFirst,
+  second: keptSecond,
+  space: keptSpace,
+} = keptFixture();
+
+function KeptDraftStory({ phone }: { phone: boolean }) {
+  const t = useTranslations();
+  const format = useFormats();
+  const initial: KnowledgeDraftTarget = {
+    mode: "entry",
+    path: keptFirst.canonicalPath ?? [],
+    entry: keptFirst,
+    version: 1,
+  };
+  const replacement: KnowledgeDraftTarget = {
+    mode: "entry",
+    path: keptFirst.canonicalPath ?? [],
+    entry: keptSecond,
+    version: 1,
+  };
+  const { routeKey } = resolveKeptKnowledge(initial, replacement, true);
+  const base = seedDraft(keptFirst, keptRoot.name);
+  const [draft, setDraft] = useState<Draft>(() => ({
+    ...base,
+    body: "Updated guidance kept when the entry moved and its path was replaced.",
+  }));
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <EntryEditorPage
+        key={routeKey}
+        namespace={world.org.slug}
+        spaceId={keptSpace.id}
+        spaceSlug={keptSpace.id}
+        webBase={mount}
+        navigation={sampleNavigation(arrangeFrame, undefined, true)}
+        phone={phone}
+        formId="kept-draft"
+        spaceName={keptSpace.name}
+        base={base}
+        draft={draft}
+        entries={[keptFirst, keptSecond]}
+        folders={[keptRoot.name]}
+        creating={false}
+        canSetReviewDate={false}
+        canMarkRule={false}
+        impact={ruleImpact(t, format, 0, 0, "", "")}
+        today={knowledgeDate}
+        onUpdate={setDraft}
+        folderOf={() => keptRoot.name}
+        entryHref={() => undefined}
+        onBack={() => {}}
+        onDialog={() => {}}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+export const KeptDraftWhenChanged: Story = {
+  name: "Kept draft when entry changes",
+  render: () => <KeptDraftStory phone={false} />,
+};
+export const KeptDraftWhenChangedPhone: Story = {
+  name: "Kept draft when entry changes on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <KeptDraftStory phone />,
+};
+
+function BlockedEditorStory({
+  phone,
+  kind,
+}: {
+  phone: boolean;
+  kind: "archived" | "held" | "write-lost";
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const base = seedDraft(keptFirst, keptRoot.name);
+  const [draft, setDraft] = useState<Draft>(() => ({
+    ...base,
+    body: "Updated refund guidance kept while writing is paused.",
+  }));
+  const reason =
+    kind === "archived"
+      ? t("web.library.client.archivedSpaceReason", {
+          space: `\u2068${keptSpace.name}\u2069`,
+        })
+      : kind === "held"
+        ? "This space is temporarily held for review."
+        : t("web.library.client.writeLost");
+  const baseNav = sampleNavigation(arrangeFrame, undefined, true);
+  const navigation =
+    kind === "write-lost"
+      ? { ...baseNav, permissions: new Set(["read_content"] as const) }
+      : baseNav;
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <EntryEditorPage
+        namespace={world.org.slug}
+        spaceId={keptSpace.id}
+        spaceSlug={keptSpace.id}
+        webBase={mount}
+        navigation={navigation}
+        phone={phone}
+        formId={`blocked-editor-${kind}`}
+        spaceName={keptSpace.name}
+        base={base}
+        draft={draft}
+        entries={[keptFirst]}
+        folders={[keptRoot.name]}
+        creating={false}
+        canSetReviewDate={false}
+        canMarkRule={false}
+        impact={ruleImpact(t, format, 0, 0, "", "")}
+        blocked={reason}
+        today={knowledgeDate}
+        onUpdate={setDraft}
+        folderOf={() => keptRoot.name}
+        entryHref={() => undefined}
+        actions={
+          <EntryEditorActions
+            phone={phone}
+            formId={`blocked-editor-${kind}`}
+            spaceName={keptSpace.name}
+            base={base}
+            draft={draft}
+            contributor={false}
+            restriction={reason}
+            onClose={() => {}}
+          />
+        }
+        onBack={() => {}}
+        onDialog={() => {}}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+export const ArchivedWhileEditing: Story = {
+  name: "Archived while editing",
+  render: () => <BlockedEditorStory phone={false} kind="archived" />,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("button", { name: "Publish" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      canvas.getByText(/is archived, so this can’t be published\./u),
+    ).toBeVisible();
+  },
+};
+export const ArchivedWhileEditingPhone: Story = {
+  name: "Archived while editing on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <BlockedEditorStory phone kind="archived" />,
+};
+export const HeldWhileEditing: Story = {
+  name: "Held while editing",
+  render: () => <BlockedEditorStory phone={false} kind="held" />,
+};
+export const WriteLostWhileEditing: Story = {
+  name: "Write lost while editing",
+  render: () => <BlockedEditorStory phone={false} kind="write-lost" />,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("button", { name: "Publish" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      canvas.getByText(
+        "You can only read this space now, so this can’t be published.",
+      ),
+    ).toBeVisible();
   },
 };

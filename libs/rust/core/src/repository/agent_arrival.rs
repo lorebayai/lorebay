@@ -154,8 +154,8 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         key: AckSessionKey<'_>,
         person_id: Uuid,
         id: Uuid,
-    ) -> Result<Option<i64>, DbErr> {
-        Ok(Entity::find_by_id(id)
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id)
             .filter(Column::TenantId.eq(key.tenant_id))
             .filter(
                 Condition::any()
@@ -163,20 +163,22 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                     .add(audience_scope(key.agent_id, person_id)),
             )
             .one(self.connection)
-            .await?
-            .map(|row| row.seq))
+            .await
     }
 
-    pub async fn lock_session_rows(
+    pub async fn lock_delivery_rows(
         &self,
         key: AckSessionKey<'_>,
         (seen_seq, upper_seq): (i64, i64),
     ) -> Result<Vec<Model>, DbErr> {
         self.lock_rows(
             Condition::all()
-                .add(session_scope(key))
+                .add(
+                    Condition::any()
+                        .add(session_scope(key).add(Column::Seq.gt(seen_seq)))
+                        .add(pending_archive_scope(key)),
+                )
                 .add(Column::Acknowledged.eq(false))
-                .add(Column::Seq.gt(seen_seq))
                 .add(Column::Seq.lte(upper_seq)),
         )
         .await
@@ -198,7 +200,12 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                     .add(
                         Condition::all()
                             .add(Column::Route.eq("agent"))
-                            .add(Column::AgentId.eq(key.agent_id)),
+                            .add(Column::AgentId.eq(key.agent_id))
+                            .add(
+                                Condition::any()
+                                    .add(Column::Kind.ne("cancellation"))
+                                    .add(Column::SourceId.is_null()),
+                            ),
                     )
                     .add(
                         Condition::all()
@@ -212,28 +219,29 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             .await
     }
 
-    pub async fn acknowledge_session_upto(
+    pub async fn acknowledge_upto(
         &self,
         key: AckSessionKey<'_>,
-        seq: i64,
+        bounds: (i64, i64),
     ) -> Result<(), DbErr> {
-        let rows = self
-            .lock_rows(
-                Condition::all()
-                    .add(session_scope(key))
-                    .add(Column::Acknowledged.eq(false))
-                    .add(Column::Seq.lte(seq)),
-            )
-            .await?;
+        let rows = self.lock_delivery_rows(key, bounds).await?;
         self.acknowledge_ids(key, &rows.iter().map(|row| row.id).collect::<Vec<_>>())
             .await
     }
 
     pub async fn acknowledge_ids(&self, key: AckSessionKey<'_>, ids: &[Uuid]) -> Result<(), DbErr> {
         if !ids.is_empty() {
+            // Archive cancellations are untargeted until the session that receives them.
             Entity::update_many()
                 .col_expr(Column::Acknowledged, Expr::value(true))
-                .filter(session_scope(key))
+                .col_expr(Column::Route, Expr::value("session"))
+                .col_expr(Column::TargetSignInId, Expr::value(key.sign_in_id))
+                .col_expr(Column::TargetSessionKey, Expr::value(key.session_key))
+                .filter(
+                    Condition::any()
+                        .add(session_scope(key))
+                        .add(pending_archive_scope(key)),
+                )
                 .filter(Column::Id.is_in(ids.iter().copied()))
                 .exec(self.connection)
                 .await?;
@@ -411,7 +419,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                 .add(Column::TaskId.eq(task_id))
                 .add(Column::RequestId.is_in(ids))
         };
-        self.lock_matching(tenant_id, scope).await
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(scope);
+        self.lock_matching(scope).await
     }
 
     pub async fn clear_or_delete_for_task(
@@ -419,8 +430,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         tenant_id: Uuid,
         task_id: Uuid,
     ) -> Result<(), DbErr> {
-        self.lock_matching(tenant_id, Condition::all().add(Column::TaskId.eq(task_id)))
-            .await?;
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(Column::TaskId.eq(task_id));
+        self.lock_matching(scope).await?;
         Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::TaskId.eq(task_id))
@@ -450,11 +463,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         if ids.is_empty() {
             return Ok(());
         }
-        self.lock_matching(
-            tenant_id,
-            Condition::all().add(Column::RequestId.is_in(ids.clone())),
-        )
-        .await?;
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(Column::RequestId.is_in(ids.clone()));
+        self.lock_matching(scope).await?;
         for chunk in ids.chunks(500) {
             Entity::delete_many()
                 .filter(Column::TenantId.eq(tenant_id))
@@ -465,14 +477,13 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
-    async fn lock_matching(&self, tenant_id: Uuid, scope: Condition) -> Result<(), DbErr> {
+    async fn lock_matching(&self, scope: Condition) -> Result<(), DbErr> {
         if self.connection.get_database_backend() != DbBackend::Postgres {
             return Ok(());
         }
         Entity::find()
             .select_only()
             .column(Column::Id)
-            .filter(Column::TenantId.eq(tenant_id))
             .filter(scope)
             .order_by_asc(Column::Seq)
             .lock(LockType::Update)
@@ -482,9 +493,14 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete_for_space(&self, id: Uuid) -> Result<(), DbErr> {
+    pub async fn delete_for_space(&self, tenant: Uuid, id: Uuid) -> Result<(), DbErr> {
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant))
+            .add(Column::SpaceId.eq(id));
+        // Delivery can lock the same arrivals and always takes them in sequence order.
+        self.lock_matching(scope.clone()).await?;
         Entity::delete_many()
-            .filter(Column::SpaceId.eq(id))
+            .filter(scope)
             .exec(self.connection)
             .await?;
         Ok(())
@@ -578,6 +594,16 @@ fn session_scope(key: AckSessionKey<'_>) -> Condition {
         .add(Column::Route.eq("session"))
         .add(Column::TargetSignInId.eq(key.sign_in_id))
         .add(Column::TargetSessionKey.eq(key.session_key))
+}
+
+// Only an archive cancellation names its source space and can predate the session's cursor.
+fn pending_archive_scope(key: AckSessionKey<'_>) -> Condition {
+    Condition::all()
+        .add(Column::TenantId.eq(key.tenant_id))
+        .add(Column::AgentId.eq(key.agent_id))
+        .add(Column::Route.eq("agent"))
+        .add(Column::Kind.eq("cancellation"))
+        .add(Column::SourceId.is_not_null())
 }
 
 fn sent_back_scope(tenant_id: Uuid, agent_id: Uuid) -> Condition {

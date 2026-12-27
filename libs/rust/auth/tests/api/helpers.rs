@@ -141,7 +141,8 @@ pub mod messages {
          test-approve = Approve\n\
          test-decline = Decline\n\
          test-invite = Invite\n\
-         test-join-limit = This Host limits joining.\n",
+         test-join-limit = This Host limits joining.\n\
+         plan-ended = Acme stopped asking for this OK.\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
@@ -1162,7 +1163,7 @@ impl AuthHarness {
     }
 
     pub async fn start_signing_keys_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
-        let job = jobs(Duration::from_secs(60), &self.state.settings)
+        let job = jobs(&self.state.settings)
             .into_iter()
             .find(|job| job.key() == "signing_keys")
             .context("missing signing_keys job")?;
@@ -1435,7 +1436,7 @@ impl TestDatabase {
 }
 
 fn account_changes_job(settings: &Settings) -> Result<Arc<dyn Job>> {
-    jobs(Duration::from_secs(60), settings)
+    jobs(settings)
         .into_iter()
         .find(|job| job.key() == "account_changes")
         .context("missing account_changes job")
@@ -1844,7 +1845,10 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 "/me/identities",
                 list_identities_route().merge(add_identity_route()),
             )
-            .route("/me/account", lorebay_auth::create_account_route())
+            .route(
+                "/me/account",
+                lorebay_auth::create_account_route().merge(lorebay_auth::delete_account_route()),
+            )
             .route("/me/password", password_route())
             .route("/me/identities/{identity}", remove_identity_route())
             .route(
@@ -2727,6 +2731,7 @@ fn build_library_state_with(
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,
+        Surface("account_deletion"),
         Surface("appearance"),
         Surface("profile"),
         Surface("recovery"),
@@ -2920,7 +2925,7 @@ pub(super) async fn change_space_member_role(
 
 async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
     let storage = StorageConfig::builder().path(dir.join("blobs")).build();
-    let timeout = StorageSettings::default().storage_timeout;
-    let blobs = default_blob_store(&storage, timeout).await?;
+    let settings = StorageSettings::default();
+    let blobs = default_blob_store(&storage, &settings).await?;
     Ok(JournalingBlobStore::new(blobs))
 }

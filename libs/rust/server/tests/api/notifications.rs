@@ -2,6 +2,7 @@ use std::array::from_fn;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::future::Future;
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,11 +19,11 @@ use lorebay_auth::{
     delete_org_tenant,
 };
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Caller, Event, NotificationObjectKind,
+    Actor, ActorChannel, ActorKind, AllowAll, Caller, CallerPolicy, Event, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, TenantDetails, TenantError, TenantSlug,
-    active_tenant_links_in, read_notifications_in,
+    active_tenant_links_in, read_decisions_in, read_notifications_in,
 };
-use lorebay_database::Database;
+use lorebay_database::{Database, begin_read};
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
@@ -49,8 +50,8 @@ use uuid::Uuid;
 
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{
-    Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
-    users_file_builder, write_users_file,
+    ConfigurableReadPolicy, Fixture, browser_session, join_space_agent, json_call, mcp_tool_call,
+    oauth_agent_connection, users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, serve};
 
@@ -459,12 +460,16 @@ async fn tell_of_three_proposals(
 }
 
 async fn erase_record(auth: &AuthState, id: Uuid) -> Result<()> {
+    tombstone_record(auth, id, ErasureCause::Erasure).await
+}
+
+async fn tombstone_record(auth: &AuthState, id: Uuid, cause: ErasureCause) -> Result<()> {
     let registry = ErasureRegistry::new(storage_purge_functions(), Vec::new())?;
     let erasure = Erasure::builder()
         .scope(Scope::builder().kind(ScopeKind::Record).id(id).build())
         .tenant_id(None)
         .space_id(None)
-        .cause(ErasureCause::Erasure)
+        .cause(cause)
         .class(PurgeClass::Hour)
         .build();
     auth.database
@@ -598,10 +603,24 @@ async fn digest_names_asking_agent_with_its_person_for_another_recipient() -> Re
 
 #[tokio::test]
 async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
+    let refused = ConfigurableReadPolicy::new(
+        "get_goal",
+        "test.goal_read",
+        "Goal read refused.",
+        Vec::new(),
+    );
+    refused.refuse_reads.store(true, Ordering::SeqCst);
+    assert_achievement_digest(Arc::new(AllowAll), true).await?;
+    assert_achievement_digest(Arc::new(refused), false).await
+}
+
+async fn assert_achievement_digest(policy: Arc<dyn CallerPolicy>, names_goal: bool) -> Result<()> {
     let goals = AchievementDigest::open().await?;
-    let mail = goals.send().await?;
+    let mail = goals.send(policy).await?;
     ensure!(
-        mail.contains("G-1 Launch plan") && mail.contains("asks to confirm: \"Ready; Priced\""),
+        mail.contains("G-1")
+            && mail.contains("Launch plan") == names_goal
+            && mail.contains("asks to confirm: \"Ready; Priced\""),
         "{mail}"
     );
     let preview = ">alice asks to confirm: &#34;Ready; Priced&#34;</div>";
@@ -621,7 +640,7 @@ async fn digest_leaves_achievement_request_out_once_its_surface_is_off() -> Resu
     let mut goals = AchievementDigest::open().await?;
     let release = &mut goals.fixture.config.release;
     release.insert("achievement_requests".into(), false);
-    let mail = goals.send().await?;
+    let mail = goals.send(Arc::new(AllowAll)).await?;
     ensure!(
         mail.contains("Waiting on you (1)") && !mail.contains("asks to confirm"),
         "{mail}"
@@ -663,8 +682,9 @@ impl AchievementDigest {
     }
 
     /// Serves the current config until alice's digest arrives.
-    async fn send(&self) -> Result<String> {
-        let (builder, received) = capture_auth(users_file_builder(self.fixture.config.clone()));
+    async fn send(&self, policy: Arc<dyn CallerPolicy>) -> Result<String> {
+        let builder = users_file_builder(self.fixture.config.clone()).caller_policy(policy);
+        let (builder, received) = capture_auth(builder);
         let (serving, _) = serve(builder).await;
         send_digests_to(&received.recv()?, "alice", (8, Duration::from_secs(1))).await?;
         let mail = wait_for(|| async {
@@ -1361,6 +1381,165 @@ async fn assert_core_decisions(
         );
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn read_decisions_hides_deleted_task_title_and_removed_decider() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    fixture.config.bases.web = Some("http://localhost:8080".parse()?);
+    let (builder, received) = capture_auth(users_file_builder(fixture.config.clone()));
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let (public, auth) = (public.context("no public listener")?, received.recv()?);
+    let (alice, bob) = (
+        browser_session(internal, "alice").await,
+        browser_session(internal, "bob").await,
+    );
+    let (task_id, alice_pid, ev_id) =
+        seed_answered_task_question((public, internal), &auth, &alice, &bob).await?;
+    tombstone_record(&auth, task_id, ErasureCause::Deletion).await?;
+    tombstone_record(&auth, alice_pid, ErasureCause::Removal).await?;
+    let caller = session_caller(&auth, &bob, "team").await?;
+    let tx = begin_read(auth.database.connection()).await?;
+    let reads = read_decisions_in(
+        &tx,
+        &caller,
+        &AllowAll,
+        &"http://localhost:8080".parse()?,
+        &[ev_id],
+    )
+    .await?;
+    tx.rollback().await?;
+    let read = reads.get(&ev_id).context("missing decision read")?;
+    ensure!(read.target_key.as_deref() == Some("T-1"), "{read:?}");
+    ensure!(read.target_title.is_none(), "{read:?}");
+    ensure!(!read.names.contains_key(&alice_pid), "{read:?}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_decisions_hides_unreadable_task_title() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    fixture.config.bases.web = Some("http://localhost:8080".parse()?);
+    let (builder, received) = capture_auth(users_file_builder(fixture.config.clone()));
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let (public, auth) = (public.context("no public listener")?, received.recv()?);
+    let (alice, bob) = (
+        browser_session(internal, "alice").await,
+        browser_session(internal, "bob").await,
+    );
+    let (_, _, ev_id) =
+        seed_answered_task_question((public, internal), &auth, &alice, &bob).await?;
+    let policy = ConfigurableReadPolicy::new(
+        "get_task",
+        "test.task_read",
+        "Task read refused.",
+        Vec::new(),
+    );
+    policy.refuse_reads.store(true, Ordering::SeqCst);
+    let caller = session_caller(&auth, &bob, "team").await?;
+    let tx = begin_read(auth.database.connection()).await?;
+    let reads = read_decisions_in(
+        &tx,
+        &caller,
+        &policy,
+        &"http://localhost:8080".parse()?,
+        &[ev_id],
+    )
+    .await?;
+    tx.rollback().await?;
+    let read = reads.get(&ev_id).context("missing decision read")?;
+    ensure!(
+        read.target_key.as_deref() == Some("T-1") && read.target_title.is_none(),
+        "{read:?}"
+    );
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+async fn seed_answered_task_question(
+    (public, internal): (SocketAddr, SocketAddr),
+    auth: &AuthState,
+    alice: &str,
+    bob: &str,
+) -> Result<(Uuid, Uuid, Uuid)> {
+    let (agent, space) = agent_in_space((public, internal), alice, "Team").await?;
+    let team = "/v1/namespaces/team/spaces/team";
+    let add = json!({"person": "bob", "role": "contributor"});
+    json_call(
+        internal,
+        ("POST", &format!("{team}/members")),
+        alice,
+        add,
+        201,
+    )
+    .await;
+    let people = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/people"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let alice_pid: Uuid = people["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["username"] == "alice")
+        .context("missing alice")?["id"]
+        .as_str()
+        .context("alice id")?
+        .parse()?;
+    let args = json!({"space_id": space, "title": "Secret deleted title"});
+    let task = tool(public, &agent, "start_task", args).await?;
+    let ask =
+        json!({"to": alice_pid, "question": "When?", "options": [], "task_id": task["task_id"]});
+    let asked = json_call(
+        internal,
+        ("POST", &format!("{team}/requests/ask")),
+        bob,
+        ask,
+        201,
+    )
+    .await;
+    let req_id = asked["id"].as_str().context("req id")?;
+    let answer = json!({"text": "Final answer"});
+    json_call(
+        internal,
+        ("POST", &format!("{team}/requests/{req_id}/answer")),
+        alice,
+        answer,
+        200,
+    )
+    .await;
+    let conn = auth.database.connection();
+    let task_id = query_uuid(conn, "space_task", "number", 1_i64).await?;
+    let ev_id = query_uuid(conn, "event", "kind", "request.resolved").await?;
+    Ok((task_id, alice_pid, ev_id))
+}
+
+async fn query_uuid<V: Into<SimpleExpr>>(
+    conn: &DatabaseConnection,
+    table: &str,
+    key: &str,
+    val: V,
+) -> Result<Uuid> {
+    let row = conn
+        .query_one(&qeq(table, "id", key, val))
+        .await?
+        .with_context(|| format!("missing {table}"))?;
+    col(&row, 0)
 }
 
 fn col<T: TryGetable>(r: &QueryResult, i: usize) -> Result<T> {

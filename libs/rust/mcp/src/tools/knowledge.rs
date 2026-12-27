@@ -712,6 +712,7 @@ pub(super) async fn take_back(
             .ok_or_else(ToolError::internal)?,
         confirm: arguments.optional_bool("confirm")?.unwrap_or(false),
         quote: arguments.optional_string("quote"),
+        preview: None,
     };
     let call = arguments.write_call(
         caller,

@@ -2,10 +2,11 @@
 
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type {
   TaskDetail,
@@ -13,7 +14,8 @@ import type {
   VerdictTaskResult,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import type { Translate } from "@lorebay/ui/messages";
 import { notMeRequestAction } from "../actions/request";
 import { markTaskOpenedAction } from "../actions/task";
 import {
@@ -24,6 +26,7 @@ import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
+  allowedRouteHref,
   basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
@@ -65,6 +68,14 @@ import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
 import { usePhone } from "./use-phone";
+import { useReadOnReturn } from "./use-read-on-return";
+import { taskOfferFact } from "./task-offer";
+import { useTaskOffer } from "./task-offer-client";
+import type { OfferPerson, OfferTaker } from "./task-offer-data";
+import {
+  OfferCheckFailed,
+  claimOfferAction,
+} from "../../views/spaces/tasks/task-page/offer-claim";
 
 const noop = () => {};
 
@@ -120,6 +131,9 @@ export function TaskClient({
   focusedRequest,
   verdictNotMe,
   filingGoals = [],
+  offerPeople,
+  offerTaker,
+  offerConnect,
   clock,
 }: {
   layout: "page" | "panel";
@@ -134,6 +148,9 @@ export function TaskClient({
   focusedRequest?: FocusedRequestModel;
   verdictNotMe?: { requestId: string; decisionId: string };
   filingGoals?: readonly TaskGoalOption[];
+  offerPeople?: readonly OfferPerson[];
+  offerTaker?: OfferTaker["kind"];
+  offerConnect?: ReactNode;
   clock: TaskClock;
 }) {
   const t = useTranslations();
@@ -167,8 +184,18 @@ export function TaskClient({
     useState<string>();
   const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
   const [notMePending, setNotMePending] = useState(false);
-  const [notMeError, setNotMeError] = useState<string>();
-  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<WriteOutcome>();
+  const [notMeError, setNotMeError] = useState<{
+    messageKey?: Parameters<Translate>[0];
+    detail?: string;
+  }>();
+  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<
+    | { kind: "refused" }
+    | {
+        kind: "failed";
+        messageKey?: Parameters<Translate>[0];
+        detail?: string;
+      }
+  >();
   const baseTask = useMemo(
     () => newestTask(first, answered),
     [first, answered],
@@ -256,13 +283,17 @@ export function TaskClient({
       ? projectReading({
           result: shownResult,
           texts: fileData.texts,
-          agent: maker?.agent_name ?? task.person,
+          agent: maker?.agent_name
+            ? agentName(t, maker.agent_name, maker.agent_sponsor, reader)
+            : task.person,
           harness: maker?.agent_vendor?.name,
         })
       : undefined;
   const permissions = scene.navigation.permissions;
-  const writable = permissions?.has("write_content") ?? false;
+  const writable =
+    !space.closed && (permissions?.has("write_content") ?? false);
   const canAct = writable && canActInSpace(space);
+  const offer = useTaskOffer(source, refresh, canAct);
   const allowCheck =
     writable &&
     reader !== undefined &&
@@ -332,15 +363,20 @@ export function TaskClient({
     for (const candidate of candidates) {
       if (!candidate || seen.has(candidate.id)) continue;
       seen.add(candidate.id);
-      const entry = waitingHoldEntry(task, candidate, clock);
+      const entry = waitingHoldEntry(t, task, candidate, clock);
       if (entry) items.push(entry);
     }
     return items;
-  }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
-  const cancel = useTaskCancel(source, canCancel, (canceled) => {
-    if (canceled) setAnswered(canceled);
-    refresh();
-  });
+  }, [t, task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
+  const cancel = useTaskCancel(
+    source,
+    canCancel,
+    Boolean(space.closed),
+    (canceled) => {
+      if (canceled) setAnswered(canceled);
+      refresh();
+    },
+  );
   const filing = useTaskFiling(source, canFile, (updated) => {
     if (updated) {
       setGoalOverride({
@@ -384,6 +420,41 @@ export function TaskClient({
           return target.href;
         }
       : undefined;
+  const offerInbox = basedRouteHref(webBase, "inbox");
+  const offerHref = task.offer
+    ? (requestHref?.(task.offer.key) ??
+      (offerInbox &&
+        allowedRouteHref(
+          webBase,
+          navigation,
+          `${offerInbox}?${new URLSearchParams({ namespace: namespaceId, request: task.offer.request_id })}`,
+          "inbox",
+        )))
+    : undefined;
+  const shortLink = allowedRouteHref(
+    webBase,
+    navigation,
+    task.short_link ?? undefined,
+    "task_link",
+    { spaceId: task.space.id },
+  );
+  const taker =
+    canAct &&
+    task.offering === "by_hand" &&
+    task.state === "planned" &&
+    task.offer?.taken === true &&
+    task.offer.to.id === reader &&
+    first.offer?.request_id === task.offer.request_id;
+  // Hiding the page unmounts the connection card until task files load again.
+  useReadOnReturn(onScreen && taker && offerTaker === "connect", refresh);
+  const claim =
+    taker && offerTaker === "copy"
+      ? claimOfferAction(
+          t,
+          { key: task.key, id: task.task_id, spaceId: task.space.id },
+          shortLink,
+        )
+      : undefined;
   const projected = projectTask(task, {
     t,
     reader,
@@ -396,6 +467,7 @@ export function TaskClient({
     historyRows,
     files: completed || version === 0 ? (fileData?.files ?? []) : [],
     waitingRequest: activeWaitingRequest,
+    offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
     requestHref,
     linkHrefs: {
@@ -472,7 +544,7 @@ export function TaskClient({
     task.agent_id !== null &&
     isTaskSponsor(task, reader);
   const activeVerdictNotMe =
-    verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
+    writable && verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
       ? verdictNotMe
       : undefined;
   const notMeTarget = activeVerdictNotMe
@@ -538,7 +610,10 @@ export function TaskClient({
       idempotencyKey: newIdempotencyKey(),
     });
     if (!result.ok) {
-      setNotMeError(result.detail ?? notMeMessages.unavailable);
+      setNotMeError({
+        messageKey: result.messageKey,
+        detail: result.detail,
+      });
       if (refreshErrorCodes.has(result.code)) refresh();
       return;
     }
@@ -555,7 +630,7 @@ export function TaskClient({
     try {
       await fetchVerdictPreview(activeVerdictNotMe);
     } catch {
-      setNotMeError(notMeMessages.unavailable);
+      setNotMeError({});
     } finally {
       setNotMePending(false);
     }
@@ -576,23 +651,26 @@ export function TaskClient({
         idempotencyKey: newIdempotencyKey(),
       });
       if (!result.ok) {
-        const message = result.detail ?? notMeMessages.unavailable;
         if (refreshErrorCodes.has(result.code)) {
           setNotMePreview(undefined);
-          setNotMeError(message);
+          setNotMeError({
+            messageKey: result.messageKey,
+            detail: result.detail,
+          });
           refresh();
           return;
         }
-        setNotMeDialogOutcome({ kind: "failed", message });
+        setNotMeDialogOutcome({
+          kind: "failed",
+          messageKey: result.messageKey,
+          detail: result.detail,
+        });
         return;
       }
       if (result.value.kind === "preview-changed") {
         if (result.value.items) {
           setNotMePreview({ items: result.value.items });
-          setNotMeDialogOutcome({
-            kind: "refused",
-            message: notMeMessages.previewChanged,
-          });
+          setNotMeDialogOutcome({ kind: "refused" });
         } else {
           setNotMePreview(undefined);
           await fetchVerdictPreview(activeVerdictNotMe);
@@ -608,20 +686,31 @@ export function TaskClient({
         refresh();
       }
     } catch {
-      setNotMeDialogOutcome({
-        kind: "failed",
-        message: notMeMessages.unavailable,
-      });
+      setNotMeDialogOutcome({ kind: "failed" });
     } finally {
       setNotMePending(false);
     }
   }
 
+  const notMeErrorText = notMeError
+    ? (refusalText(t, notMeError) ?? notMeMessages.unavailable)
+    : undefined;
+  const renderedNotMeDialogOutcome: WriteOutcome | undefined =
+    notMeDialogOutcome
+      ? notMeDialogOutcome.kind === "refused"
+        ? { kind: "refused", message: notMeMessages.previewChanged }
+        : {
+            kind: "failed",
+            message:
+              refusalText(t, notMeDialogOutcome) ?? notMeMessages.unavailable,
+          }
+      : undefined;
+
   return (
     <>
-      {notMeError && (
+      {notMeErrorText && (
         <Notice tone="danger" role="alert">
-          {notMeError}
+          {notMeErrorText}
         </Notice>
       )}
       {(layout === "page" || panelOpen) && (
@@ -689,7 +778,23 @@ export function TaskClient({
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
-        canCancelTask={canCancel || cancel.held}
+        readOnly={Boolean(space.closed)}
+        canCancelTask={canCancel || (!space.closed && cancel.held)}
+        offer={{
+          ...offer,
+          people: offerPeople,
+          mode: canAct ? task.offering : undefined,
+          link: shortLink,
+        }}
+        claimOffer={claim}
+        offerConnect={
+          taker &&
+          (offerTaker === "failed" ? (
+            <OfferCheckFailed onRetry={refresh} />
+          ) : (
+            offerConnect
+          ))
+        }
         canTakeBackVerdict={Boolean(activeVerdictNotMe)}
         takeBackVerdictId={activeVerdictNotMe?.decisionId}
         onTakeBackVerdict={
@@ -808,17 +913,18 @@ export function TaskClient({
       <FocusedRequestClient
         variant="drawer"
         model={focusedRequest}
+        closed={space.closed}
         navigation={navigation}
         phone={phone}
       />
-      {notMePreview && (
+      {activeVerdictNotMe && notMePreview && (
         <TakeBackDialog
           effects={notMePreview.items.filter(
             (item): item is string => typeof item === "string",
           )}
           phone={phone}
           pending={notMePending}
-          outcome={notMeDialogOutcome}
+          outcome={renderedNotMeDialogOutcome}
           onConfirm={() => {
             void confirmVerdictNotMe();
           }}

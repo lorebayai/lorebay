@@ -2331,6 +2331,7 @@ function taskOutlineQuestions(
     questions.set(id, {
       id,
       recordId: request.recordId,
+      kind: "question",
       taskId: scene.id,
       taskRecordId: request.target.objectId,
       spaceId: scene.spaceId,

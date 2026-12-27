@@ -7,7 +7,7 @@ import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 import { ActionDialog, Choice } from "../../../../shell/dialog-parts";
 import { AccountTextField } from "../sign-up/account-parts";
 import {
@@ -17,28 +17,6 @@ import {
   type TokenNamespace,
 } from "./token-model";
 import styles from "./tokens-view.module.css";
-
-function Actions({
-  phone,
-  accept,
-  cancel,
-}: {
-  phone: boolean;
-  accept: ReactNode;
-  cancel?: ReactNode;
-}) {
-  return phone ? (
-    <>
-      {accept}
-      {cancel}
-    </>
-  ) : (
-    <>
-      {cancel}
-      {accept}
-    </>
-  );
-}
 
 export function TokenForm({
   dialog,
@@ -78,35 +56,31 @@ export function TokenForm({
       full
       onClose={onClose}
       actions={
-        <Actions
-          phone={phone}
-          accept={
-            <Button
-              type="submit"
-              form={formId}
-              variant="primary"
-              size="page-action"
-              loading={dialog.busy}
-              disabled={!allowed}
-            >
-              {t(
-                dialog.needsFreshSignIn
-                  ? "web.account.tokens.form.continueToSignIn"
-                  : "web.account.tokens.form.createToken",
-              )}
-            </Button>
-          }
-          cancel={
-            <Button size="page-action" variant="ghost" onClick={onClose}>
-              {t("web.account.tokens.form.cancel")}
-            </Button>
-          }
-        />
+        <>
+          <Button size="page-action" variant="ghost" onClick={onClose}>
+            {t("web.account.tokens.form.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            size="page-action"
+            loading={dialog.busy}
+            disabled={!allowed}
+          >
+            {t(
+              dialog.needsFreshSignIn
+                ? "web.account.tokens.form.continueToSignIn"
+                : "web.account.tokens.form.createToken",
+            )}
+          </Button>
+        </>
       }
     >
       <form
         id={formId}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (!allowed || dialog.busy) return;
@@ -320,36 +294,32 @@ export function TokenFreshSignIn({
       )}
       onClose={onClose}
       actions={
-        <Actions
-          phone={phone}
-          accept={
-            <Button
-              size="page-action"
-              type="submit"
-              form={formId}
-              variant="primary"
-              disabled={blocked}
-            >
-              {t(
-                verify
-                  ? "web.account.tokens.fresh.verifySubmit"
-                  : dialog.needsSecondStep
-                    ? "web.account.tokens.fresh.secondStepSubmit"
-                    : "web.account.tokens.fresh.submit",
-              )}
-            </Button>
-          }
-          cancel={
-            <Button size="page-action" variant="ghost" onClick={onClose}>
-              {t("web.account.tokens.fresh.backToForm")}
-            </Button>
-          }
-        />
+        <>
+          <Button size="page-action" variant="ghost" onClick={onClose}>
+            {t("web.account.tokens.fresh.backToForm")}
+          </Button>
+          <Button
+            size="page-action"
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={blocked}
+          >
+            {t(
+              verify
+                ? "web.account.tokens.fresh.verifySubmit"
+                : dialog.needsSecondStep
+                  ? "web.account.tokens.fresh.secondStepSubmit"
+                  : "web.account.tokens.fresh.submit",
+            )}
+          </Button>
+        </>
       }
     >
       <form
         id={formId}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (blocked) return;

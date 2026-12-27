@@ -44,6 +44,7 @@ import { Spinner } from "../../../primitives/spinner";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import { nativeFocusOriginProps } from "../../../styles/focus-origin";
+import { personInitials } from "../../shared/person-initials";
 import {
   firstName,
   memberChoices,
@@ -67,7 +68,9 @@ export type CommentComposerProps = {
   /** Eligible people in this context, excluding the author. */
   members: readonly CommentComposerMember[];
   /** Resolve after the comment is committed. Rejection leaves the draft available to retry. */
-  onSend: (submission: CommentComposerSubmission) => void | Promise<void>;
+  onSend?: (submission: CommentComposerSubmission) => void | Promise<void>;
+  /** Keeps the draft editable and selectable while disabling sending and showing this reason ("" shows the Viewer notice). */
+  blocked?: string;
   /** A host-reported outcome of the last send; it replaces the composer's own failed-send line. */
   outcome?: WriteOutcome;
   variant?: "inline" | "docked";
@@ -181,6 +184,7 @@ export function ReadOnlyCommentComposer({
 export function ComposerForm({
   members,
   onSend,
+  blocked,
   outcome,
   variant = "inline",
   viewer = false,
@@ -357,10 +361,20 @@ export function ComposerForm({
     });
   }
 
+  const isBlocked = blocked !== undefined;
+
   async function submit() {
     const current = draft.current;
     const value = current.text.trim();
-    if (!value || viewer || readOnlyReason || pending || sending.current)
+    if (
+      !onSend ||
+      !value ||
+      viewer ||
+      readOnlyReason ||
+      isBlocked ||
+      pending ||
+      sending.current
+    )
       return;
     const length = Array.from(value).length;
     if (length > maxCommentLength) {
@@ -718,7 +732,7 @@ export function ComposerForm({
                               <AvatarImage src={member.imageUrl} alt="" />
                             )}
                             <AvatarFallback>
-                              {Array.from(member.name)[0]}
+                              {personInitials(member.name, 1)}
                             </AvatarFallback>
                           </Avatar>
                           <span className={styles.qualifiedName}>
@@ -769,7 +783,14 @@ export function ComposerForm({
       <div className={styles.footer} data-error={error ? "" : undefined}>
         {!error && (
           <p id={hintId} className={styles.hint}>
-            {pending ? (
+            {isBlocked ? (
+              <span>
+                {blocked ||
+                  t.rich("ui.comments.composer.readOnly", {
+                    b: (chunks) => <b>{chunks}</b>,
+                  })}
+              </span>
+            ) : pending ? (
               pendingLabel
             ) : status === "failed" && !hasOutcome ? (
               failedLabel
@@ -849,7 +870,7 @@ export function ComposerForm({
           className={styles.send}
           variant={submitVariant}
           size={variant === "docked" ? "page-action" : "sm"}
-          disabled={pending || !text.trim()}
+          disabled={pending || isBlocked || !onSend || !text.trim()}
           focusableWhenDisabled
           aria-busy={pending || undefined}
         >
@@ -865,16 +886,20 @@ export function ComposerForm({
           )}
         </Button>
         {docked && !error && secondaryAction}
-        {status === "failed" && !error && !hasOutcome && (
-          <Button
-            type="submit"
-            size={variant === "docked" ? "page-action" : "sm"}
-            variant="ghost"
-            className={styles.retry}
-          >
-            {t("ui.comments.composer.retry")}
-          </Button>
-        )}
+        {status === "failed" &&
+          !error &&
+          !hasOutcome &&
+          !isBlocked &&
+          Boolean(onSend) && (
+            <Button
+              type="submit"
+              size={variant === "docked" ? "page-action" : "sm"}
+              variant="ghost"
+              className={styles.retry}
+            >
+              {t("ui.comments.composer.retry")}
+            </Button>
+          )}
       </div>
       <VisuallyHidden role="status">
         {status === "sent"

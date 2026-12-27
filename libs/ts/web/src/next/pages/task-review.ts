@@ -1,9 +1,9 @@
+import { agentName } from "../../agent-name";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type {
   TaskDeclineReason,
   TaskDetail,
-  TaskSummary,
   TaskResult,
   TaskResultVersion,
   TaskReturnTag,
@@ -21,6 +21,8 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { channelWords } from "../../views/spaces/requests/goal-outcome";
+import { taskAgent } from "./tasks-data";
 
 export function returnTagLabel(t: Translate, tag: TaskReturnTag): string {
   return t("web.tasks.taskReview.returnTag", { tag });
@@ -63,21 +65,6 @@ export function standingVerdict(
     );
 }
 
-/** The agent that has the task, or else the one that planned it. */
-export function latestAgent(task: TaskSummary) {
-  return task.agent_name === null
-    ? {
-        id: task.planner_agent_id,
-        name: task.planner_agent_name,
-        harness: task.planner_agent_vendor?.name,
-      }
-    : {
-        id: task.agent_id,
-        name: task.agent_name,
-        harness: task.agent_vendor?.name,
-      };
-}
-
 export function returnedSponsorAsk(
   t: Translate,
   task: TaskDetail,
@@ -94,7 +81,7 @@ export function returnedSponsorAsk(
     !isSponsor
   )
     return undefined;
-  const { name: agent, harness } = latestAgent(task);
+  const { name: agent, harness } = taskAgent(task);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const tagKey = task.return_tag ?? standing?.tag;
   const tag = tagKey ? returnTagLabel(t, tagKey) : undefined;
@@ -166,7 +153,7 @@ export function mergeEarlierVerdicts(
       when: day(item.at, clock),
       at: item.at,
       words: item.words,
-      channel: item.channel,
+      channel: channelWords(t, item),
       relayQuote: item.relay?.quote ?? undefined,
       relayBy: item.relay?.sponsor.name,
       relayAttribution: item.relay?.attribution ?? undefined,
@@ -309,8 +296,10 @@ export function projectCompletedReview(
 ): CompletedReviewProjection {
   const version = selected ? selected.version : task.result_version;
   const attempt = selected ? selected.version : task.attempt;
-  const latest = latestAgent(task);
-  const maker = selected ? selected.agent_name : (latest.name ?? task.person);
+  const latest = taskAgent(task);
+  const name = selected ? selected.agent_name : latest.name;
+  const sponsor = selected ? selected.agent_sponsor : latest.sponsor;
+  const maker = name ? agentName(t, name, sponsor, reader) : task.person;
   const makerHarness = selected ? selected.agent_vendor?.name : latest.harness;
   const result = selected ? selected.result : task.result;
   const review = selected ? selected.review : task.review;
@@ -351,7 +340,7 @@ export function projectCompletedReview(
           : (reviewWords ?? t("web.tasks.taskReview.acceptedOn", { date: on })),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
-        verdictChannel: standing?.channel,
+        verdictChannel: standing && channelWords(t, standing),
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
@@ -405,7 +394,7 @@ export function projectCompletedReview(
           : [tagLabel, reviewWords, when].filter(Boolean).join(" · "),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
-        verdictChannel: standing?.channel,
+        verdictChannel: standing && channelWords(t, standing),
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
@@ -445,7 +434,7 @@ export function projectCompletedReview(
               .join(" · ")),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
-        verdictChannel: standing?.channel,
+        verdictChannel: standing && channelWords(t, standing),
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
@@ -541,7 +530,12 @@ export function projectCompletedReview(
         why: task.used_by
           ? t("web.tasks.taskReview.finishedOnUsedBy", {
               date: on,
-              agent: task.used_by.name,
+              agent: agentName(
+                t,
+                task.used_by.name,
+                task.used_by.sponsor,
+                reader,
+              ),
             })
           : t("web.tasks.taskReview.finishedOn", { date: on }),
         noReviewerReason:
@@ -582,7 +576,12 @@ export function projectCompletedReview(
           : directUsedBy
             ? t("web.tasks.taskReview.finishedOnUsedBy", {
                 date: on,
-                agent: directUsedBy.name,
+                agent: agentName(
+                  t,
+                  directUsedBy.name,
+                  directUsedBy.sponsor,
+                  reader,
+                ),
               })
             : settledBy
               ? t("web.tasks.taskReview.finishedByOn", {

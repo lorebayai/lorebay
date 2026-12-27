@@ -87,6 +87,14 @@ pub(crate) struct Tokens {
     pub namespace_id: Option<String>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SignedOut {
+    pub bases: Bases,
+    pub device: Option<String>,
+    pub current: Option<String>,
+}
+
 impl Http {
     pub fn new() -> Result<Self> {
         let client = Self::build_client(Client::builder().timeout(REQUEST_TIMEOUT))?;
@@ -678,8 +686,8 @@ impl Http {
     }
 }
 
-/// Returns the slug of the namespace that became current, where signing out changed that.
-pub(crate) async fn logout(store: &Store) -> Result<Option<String>> {
+/// Returns the sign-in that ended and the namespace that became current, if it changed.
+pub(crate) async fn logout(store: &Store) -> Result<Option<SignedOut>> {
     let loaded = store.load();
     if loaded
         .as_ref()
@@ -707,12 +715,13 @@ pub(crate) async fn logout(store: &Store) -> Result<Option<String>> {
     .await;
     let _lock = store.lock().await?;
     let ended_before = result.as_ref().is_err_and(already_ended);
-    // One the server had ended switches nothing where it was the current one.
-    if ended_before && store.is_current(&sign_in)? {
+    // A sign-in the server ended leaves the current namespace unselected.
+    let moved = if ended_before && store.is_current(&sign_in)? {
         store.remove_sign_in(&sign_in)?;
-        return Ok(None);
-    }
-    let moved = store.sign_out(&sign_in)?;
+        None
+    } else {
+        store.sign_out(&sign_in)?
+    };
     match result {
         Err(error) if !ended_before => {
             let kept = "Local credentials removed; the sign-in was not ended on the server.";
@@ -722,7 +731,13 @@ pub(crate) async fn logout(store: &Store) -> Result<Option<String>> {
                 None => error,
             })
         }
-        _ => Ok(moved),
+        _ => Ok(Some(
+            SignedOut::builder()
+                .bases(sign_in.bases)
+                .device(sign_in.device)
+                .current(moved)
+                .build(),
+        )),
     }
 }
 
