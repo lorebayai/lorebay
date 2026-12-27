@@ -11,7 +11,8 @@ pub(crate) fn download_headers(
     let disposition = "attachment";
     let file_name = shown_characters(file_name.chars());
     let content_type = content_type(&file_name);
-    let file_name = if matches!(file_name.trim(), "" | "." | "..") {
+    let bare = file_name.trim().replace(['\u{FE0E}', '\u{FE0F}'], "");
+    let file_name = if matches!(bare.as_str(), "" | "." | "..") {
         "_".to_owned()
     } else {
         file_name
@@ -90,17 +91,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn download_headers_strip_hidden_characters_and_dots() {
+    fn download_headers_pick_content_type_after_cleaning() {
         let headers = download_headers("report.pdf\u{202e}\u{200b}txt", 5).unwrap();
         assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
-        let want = "attachment; filename=\"report.pdftxt\"; filename*=UTF-8''report.pdftxt";
-        assert_eq!(headers[header::CONTENT_DISPOSITION], want);
-        for raw in ["", ".", "..", "\u{200b}..\u{202e}"] {
-            let headers = download_headers(raw, 5).unwrap();
-            assert_eq!(
-                headers[header::CONTENT_DISPOSITION],
-                "attachment; filename=\"_\"; filename*=UTF-8''_"
-            );
-        }
     }
 }

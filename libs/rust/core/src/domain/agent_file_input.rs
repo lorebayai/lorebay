@@ -129,7 +129,8 @@ impl TryFrom<String> for AgentFileName {
         if value.len() > AGENT_FILE_NAME_MAX_BYTES {
             return Err(AgentFileTextError::TooManyBytes(AGENT_FILE_NAME_MAX_BYTES));
         }
-        if matches!(value.trim(), "." | "..") {
+        let bare = value.trim().replace(['\u{FE0E}', '\u{FE0F}'], "");
+        if matches!(bare.as_str(), "." | "..") {
             return Err(AgentFileTextError::DotName);
         }
         let shown = shown_characters(value.chars());
@@ -241,7 +242,7 @@ mod tests {
 
     #[test]
     fn file_name_refuses_dots_and_hidden_characters() {
-        for bad in [".", "..", " . ", " .. "] {
+        for bad in [".", "..", " . ", " .. ", ".\u{fe0f}", ".\u{fe0f}."] {
             let err = AgentFileName::try_from(bad.to_owned()).unwrap_err();
             assert!(matches!(err, AgentFileTextError::DotName), "{bad:?}");
         }

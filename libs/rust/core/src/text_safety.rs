@@ -14,8 +14,7 @@ use crate::LibraryState;
 use crate::config::{DEFAULT_REMOVED_ITEMS_NAMED, DEFAULT_SCAN_BYTES_PER_CHARACTER};
 use crate::domain::{KNOWLEDGE_SUMMARY_MAX_CHARACTERS, encode_personal_context_json_string};
 use crate::messages;
-pub(crate) use lorebay_types::shown_characters;
-use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length};
+use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, shown_characters};
 
 pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
 

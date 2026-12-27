@@ -2136,8 +2136,11 @@ impl Paths {
             } else {
                 format!(" ({number})")
             };
-            let extension = truncate_segment(extension, 199 - suffix.len());
-            let stem = truncate_segment(stem, 200 - suffix.len() - extension.len());
+            let extension =
+                shown_characters(truncate_segment(extension, 199 - suffix.len()).chars());
+            let stem = shown_characters(
+                truncate_segment(stem, 200 - suffix.len() - extension.len()).chars(),
+            );
             let path = format!("{prefix}{stem}{suffix}{extension}");
             if self.used.insert(path.to_lowercase()) {
                 return path;
@@ -2155,7 +2158,10 @@ fn safe_segment(segment: &str) -> String {
             ch
         }
     }));
-    let segment = truncate_segment(segment.trim_start_matches('.'), 200);
+    let segment = truncate_segment(
+        segment.trim_start_matches(['.', '\u{FE0E}', '\u{FE0F}']),
+        200,
+    );
     let segment = shown_characters(segment.chars());
     if segment.is_empty() {
         return "_".to_owned();
@@ -2175,6 +2181,9 @@ mod tests {
     fn safe_segment_removes_hidden_characters_before_trimming_dots() {
         assert_eq!(safe_segment("a\u{202e}\u{200b}fdp.txt"), "afdp.txt");
         assert_eq!(safe_segment("\u{202e}..foo"), "foo");
-        assert_eq!(safe_segment("\u{202e}.."), "_");
+        assert_eq!(safe_segment(".\u{fe0f}.bashrc"), "bashrc");
+        for raw in ["\u{202e}..", ".\u{fe0f}.."] {
+            assert_eq!(safe_segment(raw), "_", "{raw:?}");
+        }
     }
 }

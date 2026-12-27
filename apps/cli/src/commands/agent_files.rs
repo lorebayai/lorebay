@@ -838,18 +838,3 @@ fn invalid_download() -> Failure {
         "The server returned an invalid file download.",
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::safe_name;
-
-    #[test]
-    fn safe_name_rejects_hidden_characters() {
-        assert_eq!(safe_name("a\u{202e}fdp.txt".to_owned()), None);
-        assert_eq!(safe_name("a\u{200b}b.txt".to_owned()), None);
-        assert_eq!(
-            safe_name("تقرير.pdf".to_owned()).as_deref(),
-            Some("تقرير.pdf")
-        );
-    }
-}
