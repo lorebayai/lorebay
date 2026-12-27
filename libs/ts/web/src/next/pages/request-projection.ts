@@ -220,37 +220,97 @@ type Said = ReturnType<typeof decisionChannel> & {
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
-function buildStaleDecisionText(
+type StaleDecisionRequest = {
+  key: string | null;
+  kind: string;
+  resolution: {
+    by: { id: string; name: string } | null;
+    resolved_at: string;
+    channel: string;
+    channel_code?: string | null;
+    channel_values?: Record<string, unknown>;
+    decision: string;
+    outcome: string;
+    outcome_bare?: boolean;
+    result_decline_detail?: string;
+  } | null;
+};
+
+const verdictDecisions = new Set([
+  "accept_task",
+  "return_task",
+  "decline_task",
+]);
+
+function resolutionActor(
+  res: NonNullable<StaleDecisionRequest["resolution"]>,
+  reader?: string,
+) {
+  if (!res.by) return undefined;
+  return {
+    actor:
+      reader && res.by.id === reader
+        ? ("you" as const)
+        : res.by.name.trim()
+          ? ("named" as const)
+          : ("someone" as const),
+    name: res.by.name,
+  };
+}
+
+/** Says who decided a request, where, when, and with what, for a stale write refusal. */
+export function staleDecisionText(
   t: Translate,
-  req: PersonRequestDetail,
-  said: Said,
+  req: StaleDecisionRequest,
+  ctx: Times & { reader?: string },
 ): string | undefined {
   const res = req.resolution;
   if (!res) return undefined;
-  const values = {
-    ...said,
-    name: said.name ? isolate(said.name) : "",
+  const when = clockAt(res.resolved_at, ctx);
+  const where = res.by ? decisionChannel(res) : undefined;
+  const who = resolutionActor(res, ctx.reader);
+  const reason = verdictDecisions.has(res.decision)
+    ? res.result_decline_detail?.trim() || undefined
+    : res.outcome && !res.outcome_bare
+      ? res.outcome
+      : undefined;
+  const base = {
     keyed: req.key === null ? "no" : "yes",
     key: req.key ?? "",
-    timed: said.when ? "yes" : "no",
+    timed: when ? "yes" : "no",
+    when,
   };
-  if (req.kind === "question" && res.decision !== "decline_request") {
-    const answered = { ...values, outcome: isolate(res.outcome) };
-    return said.actor === "you"
-      ? t("web.requests.stale.answeredByYou", answered)
-      : t("web.requests.stale.answeredBy", answered);
+  if (who && where) {
+    const values = {
+      ...base,
+      ...where,
+      ...who,
+      name: who.name ? isolate(who.name) : "",
+    };
+    if (req.kind === "question" && res.decision !== "decline_request") {
+      const answered = { ...values, outcome: isolate(res.outcome) };
+      return who.actor === "you"
+        ? t("web.requests.stale.answeredByYou", answered)
+        : t("web.requests.stale.answeredBy", answered);
+    }
+    const verb = verbForRequest(req, res.decision) ?? "Resolved";
+    const decided = {
+      ...values,
+      decision: decisionCodes[verb],
+      reasoned: reason ? "yes" : "no",
+      reason: reason ? isolate(reason) : "",
+    };
+    return who.actor === "you"
+      ? t("web.requests.stale.decidedByYou", decided)
+      : t("web.requests.stale.decidedBy", decided);
   }
-  const hasReason = Boolean(res.outcome) && !res.outcome_bare;
   const verb = verbForRequest(req, res.decision) ?? "Resolved";
-  const decided = {
-    ...values,
+  return t("web.requests.stale.decidedWithoutActor", {
+    ...base,
     decision: decisionCodes[verb],
-    reasoned: hasReason ? "yes" : "no",
-    reason: isolate(res.outcome),
-  };
-  return said.actor === "you"
-    ? t("web.requests.stale.decidedByYou", decided)
-    : t("web.requests.stale.decidedBy", decided);
+    reasoned: reason ? "yes" : "no",
+    reason: reason ? isolate(reason) : "",
+  });
 }
 
 function buildResolvedState(
@@ -277,14 +337,20 @@ function buildResolvedState(
     message: res.by ? undefined : res.outcome,
   };
   const when = clockAt(res.resolved_at, ctx);
+  const stale = staleDecisionText(t, req, ctx);
+  const who = resolutionActor(res, ctx.reader);
   // The server decided, so no person or channel can be named: its words are the receipt.
-  if (!res.by) return { outcome, receipt: { words: res.outcome, when } };
+  if (!who)
+    return {
+      outcome,
+      staleDecisionText: stale,
+      receipt: { words: res.outcome, when },
+    };
 
   const where = decisionChannel(res);
   const said: Said = {
     ...where,
-    actor: isReader ? "you" : res.by.name.trim() ? "named" : "someone",
-    name: res.by.name,
+    ...who,
     when,
   };
   const pickedUp = req.receipts?.picked_up_at
@@ -362,7 +428,7 @@ function buildResolvedState(
     outcome,
     notMe,
     notMeHold,
-    staleDecisionText: buildStaleDecisionText(t, req, said),
+    staleDecisionText: stale,
     receipt: {
       words,
       detail,

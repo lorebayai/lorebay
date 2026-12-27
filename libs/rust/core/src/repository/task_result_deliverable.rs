@@ -11,6 +11,13 @@ use super::{RESULT_BATCH, delete_by_uuid_batched, for_results_batched, insert_ba
 use crate::entity::space_task_result as task_result;
 use crate::entity::space_task_result_deliverable::{ActiveModel, Column, Entity, Model, Relation};
 
+#[derive(Clone, Debug)]
+pub(crate) struct DeliverableTombstone<'a> {
+    pub code: &'a str,
+    pub values: Option<Value>,
+    pub deleted_name: Option<&'a str>,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResultDeliverableRepository<'a, C> {
@@ -60,16 +67,43 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         delete_by_uuid_batched::<Entity, _>(self.connection, Column::TaskResultId, result_ids).await
     }
 
-    pub async fn tombstone_for_files(
+    pub async fn for_result_and_number(
         &self,
-        file_ids: &[Uuid],
-        tombstone_code: &str,
-        tombstone_values: Option<Value>,
-        deleted_name: Option<&str>,
+        result_id: Uuid,
+        file_number: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TaskResultId.eq(result_id))
+            .filter(Column::FileNumber.eq(file_number))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn tombstone_for_file(
+        &self,
+        tenant_id: Uuid,
+        file_id: Uuid,
+        tombstone: &DeliverableTombstone<'_>,
     ) -> Result<(), DbErr> {
-        for chunk in file_ids.chunks(RESULT_BATCH) {
-            tombstone_update(tombstone_code, tombstone_values.clone(), deleted_name)
-                .filter(Column::FileId.is_in(chunk.iter().copied()))
+        tombstone_update(tombstone)
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::FileId.eq(file_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn tombstone_for_file_versions(
+        &self,
+        (tenant_id, file_id): (Uuid, Uuid),
+        versions: &[i64],
+        tombstone: &DeliverableTombstone<'_>,
+    ) -> Result<(), DbErr> {
+        for chunk in versions.chunks(RESULT_BATCH) {
+            tombstone_update(tombstone)
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::FileId.eq(file_id))
+                .filter(Column::FileVersionNumber.is_in(chunk.iter().copied()))
                 .exec(self.connection)
                 .await?;
         }
@@ -79,13 +113,14 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     pub async fn tombstone_ids(
         &self,
         ids: &[Uuid],
-        tombstone_code: &str,
-        tombstone_values: Option<Value>,
+        tombstone: &DeliverableTombstone<'_>,
     ) -> Result<(), DbErr> {
-        tombstone_update(tombstone_code, tombstone_values, None)
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .exec(self.connection)
-            .await?;
+        for chunk in ids.chunks(RESULT_BATCH) {
+            tombstone_update(tombstone)
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
@@ -118,21 +153,19 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     }
 }
 
-fn tombstone_update(
-    tombstone_code: &str,
-    tombstone_values: Option<Value>,
-    deleted_name: Option<&str>,
-) -> UpdateMany<Entity> {
+fn tombstone_update(tombstone: &DeliverableTombstone<'_>) -> UpdateMany<Entity> {
     Entity::update_many()
         .col_expr(Column::FileId, Expr::value(Option::<Uuid>::None))
-        .col_expr(Column::FileVersionNumber, Expr::value(Option::<i64>::None))
         .col_expr(
             Column::TombstoneCode,
-            Expr::value(tombstone_code.to_owned()),
+            Expr::value(tombstone.code.to_owned()),
         )
-        .col_expr(Column::TombstoneValues, Expr::value(tombstone_values))
+        .col_expr(
+            Column::TombstoneValues,
+            Expr::value(tombstone.values.clone()),
+        )
         .col_expr(
             Column::DeletedName,
-            Expr::value(deleted_name.map(str::to_owned)),
+            Expr::value(tombstone.deleted_name.map(str::to_owned)),
         )
 }

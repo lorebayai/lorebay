@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { vendor } from "./decision-review";
 import type { Endpoint } from "./endpoint";
-import { fileStateSchema } from "./files";
+import { fileAdderSchema, fileStateSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
 import {
   decisionChannel,
@@ -284,6 +284,8 @@ export const resultVerifiedItem = z.object({
   what: z.string(),
   outcome: z.enum(["pass", "fail", "not_run"]),
   evidence: z.string().nullable(),
+  evidence_file_key: z.string().optional(),
+  evidence_tombstone: resultDeliverableTombstone.optional(),
   checkpoint: z.string().nullable(),
   state: z.enum(["checked", "claimed_pass", "failed", "not_run"]),
   state_line: z.string(),
@@ -363,10 +365,11 @@ export type VerifiedItemResponse = z.output<typeof resultVerifiedItem>;
 const storedTaskFile = z.object({
   id: z.string(),
   key: z.string(),
-  agent_id: z.string(),
-  agent_name: z.string(),
+  agent_id: z.string().optional(),
+  agent_name: z.string().optional(),
+  added_by: fileAdderSchema.optional(),
   file_name: z.string(),
-  summary: z.string(),
+  summary: z.string().optional(),
   role: z.enum(["requested", "supporting"]),
   size: z.number().int(),
   scanned: z.boolean(),

@@ -1162,7 +1162,7 @@ impl AuthHarness {
     }
 
     pub async fn start_signing_keys_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
-        let job = jobs(Duration::from_secs(60), &self.state.settings)
+        let job = jobs(&self.state.settings)
             .into_iter()
             .find(|job| job.key() == "signing_keys")
             .context("missing signing_keys job")?;
@@ -1435,7 +1435,7 @@ impl TestDatabase {
 }
 
 fn account_changes_job(settings: &Settings) -> Result<Arc<dyn Job>> {
-    jobs(Duration::from_secs(60), settings)
+    jobs(settings)
         .into_iter()
         .find(|job| job.key() == "account_changes")
         .context("missing account_changes job")
@@ -2917,7 +2917,7 @@ pub(super) async fn change_space_member_role(
 
 async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
     let storage = StorageConfig::builder().path(dir.join("blobs")).build();
-    let timeout = StorageSettings::default().storage_timeout;
-    let blobs = default_blob_store(&storage, timeout).await?;
+    let settings = StorageSettings::default();
+    let blobs = default_blob_store(&storage, &settings).await?;
     Ok(JournalingBlobStore::new(blobs))
 }

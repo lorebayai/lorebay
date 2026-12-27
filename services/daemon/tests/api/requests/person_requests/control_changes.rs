@@ -6,7 +6,7 @@ use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
-    namespace_space_path, request, two_people, two_people_with_personal_spaces,
+    named_agent_id, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 
@@ -18,6 +18,7 @@ async fn change_space_raises_approval_when_agent_calls_it() {
     let space = namespace_space_path("team");
     let rotate = format!("{space}/rotate-join-code");
     let leave = format!("{space}/leave");
+    let archive = format!("{space}/archive");
     let members = format!("{space}/members");
     let bob = format!("{members}/bob");
     set_role(&server, &owner, &bob, "owner").await;
@@ -49,6 +50,11 @@ async fn change_space_raises_approval_when_agent_calls_it() {
             json!({"member":"bob"}),
         ),
         ("leave_space", (Method::POST, &leave, json!({})), json!({})),
+        (
+            "archive_space",
+            (Method::POST, &archive, json!({"confirm":true})),
+            json!({}),
+        ),
     ] {
         let key = Uuid::now_v7().to_string();
         let call_as_agent = || send(&server, &agent, (method.clone(), path, &key), body.clone());
@@ -58,16 +64,40 @@ async fn change_space_raises_approval_when_agent_calls_it() {
             "arguments":arguments});
         let tool = call(&server, &agent, "ask_approval", asked).await;
         for answer in [&first, &tool] {
-            assert_eq!(answer["outcome"], "waiting", "{answer}");
-            assert_eq!(answer["waiting_on"], "alice");
-            assert_eq!(answer["request"]["status"], "pending");
-            let link = answer["request"]["short_link"].as_str().unwrap();
-            assert!(answer.to_string().matches(link).count() > 1, "{answer}");
+            assert_waits_on_alice(answer);
         }
     }
     assert_eq!(list_page(&server, &owner, &members, &[]).await, before);
     assert_leave_goal_ask(&server, &owner, &agent, &space).await;
+    assert_refuses_delete_ask(&server, &owner, &agent).await;
     server.stop().await;
+}
+
+fn assert_waits_on_alice(answer: &Value) {
+    assert_eq!(answer["outcome"], "waiting", "{answer}");
+    assert_eq!(answer["waiting_on"], "alice");
+    assert_eq!(answer["request"]["status"], "pending");
+    let link = answer["request"]["short_link"].as_str().unwrap();
+    assert!(answer.to_string().matches(link).count() > 1, "{answer}");
+}
+
+/// Leaves the agent a Viewer, so it comes after the asks that need a writer.
+async fn assert_refuses_delete_ask(server: &Server, owner: &Value, agent: &Value) {
+    let agents = format!(
+        "{}/members/{}",
+        namespace_space_path("team"),
+        named_agent_id(server, agent).await
+    );
+    let viewer = json!({"role":"viewer", "sponsor":"alice"});
+    let demoted = request(server, owner, Method::PATCH, &agents, viewer).await;
+    assert_eq!(demoted.status(), StatusCode::OK);
+    let ask = format!("{}/requests/ask-approval", namespace_space_path("team"));
+    let restore = json!({"operation":"restore_space"});
+    let refused = request(server, agent, Method::POST, &ask, restore).await;
+    assert_problem(refused, StatusCode::FORBIDDEN, "caller.person_only").await;
+    let delete = json!({"space_id":server.space_id(), "operation":"delete_space"});
+    let refused = call_error(server, agent, "ask_approval", delete).await;
+    assert_eq!(refused["code"], "caller.person_only", "{refused}");
 }
 
 async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, space: &str) {

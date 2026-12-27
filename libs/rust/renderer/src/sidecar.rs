@@ -59,7 +59,13 @@ pub async fn serve_sidecar(
         stop.clone(),
     ));
     let stopper = tokio::spawn(stop_on(shutdown.clone(), stop.clone()));
-    let served = serve(listener, api::router(state), shutdown).await;
+    let served = serve(
+        listener,
+        api::router(state),
+        shutdown,
+        lorebay_http::HttpLimits::default().accept_retry,
+    )
+    .await;
     stop.cancel();
     stopper.abort();
     let swept = sweep.await;

@@ -54,7 +54,10 @@ import type {
   InboxSubject,
   InboxWriteReceipt,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
+import {
+  InboxView,
+  inboxEmptyTitle,
+} from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
 import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
@@ -109,6 +112,7 @@ import {
   type SettledProposals,
 } from "./inbox-projection";
 import { networkResult } from "./network-result";
+import { refreshErrorCodes } from "./request-decision";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -1127,10 +1131,11 @@ export function InboxClient({
           previous.filter((item) => item.accepted !== accepted),
         );
         if (
-          intent.kind === "decision" &&
-          (intent.operation === "approve_knowledge" ||
-            intent.operation === "decline_knowledge" ||
-            intent.operation === "dismiss_knowledge")
+          refreshErrorCodes.has(response.code) ||
+          (intent.kind === "decision" &&
+            (intent.operation === "approve_knowledge" ||
+              intent.operation === "decline_knowledge" ||
+              intent.operation === "dismiss_knowledge"))
         )
           void refresh(latest.current.filters);
         return false;
@@ -2302,6 +2307,7 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
+            emptyTitle={inboxEmptyTitle(t, frame.namespace.name)}
             line={inboxEmpty}
             secondary={hasOpenBanner}
           />

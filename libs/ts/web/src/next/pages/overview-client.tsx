@@ -15,6 +15,7 @@ import {
   Pin,
   Tag,
   Target,
+  Undo2,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -357,6 +358,7 @@ export function OverviewClient(props: OverviewClientProps) {
   }
 
   const goals = answers.goals ?? [];
+  const returned = answers.returned ?? [];
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const only = own.length === 1 ? own[0] : undefined;
@@ -432,6 +434,18 @@ export function OverviewClient(props: OverviewClientProps) {
         },
       },
       empty: false,
+    }),
+    returned: widget(["returned"], {
+      title: t("web.spaceOverview.client.returnedAndFailed"),
+      icon: Undo2,
+      content: {
+        type: "returned",
+        data: {
+          records: returned,
+          seeAll: { href: routePath("tasks", params) },
+        },
+      },
+      empty: !returned.length,
     }),
     changes: widget(["seen"], {
       title: t("web.spaceOverview.client.sinceYouLooked"),

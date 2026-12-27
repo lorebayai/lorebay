@@ -29,6 +29,7 @@ import { FileCard, FileWarning } from "./file-card";
 import type { FileRecord } from "./files-model";
 import { Mark } from "./frame";
 import { Headline } from "./tabs";
+import { TaskFilesTab } from "./task-files-tab";
 import { renderTaskCheckpoint } from "./task-result-review";
 import type { TaskView } from "./use-task";
 import { DeliveredWork } from "./views";
@@ -273,8 +274,11 @@ export function ResultPage({ view }: { view: TaskView }) {
   const t = useTranslations();
   const delivered = view.scene.kind === "delivered";
   const body = delivered ? view.content.delivered : undefined;
-  const hasBody = Boolean(body?.markdown || body?.document);
+  const hasBody = Boolean(
+    body?.markdown || body?.document || body?.notices?.length,
+  );
   const found = resultItems(view);
+  const attachments = view.files.filter(({ addedBy }) => addedBy !== undefined);
   const summaryTab = hasBody && found.length > 0;
   const items = summaryTab
     ? [
@@ -432,6 +436,9 @@ export function ResultPage({ view }: { view: TaskView }) {
         </div>
       )}
       {bodyContent}
+      {!view.compareOpen && attachments.length > 0 && (
+        <TaskFilesTab view={view} files={attachments} active />
+      )}
       {!view.compareOpen && item && item.id === view.reading?.fileId && (
         <FileThread view={view} />
       )}

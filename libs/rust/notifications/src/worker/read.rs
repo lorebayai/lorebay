@@ -16,7 +16,7 @@ use crate::delivery::{
 };
 use crate::entity::notification_delivery::Model;
 use crate::preferences::preferences_for_accounts;
-use crate::types::REMOVED_FROM_ORG;
+use crate::types::{REMOVED_FROM_ORG, SPACES_ARCHIVED};
 use crate::zone::require_time_zone;
 use crate::{
     AccountEmailRead, AccountEmailState, AccountStop, Category, Choice, CurrentNotification,
@@ -43,6 +43,7 @@ pub(super) struct BatchReads {
     zones: AccountRead<String>,
     languages: AccountRead<AccountLanguage>,
     scoped: Vec<ScopedRead>,
+    archive_paths: AccountRead<(Uuid, String)>,
 }
 
 impl BatchReads {
@@ -82,6 +83,7 @@ impl BatchReads {
             }
             directory.time_zones(&zone_accounts).await.ok()
         });
+        let scoped = scoped_reads(settings, &accounts);
         Self {
             preferences,
             statuses: email_accounts(settings, &accounts, EmailLookup::Status),
@@ -89,7 +91,8 @@ impl BatchReads {
             stops,
             zones,
             languages: account_languages(settings, &accounts),
-            scoped: scoped_reads(settings, &accounts),
+            archive_paths: archive_paths(settings, &accounts, &scoped),
+            scoped,
         }
     }
 
@@ -214,6 +217,21 @@ impl BatchReads {
         }
     }
 
+    pub(super) async fn archive_path(
+        &self,
+        row: &Model,
+    ) -> Result<Option<(Uuid, String)>, Resolution> {
+        if row.type_key != SPACES_ARCHIVED {
+            return Ok(None);
+        }
+        let paths = self.archive_paths.clone().await;
+        let paths = paths
+            .as_ref()
+            .as_ref()
+            .ok_or_else(Resolution::unavailable)?;
+        Ok(paths.get(&row.id).cloned())
+    }
+
     pub(super) async fn kept(
         &self,
         row: &Model,
@@ -318,6 +336,48 @@ fn scoped_reads(settings: &DeliverySettings, rows: &[&Model]) -> Vec<ScopedRead>
             }
         })
         .collect()
+}
+
+fn archive_paths(
+    settings: &DeliverySettings,
+    rows: &[&Model],
+    scopes: &[ScopedRead],
+) -> AccountRead<(Uuid, String)> {
+    let candidates: Vec<_> = rows
+        .iter()
+        .filter(|row| row.type_key == SPACES_ARCHIVED && row.purpose == NOTICE_PURPOSE)
+        .filter_map(|row| {
+            let scope = scopes.iter().find(|scope| scope.reader == reader(row))?;
+            Some((row.id, row.space_id?, scope.current.clone()))
+        })
+        .collect();
+    let directory = settings.directory.clone();
+    cached(async move {
+        let mut authorized = Vec::new();
+        for (id, space, read) in candidates {
+            let current = read.await;
+            if matches!(
+                current.as_ref().as_ref().and_then(|results| results.get(&id)),
+                Some(CurrentNotification::Ready(facts)) if facts.names.contains_key(&space)
+            ) {
+                authorized.push((id, space));
+            }
+        }
+        if authorized.is_empty() {
+            return Some(HashMap::new());
+        }
+        let spaces: BTreeSet<_> = authorized.iter().map(|&(_, space)| space).collect();
+        let paths = directory
+            .space_paths(&spaces.into_iter().collect::<Vec<_>>())
+            .await
+            .ok()?;
+        Some(
+            authorized
+                .into_iter()
+                .filter_map(|(id, space)| Some((id, (space, paths.get(&space)?.clone()))))
+                .collect(),
+        )
+    })
 }
 
 fn kept_read(

@@ -130,10 +130,6 @@ impl Drop for RunningJobs {
     }
 }
 
-const FIRST_BACKOFF: Duration = Duration::from_secs(1);
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
-const BACKOFF_RESET: Duration = Duration::from_secs(60);
-
 pub(crate) enum RunOutcome {
     Ended,
     Stalled,
@@ -141,27 +137,29 @@ pub(crate) enum RunOutcome {
 
 pub(crate) struct RestartBackoff {
     delay: Duration,
-}
-
-impl Default for RestartBackoff {
-    fn default() -> Self {
-        Self {
-            delay: FIRST_BACKOFF,
-        }
-    }
+    first: Duration,
+    longest: Duration,
 }
 
 impl RestartBackoff {
+    pub(crate) fn new(limits: &JobLimits) -> Self {
+        Self {
+            delay: limits.restart_first,
+            first: limits.restart_first,
+            longest: limits.restart_longest,
+        }
+    }
+
     pub(crate) fn next_delay(&mut self, run_time: Duration) -> Duration {
         self.reset_after(run_time);
         let delay = self.delay;
-        self.delay = (delay * 2).min(MAX_BACKOFF);
+        self.delay = (delay * 2).min(self.longest);
         delay
     }
 
     pub(crate) fn reset_after(&mut self, run_time: Duration) {
-        if run_time >= BACKOFF_RESET {
-            self.delay = FIRST_BACKOFF;
+        if run_time >= self.longest {
+            self.delay = self.first;
         }
     }
 }
@@ -290,7 +288,7 @@ fn check_lease_bindings(
 }
 
 async fn run_claims(job: Arc<dyn Job>, settings: RunnerSettings, stop: CancellationToken) {
-    let mut backoff = RestartBackoff::default();
+    let mut backoff = RestartBackoff::new(&settings.limits);
     let mut running = JoinSet::new();
     while !stop.is_cancelled() {
         let started = Instant::now();

@@ -225,7 +225,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 Entity::find()
                     .filter(Column::FileId.eq(candidate.file_id))
                     .filter(Column::VersionNumber.eq(number))
-                    .filter(live_drafts())
+                    .filter(supersedable_versions())
                     .select_only()
                     .column(Column::Id)
                     .into_tuple::<Uuid>()
@@ -240,7 +240,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .find(|row| row.id == candidate.id))
     }
 
-    pub async fn supersede_draft(&self, file: Uuid, number: i64) -> Result<(), DbErr> {
+    pub async fn supersede_latest(&self, file: Uuid, number: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(
                 Column::State,
@@ -248,7 +248,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             )
             .filter(Column::FileId.eq(file))
             .filter(Column::VersionNumber.eq(number))
-            .filter(live_drafts())
+            .filter(supersedable_versions())
             .exec(self.connection)
             .await?;
         Ok(())
@@ -272,6 +272,24 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 .await?;
         }
         Ok(())
+    }
+
+    pub async fn promote_person_task_drafts(
+        &self,
+        (tenant, space, task): (Uuid, Uuid, Uuid),
+    ) -> Result<(), DbErr> {
+        let drafts = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.eq(task))
+            .filter(Column::AgentId.is_null())
+            .filter(live_drafts())
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?;
+        self.promote_task_drafts_to_final(task, &drafts).await
     }
 
     pub async fn latest_live_version(&self, file: Uuid) -> Result<Option<(Uuid, i64)>, DbErr> {
@@ -389,6 +407,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.tombstone_code = sea_orm::Set(Some(tombstone_code));
         row.agent_id = sea_orm::Set(None);
         row.person_id = sea_orm::Set(None);
+        row.person_sign_in_id = sea_orm::Set(None);
         row.summary = sea_orm::Set(None);
         row.role = sea_orm::Set(None);
         row.text = sea_orm::Set(None);
@@ -519,6 +538,14 @@ fn live_drafts() -> Condition {
     Condition::all()
         .add(Column::State.eq(FileVersionState::Draft.as_str()))
         .add(Column::ErasedAt.is_null())
+}
+
+fn supersedable_versions() -> Condition {
+    Condition::all().add(Column::ErasedAt.is_null()).add(
+        Column::State
+            .eq(FileVersionState::Draft.as_str())
+            .or(Column::AgentId.is_null()),
+    )
 }
 
 pub(crate) fn live_file_versions(file: Uuid) -> Select<Entity> {

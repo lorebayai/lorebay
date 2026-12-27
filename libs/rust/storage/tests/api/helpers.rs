@@ -60,7 +60,7 @@ impl Stores {
             .blob_store(BlobStoreKind::S3)
             .s3(s3)
             .build();
-        let s3 = default_blob_store(&config, StorageSettings::default().storage_timeout)
+        let s3 = default_blob_store(&config, &StorageSettings::default())
             .await
             .unwrap();
         Self {
@@ -82,7 +82,7 @@ pub async fn local_store(root: &str) -> (TempDir, Arc<dyn BlobStore>) {
         .path(directory.path().to_path_buf())
         .root(root)
         .build();
-    let store = default_blob_store(&config, StorageSettings::default().storage_timeout)
+    let store = default_blob_store(&config, &StorageSettings::default())
         .await
         .unwrap();
     (directory, store)
@@ -347,7 +347,7 @@ pub async fn store(service: &TestObjectStore) -> Arc<dyn BlobStore> {
         .secret_access_key(service.secret_access_key().to_owned())
         .build();
     Arc::new(
-        S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+        S3BlobStore::connect(&config, &StorageSettings::default())
             .await
             .unwrap(),
     )
@@ -367,7 +367,7 @@ pub async fn journal_store(
         secret_access_key: Some(service.secret_access_key().to_owned().into()),
     };
     Arc::new(
-        S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+        S3BlobStore::connect(&config, &StorageSettings::default())
             .await
             .unwrap(),
     )
@@ -382,7 +382,7 @@ pub async fn fake_store(endpoint: String, bucket: &str) -> S3BlobStore {
         .access_key_id(ACCESS_KEY_ID.to_owned())
         .secret_access_key(SECRET_ACCESS_KEY.to_owned())
         .build();
-    S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+    S3BlobStore::connect(&config, &StorageSettings::default())
         .await
         .unwrap()
 }

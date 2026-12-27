@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::email::action_url;
-use crate::{CommentNoticeFacts, RequestFacts, messages};
+use crate::{CommentNoticeFacts, DecisionFacts, RequestFacts, messages};
 
 pub use exports::*;
 pub use kind::*;
@@ -25,12 +25,12 @@ pub(crate) use knowledge::{
     KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
 };
 pub use registry::*;
-pub use requests::{QuoteLimits, email_quote};
+pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub(crate) use requests::{
     WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question, stored_kind,
 };
 pub use setup_links::*;
-pub(crate) use spaces::{SPACES_ADDED, SPACES_REMOVED, added_to, addition};
+pub(crate) use spaces::{SPACES_ADDED, SPACES_ARCHIVED, SPACES_REMOVED, added_to, addition};
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
@@ -238,7 +238,7 @@ pub struct RenderContext {
     /// by ID; a proposal's notice also finds its entry's title and why it was declined.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, MessageValue>,
-    /// Each space's `namespace/space` web path by space ID; only a digest reads them.
+    /// Each readable space's `namespace/space` web path by space ID.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,
     /// What a request or reminder email states, read at send.
@@ -247,6 +247,9 @@ pub struct RenderContext {
     /// The current authorized facts for a comment mention.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
+    /// The current authorized facts for a Reply update.
+    #[builder(default = None)]
+    pub decision: Option<Box<DecisionFacts>>,
     #[builder(default = TaskNames::default())]
     pub task_names: TaskNames,
     /// The name of the person of the update's agent, set only where the reader is someone else.

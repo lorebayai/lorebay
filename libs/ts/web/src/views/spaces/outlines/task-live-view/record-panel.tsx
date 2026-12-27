@@ -2,7 +2,13 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { fileAtVersion, fileDetail } from "./files-panel";
-import { isolateText, laneFor, laneLabel, type TaskLiveRecord } from "./model";
+import {
+  evidenceFile,
+  isolateText,
+  laneFor,
+  laneLabel,
+  type TaskLiveRecord,
+} from "./model";
 import type { TaskPanelContext } from "./panel-context";
 import { PageLink, PanelFrame, RecordRevision } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
@@ -24,26 +30,26 @@ export function SelectedRecordPanel({
   );
   const related = record.linkTo ? view.latest.get(record.linkTo) : undefined;
   const resolvedFiles = [
-    ...new Set([
-      record.fileId,
-      test?.outcomeEvidence,
-      test?.evidence,
-      test && record.detail,
-    ]),
-  ].flatMap((id) => {
-    const file = id && view.files.get(id);
-    return file
-      ? [
-          fileAtVersion(
-            file,
-            record.kind === "file" ? record.revision : undefined,
-          ),
-        ]
-      : [];
-  });
-  const files = [
-    ...new Map(resolvedFiles.map((file) => [file.id, file])).values(),
+    ...new Map(
+      [
+        ...[record.fileId, test?.outcomeEvidence].flatMap((id) => {
+          const file = id ? view.files.get(id) : undefined;
+          return file ? [file] : [];
+        }),
+        ...[test?.evidence, test && record.detail].flatMap((id) => {
+          const file = evidenceFile(view.files, test, id);
+          return file ? [file] : [];
+        }),
+      ].map((file) => [
+        file.id,
+        fileAtVersion(
+          file,
+          record.kind === "file" ? record.revision : undefined,
+        ),
+      ]),
+    ).values(),
   ];
+  const files = resolvedFiles;
   const fileKeys = new Set(
     files.flatMap((file) =>
       file.filename ? [file.id, file.filename] : [file.id],
@@ -57,15 +63,21 @@ export function SelectedRecordPanel({
       test.outcomeEvidence !== test.evidence)
       ? test.outcomeEvidence
       : undefined;
-  const originalEvidence = test
-    ? [...new Set([record.detail, test.evidence])].filter(
-        (value): value is string =>
-          value !== undefined &&
-          value !== "" &&
-          !fileKeys.has(value) &&
-          value !== decidingEvidence,
-      )
-    : [];
+  const originalEvidence = test?.evidenceTombstone
+    ? [
+        test.evidenceFileKey
+          ? `${test.evidenceFileKey} · ${test.evidenceTombstone}`
+          : test.evidenceTombstone,
+      ]
+    : test
+      ? [...new Set([record.detail, test.evidence])].filter(
+          (value): value is string =>
+            value !== undefined &&
+            value !== "" &&
+            !fileKeys.has(value) &&
+            value !== decidingEvidence,
+        )
+      : [];
   const separateOriginal = Boolean(
     decidingEvidence ||
     (test?.words && test.state !== "claimed" && test.state !== "unchecked"),

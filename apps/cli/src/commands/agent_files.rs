@@ -343,7 +343,12 @@ fn file_output(body: Value) -> Outcome {
     }
     let mut values: Vec<_> = FILE_FIELDS
         .into_iter()
-        .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
+        .map(
+            |(label, field)| match (field, body["added_by"]["name"].as_str()) {
+                ("agent_name", Some(name)) => Field::SingleLine("Added by", name.to_owned()),
+                _ => Field::SingleLine(label, display_field(&body, field)),
+            },
+        )
         .collect();
     insert_short_link(&body, &mut values);
     values.push(Field::SingleLine(
@@ -386,10 +391,10 @@ fn push_file_versions(body: &Value, values: &mut Vec<Field>) {
         let versions = versions
             .iter()
             .map(|version| {
-                let status = version["tombstone"]
-                    .as_str()
-                    .or_else(|| version["state"].as_str())
-                    .unwrap_or_default();
+                if let Some(tombstone) = version["tombstone"].as_str() {
+                    return tombstone.to_owned();
+                }
+                let status = version["state"].as_str().unwrap_or_default();
                 let scan = if version["scanned"] == Value::Bool(false) {
                     " · Not scanned for secrets"
                 } else {

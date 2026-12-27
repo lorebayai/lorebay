@@ -3,7 +3,6 @@ import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import { getNamespace } from "../../api/namespaces";
-import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
@@ -16,7 +15,11 @@ import { requestLocale } from "../../server/request-locale";
 import { sessionRefusalAddress } from "../../server/session";
 import { readSpace } from "../../server/space";
 import { routeIsVisible } from "../../shell/route-navigation";
-import { overviewSourceNames, overviewWidgets } from "../../widgets";
+import {
+  overviewSourceNames,
+  overviewWidgetReleased,
+  overviewWidgets,
+} from "../../widgets";
 import { readOverviewSource } from "../pages/overview-data";
 import { browserRead } from "./browser-read";
 import { emptyResponse } from "./response";
@@ -44,7 +47,7 @@ export function GET(request: Request) {
         const served = Object.values(overviewWidgets).some(
           (widget) =>
             widget.sources.includes(source) &&
-            isReleased(widget.surface, released),
+            overviewWidgetReleased(widget, released),
         );
         if (!served || !reader.permissions.has("read_content"))
           return emptyResponse(404);

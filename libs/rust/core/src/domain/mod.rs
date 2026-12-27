@@ -23,6 +23,8 @@ mod comment_notification_reads;
 mod control_members;
 mod control_operations;
 mod decision_channel;
+pub use decision_notifications::*;
+mod decision_notifications;
 pub use comments::*;
 mod comments;
 mod display_caller;
@@ -32,8 +34,10 @@ mod export_comments;
 mod export_storage;
 mod export_tasks;
 mod exports;
+mod returned_failed;
 pub use done_lately::*;
 pub use export_build::BuildExportsJob;
+pub use returned_failed::*;
 mod export_revocation;
 pub(crate) use agent_files::file_display_name;
 pub use export_revocation::{REVOKE_EXPORTS_LEASE, RevokeExportsJob};
@@ -138,7 +142,7 @@ pub use space_role_cap::*;
 pub use space_rows_purge::{
     delete_batch, purge_row_batches, require_deletion, space_rows_purge_functions,
 };
-pub(crate) use space_state::{ArchiveRule, archive_rule};
+pub(crate) use space_state::{ArchiveRule, HeldRequest, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
 pub use spaces::*;
 pub(crate) use spaces::{build_space, created_join_waiting};

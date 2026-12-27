@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::AgentMark;
 use super::agent_file_stores::{file_scopes, read_file_detail, read_file_text, version_scopes};
-use super::agent_files::{file_agent, link_person_names, path_file};
+use super::agent_files::{file_adder, file_person_names, path_file};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::file_gone::{erased_values, gone_code, gone_line, tombstone_rank};
 use super::file_scan::classify_file_kind;
@@ -132,6 +132,10 @@ pub enum FileVersionAuthor {
         #[serde(rename = "for")]
         for_person: FileVersionActor,
     },
+    Person {
+        id: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -197,7 +201,9 @@ pub async fn list_space_files(
                 let mut page =
                     list_file_page(handle, state.settings(), caller, space, read).await?;
                 let files = page.items.iter_mut().flat_map(|group| &mut group.files);
-                let slots = files.map(|summary| file_slot(&mut summary.file)).collect();
+                let slots = files
+                    .filter_map(|summary| file_slot(&mut summary.file))
+                    .collect();
                 add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
                 Ok(page)
             },
@@ -332,11 +338,11 @@ pub(super) async fn file_detail(
         .by_id(&file.task_id.to_string())
         .await?
         .ok_or(AgentFileError::NotFound)?;
-    let people = link_person_names(tx, &caller.tenant_id, from_ref(&file)).await?;
+    let people = file_person_names(tx, &caller.tenant_id, from_ref(&file), version).await?;
     let names = agent_names_for_caller(tx, &[task.space_id], caller).await?;
     let turned_down = TurnedDown::load(tx, from_ref(&file)).await?;
     let id = file.id;
-    let shown = file_agent(version.map_or(file.agent_id, |row| row.agent_id))?;
+    let shown = version.map_or(file.agent_id, |row| row.agent_id);
     let (mut versions, mark) = file_history(state, tx, (&file, shown), &names).await?;
     for version in &mut versions {
         turned_down.mark_version(id, version);
@@ -363,14 +369,21 @@ pub(super) async fn file_detail(
 async fn file_history(
     state: &LibraryState,
     tx: &DatabaseTransaction,
-    (file, shown): (&space_agent_file::Model, Uuid),
+    (file, shown): (&space_agent_file::Model, Option<Uuid>),
     names: &HashMap<Uuid, String>,
 ) -> Result<(Vec<FileVersion>, Option<Box<AgentMark>>), AgentFileError> {
     let tenant = file.tenant_id.to_string();
     // A link has no versions.
     let Some(latest) = file.latest_version else {
-        let marks = vendor_marks(state, tx, file.tenant_id, &[shown], state.read_time()).await?;
-        let found = marks.get(&shown);
+        let marks = vendor_marks(
+            state,
+            tx,
+            file.tenant_id,
+            shown.as_slice(),
+            state.read_time(),
+        )
+        .await?;
+        let found = shown.and_then(|id| marks.get(&id));
         let sponsor: Vec<_> = found
             .map(|mark| mark.sponsor_id.to_string())
             .into_iter()
@@ -391,19 +404,20 @@ async fn file_history(
     let agents: Vec<_> = live
         .clone()
         .filter_map(|row| row.agent_id)
-        .chain([shown])
+        .chain(shown)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     let now = live_database_now(tx).await?;
     let marks = vendor_marks(state, tx, file.tenant_id, &agents, now).await?;
+    let shown_mark = shown.and_then(|id| marks.get(&id));
     let people: Vec<_> = live
         .filter_map(|row| row.person_id)
-        .chain(marks.get(&shown).map(|mark| mark.sponsor_id))
+        .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
     let people = people_names(tx, &tenant, &people).await?;
-    let mark = agent_mark(marks.get(&shown), &people)?;
+    let mark = agent_mark(shown_mark, &people)?;
     let versions = versions
         .into_iter()
         .map(|(row, tombstone)| FileVersion::from_row(row, tombstone, names, &people, &marks))
@@ -469,7 +483,7 @@ impl FileVersion {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
-            let tombstone_values = erased_values(erased_at);
+            let tombstone_values = erased_values(Some(number), erased_at);
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
                 tombstone: gone_line(code, &tombstone_values).english(),
@@ -477,21 +491,27 @@ impl FileVersion {
                 tombstone_values,
             }));
         }
-        let agent = file_agent(row.agent_id)?;
-        let person = row.person_id.ok_or_else(missing)?.to_string();
-        Ok(Self::Live {
-            id: row.id.to_string(),
-            number,
-            created_at: wire_time(row.completed_at.ok_or_else(missing)?),
-            author: FileVersionAuthor::Agent {
+        let person = file_adder(row.person_id, people)?;
+        let author = match row.agent_id {
+            Some(agent) => FileVersionAuthor::Agent {
                 id: agent.to_string(),
                 name: agent_name(names, agent)?,
                 vendor: marks.get(&agent).map(KnowledgeProposalVendor::from),
                 for_person: FileVersionActor {
-                    name: people.get(&person).cloned().ok_or_else(missing)?,
-                    id: person,
+                    id: person.id,
+                    name: person.name,
                 },
             },
+            None => FileVersionAuthor::Person {
+                id: person.id,
+                name: person.name,
+            },
+        };
+        Ok(Self::Live {
+            id: row.id.to_string(),
+            number,
+            created_at: wire_time(row.completed_at.ok_or_else(missing)?),
+            author,
             size: row.size.ok_or_else(missing)?,
             hash: row.content_hash.clone().ok_or_else(missing)?,
             scanned: row.scanned.ok_or_else(missing)?,
@@ -522,16 +542,12 @@ pub(super) fn file_summary(
         )
     };
     let name = format!("{task_key}/{title}");
-    let agent = agent_name(
-        names,
-        file_agent(stored.map_or(file.agent_id, |row| row.agent_id))?,
-    )?;
     Ok(SpaceFileSummary {
         space: None,
         name,
         title,
         kind,
-        file: AgentFile::from_row(file, stored, agent, people, settings)?,
+        file: AgentFile::from_row(file, stored, names, people, settings)?,
     })
 }
 
@@ -601,8 +617,14 @@ async fn list_task_file_page(
     });
     let names =
         agent_names_for_caller(handle.transaction(), &[authorized.space.id], caller).await?;
-    let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let versions = FileVisibility::load(handle.transaction(), &files).await?;
+    let people = file_person_names(
+        handle.transaction(),
+        &caller.tenant_id,
+        &files,
+        versions.rows(),
+    )
+    .await?;
     let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
     let items = files
         .into_iter()
@@ -659,9 +681,8 @@ async fn list_file_page(
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
     let identity = authorized.identity(handle).await?;
     let space = authorized.space.id.to_string();
-    let repository = AgentFileRepository::builder()
-        .connection(handle.transaction())
-        .build();
+    let tx = handle.transaction();
+    let repository = AgentFileRepository::builder().connection(tx).build();
     let mut tasks = repository
         .space_file_tasks(SpaceFileListRequest {
             space: &space,
@@ -681,18 +702,17 @@ async fn list_file_page(
         .files_in_tasks(&space, read.filters, &ids)
         .await?;
     let task_rows: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
-        .connection(handle.transaction())
+        .connection(tx)
         .build()
         .by_ids(&ids)
         .await?
         .into_iter()
         .map(|task| (task.id, task))
         .collect();
-    let names =
-        agent_names_for_caller(handle.transaction(), &[authorized.space.id], caller).await?;
-    let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
-    let versions = FileVisibility::load(handle.transaction(), &files).await?;
-    let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
+    let names = agent_names_for_caller(tx, &[authorized.space.id], caller).await?;
+    let versions = FileVisibility::load(tx, &files).await?;
+    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
+    let turned_down = TurnedDown::load(tx, &files).await?;
     let mut items = Vec::with_capacity(tasks.len());
     for (id, _) in tasks {
         let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
@@ -793,6 +813,17 @@ impl FileVisibility {
 
     pub(super) fn version(&self, file: Uuid) -> Option<&space_agent_file_version::Model> {
         self.versions.get(&file)
+    }
+
+    pub(super) fn rows(&self) -> impl Iterator<Item = &space_agent_file_version::Model> {
+        self.versions.values()
+    }
+
+    pub(super) fn deliverable(&self, file: &space_agent_file::Model) -> bool {
+        self.visible(file)
+            && self
+                .version(file.id)
+                .is_none_or(|row| row.agent_id.is_some())
     }
 
     pub(super) fn tombstone(&self, file: &space_agent_file::Model) -> Option<&str> {

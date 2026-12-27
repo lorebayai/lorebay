@@ -115,6 +115,7 @@ export function ReviewSheetBody({
   const [duplicateKey, setDuplicateKey] = useState("");
   const [testedOpen, setTestedOpen] = useState(false);
   const duplicateId = useId();
+  const blockedId = useId();
   const formId = useId();
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
@@ -150,6 +151,15 @@ export function ReviewSheetBody({
         ? t("web.tasks.taskReview.sendChanges")
         : picked === "declined"
           ? t("web.tasks.taskReview.declineAction")
+          : undefined;
+  const blockedReason = pending
+    ? undefined
+    : picked === "changes" && !changeWords
+      ? t("web.tasks.taskReview.writeWhatShouldChange")
+      : picked === "declined" && !declineTag
+        ? t("web.tasks.taskReview.chooseWhyToDecline")
+        : picked === "declined" && duplicate && !duplicateTrimmed
+          ? t("web.tasks.taskReview.duplicateKeyInvalid")
           : undefined;
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
@@ -237,29 +247,37 @@ export function ReviewSheetBody({
   const footer =
     !phone || picked ? (
       <div className={css.footer} data-phone={phone || undefined}>
-        {!phone && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="lg"
-            disabled={pending}
-            onClick={onCancel}
-          >
-            {t("web.tasks.taskPage.cancelAction")}
-          </Button>
-        )}
-        {picked && submitLabel && (
-          <Button
-            type="submit"
-            form={formId}
-            variant={picked === "declined" ? "danger" : "primary"}
-            size={phone ? "touch" : "lg"}
-            loading={pending}
-            disabled={!canSubmit}
-            className={css.submit}
-          >
-            {submitLabel}
-          </Button>
+        <div className={css.footerActions}>
+          {!phone && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              disabled={pending}
+              onClick={onCancel}
+            >
+              {t("web.tasks.taskPage.cancelAction")}
+            </Button>
+          )}
+          {picked && submitLabel && (
+            <Button
+              type="submit"
+              form={formId}
+              variant={picked === "declined" ? "danger" : "primary"}
+              size={phone ? "touch" : "lg"}
+              loading={pending}
+              disabled={!canSubmit}
+              aria-describedby={blockedReason ? blockedId : undefined}
+              className={css.submit}
+            >
+              {submitLabel}
+            </Button>
+          )}
+        </div>
+        {blockedReason && (
+          <p id={blockedId} className={css.blockedReason}>
+            {blockedReason}
+          </p>
         )}
       </div>
     ) : null;

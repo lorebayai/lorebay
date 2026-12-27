@@ -99,6 +99,52 @@ function FormExample(args: DialogProps) {
 
 export const WithForm: Story = { render: (args) => <FormExample {...args} /> };
 
+/** A label wider than its half stacks the pair, main action first. */
+export const LongActionLabel: Story = {
+  args: { defaultOpen: true },
+  tags: ["rtl"],
+  render: (args) => (
+    <Dialog {...args}>
+      <DialogBackdrop />
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Crew release checklist</DialogTitle>
+          <DialogDescription>
+            Miles Carter requested changes on Crew release checklist.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose render={<Button variant="ghost" />}>Not yet</DialogClose>
+          <DialogClose render={<Button variant="primary" />}>
+            Approve the page and tell the whole crew
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  ),
+};
+
+export const OneAction: Story = {
+  args: { defaultOpen: true },
+  tags: ["rtl"],
+  render: (args) => (
+    <Dialog {...args}>
+      <DialogBackdrop />
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Crew release checklist</DialogTitle>
+          <DialogDescription>
+            Priya Nair approved the page. The crew can use it now.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose render={<Button variant="primary" />}>Done</DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  ),
+};
+
 export const LongContent: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: (args) => (

@@ -2,6 +2,7 @@ use chrono::{DateTime, FixedOffset};
 use lorebay_messages::message;
 use lorebay_storage::{Scope, ScopeKind};
 use std::collections::{BTreeSet, HashMap};
+use std::slice::from_ref;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
@@ -11,15 +12,16 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::file_scopes;
-use super::agent_files::link_person_names;
+use super::agent_files::file_person_names;
 use super::agent_names::agent_names_for_reader;
-use super::file_gone::{FILE_GONE_DELETED, erased_values, gone_line};
+use super::file_gone::{FILE_GONE_DELETED, FILE_GONE_ERASED, erased_values, gone_line};
 use super::id::primary_key;
-use super::key::{KeyKind, format_key};
+use super::key::{KeyKind, format_key, parse_key};
+use super::people::people_names;
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
 use super::task_input::validate_one_line;
 use super::task_passages::ResolvedPassage;
-use super::task_verified::{VerifiedItemInput, prepare_verified_items};
+use super::task_verified::{VerifiedItem, VerifiedItemInput, prepare_verified_items};
 use super::turned_down::TurnedDown;
 use super::{RESULT_HEADLINE_MAX_CHARACTERS, TaskError, TaskTextError, reject_nul};
 use crate::entity::{
@@ -464,7 +466,7 @@ pub(super) async fn snapshot_deliverables(
     task: &space_task::Model,
     result_id: Uuid,
     created_at: DateTimeWithTimeZone,
-) -> Result<Vec<Uuid>, TaskError> {
+) -> Result<(Vec<Uuid>, HashMap<Uuid, i64>), TaskError> {
     let files = AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -472,13 +474,15 @@ pub(super) async fn snapshot_deliverables(
         .await?;
     let versions = FileVisibility::load(transaction, &files).await?;
     let mut version_ids = Vec::new();
+    let mut file_numbers = HashMap::new();
     let models = files
         .into_iter()
-        .filter(|file| versions.visible(file))
+        .filter(|file| versions.deliverable(file))
         .enumerate()
         .map(|(index, file)| {
             let version = versions.version(file.id);
             version_ids.extend(version.map(|row| row.id));
+            file_numbers.insert(file.id, file.number);
             space_task_result_deliverable::ActiveModel {
                 id: Set(primary_key()),
                 tenant_id: Set(task.tenant_id),
@@ -504,7 +508,7 @@ pub(super) async fn snapshot_deliverables(
         .build()
         .insert_many(models)
         .await?;
-    Ok(version_ids)
+    Ok((version_ids, file_numbers))
 }
 
 pub(super) async fn load_decisions_for_results<C: ConnectionTrait>(
@@ -890,7 +894,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         .build()
         .completed_for_tasks(space_id, draft_ids.keys().copied().collect())
         .await?;
-    let people = link_person_names(connection, tenant_id, &files).await?;
+    let people = file_person_names(connection, tenant_id, &files, []).await?;
     let versions = FileVisibility::load(connection, &files).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
     let owned_agents;
@@ -905,7 +909,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         agents
     };
     let mut map = HashMap::<_, Vec<_>>::new();
-    for file in files.into_iter().filter(|file| versions.visible(file)) {
+    for file in files.into_iter().filter(|file| versions.deliverable(file)) {
         if let Some(result_id) = draft_ids.get(&file.task_id) {
             let number = task_number(task_numbers, file.task_id)?;
             let version = versions.version(file.id);
@@ -944,10 +948,11 @@ async fn load_done_deliverables<C: ConnectionTrait>(
         .build()
         .by_ids(&file_ids.into_iter().collect::<Vec<_>>())
         .await?;
-    let people = link_person_names(connection, tenant_id, &files).await?;
+    let people = file_person_names(connection, tenant_id, &files, []).await?;
     let versions = load_snapshot_versions(connection, &rows).await?;
     let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
+    let by_people = load_deliverable_people(connection, tenant_id, &rows).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
     let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
@@ -975,11 +980,32 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 ResultDeliverable::File(Box::new(summary))
             }
         } else {
-            tombstone_deliverable(row)?
+            tombstone_deliverable(row, &by_people)?
         };
         map.entry(result_id).or_default().push(entry);
     }
     Ok(map)
+}
+
+async fn load_deliverable_people<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    rows: &[space_task_result_deliverable::Model],
+) -> Result<HashMap<String, String>, DbErr> {
+    let by_ids: Vec<String> = rows
+        .iter()
+        .filter(|row| {
+            row.file_id.is_none() && row.tombstone_code.as_deref() != Some(FILE_GONE_ERASED)
+        })
+        .filter_map(|row| row.tombstone_values.as_ref()?.get("by_id")?.as_str())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if by_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    people_names(connection, tenant_id, &by_ids).await
 }
 
 async fn load_snapshot_versions(
@@ -1036,7 +1062,11 @@ fn covered_deliverable(
     tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
 ) -> Result<ResultDeliverable, TaskError> {
     let (code, erased_at) = tombstone.unwrap_or((FILE_GONE_DELETED, None));
-    let values = erased_values(erased_at);
+    let version = row
+        .file_version_number
+        .and_then(|number| u64::try_from(number).ok())
+        .filter(|number| *number > 0);
+    let values = erased_values(version, erased_at);
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         short_link: None,
@@ -1050,17 +1080,35 @@ fn covered_deliverable(
 
 fn tombstone_deliverable(
     row: space_task_result_deliverable::Model,
+    by_people: &HashMap<String, String>,
 ) -> Result<ResultDeliverable, TaskError> {
     let code = row
         .tombstone_code
         .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone code"))?;
-    let values = row
+    let mut values = row
         .tombstone_values
         .and_then(|value| match value {
             Value::Object(map) => Some(map),
             _ => None,
         })
         .unwrap_or_default();
+    values.remove("by");
+    if let Some(version) = row
+        .file_version_number
+        .and_then(|number| u64::try_from(number).ok())
+        .filter(|number| *number > 0)
+    {
+        values.insert("version".to_owned(), Value::Number(version.into()));
+    }
+    if code == FILE_GONE_ERASED {
+        values.remove("by_id");
+    } else if let Some(name) = values
+        .get("by_id")
+        .and_then(Value::as_str)
+        .and_then(|id| by_people.get(id))
+    {
+        values.insert("by".to_owned(), Value::String(name.clone()));
+    }
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         short_link: None,
@@ -1070,6 +1118,64 @@ fn tombstone_deliverable(
         name: row.deleted_name.unwrap_or_else(|| "File".to_owned()),
         role: TombstoneDeliverableRole::from_db(&row.role)?,
     }))
+}
+
+pub(super) async fn attach_single_evidence_tombstone<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    result_id: Uuid,
+    item: &mut VerifiedItem,
+) -> Result<(), TaskError> {
+    let Some(key) = item.evidence_file_key.as_deref() else {
+        return Ok(());
+    };
+    let Some(number) = parse_key(KeyKind::File, key) else {
+        return Ok(());
+    };
+    let Some(row) = TaskResultDeliverableRepository::builder()
+        .connection(connection)
+        .build()
+        .for_result_and_number(result_id, number)
+        .await?
+    else {
+        return Ok(());
+    };
+    item.evidence_tombstone = row_tombstone(connection, tenant_id, row).await?;
+    Ok(())
+}
+
+async fn row_tombstone<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    row: space_task_result_deliverable::Model,
+) -> Result<Option<ResultDeliverableTombstone>, TaskError> {
+    let deliverable = if let Some(file_id) = row.file_id {
+        let files = AgentFileRepository::builder()
+            .connection(connection)
+            .build()
+            .by_ids(&[file_id])
+            .await?;
+        let Some(file) = files.first() else {
+            return Ok(None);
+        };
+        let versions = load_snapshot_versions(connection, from_ref(&row)).await?;
+        let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
+        let version = row
+            .file_version_number
+            .and_then(|number| versions.get(&(file_id, number)));
+        let tombstone = FileVisibility::tombstone_at(file, version, &covered);
+        if tombstone.is_none() && (file.link_address.is_some() || version.is_some()) {
+            return Ok(None);
+        }
+        covered_deliverable(&row, tombstone)?
+    } else {
+        let by_people = load_deliverable_people(connection, tenant_id, from_ref(&row)).await?;
+        tombstone_deliverable(row, &by_people)?
+    };
+    Ok(match deliverable {
+        ResultDeliverable::Tombstone(tombstone) => Some(tombstone),
+        ResultDeliverable::File(_) => None,
+    })
 }
 
 fn deliverable_file_error(error: AgentFileError) -> TaskError {

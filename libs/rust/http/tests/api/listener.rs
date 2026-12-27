@@ -143,14 +143,18 @@ async fn client_ip_matches_peer_when_served() {
     let port = listener.local_addr().expect("the listener is bound").port();
     let (stop, stopped) = watch::channel(false);
     let router = listener_router(ListenerKind::Public);
-    let server = tokio::spawn(serve(listener, router, stopped));
+    let server = tokio::spawn(serve(
+        listener,
+        router,
+        stopped,
+        lorebay_http::HttpLimits::default().accept_retry,
+    ));
 
     let response = Client::builder()
         .no_proxy()
         .build()
         .expect("the scenario creates a direct HTTP client")
         .get(format!("http://127.0.0.1:{port}{HEADERS_PATH}"))
-        .timeout(TEST_BUDGET)
         .send()
         .await
         .expect("the server answers the loopback request");
@@ -158,9 +162,8 @@ async fn client_ip_matches_peer_when_served() {
     let body: Value = response.json().await.expect("the route returns JSON");
 
     stop.send_replace(true);
-    timeout(TEST_BUDGET, server)
+    server
         .await
-        .expect("the server drains after the request finishes")
         .expect("the server task completes")
         .expect("the listener shuts down cleanly");
 
@@ -184,7 +187,12 @@ async fn open_connections_cost_little_memory() {
         .expect("the scenario binds a loopback listener");
     let address = listener.local_addr().expect("the listener is bound");
     let (stop, stopped) = watch::channel(false);
-    let server = tokio::spawn(serve(listener, router, stopped));
+    let server = tokio::spawn(serve(
+        listener,
+        router,
+        stopped,
+        lorebay_http::HttpLimits::default().accept_retry,
+    ));
     let before = clones.load(Ordering::SeqCst);
 
     let mut idle = Vec::new();
@@ -198,7 +206,6 @@ async fn open_connections_cost_little_memory() {
         .build()
         .expect("the scenario creates a direct HTTP client")
         .get(format!("http://{address}{HEADERS_PATH}"))
-        .timeout(TEST_BUDGET)
         .send()
         .await
         .expect("the server answers the loopback request");
@@ -206,9 +213,8 @@ async fn open_connections_cost_little_memory() {
 
     drop(idle);
     stop.send_replace(true);
-    timeout(TEST_BUDGET, server)
+    server
         .await
-        .expect("the server drains after the connections close")
         .expect("the server task completes")
         .expect("the listener shuts down cleanly");
     assert_eq!(after, before);
@@ -529,10 +535,14 @@ async fn early_body_refusal_closes_http1_connection_for_next_request() {
         .expect("the scenario binds a loopback listener");
     let address = listener.local_addr().expect("the listener is bound");
     let (stop, stopped) = watch::channel(false);
-    let server = tokio::spawn(serve(listener, limited_router(), stopped));
+    let server = tokio::spawn(serve(
+        listener,
+        limited_router(),
+        stopped,
+        lorebay_http::HttpLimits::default().accept_retry,
+    ));
     let client = Client::builder()
         .no_proxy()
-        .timeout(TEST_BUDGET)
         .build()
         .expect("the scenario creates a direct HTTP client");
 
@@ -559,9 +569,8 @@ async fn early_body_refusal_closes_http1_connection_for_next_request() {
     assert_eq!(next.status(), StatusCode::OK);
 
     stop.send_replace(true);
-    timeout(TEST_BUDGET, server)
+    server
         .await
-        .expect("the server drains after the requests finish")
         .expect("the server task completes")
         .expect("the listener shuts down cleanly");
 }

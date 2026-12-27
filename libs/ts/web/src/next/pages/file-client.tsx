@@ -1,14 +1,17 @@
 "use client";
 
 import { agentName } from "../../agent-name";
+import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { Banner } from "@lorebay/ui/banner";
+import { History } from "lucide-react";
 import { ErrorState } from "@lorebay/ui/error-state";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import {
   fileVersionParam,
@@ -66,6 +69,16 @@ const refusedAction = (t: Translate): FileActionResult => ({
   message: t("web.files.fileClient.unavailableAction"),
 });
 
+function fileActor(t: Translate, file: SpaceFileSummary, reader: string) {
+  if (file.added_by) return { ...spaceActor(file.added_by.name), agent: false };
+  const name = file.agent_name ?? "";
+  return {
+    ...spaceActor(name),
+    name: agentName(t, name, file.agent_sponsor, reader),
+    harness: file.agent_vendor?.name,
+  };
+}
+
 function siblingFileRecord(
   t: Translate,
   locale: string,
@@ -102,11 +115,7 @@ function siblingFileRecord(
           : sibling.size !== undefined
             ? formats(locale).size(sibling.size)
             : "",
-        author: {
-          ...spaceActor(sibling.agent_name),
-          name: agentName(t, sibling.agent_name, sibling.agent_sponsor, reader),
-          harness: sibling.agent_vendor?.name,
-        },
+        author: fileActor(t, sibling, reader),
       },
     ],
   };
@@ -130,7 +139,12 @@ function versionCopy(
       date: "",
       size: "",
       author: { name: "" },
-      tombstone: version.tombstone,
+      tombstone: fileTombstoneText(
+        t,
+        version,
+        { locale, now: readAt, timeZone },
+        number,
+      ),
       href: address,
     };
   }
@@ -140,11 +154,14 @@ function versionCopy(
     basis: 1,
     date: formats(locale, timeZone).date(version.created_at, readAt),
     size: formats(locale).size(version.size),
-    author: {
-      ...spaceActor(author.name),
-      name: agentName(t, author.name, author.for, reader),
-      harness: author.vendor?.name,
-    },
+    author:
+      author.kind === "person"
+        ? { ...spaceActor(author.name), agent: false }
+        : {
+            ...spaceActor(author.name),
+            name: agentName(t, author.name, author.for, reader),
+            harness: author.vendor?.name,
+          },
     state: version.state,
     scanned: version.scanned,
     href: address,
@@ -192,12 +209,14 @@ export function FileClient({
   filePath,
   fileId,
   version,
+  notKept,
   ...props
 }: {
   path: string;
   filePath: string;
   fileId?: string;
   version?: string;
+  notKept?: string;
   scene: FileScene;
   webBase: string;
   namespaceId: string;
@@ -208,12 +227,37 @@ export function FileClient({
   timeZone: string;
   layout: "page" | "panel";
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const currentPath = usePathname();
   const selector = fileVersionParam(useSearchParams());
+  const [landed, setLanded] = useState<{ path: string; version: string }>();
+  if (
+    currentPath === path &&
+    selector?.success &&
+    notKept !== undefined &&
+    selector.data === notKept
+  ) {
+    if (landed?.path !== path || landed.version !== notKept)
+      setLanded({ path, version: notKept });
+  } else if (
+    landed &&
+    (landed.path !== path ||
+      currentPath !== path ||
+      !selector?.success ||
+      (selector.data !== undefined && selector.data !== landed.version))
+  ) {
+    setLanded(undefined);
+  }
+  const missing =
+    notKept ?? (landed?.path === path ? landed.version : undefined);
   const { panelOpen } = useSpacePanelKept();
   const active =
     (props.layout === "page" && panelOpen) ||
-    (currentPath === path && selector?.success && selector.data === version);
+    (currentPath === path &&
+      selector?.success &&
+      (selector.data === version ||
+        (missing !== undefined && selector.data === missing)));
   const { scene, webBase, readAt } = props;
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-detail`);
   url.search = new URLSearchParams({
@@ -233,6 +277,33 @@ export function FileClient({
       >;
     },
   );
+  const asked =
+    (detail?.kind === "open" ? detail.notKept : undefined) ?? missing;
+  useEffect(() => {
+    if (
+      !active ||
+      currentPath !== path ||
+      missing === undefined ||
+      !selector?.success ||
+      selector.data !== missing
+    )
+      return;
+    // Next installs its history patch after child effects on a document load.
+    const timer = window.setTimeout(() => {
+      const address = new URL(window.location.href);
+      if (
+        address.pathname !== path ||
+        address.searchParams.get("v") !== missing
+      )
+        return;
+      address.searchParams.delete("v");
+      // Next skips router updates when its own history state is passed back.
+      window.history.replaceState(null, "", address.href);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [active, currentPath, path, missing, selector?.success, selector?.data]);
   if (!active) return null;
   if (detail === undefined)
     return props.layout === "panel" ? <FilePanelLoading /> : <FileLoading />;
@@ -241,7 +312,19 @@ export function FileClient({
       <FileUnavailable
         {...props}
         version={detail && "number" in detail ? String(detail.number) : version}
-        tombstone={detail?.tombstone}
+        tombstone={
+          detail?.tombstone !== undefined
+            ? fileTombstoneText(
+                t,
+                { ...detail, tombstone: detail.tombstone },
+                {
+                  locale,
+                  now: props.readAt,
+                  timeZone: props.timeZone,
+                },
+              )
+            : undefined
+        }
       />
     );
   }
@@ -253,6 +336,7 @@ export function FileClient({
       pin={matchedPin}
       file={detail.file}
       siblings={detail.siblings}
+      notKept={asked}
     />
   );
 }
@@ -269,6 +353,7 @@ function FileDetailView({
   readAt,
   timeZone,
   layout,
+  notKept,
 }: {
   scene: FileScene;
   webBase: string;
@@ -281,6 +366,7 @@ function FileDetailView({
   readAt: number;
   timeZone: string;
   layout: "page" | "panel";
+  notKept?: string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -320,14 +406,12 @@ function FileDetailView({
     ? sceneRouteHref(webBase, scene, "task", file.task.key)
     : undefined;
   const created = formats(locale, timeZone).date(file.created_at, readAt);
-  const actor = {
-    ...spaceActor(file.agent_name),
-    name: agentName(t, file.agent_name, file.agent_sponsor, reader),
-    harness: file.agent_vendor?.name,
-  };
+  const actor = fileActor(t, file, reader);
   const selected = file.versions.find(({ number }) => number === file.version);
   const sponsor =
-    selected && "author" in selected ? selected.author.for.name : undefined;
+    selected && "author" in selected && selected.author.kind === "agent"
+      ? selected.author.for.name
+      : undefined;
 
   const record: FileViewRecord = {
     id: file.id,
@@ -467,9 +551,34 @@ function FileDetailView({
     file.id,
     file.version,
   );
+  const missingVersion = file.versions.find(
+    ({ number }) => String(number) === notKept,
+  );
 
   return (
     <>
+      {notKept !== undefined && (
+        <Banner
+          tone="neutral"
+          titleElement="span"
+          icon={History}
+          title={t("web.files.fileClient.versionNotKept", { asked: notKept })}
+        >
+          {missingVersion && "tombstone" in missingVersion && (
+            <>
+              {fileTombstoneText(
+                t,
+                missingVersion,
+                { locale, now: readAt, timeZone },
+                missingVersion.number,
+              )}{" "}
+            </>
+          )}
+          {t("web.files.fileClient.readingCurrent", {
+            current: String(file.version),
+          })}
+        </Banner>
+      )}
       <FileView
         namespace={scene.namespace}
         spaceId={scene.spaceId}

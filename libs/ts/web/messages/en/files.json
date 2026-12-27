@@ -308,6 +308,8 @@
     "kindsByCount": "File kinds by count"
   },
   "fileClient": {
+    "versionNotKept": "v{asked} isn't kept.",
+    "readingCurrent": "You're reading v{current}, the current version.",
     "unavailableAction": "That change isn’t available here.",
     "link": "Link",
     "notScannedReason": "{brand} doesn’t extract text from this file, so it can’t check it for secrets.",

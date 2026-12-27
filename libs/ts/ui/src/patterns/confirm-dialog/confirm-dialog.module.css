@@ -96,12 +96,7 @@
   color: var(--color-on-surface);
 }
 
-.actions {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-xs);
+.content > .actions {
   margin-block-start: 6px;
 }
 
@@ -127,14 +122,21 @@
   transform: none;
 }
 
-.actions[data-stacked] {
-  flex-direction: column;
+.content > .actions[data-column] {
   margin-block-start: var(--space-md);
 }
 
-.actions[data-stacked] > button {
+.actions[data-column]:not([data-measuring]) {
+  flex-direction: column;
+}
+
+.actions[data-column] > button {
   min-block-size: var(--confirm-dialog-sheet-action-height);
   font: var(--type-label-button-touch);
+}
+
+.actions[data-column]:not([data-measuring]) > button {
+  inline-size: 100%;
 }
 
 .content:is(
@@ -502,6 +504,8 @@
 
 .content[data-layout="membership-departure"][data-presentation="sheet"]
   > .details {
+  /* The padding keeps focus rings unclipped; the margin keeps text level with the actions. */
+  margin-inline: calc(-1 * var(--space-3xs));
   padding: 0 var(--space-3xs);
   border: 0;
 }
@@ -553,7 +557,6 @@
   margin: 0;
   padding-block: var(--space-md) var(--space-sm);
   border: 0;
-  text-align: center;
   font: var(--type-headline-sm);
 }
 

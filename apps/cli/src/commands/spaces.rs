@@ -631,6 +631,13 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&["archive"])?;
+    // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
+    if store.agent.is_some() {
+        let answer = http
+            .authorized(&space.session, Method::POST, &path, Some(&json!({})))
+            .await?;
+        return Ok(Outcome::completion_with_body(answer, "Space archived."));
+    }
     let response = http
         .authorized_without_key(
             &space.session,

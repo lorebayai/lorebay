@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_database::RetentionRule;
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RunMode, every};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, Order, Query};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr};
 use uuid::Uuid;
@@ -84,15 +84,20 @@ impl Job for ExportRetentionJob {
 async fn sweep(context: &JobContext, kept: Duration) -> Result<()> {
     let database = context.database();
     while !context.is_stopping()
-        && context.step(database.write(remove_contents)).await? >= RETENTION_BATCH
+        && context
+            .step(database.write(async |tx| remove_contents(tx, context.clean_up_batch()).await))
+            .await?
+            >= context.clean_up_batch()
     {}
-    let remove = async |tx: &DatabaseTransaction| remove_exports(tx, kept).await;
-    while !context.is_stopping() && context.step(database.write(remove)).await? >= RETENTION_BATCH {
-    }
+    let remove =
+        async |tx: &DatabaseTransaction| remove_exports(tx, kept, context.clean_up_batch()).await;
+    while !context.is_stopping()
+        && context.step(database.write(remove)).await? >= context.clean_up_batch()
+    {}
     Ok(())
 }
 
-async fn remove_contents(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
+async fn remove_contents(tx: &DatabaseTransaction, limit: u64) -> Result<u64, DbErr> {
     use contents::Column as C;
     use export::Column as E;
     let now = live_database_now(tx).await?;
@@ -106,7 +111,7 @@ async fn remove_contents(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
         )
         .and_where(E::RetainUntil.lt(now.fixed_offset()))
         .order_by(E::RetainUntil, Order::Asc)
-        .limit(RETENTION_BATCH);
+        .limit(limit);
     if tx.get_database_backend() == DbBackend::Postgres {
         rows.lock_with_tables_behavior(
             LockType::Update,
@@ -142,7 +147,11 @@ async fn remove_contents(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
     Ok(rows.len() as u64)
 }
 
-async fn remove_exports(tx: &DatabaseTransaction, kept: Duration) -> Result<u64, DbErr> {
+async fn remove_exports(
+    tx: &DatabaseTransaction,
+    kept: Duration,
+    limit: u64,
+) -> Result<u64, DbErr> {
     use contents::Column as C;
     use export::Column as E;
     let cutoff = live_database_now(tx).await? - kept;
@@ -161,7 +170,7 @@ async fn remove_exports(tx: &DatabaseTransaction, kept: Duration) -> Result<u64,
             )
             .not(),
         )
-        .limit(RETENTION_BATCH);
+        .limit(limit);
     if tx.get_database_backend() == DbBackend::Postgres {
         parents.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
     }
