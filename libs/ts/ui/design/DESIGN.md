@@ -1213,6 +1213,12 @@ here.
 - **Cards.** A staged sheet: `surface-raised` with `shadow-sheet` and no
   border. When the whole card is a link, hover tints it `surface-hover`; the
   card never lifts.
+- **Phone rows.** A row on a phone has a title, one line under it and at
+  most one state, told in words or by a mark with a name. The whole row
+  opens the thing and holds no button; everything else is on the thing's
+  own page. A title may wrap, and the line may wrap at 320px or with large
+  text. A page's header puts its count under the title at full width, with
+  at most one visible action and a "…" menu.
 - **Tables and lists.** Framed table and list rows have an `outline-subtle`
   divider, tint on hover and take `primary-subtle` when selected. Table
   headers stay pinned while scrolling, with an `outline` divider below them.
@@ -1300,9 +1306,11 @@ here.
   Show up to three goals at S, five at M, and eight at L. On phones, show
   three in My goals and one in Goals. L adds eight weeks of health,
   aligned alongside the published goal rows from 860px of list width.
-  In Goals, M and L show the owner's avatar and first name. The empty
-  sheet reads “No goals” and adds the New goal action for people who
-  can create a goal.
+  In Goals, M and L show the owner's avatar and first name. On phones a
+  goal row is its title, what happened last and its health in a plain state
+  chip with a mark; the owner, checks passed and requests are on the goal's
+  page. The empty sheet reads “No goals” and adds the New goal action for
+  people who can create a goal.
 - **Agent spend.** Show the vendor spend that agents report. S pairs
   today's total and the report counts with word-size daily bars. M and L
   place the agents beside 14 daily bars, with an average line, dashed
@@ -1678,7 +1686,12 @@ here.
   shows what proof to look for and the latest finding in a sunken well,
   including any evidence link. The check action sits beside the state and
   opens the finding form independently of the disclosure. Viewers see why
-  they can only read checks.
+  they can only read checks. On a phone a check is a row with its CheckPip,
+  wording and one line saying what happened last. It opens the check as a
+  page with Back to the checks, holding the wording and line, what the
+  agent wrote, targets and readings, earlier findings, the proof to look
+  for, the check's number and, where the reader may record a finding, Check
+  this across the width.
 - **TargetReadings.** Draw a target check's readings on its current
   wording as a LineChart, placed by their dates. The target is a labeled
   line with its direction, such as "at most 120 ms", and the baseline a
