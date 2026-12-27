@@ -25,6 +25,7 @@ export type OrgOption = {
 
 export function OrgPick({
   label,
+  placeholder,
   hidden = false,
   value,
   onChange,
@@ -32,6 +33,7 @@ export function OrgPick({
   disabled = false,
 }: {
   label: string;
+  placeholder: string;
   hidden?: boolean;
   value: string;
   onChange: (value: string) => void;
@@ -43,7 +45,8 @@ export function OrgPick({
   return (
     <div className={styles.picker}>
       <Select
-        value={value}
+        value={value || null}
+        placeholder={placeholder}
         onValueChange={(next) => {
           if (next !== null) onChange(next);
         }}
