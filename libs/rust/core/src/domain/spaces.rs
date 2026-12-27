@@ -2158,6 +2158,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
         }
+        DeleteFile => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(CHANGE_ROLES))
+        }
         CreateExport => {
             caller.person()?;
             Ok(RepeatAccess::Export)
@@ -2247,7 +2251,6 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | CreateTenant
         | DeleteAccount
         | DeclineRequest
-        | DeleteFile
         | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredConsentHandOffs

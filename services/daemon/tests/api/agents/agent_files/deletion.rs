@@ -7,7 +7,7 @@ use crate::helpers::{
     DEVICE_A, Server, assert_problem, create_password_session_ok, list_page, login,
     namespace_space_path, request,
 };
-use crate::idempotency::replay;
+use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{SPACE, create, setup, space_member};
 
 fn file_path(file: &Value) -> String {
@@ -414,4 +414,34 @@ async fn revise_result(server: &Server, owner: &Value, agent: &Value, task: &Val
     )
     .await;
     assert_eq!(finished.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn demoted_lead_cannot_replay_file_deletion() {
+    let (server, owner, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Replayed deletion").await;
+    let file = store(&server, &agent, &task, "Report").await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let admin = login(&server, "bob").await;
+    let path = format!("{}/versions/1", file_path(&file));
+    let body = json!({"reason":"Outdated", "confirm":true});
+    let (_, key) = replay(
+        &server,
+        &admin,
+        (Method::DELETE, &path),
+        (body.clone(), None),
+        StatusCode::OK,
+    )
+    .await;
+    space_member(&server, &owner, Method::PATCH, "contributor").await;
+    assert_problem(
+        send(&server, &admin, (Method::DELETE, &path, &key), body).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    let tombstone = list_page(&server, &owner, &file_path(&file), &[("v", "1")]).await;
+    assert_eq!(tombstone["tombstone_values"]["by"], "bob");
+    assert_eq!(tombstone["tombstone_values"]["reason"], "Outdated");
+    server.stop().await;
 }
