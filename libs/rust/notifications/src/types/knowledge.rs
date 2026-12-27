@@ -60,8 +60,8 @@ pub(crate) fn is_erased(fields: &Fields) -> bool {
 enum Outcome {
     Approved,
     Declined,
-    OutOfDate,
     EntryRemoved,
+    OutOfDate,
 }
 
 /// Whose change it was: the reader's own, or their agent's, named where it can be read.
