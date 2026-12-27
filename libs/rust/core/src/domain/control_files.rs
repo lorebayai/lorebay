@@ -9,7 +9,8 @@ use super::control_operations::{
     ControlOperation, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space, parse,
 };
 use super::file_deletion::{
-    delete_file_version_locked, deletion_preview, deletion_reason, deletion_version,
+    FileVersionDeletePreview, delete_file_version_locked, deletion_preview, deletion_reason,
+    deletion_version,
 };
 use super::key::{KeyKind, format_key};
 use super::request_routing::lock_control_caller;
@@ -42,7 +43,7 @@ impl ControlOperation for DeleteFile {
 
     fn asks(&self, space: &str, _member: &str, arguments: &Value) -> String {
         format!(
-            "delete a file's version {} in {space}",
+            "deleting a file's version {} in {space}",
             arguments["version"]
         )
     }
@@ -64,31 +65,7 @@ impl ControlOperation for DeleteFile {
                 .ok_or(PersonRequestError::NotFound)?;
             let row = deletion_version(write.transaction(), &file, arguments.version).await?;
             let preview = deletion_preview(write, &row).await?;
-            let values: Vec<_> = vec![
-                ("Version", json!(preview.number)),
-                ("Size", json!(preview.size)),
-                ("Created", json!(preview.created_at)),
-                ("Checks", json!(preview.checks)),
-                ("Results", json!(preview.results)),
-                ("Pins", json!(preview.pins)),
-                ("Reason", json!(arguments.reason)),
-                (
-                    "Warning",
-                    json!(
-                        AgentFileError::DeleteConfirm(Box::new(preview))
-                            .message()
-                            .english()
-                    ),
-                ),
-            ]
-            .into_iter()
-            .map(|(name, value)| ApprovalValue {
-                name: name.into(),
-                value: value
-                    .as_str()
-                    .map_or_else(|| value.to_string(), str::to_owned),
-            })
-            .collect();
+            let values = deletion_approval_values(&arguments, preview);
             Ok(ResolvedAsk::builder()
                 .arguments(json!(arguments))
                 .prompt(
@@ -197,4 +174,65 @@ impl ControlOperation for DeleteFile {
 fn stored(row: &space_person_request::Model) -> Result<Arguments, PersonRequestError> {
     serde_json::from_value(row.arguments.clone().unwrap_or_default())
         .map_err(|error| anyhow::anyhow!(error).into())
+}
+
+fn deletion_references(items: &[Value], fields: &[&str]) -> String {
+    if items.is_empty() {
+        return "None".into();
+    }
+    items
+        .iter()
+        .map(|item| {
+            fields
+                .iter()
+                .map(|field| {
+                    item[*field]
+                        .as_str()
+                        .map_or_else(|| item[*field].to_string(), str::to_owned)
+                })
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn deletion_approval_values(
+    arguments: &Arguments,
+    preview: FileVersionDeletePreview,
+) -> Vec<ApprovalValue> {
+    vec![
+        ("Version", json!(preview.number)),
+        ("Size", json!(preview.size)),
+        ("Created", json!(preview.created_at)),
+        (
+            "Checks",
+            json!(deletion_references(&preview.checks, &["goal", "check"])),
+        ),
+        (
+            "Results",
+            json!(deletion_references(&preview.results, &["task", "version"])),
+        ),
+        (
+            "Pins",
+            json!(deletion_references(&preview.pins, &["place"])),
+        ),
+        ("Reason", json!(arguments.reason)),
+        (
+            "Warning",
+            json!(
+                AgentFileError::DeleteConfirm(Box::new(preview))
+                    .message()
+                    .english()
+            ),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, value)| ApprovalValue {
+        name: name.into(),
+        value: value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned),
+    })
+    .collect()
 }

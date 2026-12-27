@@ -694,11 +694,41 @@ fn deletion_preview_output(preview: Value, mode: OutputMode) -> Value {
                     item["number"],
                     item["size"],
                     display_time(&item["created_at"]),
-                    item["checks"],
-                    item["results"],
-                    item["pins"]
+                    deletion_references(
+                        item["checks"].as_array().map_or(&[][..], Vec::as_slice),
+                        &["goal", "check"]
+                    ),
+                    deletion_references(
+                        item["results"].as_array().map_or(&[][..], Vec::as_slice),
+                        &["task", "version"]
+                    ),
+                    deletion_references(
+                        item["pins"].as_array().map_or(&[][..], Vec::as_slice),
+                        &["place"]
+                    )
                 ))
             })
             .collect(),
     )
+}
+
+fn deletion_references(items: &[Value], fields: &[&str]) -> String {
+    if items.is_empty() {
+        return "None".into();
+    }
+    items
+        .iter()
+        .map(|item| {
+            fields
+                .iter()
+                .map(|field| {
+                    item[*field]
+                        .as_str()
+                        .map_or_else(|| item[*field].to_string(), str::to_owned)
+                })
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
