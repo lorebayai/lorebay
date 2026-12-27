@@ -1,6 +1,10 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
+import {
+  fileTombstoneText,
+  type GoneFileFields,
+} from "@lorebay/ui/file-tombstone";
 
 import {
   SettingsSection,
@@ -104,20 +108,30 @@ type Found = Omit<Notice, "back"> & {
   moved?: boolean;
 };
 
-function fileNotice(
-  file: { key: string; title?: string; name: string } | { tombstone: string },
+async function fileNotice(
+  file: { key: string; title?: string; name: string } | GoneFileFields,
   space: string,
-): Found {
-  return "tombstone" in file
-    ? { change: serverChange(file.tombstone) }
-    : {
-        object: {
-          kind: "file",
-          key: file.key,
-          title: file.title ?? file.name,
-          space,
-        },
-      };
+): Promise<Found> {
+  if (!("tombstone" in file)) {
+    return {
+      object: {
+        kind: "file",
+        key: file.key,
+        title: file.title ?? file.name,
+        space,
+      },
+    };
+  }
+  const [t, locale, timeZone] = await Promise.all([
+    getTranslations(),
+    getLocale(),
+    readFrameTimeZone(),
+  ]);
+  return {
+    change: serverChange(
+      fileTombstoneText(t, file, { locale, timeZone, now: Date.now() }),
+    ),
+  };
 }
 
 function numberParam(query: URLSearchParams, name: string): number | undefined {

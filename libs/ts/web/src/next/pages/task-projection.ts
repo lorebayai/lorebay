@@ -1,4 +1,5 @@
 import { agentName } from "../../agent-name";
+import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
@@ -393,6 +394,8 @@ export interface TaskFileOptions {
     version?: number;
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
+  t?: Translate;
+  clock?: TaskClock;
 }
 
 export function taskFile(
@@ -491,11 +494,12 @@ function latestCheckpoint(
 function formatDeliverable(
   t: Translate,
   item: TaskResult["deliverables"][number],
+  clock?: TaskClock,
 ): string {
   if ("tombstone" in item)
     return t("web.tasks.taskPage.deliverableTombstone", {
       key: item.key,
-      tombstone: item.tombstone,
+      tombstone: clock ? fileTombstoneText(t, item, clock) : item.tombstone,
     });
   if (item.link)
     return t("web.tasks.taskPage.deliverableLink", {
@@ -564,12 +568,16 @@ function openNoteText(
 }
 
 /** The structured result rendered as Markdown, or its headline when only that is present. */
-function resultText(t: Translate, result: TaskResult | null) {
+function resultText(
+  t: Translate,
+  result: TaskResult | null,
+  clock?: TaskClock,
+) {
   if (!result) return undefined;
   const sections: string[] = [];
   if (result.deliverables.length > 0) {
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${result.deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${result.deliverables.map((item) => formatDeliverable(t, item, clock)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
@@ -609,18 +617,23 @@ function deliveredText(
   result: TaskResult,
   tabs: ReadonlySet<string>,
   placedNotes?: ReadonlySet<number>,
+  clock?: TaskClock,
 ) {
-  return resultText(t, {
-    ...result,
-    headline: null,
-    confidence: null,
-    deliverables: result.deliverables.filter(
-      (item) =>
-        ("link" in item && Boolean(item.link)) ||
-        (item.role !== "requested" && !("id" in item && tabs.has(item.id))),
-    ),
-    open: result.open.filter((_, index) => !placedNotes?.has(index)),
-  });
+  return resultText(
+    t,
+    {
+      ...result,
+      headline: null,
+      confidence: null,
+      deliverables: result.deliverables.filter(
+        (item) =>
+          ("link" in item && Boolean(item.link)) ||
+          (item.role !== "requested" && !("id" in item && tabs.has(item.id))),
+      ),
+      open: result.open.filter((_, index) => !placedNotes?.has(index)),
+    },
+    clock,
+  );
 }
 
 /** Where a task's linked records live; a record with no address is drawn without one. */
@@ -1190,7 +1203,11 @@ export function projectTask(
       comments: 0,
     };
     const resultFiles = completedResult
-      ? deliverableFiles(completedResult.deliverables, task, fileOptions)
+      ? deliverableFiles(completedResult.deliverables, task, {
+          ...fileOptions,
+          t,
+          clock,
+        })
       : [];
     // A result waiting for review opens on its file, not on a summary.
     const opensOnFile =
@@ -1226,6 +1243,7 @@ export function projectTask(
                   completedResult,
                   new Set(documents.map(({ id }) => id)),
                   placedNotes,
+                  clock,
                 ),
               }
             : {},
@@ -1332,7 +1350,7 @@ export function projectTask(
         : undefined,
     content: {
       ...taskContent(t, task, checkpoints, {
-        result: resultText(t, result),
+        result: resultText(t, result, clock),
         hrefs: linkHrefs,
         reader,
       }),
@@ -1428,6 +1446,10 @@ export function deliverableFiles(
   return deliverables.map((item) => {
     if ("tombstone" in item) {
       const link = item.role === "link";
+      const tombstone =
+        options.t && options.clock
+          ? fileTombstoneText(options.t, item, options.clock)
+          : item.tombstone;
       return {
         id: item.key,
         spaceId: task.space.id,
@@ -1441,9 +1463,9 @@ export function deliverableFiles(
             : item.role === "link"
               ? "links"
               : "support",
-        summary: item.tombstone,
+        summary: tombstone,
         preview: "none",
-        tombstone: item.tombstone,
+        tombstone,
       };
     }
     if ("link" in item && item.link) {

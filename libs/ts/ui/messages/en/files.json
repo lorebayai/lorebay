@@ -1,4 +1,22 @@
 {
+  "fileGone": {
+    "deleted": "File version deleted.",
+    "deletedAt": "deleted · {at}",
+    "deletedBy": "deleted by {by} · {at}",
+    "deletedVersion": "v{version} deleted",
+    "deletedVersionAt": "v{version} deleted · {at}",
+    "deletedVersionBy": "v{version} deleted by {by} · {at}",
+    "erased": "File version erased.",
+    "erasedAt": "erased · {at}",
+    "erasedVersion": "v{version} erased",
+    "erasedVersionAt": "v{version} erased · {at}",
+    "removed": "File version removed.",
+    "removedAt": "removed · {at}",
+    "removedBy": "removed by {by} · {at}",
+    "removedVersion": "v{version} removed",
+    "removedVersionAt": "v{version} removed · {at}",
+    "removedVersionBy": "v{version} removed by {by} · {at}"
+  },
   "storage": {
     "underOnePercent": "Under 1%",
     "limitConsequence": "At the limit, agents can't store new files. Links still work, and everything stays viewable."
