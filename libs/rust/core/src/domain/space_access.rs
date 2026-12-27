@@ -31,7 +31,11 @@ pub enum SpaceAccessError {
     #[error("{}", self.message().english())]
     AgentDeclined { agent: String, space: String },
     #[error("{}", self.message().english())]
-    AgentDisconnected { agent: String, space: String },
+    AgentDisconnected {
+        agent: String,
+        space: String,
+        removed_by: Option<String>,
+    },
     #[error("{}", self.message().english())]
     AgentJoinWaiting { detail: Message },
     #[error("{}", self.message().english())]
@@ -130,12 +134,11 @@ impl SpaceAccessError {
                 space,
                 reason,
             } => agent_join_withdrawn_words(text(agent), text(space), reason.as_ref()),
-            Self::AgentDisconnected { agent, space } => message!(
-                messages,
-                "agent-disconnected",
-                agent = text(agent),
-                space = text(space)
-            ),
+            Self::AgentDisconnected {
+                agent,
+                space,
+                removed_by,
+            } => agent_disconnected_words(text(agent), text(space), removed_by.as_ref().map(text)),
             Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
@@ -305,6 +308,24 @@ fn goal_edit_owner(goal: &str, owner: &str) -> Message {
         goal = Value::Text(goal.to_owned()),
         owner = Value::Text(owner.to_owned())
     )
+}
+
+fn agent_disconnected_words(agent: Value, space: Value, removed_by: Option<Value>) -> Message {
+    match removed_by {
+        Some(actor) => message!(
+            messages,
+            "agent-disconnected",
+            agent = agent,
+            space = space,
+            actor = actor
+        ),
+        None => message!(
+            messages,
+            "agent-disconnected-open",
+            agent = agent,
+            space = space
+        ),
+    }
 }
 
 fn agent_join_withdrawn_words(agent: Value, space: Value, reason: Option<&Message>) -> Message {
