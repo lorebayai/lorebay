@@ -19,7 +19,7 @@ import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { ProfileRowAction } from "../../profile-row-action";
 import { Notice } from "@lorebay/ui/notice";
-import { SettingsRow } from "@lorebay/ui/settings-row";
+import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { UserRound } from "lucide-react";
@@ -203,6 +203,7 @@ function ProfileContent({
     frame,
     exportHref: suppliedExportHref,
     deletionRefusal,
+    deletionRefusalOrgs,
     deletion,
     save,
     deleting,
@@ -304,7 +305,7 @@ function ProfileContent({
     if (!busy) props.onPanelChange(null);
   };
 
-  function follow(event: MouseEvent<HTMLAnchorElement>, href: string) {
+  function follow(event: MouseEvent<HTMLElement>, href: string) {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
@@ -338,7 +339,7 @@ function ProfileContent({
       <Button
         data-profile-edit={name}
         size="touch"
-        variant="secondary"
+        variant="ghost"
         className={className}
         aria-label={label === display ? undefined : label}
         aria-disabled={blocked || undefined}
@@ -485,12 +486,18 @@ function ProfileContent({
             </div>
             {editor("name")}
           </div>
-          <section
-            aria-label={t("web.account.profile.detailsLabel")}
+          <SettingsRows
             className={styles.rows}
+            render={
+              <section aria-label={t("web.account.profile.detailsLabel")} />
+            }
           >
             {visibleFields.map((field) => (
-              <div className={styles.record} key={field}>
+              <div
+                className={styles.record}
+                data-slot="settings-row-group"
+                key={field}
+              >
                 <SettingsRow
                   variant="profile"
                   label={fieldLabels[field]}
@@ -546,13 +553,26 @@ function ProfileContent({
               </div>
             ))}
             {exportHref && (
-              <div className={styles.record}>
+              <div className={styles.record} data-slot="settings-row-group">
                 <SettingsRow
                   variant="profile"
                   label={t("web.account.profile.export.label")}
                   value={t("web.account.profile.export.value")}
                   action={
-                    !offline && (
+                    !offline &&
+                    (compact ? (
+                      <Button
+                        size="touch"
+                        variant="ghost"
+                        className={styles.rowAction}
+                        render={<a href={exportHref} />}
+                        onClick={(event) => {
+                          follow(event, exportHref);
+                        }}
+                      >
+                        {t("web.account.profile.export.action")}
+                      </Button>
+                    ) : (
                       <Link
                         className={styles.rowAction}
                         href={exportHref}
@@ -562,13 +582,13 @@ function ProfileContent({
                       >
                         {t("web.account.profile.export.action")}
                       </Link>
-                    )
+                    ))
                   }
                 />
               </div>
             )}
             {canShowDeletion && (deletion || deletionRefusal) && (
-              <div className={styles.record}>
+              <div className={styles.record} data-slot="settings-row-group">
                 <SettingsRow
                   variant="profile"
                   label={t("web.account.profile.deleteRow.label")}
@@ -594,7 +614,7 @@ function ProfileContent({
                 />
               </div>
             )}
-          </section>
+          </SettingsRows>
           {!offline && (
             <div role="status" className={styles.saveMessage}>
               {save?.state === "saved"
@@ -620,8 +640,10 @@ function ProfileContent({
             includeWebhooks={hasWebhooks}
             exportHref={exportHref}
             onFollow={follow}
+            webBase={props.webBase}
             compact={compact}
             refusal={deletionRefusal}
+            refusalOrgs={deletionRefusalOrgs}
             error={offline ? offlineMessage : props.deleteError}
             deleting={deleting}
             onClose={close}

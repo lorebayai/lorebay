@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
+import { SettingsRows } from "@lorebay/ui/settings-row";
 import { Tray } from "@lorebay/ui/tray";
 
 import { ActionDialog } from "../../shell/dialog-parts";
@@ -35,7 +36,9 @@ export function ExportPanel({
     <>
       <Tray>
         <Card size="tight" className={css.rows}>
-          <ExportRowFrame row={row} compact={compact} />
+          <SettingsRows>
+            <ExportRowFrame row={row} compact={compact} />
+          </SettingsRows>
         </Card>
       </Tray>
       {dialog && (

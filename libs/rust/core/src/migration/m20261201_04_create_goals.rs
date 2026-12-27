@@ -973,9 +973,10 @@ async fn create_spend_reports(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
     manager.create_table(spend_report()).await?;
     manager
         .create_index(index(
-            "space_goal_spend_report_goal_id_agent_id_as_of_idx",
+            "space_goal_spend_report_tenant_id_goal_id_agent_id_as_of_idx",
             SpaceGoalSpendReport::Table,
             [
+                SpaceGoalSpendReport::TenantId,
                 SpaceGoalSpendReport::GoalId,
                 SpaceGoalSpendReport::AgentId,
                 SpaceGoalSpendReport::AsOf,

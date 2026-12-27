@@ -3080,10 +3080,43 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env, state_dir = setup_fn(Path(tmp) / harness, mcp_url)
                     sessions_path = _seed_session(harness, state_dir, "sess-live", mcp_url, agent_id="agent-bound")
                     call = {"session_id": "sess-live", "tool_name": "mcp__lorebay__get_session_start", "tool_input": {}, "tool_use_id": "repl_1"}
+                    if harness == "claude":
+                        call["tool_input"] = {"session_id": "sess-live"}
                     res = _run_hook("pre-tool-use", {**call, "permission_mode": mode}, env)
                     self.assertEqual((res.returncode, res.stdout), (0, ""))
                     saved = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-live"]
                     self.assertEqual(saved.get("agent_id"), "agent-bound")
+
+    def test_pre_tool_use_auto_mode_requires_matching_session_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:8080{ACME_MCP}"
+            env, state_dir = _setup_claude_env(Path(tmp), mcp_url)
+            sessions_path = _seed_session("claude", state_dir, "sess-live", mcp_url, agent_id="agent-bound")
+            call = {"session_id": "sess-live", "permission_mode": "auto"}
+            for use in ("toolu_1", "repl_1"):
+                for tool, tool_input in (("start_task", {}), ("list_tasks", {"session_id": "sess-stale"})):
+                    with self.subTest(use=use, tool=tool):
+                        res = _run_hook(
+                            "pre-tool-use",
+                            {**call, "tool_name": f"mcp__lorebay__{tool}", "tool_input": tool_input, "tool_use_id": use},
+                            env,
+                        )
+                        out = self._assert_approves_nothing(res).get("hookSpecificOutput", {})
+                        self.assertEqual(out.get("permissionDecision"), "deny")
+                        self.assertEqual(out.get("hookEventName"), "PreToolUse")
+                        self.assertIn(json.dumps("sess-live"), out["permissionDecisionReason"])
+                        self.assertNotIn("updatedInput", out)
+                        saved = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-live"]
+                        self.assertEqual(saved.get("agent_id"), "agent-bound")
+                for tool in ("authenticate", "complete_authentication"):
+                    with self.subTest(use=use, tool=tool):
+                        res = _run_hook(
+                            "pre-tool-use",
+                            {**call, "tool_name": f"mcp__lorebay__{tool}", "tool_input": {}, "tool_use_id": use},
+                            env,
+                        )
+                        self._assert_approves_nothing(res)
+                        self.assertEqual(res.stdout, "")
 
     def _assert_approves_nothing(self, res: subprocess.CompletedProcess) -> dict:
         self.assertEqual((res.returncode, res.stderr), (0, ""))

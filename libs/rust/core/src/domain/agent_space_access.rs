@@ -121,6 +121,7 @@ pub async fn archived_agent_refusal(
             SpaceAccessError::AgentDisconnected {
                 agent: member.agent_name.unwrap_or_default(),
                 space: space.name,
+                removed_by: member.removed_actor_name.filter(|_| member.return_needs_ok),
             }
             .message(),
         )

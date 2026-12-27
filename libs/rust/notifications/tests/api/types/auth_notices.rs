@@ -1322,13 +1322,36 @@ fn assert_agent_space_exits(
         .filter(|event| event.kind == "agent.removed_from_space")
         .collect();
     let expected = [
-        (direct_space, own, bob, "agent_removed", Some(sponsor)),
-        (direct_space, own, sponsor, "agent_removed", None),
-        (disconnect_space, own, sponsor, "agent_disconnected", None),
-        (disconnect_space, other, bob, "agent_disconnected", None),
+        (
+            direct_space,
+            own,
+            bob,
+            "agent_removed",
+            "active",
+            Some(sponsor),
+        ),
+        (direct_space, own, sponsor, "agent_removed", "pending", None),
+        (
+            disconnect_space,
+            own,
+            sponsor,
+            "agent_disconnected",
+            "active",
+            None,
+        ),
+        (
+            disconnect_space,
+            other,
+            bob,
+            "agent_disconnected",
+            "active",
+            None,
+        ),
     ];
     assert_eq!(exits.len(), expected.len());
-    for (event, (space, agent, actor, cause, recipient)) in exits.into_iter().zip(expected) {
+    for (event, (space, agent, actor, cause, before_state, recipient)) in
+        exits.into_iter().zip(expected)
+    {
         let record = event.refs.record.as_ref().context("departing agent")?;
         assert_eq!(record.kind, "agent");
         assert_eq!(record.id, agent);
@@ -1338,7 +1361,7 @@ fn assert_agent_space_exits(
             Some(actor)
         );
         assert_eq!(event.metadata["cause"], cause);
-        assert_eq!(event.metadata["before_state"], "active");
+        assert_eq!(event.metadata["before_state"], before_state);
         assert_eq!(event.recipients, recipient.as_slice());
     }
     Ok(())

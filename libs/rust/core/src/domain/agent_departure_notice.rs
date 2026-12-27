@@ -222,7 +222,14 @@ pub(crate) fn removed_member_error(
             "{sponsor} {action} {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
         ))
     } else {
-        SpaceAccessError::AgentDisconnected { agent, space }
+        SpaceAccessError::AgentDisconnected {
+            agent,
+            space,
+            removed_by: member
+                .removed_actor_name
+                .clone()
+                .filter(|_| member.return_needs_ok),
+        }
     }
 }
 
@@ -235,6 +242,13 @@ fn departure_sentence(row: &agent_departure_notice::Model) -> String {
         "sponsor_removed" => format!(
             "{sponsor} was removed from {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
         ),
+        "agent_removed" if row.actor_name.is_some() => SpaceAccessError::AgentDisconnected {
+            agent: agent.clone(),
+            space: space.clone(),
+            removed_by: row.actor_name.clone(),
+        }
+        .message()
+        .english(),
         _ => format!(
             "{} disconnected {agent} from {space}. To come back, paste its join prompt again.",
             row.actor_name.as_deref().unwrap_or(sponsor)
