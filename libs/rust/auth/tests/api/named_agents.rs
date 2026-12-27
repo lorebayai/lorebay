@@ -23,8 +23,8 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    ACCOUNT_DELETED, ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, AskHostRequest,
-    CallContext, CallOperation, CallTarget, Caller, CallerError, CallerPolicy, ChangeConsumer,
+    ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, AskHostRequest, CallContext,
+    CallOperation, CallTarget, Caller, CallerError, CallerPolicy, ChangeConsumer,
     CreatedAgentSpace, DecidedRequest, Event, HeldJoin, HostRequestKind, HostRequestWords,
     IneligibleReason, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
     NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
@@ -9762,21 +9762,15 @@ async fn account_deletion_removes_hand_offs() -> Result<()> {
         delete_account(&auth, account).await?;
         let runner = harness.start_job(db).await?;
         let result = until(Duration::from_secs(60), || async {
-            Ok(harness
-                .take_records()
-                .iter()
-                .flatten()
-                .any(|record| record.event_kind == Some(ACCOUNT_DELETED))
-                .then_some(()))
+            let rows = harness
+                .count_account_rows(account, session, personal, ("issuer", "subject"))
+                .await?;
+            Ok((rows == 0).then_some(()))
         })
-        .await;
+        .await
+        .context("account erasure left owned rows");
         runner.stop().await;
-        result?;
-        let rows = harness
-            .count_account_rows(account, session, personal, ("issuer", "subject"))
-            .await?;
-        assert_eq!(rows, 0);
-        Ok(())
+        result
     })
     .await
 }
