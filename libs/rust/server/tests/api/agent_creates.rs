@@ -221,7 +221,33 @@ async fn finish_task_suggests_plugin_once_after_codex_creates_space() {
 }
 
 #[tokio::test]
-async fn finish_task_suggests_plugin_after_codex_signs_in_again_before_work() {
+async fn finish_task_keeps_codex_offer_on_the_original_live_sign_in() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    let first = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &first, &prompt).await;
+    let task = start_codex_job(public, &first, &space, "Check the launch dates").await;
+
+    oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let result = finish_codex_task(public, &first, &task).await;
+    assert!(
+        result["structuredContent"]["plugin_suggestion"].is_object(),
+        "{result}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_suggests_plugin_after_codex_reconnects_before_work() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
@@ -231,20 +257,21 @@ async fn finish_task_suggests_plugin_after_codex_signs_in_again_before_work() {
     let alice = browser_session(internal, "alice").await;
     let prompt = codex_join_prompt(internal, &alice).await;
     oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
-    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
-    let joined = mcp_tool_call(
-        public,
-        &tool,
-        "join_space",
-        json!({
-            "name":"Codex","code":prompt["join_code"]
-        }),
+    let sign_ins = "/v1/namespaces/team/sign-ins";
+    let listed = json_call(internal, ("GET", sign_ins), &alice, Value::Null, 200).await;
+    let first = listed["items"][0]["id"].as_str().unwrap();
+    let disconnect = format!("{sign_ins}/{first}/disconnect");
+    json_call(
+        internal,
+        ("POST", &disconnect),
+        &alice,
+        json!({"confirm":true}),
+        200,
     )
     .await;
-    let joined = mounted_body(&joined, 200);
-    let space = &joined["result"]["structuredContent"]["space"]["id"];
-
-    let result = finish_codex_job(public, &tool, space, "Check the launch dates").await;
+    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &tool, &prompt).await;
+    let result = finish_codex_job(public, &tool, &space, "Check the launch dates").await;
     assert!(
         result["structuredContent"]["plugin_suggestion"].is_object(),
         "{result}"
@@ -253,6 +280,20 @@ async fn finish_task_suggests_plugin_after_codex_signs_in_again_before_work() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn join_codex_space(public: SocketAddr, tool: &str, prompt: &Value) -> Value {
+    let joined = mcp_tool_call(
+        public,
+        tool,
+        "join_space",
+        json!({
+            "name":"Codex","code":prompt["join_code"]
+        }),
+    )
+    .await;
+    let joined = mounted_body(&joined, 200);
+    joined["result"]["structuredContent"]["space"]["id"].clone()
 }
 
 async fn codex_join_prompt(internal: SocketAddr, alice: &str) -> Value {
@@ -270,10 +311,18 @@ async fn codex_join_prompt(internal: SocketAddr, alice: &str) -> Value {
 }
 
 async fn finish_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {
+    let task = start_codex_job(public, tool, space, title).await;
+    finish_codex_task(public, tool, &task).await
+}
+
+async fn start_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {
     let work = json!({"space_id":space,"title":title});
     let started = mcp_tool_call(public, tool, "start_task", work).await;
     let started = mounted_body(&started, 200);
-    let task = &started["result"]["structuredContent"]["task_id"];
+    started["result"]["structuredContent"]["task_id"].clone()
+}
+
+async fn finish_codex_task(public: SocketAddr, tool: &str, task: &Value) -> Value {
     let done = json!({"task_id":task,"state":"done","result":{"headline":"Check complete."}});
     let response = mcp_tool_call(public, tool, "finish_task", done).await;
     let response = mounted_body(&response, 200);
