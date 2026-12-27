@@ -365,7 +365,7 @@ pub(crate) struct ListedAgent {
     pub vendor: AgentVendor,
     pub spaces: Vec<AgentSpace>,
     pub private_spaces: u64,
-    /// The readable task shown in the roster for this status.
+    /// The task behind this status, including the failed task on Failed rows, when readable.
     #[schema(required = true)]
     pub current_task: Option<AgentTaskRef>,
     #[schema(required = true)]
@@ -2265,8 +2265,6 @@ fn build_listed_agent(
     .map(map_task_ref);
     let current_task = match status {
         AgentStatus::Failed => core.tasks.failed_task.as_ref(),
-        AgentStatus::Quiet => core.tasks.quiet_task.as_ref(),
-        AgentStatus::WaitingOn => core.tasks.waiting_task.as_ref(),
         _ => core.tasks.current.as_ref(),
     }
     .map(map_task_ref);

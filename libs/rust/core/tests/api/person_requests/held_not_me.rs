@@ -1,29 +1,34 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
-    ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
-    NewCheckpoint, NewKnowledgeEntry, NotMeRead, OfferTask, PageArgument, PageOptions,
-    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestSource,
-    PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline,
-    SpaceRole, TaskCancelCode, TaskCancelReason, TaskOutlineContent, TaskOutlineInput, TaskState,
-    TaskTarget, TaskTitle, VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint,
-    answer_request, approval_words, approve_person_request, approve_request, archive_space,
-    cancel_task, change_quiet_flags, claim_task, count_waiting_requests, create_knowledge_entry,
-    decline_request, delete_knowledge_entry, delete_task, list_agent_waiting_requests,
-    list_arrivals, list_waiting_requests, not_me_request, offer_task, read_knowledge_entry,
-    read_not_me_states, read_person_request, read_submitted_person_requests, read_task_by_id,
-    read_task_outline, record_request_pickup, reject_person_request, rule_knowledge,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    ActorChannel, AgentListFactsRequest, AskQuestion, Caller, CancelTaskInput, Event,
+    KnowledgeChanges, KnowledgeTarget, LibraryState, NewCheckpoint, NewKnowledgeEntry, NotMeRead,
+    OfferTask, PageArgument, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval,
+    RequestDecline, SpaceRole, TaskCancelCode, TaskCancelReason, TaskOutlineContent,
+    TaskOutlineInput, TaskState, TaskTarget, TaskTitle, VersionedKnowledgeTarget,
+    WaitingRequestFilters, add_checkpoint, answer_request, approval_words, approve_person_request,
+    approve_request, archive_space, ask_question, cancel_task, change_quiet_flags, claim_task,
+    count_waiting_requests, create_knowledge_entry, decline_request, delete_knowledge_entry,
+    delete_task, list_agent_waiting_requests, list_arrivals, list_waiting_requests,
+    load_agent_list_facts, not_me_request, offer_task, read_knowledge_entry, read_not_me_states,
+    read_person_request, read_submitted_person_requests, read_task_by_id, read_task_outline,
+    record_request_pickup, reject_person_request, rule_knowledge, submit_person_request,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, SPACE, change_space_member_role, new_task, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, change_space_member_role, new_task, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::control_changes::{self, ask_on, assert_resolved};
-use super::relays::{decision, setup};
+use super::relays::{decision, relay_state, setup};
 use super::{questions, writes};
+use crate::agent_file_stores::support::FixedClock;
 
 const QUOTE: &str = "Go East.";
 
@@ -291,6 +296,69 @@ async fn blocks_again(fixture: &Fixture) {
         waiting.state_changed_by.as_deref(),
         asked["resolution"]["by"]["name"].as_str()
     );
+}
+
+#[tokio::test]
+async fn reopened_question_does_not_displace_the_longer_wait() {
+    with_sqlite(async |fixture, _| longest_wait(fixture).await).await;
+    with_postgres(longest_wait).await;
+}
+
+async fn longest_wait(fixture: &Fixture) {
+    fixture.space().await;
+    let reviewer = member(fixture, "dana", SpaceRole::Contributor).await;
+    let reader = member(fixture, "lee", SpaceRole::Contributor).await;
+    let now = Utc::now();
+    let (state, relay) = relay_state(
+        fixture,
+        Gates {
+            clock: Some(Arc::new(FixedClock((now - Duration::minutes(3)).into()))),
+            ..Gates::default()
+        },
+    );
+    let ask = async |state: &LibraryState, to: &Caller, title: &str| {
+        let task = new_task(state, &fixture.agent, title).await;
+        let input: AskQuestion = serde_json::from_value(json!({
+            "task_id": task.task_id, "wait": true, "question": "Ready for review?", "to": to.person_id
+        })).unwrap();
+        let asked = state
+            .run_write(async |w| ask_question(w, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        (task.key, asked.request.details.id)
+    };
+    let (_, id) = ask(&state, &fixture.person, "Review the ledger").await;
+    relay_answer(&state, &relay, &id).await;
+    let relayed = Relayed {
+        state,
+        agent: relay,
+        web: web(&fixture.person),
+        decision: decision(fixture, &id).await,
+        id,
+    };
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock((now - Duration::minutes(2)).into()))),
+        ..Gates::default()
+    });
+    let (longer, _) = ask(&state, &reviewer, "Review the report").await;
+    hold(&relayed).await;
+    questions::set_pick_deadline(fixture, &relayed.id, now - Duration::minutes(1))
+        .await
+        .unwrap();
+
+    let agent = fixture.agent.agent_id().unwrap();
+    let request = AgentListFactsRequest {
+        agent_ids: vec![agent],
+        ..Default::default()
+    };
+    let (_, facts) = load_agent_list_facts(&fixture.state, &reader, async |_, _| {
+        Ok::<_, anyhow::Error>(((), request))
+    })
+    .await
+    .unwrap();
+    let status = &facts.agents[&agent];
+    assert_eq!(status.waiting_on_id.as_deref(), Some(reviewer.person_id()));
+    assert_eq!(status.tasks.current.as_ref().unwrap().key, longer);
 }
 
 #[tokio::test]

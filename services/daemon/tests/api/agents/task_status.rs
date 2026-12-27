@@ -57,6 +57,23 @@ async fn waiting_agent_names_its_longest_waiting_task() {
 }
 
 #[tokio::test]
+async fn waiting_on_you_names_the_request_task() {
+    let (server, alice, team, worker) = worker_in_team().await;
+    let task = tasks::create(&server, &worker, "team", "Review the ledger").await;
+    let reader = person_id_by_username(&server, &alice, "alice").await;
+    let path = format!("{}/requests/ask", namespace_space_path("team"));
+    let body = json!({"task_id": task["task_id"], "wait": true, "to": reader, "question": "Ready for review?"});
+    let asked = request(&server, &worker, Method::POST, &path, body).await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+    tasks::create(&server, &worker, "team", "Prepare the handoff").await;
+
+    let row = worker_row(&server, &alice, &[]).await;
+    assert_eq!(row["status"], "waiting_on_you");
+    assert_eq!(row["current_task"], task_ref(&team, &task));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn failed_agent_clears_when_its_sponsor_opens_the_task() {
     let (server, alice, _, worker) = worker_in_team().await;
     let task = tasks::create(&server, &worker, "team", "Build index").await;
