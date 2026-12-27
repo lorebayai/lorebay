@@ -195,7 +195,7 @@ export function KnowledgeColumn({
           <>
             <PathBar
               levels={levels}
-              count={entryCount(folder)}
+              count={facts ? undefined : entryCount(folder)}
               onStep={onStep}
             />
             {facts && <div className={styles.folderFacts}>{facts}</div>}

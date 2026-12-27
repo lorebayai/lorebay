@@ -214,6 +214,7 @@
 
 .folderFacts {
   padding: var(--space-sm) var(--space-md);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .limit[data-phone] {

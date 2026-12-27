@@ -31,6 +31,11 @@
   min-inline-size: 0;
 }
 
+/* Bars much taller than the number would push it away from its label's row. */
+.bars[data-variant="cover"] {
+  block-size: var(--space-control-sm);
+}
+
 .bars[data-variant="phone"] {
   block-size: var(--space-lg);
 }
@@ -39,18 +44,6 @@
   flex: none;
   inline-size: 82px;
   block-size: var(--space-xl);
-}
-
-@container knowledge-cover (width > 852px) {
-  .bars[data-variant="cover"] {
-    block-size: var(--space-target-touch);
-  }
-}
-
-@container knowledge-cover (width < 572px) {
-  .bars[data-variant="cover"] {
-    block-size: var(--space-control-sm);
-  }
 }
 
 @container knowledge-page (width <= 9rem) {
