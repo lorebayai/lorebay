@@ -1,7 +1,10 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import {
+  ConfirmDialog,
+  type ConfirmDialogProps,
+} from "@lorebay/ui/confirm-dialog";
 import { ConsequenceList } from "@lorebay/ui/consequence-list";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReactNode } from "react";
@@ -30,21 +33,23 @@ export function TakeBackDialog({
   phone,
   pending = false,
   confirmDisabled,
+  finalFocus,
   outcome,
   onConfirm,
   onClose,
   open = true,
   onOpenChangeComplete,
-}: Partial<ConfirmationPresence> & {
-  /** What taking the decision back undoes, one sentence each. */
-  effects: readonly string[];
-  phone: boolean;
-  pending?: boolean;
-  confirmDisabled?: boolean;
-  outcome?: WriteOutcome;
-  onConfirm: () => void;
-  onClose: () => void;
-}): ReactNode {
+}: Partial<ConfirmationPresence> &
+  Pick<ConfirmDialogProps, "finalFocus"> & {
+    /** What taking the decision back undoes, one sentence each. */
+    effects: readonly string[];
+    phone: boolean;
+    pending?: boolean;
+    confirmDisabled?: boolean;
+    outcome?: WriteOutcome;
+    onConfirm: () => void;
+    onClose: () => void;
+  }): ReactNode {
   const t = useTranslations();
   const occurrences = new Map<string, number>();
   return (
@@ -77,6 +82,7 @@ export function TakeBackDialog({
       cancelLabel={t("web.requests.notMe.cancel")}
       confirmDisabled={confirmDisabled}
       confirmLoading={pending}
+      finalFocus={finalFocus}
       onOpenChange={(next, details) => {
         if (next) return;
         if (pending) {

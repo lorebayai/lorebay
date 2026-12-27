@@ -213,6 +213,7 @@ type TakeBackSession = {
   effects: readonly string[];
   pending: boolean;
   confirmDisabled?: boolean;
+  closing?: boolean;
   outcome?: WriteOutcome;
 };
 
@@ -955,22 +956,16 @@ function KnowledgeWorkspace({
   const confirmationDraft: Draft | undefined =
     editor?.draft ?? historySelection?.draft ?? confirmationBaseDraft;
 
-  function focusConfirmTrigger(
-    kind: "publish" | "restore" | "not-me" | "review-not-me",
-  ) {
-    const takeBack = kind === "not-me" || kind === "review-not-me";
+  function focusConfirmTrigger(kind: "publish" | "restore" | "not-me") {
+    const takeBack = kind === "not-me";
     if (!takeBack && !inlineConfirmation) return;
     const selector = takeBack
       ? `button[data-confirm="${kind}"]:not(:disabled)`
       : `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`;
     requestAnimationFrame(() => {
-      const trigger = document.querySelector<HTMLButtonElement>(selector);
-      const target =
-        trigger ??
-        (kind === "review-not-me"
-          ? document.querySelector<HTMLElement>("[data-review-heading]")
-          : null);
-      target?.focus({ preventScroll: true });
+      document
+        .querySelector<HTMLButtonElement>(selector)
+        ?.focus({ preventScroll: true });
     });
   }
 
@@ -2131,17 +2126,34 @@ function KnowledgeWorkspace({
     <TakeBackDialog
       effects={takeBackDialog.effects}
       phone={phone}
+      open={!takeBackDialog.closing}
       pending={takeBackDialog.pending}
       confirmDisabled={takeBackDialog.confirmDisabled}
       outcome={takeBackDialog.outcome}
+      finalFocus={
+        takeBackDialog.inReview
+          ? () =>
+              (!takeBackDialog.confirmDisabled &&
+                document.querySelector<HTMLButtonElement>(
+                  'button[data-confirm="review-not-me"]:not(:disabled)',
+                )) ||
+              document.querySelector<HTMLElement>("[data-review-heading]")
+          : undefined
+      }
+      onOpenChangeComplete={(open) => {
+        if (!open)
+          setTakeBackDialog((state) => (state?.closing ? undefined : state));
+      }}
       onConfirm={() => {
         void confirmNotMe();
       }}
       onClose={() => {
+        if (takeBackDialog.inReview) {
+          setTakeBackDialog({ ...takeBackDialog, closing: true });
+          return;
+        }
         setTakeBackDialog(undefined);
-        focusConfirmTrigger(
-          takeBackDialog.inReview ? "review-not-me" : "not-me",
-        );
+        focusConfirmTrigger("not-me");
       }}
     />
   );
