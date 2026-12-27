@@ -8,11 +8,13 @@ use url::Url;
 use uuid::Uuid;
 
 use super::KnowledgeTarget;
+use super::knowledge::readable_entries;
 use super::knowledge_link_index::{
     ExternalLinkResolver, SpaceEntryIndex, TargetResolution, load_left_paths,
 };
 use super::knowledge_marks::bulk_resolve_targets;
 use crate::entity::space_knowledge as entry;
+use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository};
 use crate::{Caller, LibraryState};
 
 const BARE_TRIM: &[char] = &[
@@ -30,10 +32,10 @@ pub(super) enum LinkTarget {
     Short(String),
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct EntryLinkStats {
     pub broken: u64,
-    pub inbound: u64,
+    pub inbound: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +51,40 @@ struct ExtractedLinks {
     links: Vec<LinkTarget>,
 }
 
-/// Computes broken outbound counts and inbound link counts for all readable live entries.
+/// Finds the readable live entries in the same space that link to this entry.
+pub(super) async fn read_entry_backlinks(
+    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    context: &LinkContext,
+    id: Uuid,
+) -> anyhow::Result<Vec<Uuid>> {
+    let rows = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .live_in_space(context.tenant_id, context.space_id)
+        .await?;
+    let entries = readable_entries(state, tx, Some(caller), rows).await?;
+    let pairs: Vec<_> = entries
+        .iter()
+        .filter(|row| row.id != id)
+        .filter_map(|row| Some((row.id, row.latest_version?)))
+        .collect();
+    let bodies = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .possible_link_bodies(context.tenant_id, &pairs)
+        .await?;
+    if bodies.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bodies = bodies
+        .iter()
+        .map(|(id, body)| (*id, body.as_str()))
+        .collect();
+    let mut stats = analyze_space_links((state, tx, caller), context, &entries, &bodies).await?;
+    Ok(stats.remove(&id).unwrap_or_default().inbound)
+}
+
+/// Computes broken outbound counts and inbound links for all readable live entries.
 pub(super) async fn analyze_space_links(
     (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
     context: &LinkContext,
@@ -67,9 +102,9 @@ pub(super) async fn analyze_space_links(
     let index = SpaceEntryIndex::from_entries(entries, local_left);
     let extracted: Vec<_> = entries
         .iter()
-        .map(|row| {
-            let body = bodies.get(&row.id).copied().unwrap_or_default();
-            (row.id, extract_links(body, context.web_base.as_ref()))
+        .filter_map(|row| {
+            let body = bodies.get(&row.id)?;
+            Some((row.id, extract_links(body, context.web_base.as_ref())))
         })
         .collect();
     let all_targets: Vec<_> = extracted
@@ -244,7 +279,7 @@ fn record_entry_links(
     }
     stats.entry(source_id).or_default().broken = broken;
     for target_id in inbound {
-        stats.entry(target_id).or_default().inbound += 1;
+        stats.entry(target_id).or_default().inbound.push(source_id);
     }
 }
 
