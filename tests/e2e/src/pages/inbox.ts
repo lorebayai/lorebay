@@ -61,7 +61,12 @@ export class InboxPage {
     for (let step = 0; step < 20; step += 1) {
       if (await target.isVisible()) break;
       await expect(showRest).toBeVisible();
-      await showRest.click();
+      try {
+        await showRest.click({ timeout: 1000 });
+      } catch {
+        if (await target.isVisible()) break;
+        throw new Error(`Neither Show the rest nor ${label} stayed visible`);
+      }
     }
     await expect(target).toBeVisible();
     await target.click();

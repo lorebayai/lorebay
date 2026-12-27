@@ -236,7 +236,12 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         await expect(showRest).toBeVisible();
         for (let step = 0; step < 20; step += 1) {
           if (await approve.isVisible()) break;
-          await showRest.click();
+          try {
+            await showRest.click({ timeout: 1000 });
+          } catch {
+            if (await approve.isVisible()) break;
+            throw new Error("Neither Show the rest nor Approve stayed visible");
+          }
         }
         await expect(approve).toBeVisible();
         await approve.click();
