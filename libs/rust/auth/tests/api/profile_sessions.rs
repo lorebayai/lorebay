@@ -503,6 +503,16 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
+        let cleared = auth_json(
+            auth,
+            (Method::PATCH, "/me/appearance"),
+            json!({"language": null}),
+            Some(bearer.expose()),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(cleared["language"], Value::Null);
+        assert_eq!(cleared["revision"], 2);
         let repeated = auth_json(
             auth,
             (Method::POST, "/me/sessions"),
@@ -520,7 +530,8 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
             StatusCode::OK,
         )
         .await?;
-        assert_eq!(after_repeat["revision"], 1);
+        assert_eq!(after_repeat["language"], Value::Null);
+        assert_eq!(after_repeat["revision"], 2);
         account.guard.finish().await
     })
     .await

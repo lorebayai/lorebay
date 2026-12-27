@@ -242,7 +242,7 @@ impl From<HostedSessionError> for AuthProblem {
     ),
     request_body(
         content = CreateSessionRequest,
-        description = "For method password, use anonymous authentication and supply login and password. For method recovery, supply only method and code; the response includes a recovery reference and the link deadline, and this session is never a fresh sign-in. For method hosted, supply the bearer token from the outside identity provider in Authorization, omit login and password, and optionally name the provider, which becomes the session's method. Every method accepts optional language and language_detected tags from the server's offered locales. Send only the fields for the selected method.",
+        description = "For method password, use anonymous authentication and supply login and password. For method recovery, supply method and code; the response includes a recovery reference and the link deadline, and this session is never a fresh sign-in. For method hosted, supply the bearer token from the outside identity provider in Authorization, omit login and password, and optionally name the provider, which becomes the session's method. Every method accepts optional language and language_detected tags from the server's offered locales. Send only the fields for the selected method and those optional language fields.",
     ),
     responses(
         (status = 200, description = "Existing hosted session. The response omits access_token, refresh_token, and expires_at.", body = CreateSessionResponse),
@@ -302,26 +302,16 @@ pub(crate) async fn create(
         request.language.as_ref(),
         request.language_detected.as_ref(),
     )?;
-    let parsed = ParsedSession {
-        request: &request,
-        languages,
-    };
-    dispatch_create(&state, &headers, &device, parsed, address).await
-}
-
-struct ParsedSession<'a> {
-    request: &'a SessionFields,
-    languages: SignInLanguages,
+    dispatch_create(&state, &headers, &device, (&request, languages), address).await
 }
 
 async fn dispatch_create(
     state: &AuthState,
     headers: &HeaderMap,
     device: &DeviceHeaders<'_>,
-    parsed: ParsedSession<'_>,
+    (request, languages): (&SessionFields, SignInLanguages),
     address: IpAddr,
 ) -> Result<Response, AuthProblem> {
-    let ParsedSession { request, languages } = parsed;
     match request.method.as_str() {
         RECOVERY_METHOD => create_recovery(state, device, request, languages).await,
         HOSTED_METHOD => create_hosted(state, headers, device, (request, languages), address).await,
@@ -355,7 +345,7 @@ async fn dispatch_create(
     }
 }
 
-pub(crate) fn parse_sign_in_languages(
+fn parse_sign_in_languages(
     state: &AuthState,
     language: Option<&Value>,
     detected: Option<&Value>,

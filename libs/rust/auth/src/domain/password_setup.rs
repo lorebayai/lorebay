@@ -12,9 +12,7 @@ use super::account::account_scoped_record;
 use super::password_change::{
     PasswordChangeError, ended_counts_of, password_refusal, session_refusal,
 };
-use super::session::{
-    SessionCreated, SessionError, SessionStart, SignInLanguages, write_session_and_device,
-};
+use super::session::{SessionCreated, SessionError, SessionStart, write_session_and_device};
 use super::write::{PreparedWrite, finish_write};
 use crate::account_store::EndedCounts;
 use crate::database_accounts::{PasswordSet, PreparedPassword, prepare_password, set_password_in};
@@ -34,8 +32,6 @@ pub(crate) struct PasswordSetup<'a> {
     pub code: Secret<String>,
     pub password: Secret<String>,
     pub device: DeviceHeaders<'a>,
-    #[builder(default)]
-    pub languages: SignInLanguages,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -65,14 +61,7 @@ pub(crate) async fn set_up_password(
         .map_err(password_refusal)?;
     let transaction = state.database.begin_write().await?;
     let link = (account_id, code_hash.as_str());
-    let result = set_in_write(
-        state,
-        &transaction,
-        link,
-        &prepared,
-        (&input.device, &input.languages),
-    )
-    .await;
+    let result = set_in_write(state, &transaction, link, &prepared, &input.device).await;
     finish_write(&state.library, transaction, result, "password setup").await
 }
 
@@ -136,7 +125,7 @@ async fn set_in_write(
     transaction: &DatabaseTransaction,
     (account_id, code_hash): (Uuid, &str),
     prepared: &PreparedPassword,
-    (device, languages): (&DeviceHeaders<'_>, &SignInLanguages),
+    device: &DeviceHeaders<'_>,
 ) -> Result<PreparedWrite<PasswordSetUp>, PasswordChangeError> {
     // The account is locked before its link, as giving a new link locks them.
     AccountRepository::builder()
@@ -171,7 +160,7 @@ async fn set_in_write(
         transaction,
         account_id,
         device,
-        SessionStart::builder().languages(languages.clone()).build(),
+        SessionStart::builder().build(),
     )
     .await
     .map_err(session_refusal)?;
