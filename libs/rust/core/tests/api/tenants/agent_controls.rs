@@ -1,3 +1,4 @@
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -1970,7 +1971,7 @@ async fn approve_viewer_return(fixture: &Fixture) -> Result<()> {
     let space = create_space_as_owner(
         state,
         owner,
-        NewSpace::new("Review".into(), None)?.agent_joining(false, SpaceRole::Viewer)?,
+        NewSpace::new("Review".into(), None)?.agent_joining(false, SpaceRole::Contributor)?,
     )
     .await?;
     fixture.join_agent(agent, &space.id).await;
@@ -1979,14 +1980,14 @@ async fn approve_viewer_return(fixture: &Fixture) -> Result<()> {
     transaction.commit().await?;
     remove_agent(state, owner, &space.id, agent.agent()?, true).await?;
     assert!(read_space(state, agent, &space.id).await.is_err());
-    let defaults = SpaceChanges::new(None, None, None, None, Some(SpaceRole::Contributor))?;
+    let defaults = SpaceChanges::new(None, None, None, None, Some(SpaceRole::Viewer))?;
     state
         .run_write(async |write| change_space(write, owner, &space.id, defaults).await)
         .await?;
 
     let first = return_with_code(fixture, &space.id, &code).await?;
     assert_eq!(first.state, "pending");
-    assert_eq!(first.waiting_on, [owner.person_id.clone()]);
+    assert_eq!(first.waiting_on.as_slice(), from_ref(&owner.person_id));
     let first_request = first.request.context("return request")?;
     let repeated = return_with_code(fixture, &space.id, &code).await?;
     assert_eq!(repeated.request.as_deref(), Some(first_request.as_str()));
@@ -2001,7 +2002,15 @@ async fn approve_viewer_return(fixture: &Fixture) -> Result<()> {
     assert_eq!(retry.state, "pending");
     let retry_request = retry.request.context("retry request")?;
     assert_ne!(retry_request, first_request);
-    decide_agent_join(state, owner, &retry_request, true).await?;
+    remove_agent(state, owner, &space.id, agent.agent()?, true).await?;
+    let defaults = SpaceChanges::new(None, None, None, None, Some(SpaceRole::Contributor))?;
+    state
+        .run_write(async |write| change_space(write, owner, &space.id, defaults).await)
+        .await?;
+    let returning = return_with_code(fixture, &space.id, &code).await?;
+    assert_eq!(returning.state, "pending");
+    let return_request = returning.request.context("request after second removal")?;
+    decide_agent_join(state, owner, &return_request, true).await?;
     let returned = read_space(state, agent, &space.id).await?;
     assert_eq!(returned.role, SpaceRole::Viewer);
     Ok(())

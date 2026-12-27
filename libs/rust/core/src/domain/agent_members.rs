@@ -2810,7 +2810,7 @@ async fn save_agent_membership(
         session_start_due: Set(false),
         context_revision: Set(None),
         role: Set(role.as_str().into()),
-        // Keep the last admitted role as the ceiling until a return succeeds.
+        // A lower role proposed for a return doesn't replace the removal's ceiling.
         own_role: Set(
             returning.map_or_else(|| role.as_str().into(), |member| member.own_role.clone())
         ),

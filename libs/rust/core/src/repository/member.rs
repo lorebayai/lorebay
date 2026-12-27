@@ -257,7 +257,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .finally(Expr::value(actor))
             .into()
         };
-        Entity::update_many()
+        let mut update = Entity::update_many()
             .col_expr(Column::State, Expr::value("removed"))
             .col_expr(Column::SessionStartDue, Expr::value(false))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
@@ -279,9 +279,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(Column::AgentId.is_not_null())
-            .filter(Column::State.is_in(["active", "pending"]))
-            .exec(self.connection)
-            .await?;
+            .filter(Column::State.is_in(["active", "pending"]));
+        if return_needs_ok {
+            update = update.col_expr(Column::OwnRole, Expr::col(Column::Role));
+        }
+        update.exec(self.connection).await?;
         Ok(())
     }
 
