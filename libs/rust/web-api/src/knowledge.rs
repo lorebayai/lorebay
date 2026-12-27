@@ -272,7 +272,7 @@ pub(crate) struct KnowledgeEntryResponse {
     #[schema(required = true)]
     removed: Option<KnowledgeRemovalResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    #[schema(value_type = Option<Vec<String>>, nullable = false)]
     linked_from: Option<Vec<Uuid>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
