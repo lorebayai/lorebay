@@ -10,8 +10,8 @@ use lorebay_core::{
     ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation, AskQuestion,
     AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, IfNoAnswer,
     NotMeRequestInput, OfferTask, PersonRequest, PersonRequestError, PersonRequestStatus,
-    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
-    WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
+    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, StoredReason, TargetKind,
+    Write, WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
     approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
     check_archive_asker, control_wait, decline_request, decline_request_in_namespace, offer_task,
     read_person_request, read_person_request_by_id, read_person_request_in_namespace, read_space,
@@ -911,8 +911,13 @@ async fn finish_action<S: WebApiState>(
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
     if withdrawn_by(operation, &request) {
-        let reason = request.details.reason.unwrap_or_default();
-        return Err(PersonRequestError::Withdrawn(reason.into()).into());
+        let details = request.details;
+        let catalogs = &state.library().settings().catalogs;
+        let reason = match (details.reason_code, details.reason_values) {
+            (Some(code), Some(Value::Object(values))) => catalogs.stored(&code, &values),
+            _ => StoredReason::Words(details.reason.unwrap_or_default()).message(catalogs),
+        };
+        return Err(PersonRequestError::Withdrawn(reason).into());
     }
     if status == StatusCode::ACCEPTED {
         let wait = control_wait(state.library(), caller, &request).await?;

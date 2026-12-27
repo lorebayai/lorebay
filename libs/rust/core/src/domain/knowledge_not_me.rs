@@ -20,7 +20,8 @@ use super::person_requests::{PreparedBatch, new_parent, persist_batches, person_
 use super::request_arrivals::queue_taken_back;
 use super::request_ask::invalid;
 use super::request_not_me::{
-    check_reopened_waiter, decision_noun, not_me_space, reopen_parent, reopened_proposal,
+    check_reopened_waiter, decision_noun, not_me_space, preview_matches, reopen_parent,
+    reopened_proposal,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
 use super::short_links::{LinkKind, reserve_link_token};
@@ -56,6 +57,9 @@ pub struct NotMeKnowledgeInput {
     #[serde(default)]
     #[builder(default = None)]
     pub quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub preview: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -123,11 +127,15 @@ pub async fn not_me_knowledge(
         (input.quote.is_some(), RelayAct::TakeBack),
     )
     .await?;
+    let preview = vec![take_back_preview(write, caller, &context).await?];
+    let noun = decision_noun("knowledge", Some("approve_request"));
     if !input.confirm {
-        return Err(PersonRequestError::ConfirmRequired {
-            noun: decision_noun("knowledge", Some("approve_request")),
-            preview: vec![take_back_preview(write, caller, &context).await?],
-        });
+        return Err(PersonRequestError::ConfirmRequired { noun, preview });
+    }
+    if let Some(sent) = input.preview.as_deref()
+        && !preview_matches(write.handle().catalogs().offered(), &preview, sent)
+    {
+        return Err(PersonRequestError::PreviewChanged { noun, preview });
     }
     let words = relay_words(
         write,

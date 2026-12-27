@@ -272,11 +272,21 @@ async fn call_get_link_opens_links_from_task_file_and_entry_answers() {
     );
 
     let file_link = uploaded["short_link"].as_str().unwrap();
-    let got_file = open(&format!("{file_link}?v=1")).await;
-    assert_eq!(
-        (&got_file["kind"], &got_file["id"], &got_file["version"]),
-        (&json!("file"), &uploaded["id"], &json!(1))
-    );
+    for (version, notice) in [
+        (1, Value::Null),
+        (
+            9,
+            json!("v9 isn't kept. You're reading v1, the current version."),
+        ),
+    ] {
+        let got_file = open(&format!("{file_link}?v={version}")).await;
+        assert_eq!(
+            (&got_file["kind"], &got_file["id"], &got_file["version"]),
+            (&json!("file"), &uploaded["id"], &json!(version))
+        );
+        assert_eq!(got_file["latest_version"], 1);
+        assert_eq!(got_file["notice"], notice);
+    }
 
     let entry_link = entry["short_link"].as_str().unwrap();
     let got_entry = open(&format!("{entry_link}?r=1")).await;
@@ -355,6 +365,20 @@ async fn call_get_link_opens_and_reopens_slash_file() {
     )
     .await;
     assert_eq!(again["id"], uploaded["id"]);
+    let current = call(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": format!("{file_url}?v=9")}),
+    )
+    .await;
+    assert_eq!(current["id"], uploaded["id"]);
+    assert_eq!(current["version"], 9);
+    assert_eq!(current["latest_version"], 1);
+    assert_eq!(
+        current["notice"],
+        "v9 isn't kept. You're reading v1, the current version."
+    );
     server.stop().await;
 }
 

@@ -273,6 +273,7 @@ pub(super) enum SpaceKnowledgeVersion {
     Path,
     PathKey,
     PersonRequestId,
+    RestoredFrom,
     Rule,
     Summary,
     Table,
@@ -1230,4 +1231,23 @@ pub(super) enum SpaceTaskKnowledge {
     Table,
     TaskId,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalSpendReport {
+    AgentId,
+    Amount,
+    AsOf,
+    Basis,
+    CheckpointId,
+    CreatedAt,
+    GoalId,
+    Id,
+    RoundId,
+    SpaceId,
+    SponsorPersonId,
+    Table,
+    TenantId,
+    Unit,
+    UnitKey,
 }

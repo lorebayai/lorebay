@@ -1156,6 +1156,8 @@ fn projection_people(
         .collect()
 }
 
+type ReasonFields = (Option<String>, Option<String>, Option<Value>);
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
@@ -1196,28 +1198,34 @@ impl RequestProjection<'_> {
     fn effective_reason(
         &self,
         row: &space_person_request::Model,
-    ) -> Result<Option<String>, PersonRequestError> {
-        if row.reason.is_some()
+    ) -> Result<ReasonFields, PersonRequestError> {
+        let reason = if row.reason.is_some()
             || row.reason_code.is_some()
             || row.take_option_id.is_none()
             || row.status != "withdrawn"
             || row.cause.as_deref() != Some("not_me")
         {
-            return Ok(StoredReason::request(row)
-                .map(|reason| reason.message(&self.settings.catalogs).english()));
-        }
-        let holder = row
-            .decided_by
-            .ok_or_else(|| anyhow::anyhow!("Offer withdrawal is missing its decider"))?;
-        let name = person_name(self.names, holder)?;
-        Ok(Some(
-            message!(
-                messages,
-                "core-offer-reason-not-me",
-                name = MessageValue::Text(name)
-            )
-            .english(),
-        ))
+            StoredReason::request(row)
+        } else {
+            let holder = row
+                .decided_by
+                .ok_or_else(|| anyhow::anyhow!("Offer withdrawal is missing its decider"))?;
+            let name = person_name(self.names, holder)?;
+            Some(StoredReason::coded(
+                "request_withdrawn.not_me",
+                message!(
+                    messages,
+                    "request-withdrawn-not-me",
+                    name = MessageValue::Text(name)
+                ),
+            ))
+        };
+        let (_, code, values) = reason
+            .as_ref()
+            .map(StoredReason::columns)
+            .unwrap_or_default();
+        let words = reason.map(|reason| reason.message(&self.settings.catalogs).english());
+        Ok((words, code, values))
     }
 
     fn parent(
@@ -1228,11 +1236,12 @@ impl RequestProjection<'_> {
         let history = self.history(row)?;
         let admission = self.join_admission(row);
         let may_decide = self.may_decide_join(admission.as_ref());
+        let (reason, reason_code, reason_values) = self.effective_reason(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
-            reason: self.effective_reason(row)?,
-            reason_code: row.reason_code.clone(),
-            reason_values: row.reason_values.clone(),
+            reason,
+            reason_code,
+            reason_values,
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,
@@ -1251,9 +1260,7 @@ impl RequestProjection<'_> {
             space: self.space_identity(row.space_id)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
-            due: row
-                .if_no_answer_at
-                .map(|at| ApiTime(at.with_timezone(&Utc))),
+            due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
             acknowledged: None,
             hand_offs: hand_offs(&history),
             held_space_detail: self.held_space_detail(row),

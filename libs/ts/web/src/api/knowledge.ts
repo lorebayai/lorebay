@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker } from "./requests";
+import { asker, notMe } from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -36,6 +36,14 @@ const versionKind = z.enum(["content", "deletion"]);
 
 const named = z.object({ id: z.string(), name: z.string() });
 
+const knowledgePutBack = z.object({
+  change: z.enum(["restored", "taken_back"]),
+  version: z.number().int().positive(),
+  by: named,
+  at: time,
+  line: z.string().optional(),
+});
+
 /** Who wrote a version, who approved it and how. */
 export const knowledgeProvenance = z.object({
   written_by: z
@@ -50,6 +58,8 @@ export const knowledgeProvenance = z.object({
   channel_code: z.string().nullable(),
   channel_values: z.record(z.string(), z.unknown()),
   mark: z.string().nullable(),
+  put_back: knowledgePutBack.optional(),
+  removed_by: named.optional(),
 });
 
 const knowledgeEntry = z.object({
@@ -68,12 +78,20 @@ const knowledgeEntry = z.object({
   removed: z.object({ by: named, at: time }).nullable().optional(),
 });
 
+const takenBackVersion = z.object({
+  version: z.number().int().positive(),
+  by: named,
+  line: z.string().optional(),
+});
+
 const historyVersion = z.object({
   rule: z.boolean(),
   version: z.number().int().positive(),
   kind: versionKind,
   provenance: knowledgeProvenance,
   request_key: z.string().nullable(),
+  not_me: notMe.nullable(),
+  taken_back: takenBackVersion.optional(),
 });
 
 const submitted = z.object({
@@ -386,6 +404,17 @@ export const dismissKnowledge = {
   path: targetWrites.dismiss_knowledge.path,
   input: targetWrites.dismiss_knowledge.input,
   answer: knowledgeDecisionResult,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const notMeKnowledge = {
+  method: "POST",
+  path: targetWrites.not_me_knowledge.path,
+  input: targetWrites.not_me_knowledge.input,
+  answer: z.looseObject({
+    outcome: z.literal("done"),
+    entry: knowledgeEntry,
+  }),
   ...meta,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 

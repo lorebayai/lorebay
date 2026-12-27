@@ -129,7 +129,7 @@ export function AddPeople({
   phone,
   current,
   candidates,
-  initialName,
+  name,
   initialId,
   searchLabel,
   availableRoles,
@@ -138,13 +138,15 @@ export function AddPeople({
   spaceId,
   addPeopleOutside,
   org,
+  readOnly,
+  onNameChange,
   onClose,
   onAdd,
 }: {
   phone: boolean;
   current: readonly RosterPerson[];
   candidates: readonly AddPersonCandidate[];
-  initialName?: string;
+  name: string;
   initialId?: string;
   searchLabel?: string;
   availableRoles: readonly SpaceRole[];
@@ -153,12 +155,13 @@ export function AddPeople({
   spaceId: string;
   addPeopleOutside?: AddPeopleFill;
   org: string;
+  readOnly: boolean;
+  onNameChange: (name: string) => void;
   onClose: () => void;
   onAdd: (person: AddPersonCandidate, role?: SpaceRole) => void;
 }) {
   const t = useTranslations();
   const form = useId();
-  const [name, setName] = useState(initialName ?? "");
   const [id, setId] = useState(initialId ?? "");
   const [role, setRole] = useState<SpaceRole>();
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
@@ -191,10 +194,10 @@ export function AddPeople({
   const roleLabel = t("web.spaceManage.addPeople.roleInSpace", {
     space: `\u2068${space}\u2069`,
   });
-  const outside = normalized && matched.length === 0 && !selected;
+  const outside = !readOnly && normalized && matched.length === 0 && !selected;
   const hasFill =
     typeof addPeopleOutside === "function" || filled(addPeopleOutside);
-  const canAdd = Boolean(selected && !already && effectiveRole);
+  const canAdd = !readOnly && Boolean(selected && !already && effectiveRole);
 
   const hostForm: AddPeopleForm = {
     text: name.trim(),
@@ -212,7 +215,7 @@ export function AddPeople({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || already || !effectiveRole) return;
+    if (readOnly || !selected || already || !effectiveRole) return;
     onAdd(selected, effectiveRole);
     onClose();
   }
@@ -259,8 +262,9 @@ export function AddPeople({
           <Input
             type="search"
             value={name}
+            readOnly={readOnly}
             onChange={(event) => {
-              setName(event.target.value);
+              onNameChange(event.target.value);
               setId("");
               setRole(undefined);
             }}

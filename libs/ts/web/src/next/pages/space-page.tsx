@@ -3,6 +3,7 @@ import "server-only";
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
+import { writesClosed } from "../../api/space-settings";
 import { routePath } from "../../routes";
 import { webAddress } from "../../server/address";
 import {
@@ -51,7 +52,7 @@ export async function readSpacePage(scope: {
       },
     ],
   };
-  return { namespace, space, navigation };
+  return { namespace, space, navigation, closed: writesClosed(space) };
 }
 
 type SpaceAddress = { id: string; slug: string };

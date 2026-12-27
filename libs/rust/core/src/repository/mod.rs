@@ -73,7 +73,9 @@ pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
     PublishedFolderEntryRow, folded_entry_name,
 };
-pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
+pub(crate) use knowledge_version::{
+    KnowledgeVersionMark, KnowledgeVersionRepository, KnowledgeVersionRow,
+};
 pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
@@ -335,6 +337,7 @@ mod goal_pursuit;
 mod goal_round;
 mod goal_round_decision;
 mod goal_round_found;
+mod goal_spend_report;
 pub(crate) use goal_check::GoalCheckRepository;
 pub(crate) use goal_finding::{CheckStanding, GoalFindingRepository};
 pub(crate) use goal_plan::GoalPlanRepository;
@@ -347,6 +350,7 @@ pub(crate) use goal_pursuit::GoalPursuitRepository;
 pub(crate) use goal_round::GoalRoundRepository;
 pub(crate) use goal_round_decision::GoalRoundDecisionRepository;
 pub(crate) use goal_round_found::GoalRoundFoundRepository;
+pub(crate) use goal_spend_report::GoalSpendReportRepository;
 
 mod goal_terms;
 pub(crate) use goal_terms::GoalTermsRepository;
