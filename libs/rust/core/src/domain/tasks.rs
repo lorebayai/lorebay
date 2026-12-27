@@ -7,6 +7,7 @@ use lorebay_messages::{Message, Value, message};
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Reference, Secret, SortKey, is_id_shaped, sha256_hex};
 use sea_orm::entity::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::SelectStatement;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -50,7 +51,7 @@ use super::task_links::{
     resolve_blockers,
 };
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
-use super::task_offers::latest_offers;
+use super::task_offers::latest_offer;
 use super::task_result_sections::ResultSection;
 use super::task_results::{
     checkpoint_results, delete_results_for_task, filter_task_files, hydrate_task_results,
@@ -2610,9 +2611,7 @@ async fn read_full_task(
         .effective_open_for_tasks(&[task.id], db_now)
         .await?;
     let open_result = open_result_for_done(tx, &task).await?;
-    let latest_offer = latest_offers(tx, from_ref(&task), db_now)
-        .await?
-        .remove(&task.id);
+    let latest_offer = latest_offer(tx, &task, db_now).await?;
     let refs = FullTaskRequestRefs::builder()
         .holding(holding.as_slice())
         .open_result(open_result.as_ref())
@@ -3419,7 +3418,7 @@ pub(super) fn listing_filter<'a>(
     filters: &'a TaskFilters,
     (person_id, goal): (Option<&'a str>, Option<GoalFilter>),
     caller: &'a Caller,
-    excluded: &'a [Uuid],
+    excluded: Option<&'a SelectStatement>,
 ) -> Result<TaskListFilter<'a>, TaskError> {
     let own_agent_id = (filters.own && caller.is_agent())
         .then(|| caller.agent())

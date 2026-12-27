@@ -11,8 +11,8 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
-    RelationTrait, Select, Set,
+    FromQueryResult, JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    Select, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -174,8 +174,8 @@ pub(crate) struct TaskListFilter<'a> {
     pub keyword: Option<&'a str>,
     #[builder(default = None)]
     pub goal: Option<GoalFilter>,
-    #[builder(default = &[])]
-    pub excluded: &'a [Uuid],
+    #[builder(default = None)]
+    pub excluded: Option<&'a SelectStatement>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -239,35 +239,14 @@ impl TaskListFilter<'_> {
                 GoalFilter::None => Expr::val(false),
             });
         }
-        if !self.excluded.is_empty() {
-            condition = condition.add(Column::Id.is_not_in(self.excluded.iter().copied()));
+        if let Some(excluded) = self.excluded {
+            condition = condition.add(Column::Id.not_in_subquery(excluded.clone()));
         }
         condition
     }
 }
 
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
-    pub async fn planned_with_offers(
-        &self,
-        tenant: Uuid,
-        space: Uuid,
-    ) -> Result<Vec<Model>, DbErr> {
-        let offered = request::Entity::find()
-            .select_only()
-            .column(request::Column::FromTaskId)
-            .filter(request::Column::TenantId.eq(tenant))
-            .filter(request::Column::SpaceId.eq(space))
-            .filter(request::Column::TakeOptionId.is_not_null())
-            .into_query();
-        Entity::find()
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.eq(space))
-            .filter(Column::State.eq("planned"))
-            .filter(Column::Id.in_subquery(offered))
-            .all(self.connection)
-            .await
-    }
-
     fn query(&self) -> Select<Entity> {
         let mut query = Entity::find();
         if let Some(snapshot) = &self.snapshot {
@@ -1773,7 +1752,7 @@ mod tests {
             own_agent_id: None,
             keyword: Some("needle"),
             goal: None,
-            excluded: &[],
+            excluded: None,
         };
         for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
             let statement = Entity::find()

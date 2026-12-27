@@ -11,7 +11,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, UpdateMany,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,10 +20,10 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::folded_condition;
-use super::member::{readable_spaces_subquery, reader_active_spaces};
+use super::member::{active_writer_ids, readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
-    held_not_me_by, held_void_scope,
+    expired_holds, held_not_me_by, held_void_scope,
 };
 use super::space::addressable_space;
 use crate::StoredReason;
@@ -337,22 +337,57 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn latest_offers_for_tasks(
+    pub async fn latest_offer_for_task(
         &self,
         tenant_id: Uuid,
-        tasks: &[Uuid],
-    ) -> Result<Vec<Model>, DbErr> {
-        if tasks.is_empty() {
-            return Ok(Vec::new());
-        }
+        task_id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::FromTaskId.is_in(tasks.iter().copied()))
+            .filter(Column::FromTaskId.eq(task_id))
             .filter(Column::TakeOptionId.is_not_null())
-            .order_by_desc(Column::CreatedAt)
-            .order_by_desc(Column::Id)
+            .filter(Column::Number.is_not_null())
+            .order_by_desc(Column::Number)
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn offers_with_due_holds(
+        &self,
+        scope: (Uuid, Uuid, Uuid),
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let picks = PickDeadlines::default();
+        taken_offer_candidates(scope)
+            .filter(
+                Column::Status
+                    .eq("pending")
+                    .and(Column::Id.in_subquery(expired_holds(now, &picks, "pick")))
+                    .or(recorded_taken()
+                        .and(Column::Id.in_subquery(expired_holds(now, &picks, "not_me")))),
+            )
             .all(self.connection)
             .await
+    }
+
+    pub fn taken_offer_tasks(
+        &self,
+        scope: (Uuid, Uuid, Uuid),
+        (accepted, voided): (&[i64], &[i64]),
+    ) -> SelectStatement {
+        let backend = self.connection.get_database_backend();
+        let mut taken = recorded_taken();
+        if !voided.is_empty() {
+            taken = taken.and(Column::Number.not_in_subquery(offer_numbers(backend, voided)));
+        }
+        if !accepted.is_empty() {
+            taken = taken.or(Column::Number.in_subquery(offer_numbers(backend, accepted)));
+        }
+        taken_offer_candidates(scope)
+            .filter(taken)
+            .select_only()
+            .column(Column::FromTaskId)
+            .into_query()
     }
 
     pub async fn end_taken_offer(&self, id: Uuid, now: DateTimeWithTimeZone) -> Result<(), DbErr> {
@@ -1115,6 +1150,66 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         };
         found.try_get_by_index(0)
     }
+}
+
+fn taken_offer_candidates((tenant, space, reader): (Uuid, Uuid, Uuid)) -> sea_orm::Select<Entity> {
+    use space_task::Column as TaskColumn;
+
+    let latest = Query::select()
+        .expr(Expr::col(Column::Number).max())
+        .from(Entity)
+        .and_where(Column::TenantId.eq(tenant))
+        .and_where(Column::SpaceId.eq(space))
+        .and_where(Column::FromTaskId.is_not_null())
+        .and_where(Column::TakeOptionId.is_not_null())
+        .group_by_col(Column::FromTaskId)
+        .to_owned();
+    let planned = Query::select()
+        .expr(Expr::val(1))
+        .from(space_task::Entity)
+        .and_where(TaskColumn::TenantId.eq(tenant))
+        .and_where(TaskColumn::SpaceId.eq(space))
+        .and_where(
+            Expr::col((space_task::Entity, TaskColumn::Id)).equals((Entity, Column::FromTaskId)),
+        )
+        .and_where(TaskColumn::State.eq("planned"))
+        .and_where(
+            Expr::col((Entity, Column::CreatedAt))
+                .gte(Expr::col((space_task::Entity, TaskColumn::StateChangedAt))),
+        )
+        .to_owned();
+    Entity::find()
+        .filter(Column::TenantId.eq(tenant))
+        .filter(Column::SpaceId.eq(space))
+        .filter(Column::TakeOptionId.is_not_null())
+        .filter(Column::TakeEndedAt.is_null())
+        .filter(Column::WaitsOn.ne(reader))
+        .filter(Column::WaitsOn.in_subquery(active_writer_ids(tenant, space)))
+        .filter(Column::Number.in_subquery(latest))
+        .filter(Expr::exists(planned))
+}
+
+fn recorded_taken() -> Expr {
+    Column::Status
+        .eq("resolved")
+        .and(Expr::col(Column::ResolutionOptionId).equals(Column::TakeOptionId))
+}
+
+fn offer_numbers(backend: DbBackend, numbers: &[i64]) -> SelectStatement {
+    let function = if backend == DbBackend::Postgres {
+        "jsonb_array_elements_text"
+    } else {
+        "json_each"
+    };
+    let rows = Alias::new("offer_numbers");
+    // Share one bind across the list and its counts even when many held answers fall due.
+    Query::select()
+        .expr(Expr::col((rows.clone(), Alias::new("value"))).cast_as(Alias::new("bigint")))
+        .from_function(
+            Func::cust(Alias::new(function)).arg(Expr::val(serde_json::json!(numbers))),
+            rows,
+        )
+        .to_owned()
 }
 
 fn latest_achievements(goals: SimpleExpr) -> sea_orm::Select<Entity> {

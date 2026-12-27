@@ -18,7 +18,7 @@ use super::task_leases::{
     current_claim, current_flags, flag_event, reconcile_wait, renew, renew_lease_only,
     require_live_claim, settle_task_voids,
 };
-use super::task_offers::{latest_offers, taker};
+use super::task_offers::{latest_offer, taker};
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
 use crate::StoredReason;
@@ -156,10 +156,9 @@ async fn check_taken_offer(
     // Use the same clock that settles a held answer during offer withdrawal.
     let now = write.pick_now().await?;
     let tx = write.transaction();
-    let offers = latest_offers(tx, from_ref(task), now).await?;
-    let taken = offers
-        .get(&task.id)
-        .and_then(|offer| taker(offer).map(|person| (offer.id, person)));
+    let taken = latest_offer(tx, task, now)
+        .await?
+        .and_then(|offer| taker(&offer).map(|person| (offer.id, person)));
     let Some((offer, person)) = taken else {
         return Ok(());
     };

@@ -6,10 +6,10 @@ use lorebay_core::{
     ActorChannel, AskedRequest, Caller, CheckpointHeadline, CreatedTask, LibraryState,
     NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask, PersonRequestContent,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RelaySignIn, RelayVendor,
-    RequestAnswer, RequestWords, SpaceRole, TaskEnding, TaskFailureInput, TaskFilters,
-    TaskFinishInput, TaskGroup, TaskGroupQuery, TaskOffering, TaskReason, TaskSettings, TaskState,
+    RequestAnswer, RequestWords, SpaceRole, TaskEnding, TaskFailureInput, TaskFinishInput,
+    TaskGroup, TaskGroupQuery, TaskOffering, TaskReason, TaskSettings, TaskState, TaskTitle,
     add_checkpoint, add_space_member, answer_request, ask_question, claim_task, delete_task,
-    finish_task, list_task_groups, not_me_request, offer_task, read_person_request,
+    finish_task, list_task_groups, not_me_request, offer_task, plan_task, read_person_request,
     read_task_by_id, remove_agent, submit_person_request, take_over_task,
 };
 use lorebay_types::Secret;
@@ -17,9 +17,10 @@ use uuid::Uuid;
 
 use super::declined_duplicates::refused_state;
 use super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, new_task, org_member,
-    page, target, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, filters, new_task,
+    org_member, page, target, wait_for_events, with_postgres, with_sqlite,
 };
+use super::person_requests::backdate;
 use super::task_claims::StepClock;
 
 fn offer_input(task: &CreatedTask, to: &str, note: Option<&str>) -> OfferTask {
@@ -273,27 +274,22 @@ async fn taken_task(fixture: &Fixture) -> (Caller, CreatedTask) {
     (sam, task)
 }
 
+fn claimable_query() -> TaskGroupQuery {
+    let mut filters = filters(None);
+    filters.claimable = true;
+    TaskGroupQuery::builder()
+        .filters(filters)
+        .group(None)
+        .without_prompt(true)
+        .build()
+}
+
 #[tokio::test]
 async fn claim_of_taken_task_is_refused_for_other_person() {
     let run = async |fixture: &Fixture| {
         let (sam, task) = taken_task(fixture).await;
         let state = &fixture.state;
-        let query = TaskGroupQuery::builder()
-            .filters(
-                TaskFilters::builder()
-                    .person(None)
-                    .agent(None)
-                    .state(None)
-                    .own(false)
-                    .claimable(true)
-                    .keyword(None)
-                    .build(),
-            )
-            .group(None)
-            .without_prompt(true)
-            .build();
-
-        let listed = list_task_groups(state, &fixture.agent, SPACE, page(), query)
+        let listed = list_task_groups(state, &fixture.agent, SPACE, page(), claimable_query())
             .await
             .unwrap();
         assert!(listed.items.is_empty());
@@ -349,6 +345,64 @@ async fn claim_succeeds_when_new_offer_replaces_yes() {
             .await
             .unwrap();
         assert_eq!(claimed.task.state, TaskState::Working);
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn claim_refuses_when_slower_clock_writes_the_taken_reoffer() {
+    let run = async |fixture: &Fixture| {
+        fixture.space().await;
+        let (mut sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
+        sam.channel = Some(ActorChannel::Web);
+        let now = SystemTime::now();
+        let clock = Arc::new(StepClock::at(now));
+        let state_at = |clock: Arc<StepClock>| {
+            fixture.state_with(Gates {
+                clock: Some(clock),
+                ..Gates::default()
+            })
+        };
+        let fast = state_at(clock.clone());
+        let slow = state_at(Arc::new(StepClock::at(now - Duration::from_secs(2))));
+        let parent = new_task(&fast, &fixture.agent, "Dispatch").await;
+        let task = fast
+            .run_write(async |write| {
+                plan_task(
+                    write,
+                    &fixture.agent,
+                    SPACE,
+                    parent.task_id.expose(),
+                    TaskTitle::try_from("Confirm pickup".to_owned()).unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        clock.advance(2);
+        offer_as(&fast, &fixture.agent, &task, &sam_id).await;
+        let offered = offer_as(&slow, &fixture.person, &task, &sam_id).await;
+        let (take, _) = offer_option_ids(&offered);
+        let request = &offered.request.details.id;
+        let answer = RequestAnswer::builder()
+            .option(take)
+            .hold(Some(true))
+            .build();
+        fast.run_write(async |write| answer_request(write, &sam, SPACE, request, answer).await)
+            .await
+            .unwrap();
+        backdate(fixture, request).await.unwrap();
+
+        let listed = list_task_groups(&fast, &fixture.agent, SPACE, page(), claimable_query())
+            .await
+            .unwrap();
+        assert!(listed.items.is_empty());
+        let error = fast
+            .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "task.taken");
     };
     with_sqlite(async |fixture, _| run(fixture).await).await;
     with_postgres(run).await;

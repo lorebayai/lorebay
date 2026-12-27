@@ -1489,3 +1489,10 @@ fn active_people(tenant_id: Uuid, space_id: Uuid) -> Select<Entity> {
         .filter(space_person::Column::RemovedAt.is_null())
         .select_only()
 }
+
+pub(super) fn active_writer_ids(tenant: Uuid, space: Uuid) -> SelectStatement {
+    active_people(tenant, space)
+        .filter(Column::Role.ne("viewer"))
+        .column(Column::AccountId)
+        .into_query()
+}
