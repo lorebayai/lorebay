@@ -170,10 +170,7 @@ async fn relayed_goal_confirmation_emails_copy_with_goal_key() -> Result<()> {
         &format!("{path}/G-1/confirm"),
         json!({"revision": goal["revision"], "confirm": true, "quote": "Ship the launch plan"}),
     )
-    .await
-    .error_for_status()?
-    .json()
-    .await?;
+    .await;
     assert_eq!(relay_response(response).await?["say"], SAY);
     wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
         mail_contains(m, "G-1")
@@ -234,6 +231,40 @@ async fn relayed_knowledge_approval_emails_copy_while_request_stays_open() -> Re
     Ok(())
 }
 
+#[tokio::test]
+async fn relayed_verdict_without_request_omits_take_back_words() -> Result<()> {
+    let (server, _issuer, stub, juno, asked) = email_relay().await?;
+    let sam = login(&server, TEST_USERNAME).await;
+    let moss = authorized_agent(&server, &sam, "Moss").await;
+    let slug = asked["space"]["slug"].as_str().context("slug")?;
+    let task = create(&server, &juno, slug, "Refund batch").await;
+    let key = task["key"].as_str().context("task key")?;
+    request(
+        &server,
+        &juno,
+        Method::POST,
+        &format!("{}/tasks/{key}/finish", namespace_space_path(slug)),
+        json!({"state": "done", "review": false, "result": {"headline": "Refunds sent"}}),
+    )
+    .await
+    .error_for_status()?;
+    let answer = call(
+        &server,
+        &moss,
+        "accept_task",
+        json!({"task_id": task["task_id"], "version": 1, "quote": "Accept the refund batch"}),
+    )
+    .await;
+    assert_eq!(answer["say"], "Lorebay emails you a copy.");
+    let email = wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
+        mail_contains(m, key) && mail_contains(m, "Your acceptance was recorded.")
+    })
+    .await
+    .context("Sam's irreversible verdict copy")?;
+    ensure!(!mail_contains(&email, "Not me") && !mail_contains(&email, "Not you?"));
+    server.stop().await;
+    Ok(())
+}
 
 #[tokio::test]
 async fn own_answer_sends_reply_without_relayed_update_or_copy() -> Result<()> {
