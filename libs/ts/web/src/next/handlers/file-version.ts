@@ -1,13 +1,18 @@
+import type { GoneFileFields } from "@lorebay/ui/file-tombstone";
 import { WebApiError } from "../../server/caller";
-import { isDeletedVersion } from "./file-content";
+import { deletedVersionFields, isDeletedVersion } from "./file-content";
 
 export async function readFileVersion<T extends object>(
   read: (version?: string) => Promise<T>,
   version?: string,
-): Promise<{ file: T | { tombstone: string }; notKept?: string }> {
+): Promise<{ file: T | GoneFileFields; notKept?: string }> {
   const selected = async (v?: string) =>
     read(v).catch((error: unknown) => {
-      if (isDeletedVersion(error)) return { tombstone: error.detail ?? "" };
+      if (isDeletedVersion(error))
+        return {
+          ...deletedVersionFields(error),
+          tombstone: error.detail ?? "",
+        };
       throw error;
     });
   let missing: WebApiError | undefined;

@@ -391,10 +391,10 @@ fn push_file_versions(body: &Value, values: &mut Vec<Field>) {
         let versions = versions
             .iter()
             .map(|version| {
-                let status = version["tombstone"]
-                    .as_str()
-                    .or_else(|| version["state"].as_str())
-                    .unwrap_or_default();
+                if let Some(tombstone) = version["tombstone"].as_str() {
+                    return tombstone.to_owned();
+                }
+                let status = version["state"].as_str().unwrap_or_default();
                 let scan = if version["scanned"] == Value::Bool(false) {
                     " · Not scanned for secrets"
                 } else {

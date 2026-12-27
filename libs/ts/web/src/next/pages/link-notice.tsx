@@ -1,3 +1,7 @@
+import {
+  fileTombstoneText,
+  type GoneFileFields,
+} from "@lorebay/ui/file-tombstone";
 import type { DirectorySpace } from "@lorebay/ui/space-card";
 import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
@@ -118,31 +122,41 @@ async function fileNotice(
   }: {
     file:
       | { key: string; title?: string; name: string; version?: number }
-      | { tombstone: string };
+      | GoneFileFields;
     notKept?: string;
   },
   space: string,
 ): Promise<Found> {
+  if ("tombstone" in file) {
+    const [t, locale, timeZone] = await Promise.all([
+      getTranslations(),
+      getLocale(),
+      readFrameTimeZone(),
+    ]);
+    return {
+      change: serverChange(
+        fileTombstoneText(t, file, { locale, timeZone, now: Date.now() }),
+      ),
+    };
+  }
   const t = await getTranslations();
-  return "tombstone" in file
-    ? { change: serverChange(file.tombstone) }
-    : {
-        object: {
-          kind: "file",
-          key: file.key,
-          title: file.title ?? file.name,
-          space,
-        },
-        change:
-          notKept !== undefined && file.version !== undefined
-            ? serverChange(
-                t("web.account.linkChange.versionNotKept", {
-                  asked: notKept,
-                  current: String(file.version),
-                }),
-              )
-            : undefined,
-      };
+  return {
+    object: {
+      kind: "file",
+      key: file.key,
+      title: file.title ?? file.name,
+      space,
+    },
+    change:
+      notKept !== undefined && file.version !== undefined
+        ? serverChange(
+            t("web.account.linkChange.versionNotKept", {
+              asked: notKept,
+              current: String(file.version),
+            }),
+          )
+        : undefined,
+  };
 }
 
 function numberParam(query: URLSearchParams, name: string): number | undefined {
