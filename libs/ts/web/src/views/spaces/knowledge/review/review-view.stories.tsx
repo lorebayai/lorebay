@@ -251,8 +251,11 @@ export const ReviewRevised: Story = {
   name: "Review · changed since opened",
   async play({ canvasElement }) {
     const page = inPage(canvasElement);
-    const showRest = await page.findByRole("button", { name: "Show the rest" });
-    await expect(showRest).toBeEnabled();
+    const showRest = await page.findAllByRole("button", {
+      name: "Show the rest",
+    });
+    await expect(showRest.length).toBeGreaterThan(0);
+    for (const button of showRest) await expect(button).toBeEnabled();
     const details = await page.findByRole("button", { name: "Details" });
     details.scrollIntoView({ block: "center" });
     const approve = await page.findByRole("button", { name: "Approve" });
