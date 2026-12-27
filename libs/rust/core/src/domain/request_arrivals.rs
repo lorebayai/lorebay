@@ -122,6 +122,7 @@ pub(crate) struct NewArrival {
     pub task_id: Option<Uuid>,
     pub source_id: Option<Uuid>,
     pub actor_person_id: Option<Uuid>,
+    pub not_yet_reason: Option<String>,
     pub captured_target: Option<(Uuid, String)>,
     pub version: Option<i64>,
     pub created_at: DateTimeWithTimeZone,
@@ -144,6 +145,7 @@ impl NewArrival {
             task_id,
             source_id: Some(assignment_id),
             actor_person_id: None,
+            not_yet_reason: None,
             captured_target: None,
             version: None,
             created_at,
@@ -166,6 +168,7 @@ impl NewArrival {
             task_id,
             source_id,
             actor_person_id,
+            not_yet_reason: None,
             captured_target: None,
             version: None,
             created_at,
@@ -188,6 +191,7 @@ impl NewArrival {
             task_id: Some(task_id),
             source_id: None,
             actor_person_id,
+            not_yet_reason: None,
             captured_target: target_session,
             version: None,
             created_at,
@@ -222,6 +226,7 @@ impl NewArrival {
             task_id: Some(blocker_id),
             source_id: Some(task_id),
             actor_person_id: None,
+            not_yet_reason: None,
             captured_target: target_session,
             version: None,
             created_at,
@@ -244,6 +249,7 @@ impl NewArrival {
             task_id: Some(task_id),
             source_id: None,
             actor_person_id: Some(actor_person_id),
+            not_yet_reason: None,
             captured_target: None,
             version: Some(version),
             created_at,
@@ -266,6 +272,7 @@ impl NewArrival {
             task_id: Some(task_id),
             source_id: Some(goal_id),
             actor_person_id,
+            not_yet_reason: None,
             captured_target: target_session,
             version: Some(goal_version),
             created_at,
@@ -288,6 +295,7 @@ impl NewArrival {
             task_id: Some(task_id),
             source_id: Some(goal_id),
             actor_person_id,
+            not_yet_reason: None,
             captured_target: target_session,
             version: None,
             created_at,
@@ -311,22 +319,24 @@ impl NewArrival {
             task_id: None,
             source_id: Some(pursuit_id),
             actor_person_id: Some(actor_person_id),
+            not_yet_reason: None,
             captured_target: None,
             version: goal_version,
             created_at,
         }
     }
 
-    /// Tells the pursuing agent of a Not yet, whose reason lives on its request or goal.
+    /// Tells the pursuing agent of a Not yet, keeping a goal-backed reason with the notice.
     pub(super) fn goal_not_yet(
         pursuit: (Uuid, Uuid),
-        (pursuit_id, request_id): (Uuid, Option<Uuid>),
+        (pursuit_id, request_id, reason): (Uuid, Option<Uuid>, String),
         actor_person_id: Uuid,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
         let source = (pursuit_id, None);
         Self {
             request_id,
+            not_yet_reason: request_id.is_none().then_some(reason),
             ..Self::pursuit_notice("goal_not_yet", pursuit, source, actor_person_id, created_at)
         }
     }
@@ -363,6 +373,7 @@ impl NewArrival {
             task_id: Some(task_id),
             source_id: None,
             actor_person_id: Some(actor_person_id),
+            not_yet_reason: None,
             captured_target: None,
             version: None,
             created_at,
@@ -386,6 +397,7 @@ impl NewArrival {
             task_id: Some(task_id),
             source_id: Some(plan_id),
             actor_person_id: Some(actor_person_id),
+            not_yet_reason: None,
             captured_target: target_session,
             version: None,
             created_at,
@@ -407,6 +419,7 @@ impl NewArrival {
             task_id: None,
             source_id: None,
             actor_person_id: None,
+            not_yet_reason: None,
             captured_target: None,
             version: None,
             created_at,
@@ -429,6 +442,7 @@ impl NewArrival {
             task_id,
             source_id: None,
             actor_person_id: None,
+            not_yet_reason: None,
             captured_target: None,
             version: None,
             created_at,
@@ -2054,6 +2068,7 @@ pub(crate) fn arrival_active_model(
         task_id: Set(item.task_id),
         source_id: Set(item.source_id),
         actor_person_id: Set(item.actor_person_id),
+        not_yet_reason: Set(item.not_yet_reason),
         route: Set(route.to_owned()),
         version: Set(item.version),
         target_sign_in_id: Set(sign_in),

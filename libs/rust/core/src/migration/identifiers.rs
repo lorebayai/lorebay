@@ -844,6 +844,7 @@ pub(super) enum AgentArrival {
     CreatedAt,
     Id,
     Kind,
+    NotYetReason,
     PersonId,
     RequestId,
     Route,

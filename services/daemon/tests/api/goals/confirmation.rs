@@ -4,6 +4,77 @@ use crate::requests::person_requests::helpers::body;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
 #[tokio::test]
+async fn unread_not_yet_keeps_reason_after_another_agents_answer() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    let path = format!("{GOALS}/G-1");
+    let goal = list_page(&server, &person, &path, &[]).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    answer_goal_not_yet(&server, &web, "First review for Research").await;
+    body(
+        request(
+            &server,
+            &person,
+            Method::POST,
+            &format!("{path}/release"),
+            json!({"reason":"Hand off to Ledger"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let second = server.authorize_agent("Ledger").await;
+    join_agent_in_space(
+        &server,
+        &person,
+        &second.tokens,
+        goal["space"]["id"].as_str().unwrap(),
+        "Ledger",
+    )
+    .await;
+    call(
+        &server,
+        &second.tokens,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    body(
+        request(&server, &person, Method::POST, &findings, pass).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    answer_goal_not_yet(&server, &web, "Second review for Ledger").await;
+    for (tokens, expected) in [
+        (&agent, "First review for Research"),
+        (&second.tokens, "Second review for Ledger"),
+    ] {
+        let read = call(&server, tokens, "get_goal", json!({"goal_id":goal["id"]})).await;
+        let notices: Vec<_> = read["arrived"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "goal_not_yet")
+            .collect();
+        assert_eq!(notices.len(), 1, "{read}");
+        assert!(notices[0].to_string().contains(expected), "{read}");
+    }
+    server.stop().await;
+}
+
+async fn answer_goal_not_yet(server: &Server, web: &Value, reason: &str) {
+    let response = web_post_with(
+        server,
+        web,
+        &format!("{GOALS}/G-1/not-yet"),
+        ("127.0.0.1", None, Some("web")),
+        json!({"reason":reason}),
+    )
+    .await;
+    body(response, StatusCode::OK).await;
+}
+
+#[tokio::test]
 async fn changed_evidence_invalidates_goal_confirmation_preview() {
     let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let (findings, mut pass) = claim_pass(&server, &person, &agent).await;

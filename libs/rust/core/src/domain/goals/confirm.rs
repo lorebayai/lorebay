@@ -232,7 +232,7 @@ async fn record_not_yet(
             write,
             caller,
             (ctx.goal, request),
-            (DEFERRED, Some(reason), RelayAct::NotYetGoal),
+            (DEFERRED, Some(reason.clone()), RelayAct::NotYetGoal),
             (relay, from_step_up_page),
         )
         .await?;
@@ -248,7 +248,7 @@ async fn record_not_yet(
         facts.not_yet_reason = Some(reason.clone());
         facts.not_yet_at = Some(at);
         facts.not_yet_by = Some(by);
-        active.not_yet_reason = Set(Some(reason));
+        active.not_yet_reason = Set(Some(reason.clone()));
         active.not_yet_at = Set(Some(at));
         active.not_yet_by = Set(Some(by));
         Some((facts, active))
@@ -271,7 +271,7 @@ async fn record_not_yet(
     } else {
         refresh_health(write, ctx.goal).await?
     };
-    tell_pursuer_not_yet(write, caller, (ctx.goal.id, request_id)).await?;
+    tell_pursuer_not_yet(write, caller, (ctx.goal.id, request_id, reason)).await?;
     Ok(updated)
 }
 
@@ -1321,7 +1321,7 @@ async fn refresh_health(
 async fn tell_pursuer_not_yet(
     write: &mut Write<'_>,
     caller: &Caller,
-    (goal, request): (Uuid, Option<Uuid>),
+    (goal, request, reason): (Uuid, Option<Uuid>, String),
 ) -> Result<(), GoalError> {
     let Some(pursuit) = latest_row(write, goal)
         .await?
@@ -1331,7 +1331,7 @@ async fn tell_pursuer_not_yet(
     };
     let arrival = NewArrival::goal_not_yet(
         (pursuit.space_id, pursuit.agent_id),
-        (pursuit.id, request),
+        (pursuit.id, request, reason),
         require_stored_id(caller.person_id())?,
         stored_time(write.now_millis()?)?,
     );

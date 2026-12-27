@@ -1479,11 +1479,16 @@ fn arrival() -> TableCreateStatement {
         .col(uuid_null(AgentArrival::TaskId))
         .col(uuid_null(AgentArrival::SourceId))
         .col(uuid_null(AgentArrival::ActorPersonId))
+        .col(text_null(AgentArrival::NotYetReason))
         .col(big_integer_null(AgentArrival::Version))
         .col(uuid_null(AgentArrival::TargetSignInId))
         .col(text_null(AgentArrival::TargetSessionKey))
         .col(boolean(AgentArrival::Acknowledged).default(false))
         .col(timestamp_with_time_zone(AgentArrival::CreatedAt))
+        .check((
+            "agent_arrival_not_yet_reason_check",
+            length(AgentArrival::NotYetReason).between(1, crate::TASK_REASON_MAX_CHARACTERS as i32),
+        ))
         .index(
             Index::create()
                 .name("agent_arrival_tenant_seq_key")
