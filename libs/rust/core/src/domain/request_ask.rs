@@ -514,7 +514,10 @@ pub async fn ask_control_operation(
 ) -> Result<AskedRequest, PersonRequestError> {
     caller.agent()?;
     if input.is_person_only() {
-        return refuse_person_only(write, caller, space.ok_or(PersonRequestError::NotFound)?).await;
+        return match space {
+            Some(space) => refuse_person_only(write, caller, space).await,
+            None => Err(CallerError::PersonRequired.into()),
+        };
     }
     let control = control_operations::asked(write.state().settings(), &input.operation)?;
     if control.in_space() != space.is_some() {
