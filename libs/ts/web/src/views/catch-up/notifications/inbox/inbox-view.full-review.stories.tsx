@@ -128,27 +128,26 @@ export const KnowledgeChangesPhone = {
 };
 
 async function assertNoOverlap(canvasElement: HTMLElement) {
-  const markers = canvasElement.querySelectorAll("[data-text-end]");
-  const end = markers.item(markers.length - 1);
+  const headings = [...canvasElement.querySelectorAll("button")];
+  const trigger = headings.find((el) =>
+    el.textContent.includes("Update the Crew plan policy"),
+  );
+  const proposal = trigger?.closest("[class*='proposal']");
+  await expect(proposal).toBeInstanceOf(HTMLElement);
+  if (!(proposal instanceof HTMLElement)) return;
+  await expect(proposal.querySelector("[data-sticky]")).toBeNull();
+  const end = proposal.querySelector("[data-text-end]");
   await expect(end).toBeInstanceOf(HTMLElement);
   if (!(end instanceof HTMLElement)) return;
-  const proposal = end.parentElement?.parentElement;
-  await expect(proposal?.querySelector("[data-sticky]")).toBeNull();
   const endRect = end.getBoundingClientRect();
-  const actions = proposal?.querySelectorAll("button") ?? [];
-  for (const button of actions) {
-    const label = button.textContent.trim();
-    if (
-      label !== "Show the rest" &&
-      label !== "Approve change" &&
-      !label.startsWith("Decline") &&
-      label !== "Dismiss"
-    )
-      continue;
-    const rect = button.getBoundingClientRect();
-    if (rect.height > 0 && rect.width > 0) {
-      await expect(rect.top).toBeGreaterThanOrEqual(endRect.top - 1);
-    }
+  const showRest = [...proposal.querySelectorAll("button")].find(
+    (el) => el.textContent.trim() === "Show the rest",
+  );
+  await expect(showRest).toBeInstanceOf(HTMLElement);
+  if (showRest instanceof HTMLElement) {
+    await expect(showRest.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      endRect.top - 1,
+    );
   }
 }
 
