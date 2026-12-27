@@ -1,0 +1,37 @@
+.end {
+  display: block;
+  inline-size: 100%;
+  block-size: var(--space-3xs);
+  min-block-size: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  pointer-events: auto;
+}
+
+.label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.end:focus-visible {
+  block-size: auto;
+  padding-block: var(--space-3xs);
+  padding-inline: var(--space-2xs);
+  border-radius: var(--radius-sm);
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.end:focus-visible .label {
+  position: static;
+  inline-size: auto;
+  block-size: auto;
+  overflow: visible;
+  clip-path: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

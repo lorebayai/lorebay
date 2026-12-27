@@ -9,6 +9,12 @@ import { FullScreenView } from "../../../patterns/full-screen-view";
 import { Button } from "../../../primitives/button";
 import { DialogFooter } from "../../../primitives/dialog";
 import { IconButton } from "../../../primitives/icon-button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  readFirstKey,
+  TextEnd,
+} from "../read-first";
 import { useStepUpPhone } from "./use-step-up-phone";
 import styles from "./step-up-gate.module.css";
 
@@ -63,11 +69,24 @@ export function StepUpDecision({
   }, [approved]);
 
   const close = <IconButton icon={X} label={labels.close} onClick={onClose} />;
+  const readKey = readFirstKey(
+    "step-up-decision",
+    title,
+    source,
+    approval.label,
+    facts.map((fact) => fact.label).join("\0"),
+  );
   const actions = !approved && (
     <>
-      <Button variant="primary" onClick={onApprove}>
+      <ReadFirstButton
+        textKey={readKey}
+        variant="primary"
+        onClick={() => {
+          if (isTextRead(readKey)) onApprove();
+        }}
+      >
         {phone ? approval.phoneLabel : approval.label}
-      </Button>
+      </ReadFirstButton>
       <Button onClick={onDecline}>{labels.decline}</Button>
     </>
   );
@@ -82,14 +101,17 @@ export function StepUpDecision({
       <p>{labels.closeTab}</p>
     </div>
   ) : (
-    <dl className={styles.facts}>
-      {facts.map(({ label, value }) => (
-        <div key={label} className={styles.fact}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className={styles.facts}>
+        {facts.map(({ label, value }) => (
+          <div key={label} className={styles.fact}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <TextEnd textKey={readKey} />
+    </>
   );
 
   if (phone) {
