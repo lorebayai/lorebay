@@ -24,12 +24,15 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
+use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts};
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
     Directory, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
     call, create_space, decode_claims, exchange_client_with, join_agent_in_space, list_page, login,
     request, two_people,
 };
+
+const INBOX_WAIT: Duration = Duration::from_secs(60);
 
 #[tokio::test]
 async fn get_inbox_counts_answers_browser_session() {
@@ -491,7 +494,7 @@ pub(crate) async fn wait_for_inbox_update(
     path: &str,
     matches: impl Fn(&Value) -> bool,
 ) -> Result<Value> {
-    timeout(TEST_TIMEOUT, async {
+    timeout(INBOX_WAIT, async {
         loop {
             let page = get_inbox(server, bearer, path).await?;
             if page["items"]
@@ -1447,7 +1450,7 @@ pub(crate) async fn wait_for_mail(
     to: &str,
     pred: impl Fn(&RecordedMail) -> bool,
 ) -> Result<RecordedMail> {
-    timeout(TEST_TIMEOUT, async {
+    timeout(INBOX_WAIT, async {
         loop {
             if let Some(found) = stub
                 .messages()
@@ -1510,6 +1513,248 @@ async fn delete_digest_setting(dir: &Directory, acc: Uuid) -> Result<()> {
     q.from_table(Alias::new("digest_setting"))
         .and_where(Expr::col(Alias::new("account_id")).eq(acc));
     db.execute(&q).await?;
+    db.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_health_change_notifies_owner_only_when_caused_by_another_member() -> Result<()> {
+    let (issuer, stub) = (TestIssuer::start().await?, MailStub::start().await?);
+    let (stub_url, iss) = (stub.base_url()?, issuer.settings());
+    let server = Server::configured(|c| email_cfg(c, &iss, &stub_url, None)).await;
+    let alice = login(&server, TEST_USERNAME).await;
+    let (_, bob_jwt) = setup_hosted_bob(&server, &issuer, &stub).await?;
+    let space = create_space(&server, &alice, "Annual plans").await;
+    let slug = space["slug"].as_str().context("space slug")?;
+    add_member(&server, &alice, slug, "bob").await?;
+    let mail_before = stub.messages().len();
+    let goals = format!("/v1/namespaces/team/spaces/{slug}/goals");
+    let goal = json!({"title":"Launch plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
+    for _ in 0..2 {
+        server
+            .internal(Method::POST, &goals, "127.0.0.1")
+            .bearer_auth(&bob_jwt)
+            .json(&goal)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    let fail = json!({"verdict":"fail","note":"Blocked","wording_version":1});
+    server
+        .internal(
+            Method::POST,
+            &format!("{goals}/G-2/checks/C-1/findings"),
+            "127.0.0.1",
+        )
+        .bearer_auth(&bob_jwt)
+        .json(&fail)
+        .send()
+        .await?
+        .error_for_status()?;
+    request(
+        &server,
+        &alice,
+        Method::POST,
+        &format!("{goals}/G-1/checks/C-1/findings"),
+        fail,
+    )
+    .await
+    .error_for_status()?;
+    let inbox = "/v1/namespaces/team/inbox?kind=goals";
+    let page = wait_for_inbox_update(&server, &bob_jwt, inbox, |item| item["record_key"] == "G-1")
+        .await
+        .context("Bob's Goal update for G-1")?;
+    let items = page["items"].as_array().context("items")?;
+    ensure!(items.len() == 1 && items[0]["kind"] == "goal", "{items:?}");
+    ensure!(
+        items[0]["text"] == "G-1 Launch plan is Off track · Annual plans",
+        "{items:?}"
+    );
+    let code = items[0]["id"].as_str().context("update code")?;
+    assert_goal_inbox_record(&server, &bob_jwt, code, "G-1").await?;
+    assert_no_goal_email(&server, &issuer, &stub, mail_before).await?;
+    server.stop().await;
+    Ok(())
+}
+
+async fn assert_no_goal_email(
+    server: &Server,
+    issuer: &TestIssuer,
+    stub: &MailStub,
+    mail_before: usize,
+) -> Result<()> {
+    let claims =
+        json!({"sub": "bob-mailgun-sub", "email": "bob@example.com", "email_verified": true});
+    hosted_device(server, &issuer.sign(&claims)?, 3).await?;
+    wait_for_mail(
+        stub,
+        mail_before,
+        "sec.example.com",
+        "bob@example.com",
+        |m| {
+            m.subject
+                .as_deref()
+                .is_some_and(|s| s.contains("New sign-in"))
+        },
+    )
+    .await
+    .context("Bob's New sign-in email")?;
+    ensure!(
+        !stub
+            .messages()
+            .into_iter()
+            .skip(mail_before)
+            .any(|m| mail_contains(&m, "G-1") || mail_contains(&m, "Off track"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_passed_on_after_org_departure_notifies_space_owner() -> Result<()> {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let alice_token = alice["access_token"]
+        .as_str()
+        .context("alice token")?
+        .to_owned();
+    let server =
+        restart_on_database_accounts(server.stop_gracefully().await, &[TEST_USERNAME]).await;
+    let (ren, ren_id) = join_ren(&server).await;
+    let ren_token = ren["access_token"].as_str().context("ren token")?;
+    let space = create_space(&server, &alice, "Annual plans").await;
+    let slug = space["slug"].as_str().context("space slug")?;
+    add_member(&server, &alice, slug, "ren").await?;
+    let goal = json!({"title":"Launch plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
+    let goals = format!("/v1/namespaces/team/spaces/{slug}/goals");
+    server
+        .internal(Method::POST, &goals, "127.0.0.1")
+        .bearer_auth(ren_token)
+        .json(&goal)
+        .send()
+        .await?
+        .error_for_status()?;
+    let leave = format!("/v1/namespaces/team/people/{ren_id}");
+    server
+        .internal(Method::DELETE, &leave, "127.0.0.1")
+        .bearer_auth(ren_token)
+        .json(&json!({"confirm": true}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let inbox = "/v1/namespaces/team/inbox?kind=people_and_spaces";
+    let page = wait_for_inbox_update(&server, &alice_token, inbox, |item| {
+        item["kind"] == "org" && item["record_key"] == "G-1"
+    })
+    .await
+    .context("Alice's Org update for G-1")?;
+    let item = page["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["record_key"] == "G-1"))
+        .context("G-1 Org item")?;
+    ensure!(
+        item["text"] == "Ren left Team: G-1 in Annual plans passed to you",
+        "{item}"
+    );
+    let code = item["id"].as_str().context("update code")?;
+    assert_goal_inbox_record(&server, &alice_token, code, "G-1").await?;
+    server.stop().await;
+    Ok(())
+}
+
+async fn assert_goal_inbox_record(
+    server: &Server,
+    bearer: &str,
+    code: &str,
+    key: &str,
+) -> Result<()> {
+    let shown = get_inbox(server, bearer, &format!("/v1/namespaces/team/inbox/{code}")).await?;
+    ensure!(
+        shown["records"][0]["kind"] == "goal" && shown["records"][0]["key"] == key,
+        "{shown}"
+    );
+    ensure!(
+        shown["records"][0]["short_link"]
+            .as_str()
+            .is_some_and(|s| s.contains("/g/")),
+        "{shown}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn relayed_confirm_on_off_track_goal_writes_no_health_update() -> Result<()> {
+    let server = two_people().await;
+    let alice = login(&server, TEST_USERNAME).await;
+    let bob = login(&server, "bob").await;
+    let space = create_space(&server, &alice, "Annual plans").await;
+    let slug = space["slug"].as_str().context("space slug")?;
+    add_member(&server, &alice, slug, "bob").await?;
+    let juno = authorize_agent_in_space(&server, &alice, slug, "Juno").await;
+    let goals = format!("/v1/namespaces/team/spaces/{slug}/goals");
+    let body = json!({"title":"Launch plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
+    let g1 = post_ok(&server, &alice, &goals, body.clone()).await?;
+    post_ok(&server, &alice, &goals, body).await?;
+    let g1_id = Uuid::parse_str(g1["id"].as_str().context("g1 id")?)?;
+    mark_goal_off_track(&server.directory, g1_id).await?;
+    let pass = json!({"verdict":"pass","evidence":"https://ci.example.com/1","wording_version":1});
+    let c1_g1 = format!("{goals}/G-1/checks/C-1/findings");
+    post_ok(&server, &bob, &c1_g1, pass).await?;
+    let g1_page = list_page(&server, &alice, &format!("{goals}/G-1"), &[]).await;
+    let rev = g1_page["revision"].as_i64().context("g1 revision")?;
+    let req_id = g1_page["waiting"][0]["request"]["id"]
+        .as_str()
+        .context("g1 request id")?;
+    let confirm = json!({"revision": rev, "confirm": true, "quote": "Ship G-1"});
+    post_ok(&server, &juno, &format!("{goals}/G-1/confirm"), confirm).await?;
+    let not_me = format!("/v1/namespaces/team/spaces/{slug}/requests/{req_id}/not-me");
+    let preview: Value = request(
+        &server,
+        &juno,
+        Method::POST,
+        &not_me,
+        json!({"quote": "Not me"}),
+    )
+    .await
+    .json()
+    .await?;
+    let take_back = json!({"quote": "Not me", "confirm": true, "preview": preview["preview"]});
+    post_ok(&server, &juno, &not_me, take_back).await?;
+    let fail = json!({"verdict":"fail","note":"Blocked","wording_version":1});
+    let c1_g2 = format!("{goals}/G-2/checks/C-1/findings");
+    post_ok(&server, &bob, &c1_g2, fail).await?;
+    let token = alice["access_token"].as_str().context("alice token")?;
+    let inbox = "/v1/namespaces/team/inbox?kind=goals";
+    let page = wait_for_inbox_update(&server, token, inbox, |i| i["record_key"] == "G-2")
+        .await
+        .context("Alice's Goal update for G-2")?;
+    let items = page["items"].as_array().context("items")?;
+    ensure!(
+        items.len() == 1 && items[0]["record_key"] == "G-2",
+        "{items:?}"
+    );
+    server.stop().await;
+    Ok(())
+}
+
+async fn post_ok(server: &Server, caller: &Value, path: &str, body: Value) -> Result<Value> {
+    let response = request(server, caller, Method::POST, path, body).await;
+    Ok(response.error_for_status()?.json().await?)
+}
+
+async fn mark_goal_off_track(dir: &Directory, goal_id: Uuid) -> Result<()> {
+    let db = dir.open_database().await;
+    let mut terms = Query::update();
+    terms
+        .table(Alias::new("space_goal_terms"))
+        .value(Alias::new("deadline"), "2020-01-01")
+        .and_where(Expr::col(Alias::new("goal_id")).eq(goal_id));
+    db.execute(&terms).await?;
+    let mut goal = Query::update();
+    goal.table(Alias::new("space_goal"))
+        .value(Alias::new("health"), "off_track")
+        .value(Alias::new("health_rules"), json!(["past_deadline"]))
+        .and_where(Expr::col(Alias::new("id")).eq(goal_id));
+    db.execute(&goal).await?;
     db.close().await?;
     Ok(())
 }

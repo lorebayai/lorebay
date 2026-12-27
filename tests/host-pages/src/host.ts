@@ -8,7 +8,10 @@ import {
 import { coreRoles, getConfig, ossAuth, ossSession } from "@lorebay/web/server";
 import { hostedAccountAuth } from "./hosted-account";
 import { secondStepAuth } from "./second-step";
-import { getConfig as getFixtureConfig } from "./server/config";
+import {
+  environment as fixtureEnvironment,
+  getConfig as getFixtureConfig,
+} from "./server/config";
 
 const messages = { directory: { title: "Directory" } };
 
@@ -20,6 +23,7 @@ declare global {
 
 export const host: Host = {
   brand: { name: "Lorebay" },
+  environment: fixtureEnvironment,
   locales: ["en"],
   messages: () => ({ fixture: messages }),
   get bases() {

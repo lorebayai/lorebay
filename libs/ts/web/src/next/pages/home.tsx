@@ -246,6 +246,7 @@ export default withAreas(
     "ui.homeOnlyWidgets",
     "ui.homeWidgets",
     "web.knowledge",
+    "web.requestReview",
     "requests",
     "ui.widgetPatterns",
     "ui.widgets",

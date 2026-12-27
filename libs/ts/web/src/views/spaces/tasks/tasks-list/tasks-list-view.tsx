@@ -22,6 +22,7 @@ import {
   useNamedOrderMotion,
 } from "../../../../shell/list-motion";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { useWebSettings } from "../../../../shell/web-settings";
 import {
   sceneRouteHref,
   sceneScopeKey,
@@ -337,9 +338,6 @@ const taskSorts = (t: Translate) => [
   { value: "newest", label: t("web.tasks.list.newest") },
   { value: "oldest", label: t("web.tasks.list.oldest") },
 ];
-// The most rows a group shows at once; past it the list needs search and counts.
-const pageRows = 20;
-
 function PresetMenu({
   phone,
   value,
@@ -604,6 +602,7 @@ function PagedRows({
   onNext?: () => void;
 }) {
   const t = useTranslations();
+  const pageRows = useWebSettings().lists.rows;
   const [request, setRequest] = useState({
     source: pageSource,
     query: queryKey,
@@ -616,7 +615,7 @@ function PagedRows({
   // Pages start where the last one ended: `rows` can hold fewer than the group has loaded.
   const starts = requested.filter((from) => !from || from < rows.length);
   const start = starts.at(-1) ?? 0;
-  const end = Math.min(start + 20, rows.length);
+  const end = Math.min(start + pageRows, rows.length);
   const count = Math.max(total ?? 0, rows.length);
   const nextLoaded = end < rows.length;
   function show(starts: number[]) {
@@ -635,7 +634,7 @@ function PagedRows({
   const content = (
     <>
       {rows.slice(start, end).map(row)}
-      {(count > 20 || more || starts.length > 1) && (
+      {(count > pageRows || more || starts.length > 1) && (
         <nav className={css.pager} aria-label={t("web.tasks.list.pager")}>
           <Button
             size={size}
@@ -684,10 +683,10 @@ function PagedRows({
       )}
     </>
   );
-  return reviewFold ? (
+  return reviewFold && Math.min(pageRows, rows.length) > 2 ? (
     <ReviewTaskFold
       defaultOpen={reviewFold.defaultOpen}
-      more={Math.max(0, count - 2)}
+      more={count - 2}
       oldestFirst={reviewFold.oldestFirst}
       onOpenChange={(open) => {
         if (!open) show([0]);
@@ -773,6 +772,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   } = props;
   const t = useTranslations();
   const format = useFormats();
+  const pageRows = useWebSettings().lists.rows;
   const sidePanel = props.presentation === "side-panel";
   const boardReleased = !served && isReleased("board", navigation.released);
   const mapReleased = !served && isReleased("goal_map", navigation.released);

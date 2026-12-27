@@ -819,6 +819,7 @@ export default async function LinkNoticePage() {
             "ui.diffView",
             "ui.goals",
             "web.requests",
+            "web.requestReview",
             "web.knowledge",
             "web.requestStepUp",
             "web.stepUp",

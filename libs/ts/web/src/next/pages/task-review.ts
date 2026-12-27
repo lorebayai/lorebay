@@ -21,6 +21,7 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { channelWords } from "../../views/spaces/requests/goal-outcome";
 import { taskAgent } from "./tasks-data";
 
 export function returnTagLabel(t: Translate, tag: TaskReturnTag): string {
@@ -152,7 +153,7 @@ export function mergeEarlierVerdicts(
       when: day(item.at, clock),
       at: item.at,
       words: item.words,
-      channel: item.channel,
+      channel: channelWords(t, item),
       relayQuote: item.relay?.quote ?? undefined,
       relayBy: item.relay?.sponsor.name,
       relayAttribution: item.relay?.attribution ?? undefined,
@@ -339,7 +340,7 @@ export function projectCompletedReview(
           : (reviewWords ?? t("web.tasks.taskReview.acceptedOn", { date: on })),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
-        verdictChannel: standing?.channel,
+        verdictChannel: standing && channelWords(t, standing),
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
@@ -393,7 +394,7 @@ export function projectCompletedReview(
           : [tagLabel, reviewWords, when].filter(Boolean).join(" · "),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
-        verdictChannel: standing?.channel,
+        verdictChannel: standing && channelWords(t, standing),
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
@@ -433,7 +434,7 @@ export function projectCompletedReview(
               .join(" · ")),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
-        verdictChannel: standing?.channel,
+        verdictChannel: standing && channelWords(t, standing),
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,

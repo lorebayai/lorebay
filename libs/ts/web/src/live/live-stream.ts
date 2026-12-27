@@ -4,9 +4,22 @@ import { useEffectEvent, useLayoutEffect } from "react";
 import { z } from "zod";
 
 import { hintKinds, type HintKind } from "../routes";
+import { useWebSettings } from "../shell/web-settings";
 import { latestNavigation } from "./navigation-start";
 import { firstRetryMs, nextRetryMs } from "./page-reads";
 import { liveStreamAddress, type LiveScope } from "./scope";
+
+// These kinds stay within the one-second page budget even when HINT_GAP is higher.
+const timeSensitiveHints = new Set<LiveHint["kind"]>([
+  "inbox",
+  "display",
+  "feed",
+  "access",
+  "members",
+  "scope_lost",
+  "resync",
+  "open",
+]);
 
 const eventScope = z.discriminatedUnion("scope", [
   z.object({ scope: z.enum(["person", "tenant", "space", "live_view"]) }),
@@ -59,13 +72,14 @@ function withReadAge(url: string): string {
   return `${url}&read_ms_ago=${String(Math.min(age, 2 ** 32 - 1))}`;
 }
 
-/** Observes the current scope and backs off from one to thirty seconds on reconnect. */
+/** Observes the current scope and backs off between the configured reconnect waits. */
 export function useLiveStream(
   scope: LiveScope,
   onHint: (hint: LiveHint) => void,
   basePath = "",
   reader?: string,
 ): void {
+  const hintGapMs = useWebSettings().live.hintGapMs;
   const address = scope.namespace ? basePath + liveStreamAddress(scope) : null;
   const deliver = useEffectEvent(onHint);
 
@@ -76,7 +90,7 @@ export function useLiveStream(
     const batches = new Map<LiveHint["kind"], HintBatch>();
     let source: EventSource | undefined;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    let delay = firstRetryMs;
+    let delay = firstRetryMs();
     let gap = false;
 
     function send(
@@ -100,10 +114,13 @@ export function useLiveStream(
         deliver({ kind, scopes });
       }
 
+      const gapMs = timeSensitiveHints.has(kind)
+        ? Math.min(hintGapMs, 1_000)
+        : hintGapMs;
       const remaining =
         batch.sentAt === undefined
           ? 0
-          : batch.sentAt + 1000 - performance.now();
+          : batch.sentAt + gapMs - performance.now();
       if (remaining > 0) batch.timer = setTimeout(flush, Math.ceil(remaining));
       else flush();
     }
@@ -130,7 +147,7 @@ export function useLiveStream(
       current.addEventListener("open", () => {
         if (source !== current) return;
         opened = true;
-        delay = firstRetryMs;
+        delay = firstRetryMs();
         if (gap) {
           gap = false;
           send("resync");
@@ -171,5 +188,5 @@ export function useLiveStream(
       clearTimeout(reconnectTimer);
       for (const { timer } of batches.values()) clearTimeout(timer);
     };
-  }, [address, reader]);
+  }, [address, hintGapMs, reader]);
 }

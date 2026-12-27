@@ -20,6 +20,7 @@ import library from "./library.json";
 import outlines from "./outlines.json";
 import people from "./people.json";
 import requestPages from "./request-pages.json";
+import requestReview from "./request-review.json";
 import requestStepUp from "./request-step-up.json";
 import requests from "./requests.json";
 import shell from "./shell.json";
@@ -54,6 +55,7 @@ export default {
   outlines,
   people,
   requestPages,
+  requestReview,
   requestStepUp,
   requests,
   shell,
