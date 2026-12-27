@@ -1,14 +1,14 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
     ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
-    SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome,
-    TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task, change_task,
-    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
-    goals_to_file_under, list_arrivals_with_news, list_directory_people, list_space_members,
-    list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
-    read_space, read_task_by_id, read_task_history, read_task_outline_text, read_task_verdict,
-    read_verified_item, resolve_result_passages, resolve_verified_item_id, return_task,
-    review_task, take_over_task, verify_task,
+    SpaceRoleCaps, TaskError, TaskGroups, TaskPluginOfferHint, TaskRead, TaskState, TaskTarget,
+    TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint,
+    cancel_task, change_task, claim_task, create_task, decline_task, decode_task_id,
+    encode_task_id, finish_task_transition, goals_to_file_under, list_arrivals_with_news,
+    list_directory_people, list_space_members, list_spaces_filtered, list_task_groups, plan_task,
+    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
+    read_task_outline_text, read_task_verdict, read_verified_item, resolve_result_passages,
+    resolve_verified_item_id, return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -36,7 +36,7 @@ mod personal_context;
 )]
 pub(super) async fn call(
     state: &LibraryState,
-    streams: &FileStreams,
+    (streams, offer_hint): (&FileStreams, Option<&TaskPluginOfferHint>),
     caller: &Caller,
     name: ToolName,
     arguments: Arguments,
@@ -56,8 +56,14 @@ pub(super) async fn call(
         }
         ToolName::ReleaseGoal => Box::pin(goals::release(state, caller, &arguments)).await,
         ToolName::AddFinding => Box::pin(goals::add_finding(state, caller, &arguments)).await,
+        ToolName::AddSpendReport => {
+            Box::pin(goals::add_spend_report(state, caller, &arguments)).await
+        }
         ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,
         ToolName::RevisePlan => Box::pin(goals::revise_plan(state, caller, &arguments)).await,
+        ToolName::ApproveGoal => Box::pin(goals::approve(state, caller, &arguments)).await,
+        ToolName::DeclineGoal => Box::pin(goals::decline(state, caller, &arguments)).await,
+        ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
         ToolName::NotYetGoal => Box::pin(goals::not_yet(state, caller, &arguments)).await,
         ToolName::ListSpaces => Box::pin(spaces(state, caller, &arguments)).await,
@@ -70,7 +76,9 @@ pub(super) async fn call(
         ToolName::StartTask => Box::pin(start(state, caller, &arguments)).await,
         ToolName::CreateTask => Box::pin(create(state, caller, &arguments)).await,
         ToolName::ChangeTask => Box::pin(change(state, streams, caller, &arguments)).await,
-        ToolName::FinishTask => Box::pin(finish(state, streams, caller, &arguments)).await,
+        ToolName::FinishTask => {
+            return Box::pin(finish(state, streams, caller, (&arguments, offer_hint))).await;
+        }
         ToolName::CancelTask => Box::pin(cancel(state, caller, &arguments)).await,
         ToolName::ClaimTask => return Box::pin(hold(state, caller, &arguments)).await,
         ToolName::ReviewTask => Box::pin(review(state, caller, &arguments)).await,
@@ -413,23 +421,38 @@ async fn finish(
     state: &LibraryState,
     streams: &FileStreams,
     caller: &Caller,
-    arguments: &Arguments,
-) -> Result<Value, ToolError> {
+    (arguments, offer_hint): (&Arguments, Option<&TaskPluginOfferHint>),
+) -> Result<CallToolResult, ToolError> {
     let mut input = arguments.finish_task()?;
     input.validate()?;
     let call = (arguments, WriteOperation::FinishTask);
     resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
-    let read = write_task(
-        state,
-        caller,
-        arguments,
-        WriteOperation::FinishTask,
-        async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-            finish_task(write, caller, target, input).await
-        },
-    )
-    .await?;
-    task_write_response(read)
+    let task_id = arguments.string("task_id")?;
+    let call = arguments.write_call(caller, WriteOperation::FinishTask, target(&task_id));
+    let (read, changed) = match write_once(state, call, async |write| {
+        let (read, changed) = Box::pin(finish_task_transition(
+            write,
+            caller,
+            target(&task_id),
+            input,
+        ))
+        .await?;
+        let id = task_record(read.read.task.task_id.expose())?;
+        Ok::<_, ToolError>(((read, changed), recorded(id)))
+    })
+    .await?
+    {
+        Written::First(result) => result,
+        Written::Repeated(_) => (repeated_task_write(state, caller, &task_id).await?, false),
+    };
+    if changed
+        && read.read.task.state == TaskState::Done
+        && caller.agent.is_some()
+        && let Some(hint) = offer_hint.filter(|hint| hint.is_pending())
+    {
+        hint.mark_completed(read.read.space.name.clone());
+    }
+    Ok(CallToolResult::structured(task_write_response(read)?))
 }
 
 async fn cancel(
@@ -773,14 +796,22 @@ async fn write_task(
     .await?
     {
         Written::First(read) => Ok(read),
-        Written::Repeated(_) => Ok(TaskWrite {
-            reviewer_note: None,
-            read: read_task_by_id(state, caller, &task_id, None).await?,
-            removed: Vec::new(),
-            say: None,
-            address: None,
-        }),
+        Written::Repeated(_) => repeated_task_write(state, caller, &task_id).await,
     }
+}
+
+async fn repeated_task_write(
+    state: &LibraryState,
+    caller: &Caller,
+    task_id: &str,
+) -> Result<TaskWrite, ToolError> {
+    Ok(TaskWrite {
+        reviewer_note: None,
+        read: read_task_by_id(state, caller, task_id, None).await?,
+        removed: Vec::new(),
+        say: None,
+        address: None,
+    })
 }
 
 fn task_record(task_id: &str) -> Result<Uuid, ToolError> {

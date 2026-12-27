@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::slice::from_ref;
 
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
@@ -27,8 +28,8 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::entity::{space_goal, space_goal_check, space_goal_term_check, space_goal_terms};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
-    GoalTermsRepository, PersonRepository, TaskRepository,
+    GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
+    PersonRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
@@ -207,19 +208,8 @@ pub(super) async fn require_state(
     }
     let key = goal_key(row);
     let detail = if row.state == "proposed" {
-        let owner = PersonRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .by_id(&row.tenant_id.to_string(), &row.owner_person_id.to_string())
+        super::proposal::proposed_refusal((write.transaction(), write.state().settings()), row)
             .await?
-            .ok_or(GoalError::NotFound)?
-            .name;
-        message!(
-            messages,
-            "goal-state-invalid-proposed",
-            goal = MessageValue::Text(key),
-            owner = MessageValue::Text(owner)
-        )
     } else {
         state_invalid_message(&key, &row.state, op)?
     };
@@ -707,6 +697,7 @@ pub(super) async fn next_version(
     draft.terms.id = primary_key();
     draft.terms.version = version;
     draft.terms.made_by_person_id = require_stored_id(caller.person_id())?;
+    draft.terms.decision_id = None;
     draft.terms.made_channel = channel(caller).into();
     draft.terms.made_at = now;
     draft.terms.created_at = now;
@@ -751,15 +742,12 @@ async fn save_version(
         .build()
         .lock_open_under_goal(row.id)
         .await?;
-    let waiting = sync_confirmation(write, (caller, space), (&row, &draft)).await?;
-    let standings = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&[(row.id, draft.terms.version)])
-        .await?;
-    let pursuit = (latest.as_ref(), waiting);
+    sync_confirmation(write, (caller, space), (&row, &draft)).await?;
+    let mut facts = row.clone();
+    facts.terms_version = draft.terms.version;
+    let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);
-    let derived = health::for_goal(&row, &draft.terms, pursuit, &standings, at);
+    let derived = loaded.derive(&facts, latest.as_ref(), at)?;
     let mut active = row.clone().into_active_model();
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);

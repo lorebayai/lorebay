@@ -3,7 +3,6 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{delete, get, post};
-use lorebay_core::{INLINE_STORE_LIMIT, PART_SIZE_LIMIT};
 use lorebay_http::{BodyWhole, RouteLimits, apply_limits, idempotency_layer};
 
 use crate::WebApiState;
@@ -27,17 +26,25 @@ mod slots;
 mod start;
 mod upload;
 
-// JSON can escape each file byte in six bytes; metadata has its own allowance.
-const INLINE_START_BODY: usize = 6 * INLINE_STORE_LIMIT as usize + 64 * 1024;
+// The extractor's bound, at the largest `inline_upload`; the route's own limit follows the setting.
+const INLINE_START_BODY: usize = start_body_limit(8 << 20);
 
-/// Authenticated content routes, relative to the API's `/v1` base.
-pub fn routes<S: WebApiState>() -> Router<S> {
+// JSON can escape each file byte in six bytes; metadata has its own allowance.
+const fn start_body_limit(inline_upload: u64) -> usize {
+    6 * inline_upload as usize + 64 * 1024
+}
+
+/// Authenticated content routes, relative to the API's `/v1` base, taking the body sizes of `state`'s settings.
+pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
+    let files = state.library().settings().core.files;
     let start = apply_limits(
         Router::new().route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
             post(start::start::<S>),
         ),
-        RouteLimits::builder().body_limit(INLINE_START_BODY).build(),
+        RouteLimits::builder()
+            .body_limit(start_body_limit(files.inline_upload))
+            .build(),
     );
     let upload = apply_limits(
         Router::new().route(
@@ -45,7 +52,7 @@ pub fn routes<S: WebApiState>() -> Router<S> {
             post(upload::upload::<S>),
         ),
         RouteLimits::builder()
-            .body_limit(PART_SIZE_LIMIT as usize)
+            .body_limit(files.part_size as usize)
             .body_whole(BodyWhole::Unbounded)
             .media_types(vec!["application/octet-stream"])
             .build(),

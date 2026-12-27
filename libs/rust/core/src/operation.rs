@@ -15,7 +15,7 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
-    RateLimitStore, RouteCall, TransactionHit,
+    RateLimitStore, ResponseDeadline, RouteCall, TransactionHit,
 };
 use lorebay_messages::{AccountLanguage, Catalogs, Locale};
 use lorebay_renderer::PreviewKind;
@@ -27,6 +27,7 @@ use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use tokio::sync::{OnceCell, Semaphore};
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
@@ -42,7 +43,9 @@ use crate::domain::created_join_waiting;
 use crate::domain::live_database_now;
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
-use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
+use crate::domain::{
+    ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
+};
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::{AgentArrivalRepository, PersonRequestRepository, TaskRepository};
@@ -226,7 +229,53 @@ impl Caller {
 /// Active person IDs mapped to account IDs and their namespace roles.
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
+/// Carries offer eligibility and the newly completed task's space through an MCP call.
+#[derive(Clone, Default)]
+pub struct TaskPluginOfferHint(Arc<TaskPluginOfferState>);
+
+#[derive(Default)]
+struct TaskPluginOfferState {
+    pending: AtomicBool,
+    space: OnceLock<String>,
+}
+
+impl TaskPluginOfferHint {
+    pub fn mark_pending(&self) {
+        self.0.pending.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.0.pending.load(Ordering::Relaxed)
+    }
+
+    pub fn mark_completed(&self, space: String) {
+        let _ = self.0.space.set(space);
+    }
+
+    pub fn completed_space(&self) -> Option<&str> {
+        self.0.space.get().map(String::as_str)
+    }
+}
+
+/// The completed task's space and the originating response's deadline.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskPluginOfferRequest<'a> {
+    pub space: &'a str,
+    #[builder(default = None)]
+    pub deadline: Option<&'a ResponseDeadline>,
+}
+
 pub trait CallerResolver: Send + Sync {
+    /// Claims a pending Codex offer after the caller's task write commits.
+    fn take_task_plugin_offer<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// The caller account's language preferences, or none when the host has no account language.
     fn account_language(&self, _account: Uuid) -> BoxFuture<'_, InterfaceResult<AccountLanguage>> {
         Box::pin(async { Ok(AccountLanguage::default()) })
@@ -515,6 +564,8 @@ pub struct LibrarySettings {
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
     pub request_kinds: RequestKinds,
+    #[builder(default = crate::ControlOperations::default())]
+    pub control_operations: crate::ControlOperations,
     #[builder(default = crate::WidgetKinds::default())]
     pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
@@ -647,6 +698,7 @@ impl<E> From<anyhow::Error> for ReadFailure<E> {
 
 impl LibraryState {
     pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> InterfaceResult<Self> {
+        settings.control_operations.check()?;
         let clock = interfaces.clock;
         let rate_limits = interfaces
             .rate_limits
@@ -810,6 +862,43 @@ impl LibraryState {
 
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
+    }
+
+    /// Claims the offer on the writer already delivering arrivals after the job commits.
+    pub(crate) async fn take_task_plugin_offer(
+        &self,
+        writer: &DatabaseTransaction,
+        caller: &Caller,
+        request: TaskPluginOfferRequest<'_>,
+    ) -> InterfaceResult<Option<crate::PluginSuggestion>> {
+        let settings = &self.settings().core;
+        let remaining = match request.deadline {
+            Some(deadline) => deadline.remaining().unwrap_or_default(),
+            None => settings.quick_request_timeout,
+        };
+        let budget = (remaining / 2)
+            .min(settings.write_time)
+            .min(settings.quick_request_timeout);
+        if budget.as_millis() == 0 {
+            return Ok(None);
+        }
+        // Isolate a failed claim from the arrivals being delivered on this writer.
+        let savepoint = writer.begin().await?;
+        let claim = self.caller.take_task_plugin_offer(&savepoint, caller);
+        let claimed = timeout(budget, claim).await;
+        if matches!(claimed, Ok(Ok(true))) {
+            savepoint.commit().await?;
+            return Ok(Some(crate::plugin_suggestion(
+                "codex",
+                &self.settings().source_ref,
+                request.space,
+            )));
+        }
+        savepoint.rollback().await?;
+        if let Ok(Err(error)) = claimed {
+            tracing::warn!(%error, "Could not take task plugin offer");
+        }
+        Ok(None)
     }
 
     /// This state for a request the agent may not read: no read delivers its departure notice.
@@ -1376,11 +1465,20 @@ impl LibraryState {
     }
 
     /// Reads the server's preview in the supplied snapshot, including for operations it always allows.
+    /// A restore preview requires a live archived space in the caller's tenant.
     pub async fn preview_entitlements(
         &self,
         transaction: &DatabaseTransaction,
         ask: &WriteAsk<'_>,
     ) -> InterfaceResult<Preview> {
+        if ask.operation == WriteOperation::RestoreSpace {
+            let Some(caller) = ask.caller else {
+                return Ok(Preview::default());
+            };
+            if !live_archived_space(transaction, &caller.tenant_id, ask.space_id).await? {
+                return Ok(Preview::default());
+            }
+        }
         self.entitlements.preview(&transaction.into(), ask).await
     }
 
@@ -2005,7 +2103,7 @@ impl<'a> Write<'a> {
         };
         self.begin_operation(&sponsor, WriteOperation::CreateSpace, CallTarget::None)
             .await??;
-        self.allow_space_creation(&sponsor, visibility).await?;
+        self.allow_space_creation(caller, visibility).await?;
         self.caller = Some(caller.clone());
         Ok(())
     }
@@ -3152,7 +3250,7 @@ impl<'a> Write<'a> {
         self.finish_without_record();
     }
 
-    pub(crate) fn state(&self) -> &LibraryState {
+    pub fn state(&self) -> &LibraryState {
         self.state
     }
 
@@ -3289,7 +3387,9 @@ pub enum WriteOperation {
     AddRequestReminders,
     AddRound,
     AddRun,
+    AddSpendReport,
     AnswerRequest,
+    ApproveGoal,
     ApprovePersonRequest,
     ApprovePersonalContextProposal,
     ApproveRequest,
@@ -3343,6 +3443,7 @@ pub enum WriteOperation {
     CreateTask,
     CreateTenant,
     DeclineAgent,
+    DeclineGoal,
     DeclinePersonalContextProposal,
     DeclineRequest,
     DeclineTask,
@@ -3389,6 +3490,7 @@ pub enum WriteOperation {
     NotYetGoal,
     OkAgent,
     PassPersonRequest,
+    ProposeGoal,
     ProposePersonalContext,
     PursueGoal,
     RecordRequestPickup,
@@ -3408,6 +3510,7 @@ pub enum WriteOperation {
     RestoreSpace,
     RestoreSpaceLayout,
     ReturnTask,
+    ReviewDateKnowledge,
     ReviewTask,
     RevisePersonRequest,
     RevisePlan,
@@ -3419,6 +3522,7 @@ pub enum WriteOperation {
     SetPersonalContext,
     StartTask,
     SubmitPersonRequest,
+    UpToDateKnowledge,
     VerifyTask,
     WithdrawPersonRequest,
     WithdrawRequest,

@@ -60,7 +60,7 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::InvalidFilter(field) => {
             return ApiProblem::invalid(field, "invalid", error.message());
         }
-        AgentFileError::FileTooLarge
+        AgentFileError::FileTooLarge { .. }
         | AgentFileError::PartMisaligned
         | AgentFileError::SecretFound { .. }
         | AgentFileError::ScanUnfinished { .. } => (422, 2, error.message()),
@@ -75,8 +75,8 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::Storage(StorageError::KeysUnavailable { retry_after, .. }) => {
             return keys_unavailable(error.message(), *retry_after);
         }
-        AgentFileError::PartTooLarge => {
-            return payload_too_large(lorebay_core::PART_SIZE_LIMIT as usize).into();
+        AgentFileError::PartTooLarge { limit } => {
+            return payload_too_large(*limit as usize).into();
         }
         AgentFileError::NotFound | AgentFileError::NotUploaded => return ApiProblem::not_found(),
         _ => return ApiProblem::internal(&error),

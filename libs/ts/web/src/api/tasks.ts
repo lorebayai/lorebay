@@ -123,6 +123,8 @@ const taskSummaryFields = {
   review_reason: z.string().nullable(),
   review_revision: z.number().int().nonnegative().nullable(),
   state_reason: z.string().nullable(),
+  state_reason_code: z.string().nullable().optional(),
+  state_reason_values: z.record(z.string(), z.unknown()).nullable().optional(),
   state_changed_at: z.string(),
   group: z.enum(taskGroupNames).nullable(),
   person: z.string(),

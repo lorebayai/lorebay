@@ -38,8 +38,41 @@ use self::recipients::prepare;
 
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
-/// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 28;
+/// Each change to what the consumer writes adds a sorted line, including a type added or a revert.
+/// Never remove a line or change the fixed base: the version must never go down.
+/// Use a specific area-and-effect kebab-case label, such as `space-archived-updates`,
+/// never a generic `fix`, `new-type` or `email`: git merges identical added lines into
+/// one, which would put two changes under one raise. Insert at the sorted place, not the end.
+const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
+    "comment-mention-updates-and-quotes",
+    "comment-text-removal-by-owners",
+    "digest-title-and-email-logo",
+    "direct-task-results-on-finish",
+    "email-sending-mode-and-immediate-waiting-email",
+    "erasure-tombstones-and-purges",
+    "export-ready-email",
+    "goal-health-and-org-departure-updates",
+    "knowledge-review-wait-and-redo",
+    "named-agents-apart-from-tool-connections",
+    "previous-verified-addresses-kept",
+    "proposal-and-demotion-outcomes",
+    "queued-email-and-scheduled-copies",
+    "relayed-decisions-in-your-name",
+    "resolved-request-reply-updates-and-email",
+    "setup-links-through-confirm-links",
+    "space-archived-updates",
+    "space-task-knowledge-agent-and-token-moments",
+    "sponsor-result-verdicts",
+    "sponsor-reused-credential-sign-in-ends",
+    "sponsor-unused-sign-in-and-disconnect-updates",
+    "stopped-account-quiet-and-agent-owner-name",
+    "unused-sign-in-and-own-disconnect-moments",
+    "waiting-request-email-and-reminder",
+    "work-cleanup-when-access-ends",
+];
+const _: () = assert!(sorted_unique(NOTIFICATIONS_HANDLER_CHANGES));
+
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 3 + NOTIFICATIONS_HANDLER_CHANGES.len() as i32;
 pub const INBOX_KIND: &str = "inbox";
 
 /// Turns events into Inbox updates and delivery intents for each moment's recipients.
@@ -755,4 +788,21 @@ async fn resync_page(database: &Database, bus: &dyn LiveBus, accounts: Vec<Uuid>
             WriteError::Timeout(error) => error.into(),
         })?;
     bus.drain(database, Duration::ZERO).await
+}
+
+const fn sorted_unique(labels: &[&str]) -> bool {
+    let mut index = 1;
+    while index < labels.len() {
+        let left = labels[index - 1].as_bytes();
+        let right = labels[index].as_bytes();
+        let mut byte = 0;
+        while byte < left.len() && byte < right.len() && left[byte] == right[byte] {
+            byte += 1;
+        }
+        if byte == right.len() || (byte < left.len() && left[byte] > right[byte]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

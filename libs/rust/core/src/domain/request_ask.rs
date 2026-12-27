@@ -15,8 +15,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_waiting_list::audience_refusal;
-use super::control_members::{member_name, resolve_member_ids};
-use super::control_operations::{self, ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk};
+use super::control_members::resolve_member_ids;
+use super::control_operations::{
+    self, ControlOperation, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,
+};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
@@ -457,7 +459,7 @@ pub async fn resolve_control_member_ask(
     input: AskControlOperation,
 ) -> Result<(Uuid, Uuid, Option<Uuid>), PersonRequestError> {
     caller.agent()?;
-    let control = control_operations::asked(&input.operation)?;
+    let control = control_operations::asked(state.settings(), &input.operation)?;
     state
         .run_read(
             caller,
@@ -508,14 +510,23 @@ pub async fn resolve_control_member_ask(
 pub async fn ask_control_operation(
     write: &mut Write<'_>,
     caller: &Caller,
-    space: &str,
+    space: Option<&str>,
     input: AskControlOperation,
 ) -> Result<AskedRequest, PersonRequestError> {
     caller.agent()?;
     if input.is_person_only() {
-        return refuse_person_only(write, caller, space).await;
+        return match space {
+            Some(space) => refuse_person_only(write, caller, space).await,
+            None => Err(CallerError::PersonRequired.into()),
+        };
     }
-    let control = control_operations::asked(&input.operation)?;
+    let control = control_operations::asked(write.state().settings(), &input.operation)?;
+    if control.in_space() != space.is_some() {
+        return Err(invalid(
+            "space_id",
+            agent_only("The operation needs a space only when it acts in one."),
+        ));
+    }
     // Entitlements answers once, after the arguments are resolved.
     let unresolved = WriteSubject::ControlOperation {
         operation: control.operation(),
@@ -525,22 +536,42 @@ pub async fn ask_control_operation(
         .begin_operation_on(
             caller,
             WriteOperation::AskApproval,
-            CallTarget::Space(space),
+            space.map_or(CallTarget::None, CallTarget::Space),
             Some(unresolved),
         )
         .await??;
-    control.refuse_asker(write, caller, space).await?;
-    if control.operation() == WriteOperation::DeleteFile {
-        crate::lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-            .await
-            .map_err(SpaceAccessError::from)?;
-        let (space, _) = tenant_space(write.transaction(), caller, space).await?;
-        PinLockRepository(write.transaction())
-            .lock(space.tenant_id, space.id)
-            .await?;
+    if let Some(space) = space {
+        control.refuse_asker(write, caller, space).await?;
+        if control.operation() == WriteOperation::DeleteFile {
+            crate::lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let (space, _) = tenant_space(write.transaction(), caller, space).await?;
+            PinLockRepository(write.transaction())
+                .lock(space.tenant_id, space.id)
+                .await?;
+        }
     }
-    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
-    let (row, cleaner) = control_approval(write, caller, (control, &authorized), input).await?;
+    let authorized = match space {
+        Some(space) => Some(lock_request_space(write, caller, space, WRITE_ROLES).await?),
+        None => {
+            lock_caller_for_people_change(write, caller).await?;
+            PersonRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .share_ids(&caller.tenant_id, &[caller.person_id().to_owned()])
+                .await?;
+            check_active_person(write.handle(), caller).await?;
+            None
+        }
+    };
+    let (row, cleaner) = control_approval(
+        write,
+        caller,
+        (control.as_ref(), authorized.as_ref()),
+        input,
+    )
+    .await?;
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
@@ -565,11 +596,10 @@ async fn refuse_person_only(
 async fn control_approval(
     write: &mut Write<'_>,
     caller: &Caller,
-    (control, authorized): (&dyn ControlOperation, &AuthorizedSpace),
+    (control, authorized): (&dyn ControlOperation, Option<&AuthorizedSpace>),
     input: AskControlOperation,
 ) -> Result<(space_person_request::Model, TextSanitizer), PersonRequestError> {
-    let space_id = authorized.space.id;
-    // The right is the person's, who makes the change by approving in a browser.
+    let space_id = authorized.map(|found| found.space.id);
     let person = Caller {
         agent: None,
         agent_sign_in_id: None,
@@ -577,41 +607,48 @@ async fn control_approval(
         ..caller.clone()
     };
     let asked = Value::Object(input.arguments.clone());
-    // Before `resolve` looks anyone up: a person without the right learns nothing of whom they name.
     let approver =
         control_operations::authorize(write, control, &person, (space_id, &asked)).await?;
-    let settings = write.state().settings();
-    let held = HeldRequest::of(settings, Some(control.name()), Some(&asked), None);
-    write.carry_request(space_id, held);
-    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
+    if let Some(found) = authorized {
+        let settings = write.state().settings();
+        let held = HeldRequest::of(settings, Some(control.name()), Some(&asked), None);
+        write.carry_request(found.space.id, held);
+        open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
+    }
+    let place = match authorized {
+        Some(found) => found.space.name.clone(),
+        None => {
+            super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+                .await
+                .map_err(anyhow::Error::from)?
+                .remove(&caller.tenant_id)
+                .ok_or(PersonRequestError::NotFound)?
+                .name
+        }
+    };
     let ask = ResolveAsk::builder()
         .tenant_kind(caller.tenant_kind)
         .space(space_id)
-        .space_name(authorized.space.name.as_str())
+        .space_name(place.as_str())
         .approver(&approver)
         .arguments(input.arguments)
         .build();
     let resolved = control.resolve(write, ask).await?;
-    let space = space_id.to_string();
-    if resolved.limited {
-        let own = resolved.subject.as_ref().map(OwnSubject::subject);
-        let subject = WriteSubject::ControlOperation {
-            operation: control.operation(),
-            subject: own.as_ref(),
-        };
-        write
-            .allow_write(
-                caller,
-                WriteOperation::AskApproval,
-                Some(&space),
-                Some(subject),
-            )
-            .await??;
-    }
-    let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
+    let space = space_id.map(|id| id.to_string());
+    limit_control_ask(write, caller, (control, &resolved), space.as_deref()).await?;
+    let (number, link_token) = match space.as_deref() {
+        Some(space) => {
+            let (number, token) = next_identifiers(write.transaction(), space).await?;
+            (Some(number), token)
+        }
+        None => (
+            None,
+            reserve_link_token(write.transaction(), LinkKind::Request).await?,
+        ),
+    };
     let mut row = new_request(
         caller,
-        (Some(space_id), Some(number), link_token),
+        (space_id, number, link_token),
         ("approval", None),
         require_stored_id(caller.person_id())?,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
@@ -619,6 +656,25 @@ async fn control_approval(
     row.operation = Some(control.name().into());
     let removed = prepare_control_words(&mut row, resolved)?;
     Ok((row, removed))
+}
+
+async fn limit_control_ask(
+    write: &Write<'_>,
+    caller: &Caller,
+    (control, resolved): (&dyn ControlOperation, &ResolvedAsk),
+    space: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    if resolved.limited {
+        let own = resolved.subject.as_ref().map(OwnSubject::subject);
+        let subject = WriteSubject::ControlOperation {
+            operation: control.operation(),
+            subject: own.as_ref(),
+        };
+        write
+            .allow_write(caller, WriteOperation::AskApproval, space, Some(subject))
+            .await??;
+    }
+    Ok(())
 }
 
 fn prepare_control_words(
@@ -1078,10 +1134,10 @@ async fn waiting_approval_words(
     row: &space_person_request::Model,
     answering: Answering,
 ) -> Result<Option<String>, PersonRequestError> {
-    if let Some(control) = control_operations::of(row)?
+    if let Some(control) = control_operations::of(state.settings(), row)?
         && is_asking_agent(caller, row)
     {
-        return control_words((transaction, state), caller, row, control).await;
+        return control_words((transaction, state), caller, row, control.as_ref()).await;
     }
     let told = caller.is_agent() || person_in_cli(caller);
     let waiting = told && row.kind == "approval" && row.status == "pending";
@@ -1132,37 +1188,55 @@ async fn control_words(
     row: &space_person_request::Model,
     control: &dyn ControlOperation,
 ) -> Result<Option<String>, PersonRequestError> {
-    let Some(((space_id, number), agent)) = row.space_id.zip(row.number).zip(caller.agent.as_ref())
-    else {
+    let Some(agent) = caller.agent.as_ref() else {
         return Ok(None);
     };
-    let key = format_key(KeyKind::Request, number);
+    let key = row
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
     let Some(to) = row.waits_on.filter(|_| row.status == "pending") else {
         let ended = match (row.status.as_str(), row.resolution_decision.as_deref()) {
             ("resolved", Some("approve_request")) => "approved",
             ("resolved", _) => "declined",
             _ => "withdrawn",
         };
-        return Ok(Some(format!("{key} no longer waits: it was {ended}.")));
+        let name = key.unwrap_or_else(|| "This request".into());
+        return Ok(Some(format!("{name} no longer waits: it was {ended}.")));
     };
     let Some(page) = approval_page((transaction, state), &caller.tenant_id, row).await? else {
         return Ok(Some(unapprovable(row).english()));
     };
     let link = request_short_link(state.settings(), &row.link_token).unwrap_or(page);
     let person = approver_name(transaction, caller, to).await?;
-    let space = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .identities(&caller.tenant_id, &[space_id], &state.settings().catalogs)
-        .await?
-        .remove(&space_id)
-        .ok_or(PersonRequestError::NotFound)?;
-    let member = member_name(transaction, row, Some(caller)).await?;
+    let place = match row.space_id {
+        Some(space_id) => {
+            SpaceRepository::builder()
+                .connection(transaction)
+                .build()
+                .identities(&caller.tenant_id, &[space_id], &state.settings().catalogs)
+                .await?
+                .remove(&space_id)
+                .ok_or(PersonRequestError::NotFound)?
+                .name
+        }
+        None => {
+            super::tenants_by_id(transaction, from_ref(&caller.tenant_id))
+                .await
+                .map_err(anyhow::Error::from)?
+                .remove(&caller.tenant_id)
+                .ok_or(PersonRequestError::NotFound)?
+                .name
+        }
+    };
+    let target = control
+        .target(transaction, Some(caller), &ControlRequest::from(row))
+        .await?;
     let arguments = row.arguments.clone().unwrap_or_default();
+    let prefix = key.map_or_else(String::new, |key| format!("Raised {key}: "));
     Ok(Some(format!(
-        "Raised {key}: {} asks {person} to approve {}. Nothing changes until {person} approves it: {link}",
+        "{prefix}{} asks {person} to approve {}. Nothing changes until {person} approves it: {link}",
         agent.name,
-        control.asks(&space.name, &member, &arguments)
+        control.asks(&place, target.as_ref(), &arguments)
     )))
 }
 
@@ -1597,7 +1671,13 @@ async fn persist_ask(
         super::key::ItemRef::Id(&row.id.to_string()),
     )
     .await?;
-    add_control_details(write.transaction(), caller, &row, &mut request).await?;
+    add_control_details(
+        (write.transaction(), write.state()),
+        caller,
+        &row,
+        &mut request,
+    )
+    .await?;
     Ok(AskedRequest {
         request,
         say,

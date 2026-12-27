@@ -22,6 +22,8 @@
 
 @media (width < 640px), (height <= 640px) and (pointer: coarse) {
   .header.header {
+    flex-flow: column;
+    align-items: stretch;
     padding-block-start: var(--space-sm);
   }
 }

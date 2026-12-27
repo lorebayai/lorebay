@@ -1,7 +1,5 @@
 .page {
   container: goal / inline-size;
-  inline-size: 100%;
-  max-inline-size: 1280px;
   padding: var(--space-lg) 0 var(--space-3xl);
   overflow-wrap: anywhere;
 }
@@ -114,6 +112,9 @@
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-md);
+}
+.page[data-phone] .layout[hidden] {
+  display: none;
 }
 .page[data-phone] .side {
   position: static;

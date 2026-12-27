@@ -185,6 +185,10 @@ type EditorSession = {
   draft: Draft;
   replacedRemoved?: { id: string; path?: string };
   pendingConflict?: KnowledgeConflict;
+  beforeUsingLatest?: Pick<
+    EditorSession,
+    "base" | "draft" | "version" | "pendingConflict"
+  >;
   pendingRemoved?: { who?: string; date?: string };
 };
 
@@ -795,9 +799,7 @@ function KnowledgeWorkspace({
           : t("web.library.client.seeYourChange"),
         href: changeHref,
         open: () => {
-          leaveEditorFor(() => {
-            navigate(changeHref);
-          });
+          leaveWithConfirm(changeHref);
         },
       }
     : undefined;
@@ -1726,7 +1728,12 @@ function KnowledgeWorkspace({
               creating: submitted.creating,
               destination: closesEditor
                 ? submitted.creating
-                  ? { href: folderHref }
+                  ? {
+                      href: entryRouteHref(
+                        result.value.entry?.path ?? writePath,
+                      ),
+                      entryId: result.value.entry?.id,
+                    }
                   : submitted.base.path
                     ? { href: backHref, entryId: submitted.recordId }
                     : undefined
@@ -2257,6 +2264,8 @@ function KnowledgeWorkspace({
                 creating={editor.creating}
                 contributor={contributor}
                 blocked={blocked}
+                // TODO(#706): the write actions don't send the file.
+                canAttach={false}
                 canSetReviewDate={false}
                 canMarkRule={false}
                 impact={impact}
@@ -2282,9 +2291,31 @@ function KnowledgeWorkspace({
                       ),
                       version,
                       pendingConflict: undefined,
+                      beforeUsingLatest: keep
+                        ? undefined
+                        : {
+                            base: current.base,
+                            draft: current.draft,
+                            version: current.version,
+                            pendingConflict: current.pendingConflict,
+                          },
                     };
                   });
                 }}
+                onUndoUseLatest={
+                  editor.beforeUsingLatest &&
+                  (() => {
+                    setEditor((current) =>
+                      current?.beforeUsingLatest
+                        ? {
+                            ...current,
+                            ...current.beforeUsingLatest,
+                            beforeUsingLatest: undefined,
+                          }
+                        : current,
+                    );
+                  })
+                }
                 removed={removedEntry}
                 onKeepAsNew={() => {
                   setEditor((current) => {
@@ -2313,7 +2344,9 @@ function KnowledgeWorkspace({
                 }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
-                    current ? { ...current, draft } : current,
+                    current
+                      ? { ...current, draft, beforeUsingLatest: undefined }
+                      : current,
                   );
                 }}
                 folderOf={(id) => folderByEntryId.get(id) ?? rootName}

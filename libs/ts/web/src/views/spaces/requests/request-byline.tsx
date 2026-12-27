@@ -9,14 +9,16 @@ export function AskerLine({
   bareName,
   harness,
   after,
+  wrap,
 }: {
   name: string;
   bareName?: string;
   harness?: string;
   after?: string;
+  wrap?: boolean;
 }) {
   return (
-    <span className={css.line}>
+    <span className={css.line} data-wrap={wrap || undefined}>
       {name && <bdi className={css.text}>{name}</bdi>}
       {name && harness && (
         <span className={css.fixed}>
@@ -37,12 +39,14 @@ export function AskerLine({
 export function RequestByline({
   request,
   note,
+  wrap,
 }: {
   request: Pick<
     Request,
     "asker" | "askerLabel" | "askerHarness" | "who" | "target"
   >;
   note?: string;
+  wrap?: boolean;
 }) {
   const format = useFormats();
   const { asker, askerLabel, askerHarness, who, target } = request;
@@ -57,6 +61,7 @@ export function RequestByline({
       bareName={asker}
       harness={who ? undefined : askerHarness}
       after={after}
+      wrap={wrap}
     />
   );
 }

@@ -334,6 +334,7 @@ async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
                     .wait_for_lock(super::helpers::next_pid(&mut pids).await)
                     .await;
                 let content = NewCheckpoint {
+                    spend: None,
                     headline: "Refused before task lock".to_owned().try_into().unwrap(),
                     body: None,
                     steps: None,
@@ -658,6 +659,7 @@ async fn checkpoint_records(
                 &fixture.agent,
                 target(task),
                 NewCheckpoint {
+                    spend: None,
                     headline: "Checkpoint".to_owned().try_into().unwrap(),
                     body: None,
                     steps: None,

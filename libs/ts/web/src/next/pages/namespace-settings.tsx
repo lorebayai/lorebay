@@ -60,11 +60,10 @@ async function NamespaceSettingsPage() {
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
   const { namespace, start } = result.value;
+  const personal = webAddress(host.bases, routePath("settings"));
+  personal.searchParams.set("namespace", namespace.slug);
   const destination =
-    start ??
-    (namespace.kind === "personal"
-      ? webAddress(host.bases, routePath("settings")).href
-      : notFound());
+    start ?? (namespace.kind === "personal" ? personal.href : notFound());
   const href = withPageQuery(host.bases.web, destination, full.searchParams);
   if (namespace.kind === "personal") redirect(href);
 

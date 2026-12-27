@@ -16,17 +16,17 @@ use lorebay_core::{
 use lorebay_core::{
     AgentFile, AgentFileError, AgentFileName, AgentFileRead, AgentFileRole, AgentFileStore,
     AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
-    CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams,
-    FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
-    NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput, PART_MIN_SIZE,
-    PART_SIZE_LIMIT, PageOptions, ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters,
-    StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput,
-    TaskOutlineInput, TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TenantDetails,
-    TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant,
-    complete_agent_file, create_space, create_space_as_owner, create_task, delete_task,
-    delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments, list_space_files,
-    list_task_files, parse_link_status_at, prepare_agent_file_report, put_agent_file_part,
-    read_agent_file, read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
+    CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileSettings,
+    FileStreams, FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText,
+    NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput,
+    PART_MIN_SIZE, PageOptions, ResultDeliverable, Space, SpaceFileFilters, StartedAgentFile,
+    StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskOutlineInput,
+    TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TenantDetails, TenantKind,
+    TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant, complete_agent_file,
+    create_space, create_space_as_owner, create_task, delete_task, delete_tenant, finish_task,
+    get_file_storage, link_agent_file, list_comments, list_space_files, list_task_files,
+    parse_link_status_at, prepare_agent_file_report, put_agent_file_part, read_agent_file,
+    read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
     read_started_agent_file, read_task, read_task_outline, read_task_outline_text,
     report_agent_file, resolve_result_passages, start_agent_file_store, tenants_by_id,
 };
@@ -48,8 +48,8 @@ use uuid::Uuid;
 
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
-    change_space_member_role, new_task, new_task_in_space, page, target, test_comment_count,
-    wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres,
+    change_space_member_role, delete, new_task, new_task_in_space, page, target,
+    test_comment_count, wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres,
     with_postgres_blob_store, with_sqlite,
 };
 use super::task_claims::StepClock;
@@ -357,6 +357,42 @@ async fn uploaded_named(
     input: &[u8],
 ) -> AgentFileStore {
     uploaded_as(store, (&store.fixture.agent, SPACE), task, name, input).await
+}
+
+#[tokio::test]
+async fn read_file_by_id_returns_not_found_after_name_is_reused() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Publish report").await;
+        let read = |file| {
+            read_space_file(
+                &fixture.state,
+                &store.streams,
+                &fixture.person,
+                FileAt { space: SPACE, file },
+                Some(1),
+            )
+        };
+
+        let name = "report.md";
+        let first = uploaded_named(store, &task, name, b"original report").await;
+        let original = read(&first.file_id).await.unwrap();
+        assert_eq!(live(original.detail).file.file.id, first.file_id);
+        delete(&fixture.state, &fixture.person, target(&task), &first.key)
+            .await
+            .unwrap();
+        let replacement = uploaded_named(store, &task, name, b"new report").await;
+
+        let path = format!("{}/{name}", task.key);
+        let by_name = read(&path).await.unwrap();
+        assert_eq!(live(by_name.detail).file.file.id, replacement.file_id);
+        assert!(matches!(
+            read(&first.file_id).await,
+            Err(AgentFileError::NotFound)
+        ));
+    })
+    .await;
 }
 
 pub(super) async fn uploaded_as(
@@ -1211,8 +1247,9 @@ async fn assert_caps(
     records: &Records,
     entitlements: &StoresRecorded,
 ) {
+    let files = FileSettings::default();
     assert_eq!(
-        start(store, state, task, STORE_SIZE_LIMIT + 1)
+        start(store, state, task, files.largest_file + 1)
             .await
             .unwrap_err()
             .code(),
@@ -1222,7 +1259,7 @@ async fn assert_caps(
     assert!(records.lock().unwrap().is_empty());
     let a = start(store, state, task, (10 * MIB) as u64).await.unwrap();
     assert_eq!(
-        put(store, task, &a, 0, vec![1; PART_SIZE_LIMIT as usize + 1])
+        put(store, task, &a, 0, vec![1; files.part_size as usize + 1])
             .await
             .unwrap_err()
             .code(),

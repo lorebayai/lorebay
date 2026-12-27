@@ -41,11 +41,16 @@ place, where the server may add a way to ask past it.
 
 From six agents, the roster adds group headings, the count strip, filters,
 sort and search. The default order is by what needs the reader’s attention,
-then A to Z within each group.
+then A to Z within each group. On a phone, the count sits under the title at
+full width; each row shows its agent, one line and status without meta,
+sponsor or activity, and opens either its request (with Agent details) or
+its agent page.
 
 Stories in Storybook
 
 - My agents
+- My agents on a phone
+- Large text on a phone
 - Roster
 - Waiting on you
 - Answered with Undo

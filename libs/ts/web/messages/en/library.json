@@ -100,6 +100,8 @@
     "conflictBothChanged": "You both changed the {parts}. Keeping your draft makes the change below.",
     "conflictKeepBoth": "{hasWho, select, yes {Keeping your draft keeps <person>{who}</person>’s changes too.} other {Keeping your draft keeps the new changes too.}}",
     "useLatestVersion": "Use latest version",
+    "usingLatestVersion": "Using the latest version.",
+    "undoUseLatest": "Undo",
     "keepMyDraft": "Keep my draft",
     "placement": "{kind, select, between {Between <first>{before}</first> and <second>{after}</second>} after {After <first>{before}</first>} before {Before <second>{after}</second>} other {First entry in this folder}}",
     "missingFields": "Add a title, a summary, and body text.",

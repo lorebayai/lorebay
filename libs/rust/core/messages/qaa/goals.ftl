@@ -24,3 +24,24 @@ core-feed-goal-health = [qaa]
     }
 core-feed-plan-changed = [qaa] Plan changed · { $diff } · "{ $reason }"
 core-feed-readings = [qaa] { $check } · { $count } readings · latest { $reading } · { $day }
+
+
+goal-spend-not-joined = [qaa] The caller holds no work on { $goal }.
+goal-spend-required = [qaa] A spend report needs { $field }.
+goal-spend-amount = [qaa] Give a finite amount of at least zero.
+goal-spend-basis = [qaa] Give a basis of metered, estimated or subscription_share.
+goal-spend-time = [qaa] Give an RFC 3339 time no more than five minutes ahead.
+goal-spend-task-no-goal = [qaa] Spend needs a task filed under a goal.
+goal-spend-total = [qaa] Spend { $total } of { $budget }
+goal-spend-nothing-budget = [qaa] { $budget } budget · nothing reported
+goal-spend-nothing = [qaa] Nothing reported yet
+goal-spend-figure = [qaa] { $amount } · { $basis } · { $age }
+goal-spend-over-budget = [qaa] Spend { $percent }% of budget
+goal-spend-zero-budget = [qaa] Spend { $total } over a { $budget } budget
+goal-spend-bounds = [qaa] Each agent's own tool enforces its limits.
+goal-spend-stop-own = [qaa] Stopping happens in { $agent }'s own chat{ $vendor }
+goal-spend-stop-other = [qaa] { $sponsor } stops { $agent } in its own chat{ $vendor }
+goal-spend-vendor = [qaa] , in { $vendor }
+goal-spend-stop-task = [qaa] Finish { $task }, then stop.
+goal-spend-stop-current = [qaa] Finish your current work, then stop.
+goal-spend-passed-budget = [qaa] Spend passed the budget

@@ -53,6 +53,7 @@ export function renderExportPage(
       <ExportClient
         key={scope.namespaceId}
         scope={scope}
+        shownNamespaceId={drawnNamespaceId}
         initial={initial}
         webBase={host.bases.web}
         timeZone={timeZone}

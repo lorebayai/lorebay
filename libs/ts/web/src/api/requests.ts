@@ -171,7 +171,7 @@ const operations = {
   confirm_goal: goalRevision,
   not_yet_goal: goal,
   accept_goal: goal,
-  decline_goal: goal,
+  decline_goal: goalVersion,
   answer_goal: goal,
   ack_goal: goal,
   hand_off_request: empty,
@@ -594,6 +594,17 @@ const requestKnowledgeProposal = z.object({
 export type RequestKnowledgeProposal = z.output<
   typeof requestKnowledgeProposal
 >;
+
+export const inboxKnowledgeProposals = z.array(
+  requestKnowledgeProposal.pick({
+    id: true,
+    status: true,
+    proposed_title: true,
+    decided_by: true,
+    decided_at: true,
+    reject_reason: true,
+  }),
+);
 
 export const requestDetail = z.object({
   id: z.string(),

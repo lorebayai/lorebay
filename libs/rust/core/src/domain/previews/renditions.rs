@@ -9,7 +9,7 @@ use bytes::BufMut;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt, stream};
-use lorebay_renderer::{Facts, Pack, PreviewText, RenditionKind, write_pack};
+use lorebay_renderer::{Facts, Pack, PreviewText, write_pack};
 use lorebay_storage::{
     ByteStream, Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish,
     record_bytes, take_bytes,
@@ -74,9 +74,12 @@ impl From<Rendition> for RenditionStream {
     }
 }
 
-/// Packs `text` as a `text` rendition keeping `facts`, refusing one that passes its bound while its JSON is written.
-pub(super) fn pack_text(text: &PreviewText, facts: Facts) -> Result<Rendition, AttemptFailure> {
-    let bound = RenditionKind::Text.bound_limit();
+/// Packs `text` as a `text` rendition keeping `facts`, refusing one that passes `bound` while its JSON is written.
+pub(super) fn pack_text(
+    text: &PreviewText,
+    facts: Facts,
+    bound: u64,
+) -> Result<Rendition, AttemptFailure> {
     let limit = usize::try_from(bound).unwrap_or(usize::MAX);
     let mut json = Vec::new().limit(limit).writer();
     serde_json::to_writer(&mut json, text).map_err(|error| {
@@ -112,6 +115,7 @@ pub(super) async fn reserve_rendition(
     (attempt, location): (Uuid, &Location),
 ) -> Result<bool> {
     write.begin_server_operation()?;
+    let leftovers = write.state().settings().core.files.preview_work.leftovers;
     let tx = write.transaction();
     let current = RenderJobRepository::builder()
         .connection(tx)
@@ -121,7 +125,7 @@ pub(super) async fn reserve_rendition(
         .is_some_and(|row| is_current(&row, attempt));
     let stands = current && version_stands(tx, job.version_id).await?.is_some();
     if stands {
-        let due = SystemTime::from(database_now(tx).await?) + BYTES_DUE;
+        let due = SystemTime::from(database_now(tx).await?) + leftovers;
         record_bytes(tx, location, PurgeClass::Hour, due).await?;
     }
     write.finish_without_record();
@@ -167,7 +171,8 @@ pub(super) async fn record_rendition(
     }
     let now = database_now(tx).await.map_err(anyhow::Error::from)?;
     if let Some(prepared) = new_text {
-        swap_version_text(tx, &locked.version, prepared, now)
+        let leftovers = write.state().settings().core.files.preview_work.leftovers;
+        swap_version_text(tx, &locked.version, prepared, now, leftovers)
             .await
             .map_err(RecordError::Text)?;
     }
@@ -195,6 +200,7 @@ async fn swap_version_text(
     version: &version::Model,
     prepared: &PreparedText,
     now: DateTime<Utc>,
+    leftovers: Duration,
 ) -> Result<()> {
     if !take_bytes(tx, &prepared.location).await? {
         return Ok(());
@@ -202,7 +208,7 @@ async fn swap_version_text(
     if let Some(old_key) = version.text_storage_key.as_deref()
         && let Some(old_location) = text_location(old_key)?
     {
-        let due = SystemTime::from(now) + BYTES_DUE;
+        let due = SystemTime::from(now) + leftovers;
         record_bytes(tx, &old_location, PurgeClass::Hour, due).await?;
     }
     let mut active = version.clone().into_active_model();
@@ -279,8 +285,6 @@ pub(super) async fn hand_back(
     write.finish_without_record();
     Ok(())
 }
-
-pub(super) const BYTES_DUE: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

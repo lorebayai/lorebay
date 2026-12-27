@@ -7,6 +7,7 @@ use lorebay_types::{CursorBinding, Reference, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Serialize, Serializer};
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -44,10 +45,9 @@ use crate::repository::{
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, LibrarySettings, LibraryState, Page, PageOptions,
-    PersonRequestError, RequestDecision, VendorStrength,
+    PersonRequestError, RequestDecision, SpaceLimits, VendorStrength,
 };
 
-const FOLDER_CONTEXT_MAX_ENTRIES: usize = 60;
 const MINUTES_PER_HOUR: u64 = 60;
 const MINUTES_PER_DAY: u64 = 1440;
 const BUCKET_THREE_DAYS_MAX_MINUTES: u64 = 5759;
@@ -627,7 +627,7 @@ fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
     }
 }
 
-fn build_waits(rows: &[OpenProposalMeta], now: DateTime<Utc>) -> KnowledgeProposalWaits {
+pub(super) fn build_waits(rows: &[OpenProposalMeta], now: DateTime<Utc>) -> KnowledgeProposalWaits {
     let total = rows.len() as u64;
     let oldest = rows.iter().map(|row| row.created_at).min();
     let Some(oldest_dt) = oldest else {
@@ -836,10 +836,16 @@ async fn hydrate_groups(
         return Ok(Vec::new());
     }
     let lookups = load_lookups((transaction, state), (caller, space_id, now), &groups).await?;
-    groups
-        .into_iter()
-        .map(|group| build_group(group, role, (&lookups, state.settings())))
-        .collect()
+    let state = state.clone();
+    // Comparing long texts takes CPU for longer than an async worker may be held.
+    spawn_blocking(move || {
+        groups
+            .into_iter()
+            .map(|group| build_group(group, role, (&lookups, state.settings())))
+            .collect()
+    })
+    .await
+    .map_err(anyhow::Error::from)?
 }
 
 struct LookupIds {
@@ -1177,7 +1183,7 @@ fn build_review(
     let (placement, folder) = placement_and_folder(
         (child, entry, resolved.dest_path, &resolved.after_name),
         &row.dest_path_key,
-        &siblings,
+        (&siblings, settings.core.spaces.neighbors_shown),
     );
     let served = super::step_ups::step_up_served(settings);
     let effects = proposal_effects(
@@ -1198,7 +1204,7 @@ fn build_review(
     let (change, delivered_whole) = build_change(
         (child, entry, resolved.dest_path, resolved.after_name),
         change_extra,
-        &lookups.versions,
+        (&lookups.versions, settings.core.spaces),
     );
     let rights = approval_rights(row, child, entry, rule_change);
     let reverses = row.meta.reverses_decision;
@@ -1368,7 +1374,7 @@ impl From<&AgentVendorMark> for KnowledgeProposalVendor {
 fn placement_and_folder(
     (child, entry, dest_path, after_name): (&proposal::Model, &entry::Model, &str, &str),
     dest_path_key: &str,
-    siblings: &[&PublishedFolderEntryRow],
+    (siblings, shown): (&[&PublishedFolderEntryRow], usize),
 ) -> (String, Vec<String>) {
     let pos = siblings.partition_point(|sibling| sibling.path_key.as_str() < dest_path_key);
     let prev = pos
@@ -1422,7 +1428,7 @@ fn placement_and_folder(
         }
         _ => format!("Updates {folder_label} ({}){neighbors}", siblings.len() + 1),
     };
-    let folder = folder_window(child.action.as_str(), after_name, pos, siblings);
+    let folder = folder_window(child.action.as_str(), after_name, pos, (siblings, shown));
     (placement, folder)
 }
 
@@ -1430,7 +1436,7 @@ fn folder_window(
     action: &str,
     after_name: &str,
     pos: usize,
-    siblings: &[&PublishedFolderEntryRow],
+    (siblings, shown): (&[&PublishedFolderEntryRow], usize),
 ) -> Vec<String> {
     let mut names: Vec<String> = siblings
         .iter()
@@ -1446,14 +1452,12 @@ fn folder_window(
         names.insert(pos, after_name.to_owned());
     }
     let total = names.len();
-    if total <= FOLDER_CONTEXT_MAX_ENTRIES {
+    if total <= shown {
         return names;
     }
     let center = pos.min(total - 1);
-    let start = center
-        .saturating_sub(FOLDER_CONTEXT_MAX_ENTRIES / 2)
-        .min(total - FOLDER_CONTEXT_MAX_ENTRIES);
-    names[start..start + FOLDER_CONTEXT_MAX_ENTRIES].to_vec()
+    let start = center.saturating_sub(shown / 2).min(total - shown);
+    names[start..start + shown].to_vec()
 }
 
 fn proposal_effects(
@@ -1495,7 +1499,7 @@ fn proposal_effects(
 fn build_change(
     (child, entry, dest_path, after_name): (&proposal::Model, &entry::Model, &str, String),
     (after_summary, after_body, hash, folder): (&str, &str, String, Vec<String>),
-    versions: &[version::Model],
+    (versions, limits): (&[version::Model], SpaceLimits),
 ) -> (KnowledgeProposalChange, bool) {
     let mut body_too_large = false;
     let entry_after = if child.action == "delete" {
@@ -1522,7 +1526,7 @@ fn build_change(
             files: Vec::new(),
         })
     };
-    let (diff, text_changed) = proposal_difference_within_budget(child, entry, versions);
+    let (diff, text_changed) = proposal_difference_within_budget(child, entry, (versions, limits));
     let diff_too_large = diff.is_err();
     let difference = match diff {
         Ok(lines) => KnowledgeProposalDifference::Lines(lines),

@@ -23,6 +23,7 @@ pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
 pub(super) use confirmation::AchievementValues;
+pub use decide::{GoalApproval, GoalDecline, approve_goal, decline_goal};
 pub(crate) use departure::{
     goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals, preview_passing_goals_with_targets,
@@ -31,10 +32,16 @@ pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
+pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
 };
 pub use plan::{read_plan_revision, revise_plan};
+pub(in crate::domain) use proposal::{detail as goal_proposal_detail, proposed_refusal};
+pub use propose::{
+    ProposedGoal, ProposedGoalBudget, ProposedGoalCheck, ProposedGoalGate, TextInput,
+    TextInputPart, propose_goal,
+};
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
@@ -42,8 +49,12 @@ pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use rounds::{add_round, read_round};
+pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
+pub(in crate::domain) use spend::{SpendSource, record_task_spend};
 pub use verifying::join_goal;
-pub(super) use words::{goal_achieved_reason, goal_dropped_reason, plan_dropped_reason};
+pub(super) use words::{
+    goal_achieved_reason, goal_dropped_reason, goal_returned_reason, plan_dropped_reason,
+};
 pub use write::set_goal;
 
 pub(in crate::domain) use check_state::state_words;
@@ -55,6 +66,7 @@ mod change;
 mod check_state;
 mod confirm;
 mod confirmation;
+mod decide;
 mod departure;
 mod findings;
 mod finish;
@@ -62,11 +74,16 @@ mod health;
 mod health_job;
 mod input;
 mod not_me;
+mod not_me_proposal;
 mod plan;
 mod plan_input;
+mod proposal;
+mod propose;
 mod pursuit;
 mod read;
 mod rounds;
+mod spend;
+mod spend_words;
 mod verifying;
 mod words;
 mod write;
@@ -156,8 +173,8 @@ pub struct GoalMade {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalRelayed {
-    /// The person who supplied or recorded these words or figures.
-    pub by: PersonRef,
+    /// The agent who relayed the owner's words.
+    pub by: GoalAgent,
     /// The reply quoted by the relaying person.
     pub reply: String,
 }
@@ -333,6 +350,10 @@ pub struct RecordedFinding {
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRound {
+    /// Optional cumulative spending on this goal.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub spend: Option<SpendInput>,
     /// One line on what this round did, at most 200 characters.
     pub headline: String,
     /// Optional one-line read-back of the goal's plan after a handover.
@@ -810,6 +831,8 @@ pub struct GoalMode {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalSpend {
+    /// Reported total and budget in words.
+    pub words: String,
     /// The allowed amount with its unit and attributed words, or null.
     #[schema(required = true)]
     pub budget: Option<GoalBudget>,
@@ -856,7 +879,9 @@ pub struct GoalSpendWords {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalSpendFigure {
-    /// The person who supplied or recorded these words or figures.
+    /// The amount, basis and age in words.
+    pub words: String,
+    /// The agent reporting its own cumulative spend.
     pub by: PersonRef,
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
@@ -898,6 +923,9 @@ pub struct GoalLastSpend {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalSpendBounds {
+    /// A prompt for the sponsor to use in the agent's own chat, null for others.
+    #[schema(required = true)]
+    pub stop_prompt: Option<String>,
     /// The human-readable statement accompanying this record.
     pub words: String,
     /// The route through which the spending can be stopped.
@@ -972,6 +1000,25 @@ pub struct GoalPassedOn {
     pub words: String,
 }
 
+/// Who proposed the goal, the words' version and where its owner decides it.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalProposed {
+    pub by: GoalProposedBy,
+    pub at: ApiTime,
+    pub words: String,
+    pub version: i64,
+    pub request: GoalRequest,
+    pub not_started: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalProposedBy {
+    pub agent: GoalAgent,
+    pub person: PersonRef,
+}
+
 /// A goal with its current terms and ownership.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -1012,6 +1059,8 @@ pub struct Goal {
     pub next_update_due: Option<ApiTime>,
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
+    /// The proposal while the goal has not started, or null.
+    pub proposed: Option<GoalProposed>,
     /// Requests or tasks currently waiting on people.
     pub waiting: Vec<GoalWaiting>,
     /// The count of proposed changes in words, or null.
@@ -1252,7 +1301,7 @@ pub struct NewGoalCheck {
 }
 
 /// A measured target in the requested unit.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewGoalTarget {
     /// The current display name, or the name of the measured quantity.
@@ -1471,6 +1520,12 @@ pub enum GoalError {
         current: i64,
         given: i64,
     },
+    #[error("{}", self.message().english())]
+    ProposalVersionChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
     #[error("{}", .0.english())]
     Pursued(Message),
     #[error("{}", self.message().english())]
@@ -1533,11 +1588,7 @@ impl GoalError {
             Self::ChecksChanged { goal, .. } => {
                 message!(messages, "goal-check-changed-preview", goal = text(goal))
             }
-            Self::ConfirmPreview { goal, .. } => message!(
-                messages,
-                "core-validation-failed-goal-confirm-preview",
-                goal = text(goal)
-            ),
+            Self::ConfirmPreview { goal, .. } => confirm_preview_msg(goal),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::DeciderNotAllowed(refusal) => refusal.message(),
             Self::DropPreview { goal, .. } => message!(
@@ -1578,6 +1629,11 @@ impl GoalError {
                 given,
                 expected,
             } => unit_mismatch_msg(*check, given, expected),
+            Self::ProposalVersionChanged {
+                goal,
+                current,
+                given,
+            } => proposal_version_changed_msg(goal, *current, *given),
             Self::VersionChanged {
                 goal,
                 current,
@@ -1741,5 +1797,22 @@ fn plan_changed_msg(goal: &str, current: i64, given: i64) -> Message {
         goal = MessageValue::Text(goal.to_owned()),
         current = MessageValue::Count(current),
         given = MessageValue::Count(given)
+    )
+}
+
+fn proposal_version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-proposal-version-changed",
+        goal = MessageValue::Text(goal.into()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
+}
+fn confirm_preview_msg(goal: &str) -> Message {
+    message!(
+        messages,
+        "core-validation-failed-goal-confirm-preview",
+        goal = MessageValue::Text(goal.into())
     )
 }

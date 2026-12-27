@@ -14,7 +14,6 @@ use uuid::Uuid;
 use crate::entity::preview_grant::Column;
 use crate::repository::PreviewGrantRepository;
 
-const EXPIRED_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 const PREVIEW_GRANT_RETENTION_LEASE: LeaseKey = LeaseKey::new(24);
 const SESSION_PAGE_SIZE: u64 = 500;
 
@@ -22,13 +21,16 @@ pub(crate) struct PreviewGrantRetentionJob {
     clock: Arc<dyn Clock>,
     /// `sign_in.browser_idle`, after which a session's tab grants are dropped.
     browser_idle: Duration,
+    /// How long an expired link's row is kept.
+    kept: Duration,
 }
 
 impl PreviewGrantRetentionJob {
-    pub(crate) fn new(clock: Arc<dyn Clock>, browser_idle: Duration) -> Self {
+    pub(crate) fn new(clock: Arc<dyn Clock>, browser_idle: Duration, kept: Duration) -> Self {
         Self {
             clock,
             browser_idle,
+            kept,
         }
     }
 }
@@ -49,18 +51,22 @@ impl Job for PreviewGrantRetentionJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick = context.clone();
         let clock = self.clock.clone();
-        let idle = self.browser_idle;
+        let ends = (self.browser_idle, self.kept);
         Box::pin(every(context, context.clean_up_every(), async move || {
-            sweep(&tick, clock.as_ref(), idle).await
+            sweep(&tick, clock.as_ref(), ends).await
         }))
     }
 }
 
-async fn sweep(context: &JobContext, clock: &dyn Clock, browser_idle: Duration) -> Result<()> {
+async fn sweep(
+    context: &JobContext,
+    clock: &dyn Clock,
+    (browser_idle, kept): (Duration, Duration),
+) -> Result<()> {
     let now = clock.now();
     let batch = context.clean_up_batch();
     let cutoff = DateTimeUtc::from(
-        now.checked_sub(EXPIRED_WINDOW)
+        now.checked_sub(kept)
             .context("preview grant retention cutoff is outside the timestamp range")?,
     )
     .fixed_offset();

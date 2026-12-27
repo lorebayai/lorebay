@@ -1,3 +1,5 @@
+use std::mem::take;
+
 use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalConfirm, GoalError,
     GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
@@ -192,6 +194,7 @@ pub(super) async fn add_finding(
 
 #[derive(Deserialize)]
 struct RoundArguments {
+    spend: Option<lorebay_core::SpendInput>,
     headline: String,
     #[serde(default)]
     decisions: Vec<DecisionInput>,
@@ -227,6 +230,7 @@ pub(super) async fn add_round(
     let parsed = args.ask_input::<RoundArguments>()?;
     let input = NewRound {
         headline: parsed.headline,
+        spend: parsed.spend,
         decisions: parsed.decisions,
         found: parsed.found,
         findings: parsed
@@ -476,6 +480,71 @@ async fn write_goal(
     value(WriteResult::done(goal))
 }
 
+pub(super) async fn approve(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::GoalApproval>()?;
+    input.request = input.request.map(id_only);
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::ApproveGoal),
+        async |write, target| lorebay_core::approve_goal(write, caller, target, input).await,
+    )
+    .await
+}
+pub(super) async fn decline(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::GoalDecline>()?;
+    input.request = input.request.map(id_only);
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::DeclineGoal),
+        async |write, target| lorebay_core::decline_goal(write, caller, target, input).await,
+    )
+    .await
+}
+pub(super) async fn propose(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let space = args.space_id()?;
+    let mut input = args.ask_input::<lorebay_core::ProposedGoal>()?;
+    for check in &mut input.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    for gate in &mut input.gates {
+        gate.person = id_only(take(&mut gate.person));
+    }
+    let call = args.write_call(
+        caller,
+        WriteOperation::ProposeGoal,
+        CallTarget::Space(&space),
+    );
+    let written = write_once(state, call, async |write| {
+        let goal = lorebay_core::propose_goal(write, caller, &space, input).await?;
+        let id = goal.id;
+        Ok::<_, ToolError>((goal, recorded(id)))
+    })
+    .await?;
+    let goal = match written {
+        Written::First(goal) => goal,
+        Written::Repeated(outcome) => {
+            get_goal_by_id(state, caller, &first_id(&outcome)?.to_string(), None)
+                .await?
+                .goal
+        }
+    };
+    value(WriteResult::done(goal))
+}
+
 enum GoalWriteExit {
     Goal(GoalError),
     Transport(ToolError),
@@ -499,4 +568,51 @@ impl From<anyhow::Error> for GoalWriteExit {
     fn from(error: anyhow::Error) -> Self {
         Self::Transport(error.into())
     }
+}
+pub(super) async fn add_spend_report(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let parsed = args.ask_input::<SpendArguments>()?;
+    let input = lorebay_core::SpendInput {
+        amount: parsed.amount,
+        unit: parsed.unit,
+        basis: parsed.basis,
+        as_of: parsed.as_of,
+    };
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::AddSpendReport, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let report = Box::pin(lorebay_core::add_spend_report(
+            write,
+            caller,
+            goal,
+            input.clone(),
+        ))
+        .await?;
+        let outcome = recorded(report.id);
+        Ok::<_, ToolError>((report, outcome))
+    })
+    .await?;
+    let report = match written {
+        Written::First(report) => report,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_spend_report(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(report))
+}
+
+#[derive(Deserialize)]
+struct SpendArguments {
+    amount: Option<f64>,
+    unit: Option<String>,
+    basis: Option<String>,
+    as_of: Option<String>,
 }

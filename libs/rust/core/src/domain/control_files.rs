@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::control_operations::{
-    ControlOperation, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space, parse,
+    ControlOperation, ControlRequest, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space,
+    parse,
 };
 use super::file_deletion::{
     FileVersionDeletePreview, delete_file_version_locked, deletion_preview, deletion_reason,
@@ -14,11 +15,10 @@ use super::file_deletion::{
 };
 use super::key::{KeyKind, format_key};
 use super::request_routing::lock_control_caller;
-use crate::entity::space_person_request;
 use crate::repository::{AgentFileRepository, MemberRepository, PinLockRepository, lock_comments};
 use crate::{
-    AgentFileError, ApprovalValue, Caller, FileVersionDeletion, PersonRequestError, TextSanitizer,
-    Write, WriteOperation, messages,
+    AgentFileError, ApprovalValue, Caller, FileVersionDeletion, PersonRequestEntry,
+    PersonRequestError, TextSanitizer, Write, WriteOperation, messages,
 };
 
 pub(super) struct DeleteFile;
@@ -41,7 +41,7 @@ impl ControlOperation for DeleteFile {
         WriteOperation::DeleteFile
     }
 
-    fn asks(&self, space: &str, _member: &str, arguments: &Value) -> String {
+    fn asks(&self, space: &str, _target: Option<&PersonRequestEntry>, arguments: &Value) -> String {
         format!(
             "deleting a file's version {} in {space}",
             arguments["version"]
@@ -54,6 +54,7 @@ impl ControlOperation for DeleteFile {
         ask: ResolveAsk<'a>,
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
         async move {
+            let space = ask.space()?;
             let mut arguments: Arguments = parse(ask.arguments)?;
             arguments.reason = deletion_reason(arguments.reason)?;
             let file = AgentFileRepository::builder()
@@ -61,7 +62,7 @@ impl ControlOperation for DeleteFile {
                 .build()
                 .by_id(arguments.file)
                 .await?
-                .filter(|file| file.space_id == ask.space)
+                .filter(|file| file.space_id == space)
                 .ok_or(PersonRequestError::NotFound)?;
             let row = deletion_version(write.transaction(), &file, arguments.version).await?;
             let preview = deletion_preview(write, &row).await?;
@@ -90,8 +91,8 @@ impl ControlOperation for DeleteFile {
         &'a self,
         write: &'a Write<'_>,
         caller: &'a Caller,
-        observed: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        observed: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
             lock_control_caller(write, caller).await?;
             let space = observed.space_id.ok_or(PersonRequestError::NotFound)?;
@@ -113,7 +114,8 @@ impl ControlOperation for DeleteFile {
                 .build()
                 .share_space(&space.to_string())
                 .await?;
-            lock_request_and_space(write, space, observed.id).await
+            lock_request_and_space(write, space, observed.id).await?;
+            Ok(())
         }
         .boxed()
     }
@@ -121,7 +123,7 @@ impl ControlOperation for DeleteFile {
     fn check<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let arguments = stored(row)?;
@@ -155,7 +157,7 @@ impl ControlOperation for DeleteFile {
         &'a self,
         write: &'a mut Write<'_>,
         approver: &'a Caller,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
             let arguments = stored(row)?;
@@ -171,7 +173,7 @@ impl ControlOperation for DeleteFile {
     }
 }
 
-fn stored(row: &space_person_request::Model) -> Result<Arguments, PersonRequestError> {
+fn stored(row: &ControlRequest) -> Result<Arguments, PersonRequestError> {
     serde_json::from_value(row.arguments.clone().unwrap_or_default())
         .map_err(|error| anyhow::anyhow!(error).into())
 }

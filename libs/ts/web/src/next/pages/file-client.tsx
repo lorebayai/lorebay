@@ -35,7 +35,6 @@ import {
 } from "../../views/spaces/files/file-view/file-view";
 import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-card-view";
 import {
-  duplicateStoredFileNames,
   fileBasename,
   fileKindLabel,
   fileVersionHref,
@@ -44,7 +43,6 @@ import {
   spaceActor,
   spaceFileDownloadHref,
   spaceFileHref,
-  spaceFileTargetPath,
   spaceFilesHref,
   spaceFileRoleLabel,
 } from "./files-data";
@@ -384,10 +382,12 @@ function FileDetailView({
     },
     pin,
   });
-  const { panelOpen, reportActiveFileId } = useSpacePanelKept();
+  const { panelOpen, reportActiveFile } = useSpacePanelKept();
   useEffect(() => {
-    if (layout === "panel") reportActiveFileId(file.id);
-  }, [file.id, layout, reportActiveFileId]);
+    if (layout === "panel") {
+      reportActiveFile({ id: file.id, title: file.title });
+    }
+  }, [file.id, file.title, layout, reportActiveFile]);
   const sidePanelPhone = useSidePanelPhone();
   const pagePhone = usePhone();
   const inPanel = layout === "panel";
@@ -395,13 +395,11 @@ function FileDetailView({
 
   const siblingList =
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
-  const duplicates = duplicateStoredFileNames(siblingList);
 
   const filesHref = spaceFilesHref(webBase, scene);
   const allFilesHref = filesHref ? `${filesHref}?view=all` : undefined;
   const tasksHref = sceneRouteHref(webBase, scene, "tasks");
-  const targetPath = spaceFileTargetPath(file, duplicates);
-  const recordHref = spaceFileHref(webBase, scene, targetPath) ?? "";
+  const recordHref = spaceFileHref(webBase, scene, file.id) ?? "";
   const taskHref = file.task
     ? sceneRouteHref(webBase, scene, "task", file.task.key)
     : undefined;
@@ -473,12 +471,7 @@ function FileDetailView({
 
   const hrefById = new Map<string, string>();
   for (const item of siblingList) {
-    const href = spaceFileHref(
-      webBase,
-      scene,
-      spaceFileTargetPath(item, duplicates),
-      item.version,
-    );
+    const href = spaceFileHref(webBase, scene, item.id, item.version);
     if (href) hrefById.set(item.id, href);
   }
   const fileRecords = siblingList.map((item) =>

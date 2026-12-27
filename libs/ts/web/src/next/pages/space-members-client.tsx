@@ -391,7 +391,7 @@ export function SpaceMembersClient({
       const answer = await addMemberAction({
         namespace: namespace.id,
         space: space.id,
-        person: person.email,
+        person: person.id,
         ...(role === undefined ? {} : { role: apiRole(role) }),
         idempotencyKey: newIdempotencyKey(),
       });

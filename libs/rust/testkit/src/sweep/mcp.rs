@@ -12,12 +12,16 @@ pub const TOOLS: &[&str] = &[
     "add_checkpoint",
     "add_finding",
     "add_round",
+    "add_spend_report",
     "ask_approval",
     "ask_question",
     "offer_task",
     "cancel_task",
     "change_task",
     "claim_task",
+    "approve_goal",
+    "decline_goal",
+    "propose_goal",
     "confirm_goal",
     "propose_knowledge",
     "create_space",
@@ -254,11 +258,16 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
         | "pursue_goal"
         | "confirm_goal" => json!({"goal_id":target.goal["id"]}),
         "bind_goal" => json!({"goal_id":target.goal["id"], "goal_mode":"Work until done"}),
+        "approve_goal" => json!({"goal_id":target.goal["id"],"version":1,"quote":"Approved"}),
+        "decline_goal" => {
+            json!({"goal_id":target.goal["id"],"version":1,"reason":"Not needed","quote":"Not needed"})
+        }
+        "propose_goal" => proposal_arguments(target),
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],
             "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
-        "add_round" => json!({"goal_id":target.goal["id"], "headline":"foreign round"}),
+        "add_round" | "add_spend_report" => goal_report_arguments(name, target),
         "revise_plan" => json!({"goal_id":target.goal["id"], "base":0, "reason":"foreign plan"}),
         _ => return None,
     })
@@ -413,4 +422,20 @@ fn personal_context_arguments(target: &Target) -> Value {
         "text": "tenant-private-marker",
         "revision": "00000000-0000-0000-0000-000000000000",
     })
+}
+
+fn proposal_arguments(target: &Target) -> Value {
+    let mut body = super::routes::proposal_body();
+    body["space_id"] = target.space["id"].clone();
+    body
+}
+
+fn goal_report_arguments(name: &str, target: &Target) -> Value {
+    let mut body = if name == "add_round" {
+        super::routes::round_body()
+    } else {
+        super::routes::spend_body()
+    };
+    body["goal_id"] = target.goal["id"].clone();
+    body
 }

@@ -5,6 +5,7 @@ import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
+import { linkDestinationEnd } from "./link-destination";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 
 export interface MarkdownEntryLink {
@@ -16,11 +17,30 @@ export interface MarkdownEntryLink {
 
 type Entries = Readonly<Record<string, MarkdownEntryLink>>;
 
-function entryHref(href: string): string | undefined {
-  if (!href.startsWith("/") || /^\/[/\\]|[\u0000-\u0020\u007f]/u.test(href)) {
+export function resolveMarkdownEntryLink(
+  entries: Entries | undefined,
+  reference: string,
+) {
+  if (!entries) return;
+  const lookup = (value: string) => {
+    const key = Object.hasOwn(entries, value) ? value : value.toLowerCase();
+    return Object.hasOwn(entries, key) ? entries[key] : undefined;
+  };
+  let entry = lookup(reference);
+  if (!entry && reference.includes("%")) {
+    try {
+      entry = lookup(decodeURIComponent(reference));
+    } catch {
+      return undefined;
+    }
+  }
+  if (
+    !entry?.href.startsWith("/") ||
+    /^\/[/\\]|[\u0000-\u0020\u007f]/u.test(entry.href)
+  ) {
     return undefined;
   }
-  return href;
+  return entry;
 }
 
 function externalHref(href: string): string | undefined {
@@ -58,11 +78,11 @@ function NewTabNotice() {
 
 function link(text: string, target: string, entries: Entries | undefined) {
   if (target.startsWith("entry:")) {
-    const slug = target.slice("entry:".length);
-    const entry =
-      entries && Object.hasOwn(entries, slug) ? entries[slug] : undefined;
-    const href = entry && entryHref(entry.href);
-    if (!entry || !href) {
+    const entry = resolveMarkdownEntryLink(
+      entries,
+      target.slice("entry:".length),
+    );
+    if (!entry) {
       return (
         <>
           <s className={styles.broken}>{text}</s>
@@ -72,7 +92,7 @@ function link(text: string, target: string, entries: Entries | undefined) {
     }
 
     return (
-      <a className={styles.entry} href={href} title={entry.title}>
+      <a className={styles.entry} href={entry.href} title={entry.title}>
         <Icon icon={BookOpen} className={styles.entryIcon} />
         <span>{text}</span>
       </a>
@@ -104,8 +124,7 @@ export function renderMarkdownInline(
     `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${address})`,
     "g",
   );
-  const linkDelimiter = /[)\s]/g;
-  let delimiter = -1;
+  const findLinkEnd = linkDestinationEnd(text);
   let offset = 0;
 
   for (let match = marks.exec(text); match; match = marks.exec(text)) {
@@ -135,12 +154,8 @@ export function renderMarkdownInline(
         <strong key={index}>{renderMarkdownInline(strong, entries)}</strong>
       );
     } else if (label !== undefined) {
-      // Reuse the next delimiter so unfinished drafts scan each destination run once.
-      if (delimiter < end) {
-        linkDelimiter.lastIndex = end;
-        delimiter = linkDelimiter.exec(text)?.index ?? text.length;
-      }
-      if (delimiter === end || text[delimiter] !== ")") {
+      const delimiter = findLinkEnd(end, !image);
+      if (delimiter < 0) {
         marks.lastIndex = index + 1;
         continue;
       }

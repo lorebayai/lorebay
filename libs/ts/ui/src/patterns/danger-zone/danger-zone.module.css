@@ -207,6 +207,15 @@
   min-block-size: var(--space-2xl);
 }
 
+.phoneSheet[data-side="bottom"][data-variant] {
+  padding-left: max(var(--space-md), env(safe-area-inset-left));
+  padding-right: max(var(--space-md), env(safe-area-inset-right));
+}
+
+.phoneSheet[data-side][data-variant] > header {
+  padding-inline: 0;
+}
+
 .wrapButton[data-pending] {
   --button-danger-background-color: var(--button-disabled-background-color);
   --button-danger-text-color: var(--color-on-surface-muted);

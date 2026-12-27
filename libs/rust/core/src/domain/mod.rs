@@ -25,6 +25,11 @@ mod comment_notification_reads;
 mod control_files;
 mod control_members;
 mod control_operations;
+pub use control_operations::{
+    ControlOperation, ControlOperations, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,
+    Verdict,
+};
+mod control_agents;
 mod decision_channel;
 pub use decision_notifications::*;
 mod decision_notifications;
@@ -55,9 +60,12 @@ pub use knowledge::*;
 pub use knowledge_diff::*;
 mod knowledge_diff;
 pub use knowledge_error::*;
+pub use knowledge_flags::*;
+pub use knowledge_health::*;
 pub use knowledge_history::*;
 pub use knowledge_input::*;
 pub use knowledge_list::*;
+pub use knowledge_marks::*;
 pub use knowledge_part5::*;
 pub use knowledge_proposals::*;
 pub use knowledge_provenance::*;
@@ -437,10 +445,15 @@ mod inbox_tasks;
 pub(crate) mod key;
 mod knowledge;
 mod knowledge_error;
+mod knowledge_flags;
 mod knowledge_hash;
+mod knowledge_health;
 mod knowledge_history;
 mod knowledge_input;
+mod knowledge_link_index;
+mod knowledge_links;
 mod knowledge_list;
+mod knowledge_marks;
 mod knowledge_not_me;
 mod knowledge_part5;
 mod knowledge_proposals;
@@ -521,7 +534,7 @@ pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
 
-pub(crate) use agent_names::qualified_agent_name;
+pub use agent_names::qualified_agent_name;
 mod agent_names;
 
 /// Validates the optional opaque session key before a transport selects or drops it.

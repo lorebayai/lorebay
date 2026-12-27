@@ -220,6 +220,15 @@ pub(crate) struct FeedList {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Approve the exact version of a proposed goal.
+    Approve {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        version: Option<i64>,
+        #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Read a goal's compact bearings.
     Bearings(GoalReference),
     /// Record the goal mode running toward a goal you pursue.
@@ -250,6 +259,17 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         part: Option<i64>,
+    },
+    /// Decline a proposed goal with a reason.
+    Decline {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        version: Option<i64>,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
+        quote: Option<String>,
     },
     /// Read the goal's current done condition.
     DoneCondition(GoalReference),
@@ -286,6 +306,8 @@ pub(crate) enum GoalCommand {
     },
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
+    /// Propose a goal when asked; quote your person and mark inferred fields with --inferred.
+    Propose(GoalPropose),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
@@ -310,6 +332,8 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "Positive terms version")]
         version: Option<i64>,
     },
+    /// Report your own cumulative spending on a goal.
+    Spend(GoalSpendOptions),
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -390,6 +414,9 @@ pub(crate) struct GoalPlan {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalRound {
     #[command(flatten)]
+    #[builder(default = SpendOptions::default())]
+    pub spend: SpendOptions,
+    #[command(flatten)]
     pub target: GoalReference,
     #[arg(long, help = "One-line summary of what you do now")]
     pub headline: String,
@@ -467,6 +494,17 @@ pub(crate) struct GoalFilters {
     pub pursuer: Option<String>,
     #[arg(long, help = "Order: health or deadline")]
     pub order: Option<String>,
+}
+
+#[derive(Clone, Debug, Args)]
+pub(crate) struct GoalPropose {
+    #[command(flatten)]
+    pub goal: GoalSet,
+    #[arg(
+        long,
+        help = "Mark a field inferred: outcome, constraints, budget, check:N, evidence:N, or gate:N"
+    )]
+    pub inferred: Vec<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -1746,6 +1784,8 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
+    /// Finish a task you hold, with a result headline or failure reason.
+    Finish(TaskFinishOptions),
     /// Read one page of a task's checkpoints, oldest first, with the total.
     History {
         #[arg(long, help = "Space containing the task")]
@@ -1918,6 +1958,9 @@ pub(crate) enum TaskState {
 #[derive(Args, Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CheckpointOptions {
+    #[command(flatten)]
+    #[builder(default = SpendOptions::default())]
+    pub spend: SpendOptions,
     #[arg(long, help = "Space containing the task")]
     pub space: Option<String>,
     #[arg(help = "Task key, ID, text reference, address or short link")]
@@ -2103,4 +2146,55 @@ impl PersonRequestStatus {
             Self::Resolved => "resolved",
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into), default = None))]
+pub(crate) struct SpendOptions {
+    #[arg(long, help = "Your cumulative spend on the goal so far")]
+    pub spend_amount: Option<f64>,
+    #[arg(long, help = "The reported unit, without conversion")]
+    pub spend_unit: Option<String>,
+    #[arg(long, value_parser = ["metered", "estimated", "subscription_share"])]
+    pub spend_basis: Option<String>,
+    #[arg(long, help = "RFC 3339 report time; defaults to now")]
+    pub spend_as_of: Option<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalSpendOptions {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(long)]
+    pub amount: f64,
+    #[arg(long)]
+    pub unit: String,
+    #[arg(long, value_parser = ["metered", "estimated", "subscription_share"])]
+    pub basis: String,
+    #[arg(long, help = "RFC 3339 report time; defaults to now")]
+    pub as_of: Option<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskFinishOptions {
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(long)]
+    pub space: Option<String>,
+    #[arg(long, value_parser = ["done", "failed"])]
+    pub state: String,
+    #[arg(long, required_if_eq("state", "failed"))]
+    pub reason: Option<String>,
+    #[arg(long, help = "One-line result headline")]
+    pub headline: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "JSON file with the remaining finish fields, or - for stdin"
+    )]
+    pub body_file: Option<PathBuf>,
+    #[command(flatten)]
+    pub spend: SpendOptions,
 }

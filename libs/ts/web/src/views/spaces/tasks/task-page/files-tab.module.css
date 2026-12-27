@@ -19,13 +19,30 @@
   gap: var(--space-sm);
 }
 
+.headingRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: space-between;
+}
+
 .heading {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   gap: var(--space-xs);
   align-items: baseline;
   margin: 0;
   font: var(--type-label-md);
+}
+
+.headingActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
 }
 
 .headingVersion {

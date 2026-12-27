@@ -196,7 +196,16 @@ async function PersonalUpdates({
       "row" in item
         ? requestRowActivity(
             item.row,
-            requestView(t, locale, item.row, scope, data.readAt),
+            requestView(
+              t,
+              locale,
+              item.row,
+              scope,
+              data.readAt,
+              undefined,
+              undefined,
+              timeZone,
+            ),
             data.readAt,
             false,
             resolutionOutcome(t, item.row, namespace.person_id),

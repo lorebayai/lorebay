@@ -16,7 +16,7 @@ const roots = ["libs/ts/ui/messages", "libs/ts/web/messages"];
 const locales = JSON.parse(readFileSync("locales.json", "utf8"));
 const read = (file) => readFileSync(file, "utf8");
 
-// The README's table of folders and areas: the first rule that matches a path under `src/` wins.
+// See libs/ts/web/messages/README.md: the first rule that matches a path under `src/` wins.
 const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
@@ -76,6 +76,7 @@ const owners = [
   [/^views\/spaces\/files\/file-attribution\./, "fileAttribution"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/add-file\./, "taskFiles"],
   [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,

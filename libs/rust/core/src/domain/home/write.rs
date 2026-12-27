@@ -32,8 +32,6 @@ use crate::entity::{
 use crate::repository::SpaceRepository;
 use crate::{CallTarget, Caller, CallerError, Write, WriteOperation, messages};
 
-pub(in crate::domain) const MAX_WIDGETS: usize = 50;
-const MAX_PINS: usize = 100;
 const OPEN_KINDS: &[&str] = &[
     "request",
     "goal",
@@ -190,8 +188,9 @@ pub async fn change_home_layout(
         }
         LayoutChange::Add { add } => {
             let widgets = widget_rows(write.transaction(), &row).await?.shown;
-            if widgets.len() >= MAX_WIDGETS {
-                return Err(HomeError::TooManyWidgets);
+            let most = write.state().settings().core.spaces.home_widgets;
+            if widgets.len() >= most {
+                return Err(HomeError::TooManyWidgets(most));
             }
             let place = widgets.last().map_or(0, |widget| widget.place + 1);
             let mut targets = Targets::new(write, caller);
@@ -310,8 +309,9 @@ pub async fn change_home_pins(
             {
                 return actor.unchanged(write, Some(&row)).await;
             }
-            if pins.len() >= MAX_PINS {
-                return Err(HomeError::TooManyPins);
+            let most = write.state().settings().core.spaces.home_pins;
+            if pins.len() >= most {
+                return Err(HomeError::TooManyPins(most));
             }
             let mut targets = Targets::new(write, caller);
             let space = targets.pinned(kind, add.id).await?;

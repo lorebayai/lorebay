@@ -9,10 +9,9 @@ use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::fontdb::{Database, Source};
 use resvg::usvg::{self, FontdbResolver, ImageHrefResolver, Options, Resolvers, Tree};
 
-use super::image::{
-    DISPLAY_LONG_SIDE, display_of, encode_picture, shrinking, size_facts, still_of,
-};
+use super::image::{display_of, encode_picture, shrinking, size_facts, still_of};
 use super::renditions::Rendition;
+use crate::PreviewWork;
 
 pub(super) const FONTS: [&[u8]; 4] = [
     include_bytes!("fonts/NotoSans-Regular.ttf"),
@@ -22,7 +21,7 @@ pub(super) const FONTS: [&[u8]; 4] = [
 ];
 
 /// `None` when the parts pass the still's bound.
-pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
+pub(super) fn still(source: &[u8], work: &PreviewWork) -> Result<Option<Rendition>> {
     let tree = parse(source)?;
     let size = tree.size();
     let scale = STILL_WIDTH as f32 / size.width();
@@ -33,21 +32,23 @@ pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
         picture,
         &size_facts(pixels(size.width()), pixels(size.height())),
         encode_picture,
+        work,
     )
 }
 
-/// Twice the SVG's own size, its long side from 1,600 to 4,096 px; `None` when no size fits the display's bound.
-pub(super) fn display(source: &[u8]) -> Result<Option<Rendition>> {
+/// Twice the SVG's own size, its long side from `drawing_side` to `image_side`; `None` when no size fits the display's bound.
+pub(super) fn display(source: &[u8], work: &PreviewWork) -> Result<Option<Rendition>> {
     let tree = parse(source)?;
     let size = tree.size();
     let facts = size_facts(pixels(size.width()), pixels(size.height()));
     let long_side = size.width().max(size.height());
-    let base = pixels(long_side * 2.0).clamp(DISPLAY_SHORTEST_LONG_SIDE, DISPLAY_LONG_SIDE);
+    let shortest = work.drawing_side.min(work.image_side);
+    let base = pixels(long_side * 2.0).clamp(shortest, work.image_side);
     for side in shrinking(base) {
         let scale = side as f32 / long_side;
         let target = (pixels(size.width() * scale), pixels(size.height() * scale));
         let picture = draw(&tree, scale, target)?;
-        if let Some(rendition) = display_of(&picture, &facts)? {
+        if let Some(rendition) = display_of(&picture, &facts, work)? {
             return Ok(Some(rendition));
         }
     }
@@ -62,7 +63,6 @@ pub(super) fn picture_of(pixmap: Pixmap) -> Result<DynamicImage> {
         .context("the drawing's pixels don't fill its size")
 }
 
-const DISPLAY_SHORTEST_LONG_SIDE: u32 = 1_600;
 const MONOSPACE_FAMILY: &str = "Noto Sans Mono";
 // The still's width and tallest aspect, as `add_still` keeps them.
 const STILL_MAX_ASPECT: u32 = 2;

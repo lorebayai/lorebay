@@ -216,7 +216,7 @@ export const DoItByHand: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Do it by hand" }),
     );
-    const steps = await page.findByText(/Run it in a terminal/u);
+    const steps = await page.findByText(/choose Streamable HTTP/u);
     // The panel opens with a fade.
     await waitFor(() => expect(steps).toBeVisible());
   },
@@ -363,10 +363,14 @@ export const WholeMessageShown: Story = {
     const toggle = await page.findByRole("button", {
       name: "Show the whole message",
     });
-    await expect(page.queryByText(/Do only these steps/u)).toBeNull();
+    await expect(
+      page.queryByText(/These are the steps for connecting/u),
+    ).toBeNull();
     await userEvent.click(toggle);
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByText(/Do only these steps/u)).toBeVisible();
+    await expect(
+      page.getByText(/These are the steps for connecting/u),
+    ).toBeVisible();
   },
 };
 

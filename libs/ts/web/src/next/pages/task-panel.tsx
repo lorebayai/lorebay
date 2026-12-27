@@ -27,6 +27,7 @@ export default withAreas(
     "requests",
     "web.spaces",
     "tasks",
+    "web.taskFiles",
     "web.taskOffer",
   ],
   TaskPanelPage,

@@ -2,7 +2,6 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { Card } from "@lorebay/ui/card";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useId } from "react";
@@ -24,12 +23,15 @@ import {
   type RuleStepUpOpenChange,
   type RuleStepUpSignInNotice,
 } from "./rule-step-up-model";
+import { SheetDetails } from "./evidence";
 import { Receipt } from "./step-up-view";
 import {
   resolveDeclineError,
+  SheetActions,
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
+  useOpenerLine,
   useStepUpCardFocus,
 } from "./step-up-shell";
 import css from "./step-up.module.css";
@@ -84,7 +86,6 @@ export function RuleStepUpView({
 }: RuleStepUpViewProps) {
   const t = useTranslations();
   const idBase = useId();
-  const actionSize = phone ? "touch" : "lg";
   const { bindCard, pendingFocusRef } = useStepUpCardFocus(
     model.changes,
     cards,
@@ -96,9 +97,44 @@ export function RuleStepUpView({
       (change) => change.kind === "decided" || change.kind === "not_rule",
     );
   const askerName = model.asker.name;
-  const title = t("web.requestStepUp.dialog.titleMultiple", {
-    count: Math.max(1, model.changes.length),
-  });
+  const headingId = `${idBase}-heading`;
+  const opener = useOpenerLine(model.opener);
+  const openerDetails = opener && <p>{opener}</p>;
+  const single = model.changes.length === 1 ? model.changes[0] : undefined;
+
+  /** One open change is named by what approving does to it. */
+  function titleFor({ proposal }: RuleStepUpOpenChange) {
+    const { before, change } = proposal;
+    const act = !before
+      ? "new"
+      : !change.entry
+        ? "removal"
+        : before.rule
+          ? change.entry.rule
+            ? "change"
+            : "stops"
+          : change.entry.rule
+            ? "becomes"
+            : "edit";
+    const name = change.entry?.name ?? before?.name ?? "";
+    return t("web.requestStepUp.titleOne", {
+      act,
+      name: `\u2068${name}\u2069`,
+    });
+  }
+  const title = !single
+    ? t("web.requestStepUp.dialog.titleMultiple", {
+        count: Math.max(1, model.changes.length),
+      })
+    : single.kind === "open"
+      ? titleFor(single)
+      : single.title;
+  const heading = (change: { title: string }, id?: string) =>
+    !single && (
+      <h2 id={id} className={ruleCss.changeTitle} dir="auto">
+        {isolateValues(change.title)}
+      </h2>
+    );
 
   function receiptTitle(status: RuleStepUpDecidedChange["status"]) {
     switch (status) {
@@ -120,7 +156,7 @@ export function RuleStepUpView({
     <StepUpShell
       model={model}
       title={title}
-      phone={phone}
+      headingId={headingId}
       online={online}
       allDecided={allDecided}
       refreshFailed={refreshFailed}
@@ -128,271 +164,269 @@ export function RuleStepUpView({
       navigation={navigation}
       onRetryOnline={onRetryOnline}
     >
-      <div className={ruleCss.cards}>
-        {model.changes.map((change) => {
-          const card = cards[change.id] ?? initialCardState;
-          if (change.kind === "decided") {
-            const actor = change.decidedBy
-              ? {
-                  name: change.decidedBy,
-                  initials: initials(change.decidedBy),
-                }
-              : undefined;
-            return (
-              <Card
-                key={change.id}
-                ref={bindCard(change.id)}
-                className={ruleCss.card}
-              >
-                <h2 className={ruleCss.cardTitle} dir="auto">
-                  {isolateValues(change.title)}
-                </h2>
-                <Receipt
-                  live
-                  tone={
-                    change.status === "approved" || change.status === "resolved"
-                      ? "success"
-                      : "info"
-                  }
-                  receipt={{
-                    title: receiptTitle(change.status),
-                    actor,
-                    channel:
-                      actor &&
-                      (change.channel !== undefined ||
-                        change.channel_code !== undefined)
-                        ? channelWords(t, change)
-                        : undefined,
-                    time: change.time,
-                    dateTime: change.decidedAt ?? undefined,
-                  }}
-                />
-              </Card>
-            );
-          }
-
-          if (change.kind === "not_rule") {
-            return (
-              <Card
-                key={change.id}
-                ref={bindCard(change.id)}
-                className={ruleCss.card}
-              >
-                <h2 className={ruleCss.cardTitle} dir="auto">
-                  {isolateValues(change.title)}
-                </h2>
-                <p className={css.next} data-settled-line="" tabIndex={-1}>
-                  {t("web.requestStepUp.dialog.notRule")}
-                </p>
-              </Card>
-            );
-          }
-
-          if (change.kind === "unlisted_open") {
-            return (
-              <Card
-                key={change.id}
-                ref={bindCard(change.id)}
-                className={ruleCss.card}
-              >
-                <h2 className={ruleCss.cardTitle} dir="auto">
-                  {isolateValues(change.title)}
-                </h2>
-                {!refreshFailed && (
-                  <p className={css.next} data-settled-line="" tabIndex={-1}>
-                    {t("web.requestStepUp.dialog.readOnly")}
-                  </p>
-                )}
-              </Card>
-            );
-          }
-
-          const titleId = `${idBase}-title-${change.id}`;
-          const sectionId = `${idBase}-evidence-${change.id}`;
-          const refusal = card.refusal;
-          const mayAct =
-            model.status === "pending" &&
-            (change.canApprove || change.canDecline);
-          const canConfirm = change.canApprove && !change.outdated;
-          const disabled = !online || card.pending;
-
+      {model.changes.map((change) => {
+        const card = cards[change.id] ?? initialCardState;
+        if (change.kind === "decided") {
+          const actor = change.decidedBy
+            ? {
+                name: change.decidedBy,
+                initials: initials(change.decidedBy),
+              }
+            : undefined;
           return (
-            <Card
+            <section
               key={change.id}
               ref={bindCard(change.id)}
-              className={ruleCss.card}
+              className={ruleCss.change}
             >
-              <h2 id={titleId} className={ruleCss.cardTitle} dir="auto">
-                {isolateValues(change.title)}
-              </h2>
-              {change.rationale && (
-                <figure className={css.claim}>
-                  <figcaption>
-                    {t("web.requestStepUp.dialog.claim", { name: askerName })}
-                  </figcaption>
-                  <blockquote>
-                    <q dir="auto">{isolateValues(change.rationale)}</q>
-                  </blockquote>
-                </figure>
-              )}
-              <section
-                id={sectionId}
-                className={css.evidence}
-                aria-label={t("web.requestStepUp.dialog.evidenceLabel")}
-                aria-labelledby={`${sectionId} ${titleId}`}
-              >
-                <FrameWebBase.Provider value={webBase}>
-                  <KnowledgeProposal
-                    proposal={change.proposal}
-                    entries={model.knowledgeEntries}
-                    phone={phone}
-                    headingLevel={3}
-                    canDecline={change.canDecline && !change.isReversal}
-                    around={{
-                      named: true,
-                      why: change.rationale ?? undefined,
-                    }}
-                    navigation={navigation}
-                    spaceId={model.spaceId}
-                  />
-                </FrameWebBase.Provider>
-              </section>
-              <StepUpRefusal refusal={refusal} onReload={onReload} />
-              {refreshFailed ? null : !mayAct ? (
+              {heading(change)}
+              <Receipt
+                live
+                tone={
+                  change.status === "approved" || change.status === "resolved"
+                    ? "success"
+                    : "info"
+                }
+                receipt={{
+                  title: receiptTitle(change.status),
+                  actor,
+                  channel:
+                    actor &&
+                    (change.channel !== undefined ||
+                      change.channel_code !== undefined)
+                      ? channelWords(t, change)
+                      : undefined,
+                  time: change.time,
+                  dateTime: change.decidedAt ?? undefined,
+                }}
+              />
+            </section>
+          );
+        }
+
+        if (change.kind === "not_rule") {
+          return (
+            <section
+              key={change.id}
+              ref={bindCard(change.id)}
+              className={ruleCss.change}
+            >
+              {heading(change)}
+              <p className={css.next} data-settled-line="" tabIndex={-1}>
+                {t("web.requestStepUp.dialog.notRule")}
+              </p>
+            </section>
+          );
+        }
+
+        if (change.kind === "unlisted_open") {
+          return (
+            <section
+              key={change.id}
+              ref={bindCard(change.id)}
+              className={ruleCss.change}
+            >
+              {heading(change)}
+              {!refreshFailed && (
                 <p className={css.next} data-settled-line="" tabIndex={-1}>
                   {t("web.requestStepUp.dialog.readOnly")}
                 </p>
-              ) : card.mode === "declining" ? (
-                <ReasonForm
-                  form={{
-                    label: t("web.requestStepUp.dialog.declineNote"),
-                    variant: "optional",
-                    options: declineKnowledge(t),
-                    submit: t("web.requestStepUp.dialog.declineSubmit"),
-                  }}
-                  phone={phone}
-                  stacked={phone}
-                  actionSize={actionSize}
-                  focused={{ disabled }}
-                  disabled={disabled}
-                  error={resolveDeclineError(t, card.declineError)}
-                  onClearError={() => {
-                    onClearDeclineError(change.id);
-                  }}
-                  send={(reason, value) => {
-                    pendingFocusRef.current = {
-                      changeId: change.id,
-                      target: "settled",
-                    };
-                    onDecline(change, reason, value);
-                  }}
-                  cancel={() => {
-                    pendingFocusRef.current = {
-                      changeId: change.id,
-                      target: "decline",
-                    };
-                    onCloseDecline(change.id);
-                  }}
-                />
-              ) : card.mode === "confirming" && canConfirm ? (
-                <form
-                  className={ruleCss.confirmForm}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (disabled) return;
-                    pendingFocusRef.current = {
-                      changeId: change.id,
-                      target: "settled",
-                    };
-                    onApprove(change);
-                  }}
-                >
-                  {card.needsPassword && (
-                    <StepUpPassword
-                      value={card.password}
-                      onChange={(value) => {
-                        onPasswordChange(change.id, value);
-                      }}
-                    />
-                  )}
-                  <div className={css.actions} data-phone={phone || undefined}>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size={actionSize}
-                      disabled={disabled}
-                      focusableWhenDisabled
-                    >
-                      {t("web.requestStepUp.dialog.approveRule")}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size={actionSize}
-                      disabled={card.pending}
-                      onClick={() => {
-                        pendingFocusRef.current = {
-                          changeId: change.id,
-                          target: "continue",
-                        };
-                        onCloseConfirm(change.id);
-                      }}
-                    >
-                      {t("web.stepUp.back")}
-                    </Button>
-                  </div>
-                </form>
-              ) : (
-                <div className={css.actions} data-phone={phone || undefined}>
-                  {canConfirm && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size={actionSize}
-                      disabled={disabled}
-                      focusableWhenDisabled
-                      data-continue-action=""
-                      onClick={() => {
-                        pendingFocusRef.current = {
-                          changeId: change.id,
-                          target: "confirm",
-                        };
-                        onOpenConfirm(change.id);
-                      }}
-                    >
-                      {t("web.requestStepUp.dialog.continueToApproval")}
-                    </Button>
-                  )}
-                  {change.canDecline && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size={actionSize}
-                      disabled={disabled}
-                      focusableWhenDisabled
-                      data-decline-action=""
-                      onClick={() => {
-                        if (disabled) return;
-                        if (change.isReversal) {
-                          pendingFocusRef.current = {
-                            changeId: change.id,
-                            target: "settled",
-                          };
-                          onDismiss(change);
-                        } else onOpenDecline(change.id);
-                      }}
-                    >
-                      {change.isReversal
-                        ? t("web.requestStepUp.dialog.dismiss")
-                        : t("web.requestStepUp.dialog.decline")}
-                    </Button>
-                  )}
-                </div>
               )}
-            </Card>
+            </section>
           );
-        })}
-      </div>
+        }
+
+        const titleId = `${idBase}-title-${change.id}`;
+        const evidenceId = `${idBase}-evidence-${change.id}`;
+        const refusal = card.refusal;
+        const mayAct =
+          model.status === "pending" &&
+          (change.canApprove || change.canDecline);
+        const canConfirm = change.canApprove && !change.outdated;
+        const disabled = !online || card.pending;
+
+        return (
+          <section
+            key={change.id}
+            ref={bindCard(change.id)}
+            className={ruleCss.change}
+          >
+            {heading(change, titleId)}
+            <div
+              id={evidenceId}
+              role="region"
+              aria-label={t("web.requestStepUp.dialog.evidenceLabel")}
+              aria-labelledby={`${evidenceId} ${single ? headingId : titleId}`}
+            >
+              <FrameWebBase.Provider value={webBase}>
+                <KnowledgeProposal
+                  proposal={change.proposal}
+                  entries={model.knowledgeEntries}
+                  phone={phone}
+                  headingLevel={single ? 2 : 3}
+                  canDecline={change.canDecline && !change.isReversal}
+                  around={{
+                    named: true,
+                    why: change.rationale ?? undefined,
+                  }}
+                  sheet={{
+                    why: change.rationale && (
+                      <figure className={css.claim}>
+                        <figcaption>
+                          {t("web.requestStepUp.dialog.claim", {
+                            name: askerName,
+                          })}
+                        </figcaption>
+                        <blockquote>
+                          <q dir="auto">{isolateValues(change.rationale)}</q>
+                        </blockquote>
+                      </figure>
+                    ),
+                    details: openerDetails,
+                  }}
+                  navigation={navigation}
+                  spaceId={model.spaceId}
+                />
+              </FrameWebBase.Provider>
+            </div>
+            <StepUpRefusal refusal={refusal} onReload={onReload} />
+            {refreshFailed ? null : !mayAct ? (
+              <p className={css.next} data-settled-line="" tabIndex={-1}>
+                {t("web.requestStepUp.dialog.readOnly")}
+              </p>
+            ) : card.mode === "declining" ? (
+              <ReasonForm
+                form={{
+                  label: t("web.requestStepUp.dialog.declineNote"),
+                  variant: "optional",
+                  options: declineKnowledge(t),
+                  submit: t("web.requestStepUp.dialog.declineSubmit"),
+                }}
+                phone={phone}
+                actionSize="page-action"
+                footer={SheetActions}
+                focused={{ disabled }}
+                disabled={disabled}
+                error={resolveDeclineError(t, card.declineError)}
+                onClearError={() => {
+                  onClearDeclineError(change.id);
+                }}
+                send={(reason, value) => {
+                  pendingFocusRef.current = {
+                    changeId: change.id,
+                    target: "settled",
+                  };
+                  onDecline(change, reason, value);
+                }}
+                cancel={() => {
+                  pendingFocusRef.current = {
+                    changeId: change.id,
+                    target: "decline",
+                  };
+                  onCloseDecline(change.id);
+                }}
+              />
+            ) : card.mode === "confirming" && canConfirm ? (
+              <form
+                className={ruleCss.confirmForm}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (disabled) return;
+                  pendingFocusRef.current = {
+                    changeId: change.id,
+                    target: "settled",
+                  };
+                  onApprove(change);
+                }}
+              >
+                {card.needsPassword && (
+                  <StepUpPassword
+                    value={card.password}
+                    onChange={(value) => {
+                      onPasswordChange(change.id, value);
+                    }}
+                  />
+                )}
+                <SheetActions>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="page-action"
+                    disabled={disabled}
+                    focusableWhenDisabled
+                  >
+                    {t("web.requestStepUp.dialog.approveRule")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="page-action"
+                    disabled={card.pending}
+                    onClick={() => {
+                      pendingFocusRef.current = {
+                        changeId: change.id,
+                        target: "continue",
+                      };
+                      onCloseConfirm(change.id);
+                    }}
+                  >
+                    {t("web.stepUp.back")}
+                  </Button>
+                </SheetActions>
+              </form>
+            ) : (
+              <SheetActions>
+                {canConfirm && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="page-action"
+                    disabled={disabled}
+                    focusableWhenDisabled
+                    data-continue-action=""
+                    onClick={() => {
+                      pendingFocusRef.current = {
+                        changeId: change.id,
+                        target: "confirm",
+                      };
+                      onOpenConfirm(change.id);
+                    }}
+                  >
+                    {t("web.requestStepUp.dialog.continueToApproval")}
+                  </Button>
+                )}
+                {change.canDecline && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="page-action"
+                    disabled={disabled}
+                    focusableWhenDisabled
+                    data-decline-action=""
+                    onClick={() => {
+                      if (disabled) return;
+                      if (change.isReversal) {
+                        pendingFocusRef.current = {
+                          changeId: change.id,
+                          target: "settled",
+                        };
+                        onDismiss(change);
+                      } else onOpenDecline(change.id);
+                    }}
+                  >
+                    {change.isReversal
+                      ? t("web.requestStepUp.dialog.dismiss")
+                      : t("web.requestStepUp.dialog.decline")}
+                  </Button>
+                )}
+              </SheetActions>
+            )}
+          </section>
+        );
+      })}
+      {!model.changes.some(({ kind }) => kind === "open") && (
+        <SheetDetails>{openerDetails}</SheetDetails>
+      )}
     </StepUpShell>
   );
 }
