@@ -1087,6 +1087,42 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
 }
 
 #[test]
+fn relayed_goal_proposal_decisions_name_approval_and_decline() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut context = context(&directory_names())?;
+    for (operation, noun) in [("approve_goal", "approval"), ("decline_goal", "decline")] {
+        context.decision = Some(Box::new(
+            DecisionFacts::builder()
+                .agent_id(Some(HARBOR))
+                .decider_id(Some(SAM))
+                .decision(Some(operation.into()))
+                .request_kind("goal_proposal")
+                .target_key(Some("G-1".into()))
+                .target_title(Some("Launch plan".into()))
+                .words(Some("Rework the launch plan".into()))
+                .space_id(Some(SPACE))
+                .decided_at(None)
+                .link(None)
+                .build(),
+        ));
+        let fields = Fields(BTreeMap::from([
+            ("tenant_id".into(), json!(TENANT)),
+            ("space_id".into(), json!(SPACE)),
+            ("agent_id".into(), json!(HARBOR)),
+        ]));
+        let rendered = registry
+            .render("decisions.recorded", &fields, &context)
+            .context("Relayed goal-proposal decision")?;
+        let subject = rendered.subject.english();
+        assert!(
+            subject.contains(&format!("recorded your {noun}")),
+            "{subject}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn erased_agent_keeps_relayed_update_with_reply_fallback_name() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names())?;

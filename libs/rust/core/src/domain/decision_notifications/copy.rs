@@ -65,8 +65,8 @@ pub async fn relay_copy_say(
 
 fn relay_filter(operation: WriteOperation, id: Uuid) -> Option<Condition> {
     use WriteOperation::{
-        AcceptTask, AnswerRequest, ApprovePersonRequest, ApproveRequest, ConfirmGoal,
-        DeclineRequest, DeclineTask, NotYetGoal, RejectPersonRequest, ReturnTask,
+        AcceptTask, AnswerRequest, ApproveGoal, ApprovePersonRequest, ApproveRequest, ConfirmGoal,
+        DeclineGoal, DeclineRequest, DeclineTask, NotYetGoal, RejectPersonRequest, ReturnTask,
     };
     let filter = match operation {
         AnswerRequest | ApproveRequest | DeclineRequest => {
@@ -86,11 +86,16 @@ fn relay_filter(operation: WriteOperation, id: Uuid) -> Option<Condition> {
             relay::Column::Id.in_subquery(decision)
         }
         AcceptTask | DeclineTask | ReturnTask => relay::Column::Id.eq(id),
-        ConfirmGoal | NotYetGoal => {
+        ApproveGoal | DeclineGoal | ConfirmGoal | NotYetGoal => {
+            let kind = match operation {
+                ApproveGoal | DeclineGoal => "goal_proposal",
+                _ => "achievement",
+            };
             let requests = Query::select()
                 .column(request::Column::DecisionId)
                 .from(request::Entity)
                 .and_where(request::Column::GoalId.eq(id))
+                .and_where(request::Column::Kind.eq(kind))
                 .order_by(request::Column::CreatedAt, Order::Desc)
                 .limit(1)
                 .take();

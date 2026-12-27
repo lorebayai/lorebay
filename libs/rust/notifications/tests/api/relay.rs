@@ -479,6 +479,55 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
 }
 
 #[tokio::test]
+async fn goal_proposal_copies_name_decisions_without_repeating_words() -> Result<()> {
+    for (operation, noun, words) in [
+        ("approve_goal", "approval", "Approved"),
+        ("decline_goal", "decline", "Declined"),
+    ] {
+        with_database(async |db| {
+            let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+            let mut relay = RelayScenario::new(at, "UTC")?;
+            relay
+                .directory
+                .addresses
+                .insert(ACCOUNT, TEST_ADDRESS.into());
+            let event = relay.event(PROMPT, at, ACCOUNT);
+            let mut current = relay_facts("Juno", words)?;
+            if let CurrentNotification::Ready(facts) = &mut current {
+                let decision = facts.decision.as_mut().context("decision")?;
+                decision.decision = Some(operation.into());
+                decision.request_kind = "goal_proposal".into();
+                decision.target_key = Some("G-1".into());
+                decision.target_title = Some("Launch plan".into());
+            }
+            relay.directory.current.insert((ACCOUNT, event.id), current);
+            relay.apply(db, from_ref(&event)).await?;
+            relay.tick(db, at, ACCOUNT, 1).await?;
+            let notifier = Arc::new(CapturingNotifier::default());
+            let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
+            let jobs = run_worker(db, TypeRegistry::new(Vec::new())?, settings).await?;
+            let sent = delivery_when(db, ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+            jobs.stop().await;
+            sent?;
+            let emails = notifier.emails();
+            let [email] = emails.as_slice() else {
+                anyhow::bail!("expected one copy");
+            };
+            assert!(
+                email.text.contains(&format!("Your {noun} was recorded.")),
+                "{}",
+                email.text
+            );
+            assert!(email.text.contains("G-1") && email.text.contains("Not you?"));
+            assert!(!email.text.contains("Your words:"), "{}", email.text);
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn irreversible_relay_copy_omits_not_me_footer() -> Result<()> {
     with_database(async |db| {
         let at = super::helpers::AT.parse::<DateTime<Utc>>()?;

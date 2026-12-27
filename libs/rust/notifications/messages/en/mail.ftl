@@ -551,6 +551,8 @@ notifications-relayed-decision =
         [accept_task] acceptance
         [decline_task] decline
         [return_task] return
+        [approve_goal] approval
+        [decline_goal] decline
         [confirm_goal] confirmation
         [not_yet_goal] Not yet
        *[other] decision
@@ -573,6 +575,8 @@ notifications-relay-entry-decision =
         [accept_task] acceptance
         [decline_task] decline
         [return_task] return
+        [approve_goal] approval
+        [decline_goal] decline
         [confirm_goal] confirmation
         [not_yet_goal] Not yet
        *[other] decision

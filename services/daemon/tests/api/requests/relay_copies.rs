@@ -191,6 +191,90 @@ async fn relayed_goal_confirmation_emails_copy_with_goal_key() -> Result<()> {
 }
 
 #[tokio::test]
+async fn goal_approval_repeat_keeps_copy_sentence_after_achievement_request() -> Result<()> {
+    let (server, _issuer, _stub, juno, asked) = email_relay().await?;
+    let sam = login(&server, TEST_USERNAME).await;
+    let ana = login(&server, "bob").await;
+    let harbor = authorized_agent(&server, &sam, "Harbor").await;
+    let slug = asked["space"]["slug"].as_str().context("slug")?;
+    let path = format!("{}/goals", namespace_space_path(slug));
+    let proposal = request(
+        &server,
+        &harbor,
+        Method::POST,
+        &format!("{path}/propose"),
+        json!({"title": "Launch plan", "outcome": {"parts": [{"quoted": "Ship refunds"}]},
+            "checks": [{"wording": {"parts": [{"inferred": "Ready"}]}}], "due": "2099-12-31"}),
+    )
+    .await;
+    proposal.error_for_status()?;
+    let idempotency = Uuid::now_v7().to_string();
+    for repeat in [false, true] {
+        let response = Client::new()
+            .post(format!("{}{path}/G-1/approve", server.api_base()))
+            .bearer_auth(juno["access_token"].as_str().context("agent token")?)
+            .header("Idempotency-Key", &idempotency)
+            .json(&json!({"version": 1, "quote": "Approved"}))
+            .send()
+            .await?;
+        assert_eq!(relay_response(response).await?["say"], SAY);
+        if !repeat {
+            request(&server, &ana, Method::POST, &format!("{path}/G-1/checks/C-1/findings"),
+                json!({"verdict": "pass", "evidence": "https://ci.example.com/1", "wording_version": 1}))
+                .await.error_for_status()?;
+            let goal = list_page(&server, &sam, &format!("{path}/G-1"), &[]).await;
+            assert_eq!(goal["waiting"][0]["kind"], "achievement", "{goal}");
+        }
+    }
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn web_api_relayed_goal_decline_emails_copy_and_says_so() -> Result<()> {
+    let (server, _issuer, stub, juno, asked) = email_relay().await?;
+    let sam = login(&server, TEST_USERNAME).await;
+    let harbor = authorized_agent(&server, &sam, "Harbor").await;
+    let slug = asked["space"]["slug"].as_str().context("slug")?;
+    let path = format!("{}/goals", namespace_space_path(slug));
+    let proposed = request(
+        &server,
+        &harbor,
+        Method::POST,
+        &format!("{path}/propose"),
+        json!({"title": "Launch plan", "outcome": {"parts": [{"quoted": "Ship refunds"}]},
+            "checks": [{"wording": {"parts": [{"inferred": "Ready"}]}}], "due": "2099-12-31"}),
+    )
+    .await;
+    let proposed = relay_response(proposed).await?;
+    let response = request(
+        &server,
+        &juno,
+        Method::POST,
+        &format!("{path}/G-1/decline"),
+        json!({"version": 1, "reason": "Rework the launch plan", "quote": "Declined"}),
+    )
+    .await;
+    assert_eq!(relay_response(response).await?["say"], SAY);
+    wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
+        mail_contains(m, "G-1")
+            && mail_contains(m, "Your decline was recorded.")
+            && mail_contains(m, "Not you? Open it and choose Not me.")
+    })
+    .await
+    .context("Sam's relay copy declining proposed G-1 Launch plan")?;
+    assert_relayed(
+        &server,
+        proposed["proposed"]["request"]["key"]
+            .as_str()
+            .context("request key")?,
+    )
+    .await?;
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn relayed_knowledge_approval_emails_copy_while_request_stays_open() -> Result<()> {
     let (server, _issuer, stub, juno, asked) = email_relay().await?;
     let sam = login(&server, TEST_USERNAME).await;
