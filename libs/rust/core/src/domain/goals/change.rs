@@ -696,6 +696,7 @@ pub(super) async fn next_version(
     draft.terms.id = primary_key();
     draft.terms.version = version;
     draft.terms.made_by_person_id = require_stored_id(caller.person_id())?;
+    draft.terms.decision_id = None;
     draft.terms.made_channel = channel(caller).into();
     draft.terms.made_at = now;
     draft.terms.created_at = now;

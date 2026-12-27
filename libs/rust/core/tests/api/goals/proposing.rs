@@ -1,9 +1,10 @@
 use lorebay_core::{
-    Caller, CheckpointHeadline, CreatedTask, Goal, GoalApproval, GoalDecline, GoalError, GoalState,
-    LibraryState, NewCheckpoint, OfferTask, ProposedGoal, TaskChanges, TaskFlagKind,
-    TaskGoalChange, TaskState, add_checkpoint, approve_goal, change_task, claim_task, decline_goal,
-    deliver_ordinary_arrivals, get_goal, offer_task, propose_goal, pursue_goal,
-    read_person_request, read_task,
+    Caller, CheckpointHeadline, CreatedTask, Goal, GoalApproval, GoalChanges, GoalDecline,
+    GoalDrop, GoalError, GoalGateChanges, GoalState, LibraryState, NewCheckpoint, NewGoalGate,
+    OfferTask, ProposedGoal, TaskChanges, TaskFlagKind, TaskGoalChange, TaskState, add_checkpoint,
+    approve_goal, change_goal, change_goal_gates, change_task, claim_task, decline_goal,
+    deliver_ordinary_arrivals, drop_goal, get_goal, offer_task, propose_goal, pursue_goal,
+    read_person_request, read_task, reopen_goal,
 };
 use serde_json::json;
 
@@ -44,8 +45,8 @@ async fn approve(
 async fn agent_proposes_goal_and_owner_approves_it() {
     databases(async |f| {
         f.space().await;
-        let listener = f.agent_named(&f.person, "Listener").await;
         deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
+        let listener = f.agent_named(&f.person, "Listener").await;
         deliver_ordinary_arrivals(&f.state, &listener)
             .await
             .unwrap();
@@ -542,4 +543,96 @@ async fn not_me_preview_stops_cancellation_at_working_child() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn owner_versions_do_not_copy_approval_relay_on_change() {
+    assert_owner_version("change").await;
+}
+
+#[tokio::test]
+async fn owner_versions_do_not_copy_approval_relay_on_gates() {
+    assert_owner_version("gates").await;
+}
+
+#[tokio::test]
+async fn owner_versions_do_not_copy_approval_relay_on_reopen() {
+    assert_owner_version("reopen").await;
+}
+
+async fn assert_owner_version(action: &str) {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let goal = propose(&r.state, &r.quill).await;
+        let approved = approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            approved.terms.made.relayed.as_ref().unwrap().by.name,
+            "Juno"
+        );
+        let changed = owner_version(&r.state, &r.sam, &goal.key, action).await;
+        assert_eq!(changed.terms.version, 2);
+        assert!(changed.terms.made.relayed.is_none());
+        let current = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+            .await
+            .unwrap()
+            .goal;
+        assert!(current.terms.made.relayed.is_none());
+        let history = get_goal(&r.state, &r.sam, SPACE, &goal.key, Some(1))
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(
+            history.terms.made.relayed.as_ref().unwrap().reply,
+            "Approved"
+        );
+    })
+    .await;
+}
+
+async fn owner_version(state: &LibraryState, owner: &Caller, goal: &str, action: &str) -> Goal {
+    let changes = GoalChanges {
+        version: 1,
+        title: Some("Owner's launch plan".into()),
+        ..GoalChanges::default()
+    };
+    let gates = GoalGateChanges {
+        add: Some(NewGoalGate {
+            wording: "Ask before spending".into(),
+            person: owner.person_id().into(),
+        }),
+        ..GoalGateChanges::default()
+    };
+    if action == "reopen" {
+        state
+            .run_write(async |w| {
+                drop_goal(
+                    w,
+                    owner,
+                    SPACE,
+                    goal,
+                    GoalDrop {
+                        reason: "Pause the launch".into(),
+                        confirm: true,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+    state
+        .run_write(async |w| match action {
+            "change" => change_goal(w, owner, SPACE, goal, changes).await,
+            "gates" => change_goal_gates(w, owner, SPACE, goal, gates).await,
+            _ => reopen_goal(w, owner, SPACE, goal).await,
+        })
+        .await
+        .unwrap()
 }
