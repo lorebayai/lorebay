@@ -365,5 +365,19 @@ async fn call_get_link_opens_and_reopens_slash_file() {
     )
     .await;
     assert_eq!(again["id"], uploaded["id"]);
+    let current = call(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": format!("{file_url}?v=9")}),
+    )
+    .await;
+    assert_eq!(current["id"], uploaded["id"]);
+    assert_eq!(current["version"], 9);
+    assert_eq!(current["latest_version"], 1);
+    assert_eq!(
+        current["notice"],
+        "v9 isn't kept. You're reading v1, the current version."
+    );
     server.stop().await;
 }
