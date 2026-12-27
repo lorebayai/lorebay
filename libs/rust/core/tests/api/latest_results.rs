@@ -10,8 +10,8 @@ use lorebay_core::{
     TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskGoalChange, TaskReason,
     TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, accept_task, archive_space,
     cancel_task, change_task, claim_task, create_space, create_task, decline_task, finish_task,
-    link_agent_file, list_latest_results, list_space_files, read_done_lately, read_returned_failed,
-    read_space, read_space_file, return_task, set_goal,
+    link_agent_file, list_latest_results, list_space_files, list_task_outcomes, read_done_lately,
+    read_returned_failed, read_space, read_space_file, return_task, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
@@ -200,8 +200,159 @@ async fn returned_failed_excludes_outcomes_on_a_goal_the_reader_cannot_open() {
         .await
         .unwrap();
         assert!(figure.page.items.is_empty());
+        let outcomes =
+            list_task_outcomes(&state, &fixture.person, named(Some(SPACE), None), page())
+                .await
+                .unwrap();
+        assert!(outcomes.page.items.is_empty());
+        assert!(outcomes.page.next_cursor.is_none());
     })
     .await;
+}
+
+#[tokio::test]
+async fn task_outcomes_page_newest_first_and_break_ties_by_id() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let state = fixture.state_with(Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        });
+        seed_three_outcomes(&state, fixture, &clock).await;
+        let mut cursor = None;
+        let mut seen = Vec::new();
+        for step in 0..3 {
+            let answer = list_task_outcomes(
+                &state,
+                &fixture.person,
+                named(Some(SPACE), None),
+                PageOptions {
+                    page_size: 1,
+                    cursor,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(answer.page.items.len(), 1);
+            let item = &answer.page.items[0];
+            seen.push((
+                item.kind,
+                item.id,
+                item.at,
+                item.reason_code.clone(),
+                item.reason.clone(),
+                item.agent.is_some(),
+            ));
+            cursor = answer.page.next_cursor;
+            assert_eq!(cursor.is_some(), step < 2);
+        }
+        assert_eq!(seen[0].0, lorebay_core::TaskOutcomeKind::Failed);
+        assert_eq!(seen[0].3.as_deref(), Some("failed_by_agent"));
+        assert_eq!(seen[0].4.as_deref(), Some("Missing manifest"));
+        assert!(seen[0].5);
+        assert_eq!(seen[1].2, seen[2].2);
+        assert!(seen[1].1 > seen[2].1);
+        let mut rest = [seen[1].0, seen[2].0];
+        rest.sort_by_key(|kind| format!("{kind:?}"));
+        assert_eq!(
+            rest,
+            [
+                lorebay_core::TaskOutcomeKind::Declined,
+                lorebay_core::TaskOutcomeKind::Returned,
+            ]
+        );
+        for (_, _, _, code, reason, has_agent) in &seen[1..] {
+            assert!(has_agent);
+            assert!(code.is_some() || reason.is_some());
+        }
+    })
+    .await;
+}
+
+async fn seed_three_outcomes(
+    state: &lorebay_core::LibraryState,
+    fixture: &Fixture,
+    clock: &StepClock,
+) {
+    let returned = finished_with_clock(state, fixture, "Refund summary").await;
+    let declined = finished_with_clock(state, fixture, "Duplicate notes").await;
+    let failed = state
+        .run_write(async |write| {
+            let title = TaskTitle::try_from("Verify checksum".to_owned()).unwrap();
+            create_task(write, &fixture.agent, SPACE, title).await
+        })
+        .await
+        .unwrap();
+    let return_input = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Check totals".to_owned()).unwrap())
+        .build();
+    state
+        .run_write(async |write| {
+            return_task(write, &fixture.person, target(&returned), return_input).await
+        })
+        .await
+        .unwrap();
+    let decline_input = DeclineTaskInput::builder()
+        .version(1)
+        .reason(TaskDeclineReason::NotNeeded)
+        .build();
+    state
+        .run_write(async |write| {
+            decline_task(write, &fixture.person, target(&declined), decline_input).await
+        })
+        .await
+        .unwrap();
+    // Advance once so the failure sorts before the two tied verdicts.
+    clock.advance(60);
+    let failure = TaskFailureInput::builder()
+        .reason(TaskReason::try_from("Missing manifest".to_owned()).unwrap())
+        .build();
+    let finish_input = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(failure))
+        .build();
+    state
+        .run_write(async |write| {
+            finish_task(write, &fixture.agent, target(&failed), finish_input).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn finished_with_clock(
+    state: &lorebay_core::LibraryState,
+    fixture: &Fixture,
+    title: &str,
+) -> CreatedTask {
+    let task = state
+        .run_write(async |write| {
+            create_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                TaskTitle::try_from(title.to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let draft = TaskResultDraft::builder()
+        .headline(Some("Done".to_owned()))
+        .build();
+    let ending = TaskFinishInput {
+        spend: None,
+        title: None,
+        result: Some(TaskResultInput::try_new(draft).unwrap()),
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Done,
+    };
+    state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(&task), ending).await)
+        .await
+        .unwrap();
+    task
 }
 
 #[tokio::test]
