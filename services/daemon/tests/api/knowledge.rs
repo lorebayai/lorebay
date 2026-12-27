@@ -526,20 +526,52 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     assert_eq!(rolled["version"], 4);
     assert_eq!(rolled["content"], first["content"]);
     assert_eq!(rolled["summary"], first["summary"]);
-    assert_eq!(rolled["provenance"]["written_by"]["person"]["name"], "bob");
+    assert_eq!(
+        rolled["provenance"]["written_by"]["person"]["name"],
+        "alice"
+    );
     let at = |entry: &Value| entry["provenance"]["at"].as_str().unwrap().to_owned();
-    assert!(at(&rolled) >= at(&third));
+    assert_eq!(at(&rolled), at(&first));
+    let put_back = &rolled["provenance"]["put_back"];
+    assert_eq!(put_back["change"], "restored");
+    assert_eq!(put_back["version"], 1);
+    assert_eq!(put_back["by"]["name"], "bob");
     assert_eq!(
         without_health_fields(read(&server, &owner, &by_key(&key)).await),
         rolled
     );
-    for (version, expected) in [(1, first.clone()), (2, second), (3, third)] {
+    assert_rollback_history(
+        &server,
+        &owner,
+        &key,
+        (first.clone(), second, third),
+        put_back,
+    )
+    .await;
+    assert_eq!(
+        roll_back(&server, &owner, &by_key(&key), 4).await["version"],
+        5
+    );
+    mark(&server, &owner, &by_key(&key), true).await;
+    let restored = roll_back(&server, &owner, &by_key(&key), 1).await;
+    assert_eq!(restored["rule"], true);
+    assert_eq!(restored["content"], first["content"]);
+}
+
+async fn assert_rollback_history(
+    server: &Server,
+    owner: &Value,
+    key: &str,
+    (first, second, third): (Value, Value, Value),
+    put_back: &Value,
+) {
+    for (version, expected) in [(1, first), (2, second), (3, third)] {
         assert_eq!(
-            read(&server, &owner, &format!("{}?r={version}", by_key(&key))).await,
+            read(server, owner, &format!("{}?r={version}", by_key(key))).await,
             expected
         );
     }
-    let history = list(&server, &owner, &resource(&by_key(&key), "history")).await;
+    let history = list(server, owner, &resource(&by_key(key), "history")).await;
     assert_eq!(
         history
             .as_array()
@@ -550,14 +582,7 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
         vec![4, 3, 2, 1]
     );
     assert!(history[0]["request_key"].is_null());
-    assert_eq!(
-        roll_back(&server, &owner, &by_key(&key), 4).await["version"],
-        5
-    );
-    mark(&server, &owner, &by_key(&key), true).await;
-    let restored = roll_back(&server, &owner, &by_key(&key), 1).await;
-    assert_eq!(restored["rule"], true);
-    assert_eq!(restored["content"], first["content"]);
+    assert_eq!(history[0]["provenance"]["put_back"]["at"], put_back["at"]);
 }
 
 #[tokio::test]

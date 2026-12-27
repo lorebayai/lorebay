@@ -1,24 +1,30 @@
 use std::collections::{BTreeSet, HashMap};
 
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::{agent_names, agent_names_for_caller, qualifies_for_caller};
 use super::decision_channel::DecisionChannel;
 use super::people::people_names;
 use super::person_request_list::{own_party_approval_mark, person};
+use super::stored::{require_stored_id, wire_time};
 use super::task_marks::{MarkSlot, add_agent_marks};
-use super::{AgentMark, KnowledgeError, PersonRequestError, PersonRequestPerson};
-use crate::domain::stored::wire_time;
+use super::{
+    AgentMark, KnowledgeError, KnowledgeTakenBackVersion, PersonRequestError, PersonRequestPerson,
+};
 use crate::entity::{
     space_knowledge_version as version, space_person_request as request, space_request_relay,
 };
+use crate::messages;
 use crate::repository::{
-    KnowledgeProposalRepository, PersonRequestRepository, ProposalRequester, RequestRelayRepository,
+    KnowledgeProposalRepository, KnowledgeVersionMark, KnowledgeVersionRepository,
+    PersonRequestRepository, ProposalRequester, RequestRelayRepository,
 };
 use crate::{Caller, CallerError, LibraryState, OperationHandle, RequestAudience};
 
@@ -53,15 +59,34 @@ pub struct KnowledgeMarkSummary {
     pub own_party_mark: Option<String>,
 }
 
-/// Who wrote a version, who approved it and how.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgePutBackChange {
+    Restored,
+    TakenBack,
+}
+
+/// Who restored copied text or took a change back to produce a version.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgePutBack {
+    pub change: KnowledgePutBackChange,
+    pub version: i64,
+    pub by: PersonRequestPerson,
+    /// When the restore or take-back took force, in milliseconds since the epoch.
+    pub at: i64,
+    pub line: String,
+}
+
+/// Who wrote a version's text, who approved it and how.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeProvenance {
-    /// None when Lorebay raised the change itself, as the reversal of a "Not me" does.
+    /// Who wrote the text; None when Lorebay raised the change itself, as a reversal does.
     pub written_by: Option<KnowledgeWriter>,
-    /// None for a version written directly.
+    /// None for a version written directly or whose approval was taken back.
     pub approved_by: Option<PersonRequestPerson>,
-    /// When the version took force, in milliseconds since the epoch.
+    /// When the text's own version took force, in milliseconds since the epoch.
     pub at: i64,
     /// How the approval arrived, such as "on the web"; None when it isn't known or may not be told.
     pub channel: Option<String>,
@@ -74,6 +99,15 @@ pub struct KnowledgeProvenance {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marked_up_to_date: Option<KnowledgeMarkSummary>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub put_back: Option<KnowledgePutBack>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub taken_back: Option<KnowledgeTakenBackVersion>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed_by: Option<PersonRequestPerson>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -103,6 +137,8 @@ pub(super) struct ProvenanceSource {
     pub applied_by: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub takes_back: Option<i64>,
+    pub restored_from: Option<i64>,
+    pub deletion: bool,
     pub request_id: Option<Uuid>,
 }
 
@@ -114,7 +150,24 @@ impl From<&version::Model> for ProvenanceSource {
             applied_by: version.applied_by,
             created_at: version.created_at,
             takes_back: version.takes_back,
+            restored_from: version.restored_from,
+            deletion: version.kind == "deletion",
             request_id: version.person_request_id,
+        }
+    }
+}
+
+impl From<&KnowledgeVersionMark> for ProvenanceSource {
+    fn from(mark: &KnowledgeVersionMark) -> Self {
+        Self {
+            knowledge_id: mark.knowledge_id,
+            version: mark.version,
+            applied_by: mark.applied_by,
+            created_at: mark.created_at,
+            takes_back: mark.takes_back,
+            restored_from: mark.restored_from,
+            deletion: mark.kind == "deletion",
+            request_id: mark.person_request_id,
         }
     }
 }
@@ -145,10 +198,12 @@ pub(super) async fn read_provenance(
 ) -> anyhow::Result<Vec<KnowledgeProvenance>> {
     let transaction = handle.transaction();
     let tenant = caller.tenant_id.as_str();
-    let lookups = read_lookups(transaction, caller, space, sources).await?;
+    let origins = resolve_origins(transaction, tenant, sources).await?;
+    let lookups = read_lookups(transaction, caller, space, (sources, &origins)).await?;
     let mut read = sources
         .iter()
-        .map(|source| lookups.provenance(source))
+        .zip(&origins)
+        .map(|(own, origin)| lookups.provenance(own, origin))
         .collect::<Result<Vec<_>, _>>()?;
     // What an agent reads here it may post where others read, so no channel goes to it.
     if audience == RequestAudience::SharedChannel {
@@ -167,6 +222,66 @@ pub(super) async fn read_provenance(
     Ok(read)
 }
 
+fn copied_version(source: &ProvenanceSource) -> Option<i64> {
+    source
+        .restored_from
+        .or_else(|| source.takes_back.map(|version| version - 1))
+}
+
+async fn resolve_origins(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    sources: &[ProvenanceSource],
+) -> anyhow::Result<Vec<ProvenanceSource>> {
+    let entry_ids: Vec<Uuid> = sources
+        .iter()
+        .filter(|source| !source.deletion && copied_version(source).is_some())
+        .map(|source| source.knowledge_id)
+        .collect();
+    if entry_ids.is_empty() {
+        return Ok(sources.to_vec());
+    }
+    let tenant_id = require_stored_id(tenant)?;
+    let marks = KnowledgeVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .marks(tenant_id, &entry_ids)
+        .await?;
+    let by_key: HashMap<(Uuid, i64), ProvenanceSource> = marks
+        .iter()
+        .map(|mark| {
+            (
+                (mark.knowledge_id, mark.version),
+                ProvenanceSource::from(mark),
+            )
+        })
+        .collect();
+    Ok(sources
+        .iter()
+        .map(|source| follow_origin(source, &by_key))
+        .collect())
+}
+
+fn follow_origin(
+    source: &ProvenanceSource,
+    by_key: &HashMap<(Uuid, i64), ProvenanceSource>,
+) -> ProvenanceSource {
+    let mut current = source;
+    while !current.deletion {
+        let Some(next) = copied_version(current).filter(|v| *v >= 1 && *v < current.version) else {
+            break;
+        };
+        let Some(target) = by_key
+            .get(&(current.knowledge_id, next))
+            .filter(|target| !target.deletion)
+        else {
+            break;
+        };
+        current = target;
+    }
+    current.clone()
+}
+
 struct Lookups {
     requests: Vec<request::Model>,
     proposals: Vec<ProposalRequester>,
@@ -178,6 +293,30 @@ struct Lookups {
 
 impl Lookups {
     fn provenance(
+        &self,
+        own: &ProvenanceSource,
+        origin: &ProvenanceSource,
+    ) -> Result<KnowledgeProvenance, PersonRequestError> {
+        let mut provenance = self.origin_provenance(origin)?;
+        let removed_by = origin.deletion.then(|| {
+            provenance
+                .approved_by
+                .clone()
+                .or_else(|| provenance.written_by.as_ref().map(|w| w.person.clone()))
+        });
+        if self
+            .relay(origin)
+            .is_some_and(|relay| relay.voided_at.is_some())
+        {
+            clear_approval(&mut provenance);
+        }
+        provenance.removed_by = removed_by.flatten();
+        provenance.put_back = self.put_back(own, origin)?;
+        provenance.taken_back = self.taken_back(own)?;
+        Ok(provenance)
+    }
+
+    fn origin_provenance(
         &self,
         source: &ProvenanceSource,
     ) -> Result<KnowledgeProvenance, PersonRequestError> {
@@ -200,6 +339,9 @@ impl Lookups {
                 channel_values: Map::new(),
                 mark: None,
                 marked_up_to_date: None,
+                put_back: None,
+                taken_back: None,
+                removed_by: None,
             });
         };
         let applied = self.applied(request.id, source);
@@ -228,7 +370,62 @@ impl Lookups {
                 .unwrap_or_default(),
             mark,
             marked_up_to_date: None,
+            put_back: None,
+            taken_back: None,
+            removed_by: None,
         })
+    }
+
+    fn put_back(
+        &self,
+        own: &ProvenanceSource,
+        origin: &ProvenanceSource,
+    ) -> Result<Option<KnowledgePutBack>, PersonRequestError> {
+        if own.version == origin.version {
+            return Ok(None);
+        }
+        let by = person(&self.people, own.applied_by)?;
+        let (change, version, line) = if let Some(version) = own.takes_back {
+            (
+                KnowledgePutBackChange::TakenBack,
+                version,
+                taken_back_line(version, &by.name),
+            )
+        } else if let Some(version) = own.restored_from {
+            (
+                KnowledgePutBackChange::Restored,
+                version,
+                restored_line(version, &by.name),
+            )
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(KnowledgePutBack {
+            change,
+            version,
+            by,
+            at: wire_time(own.created_at),
+            line,
+        }))
+    }
+
+    fn taken_back(
+        &self,
+        own: &ProvenanceSource,
+    ) -> Result<Option<KnowledgeTakenBackVersion>, PersonRequestError> {
+        if let Some(version) = own.takes_back {
+            let by = person(&self.people, own.applied_by)?;
+            return Ok(Some(taken_back_mark(version, by)));
+        }
+        let Some(voided_by) = self
+            .relay(own)
+            .filter(|relay| relay.voided_at.is_some())
+            .and_then(|relay| relay.voided_by)
+        else {
+            return Ok(None);
+        };
+        let by = person(&self.people, voided_by)?;
+        Ok(Some(taken_back_mark(own.version, by)))
     }
 
     fn relay(&self, source: &ProvenanceSource) -> Option<&space_request_relay::Model> {
@@ -325,22 +522,67 @@ impl Lookups {
     }
 }
 
+fn clear_approval(provenance: &mut KnowledgeProvenance) {
+    provenance.approved_by = None;
+    provenance.channel = None;
+    provenance.channel_code = None;
+    provenance.channel_values.clear();
+    provenance.mark = None;
+}
+
+fn restored_line(version: i64, person: &str) -> String {
+    message!(
+        messages,
+        "knowledge-version-restored-by",
+        person = MessageValue::Text(person.to_owned()),
+        version = MessageValue::Count(version)
+    )
+    .english()
+}
+
+fn taken_back_line(version: i64, person: &str) -> String {
+    message!(
+        messages,
+        "knowledge-version-taken-back-by",
+        person = MessageValue::Text(person.to_owned()),
+        version = MessageValue::Count(version)
+    )
+    .english()
+}
+
+fn taken_back_mark(version: i64, by: PersonRequestPerson) -> KnowledgeTakenBackVersion {
+    let line = taken_back_line(version, &by.name);
+    KnowledgeTakenBackVersion { version, by, line }
+}
+
 fn mark_slot(agent: &mut KnowledgeWriterAgent) -> MarkSlot<'_> {
     (&agent.id, &mut agent.mark)
+}
+
+fn lookup_ids(
+    sources: &[ProvenanceSource],
+    origins: &[ProvenanceSource],
+) -> (Vec<Uuid>, Vec<(Uuid, i64)>) {
+    let request_ids: Vec<_> = origins
+        .iter()
+        .filter_map(|source| source.request_id)
+        .collect();
+    let pairs: BTreeSet<_> = sources
+        .iter()
+        .chain(origins)
+        .map(|source| (source.knowledge_id, source.version))
+        .collect();
+    (request_ids, pairs.into_iter().collect())
 }
 
 async fn read_lookups(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     space: Uuid,
-    sources: &[ProvenanceSource],
+    (sources, origins): (&[ProvenanceSource], &[ProvenanceSource]),
 ) -> anyhow::Result<Lookups> {
     let tenant = caller.tenant_id.as_str();
-    let decided = sources.iter().filter_map(|source| {
-        let request = source.request_id?;
-        Some((request, (source.knowledge_id, source.version)))
-    });
-    let (request_ids, pairs): (Vec<_>, Vec<_>) = decided.unzip();
+    let (request_ids, pairs) = lookup_ids(sources, origins);
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -358,8 +600,10 @@ async fn read_lookups(
         .await?;
     let people: BTreeSet<_> = sources
         .iter()
+        .chain(origins)
         .map(|source| source.applied_by)
         .chain(proposals.iter().map(|row| row.requested_by))
+        .chain(relays.iter().filter_map(|relay| relay.voided_by))
         .map(|id| id.to_string())
         .collect();
     let people = Vec::from_iter(people);

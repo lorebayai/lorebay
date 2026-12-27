@@ -276,6 +276,7 @@ pub(super) enum SpaceKnowledgeVersion {
     Path,
     PathKey,
     PersonRequestId,
+    RestoredFrom,
     Rule,
     Summary,
     Table,

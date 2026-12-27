@@ -79,10 +79,7 @@
 }
 
 .actions {
-  display: flex;
   flex-wrap: wrap;
-  justify-content: end;
-  gap: var(--space-xs);
   padding: var(--space-sm) var(--space-lg);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
@@ -102,9 +99,11 @@
 }
 
 .dialog[data-phone] .actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
+}
+
+.dialog[data-phone] .actions:not([data-measuring]) {
+  flex-direction: column;
 }
 
 .dialog[data-phone] .actions > button {

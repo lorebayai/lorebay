@@ -74,7 +74,9 @@ pub(crate) use knowledge::{
     PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_mark::KnowledgeMarkRepository;
-pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
+pub(crate) use knowledge_version::{
+    KnowledgeVersionMark, KnowledgeVersionRepository, KnowledgeVersionRow,
+};
 pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
