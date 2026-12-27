@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import { Card } from "../../primitives/card";
 import { MarkdownView } from ".";
 import {
   partnerRefunds,
   refundEntries,
   refundPolicy,
+  unclosedLinkAddress,
 } from "./markdown-view.examples";
 import styles from "./markdown-view-stories.module.css";
 
@@ -35,6 +37,15 @@ export const ShortCard = {
     markdown: "Count the whole order, shipping included.",
   },
 } satisfies Story;
+
+export const UnclosedParenthesis: Story = {
+  args: { markdown: `[Refund handbook](${unclosedLinkAddress})` },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: /Refund handbook/u }),
+    ).toHaveAttribute("href", unclosedLinkAddress);
+  },
+};
 
 export const CompactPreview = {
   args: { variant: "compact" },

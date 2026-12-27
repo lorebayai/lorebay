@@ -19,18 +19,23 @@ export function linkDestinationEnd(text: string) {
     // Cache the boundaries for drafts with many unfinished destinations.
     parentheses ??= closingParentheses(text);
     const close = parentheses.get(start - 1);
-    if (close === undefined || close === start) return -1;
-    if (allowEntryPath && text.startsWith("entry:", start)) return close;
+    if (
+      close !== undefined &&
+      allowEntryPath &&
+      text.startsWith("entry:", start)
+    )
+      return close;
     if (next < start) {
       delimiter.lastIndex = start;
       next = delimiter.exec(text)?.index ?? text.length;
     }
-    return next === close ||
-      (next > start &&
-        text[next] === ")" &&
-        !/\s/u.test(text.slice(next, close)))
+    const first = next > start && text[next] === ")" ? next : -1;
+    // Balanced parentheses belong to the address; an unbalanced one ends at the first ")".
+    return first >= 0 &&
+      close !== undefined &&
+      !/\s/u.test(text.slice(first, close))
       ? close
-      : -1;
+      : first;
   };
 }
 
