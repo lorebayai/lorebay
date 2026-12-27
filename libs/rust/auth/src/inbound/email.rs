@@ -9,6 +9,7 @@ use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::account_link::{self, RECOVERY};
+use crate::domain::sign_up_discard;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account;
 use crate::previous_email::keep_previous_account_address;
@@ -19,6 +20,7 @@ use crate::{AuthState, EMAIL_HAD_PREVIOUS_ADDRESS};
 
 impl AccountInbound {
     /// Sets a verified address and records an account event when the address changes.
+    /// Discards a competing unconfirmed sign-up in a separate write and retries once.
     pub async fn change_account_email(
         &self,
         account: Uuid,
@@ -26,20 +28,32 @@ impl AccountInbound {
         verified_at: DateTime<Utc>,
     ) -> Result<(), InboundError> {
         let email = normalized_address(email).ok_or(InboundError::EmailUnavailable)?;
-        let transaction = self.state.database.begin_write().await?;
-        let result = self
-            .prepare_email_change(&transaction, account, email, verified_at)
-            .await;
-        finish_write(
-            &self.state.library,
-            transaction,
-            result,
-            "account email change",
-        )
-        .await
+        let key = address_key(&self.state.identity.hash_key, &email);
+        let mut retry = true;
+        loop {
+            let transaction = self.state.database.begin_write().await?;
+            let result = self
+                .prepare_email_change(&transaction, account, email.clone(), verified_at)
+                .await;
+            match finish_write(
+                &self.state.library,
+                transaction,
+                result,
+                "account email change",
+            )
+            .await
+            {
+                Err(InboundError::EmailUnavailable) if retry => {
+                    retry = false;
+                    sign_up_discard::discard(&self.state, Some(&key), None, None).await?;
+                }
+                result => return result,
+            }
+        }
     }
 
-    /// Sets the verified address in the Host's write. Finish the write with the returned records or roll back on error.
+    /// Sets the verified address in the Host's write. Finish with the returned records or roll back on error.
+    /// Pending sign-ups return `EmailUnavailable`; roll back, call `discard_unconfirmed_email`, then retry once.
     pub async fn change_account_email_in_write(
         &self,
         transaction: &DatabaseTransaction,
@@ -51,6 +65,14 @@ impl AccountInbound {
         self.prepare_email_change(transaction, account, email, verified_at)
             .await
             .map(PreparedWrite::into_outcome)
+    }
+
+    /// For an address the Host verified, discards its unconfirmed sign-up in a separate write and journals its erasure.
+    /// Finish or roll back any active write first; returns false for confirmed, setup-link or absent accounts.
+    pub async fn discard_unconfirmed_email(&self, email: &str) -> Result<bool, InboundError> {
+        let email = normalized_address(email).ok_or(InboundError::EmailUnavailable)?;
+        let key = address_key(&self.state.identity.hash_key, &email);
+        Ok(sign_up_discard::discard(&self.state, Some(&key), None, None).await?)
     }
 
     async fn prepare_email_change(

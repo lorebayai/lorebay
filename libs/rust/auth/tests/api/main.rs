@@ -6,6 +6,7 @@ mod appearance;
 mod bot_checks;
 mod client_documents;
 mod conformance;
+mod email_reservations;
 mod fresh_sign_in;
 mod helpers;
 mod host_reads;

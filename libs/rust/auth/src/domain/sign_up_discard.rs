@@ -71,8 +71,9 @@ pub(crate) async fn discard(
     key: Option<&str>,
     replaces: Option<&Secret<String>>,
     deadline: Option<Instant>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let ids = candidates(state, state.database.connection(), key, replaces).await?;
+    let mut discarded = false;
     // Each namespace erasure is the only Core operation of its write.
     for id in ids {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -102,9 +103,10 @@ pub(crate) async fn discard(
                 &record,
             )
             .await?;
+            discarded = true;
         }
     }
-    Ok(())
+    Ok(discarded)
 }
 
 async fn discard_in(
