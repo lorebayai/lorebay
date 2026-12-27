@@ -199,14 +199,21 @@ impl Group<'_> {
         }
     }
 
-    /// Reports `number` against other numbers; does nothing if any of them already failed.
+    /// Reports `number` against other numbers; a refused leader silences only its own relation.
     pub fn refuse_number<T>(
         &mut self,
         number: &Checked<T>,
         allowed: impl Display,
         because: &[&dyn CheckedValue],
     ) {
-        if number.failed || because.iter().any(|item| item.failed()) {
+        if number.failed
+            || because.iter().any(|item| item.failed())
+            || self
+                .checks
+                .problems
+                .iter()
+                .any(|problem| because.iter().any(|item| item.path() == problem.key))
+        {
             return;
         }
         self.checks.problems.push(Problem {

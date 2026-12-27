@@ -294,13 +294,13 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     profile appearance single_key_shortcuts notifications unsubscribe server_settings inbox me_tab
     live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures returned_failed home overview suggestions previews rich_previews opened_signal
-    achievement_requests step_up";
+    achievement_requests step_up web_uploads";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     knowledge_search file_search space_looks
-    knowledge_view library_view web_uploads trim
+    knowledge_view library_view trim
     goal_page goals_timeline goal_check_forms
     copy_done_condition template_suggestions
     mutes space_order admin_links tokens

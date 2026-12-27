@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
-import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import {
   ProvenanceLine,
@@ -27,6 +27,7 @@ import { requestTargetHref } from "../request-target";
 import type { RequestReviewDecisions } from "./request-review";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -56,6 +57,7 @@ import type {
   Settled,
 } from "../request";
 import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
+import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
 export function RequestDetail({
@@ -90,6 +92,8 @@ export function RequestDetail({
   initialWriteAnswer,
   written,
   onWrite,
+  answerSent,
+  sending,
   notice,
   management,
   actionOverride,
@@ -134,6 +138,10 @@ export function RequestDetail({
   /** A half-written answer to start the box with. */
   written?: string;
   onWrite?: (text: string) => void;
+  /** Whether a send from this component was accepted. */
+  answerSent?: boolean;
+  /** Whether a send for this request is currently in flight. */
+  sending?: boolean;
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
@@ -165,6 +173,7 @@ export function RequestDetail({
     undefined,
     { spaceId: request.target.spaceId || undefined },
   );
+  const tooSoon = usePressHold(request.id);
   const [openChange, setOpenChange] = useState(request.changes?.[0]?.id ?? "");
   const [declining, setDeclining] = useState(
     initialKnowledgeDecline ? (request.changes?.[0]?.id ?? "") : "",
@@ -173,12 +182,19 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const [declineDraft, setDeclineDraft] = useState(emptyReason);
-  // A recorded answer ends the draft; a held pick can still be undone.
-  if (draft && outcome && !held && !writesClosed) setDraft("");
+  // Clear only once a send from this component was accepted.
+  if (draft && answerSent) setDraft("");
   if (declineDraft.text && outcome && !writesClosed)
     setDeclineDraft(emptyReason);
   const keptAnswer = Boolean(
-    writesClosed && draft && request.kind === "Question",
+    draft.trim() &&
+    !answerSent &&
+    !sending &&
+    !stepUp &&
+    request.kind === "Question" &&
+    !request.optionOnly &&
+    !held &&
+    (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
   const approval = request.kind === "Approval" && !stepUp;
   const keptDecline = Boolean(
@@ -219,6 +235,7 @@ export function RequestDetail({
   ) : outcome ? (
     <OutcomeLine
       words={
+        outcome.closingKnowledgeDecision ??
         outcome.rich ??
         outcome.message ??
         t.rich("web.requests.decisionView.receiptLine", {
@@ -371,8 +388,8 @@ export function RequestDetail({
               variant="ghost"
               className={css.dismissAction}
               disabled={actionsSuspended}
-              onClick={() => {
-                if (actionsSuspended) return;
+              onClick={(event) => {
+                if (actionsSuspended || tooSoon(event.detail > 0)) return;
                 onDecision("Dismissed", request.question);
               }}
             >
@@ -430,9 +447,18 @@ export function RequestDetail({
   const chat = !actionOverride && !currentReceipt && !outcome && (
     <WaitingHint>{chatHint}</WaitingHint>
   );
+  const shownActions =
+    keptAnswer && !actionOverride ? (
+      <div className={css.questionActions}>
+        {resolved}
+        <UnsentWords words={draft} phone={phone} />
+      </div>
+    ) : (
+      actions
+    );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || blocked || actions || afterActions) ? (
+    (error || blocked || shownActions || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -450,7 +476,7 @@ export function RequestDetail({
           </CapabilityLine>
         )}
         {keptDecline && resolved}
-        {actions}
+        {shownActions}
         {chat}
         {afterActions}
       </>
@@ -546,7 +572,18 @@ export function RequestDetail({
           )}
         </>
       )}
-      {request.review || request.reviewError ? (
+      {outcome?.knowledgeDecisions ? (
+        <>
+          <strong>{outcome.message}</strong>
+          <ul className={css.knowledgeDecisions}>
+            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
+              <li key={id} dir="auto">
+                <DotValues leads values={[words, actor, reason]} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : request.review || request.reviewError ? (
         <SelectedReview
           request={request}
           navigation={navigation}
@@ -628,7 +665,14 @@ export function RequestDetail({
       )}
       {!receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
-          {isolateValues(request.ifNoAnswer)}
+          {request.ifNoAnswerBy
+            ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
+                when: request.ifNoAnswerBy,
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })
+            : t.rich("web.requests.requestDetail.ifNoAnswer", {
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })}
         </p>
       )}
       {!receipt && request.meanwhile && (

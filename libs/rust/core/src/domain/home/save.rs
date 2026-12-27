@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::read::{WidgetRows, filters_of, pin_rows, widget_rows};
 use super::target::Targets;
-use super::write::{MAX_WIDGETS, NewWidget, SavedWidget};
+use super::write::{NewWidget, SavedWidget};
 use super::{HomeError, HomeFilters, invalid, kinds};
 use crate::domain::id::primary_key;
 use crate::entity::{home_pin as pin, home_state as home, home_widget as widget};
@@ -20,8 +20,9 @@ pub(super) async fn save(
     (draft, pins): (Vec<SavedWidget>, Vec<Uuid>),
     now: DateTimeWithTimeZone,
 ) -> Result<(), HomeError> {
-    if draft.len() > MAX_WIDGETS {
-        return Err(HomeError::TooManyWidgets);
+    let most = targets.write().state().settings().core.spaces.home_widgets;
+    if draft.len() > most {
+        return Err(HomeError::TooManyWidgets(most));
     }
     require_unique_widgets(&draft)?;
     let write = targets.write();
@@ -158,7 +159,9 @@ fn offered(
     shape: (&str, &str, bool),
     filters: &HomeFilters,
 ) -> Result<(), HomeError> {
-    kinds::offers(&write.state().settings().widget_kinds, shape, filters).map_err(|field| {
+    let settings = write.state().settings();
+    let most = settings.core.spaces.home_filter_values;
+    kinds::offers(&settings.widget_kinds, shape, (filters, most)).map_err(|field| {
         let message = match field {
             "kind" => message!(messages, "core-validation-failed-home-widget-offered"),
             "size" => message!(messages, "core-validation-failed-home-size"),

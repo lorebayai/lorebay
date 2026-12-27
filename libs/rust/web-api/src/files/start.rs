@@ -7,9 +7,9 @@ use base64::prelude::BASE64_STANDARD;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileCompleted, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
-    AgentFileText, FileAdder, FileAt, INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore,
-    StartedAgentFile, StorePart, StoreReport, TaskTarget, put_agent_file_part,
-    read_started_agent_file, report_agent_file, start_agent_file_store, store_start_upload_refusal,
+    AgentFileText, FileAdder, FileAt, NewAgentFile, NewAgentFileStore, StartedAgentFile, StorePart,
+    StoreReport, TaskTarget, put_agent_file_part, read_started_agent_file, report_agent_file,
+    start_agent_file_store, store_start_upload_refusal,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -37,7 +37,7 @@ use crate::times::api_time;
 #[serde(deny_unknown_fields)]
 pub(super) struct StartRequest {
     name: String,
-    /// The file's size in bytes, up to 100,000,000. Required without `content`, and ignored with it.
+    /// The file's size in bytes. Required without `content`, and ignored with it.
     size: Option<u64>,
     #[serde(default)]
     #[schema(value_type = ApiAgentFileRole, default = "requested")]
@@ -182,7 +182,7 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
 }
 
 impl StartRequest {
-    fn inline(&self) -> Result<Option<Vec<u8>>, ApiProblem> {
+    fn inline(&self, largest: u64) -> Result<Option<Vec<u8>>, ApiProblem> {
         let bytes = match (&self.content, self.encoding.as_deref()) {
             (None, None) => return Ok(None),
             (Some(content), Some("utf-8")) => content.as_bytes().to_vec(),
@@ -215,7 +215,7 @@ impl StartRequest {
                 ));
             }
         };
-        if bytes.len() as u64 > INLINE_STORE_LIMIT {
+        if bytes.len() as u64 > largest {
             return Err(ApiProblem::invalid(
                 "content",
                 "too_large",
@@ -226,7 +226,7 @@ impl StartRequest {
     }
 
     /// The file this start declares; `content` it came with is counted for its size.
-    fn file(self, content: Option<&[u8]>) -> Result<NewAgentFileStore, ApiProblem> {
+    fn file(self, content: Option<&[u8]>, largest: u64) -> Result<NewAgentFileStore, ApiProblem> {
         let counted = content.map(|bytes| bytes.len() as u64);
         let size = counted.or(self.size).ok_or_else(|| {
             ApiProblem::invalid(
@@ -256,6 +256,14 @@ impl StartRequest {
                     .map_err(|error| ApiProblem::invalid("text", "invalid", error.message()))?,
             )
             .build();
+        if size > largest {
+            return Err(lorebay_core::AgentFileError::FileTooLarge {
+                name: String::from(file.file_name.clone()),
+                size,
+                limit: largest,
+            }
+            .into());
+        }
         Ok(NewAgentFileStore { file, size })
     }
 }
@@ -275,7 +283,7 @@ impl StartRequest {
     request_body(
         content = StartRequest,
         content_type = "application/json",
-        description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must fit within 1 MiB, and the server counts them. Without content, supply size. Capture defaults to false. Evidence copies are unavailable."
+        description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must fit within the server's inline limit, and the server counts them. Without content, supply size. Capture defaults to false. Evidence copies are unavailable."
     ),
     responses(
         (status = 201, description = "An open store for a streamed upload, or the completed file for inline content.", body = StartAnswer),
@@ -307,14 +315,14 @@ pub(super) async fn start<S: WebApiState>(
     if request.capture {
         return Err(feature_unsupported("evidence copies").into());
     }
-    let content = request.inline()?;
+    let files = state.library().settings().core.files;
+    let content = request.inline(files.inline_upload)?;
     if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {
         return Err(problem.into());
     }
-    let input = request.clone().file(content.as_deref())?;
-    if input.size > lorebay_core::STORE_SIZE_LIMIT {
-        return Err(lorebay_core::AgentFileError::FileTooLarge.into());
-    }
+    let input = request
+        .clone()
+        .file(content.as_deref(), files.largest_file)?;
     let (space, task, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",

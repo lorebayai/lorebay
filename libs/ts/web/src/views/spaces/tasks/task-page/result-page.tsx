@@ -436,9 +436,21 @@ export function ResultPage({ view }: { view: TaskView }) {
         </div>
       )}
       {bodyContent}
-      {!view.compareOpen && attachments.length > 0 && (
-        <TaskFilesTab view={view} files={attachments} active />
-      )}
+      {!view.compareOpen &&
+        (attachments.length > 0 || (!earlier && Boolean(view.adding))) && (
+          <TaskFilesTab
+            view={view}
+            files={attachments}
+            active
+            adding={earlier ? undefined : view.adding}
+            heading={
+              attachments.length === 0
+                ? t("web.tasks.taskPage.fileGroup", { group: "support" })
+                : undefined
+            }
+            emptyBox={false}
+          />
+        )}
       {!view.compareOpen && item && item.id === view.reading?.fileId && (
         <FileThread view={view} />
       )}

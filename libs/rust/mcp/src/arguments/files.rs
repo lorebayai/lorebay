@@ -3,12 +3,13 @@ use base64::prelude::BASE64_STANDARD;
 use serde_json::Value;
 
 use lorebay_core::{
-    AgentFileName, AgentFileRole, AgentFileSummary, AgentFileText, INLINE_STORE_LIMIT, LinkAddress,
-    LinkAudience, LinkRole, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
-    decode_task_id, parse_link_status_at,
+    AgentFileName, AgentFileRole, AgentFileSummary, AgentFileText, LinkAddress, LinkAudience,
+    LinkRole, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore, decode_task_id,
+    parse_link_status_at,
 };
 
 use super::Arguments;
+use crate::catalog::size_words;
 use crate::error::ToolError;
 
 impl Arguments {
@@ -183,7 +184,8 @@ impl Arguments {
         }
     }
 
-    pub fn inline_content(&self) -> Result<Option<Vec<u8>>, ToolError> {
+    /// The decoded `content`, refused past `largest` bytes.
+    pub fn inline_content(&self, largest: u64) -> Result<Option<Vec<u8>>, ToolError> {
         let content = self.optional_string("content");
         let bytes = match (content, self.optional_string("encoding").as_deref()) {
             (None, None) => return Ok(None),
@@ -213,11 +215,14 @@ impl Arguments {
                 ));
             }
         };
-        if bytes.len() as u64 > INLINE_STORE_LIMIT {
+        if bytes.len() as u64 > largest {
             return Err(ToolError::validation_field(
                 "content",
                 "too_large",
-                "Content is at most 1 MiB. Leave it out, pass size, and send the bytes to the upload address.",
+                &format!(
+                    "Content is at most {}. Leave it out, pass size, and send the bytes to the upload address.",
+                    size_words(largest)
+                ),
             ));
         }
         Ok(Some(bytes))

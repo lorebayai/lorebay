@@ -14,6 +14,7 @@ axum = { workspace = true, features = ["query"] }
 base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+lorebay-config.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true

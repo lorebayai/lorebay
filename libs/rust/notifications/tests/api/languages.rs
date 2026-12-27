@@ -278,6 +278,7 @@ impl AddressRead for NoAccount {
             let url = context.web_base.clone().context("missing web base")?;
             Ok(AddressedSend::Owed {
                 action: Some(ConfirmLinkNotice::action("Acme", url)),
+                fields: Fields::default(),
                 names: BTreeMap::from([(TENANT, named("Acme"))]),
                 language: AccountLanguage::default(),
             })

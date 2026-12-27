@@ -25,9 +25,9 @@ use url::Url;
 
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
-    DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    TaskPluginOfferHint, TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool,
-    deliver_session, find_matching_repeat, resolve_agent_space,
+    DeliveryRequest, FileStreams, LibraryState, SessionDelivery, TaskPluginOfferHint,
+    TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool, deliver_session,
+    find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::{IdempotencyKey, ProblemResponse, ResponseDeadline, malformed};
 use lorebay_problem::InvalidField;
@@ -59,7 +59,6 @@ const CHAT_CALLS: [&str; 6] = [
 ];
 
 // Inline UTF-8 uploads escape to six bytes per byte; file starts allow 64 KiB of metadata.
-const MCP_REQUEST_BODY_MAX_BYTES: usize = INLINE_STORE_LIMIT as usize * 6 + 64 * 1024;
 const PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
 const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[
     ProtocolVersion::V_2025_03_26,
@@ -947,10 +946,13 @@ fn transport(
         url.port_or_known_default()
             .context("public_url must have a port")?
     );
+    // JSON can escape each byte of inline content in six bytes; the other arguments have their own allowance.
+    let inline_upload = state.settings().core.files.inline_upload as usize;
+    let body_limit = 6 * inline_upload + 64 * 1024;
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
-        .with_max_request_body_bytes(MCP_REQUEST_BODY_MAX_BYTES)
+        .with_max_request_body_bytes(body_limit)
         .disable_allowed_hosts()
         .with_allowed_origins([origin]);
     let server_state = state.clone();

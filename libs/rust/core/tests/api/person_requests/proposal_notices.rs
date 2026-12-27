@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
-
 use lorebay_core::{
     DeclineReason, Event, FactsReader, KnowledgeTarget, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, PersonRequestContent,
-    PersonRequestRejection, PersonRequestSource, VersionedKnowledgeTarget, approve_person_request,
-    create_knowledge_entry, delete_knowledge_entry, moment_facts, read_notifications_in,
-    reject_person_request, submit_person_requests,
+    PersonRequestRejection, PersonRequestSource, ProposalFacts, VersionedKnowledgeTarget,
+    approve_person_request, create_knowledge_entry, delete_knowledge_entry, moment_facts,
+    read_notifications_in, reject_person_request, submit_person_requests,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use uuid::Uuid;
@@ -92,6 +90,7 @@ async fn mark_each_part(
     for names in &before {
         assert!(!names.is_empty());
     }
+    assert_eq!(before[3].get(1).map(String::as_str), Some("Fourth"));
 
     let space = space_id(fixture).await;
     let lost = [
@@ -266,7 +265,7 @@ async fn settle(
     }
 }
 
-/// The IDs a notice's title and words are named under.
+/// The record, decision and request IDs named by a notice event.
 fn title_and_words_ids(event: &Event) -> Vec<Uuid> {
     let metadata = ["decision", "request"].into_iter().filter_map(|key| {
         let id = event.metadata.get(key)?.as_str()?;
@@ -301,13 +300,23 @@ async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<Vec<String>> {
             .unwrap();
     decided
         .iter()
-        .map(|Decided { event, .. }| {
-            let names = match decisions.remove(&event.id) {
-                Some(NotificationReadDecision::Ready { names, .. }) => names,
-                _ => BTreeMap::new(),
+        .map(|Decided { event, request, .. }| {
+            let Some(NotificationReadDecision::Ready {
+                names, proposal, ..
+            }) = decisions.remove(&event.id)
+            else {
+                return Vec::new();
             };
-            let ids = title_and_words_ids(event);
-            ids.iter().filter_map(|id| names.get(id).cloned()).collect()
+            assert!(!names.contains_key(request));
+            let mut words: Vec<_> = title_and_words_ids(event)
+                .iter()
+                .filter_map(|id| names.get(id).cloned())
+                .collect();
+            words.extend(proposal.map(|facts| match facts {
+                ProposalFacts::Approved { path } => path,
+                ProposalFacts::Declined { why } => why,
+            }));
+            words
         })
         .collect()
 }

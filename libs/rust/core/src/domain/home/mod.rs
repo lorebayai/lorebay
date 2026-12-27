@@ -1,4 +1,4 @@
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -17,7 +17,6 @@ pub use kinds::{HomeFilters, WidgetKindEntry, WidgetKinds};
 pub use purge::home_purge_functions;
 pub use read::get_home_layout;
 pub use templates::{HomeTemplate, TemplateWidget};
-pub(super) use write::MAX_WIDGETS;
 pub use write::{
     HomePinTarget, LayoutChange, NewWidget, PinChange, SavedWidget, add_home_open,
     change_home_layout, change_home_pins, change_home_template, create_home_layout,
@@ -123,9 +122,9 @@ pub enum HomeError {
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
-    TooManyPins,
+    TooManyPins(usize),
     #[error("{}", self.message().english())]
-    TooManyWidgets,
+    TooManyWidgets(usize),
     #[error("{}", self.message().english())]
     Unsupported,
 }
@@ -141,11 +140,19 @@ impl HomeError {
             Self::LayoutChanged => message!(messages, "home-layout-changed"),
             Self::NotFound => message!(messages, "core-not-found-generic"),
             Self::Tenant(error) => error.message(),
-            Self::TooManyPins => message!(messages, "home-too-many-pins"),
-            Self::TooManyWidgets => message!(messages, "home-too-many-widgets"),
+            Self::TooManyPins(most) => {
+                message!(messages, "home-too-many-pins", count = count(*most))
+            }
+            Self::TooManyWidgets(most) => {
+                message!(messages, "home-too-many-widgets", count = count(*most))
+            }
             Self::Unsupported => message!(messages, "core-server-feature-unsupported-home"),
         }
     }
+}
+
+fn count(most: usize) -> Value {
+    Value::Count(i64::try_from(most).unwrap_or(i64::MAX))
 }
 
 fn invalid(field: &'static str, message: Message) -> HomeError {

@@ -545,7 +545,7 @@ async fn assert_path_isolation(server: &Server, bob: &Value, frame_tok: &str, re
 }
 
 async fn assert_large_svg_404(server: &Server, agent: &Value, task: &Value, bob: &Value) {
-    let big = large_image(server, agent, task, "big.svg").await;
+    let big = large_image(server, agent, task, ("big.svg", 52_000_000)).await;
     let state: Value = preview(server, bob, big["file"]["id"].as_str().unwrap(), "1")
         .await
         .json()

@@ -91,3 +91,17 @@ pub(super) const TEMPLATES: &[HomeTemplate] = &[
 pub(super) fn template(key: &str) -> Option<&'static HomeTemplate> {
     TEMPLATES.iter().find(|template| template.key == key)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TEMPLATES;
+
+    #[test]
+    fn templates_have_maximum_of_six_widgets() {
+        let largest = TEMPLATES
+            .iter()
+            .map(|template| template.widgets.len())
+            .max();
+        assert_eq!(largest, Some(6));
+    }
+}

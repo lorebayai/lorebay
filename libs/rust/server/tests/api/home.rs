@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::reference_host::{body, start};
+use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
+use crate::listeners::{configure, serve};
 
 #[tokio::test]
 async fn create_home_layout_returns_same_home_when_called_twice() -> Result<()> {
@@ -194,6 +196,45 @@ async fn change_home_layout_returns_layout_changed_when_saved_widget_loses_its_s
     let response = send(&server, Method::PATCH, &path, &tenants.bob, save).await?;
     problem(response, StatusCode::CONFLICT, "home.layout_changed").await?;
     server.finish().await
+}
+
+#[tokio::test]
+async fn change_home_pins_returns_too_many_pins_when_person_holds_configured_number() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.release.insert("home".into(), true);
+    fixture.config.spaces.advanced.home_pins = Some(3);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    let space = json!({"name":"Pins"});
+    let space = json_call(internal, ("POST", spaces), &alice, space, 201).await;
+    let knowledge = format!("{spaces}/{}/knowledge", space["slug"].as_str().unwrap());
+    let mut pins = Vec::new();
+    for name in ["one.md", "two.md", "three.md", "four.md"] {
+        let entry = json!({"path":name,"summary":"Guide","content":"Steps"});
+        let entry = json_call(internal, ("POST", &knowledge), &alice, entry, 201).await;
+        pins.push(json!({"add":{"kind":"entry","id":entry["id"]}}));
+    }
+    let layout = ("POST", "/v1/namespaces/team/home/layout");
+    json_call(internal, layout, &alice, json!({}), 201).await;
+    let path = ("PATCH", "/v1/namespaces/team/home/pins");
+    for pin in &pins[..3] {
+        json_call(internal, path, &alice, pin.clone(), 200).await;
+    }
+
+    let refused = json_call(internal, path, &alice, pins[3].clone(), 409).await;
+
+    assert_eq!(refused["code"], "home.too_many_pins");
+    assert_eq!(
+        refused["detail"],
+        "Home holds up to 3 pins. Unpin one to pin another."
+    );
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
 }
 
 #[tokio::test]
