@@ -2,10 +2,10 @@ use lorebay_core::{
     Caller, FileAt, FileDetailBody, GoalError, GoalLink, KnowledgeEntry, KnowledgeError,
     KnowledgeTarget, LibraryState, LinkReadError, LinkedSpace, RequestLink, SpaceIdentity,
     SpaceNamespace, decode_task_id, file_link_value, get_goal, goal_link_error, goal_link_value,
-    knowledge_link_value, read_knowledge_entry, read_namespace, read_person_request,
-    read_person_request_in_namespace, read_space, read_space_file_detail, read_space_link,
-    read_task, request_link_value, resolve_knowledge_target_id, resolve_short_link,
-    space_link_json, space_link_value, task_link_value,
+    knowledge_link_value, read_knowledge_entry, read_linked_file, read_namespace,
+    read_person_request, read_person_request_in_namespace, read_space, read_space_link, read_task,
+    request_link_value, resolve_knowledge_target_id, resolve_short_link, space_link_json,
+    space_link_value, task_link_value,
 };
 use lorebay_http::SERVER_INTERNAL;
 use lorebay_types::{
@@ -314,15 +314,16 @@ async fn resolve_file(
         .space(space_ref.slug)
         .file(file.as_str())
         .build();
-    let detail = read_space_file_detail(state, caller, at, version)
-        .await
-        .map_err(|error| {
-            if error.retry_after().is_some() {
-                ToolError::from(error)
-            } else {
-                ToolError::link_error(error.code(), error.into())
-            }
-        })?;
+    let (detail, not_kept) =
+        read_linked_file(state, caller, at, version)
+            .await
+            .map_err(|error| {
+                if error.retry_after().is_some() {
+                    ToolError::from(error)
+                } else {
+                    ToolError::link_error(error.code(), error.into())
+                }
+            })?;
     let FileDetailBody::Live(detail) = detail else {
         return Err(ToolError::link_not_found());
     };
@@ -331,7 +332,7 @@ async fn resolve_file(
         &state.settings().web_base,
         (space_ref.namespace, &detail.space),
         (&detail.file.file, task_key),
-        (&detail.versions, version),
+        (&detail.versions, version, not_kept),
         detail.file.file.short_link.as_deref(),
     )
     .map_err(ToolError::from)
