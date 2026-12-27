@@ -1,6 +1,6 @@
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_messages::message;
+use lorebay_messages::{Message, message};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -86,6 +86,11 @@ impl ControlOperation for RemoveAgent {
                         .action("remove")
                         .build(),
                 );
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "TODO(#1415): catalog the server's removal words"
+                )]
+                let sentence = Message::verbatim(sentence);
                 return Err(CallerError::Refused(
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
