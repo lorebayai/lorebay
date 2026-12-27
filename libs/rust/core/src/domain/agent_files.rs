@@ -43,7 +43,8 @@ use crate::operation::{object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, CommentRecordKey, CommentRepository,
-    CommentTargetRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
+    CommentTargetRepository, DeliverableTombstone, SpaceRepository, TaskRepository,
+    TaskResultDeliverableRepository,
 };
 use crate::{
     AgentFileRole, Caller, Entitlements, LibrarySettings, OperationHandle, TenantError,
@@ -559,72 +560,65 @@ async fn tombstone_deleted_deliverable(
         .connection(tx)
         .build();
     let parents = file_scopes(file.tenant_id, file);
+    // Already scrubbed versions had their deliverable references detached before scrubbing.
+    let pending = versions.iter().filter(|row| row.tombstone_code.is_none());
     let scopes = parents
         .iter()
         .copied()
-        .chain(versions.iter().flat_map(version_scopes));
+        .chain(pending.clone().flat_map(version_scopes));
     let covered = FileVisibility::load_covered(tx, scopes).await?;
     if let Some((code, at)) = parents.iter().find_map(|scope| covered.get(scope).copied()) {
-        let values = optional_erased_values(Some(at));
-        repo.tombstone_for_file(file.tenant_id, file.id, code, values, None)
+        let tombstone = DeliverableTombstone {
+            code,
+            values: optional_erased_values(Some(at)),
+            deleted_name: None,
+        };
+        repo.tombstone_for_file(file.tenant_id, file.id, &tombstone)
             .await?;
         return Ok(());
     }
-    let (covered_groups, covered_numbers) = partition_covered_versions(versions, &covered);
-    for ((code, erased_at), numbers) in covered_groups {
-        let values = optional_erased_values(erased_at);
-        repo.tombstone_for_file_versions((file.tenant_id, file.id), &numbers, code, values, None)
+    for ((code, erased_at), numbers) in partition_covered_versions(pending, &covered) {
+        let tombstone = DeliverableTombstone {
+            code,
+            values: optional_erased_values(Some(erased_at)),
+            deleted_name: None,
+        };
+        repo.tombstone_for_file_versions((file.tenant_id, file.id), &numbers, &tombstone)
             .await?;
     }
     let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
     let mut values = Map::new();
     values.insert("at".to_owned(), Value::String(at));
     values.insert("by_id".to_owned(), Value::String(person_id.to_string()));
-    repo.tombstone_for_file_excluding_versions(
-        (file.tenant_id, file.id),
-        &covered_numbers,
-        FILE_GONE_DELETED,
-        Some(Value::Object(values)),
-        Some(&file_display_name(file)),
-    )
-    .await?;
+    let name = file_display_name(file);
+    let tombstone = DeliverableTombstone {
+        code: FILE_GONE_DELETED,
+        values: Some(Value::Object(values)),
+        deleted_name: Some(&name),
+    };
+    repo.tombstone_for_file(file.tenant_id, file.id, &tombstone)
+        .await?;
     Ok(())
 }
 
-type CoveredVersionGroups<'a> = (
-    BTreeMap<(&'a str, Option<DateTime<FixedOffset>>), Vec<i64>>,
-    Vec<i64>,
-);
-
 fn partition_covered_versions<'a>(
-    versions: &'a [version::Model],
+    versions: impl Iterator<Item = &'a version::Model>,
     covered: &HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
-) -> CoveredVersionGroups<'a> {
-    let mut groups: BTreeMap<(&'a str, Option<DateTime<FixedOffset>>), Vec<i64>> = BTreeMap::new();
-    let mut numbers = Vec::new();
+) -> BTreeMap<(&'static str, DateTime<FixedOffset>), Vec<i64>> {
+    let mut groups: BTreeMap<(&'static str, DateTime<FixedOffset>), Vec<i64>> = BTreeMap::new();
     for row in versions {
         let Some(number) = row.version_number else {
             continue;
         };
-        let entry = row
-            .tombstone_code
-            .as_deref()
-            .map(|code| (code, row.erased_at))
-            .or_else(|| {
-                covered
-                    .get(&Scope {
-                        kind: ScopeKind::Version,
-                        id: row.id,
-                    })
-                    .copied()
-                    .map(|(code, at)| (code, Some(at)))
-            });
-        if let Some(entry) = entry {
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: row.id,
+        };
+        if let Some(entry) = covered.get(&scope).copied() {
             groups.entry(entry).or_default().push(number);
-            numbers.push(number);
         }
     }
-    (groups, numbers)
+    groups
 }
 
 fn optional_erased_values(at: Option<DateTime<FixedOffset>>) -> Option<Value> {

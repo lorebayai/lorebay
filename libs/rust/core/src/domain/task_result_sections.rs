@@ -2,6 +2,7 @@ use chrono::{DateTime, FixedOffset};
 use lorebay_messages::message;
 use lorebay_storage::{Scope, ScopeKind};
 use std::collections::{BTreeSet, HashMap};
+use std::slice::from_ref;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
@@ -15,12 +16,12 @@ use super::agent_files::link_person_names;
 use super::agent_names::agent_names_for_reader;
 use super::file_gone::{FILE_GONE_DELETED, FILE_GONE_ERASED, erased_values, gone_line};
 use super::id::primary_key;
-use super::key::{KeyKind, format_key};
+use super::key::{KeyKind, format_key, parse_key};
 use super::people::people_names;
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
 use super::task_input::validate_one_line;
 use super::task_passages::ResolvedPassage;
-use super::task_verified::{VerifiedItemInput, prepare_verified_items};
+use super::task_verified::{VerifiedItem, VerifiedItemInput, prepare_verified_items};
 use super::turned_down::TurnedDown;
 use super::{RESULT_HEADLINE_MAX_CHARACTERS, TaskError, TaskTextError, reject_nul};
 use crate::entity::{
@@ -1117,6 +1118,64 @@ fn tombstone_deliverable(
         name: row.deleted_name.unwrap_or_else(|| "File".to_owned()),
         role: TombstoneDeliverableRole::from_db(&row.role)?,
     }))
+}
+
+pub(super) async fn attach_single_evidence_tombstone<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    result_id: Uuid,
+    item: &mut VerifiedItem,
+) -> Result<(), TaskError> {
+    let Some(key) = item.evidence_file_key.as_deref() else {
+        return Ok(());
+    };
+    let Some(number) = parse_key(KeyKind::File, key) else {
+        return Ok(());
+    };
+    let Some(row) = TaskResultDeliverableRepository::builder()
+        .connection(connection)
+        .build()
+        .for_result_and_number(result_id, number)
+        .await?
+    else {
+        return Ok(());
+    };
+    item.evidence_tombstone = row_tombstone(connection, tenant_id, row).await?;
+    Ok(())
+}
+
+async fn row_tombstone<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    row: space_task_result_deliverable::Model,
+) -> Result<Option<ResultDeliverableTombstone>, TaskError> {
+    let deliverable = if let Some(file_id) = row.file_id {
+        let files = AgentFileRepository::builder()
+            .connection(connection)
+            .build()
+            .by_ids(&[file_id])
+            .await?;
+        let Some(file) = files.first() else {
+            return Ok(None);
+        };
+        let versions = load_snapshot_versions(connection, from_ref(&row)).await?;
+        let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
+        let version = row
+            .file_version_number
+            .and_then(|number| versions.get(&(file_id, number)));
+        let tombstone = FileVisibility::tombstone_at(file, version, &covered);
+        if tombstone.is_none() && (file.link_address.is_some() || version.is_some()) {
+            return Ok(None);
+        }
+        covered_deliverable(&row, tombstone)?
+    } else {
+        let by_people = load_deliverable_people(connection, tenant_id, from_ref(&row)).await?;
+        tombstone_deliverable(row, &by_people)?
+    };
+    Ok(match deliverable {
+        ResultDeliverable::Tombstone(tombstone) => Some(tombstone),
+        ResultDeliverable::File(_) => None,
+    })
 }
 
 fn deliverable_file_error(error: AgentFileError) -> TaskError {

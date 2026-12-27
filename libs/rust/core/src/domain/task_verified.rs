@@ -22,6 +22,7 @@ use super::task_endings::clean_task_text;
 use super::task_marks::{add_agent_marks, verified_slots};
 use super::task_result_sections::{
     RESULT_SECTION_MAX_CHARACTERS, ResultDeliverableTombstone, ResultSection,
+    attach_single_evidence_tombstone,
 };
 use super::tasks::{TaskError, TaskTarget, readable_task};
 use super::{AgentFileTextError, AgentMark, TaskNote, TaskTextError, reject_nul};
@@ -101,8 +102,10 @@ pub struct VerifiedItem {
     pub outcome: VerifiedAgentOutcome,
     pub evidence: Option<String>,
     #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence_file_key: Option<String>,
     #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence_tombstone: Option<ResultDeliverableTombstone>,
     pub state: VerifiedItemState,
     pub state_line: String,
@@ -342,6 +345,8 @@ pub async fn read_verified_item(
                     .find(|entry| entry.id == item_id.to_string())
                     .cloned()
                     .ok_or(TaskError::VerifiedItemNotFound)?;
+                attach_single_evidence_tombstone(tx, &caller.tenant_id, result_row.id, &mut item)
+                    .await?;
                 let slots = verified_slots([&mut item]).collect();
                 add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
                 Ok(VerifyTaskResult::builder()
@@ -583,12 +588,19 @@ async fn record_verified_outcome(
     .await?;
     let mut all_outcomes = outcome_rows;
     all_outcomes.push(inserted);
-    let (built_item, count) = find_built_item(
+    let (mut built_item, count) = find_built_item(
         &result_row,
         all_items,
         all_outcomes,
         (&agents, &people, &item_row.id.to_string()),
     )?;
+    attach_single_evidence_tombstone(
+        write.transaction(),
+        &caller.tenant_id,
+        result_row.id,
+        &mut built_item,
+    )
+    .await?;
     record_verified_event(
         write,
         caller,

@@ -51,9 +51,9 @@ use super::upload_address::upload_key;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
-    SpaceRepository, TaskRepository, TaskResultDeliverableRepository, TenantRepository,
-    active_space_holds,
+    AgentFileRepository, AgentFileVersionRepository, DeliverableTombstone, RESULT_BATCH,
+    RenderJobRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
+    TenantRepository, active_space_holds,
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
@@ -1622,9 +1622,13 @@ async fn purge_deliverable_references(
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
         let values = erased_values(None, at);
-        let values = (!values.is_empty()).then_some(Value::Object(values));
+        let tombstone = DeliverableTombstone {
+            code: gone_code(rule.cause),
+            values: (!values.is_empty()).then_some(Value::Object(values)),
+            deleted_name: None,
+        };
         deliverables
-            .tombstone_ids(&ids, gone_code(rule.cause), values)
+            .tombstone_ids(&ids, &tombstone)
             .await
             .map_err(storage_db)?;
     }

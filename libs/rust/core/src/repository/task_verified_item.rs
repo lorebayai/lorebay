@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
 use typed_builder::TypedBuilder;
@@ -17,18 +19,21 @@ impl<C: ConnectionTrait> TaskVerifiedItemRepository<'_, C> {
         insert_batched::<Entity, _>(self.connection, models).await
     }
 
-    pub async fn set_evidence_file_number(
+    pub async fn set_evidence_file_numbers(
         &self,
         tenant_id: Uuid,
-        id: Uuid,
-        file_number: i64,
+        bindings: BTreeMap<i64, Vec<Uuid>>,
     ) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::EvidenceFileNumber, Expr::value(file_number))
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::Id.eq(id))
-            .exec(self.connection)
-            .await?;
+        for (file_number, ids) in bindings {
+            for chunk in ids.chunks(RESULT_BATCH) {
+                Entity::update_many()
+                    .col_expr(Column::EvidenceFileNumber, Expr::value(file_number))
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .exec(self.connection)
+                    .await?;
+            }
+        }
         Ok(())
     }
 

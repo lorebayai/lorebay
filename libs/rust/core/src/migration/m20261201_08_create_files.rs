@@ -54,6 +54,16 @@ impl MigrationTrait for Migration {
                 [SpaceTaskResultDeliverable::FileId],
             ))
             .await?;
+        manager
+            .create_index(index(
+                "space_task_result_deliverable_tenant_id_file_id_idx",
+                SpaceTaskResultDeliverable::Table,
+                [
+                    SpaceTaskResultDeliverable::TenantId,
+                    SpaceTaskResultDeliverable::FileId,
+                ],
+            ))
+            .await?;
         Ok(())
     }
 }

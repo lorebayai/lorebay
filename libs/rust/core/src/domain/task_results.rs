@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter::once;
 use std::slice::from_ref;
 
@@ -701,14 +701,17 @@ async fn bind_verified_evidence(
     let repo = TaskVerifiedItemRepository::builder()
         .connection(transaction)
         .build();
+    let mut bindings: BTreeMap<i64, Vec<Uuid>> = BTreeMap::new();
     for row in repo.for_results(from_ref(&result_id)).await? {
         if row.evidence_file_number.is_some() {
             continue;
         }
         if let Some(number) = evidence_file_number(row.evidence.as_deref(), file_numbers) {
-            repo.set_evidence_file_number(tenant_id, row.id, number)
-                .await?;
+            bindings.entry(number).or_default().push(row.id);
         }
+    }
+    if !bindings.is_empty() {
+        repo.set_evidence_file_numbers(tenant_id, bindings).await?;
     }
     Ok(())
 }
