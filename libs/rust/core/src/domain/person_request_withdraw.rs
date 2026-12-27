@@ -357,6 +357,12 @@ pub async fn withdraw_person_request(
                 "request-already-decided"
             )));
         }
+        if parent.status == "stale" {
+            return Err(PersonRequestError::AlreadyStale(message!(
+                messages,
+                "core-request-already-stale"
+            )));
+        }
         if parent.status != "withdrawn" || proposal_id.is_some() {
             finish_person_request_withdrawal(write, caller, &parent, proposal_id).await?;
         } else {
@@ -404,7 +410,7 @@ async fn finish_person_request_withdrawal(
 
 fn check_withdrawable(parent: &request::Model) -> Result<(), PersonRequestError> {
     let detail = match parent.kind.as_str() {
-        "achievement" | "goal_proposal" | "goal_change" => {
+        "achievement" | "goal_proposal" => {
             message!(messages, "core-validation-failed-withdraw-achievement")
         }
         "result" => message!(messages, "core-validation-failed-withdraw-result"),

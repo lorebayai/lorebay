@@ -1,8 +1,9 @@
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
-    GoalChanges, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoalChange, SpaceRole,
-    StepUpTarget, approve_goal, change_goal, create_step_up, decline_goal,
-    deliver_ordinary_arrivals, get_goal, propose_goal_change, read_person_request,
+    GoalChanges, GoalDecline, GoalError, GoalState, LibraryState, PersonRequestStatus,
+    PersonRequestTarget, ProposedGoalChange, SpaceRole, StepUpTarget, approve_goal, change_goal,
+    create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, propose_goal_change,
+    read_person_request, withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -629,4 +630,23 @@ async fn dismiss(state: &LibraryState, caller: &Caller, reversal: String) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn agent_withdraws_pending_goal_change() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let key = request(&propose(&f.state, &f.agent, change(1, json!({"title":"Smaller scope"}))).await);
+        let target = PersonRequestTarget::Space { space: SPACE, request: &key };
+        let withdrawn = f
+            .state
+            .run_write(async |w| withdraw_person_request(w, &f.agent, target, None).await)
+            .await
+            .unwrap();
+        assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+        let err = approve(&f.state, &f.person, &key, 1, None).await.unwrap_err();
+        assert_eq!(err.problem().unwrap().code.code, "request.already_withdrawn");
+    })
+    .await;
 }
