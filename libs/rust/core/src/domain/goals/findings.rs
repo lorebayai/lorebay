@@ -1208,7 +1208,6 @@ pub async fn start_finding_file(
         }
         .into());
     }
-    let person_sign_in = person_store_sign_in(caller)?;
     let store_id = Uuid::now_v7();
     // Reserve before Core's first lock so the host's reservation lock order holds.
     write
@@ -1224,6 +1223,7 @@ pub async fn start_finding_file(
     .await?;
     let (number, worded) =
         validate_attach_start(write, caller, &row, target_check.check, &input.finding).await?;
+    let person_sign_in = person_store_sign_in(caller)?;
     let attach_call = StoredAttachCall {
         check_id: worded.check_id,
         check_number: number,
