@@ -48,7 +48,11 @@ import {
   type AppFrameProps,
 } from "../../../../shell/app-frame";
 import { listStep } from "../../../../shell/list-keys";
-import { leaveBackStep, useBackStep } from "../../../../shell/back-step";
+import {
+  clearBackTarget,
+  leaveBackStep,
+  useBackStep,
+} from "../../../../shell/back-step";
 import { HoldMove } from "../../../../shell/hold-move";
 import {
   ConfirmDialogPresence,
@@ -1773,8 +1777,11 @@ function InboxContent(projection: InboxViewProps) {
       <ConfirmDialog
         open={discardOpen && holdDraft}
         presentation={effectsPresentation}
-        onOpenChange={(next) => {
-          if (!next) setDiscardOpen(false);
+        onOpenChange={(next, details) => {
+          if (!next) {
+            if (details.reason !== "action") clearBackTarget();
+            setDiscardOpen(false);
+          }
         }}
         title={t("web.catchUp.inbox.discardTitle")}
         description={t("web.catchUp.inbox.discardDescription")}
@@ -1785,8 +1792,7 @@ function InboxContent(projection: InboxViewProps) {
           setDiscardOpen(false);
           setWritten({});
           setWrittenTitles({});
-          await leaveBackStep();
-          window.history.back();
+          if (!(await leaveBackStep(true))) window.history.back();
         }}
       />
     </InboxFrame>
