@@ -455,7 +455,7 @@ async fn finish_agent_scope(
                 .build()
                 .delete_tenant(tenant_id)
                 .await?;
-            crate::repository::consent_hand_off::ConsentHandOffRepository::builder()
+            crate::repository::hand_off::HandOffRepository::builder()
                 .connection(transaction)
                 .build()
                 .delete_tenant(tenant_id)

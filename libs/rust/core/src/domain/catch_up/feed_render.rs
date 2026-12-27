@@ -25,6 +25,7 @@ use crate::domain::person_request_list::{
     duplicate_entries, effective_requests, format_decline_reason, join_approval_action,
     knowledge_decision_outcome, request_blocking, request_wire_kind,
 };
+use crate::domain::person_requests::{is_party, withhold_change_words};
 use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
@@ -1628,6 +1629,10 @@ async fn load_requests(
     let mut effective = Vec::with_capacity(requests.len());
     for chunk in requests.chunks(200) {
         effective.extend(effective_requests(access.tx, chunk, now).await?);
+    }
+    for row in &mut effective {
+        let party = is_party(access.caller, row);
+        withhold_change_words(row, party);
     }
     Ok(by_id!(effective))
 }

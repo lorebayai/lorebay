@@ -12,7 +12,9 @@ use uuid::Uuid;
 use super::key::{ItemRef, KeyKind};
 use super::person_request_apply::keep_channel;
 use super::person_request_events::request_event_metadata;
-use super::person_requests::{is_asking_agent, person_request_result, unknown_request};
+use super::person_requests::{
+    is_asking_agent, is_party, person_request_result, unknown_request, withhold_change_words,
+};
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::{request_name, withdrawal_reason};
 use super::request_ask::invalid;
@@ -264,7 +266,7 @@ async fn end_withdrawn_joins(
     }
     let millis = now.timestamp_millis();
     members
-        .end_agents_with_cause(&pending, JOIN_WITHDRAWN_CAUSE, None, millis)
+        .end_agents_with_cause(&pending, (JOIN_WITHDRAWN_CAUSE, false), None, millis)
         .await?;
     close_sibling_join_requests(write, (tenant, actor, None), request_id, &pending, now).await
 }
@@ -447,8 +449,10 @@ pub(super) async fn withdrawn_error(
         .as_ref()
         .unwrap_or(&request.details.requested_by);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
+    let mut read = parent.clone();
+    withhold_change_words(&mut read, is_party(caller, parent));
     let detail = withdrawn_receipt(
-        parent,
+        &read,
         write.handle().catalogs(),
         (actor, at.with_timezone(&Utc)),
     );
@@ -818,7 +822,7 @@ async fn withdraw_join_approvals_on_withdraw(
                 .build();
             if held {
                 members
-                    .end_agents_with_cause(&[member.id], JOIN_WITHDRAWN_CAUSE, None, now)
+                    .end_agents_with_cause(&[member.id], (JOIN_WITHDRAWN_CAUSE, false), None, now)
                     .await?;
             } else {
                 members.end_agents(&[member.id], now).await?;

@@ -276,7 +276,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRun
             | WriteOperation::CreateAgentSignIn
             | WriteOperation::DeclineAgent
-            | WriteOperation::DeleteExpiredConsentHandOffs
+            | WriteOperation::DeleteExpiredHandOffs
             | WriteOperation::DisconnectAgent
             | WriteOperation::DisconnectSignIn
             | WriteOperation::JoinOrg

@@ -396,7 +396,7 @@ fn map_knowledge_error(error: KnowledgeError) -> Problem {
     match error {
         KnowledgeError::Access(error) => map_space_access_error(error),
         KnowledgeError::Caller(error) => error.problem(),
-        KnowledgeError::NotFound | KnowledgeError::VersionNotFound => not_found_problem(),
+        KnowledgeError::NotFound => not_found_problem(),
         other => map_internal_error(&other, "session delivery"),
     }
 }

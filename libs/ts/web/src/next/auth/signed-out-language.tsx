@@ -19,11 +19,23 @@ export async function SignedOutLanguage({
   children: ReactNode;
 }) {
   const offered = configuredLocales();
-  if (!show || offered.length < 2) return children;
+  if (offered.length < 2) return children;
+  if (!show)
+    return (
+      <LanguageSwitch
+        show={false}
+        options={[]}
+        selected=""
+        holdsCode={holdsCode}
+      >
+        {children}
+      </LanguageSwitch>
+    );
   const raw = (await cookies()).get(languageCookie)?.value;
   const selected = canonicalOfferedTag(raw, offered) ?? "";
   return (
     <LanguageSwitch
+      show
       options={languageOptions(offered)}
       selected={selected}
       holdsCode={holdsCode}

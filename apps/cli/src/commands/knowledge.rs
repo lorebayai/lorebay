@@ -305,7 +305,11 @@ async fn show(
             format!("The link names version {revision}, and --version names {version}."),
         ));
     }
-    read(&space, &entry, version.or(revision)).await
+    let shown = read(&space, &entry, version.or(revision)).await?;
+    if let Some(notice) = shown.body["not_kept_notice"].as_str().map(str::to_owned) {
+        return Ok(shown.with_notice(&notice));
+    }
+    Ok(shown)
 }
 
 async fn history(

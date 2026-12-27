@@ -220,7 +220,7 @@ async fn withdraw_host_join_records(
         MemberRepository::builder()
             .connection(write.transaction())
             .build()
-            .end_agents_with_cause(pending_members, JOIN_WITHDRAWN_CAUSE, None, now)
+            .end_agents_with_cause(pending_members, (JOIN_WITHDRAWN_CAUSE, false), None, now)
             .await?;
     }
     let mut closed = parent.clone();
