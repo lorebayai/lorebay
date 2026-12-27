@@ -10,7 +10,7 @@ import { PageLink } from "../../views/spaces/outlines/task-live-view/panel-frame
 import { useDecisionCapture } from "../../views/spaces/requests/step-up/step-up-view";
 import { Mark } from "../../views/spaces/tasks/task-page/frame";
 import {
-  ReadOnlyAnswerDrafts,
+  ReadOnlyRequestDrafts,
   TaskRequestPager,
 } from "../../views/spaces/tasks/task-page/task-request-controls";
 import {
@@ -77,8 +77,8 @@ export function LiveRequest({
   const t = useTranslations();
   const receipt = decisionReceipt(view);
   const draft =
-    view.readOnlyAnswerDrafts.length > 0 ? (
-      <ReadOnlyAnswerDrafts view={view} hideQuestion />
+    view.readOnlyRequestDrafts.length > 0 ? (
+      <ReadOnlyRequestDrafts view={view} hideQuestion />
     ) : null;
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.

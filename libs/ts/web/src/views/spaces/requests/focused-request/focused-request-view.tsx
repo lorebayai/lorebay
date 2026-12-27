@@ -79,7 +79,7 @@ export function FocusedRequestRecovery({
   unsentText?: string;
   busy?: boolean;
   phone?: boolean;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
   const t = useTranslations();
   return (
@@ -98,9 +98,15 @@ export function FocusedRequestRecovery({
             </span>
           )}
         </div>
-        <Button size={phone ? "touch" : "sm"} loading={busy} onClick={onRetry}>
-          {t("web.requestPages.focused.tryAgain")}
-        </Button>
+        {onRetry && (
+          <Button
+            size={phone ? "touch" : "sm"}
+            loading={busy}
+            onClick={onRetry}
+          >
+            {t("web.requestPages.focused.tryAgain")}
+          </Button>
+        )}
       </div>
     </Notice>
   );

@@ -213,7 +213,7 @@ export function TaskQuestionControls({
                 : undefined
             }
             onDraftChange={(text) => {
-              view.setAnswerDraft(ask, text);
+              view.setRequestDraft(ask, text);
             }}
             onPick={({ option, text }) => {
               if (busy) return;
@@ -272,7 +272,7 @@ export function TaskQuestionControls({
   );
 }
 
-export function ReadOnlyAnswerDrafts({
+export function ReadOnlyRequestDrafts({
   view,
   hideQuestion = false,
 }: {
@@ -280,35 +280,47 @@ export function ReadOnlyAnswerDrafts({
   hideQuestion?: boolean;
 }) {
   const t = useTranslations();
-  return view.readOnlyAnswerDrafts.map(({ id, title, text }) => (
-    <Field key={id} className={css.form}>
-      {!hideQuestion && (
-        <FieldLabel>
-          <q dir="auto">{title}</q>
-        </FieldLabel>
-      )}
-      <Textarea
-        aria-label={hideQuestion ? title : undefined}
-        value={text}
-        rows={3}
-        readOnly
-      />
-      <div className={css.answerReceipt}>
-        <Button variant="primary" size={view.buttonSize} disabled>
-          {t("web.tasks.taskPage.sendAnswer")}
-        </Button>
-        <Button
-          variant="ghost"
-          size={view.buttonSize}
-          onClick={() => {
-            view.discardAnswerDraft(id);
-          }}
-        >
-          {t("web.tasks.taskPage.dismiss")}
-        </Button>
-      </div>
-    </Field>
-  ));
+  return view.readOnlyRequestDrafts.map(
+    ({ id, title, text, kind, payment }) => (
+      <Field key={id} className={css.form}>
+        {!hideQuestion && (
+          <FieldLabel>
+            <q dir="auto">{title}</q>
+          </FieldLabel>
+        )}
+        <Textarea
+          aria-label={
+            kind === "approval"
+              ? t("web.tasks.taskReview.whyDecline")
+              : hideQuestion
+                ? title
+                : undefined
+          }
+          value={text}
+          rows={3}
+          readOnly
+        />
+        <div className={css.answerReceipt}>
+          <Button variant="primary" size={view.buttonSize} disabled>
+            {kind === "answer"
+              ? t("web.tasks.taskPage.sendAnswer")
+              : payment
+                ? t("web.tasks.taskPage.declinePayment")
+                : t("web.tasks.taskPage.declineApproval")}
+          </Button>
+          <Button
+            variant="ghost"
+            size={view.buttonSize}
+            onClick={() => {
+              view.discardRequestDraft(id);
+            }}
+          >
+            {t("web.tasks.taskPage.dismiss")}
+          </Button>
+        </div>
+      </Field>
+    ),
+  );
 }
 
 export function TaskApprovalControls({
@@ -327,7 +339,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState("");
+  const reason = view.approvalDraft ?? "";
   const declineTrigger = useRef<HTMLButtonElement>(null);
   const approval = ask.approval;
   if (!approval) return null;
@@ -397,6 +409,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
+              view.discardRequestDraft(ask.id);
               setDeclining(false);
               requestAnimationFrame(() => {
                 declineTrigger.current?.focus({ preventScroll: true });
@@ -411,7 +424,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
               disabled={busy}
               value={reason}
               onChange={(event) => {
-                setReason(event.target.value);
+                view.setRequestDraft(ask, event.target.value);
               }}
             />
           </Field>
@@ -429,6 +442,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
               size={view.buttonSize}
               disabled={!view.canDeclinePayment || busy}
               onClick={() => {
+                view.discardRequestDraft(ask.id);
                 setDeclining(false);
                 requestAnimationFrame(() => {
                   declineTrigger.current?.focus({ preventScroll: true });

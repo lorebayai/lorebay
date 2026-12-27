@@ -1832,6 +1832,7 @@ function KnowledgeWorkspace({
       <ReviewView
         {...scene}
         navigation={reviewNavigation}
+        writesClosed={Boolean(closed)}
         webBase={webBase}
         proposals={mergedProposals}
         decisions={mergedDecisions}
@@ -1871,6 +1872,7 @@ function KnowledgeWorkspace({
   const focusNode = focusedProposal && (
     <FocusedReview
       key={focusedProposal.id}
+      writesClosed={Boolean(closed && !focusedProposal.erasure)}
       proposal={
         closed &&
         !focusedProposal.erasure &&

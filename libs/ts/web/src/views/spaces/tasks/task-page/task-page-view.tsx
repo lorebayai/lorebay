@@ -48,7 +48,7 @@ import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header, PhoneHeaderRow } from "./task-header";
 import {
-  ReadOnlyAnswerDrafts,
+  ReadOnlyRequestDrafts,
   TaskRequestPager,
 } from "./task-request-controls";
 import {
@@ -732,7 +732,7 @@ function TaskPage({
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
-        <ReadOnlyAnswerDrafts view={view} />
+        <ReadOnlyRequestDrafts view={view} />
         {!view.historyRequest &&
           view.stale &&
           !view.verdictDialog &&
@@ -776,7 +776,7 @@ function TaskPage({
       <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
-      <ReadOnlyAnswerDrafts view={view} />
+      <ReadOnlyRequestDrafts view={view} />
       {view.stale &&
         !view.verdictDialog &&
         !view.reviewOpen &&

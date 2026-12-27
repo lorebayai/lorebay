@@ -496,8 +496,18 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
-  const [answerDrafts, setAnswerDrafts] = useState<
-    Record<string, { title: string; text: string; wasReadOnly?: boolean }>
+  const [requestDrafts, setRequestDrafts] = useState<
+    Record<
+      string,
+      {
+        title: string;
+        text: string;
+        kind: "answer" | "approval";
+        version?: number;
+        payment?: boolean;
+        wasReadOnly?: boolean;
+      }
+    >
   >({});
   const [requestError, setRequestError] = useState<{
     requestId: string;
@@ -879,24 +889,26 @@ export function useTask(
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
   if (
     props.readOnly &&
-    Object.values(answerDrafts).some((draft) => !draft.wasReadOnly)
+    Object.values(requestDrafts).some((draft) => !draft.wasReadOnly)
   )
-    setAnswerDrafts(
+    setRequestDrafts(
       Object.fromEntries(
-        Object.entries(answerDrafts).map(([id, draft]) => [
+        Object.entries(requestDrafts).map(([id, draft]) => [
           id,
           { ...draft, wasReadOnly: true },
         ]),
       ),
     );
-  const readOnlyAnswerDrafts = Object.entries(answerDrafts).flatMap(
+  const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
-      draft.text && draft.wasReadOnly && !openAnswerIds.includes(id)
-        ? [{ id, title: draft.title, text: draft.text }]
+      draft.text &&
+      draft.wasReadOnly &&
+      !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
+        ? [{ id, ...draft }]
         : [],
   );
-  function discardAnswerDraft(requestId: string) {
-    setAnswerDrafts((current) =>
+  function discardRequestDraft(requestId: string) {
+    setRequestDrafts((current) =>
       requestId in current
         ? Object.fromEntries(
             Object.entries(current).filter(([id]) => id !== requestId),
@@ -906,8 +918,9 @@ export function useTask(
   }
   const holdMove = useContext(HoldMove);
   const hasDraft =
-    readOnlyAnswerDrafts.length > 0 ||
-    openAnswerIds.some((id) => Boolean(answerDrafts[id]?.text));
+    readOnlyRequestDrafts.length > 0 ||
+    (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
+    openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const supplementVerdicts =
     canDecideResult &&
@@ -1338,14 +1351,32 @@ export function useTask(
     requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
     requestPending,
-    answerDraft: decisionAsk ? answerDrafts[decisionAsk.id]?.text : undefined,
-    readOnlyAnswerDrafts,
-    discardAnswerDraft,
-    setAnswerDraft(ask: Ask, text: string) {
-      setAnswerDrafts((current) =>
-        current[ask.id]?.text === text
+    answerDraft:
+      decisionAsk?.kind === "answer"
+        ? requestDrafts[decisionAsk.id]?.text
+        : undefined,
+    approvalDraft:
+      ask?.kind === "approval" && requestDrafts[ask.id]?.version === ask.version
+        ? requestDrafts[ask.id]?.text
+        : undefined,
+    readOnlyRequestDrafts,
+    discardRequestDraft,
+    setRequestDraft(ask: Ask, text: string) {
+      const { id, kind, title, version, approval } = ask;
+      if (kind !== "answer" && kind !== "approval") return;
+      setRequestDrafts((current) =>
+        current[id]?.text === text && current[id].version === version
           ? current
-          : { ...current, [ask.id]: { title: ask.title, text } },
+          : {
+              ...current,
+              [id]: {
+                title,
+                text,
+                kind,
+                version,
+                payment: Boolean(approval?.amount && !approval.values?.length),
+              },
+            },
       );
     },
     requestPager: props.requestPager
@@ -1434,6 +1465,9 @@ export function useTask(
             if (key) paymentCapture.release(key);
           },
           t("web.tasks.taskPage.saveDecisionFailed", { brand }),
+          () => {
+            discardRequestDraft(decisionAsk.id);
+          },
         );
       });
     },
@@ -1511,7 +1545,7 @@ export function useTask(
         t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         "text" in input
           ? () => {
-              discardAnswerDraft(ask.id);
+              discardRequestDraft(ask.id);
             }
           : undefined,
       );

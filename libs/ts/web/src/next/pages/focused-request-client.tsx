@@ -222,6 +222,8 @@ export function FocusedRequestClient({
     OptimisticOutcome | undefined
   >();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
+  const failedDecline =
+    failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -236,7 +238,7 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setFailedWrite(undefined);
       setSettled({});
-    } else if (model?.status !== "pending") {
+    } else if (model?.status !== "pending" && !failedDecline) {
       setFailedWrite(undefined);
     }
     setHold(clientHold(model?.hold));
@@ -248,7 +250,8 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold !== undefined ||
-    failedWrite !== undefined;
+    (failedWrite !== undefined &&
+      (model?.status === "pending" || Boolean(closed && failedDecline)));
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
     [keepingWork, holdMove],
@@ -574,7 +577,9 @@ export function FocusedRequestClient({
       : undefined;
 
   const recovery =
-    failedWrite && !closed ? (
+    failedWrite &&
+    ((!closed && currentModel.status === "pending") ||
+      (closed && failedDecline)) ? (
       <FocusedRequestRecovery
         detail={showClientError(t, failedWrite.error) ?? requestUnavailable(t)}
         unsentLabel={
@@ -593,10 +598,14 @@ export function FocusedRequestClient({
         }
         busy={busy}
         phone={phone}
-        onRetry={() => {
-          if (busy) return;
-          void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
-        }}
+        onRetry={
+          closed
+            ? undefined
+            : () => {
+                if (busy) return;
+                void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
+              }
+        }
       />
     ) : undefined;
 
