@@ -3,6 +3,7 @@ use std::slice;
 use chrono::{DateTime, Utc};
 use lorebay_core::{FreshAction, FreshAsk, FreshNeed, WriteOperation};
 use lorebay_http::{Claim, RateLimitReservation, RecordedOutcome, claim_write};
+use lorebay_types::LimiterKey;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -16,7 +17,7 @@ use super::write::PreparedWrite;
 use crate::AccountChangeError::EmailUnavailable;
 use crate::entity::account;
 use crate::fresh_sign_in::{FreshCaller, FreshSignIn, Freshness, freshness};
-use crate::rate_limit::{EMAIL_CHANGE_PREFIX, RateLimitError};
+use crate::rate_limit::{EMAIL_CHANGE_PREFIX, RateLimitError, check_rate_limit};
 use crate::repository::account::AccountRepository;
 use crate::sign_up_policy::address::address_key;
 use crate::{AccountEmail, AuthState};
@@ -28,9 +29,30 @@ pub(crate) async fn request(
     let tx = state.database.begin_write().await?;
     let mut reservations = Vec::new();
     let result = request_in(state, &tx, input, &mut reservations).await;
-    let (pending, mail) = complete(state, tx, result, reservations).await?;
-    send(state, mail);
-    Ok(pending)
+    match complete(state, tx, result, reservations).await {
+        Ok((pending, mail)) => {
+            send(state, mail);
+            Ok(pending)
+        }
+        Err(EmailChangeError::Store(EmailUnavailable)) => {
+            let limiter_key = account_limiter_key(state, input.account_id);
+            match check_rate_limit(
+                state.identity.rate_limits.as_ref(),
+                &limiter_key,
+                &state.settings.sign_up_window,
+            )
+            .await
+            {
+                Ok(()) | Err(RateLimitError::Exceeded { .. }) => {
+                    Err(EmailChangeError::Store(EmailUnavailable))
+                }
+                Err(RateLimitError::Unavailable(error)) => {
+                    Err(EmailChangeError::Unavailable(error))
+                }
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn request_in(
@@ -96,17 +118,7 @@ async fn issue_change(
     (account, input, key): (&account::Model, &EmailChangeInput, &str),
     reservations: &mut Vec<RateLimitReservation>,
 ) -> Result<(Option<Uuid>, Option<AccountEmail>), EmailChangeError> {
-    if (AccountRepository { connection: tx })
-        .by_verified_email_key(key)
-        .await?
-        .is_some()
-    {
-        return Err(EmailChangeError::Store(EmailUnavailable));
-    }
-    let limiter_key = state
-        .identity
-        .hash_key
-        .limiter_key(EMAIL_CHANGE_PREFIX, &input.account_id.to_string());
+    let limiter_key = account_limiter_key(state, input.account_id);
     state
         .settings
         .sign_up_window
@@ -126,6 +138,13 @@ async fn issue_change(
                 .unwrap_or_else(EmailChangeError::Unavailable),
             RateLimitError::Unavailable(error) => EmailChangeError::Unavailable(error),
         })?;
+    if (AccountRepository { connection: tx })
+        .by_verified_email_key(key)
+        .await?
+        .is_some()
+    {
+        return Err(EmailChangeError::Store(EmailUnavailable));
+    }
     let now = DateTime::<Utc>::from(state.clock.now());
     let mail = account_link::issue_in(
         tx,
@@ -154,6 +173,13 @@ async fn issue_change(
     )
     .await?;
     Ok((Some(id), Some(mail)))
+}
+
+fn account_limiter_key(state: &AuthState, account_id: Uuid) -> LimiterKey {
+    state
+        .identity
+        .hash_key
+        .limiter_key(EMAIL_CHANGE_PREFIX, &account_id.to_string())
 }
 
 async fn check_freshness(

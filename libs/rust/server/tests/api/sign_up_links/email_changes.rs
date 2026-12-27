@@ -152,6 +152,7 @@ async fn newer_email_change_ends_the_earlier_link() {
 async fn email_change_to_an_address_in_use_is_refused() {
     let server = SignUpServer::start(|config| {
         config.sign_in.fresh_for = Some("15m".into());
+        config.sign_in.advanced.links.tries_per_hour = Some(2);
         config.identity.sign_up = SignUpMode::Open;
     })
     .await;
@@ -163,13 +164,26 @@ async fn email_change_to_an_address_in_use_is_refused() {
     .await;
     let confirmation = code(&server.mail(1).await);
     answer(server.confirm(&confirmation), StatusCode::CREATED).await;
+    for _ in 0..2 {
+        assert_eq!(
+            answer(
+                server.change_email(&session, NEW_EMAIL, Uuid::now_v7()),
+                StatusCode::CONFLICT
+            )
+            .await["code"],
+            "profile.email_unavailable"
+        );
+    }
+    let limited = server
+        .change_email(&session, NEW_EMAIL, Uuid::now_v7())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers().contains_key("retry-after"));
     assert_eq!(
-        answer(
-            server.change_email(&session, NEW_EMAIL, Uuid::now_v7()),
-            StatusCode::CONFLICT
-        )
-        .await["code"],
-        "profile.email_unavailable"
+        limited.json::<Value>().await.unwrap()["code"],
+        "sign_in.locked"
     );
     let profile = server.profile(&session).await;
     assert_eq!(profile["email"], EMAIL);
