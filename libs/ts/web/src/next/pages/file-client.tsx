@@ -4,6 +4,8 @@ import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { Banner } from "@lorebay/ui/banner";
+import { History } from "lucide-react";
 import { ErrorState } from "@lorebay/ui/error-state";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
@@ -201,12 +203,14 @@ export function FileClient({
   filePath,
   fileId,
   version,
+  notKept,
   ...props
 }: {
   path: string;
   filePath: string;
   fileId?: string;
   version?: string;
+  notKept?: string;
   scene: FileScene;
   webBase: string;
   namespaceId: string;
@@ -222,7 +226,10 @@ export function FileClient({
   const { panelOpen } = useSpacePanelKept();
   const active =
     (props.layout === "page" && panelOpen) ||
-    (currentPath === path && selector?.success && selector.data === version);
+    (currentPath === path &&
+      selector?.success &&
+      (selector.data === version ||
+        (notKept !== undefined && selector.data === notKept)));
   const { scene, webBase, readAt } = props;
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-detail`);
   url.search = new URLSearchParams({
@@ -242,6 +249,21 @@ export function FileClient({
       >;
     },
   );
+  const asked =
+    (detail?.kind === "open" ? detail.notKept : undefined) ?? notKept;
+  useEffect(() => {
+    if (
+      !active ||
+      currentPath !== path ||
+      asked === undefined ||
+      !selector?.success ||
+      selector.data !== asked
+    )
+      return;
+    const address = new URL(window.location.href);
+    address.searchParams.delete("v");
+    window.history.replaceState(window.history.state, "", address.href);
+  }, [active, currentPath, path, asked, selector?.success, selector?.data]);
   if (!active) return null;
   if (detail === undefined)
     return props.layout === "panel" ? <FilePanelLoading /> : <FileLoading />;
@@ -262,6 +284,7 @@ export function FileClient({
       pin={matchedPin}
       file={detail.file}
       siblings={detail.siblings}
+      notKept={asked}
     />
   );
 }
@@ -278,6 +301,7 @@ function FileDetailView({
   readAt,
   timeZone,
   layout,
+  notKept,
 }: {
   scene: FileScene;
   webBase: string;
@@ -290,6 +314,7 @@ function FileDetailView({
   readAt: number;
   timeZone: string;
   layout: "page" | "panel";
+  notKept?: string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -474,9 +499,27 @@ function FileDetailView({
     file.id,
     file.version,
   );
+  const missingVersion = file.versions.find(
+    ({ number }) => String(number) === notKept,
+  );
 
   return (
     <>
+      {notKept !== undefined && (
+        <Banner
+          tone="neutral"
+          titleElement="span"
+          icon={History}
+          title={t("web.files.fileClient.versionNotKept", { asked: notKept })}
+        >
+          {missingVersion && "tombstone" in missingVersion && (
+            <>{missingVersion.tombstone} </>
+          )}
+          {t("web.files.fileClient.readingCurrent", {
+            current: String(file.version),
+          })}
+        </Banner>
+      )}
       <FileView
         namespace={scene.namespace}
         spaceId={scene.spaceId}

@@ -6,6 +6,7 @@
     "again": "Download again"
   },
   "linkChange": {
+    "versionNotKept": "v{asked} isn't kept. You're reading v{current}, the current version.",
     "removed": "Removed.",
     "removedBy": "It was removed by {name} · {date}. Its History stays at this address.",
     "newer": "v{version} is newer.",

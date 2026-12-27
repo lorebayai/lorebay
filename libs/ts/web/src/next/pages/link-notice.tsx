@@ -68,6 +68,7 @@ import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { MovedAddress } from "../layouts/moved-address";
 import { readCheckFile } from "./notice-files";
+import { readFileVersion } from "../handlers/file-version";
 import {
   inboxAddress,
   namespaceNotice,
@@ -111,10 +112,19 @@ type Found = Omit<Notice, "back"> & {
   switchNamespace?: string;
 };
 
-function fileNotice(
-  file: { key: string; title?: string; name: string } | { tombstone: string },
+async function fileNotice(
+  {
+    file,
+    notKept,
+  }: {
+    file:
+      | { key: string; title?: string; name: string; version?: number }
+      | { tombstone: string };
+    notKept?: string;
+  },
   space: string,
-): Found {
+): Promise<Found> {
+  const t = await getTranslations();
   return "tombstone" in file
     ? { change: serverChange(file.tombstone) }
     : {
@@ -124,6 +134,15 @@ function fileNotice(
           title: file.title ?? file.name,
           space,
         },
+        change:
+          notKept !== undefined && file.version !== undefined
+            ? serverChange(
+                t("web.account.linkChange.versionNotKept", {
+                  asked: notKept,
+                  current: String(file.version),
+                }),
+              )
+            : undefined,
       };
 }
 
@@ -284,12 +303,11 @@ async function readObject(
     case "knowledge":
       return knowledgeNotice(scope, spaceName, ref, query);
     case "file": {
-      const file = await call(getFile, {
-        ...scope,
-        file: ref,
-        v: noticeFileVersion(query),
-      });
-      return fileNotice(file, spaceName);
+      const result = await readFileVersion(
+        (v) => call(getFile, { ...scope, file: ref, v }),
+        noticeFileVersion(query),
+      );
+      return fileNotice(result, spaceName);
     }
   }
 }
@@ -479,12 +497,11 @@ async function readScopedNotice(
         : spaceNotice(namespace, read);
     case "file": {
       if (!path) notFound();
-      const file = await call(getSpaceFile, {
-        ...scope,
-        file: path,
-        v: noticeFileVersion(query),
-      });
-      return fileNotice(file, read.name);
+      const result = await readFileVersion(
+        (v) => call(getSpaceFile, { ...scope, file: path, v }),
+        noticeFileVersion(query),
+      );
+      return fileNotice(result, read.name);
     }
     case "goal_check_file": {
       if (!key || !check || !name) notFound();
