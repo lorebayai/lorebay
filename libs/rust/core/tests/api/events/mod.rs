@@ -17,9 +17,9 @@ use lorebay_core::{
     EventRetentionJob, EventScopes, EventWake, FileAt, HandlerVersion, LibraryState, LinkAddress,
     NewAgentFileLink, NewComment, NotificationObjectKind, NotificationReadCandidate, OrgRole,
     PersonIdentities, Position, RecordRef, Refs, States, TaskError, WriteOperation, add_comment,
-    applied_position, delete_agent_file, delete_comment, delete_task, edit_comment, event_scopes,
-    finish_task, head_position, link_agent_file, list_comments, parked_events,
-    prepare_comment_call, read_comment_notifications_in, read_events, read_space_file, read_task,
+    applied_position, delete_comment, delete_task, edit_comment, event_scopes, finish_task,
+    head_position, link_agent_file, list_comments, parked_events, prepare_comment_call,
+    read_comment_notifications_in, read_events, read_space_file, read_space_file_detail, read_task,
     record_deletion_purge_functions, remove_position, replay_comment, retire_position,
     unapplied_parks,
 };
@@ -45,8 +45,8 @@ use self::harness::{
 use super::agent_file_stores::support::StoresRecorded;
 use super::helpers::{
     Fixture, Gates, RefuseRead, RefuseReadForPerson, SPACE, TestCallerResolver, add_test_comment,
-    complete_registered_file, org_member, page, put, state, target, wait_for_events, with_postgres,
-    with_sqlite,
+    complete_registered_file, delete_file_version, org_member, page, put, state, target,
+    wait_for_events, with_postgres, with_sqlite,
 };
 
 pub(crate) use self::harness::{WAIT, eventually};
@@ -238,17 +238,10 @@ async fn assert_deletion_replay(fixture: &Fixture) {
     let tx = fixture.runtime.begin_write().await.unwrap();
     state
         .run_write_in_transaction(&tx, async |write| {
-            delete_agent_file(write, person, target(&task), &file.key).await
-        })
-        .await
-        .unwrap();
-    state
-        .run_write_in_transaction(&tx, async |write| {
             delete_task(write, person, target(&task)).await
         })
         .await
         .unwrap();
-    let file_parts = deletion_replay_parts(&tx, tenant, ScopeKind::File).await;
     let task_parts = deletion_replay_parts(&tx, tenant, ScopeKind::Record).await;
     tx.rollback().await.unwrap();
 
@@ -258,14 +251,6 @@ async fn assert_deletion_replay(fixture: &Fixture) {
         .unwrap();
     await_committed_uploads(fixture, &deliverable.file_id).await;
     let before = head_position(&fixture.database).await.unwrap();
-    replay_deletion_parts(fixture, ScopeKind::File, &file_parts, entitlements.clone()).await;
-    assert!(matches!(
-        read_replayed_file(fixture, &file.key).await,
-        Err(AgentFileError::NotFound)
-    ));
-    read_task(state, person, SPACE, &task.key, None)
-        .await
-        .unwrap();
     replay_deletion_parts(
         fixture,
         ScopeKind::Record,
@@ -397,11 +382,28 @@ async fn assert_deletion_tombstones(
     task_id: Uuid,
     candidates: [NotificationReadCandidate; 2],
 ) {
+    let detail = read_space_file_detail(
+        &fixture.state,
+        &fixture.person,
+        FileAt {
+            space: SPACE,
+            file: &file.key,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let detail = serde_json::to_value(detail).unwrap();
+    let version_id = detail["versions"][0]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     assert_mention_count(fixture, &candidates, 2).await;
     fixture
         .state
         .run_write(async |write| {
-            delete_agent_file(write, &fixture.person, target(task), &file.key).await
+            delete_file_version(write, &fixture.person, target(task), &file.key).await
         })
         .await
         .unwrap();
@@ -414,8 +416,8 @@ async fn assert_deletion_tombstones(
     assert_mention_count(fixture, &candidates, 0).await;
     let scopes = [
         Scope {
-            kind: ScopeKind::File,
-            id: file.id.parse().unwrap(),
+            kind: ScopeKind::Version,
+            id: version_id,
         },
         Scope {
             kind: ScopeKind::Record,

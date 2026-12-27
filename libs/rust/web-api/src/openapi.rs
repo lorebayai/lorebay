@@ -154,6 +154,7 @@ use crate::{
     files::list,
     files::read,
     files::storage,
+    files::delete::delete,
     files::link,
     files::start,
     files::upload,

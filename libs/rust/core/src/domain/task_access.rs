@@ -120,7 +120,6 @@ pub(super) enum TaskAction {
     CompletePersonFile,
     Decline,
     Delete,
-    DeleteAgentFile,
     File,
     PlanChild,
     RegisterAgentFile,
@@ -582,7 +581,7 @@ fn check_party(
     }
     let may_manage_others = matches!(
         action,
-        TaskAction::Cancel | TaskAction::Delete | TaskAction::DeleteAgentFile | TaskAction::File
+        TaskAction::Cancel | TaskAction::Delete | TaskAction::File
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
     if Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others {
         return Err(TaskAccessError::PermissionRequired);
@@ -955,8 +954,7 @@ async fn lock_task(
         _ => LockType::Update,
     };
     match (handle, action) {
-        (OperationHandle::Write(..), TaskAction::DeleteAgentFile)
-        | (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
+        (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
         (OperationHandle::Write(..), _) => TaskRepository::builder()
             .connection(handle.transaction())
             .build()

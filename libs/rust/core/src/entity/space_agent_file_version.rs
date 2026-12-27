@@ -22,6 +22,9 @@ pub struct Model {
     pub erased_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub tombstone_code: Option<String>,
+    pub deleted_by: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub delete_reason: Option<String>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
     pub person_sign_in_id: Option<Uuid>,
@@ -70,23 +73,25 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::DeletedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson2,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PersonId)",
         to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
-    SpacePerson,
+    SpacePerson1,
 }
 
 impl Related<super::space_agent_file::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceAgentFile.def()
-    }
-}
-
-impl Related<super::space_person::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpacePerson.def()
     }
 }
 

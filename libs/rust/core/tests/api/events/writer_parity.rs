@@ -1,3 +1,4 @@
+use crate::helpers::delete_file_version;
 use std::collections::{BTreeMap, HashMap};
 use std::mem::take;
 use std::sync::Arc;
@@ -8,9 +9,8 @@ use lorebay_core::{
     NewAgentFileLink, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource, SpaceChanges,
     SpaceRole, SpaceRoleCapInput, TaskCancelCode, TaskCancelReason, TaskReason, TaskTitle,
     TenantKind, add_space_member, approve_person_request, archive_space, ask_question, cancel_task,
-    change_space, change_space_role_cap, claim_task, decide_agent_join, delete_agent_file,
-    link_agent_file, moment_facts, plan_task, read_agent_admissions, remove_agent,
-    submit_person_request,
+    change_space, change_space_role_cap, claim_task, decide_agent_join, link_agent_file,
+    moment_facts, plan_task, read_agent_admissions, remove_agent, submit_person_request,
 };
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::TransactionTrait;
@@ -171,16 +171,17 @@ async fn change_files(fixture: &Fixture) {
     let task = fixture.task("Report").await;
     let address = LinkAddress::try_from("https://example.com/report".to_owned()).unwrap();
     let link = NewAgentFileLink::builder().address(address).build();
-    let file = fixture
+    let _linked = fixture
         .state
         .run_write(async |write| link_agent_file(write, &fixture.agent, target(&task), link).await)
         .await
         .unwrap()
         .file;
+    let file = super::store_replay_file(fixture, &task).await;
     fixture
         .state
         .run_write(async |write| {
-            delete_agent_file(write, &fixture.person, target(&task), &file.key).await
+            delete_file_version(write, &fixture.person, target(&task), &file.key).await
         })
         .await
         .unwrap();

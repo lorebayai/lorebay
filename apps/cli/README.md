@@ -40,8 +40,7 @@ cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
-cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team
-cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
+cargo run -p lorebay-cli -- file delete F-1 --version 1 --reason 'No longer needed' --space acme/team --yes # or: file list --space acme/team; file storage --space acme/team; file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
 cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1 # or: pin remove F-1 --space acme/team
@@ -87,7 +86,8 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
-Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
+Downloads save in `--to`; `--replace` overwrites. Knowledge targets also take
+paths. `--name` sets the name and `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration
 | Environment variable | Default | Values |

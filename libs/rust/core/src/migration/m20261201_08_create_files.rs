@@ -317,6 +317,8 @@ fn agent_file_version() -> TableCreateStatement {
         .col(big_integer_null(Version::VersionNumber))
         .col(timestamp_with_time_zone_null(Version::ErasedAt))
         .col(text_null(Version::TombstoneCode))
+        .col(uuid_null(Version::DeletedBy))
+        .col(text_null(Version::DeleteReason))
         .col(uuid_null(Version::AgentId))
         .col(uuid_null(Version::PersonId))
         .col(uuid_null(Version::PersonSignInId))
@@ -339,6 +341,13 @@ fn agent_file_version() -> TableCreateStatement {
 
 fn version_keys(table: &mut TableCreateStatement) {
     table
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_version_tenant_id_deleted_by_fkey",
+            Version::Table,
+            (Version::TenantId, Version::DeletedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
         .index(
             Index::create()
                 .name("space_agent_file_version_file_id_version_number_key")
@@ -378,6 +387,12 @@ fn version_keys(table: &mut TableCreateStatement) {
 }
 
 fn version_checks(table: &mut TableCreateStatement) {
+    table.check((
+        "space_agent_file_version_delete_reason_check",
+        Expr::col(Version::DeleteReason)
+            .is_null()
+            .or(length(Version::DeleteReason).between(1, crate::TASK_REASON_MAX_CHARACTERS as u32)),
+    ));
     let completed = Expr::col(Version::CompletedAt).is_not_null();
     table
         .check((
@@ -459,19 +474,13 @@ fn erased_version_check() -> Condition {
         EndCode,
         EndValues,
     ];
-    let author = Expr::col(AgentId)
-        .is_not_null()
-        .eq(Expr::col(PersonSignInId).is_null())
-        .and(
-            Expr::col(AgentId)
-                .is_null()
-                .or(Expr::col(Summary).is_not_null()),
-        );
     let live = required.iter().fold(
         Condition::all()
             .add(Expr::col(ErasedAt).is_null())
             .add(Expr::col(TombstoneCode).is_null())
-            .add(author),
+            .add(Expr::col(DeletedBy).is_null())
+            .add(Expr::col(DeleteReason).is_null())
+            .add(version_author_check()),
         |condition, column| condition.add(Expr::col(*column).is_not_null()),
     );
     let erased = required.iter().chain(&optional).fold(
@@ -486,7 +495,37 @@ fn erased_version_check() -> Condition {
             ])),
         |condition, column| condition.add(Expr::col(*column).is_null()),
     );
-    Condition::any().add(live).add(erased)
+    Condition::any()
+        .add(live)
+        .add(erased.add(deleted_version_check()))
+}
+
+fn version_author_check() -> Expr {
+    use Version::*;
+    Expr::col(AgentId)
+        .is_not_null()
+        .eq(Expr::col(PersonSignInId).is_null())
+        .and(
+            Expr::col(AgentId)
+                .is_null()
+                .or(Expr::col(Summary).is_not_null()),
+        )
+}
+
+fn deleted_version_check() -> Condition {
+    use Version::*;
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(Expr::col(DeletedBy).is_null())
+                .add(Expr::col(DeleteReason).is_null()),
+        )
+        .add(
+            Condition::all()
+                .add(Expr::col(TombstoneCode).eq("file_gone.deleted"))
+                .add(Expr::col(DeletedBy).is_not_null())
+                .add(Expr::col(DeleteReason).is_not_null()),
+        )
 }
 
 fn store_columns(table: &mut TableCreateStatement) {

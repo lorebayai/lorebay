@@ -18,6 +18,30 @@ pub(crate) struct TaskResultDeliverableRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
+    pub async fn results_at_version(
+        &self,
+        tenant: Uuid,
+        file: Uuid,
+        number: i64,
+    ) -> Result<Vec<(i64, i64)>, DbErr> {
+        use crate::entity::space_task as task;
+        Entity::find()
+            .select_only()
+            .column(task::Column::Number)
+            .column(task_result::Column::Version)
+            .join(JoinType::InnerJoin, Relation::SpaceTaskResult.def())
+            .join(JoinType::InnerJoin, task_result::Relation::SpaceTask.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::FileId.eq(file))
+            .filter(Column::FileVersionNumber.eq(number))
+            .distinct()
+            .order_by_asc(task::Column::Number)
+            .order_by_asc(task_result::Column::Version)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
         insert_batched::<Entity, _>(self.connection, models).await
     }
@@ -58,22 +82,6 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
 
     pub async fn delete_for_results(&self, result_ids: &[Uuid]) -> Result<(), DbErr> {
         delete_by_uuid_batched::<Entity, _>(self.connection, Column::TaskResultId, result_ids).await
-    }
-
-    pub async fn tombstone_for_files(
-        &self,
-        file_ids: &[Uuid],
-        tombstone_code: &str,
-        tombstone_values: Option<Value>,
-        deleted_name: Option<&str>,
-    ) -> Result<(), DbErr> {
-        for chunk in file_ids.chunks(RESULT_BATCH) {
-            tombstone_update(tombstone_code, tombstone_values.clone(), deleted_name)
-                .filter(Column::FileId.is_in(chunk.iter().copied()))
-                .exec(self.connection)
-                .await?;
-        }
-        Ok(())
     }
 
     pub async fn tombstone_ids(

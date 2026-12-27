@@ -36,6 +36,7 @@ use super::file_gone::{erased_values, gone_code, gone_line, pick_tombstone};
 use super::file_scan::{self, PlainTextBuffer};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
+use super::people::people_names;
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
@@ -1018,7 +1019,18 @@ pub(super) async fn resolve_file_version(
     if parent.link_address.is_some() && selected.is_none() {
         return Ok(None);
     }
+    let current = if selected.is_none() {
+        AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_live_version(parent.id)
+            .await?
+            .map(|(_, number)| number)
+    } else {
+        None
+    };
     let number = selected
+        .or(current)
         .or(parent.latest_version)
         .filter(|number| *number > 0)
         .ok_or(AgentFileError::NotFound)?;
@@ -1040,10 +1052,25 @@ pub(super) async fn erased_version(
         return Ok(None);
     };
     let number = row.version_number.ok_or(StorageError::Corrupt)? as u64;
+    let people = people_names(
+        tx,
+        &row.tenant_id.to_string(),
+        &row.deleted_by
+            .iter()
+            .map(Uuid::to_string)
+            .collect::<Vec<_>>(),
+    )
+    .await?;
     Ok(version_erasure(tx, row)
         .await?
         .map(|(tombstone_code, erased_at)| {
-            let tombstone_values = erased_values(erased_at);
+            let mut tombstone_values = erased_values(erased_at);
+            if let Some(by) = row.deleted_by.and_then(|id| people.get(&id.to_string())) {
+                tombstone_values.insert("by".into(), Value::String(by.clone()));
+            }
+            if let Some(reason) = &row.delete_reason {
+                tombstone_values.insert("reason".into(), Value::String(reason.clone()));
+            }
             ErasedFileVersion {
                 number,
                 tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
@@ -1084,13 +1111,7 @@ pub async fn resolve_path_target(
             "get_file",
             CallTarget::Space(at.space),
             async |handle| {
-                let file = path_file(
-                    handle,
-                    caller,
-                    at.space,
-                    ItemRef::parse(KeyKind::File, at.file),
-                )
-                .await?;
+                let file = space_file_at(handle, caller, at).await?;
                 Ok((file.space_id.to_string(), file.id.to_string()))
             },
         )
@@ -1519,7 +1540,7 @@ async fn purge_versions(
         && row.erased_at.is_none()
     {
         let Some(at) =
-            prepare_version_scrub(tx, &files, (parent, row), (rule, *request.scope), now).await?
+            prepare_version_scrub(tx, (parent, row), (rule, *request.scope), now).await?
         else {
             return Ok(0);
         };
@@ -1535,7 +1556,13 @@ async fn purge_versions(
             .map_err(storage_db)?;
         return Ok(keys.len());
     }
+    let file_id = rows.first().map(|row| row.file_id);
     finish_version_purge(&versions, rows, erased_at, rule.cause).await?;
+    if let Some(file_id) = file_id {
+        refresh_current_version(tx, file_id)
+            .await
+            .map_err(storage_db)?;
+    }
     Ok(keys.len())
 }
 
@@ -1609,7 +1636,6 @@ fn check_version_owners(
 
 async fn prepare_version_scrub(
     tx: &DatabaseTransaction,
-    files: &AgentFileRepository<'_, DatabaseTransaction>,
     (parent, row): (file::Model, &version::Model),
     (rule, target): (FilePurgeRule, Scope),
     now: DateTime<FixedOffset>,
@@ -1625,14 +1651,6 @@ async fn prepare_version_scrub(
     .await?;
     if remaining.is_some() {
         return Ok(None);
-    }
-    if parent.latest_version == row.version_number {
-        let mut active = parent.into_active_model();
-        active.agent_id = Set(None);
-        active.summary = Set(None);
-        active.role = Set(None);
-        active.completed_at = Set(None);
-        files.update(active).await.map_err(storage_db)?;
     }
     Ok(Some(at))
 }
@@ -3235,4 +3253,28 @@ pub(super) async fn collect_stream(
             Ok(all)
         })
         .await?)
+}
+
+/// Copies the newest kept version onto its already-locked parent after a scrub.
+pub(super) async fn refresh_current_version(
+    tx: &DatabaseTransaction,
+    file: Uuid,
+) -> Result<(), DbErr> {
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    let current = match versions.latest_live_version(file).await? {
+        Some((id, _)) => versions.by_id(id, false).await?,
+        None => None,
+    };
+    let files = AgentFileRepository::builder().connection(tx).build();
+    let parent = files
+        .by_id(file)
+        .await?
+        .ok_or_else(|| DbErr::Type("Missing file".into()))?;
+    let mut active = parent.into_active_model();
+    active.agent_id = Set(current.as_ref().and_then(|row| row.agent_id));
+    active.summary = Set(current.as_ref().and_then(|row| row.summary.clone()));
+    active.role = Set(current.as_ref().and_then(|row| row.role.clone()));
+    active.completed_at = Set(current.and_then(|row| row.completed_at));
+    files.update(active).await?;
+    Ok(())
 }

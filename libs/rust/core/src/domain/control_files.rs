@@ -1,0 +1,197 @@
+use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_messages::{Value as MessageValue, message};
+use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::control_operations::{
+    ControlOperation, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space, parse,
+};
+use super::file_deletion::{
+    delete_file_version_locked, deletion_preview, deletion_reason, deletion_version,
+};
+use super::key::{KeyKind, format_key};
+use super::request_routing::lock_control_caller;
+use crate::entity::space_person_request;
+use crate::repository::{AgentFileRepository, MemberRepository, PinLockRepository, lock_comments};
+use crate::{
+    AgentFileError, ApprovalValue, Caller, FileVersionDeletion, PersonRequestError, TextSanitizer,
+    Write, WriteOperation, messages,
+};
+
+pub(super) struct DeleteFile;
+
+#[derive(Clone, Debug, Deserialize, Serialize, typed_builder::TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    file: Uuid,
+    version: i64,
+    reason: String,
+}
+
+impl ControlOperation for DeleteFile {
+    fn name(&self) -> &'static str {
+        "delete_file"
+    }
+
+    fn operation(&self) -> WriteOperation {
+        WriteOperation::DeleteFile
+    }
+
+    fn asks(&self, space: &str, _member: &str, arguments: &Value) -> String {
+        format!(
+            "delete a file's version {} in {space}",
+            arguments["version"]
+        )
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        ask: ResolveAsk<'a>,
+    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
+        async move {
+            let mut arguments: Arguments = parse(ask.arguments)?;
+            arguments.reason = deletion_reason(arguments.reason)?;
+            let file = AgentFileRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .by_id(arguments.file)
+                .await?
+                .filter(|file| file.space_id == ask.space)
+                .ok_or(PersonRequestError::NotFound)?;
+            let row = deletion_version(write.transaction(), &file, arguments.version).await?;
+            let preview = deletion_preview(write, &row).await?;
+            let values: Vec<_> = vec![
+                ("Version", json!(preview.number)),
+                ("Size", json!(preview.size)),
+                ("Created", json!(preview.created_at)),
+                ("Checks", json!(preview.checks)),
+                ("Results", json!(preview.results)),
+                ("Pins", json!(preview.pins)),
+                ("Reason", json!(arguments.reason)),
+                (
+                    "Warning",
+                    json!(
+                        AgentFileError::DeleteConfirm(Box::new(preview))
+                            .message()
+                            .english()
+                    ),
+                ),
+            ]
+            .into_iter()
+            .map(|(name, value)| ApprovalValue {
+                name: name.into(),
+                value: value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned),
+            })
+            .collect();
+            Ok(ResolvedAsk::builder()
+                .arguments(json!(arguments))
+                .prompt(
+                    message!(
+                        messages,
+                        "file-delete-approval",
+                        file = MessageValue::Text(format_key(KeyKind::File, file.number)),
+                        version = MessageValue::Count(arguments.version),
+                        space = MessageValue::Text(ask.space_name.to_owned())
+                    )
+                    .english(),
+                )
+                .values(values)
+                .subject(None)
+                .removed(TextSanitizer::new())
+                .build())
+        }
+        .boxed()
+    }
+
+    fn lock<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        observed: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        async move {
+            lock_control_caller(write, caller).await?;
+            let space = observed.space_id.ok_or(PersonRequestError::NotFound)?;
+            let arguments = stored(observed)?;
+            let file = AgentFileRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .by_id(arguments.file)
+                .await?
+                .filter(|file| file.space_id == space);
+            if let Some(file) = file {
+                PinLockRepository(write.transaction())
+                    .lock(file.tenant_id, space)
+                    .await?;
+                lock_comments(write.transaction(), file.tenant_id, file.task_id).await?;
+            }
+            MemberRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .share_space(&space.to_string())
+                .await?;
+            lock_request_and_space(write, space, observed.id).await
+        }
+        .boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
+        async move {
+            let arguments = stored(row)?;
+            let file = AgentFileRepository::builder()
+                .connection(tx)
+                .build()
+                .by_id(arguments.file)
+                .await?;
+            let result = match file {
+                Some(file) => deletion_version(tx, &file, arguments.version).await,
+                None => Err(AgentFileError::NotFound),
+            };
+            Ok(match result {
+                Ok(_) => Verdict::Ready(None),
+                Err(error @ (AgentFileError::VersionDeleted { .. } | AgentFileError::NotFound)) => {
+                    Verdict::Gone {
+                        cause: "file.version_deleted",
+                        words: error.message().english(),
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            })
+        }
+        .boxed()
+    }
+
+    fn change<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        approver: &'a Caller,
+        row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            let arguments = stored(row)?;
+            let input = FileVersionDeletion {
+                version: arguments.version,
+                reason: arguments.reason,
+                confirm: true,
+            };
+            delete_file_version_locked(write, approver, arguments.file, &input).await?;
+            Ok(())
+        }
+        .boxed()
+    }
+}
+
+fn stored(row: &space_person_request::Model) -> Result<Arguments, PersonRequestError> {
+    serde_json::from_value(row.arguments.clone().unwrap_or_default())
+        .map_err(|error| anyhow::anyhow!(error).into())
+}

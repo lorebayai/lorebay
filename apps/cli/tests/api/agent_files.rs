@@ -1,3 +1,4 @@
+use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -761,4 +762,64 @@ async fn open_file_version_names_later_version() {
     let shown = server.run(&["file", "show", &short, "--json"]).await;
     assert_success(&shown);
     assert_eq!(body(&shown), expected);
+}
+
+#[tokio::test]
+async fn file_delete_prints_preview_and_tombstone() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(server, &space, &agent, "Delete file", "Report ready").await;
+    let file = &task["files"][0];
+    let key = file["key"].as_str().unwrap();
+    let output = server
+        .run(&[
+            "file",
+            "delete",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "1",
+            "--reason",
+            "Outdated",
+            "--yes",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("for good"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("pins"));
+    assert_eq!(body(&output)["tombstone_code"], "file_gone.deleted");
+    let key = task["files"][1]["key"].as_str().unwrap();
+    assert_agent_delete_waits(server, &space, &agent, key).await;
+}
+
+async fn assert_agent_delete_waits(server: &Server, space: &str, agent: &Value, key: &str) {
+    let id = find_agent_id(server, "File agent").await;
+    let env = agent_shell(server, Some(agent), (Some(&id), Some(space)), "file-delete").await;
+    let output = run_shell(
+        server,
+        &env,
+        &[
+            "file",
+            "delete",
+            key,
+            "--version",
+            "1",
+            "--reason",
+            "Outdated",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(
+        output.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(body(&output)["outcome"], "waiting");
 }

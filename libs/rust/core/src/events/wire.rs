@@ -239,7 +239,7 @@ pub const FILE_UPLOADED: EventKind = EventKind {
     name: "file.uploaded",
     version: 1,
 };
-/// `DeleteAgentFile`, with [`OWNER_AUTHORIZED`] in its metadata.
+/// `DeleteFile`, with [`OWNER_AUTHORIZED`] in its metadata.
 pub const FILE_VERSION_DELETED: EventKind = EventKind {
     name: "file.version_deleted",
     version: 1,
@@ -690,7 +690,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeclinePersonalContextProposal => "DeclinePersonalContextProposal",
         WriteOperation::DeclineTask => "DeclineTask",
         WriteOperation::DeleteAccount => "DeleteAccount",
-        WriteOperation::DeleteAgentFile => "DeleteAgentFile",
+        WriteOperation::DeleteFile => "DeleteFile",
         WriteOperation::DeleteComment => "DeleteComment",
         WriteOperation::DeleteExpiredAccountLinks => "DeleteExpiredAccountLinks",
         WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
@@ -836,7 +836,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeclinePersonalContextProposal => None,
         WriteOperation::DeclineTask => Some(TASK_DECLINED),
         WriteOperation::DeleteAccount => None,
-        WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
+        WriteOperation::DeleteFile => Some(FILE_VERSION_DELETED),
         WriteOperation::DeleteComment => Some(COMMENT_DELETED),
         WriteOperation::DeleteExpiredAccountLinks => None,
         WriteOperation::DeleteExpiredAuthorizationCodes => None,
@@ -1094,7 +1094,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeclineRequest
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteAccount
-        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteFile
         | WriteOperation::DeleteComment
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes

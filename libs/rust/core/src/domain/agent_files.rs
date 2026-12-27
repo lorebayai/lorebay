@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
-use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
+use lorebay_storage::{Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
@@ -13,19 +12,14 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
-use super::agent_file_stores::cleanup_file_versions;
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::comments::lock_task_pins_and_comments;
-use super::file_gone::FILE_GONE_DELETED;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
 use super::people::people_names;
-use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
-use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
-use super::task_access::{TaskAccessError, TaskAction, check_task, check_task_party};
+use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
 use super::turned_down::TurnedDown;
 use super::{
@@ -38,14 +32,12 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
-use crate::repository::PinRepository;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, CommentRecordKey, CommentRepository,
-    CommentTargetRepository, SpaceRepository, TaskRepository,
+    AgentFileRepository, AgentFileVersionRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    AgentFileRole, Caller, Entitlements, LibrarySettings, OperationHandle, TenantError,
-    TextSanitizer, Write, WriteOperation, messages,
+    AgentFileRole, Caller, LibrarySettings, OperationHandle, TenantError, TextSanitizer, Write,
+    WriteOperation, messages,
 };
 use crate::{FactName, Refs};
 
@@ -62,6 +54,8 @@ pub enum AgentFileError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{}", self.message().english())]
+    DeleteConfirm(Box<super::FileVersionDeletePreview>),
+    #[error("{}", self.message().english())]
     FileTooLarge,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
@@ -71,6 +65,8 @@ pub enum AgentFileError {
     InvalidFilter(&'static str),
     #[error(transparent)]
     InvalidPageSize(#[from] super::PageSizeError),
+    #[error("{}", self.message().english())]
+    InvalidReason,
     #[error("{}", self.message().english())]
     LargerThanDeclared,
     #[error("{}", self.message().english())]
@@ -379,6 +375,7 @@ impl AgentFileError {
             Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
                 "validation.failed"
             }
+            Self::DeleteConfirm(_) | Self::InvalidReason => "validation.failed",
             Self::FileTooLarge => "file.too_large",
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::PartChanged { .. } => "file.part_changed",
@@ -410,6 +407,8 @@ impl AgentFileError {
                 message!(messages, "storage-keys-unavailable")
             }
             Self::Storage(_) => Message::default(),
+            Self::DeleteConfirm(_) => message!(messages, "file-delete-confirm"),
+            Self::InvalidReason => message!(messages, "file-delete-reason"),
             Self::FileTooLarge => message!(messages, "file-too-large"),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter(field) => match *field {
@@ -460,165 +459,6 @@ impl AgentFileError {
                 )
         )
     }
-}
-
-pub async fn delete_agent_file(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target: TaskTarget<'_>,
-    key: &str,
-) -> Result<(), AgentFileError> {
-    write
-        .begin_operation(caller, WriteOperation::DeleteAgentFile, target.into())
-        .await??;
-    caller.person()?;
-    let check = target.check(TaskAction::DeleteAgentFile);
-    let locked_task = lock_task_pins_and_comments(write, caller, check).await?;
-    let (task, role) = check_task_party(write.access(), caller, check).await?;
-    if locked_task != Some(task.id) {
-        return Err(AgentFileError::NotFound);
-    }
-    let item = ItemRef::parse(KeyKind::File, key);
-    let file_repo = AgentFileRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let file = file_repo
-        .completed_for_task_item(task.id, item)
-        .await?
-        .ok_or(AgentFileError::NotFound)?;
-    open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
-    let person_id = require_stored_id(caller.person_id())?;
-    let deletion = RecordDeletion::builder()
-        .tenant_id(task.tenant_id)
-        .space_id(task.space_id)
-        .id(file.id)
-        .at_millis(write.now_millis()?)
-        .target(DeletedRecord::File {
-            task_id: task.id,
-            person_id,
-        })
-        .build();
-    delete_file_source(
-        write.transaction(),
-        write.entitlements(),
-        &file,
-        person_id,
-        deletion.at_millis,
-    )
-    .await?;
-    deletion.record(write).await?;
-    let fact_names = deleted_file_names(&file, &task);
-    write.record_with_names(
-        WriteOperation::DeleteAgentFile,
-        &caller.tenant_id,
-        vec![agent_file_refs(&file)],
-        fact_names,
-    );
-    Ok(())
-}
-
-pub(super) async fn replay_file_deletion(
-    tx: &DatabaseTransaction,
-    entitlements: &dyn Entitlements,
-    deletion: &RecordDeletion,
-    task_id: Uuid,
-    person_id: Uuid,
-) -> Result<(), AgentFileError> {
-    let file = AgentFileRepository::builder()
-        .connection(tx)
-        .build()
-        .lock_by_id(deletion.id)
-        .await?;
-    if let Some(file) = file.filter(|file| {
-        file.tenant_id == deletion.tenant_id
-            && file.space_id == deletion.space_id
-            && file.task_id == task_id
-    }) {
-        delete_file_source(tx, entitlements, &file, person_id, deletion.at_millis).await?;
-    }
-    Ok(())
-}
-
-async fn delete_file_source(
-    tx: &DatabaseTransaction,
-    entitlements: &dyn Entitlements,
-    file: &agent_file::Model,
-    person_id: Uuid,
-    at_millis: i64,
-) -> Result<(), AgentFileError> {
-    if file.completed_at.is_some() || file.latest_version.is_some() {
-        tombstone_deleted_deliverable(tx, file, person_id, at_millis).await?;
-    }
-    let versions = AgentFileVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .delete_for_file(file.id)
-        .await?;
-    AgentFileRepository::builder()
-        .connection(tx)
-        .build()
-        .delete(file.id)
-        .await?;
-    PinRepository(tx)
-        .delete_for_file(file.space_id, file.id)
-        .await?;
-    delete_file_comments(tx, file).await?;
-    cleanup_file_versions(
-        tx,
-        entitlements,
-        &versions,
-        PurgeClass::Hour,
-        SystemTime::now(),
-    )
-    .await
-}
-
-async fn tombstone_deleted_deliverable(
-    tx: &DatabaseTransaction,
-    file: &agent_file::Model,
-    person_id: Uuid,
-    at_millis: i64,
-) -> Result<(), AgentFileError> {
-    let person_id = person_id.to_string();
-    let names = people_names(tx, &file.tenant_id.to_string(), from_ref(&person_id)).await?;
-    let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
-    let mut values = serde_json::Map::new();
-    values.insert("at".to_owned(), serde_json::Value::String(at));
-    if let Some(person) = names.get(&person_id) {
-        values.insert("by".to_owned(), serde_json::Value::String(person.clone()));
-    }
-    crate::repository::TaskResultDeliverableRepository::builder()
-        .connection(tx)
-        .build()
-        .tombstone_for_files(
-            from_ref(&file.id),
-            FILE_GONE_DELETED,
-            Some(serde_json::Value::Object(values)),
-            Some(&file_display_name(file)),
-        )
-        .await?;
-    Ok(())
-}
-
-async fn delete_file_comments(
-    transaction: &sea_orm::DatabaseTransaction,
-    file: &agent_file::Model,
-) -> Result<(), DbErr> {
-    let key = CommentRecordKey {
-        tenant_id: file.tenant_id,
-        kind: "file",
-        record_id: file.id,
-    };
-    CommentRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_record(key)
-        .await?;
-    CommentTargetRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_record(key)
-        .await
 }
 
 pub(super) async fn record_file_work(
@@ -954,7 +794,10 @@ fn clean_file_summary(
         })
 }
 
-fn deleted_file_names(file: &agent_file::Model, task: &task::Model) -> BTreeMap<Uuid, FactName> {
+pub(super) fn deleted_file_names(
+    file: &agent_file::Model,
+    task: &task::Model,
+) -> BTreeMap<Uuid, FactName> {
     let task_scopes = vec![
         Scope {
             kind: ScopeKind::Space,

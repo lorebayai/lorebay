@@ -17,6 +17,7 @@ use tokio::time::{Duration, sleep, timeout};
 use helpers::{complete, content, prepare, register, registration};
 
 mod address;
+mod deletion;
 mod download;
 pub(crate) mod helpers;
 pub(crate) mod records;

@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lorebay_core::AgentFileError;
 use lorebay_http::payload_too_large;
 use lorebay_messages::{Message, Value, message};
-use lorebay_problem::{ErrorCode, Problem};
+use lorebay_problem::{ErrorCode, PreviewItem, Problem};
 use lorebay_storage::StorageError;
 
 use crate::messages;
@@ -15,6 +16,28 @@ impl From<AgentFileError> for ApiProblem {
             AgentFileError::Access(error) => error.into(),
             AgentFileError::Caller(error) => error.into(),
             AgentFileError::Tenant(error) => error.into(),
+            AgentFileError::DeleteConfirm(preview) => {
+                let record = BTreeMap::from([
+                    ("number".into(), serde_json::json!(preview.number)),
+                    ("size".into(), serde_json::json!(preview.size)),
+                    ("created_at".into(), serde_json::json!(preview.created_at)),
+                    ("checks".into(), serde_json::json!(preview.checks)),
+                    ("results".into(), serde_json::json!(preview.results)),
+                    ("pins".into(), serde_json::json!(preview.pins)),
+                ]);
+                let mut problem = lorebay_http::validation_failed(Vec::new());
+                problem.detail = error_message();
+                problem.preview = Some(vec![
+                    PreviewItem::Record(record),
+                    PreviewItem::Line(error_message()),
+                ]);
+                problem.into()
+            }
+            AgentFileError::InvalidReason => Self::invalid(
+                "reason",
+                "required",
+                AgentFileError::InvalidReason.message(),
+            ),
             AgentFileError::Text { field, error } => {
                 Self::invalid(field, "invalid", error.message())
             }
@@ -109,4 +132,8 @@ fn keys_unavailable(detail: Message, retry_after: Duration) -> ApiProblem {
         .retry_after(Some(retry_after))
         .build()
         .into()
+}
+
+fn error_message() -> Message {
+    message!(messages, "web-api-file-delete-confirm")
 }

@@ -23,6 +23,7 @@ use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::live::readable_live_tasks;
+use crate::domain::pins::target::Resolver;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use crate::domain::stored::{require_stored_id, stored_id};
@@ -32,14 +33,15 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalPlanRepository, GoalPursuitRepository,
-    GoalRepository, GoalTermCheckRepository, GoalTermsRepository, GoalVerifierRepository,
-    unique_uuids,
+    AgentFileVersionRepository, GoalCheckRepository, GoalFindingRepository, GoalPlanRepository,
+    GoalPursuitRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
+    GoalVerifierRepository, unique_uuids,
 };
 use crate::{
     CallTarget, Caller, FINDING_ADDED, LibraryState, OperationAccess, OperationHandle, TargetKind,
     Write, WriteOperation, messages,
 };
+use crate::{PersonRequestError, PinError, PinTargetKind, TaskError};
 
 /// Records one finding on a check, from a person or an agent that pursues or verifies the goal.
 ///
@@ -74,6 +76,8 @@ pub async fn add_finding(
         vec![FindingInput {
             number,
             check: worded,
+            evidence_version_id: evidence_version(write, caller, &space, input.evidence.as_deref())
+                .await?,
             input,
             round_id: None,
             evidence_agent_id: None,
@@ -93,12 +97,14 @@ pub(super) struct FindingInput<'a> {
     pub input: NewFinding,
     pub round_id: Option<Uuid>,
     pub evidence_agent_id: Option<Uuid>,
+    pub evidence_version_id: Option<Uuid>,
 }
 
 struct ValidatedFinding<'a> {
     check: &'a space_goal_term_check::Model,
     round_id: Option<Uuid>,
     evidence_agent_id: Option<Uuid>,
+    evidence_version_id: Option<Uuid>,
     verdict: &'static str,
     reading: Option<(f64, String)>,
     evidence_link: Option<String>,
@@ -208,6 +214,7 @@ fn validate_finding<'a>(
         check: item.check,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        evidence_version_id: item.evidence_version_id,
         verdict,
         reading,
         evidence_link,
@@ -323,6 +330,7 @@ fn build_finding_row(
         failing_since: None,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        evidence_version_id: item.evidence_version_id,
         created_at: context.now,
     };
     let last = context.latest_by_check.get(&finding.check_id).cloned();
@@ -375,6 +383,20 @@ pub(super) async fn insert_findings(
         return Ok(Vec::new());
     }
     let validated = validate_findings(write, caller, row, items).await?;
+    if operation != WriteOperation::ConfirmGoal {
+        let ids = unique_uuids(
+            &validated
+                .iter()
+                .filter_map(|item| item.evidence_version_id)
+                .collect::<Vec<_>>(),
+        );
+        AgentFileVersionRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_ids(ids)
+            .await
+            .map_err(|err| (None, err.into()))?;
+    }
     let mut context = load_write_context(write, caller, row, &validated)
         .await
         .map_err(|err| (None, err))?;
@@ -1151,4 +1173,49 @@ fn claimed(claim: &str, reason: Option<String>, reading: bool) -> String {
     let counts = reason.map_or_else(|| "It counts".into(), |why| format!("{why}, so it counts"));
     let checks = if reading { "measures" } else { "checks" };
     format!("Recorded: {claim}. {counts} once someone else {checks} it.")
+}
+
+/// Resolves same-server evidence without refusing a finding for an unavailable target.
+pub(super) async fn evidence_version(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    link: Option<&str>,
+) -> Result<Option<Uuid>, GoalError> {
+    let Some(link) = link else { return Ok(None) };
+    let base = write.state().settings().web_base.trim_end_matches('/');
+    if link
+        .strip_prefix(base)
+        .filter(|path| path.starts_with('/'))
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let space_ref = space.space.id.to_string();
+    let resolver = Resolver {
+        handle: write.handle(),
+        state: write.state(),
+        caller,
+        space,
+        space_ref: &space_ref,
+    };
+    match resolver.add(link, None).await {
+        Ok(target) if target.kind == PinTargetKind::File => Ok(target.version),
+        Err(PinError::Database(error)) => Err(error.into()),
+        Err(PinError::Access(error)) if error.code() == "server.internal" => Err(error.into()),
+        Err(PinError::Internal(error)) => {
+            let unavailable = error
+                .downcast_ref::<TaskError>()
+                .is_some_and(|error| error.code() != "server.internal")
+                || error
+                    .downcast_ref::<PersonRequestError>()
+                    .is_some_and(|error| error.code() != "server.internal");
+            if unavailable {
+                Ok(None)
+            } else {
+                Err(error.into())
+            }
+        }
+        _ => Ok(None),
+    }
 }

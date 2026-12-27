@@ -4,13 +4,15 @@ use std::path::Path;
 
 use reqwest::header::CONTENT_DISPOSITION;
 use reqwest::{Method, Response};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 use url::form_urlencoded;
 
 use crate::addressing::Space;
-use crate::args::{AgentFileCommand, Page};
-use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
+use crate::args::{AgentFileCommand, OutputMode, Page};
+use crate::constants::{
+    AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP, VALIDATION_FAILED,
+};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
@@ -19,8 +21,23 @@ use crate::output::{self, Field, Fields, Outcome};
 use super::records::{self, RecordKind};
 use super::{Listing, display_field, display_time, display_value, page_outcome, read_page};
 
-pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(
+    command: AgentFileCommand,
+    store: &Store,
+    mode: OutputMode,
+) -> Result<Outcome> {
     match command {
+        AgentFileCommand::Delete {
+            space,
+            file,
+            version,
+            reason,
+            yes,
+        } => {
+            let (space, file, linked) = locate(store, space.as_deref(), &file).await?;
+            records::merge_version(linked, Some(version))?;
+            delete(&space, &file, (version, reason), (mode, yes)).await
+        }
         AgentFileCommand::Download {
             space,
             file,
@@ -604,5 +621,70 @@ fn invalid_download() -> Failure {
     Failure::local(
         CLI_CONNECTION,
         "The server returned an invalid file download.",
+    )
+}
+
+async fn delete(
+    space: &Space,
+    file: &str,
+    (version, reason): (i64, String),
+    (mode, yes): (OutputMode, bool),
+) -> Result<Outcome> {
+    let path = space.path(&[FILES, file, "versions", &version.to_string()])?;
+    let http = Http::new()?;
+    let body = json!({"reason": reason, "confirm": false});
+    match http
+        .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
+        .await
+    {
+        Ok(body) => return Ok(file_output(body)),
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            let preview = deletion_preview_output(body["preview"].clone(), mode);
+            super::space_members::confirm_list(
+                preview,
+                (mode, yes),
+                "",
+                ("Delete", &format!("{file} v{version}")),
+            )?;
+        }
+        Err(error) => return Err(error),
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::DELETE,
+            &path,
+            Some(&json!({"reason": reason, "confirm": true})),
+        )
+        .await?;
+    Ok(file_output(body))
+}
+
+fn deletion_preview_output(preview: Value, mode: OutputMode) -> Value {
+    if matches!(mode, OutputMode::Json) {
+        return preview;
+    }
+    Value::Array(
+        preview
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                if !item.is_object() {
+                    return item.clone();
+                }
+                json!(format!(
+                    "Version v{} · {} bytes · {}\nChecks: {}\nResults: {}\nPins: {}",
+                    item["number"],
+                    item["size"],
+                    display_time(&item["created_at"]),
+                    item["checks"],
+                    item["results"],
+                    item["pins"]
+                ))
+            })
+            .collect(),
     )
 }

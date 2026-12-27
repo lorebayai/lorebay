@@ -2,7 +2,7 @@ use axum::Router;
 use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use lorebay_core::{INLINE_STORE_LIMIT, PART_SIZE_LIMIT};
 use lorebay_http::{BodyWhole, RouteLimits, apply_limits, idempotency_layer};
 
@@ -17,6 +17,7 @@ pub(crate) use upload::__path_upload;
 
 pub(crate) use records::{__path_list, __path_read, __path_storage, SpaceFileResponse};
 pub(crate) mod content;
+pub(crate) mod delete;
 pub(crate) mod headers;
 mod latest;
 mod link;
@@ -77,7 +78,15 @@ pub fn routes<S: WebApiState>() -> Router<S> {
             ),
         RouteLimits::builder().build(),
     );
+    let deletion = apply_limits(
+        Router::new().route(
+            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+            delete(delete::delete::<S>),
+        ),
+        RouteLimits::builder().build(),
+    );
     start
+        .merge(deletion)
         .merge(upload)
         .merge(link)
         .layer(idempotency_layer())

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
+use super::control_files::DeleteFile;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
@@ -317,8 +318,9 @@ impl ControlOperation for RotateJoinCode {
     }
 }
 
-static OPERATIONS: [&dyn ControlOperation; 6] = [
+static OPERATIONS: [&dyn ControlOperation; 7] = [
     &ChangeSpace,
+    &DeleteFile,
     &RotateJoinCode,
     &MemberChange::Add,
     &MemberChange::Change,

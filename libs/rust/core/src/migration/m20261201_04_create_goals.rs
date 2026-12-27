@@ -22,6 +22,7 @@ impl MigrationTrait for Migration {
         manager.create_table(round_decision()).await?;
         manager.create_table(round_found()).await?;
         manager.create_table(finding()).await?;
+        manager.create_index(evidence_index()).await?;
         manager.create_table(verifier()).await?;
         manager
             .create_index(index(
@@ -664,6 +665,7 @@ fn finding() -> TableCreateStatement {
         .col(uuid(PersonId))
         .col(uuid_null(AgentId))
         .col(uuid_null(EvidenceAgentId))
+        .col(uuid_null(EvidenceVersionId))
         .col(boolean(Independent))
         .col(boolean(SetsState))
         .col(text(Verdict))
@@ -905,4 +907,15 @@ fn term_check_checks(table: &mut TableCreateStatement) {
                     )
                     .and(Expr::col(DeciderPersonId).is_null())),
         ));
+}
+
+fn evidence_index() -> IndexCreateStatement {
+    index(
+        "space_goal_finding_tenant_id_evidence_version_id_idx",
+        SpaceGoalFinding::Table,
+        [
+            SpaceGoalFinding::TenantId,
+            SpaceGoalFinding::EvidenceVersionId,
+        ],
+    )
 }

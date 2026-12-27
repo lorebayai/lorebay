@@ -413,6 +413,7 @@ async fn file_history(
     let shown_mark = shown.and_then(|id| marks.get(&id));
     let people: Vec<_> = live
         .filter_map(|row| row.person_id)
+        .chain(rows.iter().filter_map(|row| row.deleted_by))
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
@@ -483,7 +484,13 @@ impl FileVersion {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
-            let tombstone_values = erased_values(erased_at);
+            let mut tombstone_values = erased_values(erased_at);
+            if let Some(by) = row.deleted_by.and_then(|id| people.get(&id.to_string())) {
+                tombstone_values.insert("by".into(), Value::String(by.clone()));
+            }
+            if let Some(reason) = &row.delete_reason {
+                tombstone_values.insert("reason".into(), Value::String(reason.clone()));
+            }
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
                 tombstone: gone_line(code, &tombstone_values).english(),
@@ -773,7 +780,7 @@ impl FileVisibility {
         let versions = AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .latest_for_files(files)
+            .current_for_files(files)
             .await?;
         let scopes = files
             .iter()

@@ -32,6 +32,8 @@ pub(crate) struct FileVersionHistoryRow {
     pub tombstone_code: Option<String>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
+    pub deleted_by: Option<Uuid>,
+    pub delete_reason: Option<String>,
     pub completed_at: Option<DateTime<FixedOffset>>,
     pub size: Option<i64>,
     pub content_hash: Option<String>,
@@ -156,6 +158,8 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 Column::TombstoneCode,
                 Column::AgentId,
                 Column::PersonId,
+                Column::DeletedBy,
+                Column::DeleteReason,
                 Column::CompletedAt,
                 Column::Size,
                 Column::ContentHash,
@@ -170,20 +174,41 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .await
     }
 
-    pub async fn latest_for_files(
+    pub async fn current_for_files(
         &self,
         files: &[file::Model],
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
-        let latest: HashMap<_, _> = files
+        let latest: Vec<_> = files
             .iter()
             .filter_map(|file| Some((file.id, file.latest_version?)))
             .collect();
-        Ok(self
-            .by_file_and_numbers(&latest.into_iter().collect::<Vec<_>>())
+        let mut current: HashMap<_, _> = self
+            .by_file_and_numbers(&latest)
             .await?
             .into_values()
             .map(|row| (row.file_id, row))
-            .collect())
+            .collect();
+        for chunk in files.chunks(super::RESULT_BATCH) {
+            let newest = live_versions()
+                .filter(Column::FileId.is_in(chunk.iter().map(|file| file.id)))
+                .filter(
+                    scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not(),
+                )
+                .select_only()
+                .column(Column::FileId)
+                .column_as(Column::VersionNumber.max(), Column::VersionNumber)
+                .group_by(Column::FileId)
+                .into_query();
+            let rows = Entity::find()
+                .filter(
+                    Expr::tuple([Expr::col(Column::FileId), Expr::col(Column::VersionNumber)])
+                        .in_subquery(newest),
+                )
+                .all(self.connection)
+                .await?;
+            current.extend(rows.into_iter().map(|row| (row.file_id, row)));
+        }
+        Ok(current)
     }
 
     pub async fn by_file_and_numbers(
@@ -302,10 +327,6 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .await
     }
 
-    pub async fn delete_for_file(&self, file: Uuid) -> Result<Vec<Model>, DbErr> {
-        self.delete_matching(Column::FileId.eq(file)).await
-    }
-
     pub async fn delete_for_task(&self, task: Uuid) -> Result<Vec<Model>, DbErr> {
         self.delete_matching(Column::TaskId.eq(task)).await
     }
@@ -402,7 +423,11 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         at: DateTime<FixedOffset>,
         tombstone_code: String,
     ) -> Result<(), DbErr> {
+        let deleted_by = row.deleted_by;
+        let delete_reason = row.delete_reason.clone();
         let mut row = row.into_active_model();
+        row.deleted_by = sea_orm::Set(deleted_by);
+        row.delete_reason = sea_orm::Set(delete_reason);
         row.erased_at = sea_orm::Set(Some(at));
         row.tombstone_code = sea_orm::Set(Some(tombstone_code));
         row.agent_id = sea_orm::Set(None);

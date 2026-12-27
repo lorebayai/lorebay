@@ -28,6 +28,7 @@ use super::request_routing::{
     caller_error, lock_caller, lock_caller_for_people_change, lock_request_space,
 };
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
+use super::space_access::tenant_space;
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
@@ -44,6 +45,7 @@ use super::{
 use crate::entity::{space, space_goal, space_person_request, space_task};
 use crate::messages;
 use crate::operation::OperationAccess;
+use crate::repository::PinLockRepository;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
     SpaceSlugRepository, TaskRepository,
@@ -513,6 +515,15 @@ pub async fn ask_control_operation(
             Some(unresolved),
         )
         .await??;
+    if control.operation() == WriteOperation::DeleteFile {
+        crate::lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        let (space, _) = tenant_space(write.transaction(), caller, space).await?;
+        PinLockRepository(write.transaction())
+            .lock(space.tenant_id, space.id)
+            .await?;
+    }
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let (row, cleaner) = control_approval(write, caller, (control, &authorized), input).await?;
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await

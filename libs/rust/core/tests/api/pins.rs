@@ -1,3 +1,4 @@
+use crate::helpers::delete_file_version;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -9,7 +10,7 @@ use lorebay_core::{
     LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, PageOptions, Pin, PinCallIds,
     PinError, PinPage, PinTargetKind, Refusal, RefusalKind, RemovalConfirmation, SpaceHoldScope,
     SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, add_pin,
-    add_space_member, archive_space, change_space_hold, create_knowledge_entry, delete_agent_file,
+    add_space_member, archive_space, change_space_hold, create_knowledge_entry,
     delete_knowledge_entry, delete_task, file_purge_functions, link_agent_file, list_pins,
     move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record, read_space, remove_pin,
     remove_space_member, replay_pin, replay_pin_remove, resolve_space, write_once,
@@ -1109,7 +1110,7 @@ async fn assert_record_deletions(
 ) {
     let (state, owner) = (pins.0, pins.1);
     state
-        .run_write(async |w| delete_agent_file(w, owner, target(task), &file.key).await)
+        .run_write(async |w| delete_file_version(w, owner, target(task), &file.key).await)
         .await
         .unwrap();
     assert_eq!(

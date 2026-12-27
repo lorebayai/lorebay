@@ -101,6 +101,19 @@ pub(crate) enum AgentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentFileCommand {
+    /// Permanently delete one file version, with a reason.
+    Delete {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, name, address or short link")]
+        file: String,
+        #[arg(long, value_parser = parse_positive_version)]
+        version: i64,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, help = "Confirm after printing the deletion preview")]
+        yes: bool,
+    },
     /// Download a file into a directory.
     Download {
         #[arg(long, help = "Space containing the file")]

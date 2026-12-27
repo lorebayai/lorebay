@@ -176,6 +176,7 @@ fn file_later_version(outcome: Outcome, version: Option<i64>) -> Outcome {
     let latest = outcome.body["versions"].as_array().and_then(|versions| {
         versions
             .iter()
+            .filter(|entry| entry["tombstone"].is_null())
             .filter_map(|entry| entry["number"].as_i64())
             .max()
     });

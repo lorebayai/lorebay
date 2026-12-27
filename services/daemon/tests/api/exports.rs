@@ -1573,3 +1573,28 @@ async fn pause_export_revocation(db: &impl ConnectionTrait, id: Uuid) {
     };
     db.execute_unprepared(trigger).await.unwrap();
 }
+
+#[tokio::test]
+async fn exports_refuse_deleted_file_version() {
+    let (server, owner, agent) = setup_exports().await;
+    let (_, _, file) = seed_export(&server, &owner, &agent, b"Original report").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let export = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    ready_export(&server, &owner, &export).await;
+    let path = format!(
+        "{}/files/{}/versions/2",
+        namespace_space_path(SPACE),
+        file["key"].as_str().unwrap()
+    );
+    let response = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &path,
+        json!({"reason":"Outdated", "confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_voided_export(&server, &browser, &export, "Team").await;
+    server.stop().await;
+}

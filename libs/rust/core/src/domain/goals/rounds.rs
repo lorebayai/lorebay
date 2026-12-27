@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use super::change::{draft, goal_key, require_state};
 use super::findings::{
-    FindingInput, check_by_reference, readable_goal, record_findings as record_goal_findings,
-    recorded_many,
+    FindingInput, check_by_reference, evidence_version, readable_goal,
+    record_findings as record_goal_findings, recorded_many,
 };
 use super::health;
 use super::input::invalid;
@@ -87,6 +87,7 @@ pub async fn add_round(
     let now = health::now(write)?;
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
+    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     let findings = record_findings(
         write,
         (caller, &space),
@@ -95,7 +96,6 @@ pub async fn add_round(
         input.findings,
     )
     .await?;
-    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
     let updated = update_goal(write, &row, Some(&pursuit.row), now).await?;
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
@@ -531,6 +531,13 @@ async fn record_findings(
             .map_err(|err| round_finding_error(idx, err))?;
         prepared.push(FindingInput {
             evidence_agent_id: None,
+            evidence_version_id: evidence_version(
+                write,
+                caller,
+                space,
+                item.finding.evidence.as_deref(),
+            )
+            .await?,
             number,
             check,
             input: item.finding,

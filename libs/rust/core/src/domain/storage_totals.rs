@@ -192,8 +192,22 @@ async fn read_split(
 fn split_query(space: &space::Model, backend: DbBackend) -> SelectStatement {
     use file::Column as F;
     use version::Column as V;
-    let latest =
-        Expr::col((version::Entity, V::VersionNumber)).equals((file::Entity, F::LatestVersion));
+    let later = Alias::new("later");
+    let latest = Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from_as(version::Entity, later.clone())
+            .and_where(Expr::col((later.clone(), V::FileId)).equals((version::Entity, V::FileId)))
+            .and_where(
+                Expr::col((later.clone(), V::VersionNumber))
+                    .gt(Expr::col((version::Entity, V::VersionNumber))),
+            )
+            .and_where(Expr::col((later.clone(), V::CompletedAt)).is_not_null())
+            .and_where(Expr::col((later.clone(), V::ErasedAt)).is_null())
+            .and_where(Expr::col((later, V::RefusedAt)).is_null())
+            .to_owned(),
+    )
+    .not();
     Query::select()
         .expr_as(Expr::case(latest, 1).finally(0), Alias::new(IS_CURRENT))
         .expr_as(held_bytes(backend), Alias::new(TOTAL))

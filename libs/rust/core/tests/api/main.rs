@@ -34,7 +34,7 @@ use crate::request_reads::RequestReadExt;
 use events::harness::event;
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
-    complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
+    complete as complete_agent_file, delete as remove_file_version, filters, new_task, next_pid,
     now_millis, page, put, register, spawn_completion, target, wait_until_after, with_postgres,
     with_sqlite,
 };
@@ -1105,6 +1105,7 @@ async fn start_agent_file_store_fails_when_task_is_deleted_concurrently() {
         let task = fixture.task("Delete before registration").await;
         let held = Pause::default();
         let deleter = fixture.state_with(Gates {
+            personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
             before_commit: Some(held.gate()),
             ..Gates::default()
         });
@@ -1173,7 +1174,7 @@ async fn report_agent_file_fails_when_agent_file_is_deleted_concurrently() {
         });
         let completion = spawn_completion(first, &fixture.streams, &fixture.agent, &task, &item.id);
         pending.reached().await;
-        let error = remove_agent_file(&fixture.state, &fixture.person, target(&task), &item.key)
+        let error = remove_file_version(&fixture.state, &fixture.person, target(&task), &item.key)
             .await
             .unwrap_err();
         assert_eq!(error.code(), "agent_file.not_found");
@@ -1181,6 +1182,7 @@ async fn report_agent_file_fails_when_agent_file_is_deleted_concurrently() {
         assert_eq!(completion.await.unwrap().unwrap().agent_file.key, item.key);
         let held = Pause::default();
         let deleter = fixture.state_with(Gates {
+            personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
             before_commit: Some(held.gate()),
             ..Gates::default()
         });
@@ -1188,7 +1190,7 @@ async fn report_agent_file_fails_when_agent_file_is_deleted_concurrently() {
         let deleting = task.clone();
         let key = item.key.clone();
         let deletion = tokio::spawn(async move {
-            remove_agent_file(&deleter, &person, target(&deleting), &key).await
+            remove_file_version(&deleter, &person, target(&deleting), &key).await
         });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
@@ -1203,7 +1205,7 @@ async fn report_agent_file_fails_when_agent_file_is_deleted_concurrently() {
         deletion.await.unwrap().unwrap();
         assert_eq!(
             completion.await.unwrap().unwrap_err().code(),
-            "agent_file.not_found"
+            "file.version_deleted"
         );
         assert!(fixture.read(&task).await.files.is_empty());
         assert_finish_serializes_with_concurrent_file_deletion(fixture, &task).await;
@@ -1239,7 +1241,7 @@ async fn assert_finish_serializes_with_concurrent_file_deletion(
 
 #[expect(
     clippy::unwrap_used,
-    reason = "integration scenario verifies finish_task waits on delete_agent_file lock in space_agent_file"
+    reason = "integration scenario verifies finish_task waits on delete_file_version lock in space_agent_file"
 )]
 async fn assert_finish_waits_for_concurrent_file_deletion(
     fixture: &helpers::Fixture,
@@ -1258,14 +1260,14 @@ async fn assert_finish_waits_for_concurrent_file_deletion(
     .unwrap();
     let held = Pause::default();
     let deleter = fixture.state_with(Gates {
+        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
         before_commit: Some(held.gate()),
         ..Gates::default()
     });
     let (person, deleting, key) = (fixture.person.clone(), task.clone(), second.key.clone());
-    let deletion =
-        tokio::spawn(
-            async move { remove_agent_file(&deleter, &person, target(&deleting), &key).await },
-        );
+    let deletion = tokio::spawn(async move {
+        remove_file_version(&deleter, &person, target(&deleting), &key).await
+    });
     held.reached().await;
     let (report_pid, mut pid) = mpsc::unbounded_channel();
     let finisher = fixture.state_with(Gates {
@@ -1288,13 +1290,16 @@ async fn assert_finish_waits_for_concurrent_file_deletion(
     held.release();
     deletion.await.unwrap().unwrap();
     let finished = finishing.await.unwrap().unwrap();
-    assert!(finished.read.task.result.unwrap().deliverables.is_empty());
+    assert!(matches!(
+        finished.read.task.result.unwrap().deliverables[0],
+        ResultDeliverable::Tombstone(_)
+    ));
     assert!(fixture.read(task).await.files.is_empty());
 }
 
 #[expect(
     clippy::unwrap_used,
-    reason = "integration scenario verifies delete_agent_file waits on finish_task lock in space_agent_file"
+    reason = "integration scenario verifies delete_file_version waits on finish_task lock in space_agent_file"
 )]
 async fn assert_file_deletion_waits_for_concurrent_finish(fixture: &helpers::Fixture) {
     let task = fixture.task("Finish pauses before delete").await;
@@ -1329,14 +1334,14 @@ async fn assert_file_deletion_waits_for_concurrent_finish(fixture: &helpers::Fix
     held.reached().await;
     let (report_pid, mut pid) = mpsc::unbounded_channel();
     let deleter = fixture.state_with(Gates {
+        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
         report_pid: Some(report_pid),
         ..Gates::default()
     });
     let (person, deleting, key) = (fixture.person.clone(), task.clone(), item.key.clone());
-    let deletion =
-        tokio::spawn(
-            async move { remove_agent_file(&deleter, &person, target(&deleting), &key).await },
-        );
+    let deletion = tokio::spawn(async move {
+        remove_file_version(&deleter, &person, target(&deleting), &key).await
+    });
     wait_for_space_agent_file_lock(fixture, next_pid(&mut pid).await).await;
     held.release();
     let finished = finishing.await.unwrap().unwrap();
@@ -1577,10 +1582,13 @@ async fn assert_outline_deletion_resets(
             .then_some(())
     })
     .await;
-    let writer = fixture.state_with(Gates::default());
+    let writer = fixture.state_with(Gates {
+        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+        ..Gates::default()
+    });
     let before = saved_outline(fixture, state, task, None).await.unwrap();
     let file = &before.header.as_ref().unwrap().files[0].file;
-    remove_agent_file(&writer, &fixture.person, target(task), &file.key)
+    remove_file_version(&writer, &fixture.person, target(task), &file.key)
         .await
         .unwrap();
     assert_outline_deletion_reset(fixture, task, before.revision).await;

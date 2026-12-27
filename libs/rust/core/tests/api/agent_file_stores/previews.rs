@@ -1,3 +1,4 @@
+use crate::helpers::delete_file_version;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -7,8 +8,7 @@ use futures_util::{StreamExt, stream};
 use lorebay_core::{
     ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
     FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
-    PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_events,
-    read_render_source,
+    PreviewText, get_file_preview, get_file_preview_text, read_events, read_render_source,
 };
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
@@ -398,7 +398,7 @@ async fn removing_a_file_purges_its_rendition_bytes() {
         fixture
             .state
             .run_write(async |write| {
-                delete_agent_file(write, &fixture.person, target(&task), &deleted.key).await
+                delete_file_version(write, &fixture.person, target(&task), &deleted.key).await
             })
             .await
             .unwrap();
