@@ -126,7 +126,8 @@ export const AddFound: Story = {
   args: { state: "add-found", addPeopleOutside: <FoundMemberFill /> },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const dialog = within(await page.findByRole("dialog"));
+    const sheet = await page.findByRole("dialog");
+    const dialog = within(sheet);
     const find = () =>
       dialog.findByRole("button", { name: "‹addPeopleOutside›" });
     const hostAction = await find();
@@ -136,6 +137,7 @@ export const AddFound: Story = {
     await expect(await dialog.findByRole("status")).toHaveTextContent(
       foundMemberNote,
     );
+    await expect(sheet.contains(sheet.ownerDocument.activeElement)).toBe(true);
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
     await userEvent.clear(input);
     await expect(

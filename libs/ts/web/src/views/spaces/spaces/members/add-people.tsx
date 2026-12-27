@@ -22,6 +22,8 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   useCallback,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
   type SubmitEvent,
@@ -158,6 +160,8 @@ export function AddPeople({
 }) {
   const t = useTranslations();
   const form = useId();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const hadFill = useRef(false);
   const [{ name, revision, id, note }, setPerson] = useState({
     name: initialName ?? "",
     revision: 0,
@@ -226,6 +230,19 @@ export function AddPeople({
     typeof addPeopleOutside === "function"
       ? outside && addPeopleOutside(hostForm)
       : addPeopleOutside;
+  const showFill = outside && filled(fill);
+  useLayoutEffect(() => {
+    const input = searchInput.current;
+    if (
+      hadFill.current &&
+      selected &&
+      input &&
+      input.ownerDocument.activeElement === input.ownerDocument.body
+    ) {
+      input.focus();
+    }
+    hadFill.current = showFill;
+  }, [selected, showFill]);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -274,6 +291,7 @@ export function AddPeople({
               : t("web.spaceManage.addPeople.findPerson")}
           </FieldLabel>
           <Input
+            ref={searchInput}
             type="search"
             value={name}
             onChange={(event) => {
@@ -330,7 +348,7 @@ export function AddPeople({
           </Notice>
         )}
         {outside &&
-          (filled(fill) ? (
+          (showFill ? (
             <AddPeopleHostContext.Provider
               value={{ form: hostForm, actionSlot, takeAction }}
             >
