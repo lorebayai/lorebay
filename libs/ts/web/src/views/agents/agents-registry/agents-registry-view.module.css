@@ -119,6 +119,31 @@
   min-block-size: var(--button-touch-height);
 }
 
+.phoneRowButton {
+  grid-area: 1 / 2;
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--space-target-touch);
+  padding: var(--space-sm);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.phoneRowButton:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.sheetFacts {
+  display: grid;
+  gap: var(--space-sm);
+}
+
 .sheetBody {
   display: grid;
   gap: var(--space-sm);

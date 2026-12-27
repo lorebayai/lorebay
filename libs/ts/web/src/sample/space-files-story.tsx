@@ -1761,6 +1761,13 @@ function SpaceFilesStory({
           canRequestChanges: canVerdict && currentTask.status !== "returned",
         }
       : undefined;
+  const reviewWaitDays = (file: LibraryFile) => {
+    const version = file.submittedVersion ?? file.version;
+    const copy = versions[file.id]?.versions.find(
+      ({ number }) => number === version,
+    );
+    return copy ? copyDays(copy.date, file.days) : file.days;
+  };
   const reviewQueue = [...resultGroups.values()]
     .flatMap((items) => {
       const requested = items.find(
@@ -1768,7 +1775,7 @@ function SpaceFilesStory({
       );
       return requested ? [requested] : [];
     })
-    .sort((a, b) => b.days - a.days);
+    .sort((a, b) => reviewWaitDays(b) - reviewWaitDays(a));
   const pending = reviewQueue.filter((file) => file.reviewer === reader);
   const onlyFiles = projected.filter(({ kind }) => kind !== "link").length;
   const linkCount = projected.length - onlyFiles;
@@ -1815,7 +1822,7 @@ function SpaceFilesStory({
 
   const reviewShelf = {
     summary: reviewQueue.length
-      ? `${String(pending.length)} wait on you · oldest ${age(Math.max(...reviewQueue.map(({ days }) => days)))}`
+      ? `${String(pending.length)} wait on you · oldest ${age(Math.max(...reviewQueue.map(reviewWaitDays)))}`
       : undefined,
     rows: reviewQueue.map((file) => {
       const version = file.submittedVersion ?? file.version;
@@ -1830,7 +1837,7 @@ function SpaceFilesStory({
           copy?.author.name ?? task.agent,
           copy?.author.harness ?? task.vendor,
         ),
-        reviewAge: age(copy ? copyDays(copy.date, file.days) : file.days),
+        reviewAge: age(reviewWaitDays(file)),
         mark: undefined,
         onOpen: () => {
           openReview(file.task);
@@ -1841,7 +1848,7 @@ function SpaceFilesStory({
       ...tile(file),
       title: file.task === "T-76" ? "Crew training" : file.title,
       state: undefined,
-      reviewAge: age(file.days),
+      reviewAge: age(reviewWaitDays(file)),
       onOpen: () => {
         openReview(file.task);
       },
@@ -2220,6 +2227,9 @@ function SpaceFilesStory({
       ...reviewShelf,
       taskByFile: Object.fromEntries(
         reviewQueue.map((file) => [file.id, file.task]),
+      ),
+      waitMinutesByFile: Object.fromEntries(
+        reviewQueue.map((file) => [file.id, reviewWaitDays(file) * 1440]),
       ),
     },
 

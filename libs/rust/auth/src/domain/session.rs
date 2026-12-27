@@ -27,6 +27,7 @@ use super::person_sign_in::{
 };
 use super::primary_key;
 use super::recovery_proof::{self, RecoveryProof};
+use super::sign_up::unconfirmed;
 use super::stored::{millis, stored_time};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
@@ -64,6 +65,8 @@ pub(crate) enum SessionError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("Confirm your email first.")]
+    EmailUnconfirmed,
     #[error("Sign-in failed")]
     Failed,
     #[error(transparent)]
@@ -230,19 +233,29 @@ pub(crate) async fn create_password_session(
         .build();
     let outcome = match require_same_password(state, &transaction, account_id, checked).await {
         Ok(()) => {
-            let challenge = input.fresh_challenge.as_ref();
-            write_session_and_device(
-                state,
-                &transaction,
-                account_id,
-                &device,
-                SessionStart::builder()
-                    .challenge(challenge)
-                    .request_link(input.request_link)
-                    .languages(input.languages)
-                    .build(),
-            )
-            .await
+            let account = AccountRepository {
+                connection: &transaction,
+            }
+            .by_id(account_id)
+            .await?
+            .ok_or(SessionError::Failed)?;
+            if super::sign_up::unconfirmed(&account) {
+                Err(SessionError::EmailUnconfirmed)
+            } else {
+                let challenge = input.fresh_challenge.as_ref();
+                write_session_and_device(
+                    state,
+                    &transaction,
+                    account_id,
+                    &device,
+                    SessionStart::builder()
+                        .challenge(challenge)
+                        .request_link(input.request_link)
+                        .languages(input.languages)
+                        .build(),
+                )
+                .await
+            }
         }
         Err(error) => Err(error),
     }
@@ -281,9 +294,15 @@ async fn recovery_in(
     languages: SignInLanguages,
 ) -> Result<PreparedWrite<SessionCreated>, SessionError> {
     let now = DateTime::<Utc>::from(state.clock.now());
-    let link = account_link::take_in(tx, &state.identity.hash_key, code, now)
-        .await?
-        .ok_or(SessionError::NotFound)?;
+    let link = account_link::take_in(
+        tx,
+        &state.identity.hash_key,
+        code,
+        account_link::RECOVERY,
+        now,
+    )
+    .await?
+    .ok_or(SessionError::NotFound)?;
     let proof = recovery_proof::mint(&state.identity.hash_key, link.expires_at.to_utc())
         .map_err(anyhow::Error::from)?;
     let start = SessionStart::builder()
@@ -401,6 +420,9 @@ pub(crate) async fn write_session_and_device(
     refuse_deleted_account(transaction, account.id).await?;
     if account.stopped_at.is_some() {
         return Err(SessionError::Failed);
+    }
+    if unconfirmed(&account) {
+        return Err(SessionError::EmailUnconfirmed);
     }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let signed_in_at = stored_time(now)?;

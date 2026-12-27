@@ -712,9 +712,19 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
+            KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", error.message()),
+            KnowledgeError::InvalidHealthFolder => {
+                Self::invalid("folder", "invalid", error.message())
+            }
+            KnowledgeError::InvalidMarkBatch { .. }
+            | KnowledgeError::InvalidMarkVersionConflict => {
+                Self::invalid("entries", "invalid", error.message())
+            }
+            KnowledgeError::InvalidReviewDate => Self::invalid("on", "invalid", error.message()),
             KnowledgeError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
             KnowledgeError::NotFound => Self::not_found(),
+            KnowledgeError::OwnVersionMark => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.message()),
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
             }

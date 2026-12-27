@@ -241,7 +241,7 @@ async fn get_sign_in_holds_plugin_request_for_sponsor_alone() -> Result<()> {
 }
 
 #[tokio::test]
-async fn join_space_suggests_plugin_when_codex_first_joins_after_claude_code() -> Result<()> {
+async fn codex_plugin_is_available_on_agents_page_after_join() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, _) = agent_org(db, &["alice"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
@@ -252,24 +252,8 @@ async fn join_space_suggests_plugin_when_codex_first_joins_after_claude_code() -
 
         let joined = join_team(&auth, &first_codex, &prompt).await?;
 
-        let source_ref = &auth.library.settings().source_ref;
-        assert_eq!(
-            joined["plugin_suggestion"]["command"],
-            format!(
-                "codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref {source_ref} && codex plugin add lorebay@lorebay"
-            )
-        );
-        let message = joined["plugin_suggestion"]["message"].as_str().unwrap_or("");
-        assert!(
-            message.contains("Codex shows the plugin's hooks for you to review. They run only if you trust them."),
-            "{message}"
-        );
-
-        harness.clock.set(auth.clock.now() + Duration::from_secs(1));
-        let second_codex = codex(&auth, &alice).await?;
-        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
-        let second = join(&auth, token(&second_codex)?, target, "Beta", StatusCode::OK).await?;
-        assert_eq!(second.get("plugin_suggestion"), None);
+        assert_eq!(joined.get("plugin_suggestion"), None);
+        assert!(join_prompt_suggests(&auth, &alice, "org-a", "codex").await?);
         Ok(())
     })
     .await

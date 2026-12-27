@@ -9,10 +9,7 @@ use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version,
 };
-
-const CONTEXT_WORDS: usize = 4;
-const MIN_FOLD_WORDS: usize = 8;
-const UNFOLD_CHANGED_WORD_LIMIT: usize = 200;
+use crate::{DiffSettings, SpaceLimits};
 
 pub(super) const KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS: usize = KNOWLEDGE_CONTENT_MAX_CHARACTERS * 2;
 
@@ -43,11 +40,11 @@ impl<'a> DiffOp<'a> {
 pub(super) fn proposal_difference(
     child: &proposal::Model,
     entry: &entry::Model,
-    versions: &[version::Model],
+    (versions, limits): (&[version::Model], SpaceLimits),
 ) -> Vec<String> {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
     if let Some((old, new, rule_change)) = body_diff {
-        rows.push(diff_body_measured(old, new, rule_change).0);
+        rows.push(diff_body_measured(old, new, rule_change, limits).0);
     }
     rows
 }
@@ -56,12 +53,12 @@ pub(super) fn proposal_difference(
 pub(super) fn proposal_difference_within_budget(
     child: &proposal::Model,
     entry: &entry::Model,
-    versions: &[version::Model],
+    (versions, limits): (&[version::Model], SpaceLimits),
 ) -> (Result<Vec<String>, (usize, usize)>, bool) {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
     let compares_text = body_diff.is_some();
     if let Some((old, new, rule_change)) = body_diff {
-        let (row, body_chars) = diff_body_measured(old, new, rule_change);
+        let (row, body_chars) = diff_body_measured(old, new, rule_change, limits);
         if body_chars > KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS {
             let over = (body_chars, KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS);
             return (Err(over), compares_text);
@@ -266,16 +263,21 @@ pub(super) fn find_content_version(
         .max_by_key(|version| version.version)
 }
 
-fn diff_body_measured(old: &str, new: &str, rule_change: bool) -> (String, usize) {
+fn diff_body_measured(
+    old: &str,
+    new: &str,
+    rule_change: bool,
+    limits: SpaceLimits,
+) -> (String, usize) {
     let old_tokens = tokenize(old);
     let new_tokens = tokenize(new);
-    let ops = diff_ops(&old_tokens, &new_tokens);
+    let ops = diff_ops(&old_tokens, &new_tokens, limits.merge_words);
     let changed_words: usize = ops
         .iter()
         .filter(|op| !matches!(op, DiffOp::Equal(_)))
         .map(|op| count_words(op.tokens()))
         .sum();
-    let fold = !rule_change && changed_words <= UNFOLD_CHANGED_WORD_LIMIT;
+    let fold = !rule_change && changed_words <= limits.diff.whole_from;
     let mut out = String::new();
     let mut body_chars = 0;
     for (index, op) in ops.iter().enumerate() {
@@ -295,8 +297,8 @@ fn diff_body_measured(old: &str, new: &str, rule_change: bool) -> (String, usize
                 out.push_str("+}");
             }
             DiffOp::Equal(tokens) => {
-                body_chars +=
-                    format_equal(&mut out, tokens, (fold, index == 0, index + 1 == ops.len()));
+                let place = (fold, index == 0, index + 1 == ops.len());
+                body_chars += format_equal(&mut out, tokens, place, limits.diff);
             }
         }
     }
@@ -307,26 +309,29 @@ fn format_equal(
     out: &mut String,
     tokens: &[&str],
     (fold, leading, trailing): (bool, bool, bool),
+    DiffSettings {
+        context, fold_from, ..
+    }: DiffSettings,
 ) -> usize {
     if !fold || (leading && trailing) {
         return push_measured(out, &tokens.concat());
     }
     let words = count_words(tokens);
-    if leading && words >= CONTEXT_WORDS + MIN_FOLD_WORDS {
-        let split = nth_word_from_end(tokens, CONTEXT_WORDS);
-        let folded = words - CONTEXT_WORDS;
+    if leading && words >= context + fold_from {
+        let split = nth_word_from_end(tokens, context);
+        let folded = words - context;
         out.push_str(&format!("({folded} words unchanged) "));
         push_measured(out, &tokens[split..].concat())
-    } else if trailing && words >= CONTEXT_WORDS + MIN_FOLD_WORDS {
-        let split = nth_word_end(tokens, CONTEXT_WORDS);
-        let folded = words - CONTEXT_WORDS;
+    } else if trailing && words >= context + fold_from {
+        let split = nth_word_end(tokens, context);
+        let folded = words - context;
         let count = push_measured(out, &tokens[..split].concat());
         out.push_str(&format!(" ({folded} words unchanged)"));
         count
-    } else if !leading && !trailing && words >= 2 * CONTEXT_WORDS + MIN_FOLD_WORDS {
-        let head_end = nth_word_end(tokens, CONTEXT_WORDS);
-        let tail_start = nth_word_from_end(tokens, CONTEXT_WORDS);
-        let folded = words - 2 * CONTEXT_WORDS;
+    } else if !leading && !trailing && words >= 2 * context + fold_from {
+        let head_end = nth_word_end(tokens, context);
+        let tail_start = nth_word_from_end(tokens, context);
+        let folded = words - 2 * context;
         let head = push_measured(out, &tokens[..head_end].concat());
         out.push_str(&format!(" ({folded} words unchanged) "));
         head + push_measured(out, &tokens[tail_start..].concat())
@@ -360,7 +365,7 @@ fn tokenize(text: &str) -> Vec<&str> {
     tokens
 }
 
-fn diff_ops<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> Vec<DiffOp<'a>> {
+fn diff_ops<'a>(old: &'a [&'a str], new: &'a [&'a str], most_edits: usize) -> Vec<DiffOp<'a>> {
     let prefix = old
         .iter()
         .zip(new.iter())
@@ -383,7 +388,7 @@ fn diff_ops<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> Vec<DiffOp<'a>> {
     }
     if old_mid.is_empty() || new_mid.is_empty() {
         push_change(&mut ops, old_mid, new_mid);
-    } else if let Some(trace) = myers_trace(old_mid, new_mid) {
+    } else if let Some(trace) = myers_trace(old_mid, new_mid, most_edits) {
         let matches = matching_lines(old_mid.len(), new_mid.len(), &trace);
         push_mid_matches(&mut ops, old_mid, new_mid, &matches);
     } else {
@@ -439,6 +444,9 @@ fn count_words(tokens: &[&str]) -> usize {
 }
 
 fn nth_word_end(tokens: &[&str], count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
     let mut seen = 0;
     for (idx, token) in tokens.iter().enumerate() {
         if is_word_token(token) {
@@ -452,6 +460,9 @@ fn nth_word_end(tokens: &[&str], count: usize) -> usize {
 }
 
 fn nth_word_from_end(tokens: &[&str], count: usize) -> usize {
+    if count == 0 {
+        return tokens.len();
+    }
     let mut seen = 0;
     for (idx, token) in tokens.iter().enumerate().rev() {
         if is_word_token(token) {

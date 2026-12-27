@@ -54,7 +54,9 @@ impl WebApiParts {
                 .context("missing live bus")?,
             caller: caller_resolver(parts, WEB_API_SURFACE)?,
             streams: parts.get::<FileStreams>().context("missing FileStreams")?,
-            slots: Arc::new(UploadSlots::default()),
+            slots: parts
+                .get::<Arc<UploadSlots>>()
+                .context("missing UploadSlots")?,
             clock: parts
                 .get::<Arc<dyn lorebay_types::Clock>>()
                 .context("missing Clock")?,

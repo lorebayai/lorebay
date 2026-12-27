@@ -12,7 +12,7 @@ import { FrameWebBase, PhoneWorkspaceFooter } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
-import { useAppRefresh } from "../../shell/navigation";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import styles from "../../views/people/audit-log/audit-log-view.module.css";
 import { AuditLogExport } from "../../views/people/audit-log/audit-log-export";
 import {
@@ -87,6 +87,7 @@ export function AuditLogClient({
   const t = useTranslations();
   const format = useFormats();
   const router = useRouter();
+  const navigate = useAppNavigate();
   const phone = useMedia(settingsCompactViewport);
   const [shown, changeQuery] = useAddressQuery(query, auditSearch);
   const today = readDay ?? format.isoDay(new Date());
@@ -152,9 +153,7 @@ export function AuditLogClient({
         restrictedTo={restrictedTo}
         spaces={spaces}
         webBase={webBase}
-        onNavigate={(href) => {
-          router.push(href);
-        }}
+        onNavigate={navigate}
         phone={phone}
         events={events}
         hidden={hidden}

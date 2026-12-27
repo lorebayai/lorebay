@@ -88,6 +88,27 @@ function translatedOptions(
 ) {
   return options.map(({ value, key }) => ({ value, label: t(key) }));
 }
+const furtherOrderConfigs = {
+  drafts: { options: draftOrderOptions, defaultValue: "recent" },
+  largest: { options: largestOrderOptions, defaultValue: "largest" },
+  "accepted-lately": { options: acceptedOrderOptions, defaultValue: "recent" },
+  "by-goal": { options: goalOrderOptions, defaultValue: "review" },
+  "since-you-looked": {
+    options: sinceOrderOptions,
+    defaultValue: "most-change",
+  },
+  "recent-files": { options: recentOrderOptions, defaultValue: "recent" },
+  kinds: { options: kindOrderOptions, defaultValue: "largest" },
+} as const;
+
+export function furtherWidgetOrderConfig(kind: string, t: Translate) {
+  if (!Object.hasOwn(furtherOrderConfigs, kind)) return undefined;
+  const config = furtherOrderConfigs[kind as keyof typeof furtherOrderConfigs];
+  return {
+    defaultValue: config.defaultValue,
+    options: translatedOptions(config.options, t),
+  };
+}
 const draftLimit = { S: 3, M: 5, L: 8, phone: 5 } as const;
 const largestLimit = { S: 3, M: 5, L: 8, phone: 5 } as const;
 const acceptedLimit = { S: 3, M: 5, L: 8, phone: 4 } as const;
@@ -162,6 +183,7 @@ export type DraftsProps = Omit<
   order?: DraftsOrder;
   defaultOrder?: DraftsOrder;
   onOrderChange?: (order: DraftsOrder) => void;
+  hideMenu?: boolean;
   preview?: boolean;
 };
 
@@ -180,6 +202,7 @@ export function Drafts({
   order,
   defaultOrder = "recent",
   onOrderChange,
+  hideMenu,
   preview = false,
   size = "M",
   state,
@@ -251,22 +274,26 @@ export function Drafts({
       icon={FilePenLine}
       size={frameSize}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: draftOrders,
-          onChange(value) {
-            const next = draftOrderOptions.find(
-              (option) => option.value === value,
-            )?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: draftOrders,
+                onChange(value) {
+                  const next = draftOrderOptions.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {shelf}
     </WidgetFrame>
@@ -300,6 +327,7 @@ export type LargestFilesProps = Omit<
   order?: LargestFilesOrder;
   defaultOrder?: LargestFilesOrder;
   onOrderChange?: (order: LargestFilesOrder) => void;
+  hideMenu?: boolean;
   preview?: boolean;
 };
 
@@ -308,6 +336,7 @@ export function LargestFiles({
   order,
   defaultOrder = "largest",
   onOrderChange,
+  hideMenu,
   preview = false,
   size = "M",
   state,
@@ -422,22 +451,26 @@ export function LargestFiles({
       icon={ChartColumnIncreasing}
       size={frameSize}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: largestOrders,
-          onChange(value) {
-            const next = largestOrderOptions.find(
-              (option) => option.value === value,
-            )?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: largestOrders,
+                onChange(value) {
+                  const next = largestOrderOptions.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {rows}
     </WidgetFrame>
@@ -482,6 +515,7 @@ export type AcceptedLatelyProps = Omit<
   order?: AcceptedLatelyOrder;
   defaultOrder?: AcceptedLatelyOrder;
   onOrderChange?: (order: AcceptedLatelyOrder) => void;
+  hideMenu?: boolean;
   preview?: boolean;
 };
 
@@ -490,6 +524,7 @@ export function AcceptedLately({
   order,
   defaultOrder = "recent",
   onOrderChange,
+  hideMenu,
   preview = false,
   size = "M",
   state,
@@ -587,22 +622,26 @@ export function AcceptedLately({
       icon={BadgeCheck}
       size={frameSize}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: acceptedOrders,
-          onChange(value) {
-            const next = acceptedOrderOptions.find(
-              (option) => option.value === value,
-            )?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: acceptedOrders,
+                onChange(value) {
+                  const next = acceptedOrderOptions.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {body}
     </WidgetFrame>
@@ -644,6 +683,7 @@ export type ByGoalProps = Omit<
   order?: ByGoalOrder;
   defaultOrder?: ByGoalOrder;
   onOrderChange?: (order: ByGoalOrder) => void;
+  hideMenu?: boolean;
   preview?: boolean;
 };
 
@@ -652,6 +692,7 @@ export function ByGoal({
   order,
   defaultOrder = "review",
   onOrderChange,
+  hideMenu,
   preview = false,
   size = "M",
   state,
@@ -789,22 +830,26 @@ export function ByGoal({
       icon={Target}
       size={frameSize}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: goalOrders,
-          onChange(value) {
-            const next = goalOrderOptions.find(
-              (option) => option.value === value,
-            )?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: goalOrders,
+                onChange(value) {
+                  const next = goalOrderOptions.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {body}
     </WidgetFrame>
@@ -840,6 +885,7 @@ export type SinceYouLookedWidgetProps = Omit<
   order?: SinceYouLookedOrder;
   defaultOrder?: SinceYouLookedOrder;
   onOrderChange?: (order: SinceYouLookedOrder) => void;
+  hideMenu?: boolean;
   preview?: boolean;
 };
 
@@ -868,6 +914,7 @@ export function SinceYouLookedWidget({
   order,
   defaultOrder = "most-change",
   onOrderChange,
+  hideMenu,
   preview = false,
   size = "S",
   state,
@@ -1026,22 +1073,26 @@ export function SinceYouLookedWidget({
       icon={History}
       size={frameSize}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: sinceOrders,
-          onChange(value) {
-            const next = sinceOrderOptions.find(
-              (option) => option.value === value,
-            )?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: sinceOrders,
+                onChange(value) {
+                  const next = sinceOrderOptions.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {body}
     </WidgetFrame>
@@ -1068,6 +1119,7 @@ export type RecentFilesProps = Omit<
   order?: RecentFilesOrder;
   defaultOrder?: RecentFilesOrder;
   onOrderChange?: (order: RecentFilesOrder) => void;
+  hideMenu?: boolean;
   preview?: boolean;
 };
 
@@ -1076,6 +1128,7 @@ export function RecentFiles({
   order,
   defaultOrder = "recent",
   onOrderChange,
+  hideMenu,
   preview = false,
   size = "M",
   state,
@@ -1138,22 +1191,26 @@ export function RecentFiles({
       icon={Clock}
       size={frameSize}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: recentOrders,
-          onChange(value) {
-            const next = recentOrderOptions.find(
-              (option) => option.value === value,
-            )?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: recentOrders,
+                onChange(value) {
+                  const next = recentOrderOptions.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {shelf}
     </WidgetFrame>
@@ -1194,6 +1251,7 @@ export type KindsProps = Omit<
   order?: KindOrder;
   defaultOrder?: KindOrder;
   onOrderChange?: (order: KindOrder) => void;
+  hideMenu?: boolean;
   preview?: boolean;
 };
 
@@ -1202,6 +1260,7 @@ export function Kinds({
   order,
   defaultOrder = "largest",
   onOrderChange,
+  hideMenu,
   preview = false,
   size = "S",
   state,
@@ -1328,22 +1387,26 @@ export function Kinds({
       icon={Layers}
       size={frameSize}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: kindOrders,
-          onChange(value) {
-            const next = kindOrderOptions.find(
-              (option) => option.value === value,
-            )?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        hideMenu
+          ? undefined
+          : {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: kindOrders,
+                onChange(value) {
+                  const next = kindOrderOptions.find(
+                    (option) => option.value === value,
+                  )?.value;
+                  if (!next) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+      }
     >
       {body}
     </WidgetFrame>

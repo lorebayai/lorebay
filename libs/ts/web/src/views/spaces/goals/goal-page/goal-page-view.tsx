@@ -442,6 +442,7 @@ function GoalPage(input: GoalPageViewProps) {
     <article
       ref={article}
       className={css.page}
+      data-page-column="wide"
       data-phone={phone || undefined}
       onClick={(event) => {
         if (!(event.target instanceof Element)) return;

@@ -281,6 +281,16 @@ pub async fn account_stops_in(
     Ok(stops)
 }
 
+pub(crate) fn account_language_from(
+    chosen: Option<&str>,
+    detected: Option<&str>,
+) -> AccountLanguage {
+    AccountLanguage {
+        language: chosen.and_then(Locale::from_tag),
+        language_detected: detected.and_then(Locale::from_tag),
+    }
+}
+
 /// Reads each existing account's chosen and detected language.
 pub async fn account_languages_in(
     connection: &impl ConnectionTrait,
@@ -290,10 +300,7 @@ pub async fn account_languages_in(
     let mut languages = HashMap::new();
     for batch in unique_ids(account_ids).chunks(READ_BATCH) {
         for (account_id, chosen, detected) in accounts.languages_by_ids(batch).await? {
-            let language = AccountLanguage {
-                language: chosen.as_deref().and_then(Locale::from_tag),
-                language_detected: detected.as_deref().and_then(Locale::from_tag),
-            };
+            let language = account_language_from(chosen.as_deref(), detected.as_deref());
             languages.insert(account_id, language);
         }
     }

@@ -98,6 +98,7 @@ import { personOrgParts } from "./namespace-name";
 import {
   basedRouteHref,
   isPlainLinkClick,
+  namespacedHref,
   routeIsVisible,
 } from "./route-navigation";
 import {
@@ -216,6 +217,8 @@ export interface AppFrameProps {
   rail?: readonly Area[];
   namespace: {
     id: string;
+    /** Named by the frame's links to pages whose path has no namespace. */
+    slug?: string;
     name: string;
     /** The person whose own org this is; a short label cuts this name alone. */
     person?: string;
@@ -529,11 +532,18 @@ export function AppFrame({
   onSignOut,
   settingsNavigation,
   accountLinks,
+  pageRoutes,
   children,
 }: AppFrameProps): ReactNode {
   const currentSpace = useContext(FrameSpaceScope);
   const webBase = useContext(FrameWebBase);
-  const frameHref = (id: RouteId) => webBase + routePath(id);
+  const frameHref = (id: RouteId) =>
+    namespacedHref(
+      webBase,
+      webBase + routePath(id),
+      namespace.slug,
+      pageRoutes,
+    );
   const t = useTranslations();
   const accountLabels: UserMenuLabels = {
     profile: t("web.shell.pageNames.settings_profile"),
@@ -671,7 +681,13 @@ export function AppFrame({
   const personalLinks = accountLinks?.personal;
   const meLinks = resolvePersonalLinks(
     webBase,
-    { released, restrictedTo, multipleLanguages },
+    {
+      released,
+      restrictedTo,
+      multipleLanguages,
+      namespace: namespace.slug,
+      namespaceId: namespace.id,
+    },
     personalLinks,
   );
   const allowedRoute = (id: RouteId) =>
@@ -1003,7 +1019,7 @@ export function AppFrame({
       id: `host:${id}`,
       label,
       icon: Blocks,
-      href,
+      href: namespacedHref(webBase, href, namespace.slug, pageRoutes),
       current: false,
     }),
   );
@@ -1728,6 +1744,7 @@ export function AppFrame({
                   restrictedTo={restrictedTo}
                   personalLinks={meLinks}
                   personalSettingsNavItems={personalSettingsNavItems}
+                  namespace={namespace.slug}
                   current={area === "agents" ? "agents" : undefined}
                   summaries={
                     phoneNotificationsSummary

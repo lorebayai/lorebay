@@ -463,6 +463,7 @@ function KnowledgeReview({
       ref={page}
       className={css.page}
       data-review-view=""
+      data-page-column="library"
       data-phone={phone || undefined}
     >
       {phone && (

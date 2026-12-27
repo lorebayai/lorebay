@@ -27,7 +27,8 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState,
-    RequestAudience, ServerWordsInput, Write, read_roles_in_spaces,
+    PluginSuggestion, RequestAudience, ServerWordsInput, TaskPluginOfferRequest, Write,
+    read_roles_in_spaces,
 };
 
 use super::agent_departure::SPACE_ARCHIVED_REASON;
@@ -110,6 +111,13 @@ pub struct ArrivalsList {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
+}
+
+/// Whether to include others' work in an MCP tool response's arrivals.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolArrivalNews {
+    Include,
+    Omit,
 }
 
 #[derive(Clone, Debug)]
@@ -514,6 +522,20 @@ pub async fn deliver_ordinary_arrivals_with_news(
     read_session_arrivals(state, caller, (ArrivalDelivery::Ordinary, moment)).await
 }
 
+/// Delivers ordinary arrivals and claims an eligible offer on the same writer.
+pub async fn deliver_arrivals_after_tool(
+    state: &LibraryState,
+    caller: &Caller,
+    news: ToolArrivalNews,
+    offer: Option<TaskPluginOfferRequest<'_>>,
+) -> Result<(ArrivalsList, Option<PluginSuggestion>), PersonRequestError> {
+    let moment = match news {
+        ToolArrivalNews::Include => Some(NewsMoment::Answer),
+        ToolArrivalNews::Omit => None,
+    };
+    deliver_session_arrivals(state, caller, (ArrivalDelivery::Ordinary, moment), offer).await
+}
+
 /// Opens a session at the current stream position without changing an existing cursor.
 pub async fn open_session_cursor(
     write: &mut crate::Write<'_>,
@@ -664,43 +686,33 @@ async fn read_session_arrivals(
     caller: &Caller,
     (delivery, moment): (ArrivalDelivery, Option<NewsMoment>),
 ) -> Result<ArrivalsList, PersonRequestError> {
-    let agent_id = require_stored_id(caller.agent()?)?;
-    let person_id = require_stored_id(caller.person_id())?;
-    let (items, ack, began) = state
+    let (arrivals, _) = deliver_session_arrivals(state, caller, (delivery, moment), None).await?;
+    Ok(arrivals)
+}
+
+async fn deliver_session_arrivals(
+    state: &LibraryState,
+    caller: &Caller,
+    (delivery, moment): (ArrivalDelivery, Option<NewsMoment>),
+    offer: Option<TaskPluginOfferRequest<'_>>,
+) -> Result<(ArrivalsList, Option<PluginSuggestion>), PersonRequestError> {
+    let ids = (
+        require_stored_id(caller.agent()?)?,
+        require_stored_id(caller.person_id())?,
+    );
+    let (items, ack, began, suggestion) = state
         .run_write(async |write| {
-            write.begin_server_operation()?;
-            super::space_access::check_active_person(write.handle(), caller).await?;
-            allow_arrivals_call(state, write.transaction(), caller).await?;
-            open_session_cursor(write, caller).await?;
-            let key = session_key_of(caller, agent_id)?;
-            // Taken before the row is locked, so that no mark is later than its read.
-            let began = write.now_millis()?;
-            let now = stored_time(began)?;
-            let repo = AgentArrivalRepository::builder()
-                .connection(write.transaction())
-                .build();
-            let mut ack = required_ack(&repo, key).await?;
-            if let ArrivalDelivery::Seen(Some(id)) = delivery {
-                ack = acknowledge_session(&repo, key, (person_id, id), ack, now).await?;
-            }
-            // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
-            let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
-            let mut rows = repo.lock_delivery_rows(key, bounds).await?;
-            rows.extend(
-                repo.audience_rows(key, person_id, bounds, ack.request_floor_seq)
-                    .await?,
-            );
-            let named_seq = omit_start_named(&mut rows, ack.start_named.as_ref(), delivery)?;
-            let rendered =
-                render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
-            if matches!(delivery, ArrivalDelivery::Ordinary)
-                && let Some(seq) = rendered.max_seq.max(named_seq)
-            {
-                ack = repo.advance_ack(ack, seq, now).await?;
-                repo.acknowledge_ids(key, &rendered.acknowledge_ids).await?;
-            }
+            let (items, ack, began) = read_arrivals_on(state, write, caller, delivery, ids).await?;
+            let suggestion = match offer {
+                Some(offer) => {
+                    state
+                        .take_task_plugin_offer(write.transaction(), caller, offer)
+                        .await?
+                }
+                None => None,
+            };
             write.finish_without_record();
-            Ok::<_, PersonRequestError>((rendered.items, ack, began))
+            Ok::<_, PersonRequestError>((items, ack, began, suggestion))
         })
         .await?;
     if matches!(moment, Some(NewsMoment::Answer)) {
@@ -711,11 +723,52 @@ async fn read_session_arrivals(
         Some(moment) => Box::pin(answer_space_news(state, caller, &ack, (moment, began))).await,
         None => None,
     };
-    Ok(ArrivalsList {
+    let arrivals = ArrivalsList {
         items,
         news,
         notice: None,
-    })
+    };
+    Ok((arrivals, suggestion))
+}
+
+async fn read_arrivals_on(
+    state: &LibraryState,
+    write: &mut Write<'_>,
+    caller: &Caller,
+    delivery: ArrivalDelivery,
+    (agent_id, person_id): (Uuid, Uuid),
+) -> Result<(Vec<ArrivalItem>, AckModel, i64), PersonRequestError> {
+    write.begin_server_operation()?;
+    super::space_access::check_active_person(write.handle(), caller).await?;
+    allow_arrivals_call(state, write.transaction(), caller).await?;
+    open_session_cursor(write, caller).await?;
+    let key = session_key_of(caller, agent_id)?;
+    // Taken before the row is locked, so that no mark is later than its read.
+    let began = write.now_millis()?;
+    let now = stored_time(began)?;
+    let repo = AgentArrivalRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let mut ack = required_ack(&repo, key).await?;
+    if let ArrivalDelivery::Seen(Some(id)) = delivery {
+        ack = acknowledge_session(&repo, key, (person_id, id), ack, now).await?;
+    }
+    // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
+    let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
+    let mut rows = repo.lock_delivery_rows(key, bounds).await?;
+    rows.extend(
+        repo.audience_rows(key, person_id, bounds, ack.request_floor_seq)
+            .await?,
+    );
+    let named_seq = omit_start_named(&mut rows, ack.start_named.as_ref(), delivery)?;
+    let rendered = render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
+    if matches!(delivery, ArrivalDelivery::Ordinary)
+        && let Some(seq) = rendered.max_seq.max(named_seq)
+    {
+        ack = repo.advance_ack(ack, seq, now).await?;
+        repo.acknowledge_ids(key, &rendered.acknowledge_ids).await?;
+    }
+    Ok((rendered.items, ack, began))
 }
 
 fn omit_start_named(

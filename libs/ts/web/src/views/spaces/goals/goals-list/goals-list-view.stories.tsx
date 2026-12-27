@@ -1,3 +1,4 @@
+import { EnlargedText } from "@lorebay/ui/story-data";
 import { expect, userEvent, within } from "storybook/test";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -306,6 +307,17 @@ export const GoalPromptCopyRefused: Story = {
   },
 };
 
+export const LargeTextPhone: Story = {
+  name: "Large text on a phone",
+  args: { state: "default", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: (args) => (
+    <EnlargedText>
+      <GoalsListStory {...args} />
+    </EnlargedText>
+  ),
+};
+
 export const StaleGoalSelectionPhone: Story = {
   name: "Goals list recovers from an unavailable selection on a phone",
   args: { state: "default", phone: true, addressedGoalKey: "G-404" },
@@ -314,7 +326,9 @@ export const StaleGoalSelectionPhone: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
     await userEvent.click(
-      await page.findByRole("button", { name: /^Crew launch.*C-1 failed/u }),
+      await page.findByRole("button", {
+        name: /^Crew launch.*Launch FAQ and emails drafted/u,
+      }),
     );
     await expect(
       await page.findByRole("dialog", { name: "Crew launch" }),

@@ -1,19 +1,23 @@
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use lorebay_config::Group;
 use lorebay_core::Caller;
 use lorebay_http::too_many_uploads;
 
 use crate::problems::ApiProblem;
 
-const OPEN_UPLOAD_LIMIT: usize = 4;
+const DEFAULT_UPLOADS_AT_ONCE: usize = 4;
+const UPLOADS_AT_ONCE_RANGE: RangeInclusive<usize> = 1..=32;
 type UploadCaller = (String, String, Option<String>);
 
-/// Admission shared by every listener in a server process.
-#[derive(Debug, Default)]
+/// Admission shared by every listener in a server process; 4 uploads at once per caller by default.
+#[derive(Debug)]
 pub struct UploadSlots {
     callers: Mutex<HashMap<UploadCaller, usize>>,
+    at_once: usize,
 }
 
 pub(super) struct UploadSlot<'a> {
@@ -22,6 +26,20 @@ pub(super) struct UploadSlot<'a> {
 }
 
 impl UploadSlots {
+    /// Checks `uploads_at_once`, 1 to 32 and 4 by default, through the `files.advanced` group.
+    pub fn check(group: &mut Group<'_>, uploads_at_once: Option<i64>) -> Self {
+        let at_once = group.count(
+            "uploads_at_once",
+            uploads_at_once,
+            DEFAULT_UPLOADS_AT_ONCE,
+            UPLOADS_AT_ONCE_RANGE,
+        );
+        Self {
+            at_once: at_once.value,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn take(
         &self,
         caller: &Caller,
@@ -34,14 +52,23 @@ impl UploadSlots {
         );
         let mut callers = self.callers.lock().unwrap_or_else(PoisonError::into_inner);
         let count = callers.entry(key.clone()).or_default();
-        if *count >= OPEN_UPLOAD_LIMIT {
-            return Err(too_many_uploads(OPEN_UPLOAD_LIMIT, retry_after).into());
+        if *count >= self.at_once {
+            return Err(too_many_uploads(self.at_once, retry_after).into());
         }
         *count += 1;
         Ok(UploadSlot {
             slots: self,
             caller: key,
         })
+    }
+}
+
+impl Default for UploadSlots {
+    fn default() -> Self {
+        Self {
+            callers: Mutex::default(),
+            at_once: DEFAULT_UPLOADS_AT_ONCE,
+        }
     }
 }
 

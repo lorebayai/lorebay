@@ -174,6 +174,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
     ),
+    ("POST", "/v1/namespaces/{namespace}/requests/ask-approval"),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
@@ -256,6 +257,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/health",
+    ),
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
@@ -382,7 +387,15 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
     (

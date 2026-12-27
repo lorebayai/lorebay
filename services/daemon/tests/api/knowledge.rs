@@ -19,6 +19,7 @@ use task_helpers::space_member;
 
 use helpers::*;
 
+mod health;
 pub(crate) mod helpers;
 mod identification;
 
@@ -441,7 +442,6 @@ async fn read_knowledge_version_keeps_prior_content_after_change() {
     )
     .await;
     assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
-    assert_eq!(read(&server, &owner, &target).await, second);
     for invalid in ["0", "-1"] {
         assert_problem(
             request(
@@ -465,6 +465,10 @@ async fn read_knowledge_version_keeps_prior_content_after_change() {
         "not_found.generic",
     )
     .await;
+    assert_eq!(
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
+        second
+    );
 }
 
 #[tokio::test]
@@ -531,7 +535,10 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     assert_eq!(put_back["change"], "restored");
     assert_eq!(put_back["version"], 1);
     assert_eq!(put_back["by"]["name"], "bob");
-    assert_eq!(read(&server, &owner, &by_key(&key)).await, rolled);
+    assert_eq!(
+        without_health_fields(read(&server, &owner, &by_key(&key)).await),
+        rolled
+    );
     assert_rollback_history(
         &server,
         &owner,
@@ -655,7 +662,7 @@ async fn roll_back_knowledge_entry_keeps_current_name() {
     assert_eq!(rolled["version"], 4);
     assert_eq!(rolled["summary"], first["summary"]);
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         rolled
     );
     assert_eq!(
@@ -751,7 +758,7 @@ async fn roll_back_knowledge_entry_fails_when_caller_is_viewer() {
     )
     .await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         first
     );
     assert_eq!(
@@ -781,7 +788,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     );
     assert!(created["provenance"]["at"].is_string());
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         created
     );
     let response = request(&server, &owner, Method::POST, &knowledge_path(),
@@ -797,7 +804,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     );
     created.as_object_mut().unwrap().remove("removed_text");
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(2))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(2))).await),
         created
     );
     assert_keyed_knowledge_writes(&server, &owner).await;
@@ -1482,7 +1489,7 @@ async fn create_knowledge_entry_fails_when_name_differs_only_in_case() {
     )
     .await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         first
     );
 }
@@ -1641,7 +1648,10 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
     assert_eq!(created["path"], "\u{1f680}".repeat(200));
     assert_eq!(created["summary"], "\u{1f680}".repeat(120));
     assert_eq!(created["content"], "a".repeat(CONTENT_LIMIT));
-    assert_eq!(read(&server, &owner, &path).await, created);
+    assert_eq!(
+        without_health_fields(read(&server, &owner, &path).await),
+        created
+    );
     let body = format!(
         "{{\"version\":1,\"content\":\"{}\"}}",
         "\\u0062".repeat(CONTENT_LIMIT)
@@ -1649,7 +1659,10 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
     let response = raw(&server, &owner, Method::PATCH, &path, body).await;
     let changed = helpers::body(response, StatusCode::OK).await;
     assert_eq!(changed["content"], "b".repeat(CONTENT_LIMIT));
-    assert_eq!(read(&server, &owner, &path).await, changed);
+    assert_eq!(
+        without_health_fields(read(&server, &owner, &path).await),
+        changed
+    );
     let clean = format!("{}—", "b".repeat(1024));
     let block = format!("{clean}<!-<!--x-->- y -->");
     let non_ascii = format!("{}a", "\u{754C}".repeat(CONTENT_LIMIT - 1));
@@ -1673,7 +1686,10 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
                 "🚀".repeat(200)
             )]))
         );
-        assert_eq!(read(&server, &owner, &path).await, changed);
+        assert_eq!(
+            without_health_fields(read(&server, &owner, &path).await),
+            changed
+        );
     }
     assert_knowledge_text_limits(&server, &owner).await;
 }
@@ -1798,7 +1814,7 @@ async fn change_knowledge_entry_keeps_field_left_out() {
     assert_eq!(second["version"], 3);
     assert_invalid_change_requests(&server, &owner).await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         second
     );
 }
@@ -1865,7 +1881,7 @@ async fn move_knowledge_entry_keeps_key_and_adds_content_version() {
     assert_eq!(changed["content"], first["content"]);
     assert!(changed["provenance"]["at"].as_str() >= first["provenance"]["at"].as_str());
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         changed
     );
     mark(&server, &owner, &by_key(&knowledge_key(1)), true).await;
@@ -1909,7 +1925,7 @@ async fn rename_knowledge_entry_succeeds_when_only_case_changes() {
     assert_eq!(changed["key"], knowledge_key(1));
     assert_eq!(changed["version"], 2);
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         changed
     );
 }
@@ -1940,7 +1956,7 @@ async fn rename_knowledge_entry_fails_when_name_belongs_to_another_entry() {
             assert!(error["detail"].as_str().unwrap().contains("roll it back"));
         }
         assert_eq!(
-            read(&server, &owner, &by_key(&knowledge_key(1))).await,
+            without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
             original
         );
     }
@@ -2050,11 +2066,11 @@ async fn read_knowledge_entry_finds_entry_by_key() {
     let first = seed(&server, &owner, "Guide").await;
     let key_named = seed(&server, &owner, "K-1.txt").await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         first
     );
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(2))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(2))).await),
         key_named
     );
     let target = by_key(&knowledge_key(1));
@@ -2102,7 +2118,9 @@ async fn assert_entry_comments(server: &Server, owner: &Value) {
     let ordinary_path = "K-03/comments/3";
     let ordinary = seed(server, owner, ordinary_path).await;
     assert_eq!(
-        read(server, owner, &resource(&knowledge_path(), ordinary_path)).await,
+        without_health_fields(
+            read(server, owner, &resource(&knowledge_path(), ordinary_path)).await
+        ),
         ordinary
     );
     let path = resource(&by_key("k-1"), "comments");
@@ -2701,7 +2719,10 @@ async fn assert_knowledge_text_limits(server: &Server, owner: &Value) {
         assert_eq!(created["summary"], ch);
         assert_eq!(created["content"], content);
         let path = by_key(created["key"].as_str().unwrap());
-        assert_eq!(read(server, owner, &path).await, created);
+        assert_eq!(
+            without_health_fields(read(server, owner, &path).await),
+            created
+        );
         let summary = ch.repeat(120);
         let content = format!("{replacement}{}", ch.repeat(CONTENT_LIMIT - 1));
         let changed = change(
@@ -2713,7 +2734,10 @@ async fn assert_knowledge_text_limits(server: &Server, owner: &Value) {
         .await;
         assert_eq!(changed["summary"], summary);
         assert_eq!(changed["content"], content);
-        assert_eq!(read(server, owner, &path).await, changed);
+        assert_eq!(
+            without_health_fields(read(server, owner, &path).await),
+            changed
+        );
     }
 }
 

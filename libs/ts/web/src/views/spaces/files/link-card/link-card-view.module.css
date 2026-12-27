@@ -3,7 +3,6 @@
   overflow-wrap: anywhere;
 }
 .link {
-  inline-size: min(100%, 53rem);
   container: file-link / inline-size;
 }
 .panelMeta {

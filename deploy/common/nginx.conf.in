@@ -49,6 +49,7 @@ server {
 
     # Stream file parts; inline starts remain buffered by the general location.
     location ~ ^/api/v1/namespaces/[^/]+/spaces/[^/]+/files/[^/]+/upload$ {
+        # At least files.advanced.part_size.
         # The query holds the address's key, which nginx writes beside every error and can't edit.
         error_log /dev/null emerg;
         client_max_body_size 9m;
@@ -97,7 +98,7 @@ server {
     }
 
     location / {
-        # Smallest whole mebibyte at or above MCP_REQUEST_BODY_MAX_BYTES (6,356,992).
+        # At least 6 x files.advanced.inline_upload + 64 KiB, the largest MCP request.
         client_max_body_size 7m;
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;

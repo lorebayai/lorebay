@@ -524,7 +524,7 @@ export async function readPins(
       continue;
     }
     if (target.kind !== "file" && target.kind !== "link") continue;
-    const href = page(context, "file", { path: target.key });
+    const href = page(context, "file", { path: target.id });
     if (target.kind === "link") {
       pins.push({
         ...record,

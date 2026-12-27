@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 use lorebay_messages::{Message, Value, message};
@@ -11,11 +11,17 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
-use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
+use super::knowledge_links::{LinkContext, count_entry_broken_links};
+use super::knowledge_marks::{can_mark_entry, load_mark_summaries, overdue_review_date};
+use super::knowledge_provenance::{
+    ProvenanceSource, read_audience, read_provenance, version_parties,
+};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
 use super::person_requests::submit_in_space;
+use super::request_decide::live_database_now;
 use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
@@ -30,14 +36,15 @@ use crate::messages;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, MemberRepository,
-    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
-    TenantRepository, folded_entry_name,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, MemberRepository, PersonRequestRepository, RequestHoldRepository,
+    SpaceRepository, TaskRepository, TenantRepository, folded_entry_name,
 };
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
     Write, WriteOperation, fold_letters,
 };
+use url::Url;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,6 +92,18 @@ pub struct KnowledgeEntry {
     pub provenance: Option<KnowledgeProvenance>,
     /// None while the entry is in the tree.
     pub removed: Option<KnowledgeRemoval>,
+    /// Everyone-visible health flags, populated only when a person reads the version in force.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flags: Option<Vec<KnowledgeFlag>>,
+    /// ISO review date (YYYY-MM-DD), populated only when a person reads the version in force.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_date: Option<String>,
+    /// Whether the calling person may mark the version in force up to date.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_mark: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -286,6 +305,24 @@ pub async fn read_knowledge_entry_by_id(
     caller: &Caller,
     entry_id: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
+    read_by_id_mode(state, caller, entry_id, true).await
+}
+
+/// Reads an entry by its ID without person-only health enrichment, matching write responses on replay.
+pub async fn read_knowledge_entry_plain_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    read_by_id_mode(state, caller, entry_id, false).await
+}
+
+async fn read_by_id_mode(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+    enrich: bool,
+) -> Result<KnowledgeEntry, KnowledgeError> {
     state
         .run_read(
             caller,
@@ -306,7 +343,7 @@ pub async fn read_knowledge_entry_by_id(
                     path: None,
                     key: Some(entry_id.to_owned()),
                 };
-                entry_in_space((state, caller), handle, &space.to_string(), &target)
+                entry_in_space_mode((state, caller), handle, &space.to_string(), &target, enrich)
                     .await
                     .map_err(unknown_entry)
             },
@@ -545,6 +582,154 @@ async fn resolve_target_id(
         .await
 }
 
+pub(super) async fn named_entries_bulk(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    space_id: Uuid,
+    items: Vec<(entry::Model, version::Model)>,
+) -> Result<Vec<KnowledgeEntry>, KnowledgeError> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tx = handle.transaction();
+    let space = super::space_identity(handle, &space_id.to_string()).await?;
+    let audience = read_audience(state, handle, caller).await?;
+    let now = live_database_now(tx).await?;
+    let open_counts = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .open_entry_counts(space_id, None, now)
+        .await?;
+    let removal_versions = load_removal_versions(tx, &items).await?;
+    let (sources, slots) = collect_bulk_sources(&items, &removal_versions);
+    let provenances =
+        read_provenance((state, handle), caller, (space_id, audience), &sources).await?;
+    items
+        .into_iter()
+        .zip(slots)
+        .map(|((entry, version), (own_idx, rem_idx))| {
+            let provenance = provenances.get(own_idx).cloned();
+            let removal_prov = rem_idx.and_then(|i| provenances.get(i));
+            assemble_named_entry(
+                state,
+                &space,
+                &open_counts,
+                (entry, version),
+                (provenance, removal_prov),
+            )
+        })
+        .collect()
+}
+
+async fn load_removal_versions(
+    tx: &DatabaseTransaction,
+    items: &[(entry::Model, version::Model)],
+) -> Result<HashMap<(Uuid, i64), version::Model>, KnowledgeError> {
+    let pairs: Vec<(Uuid, i64)> = items
+        .iter()
+        .filter(|(entry, version)| {
+            entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
+        })
+        .filter_map(|(entry, _)| Some((entry.id, entry.latest_version?)))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tenant_id = items[0].0.tenant_id;
+    let rows = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_exact_pairs(tenant_id, &pairs)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ((row.knowledge_id, row.version), row))
+        .collect())
+}
+
+fn collect_bulk_sources(
+    items: &[(entry::Model, version::Model)],
+    removals: &HashMap<(Uuid, i64), version::Model>,
+) -> (Vec<ProvenanceSource>, Vec<(usize, Option<usize>)>) {
+    let mut sources = Vec::with_capacity(items.len());
+    let mut slots = Vec::with_capacity(items.len());
+    for (entry, version) in items {
+        let own_idx = sources.len();
+        sources.push(ProvenanceSource::from(version));
+        let rem_idx = if entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
+        {
+            entry
+                .latest_version
+                .and_then(|ver| removals.get(&(entry.id, ver)))
+                .map(|rem| {
+                    let idx = sources.len();
+                    sources.push(ProvenanceSource::from(rem));
+                    idx
+                })
+        } else {
+            None
+        };
+        slots.push((own_idx, rem_idx));
+    }
+    (sources, slots)
+}
+
+fn assemble_named_entry(
+    state: &LibraryState,
+    space: &super::SpaceIdentity,
+    open_counts: &HashMap<Uuid, u64>,
+    (entry, version): (entry::Model, version::Model),
+    (provenance, removal_prov): (Option<KnowledgeProvenance>, Option<&KnowledgeProvenance>),
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
+    let rule_notice = rule_notice_for(&space.name, &entry, &version, kind);
+    let removed = entry
+        .deleted_at
+        .and(removal_prov.or(provenance.as_ref()))
+        .and_then(removal_from_provenance);
+    let entry_state = if entry.deleted_at.is_some() {
+        KnowledgeEntryState::Removed
+    } else if entry.latest_version != Some(version.version)
+        || open_counts.get(&entry.id).copied().unwrap_or(0) == 0
+    {
+        KnowledgeEntryState::InForce
+    } else {
+        KnowledgeEntryState::ChangeWaiting
+    };
+    Ok(KnowledgeEntry {
+        space: Some(space.clone()),
+        rule: version.rule,
+        rule_notice,
+        not_kept_notice: None,
+        moved_notice: None,
+        id: entry.id.to_string(),
+        key: format_key(KeyKind::Knowledge, entry.number),
+        short_link: entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                super::short_links::short_link(
+                    state.settings(),
+                    LinkKind::Knowledge,
+                    &entry.link_token,
+                )
+            })
+            .flatten(),
+        state: entry_state,
+        name: resolved_display_name(&entry),
+        path: entry.path,
+        version: Some(version.version),
+        kind: Some(kind),
+        summary: version.summary,
+        content: version.content,
+        provenance,
+        removed,
+        flags: None,
+        review_date: None,
+        can_mark: None,
+    })
+}
+
 pub(super) async fn named_entry(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
@@ -602,6 +787,9 @@ pub(super) async fn named_entry(
         content: version.content,
         provenance,
         removed,
+        flags: None,
+        review_date: None,
+        can_mark: None,
     })
 }
 
@@ -647,16 +835,26 @@ async fn entry_state(
     if entry.latest_version != Some(version.version) {
         return Ok(KnowledgeEntryState::InForce);
     }
-    let waiting = KnowledgeProposalRepository::builder()
-        .connection(transaction)
-        .build()
-        .pending_parent_ids_for_entry(entry.id)
-        .await?;
-    Ok(if waiting.is_empty() {
+    let count = open_proposal_count(transaction, entry.space_id, entry.id).await?;
+    Ok(if count == 0 {
         KnowledgeEntryState::InForce
     } else {
         KnowledgeEntryState::ChangeWaiting
     })
+}
+
+async fn open_proposal_count(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+    entry_id: Uuid,
+) -> Result<u64, KnowledgeError> {
+    let now = live_database_now(transaction).await?;
+    let counts = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .open_entry_counts(space_id, Some(entry_id), now)
+        .await?;
+    Ok(counts.get(&entry_id).copied().unwrap_or(0))
 }
 
 pub(super) async fn ensure_path_available(
@@ -715,6 +913,9 @@ pub(super) async fn insert_entry(
         derived_display_name,
         path_key: Some(path.to_lowercase()),
         latest_version,
+        review_date: None,
+        review_date_version: None,
+        review_date_id: None,
         rule: false,
         deleted_at: None,
         created_at: stored_time(now)?,
@@ -1245,6 +1446,16 @@ async fn entry_in_space(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
+    entry_in_space_mode((state, caller), handle, space, target, true).await
+}
+
+async fn entry_in_space_mode(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    space: &str,
+    target: &KnowledgeTarget,
+    enrich: bool,
+) -> Result<KnowledgeEntry, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     let repository = KnowledgeRepository::builder()
@@ -1259,36 +1470,119 @@ async fn entry_in_space(
     )
     .await?
     .ok_or(KnowledgeError::NotFound)?;
+    let entry = readable_entries(state, handle.transaction(), Some(caller), vec![entry])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(KnowledgeError::NotFound)?;
     if entry.latest_version.is_none() {
-        return Ok(KnowledgeEntry {
-            space: Some(space.identity(handle).await?),
-            rule: false,
-            rule_notice: None,
-            not_kept_notice: None,
-            moved_notice: None,
-            id: entry.id.to_string(),
-            key: format_key(KeyKind::Knowledge, entry.number),
-            short_link: super::short_links::short_link(
-                state.settings(),
-                LinkKind::Knowledge,
-                &entry.link_token,
-            ),
-            name: resolved_display_name(&entry),
-            path: entry.path,
-            version: None,
-            kind: None,
-            state: KnowledgeEntryState::Proposed,
-            summary: None,
-            content: None,
-            provenance: None,
-            removed: None,
-        });
+        return proposed_entry(state, handle, &space, entry).await;
     }
+    let role = space.role;
     let version = latest(handle.transaction(), &entry).await?;
-    Ok(with_moved_notice(
-        named_entry((state, caller), handle, entry, version).await?,
-        target,
-    ))
+    let is_live = entry.deleted_at.is_none();
+    let entry_snapshot = entry.clone();
+    let version_snapshot = version.clone();
+    let mut named = named_entry((state, caller), handle, entry, version).await?;
+    if enrich && is_live {
+        enrich_live_entry(
+            (state, caller),
+            (handle, role),
+            (&entry_snapshot, &version_snapshot),
+            &mut named,
+        )
+        .await?;
+    }
+    Ok(with_moved_notice(named, target))
+}
+
+async fn proposed_entry(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    space: &super::space_access::AuthorizedSpace,
+    entry: entry::Model,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    Ok(KnowledgeEntry {
+        space: Some(space.identity(handle).await?),
+        rule: false,
+        rule_notice: None,
+        not_kept_notice: None,
+        moved_notice: None,
+        id: entry.id.to_string(),
+        key: format_key(KeyKind::Knowledge, entry.number),
+        short_link: super::short_links::short_link(
+            state.settings(),
+            LinkKind::Knowledge,
+            &entry.link_token,
+        ),
+        name: resolved_display_name(&entry),
+        path: entry.path,
+        version: None,
+        kind: None,
+        state: KnowledgeEntryState::Proposed,
+        summary: None,
+        content: None,
+        provenance: None,
+        removed: None,
+        flags: None,
+        review_date: None,
+        can_mark: None,
+    })
+}
+
+async fn enrich_live_entry(
+    (state, caller): (&LibraryState, &Caller),
+    (handle, role): (OperationHandle<'_>, SpaceRole),
+    (entry, version): (&entry::Model, &version::Model),
+    named: &mut KnowledgeEntry,
+) -> Result<(), KnowledgeError> {
+    let tx = handle.transaction();
+    let marks = KnowledgeMarkRepository::builder()
+        .connection(tx)
+        .build()
+        .for_entries(entry.tenant_id, &[entry.id])
+        .await?;
+    let source = ProvenanceSource::from(version);
+    let party = version_parties(tx, &[source])
+        .await?
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let pair = (entry.id, version.version);
+    let parties = HashMap::from([(pair, party.clone())]);
+    let summaries = load_mark_summaries(tx, entry.tenant_id, &marks, &parties).await?;
+    if let Some(provenance) = named.provenance.as_mut() {
+        provenance.marked_up_to_date = summaries.get(&pair).cloned();
+    }
+    if !caller.is_agent() {
+        let now = live_database_now(tx).await?;
+        let open_proposals = KnowledgeProposalRepository::builder()
+            .connection(tx)
+            .build()
+            .open_entry_counts(entry.space_id, Some(entry.id), now)
+            .await?
+            .get(&entry.id)
+            .copied()
+            .unwrap_or(0);
+        let context = LinkContext {
+            tenant_id: entry.tenant_id,
+            space_id: entry.space_id,
+            web_base: Url::parse(&state.settings().web_base).ok(),
+        };
+        let body = version.content.as_deref().unwrap_or_default();
+        let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
+        let review_date_passed = overdue_review_date(entry, version, &marks, now.date_naive());
+        named.flags = Some(derive_entry_flags(FlagInputs {
+            open_proposals,
+            broken_links,
+            review_date_passed,
+            ..FlagInputs::default()
+        }));
+        named.review_date = entry.review_date.map(|date| date.to_string());
+        let person_id = Uuid::parse_str(&caller.person_id).ok();
+        named.can_mark = Some(can_mark_entry(role, person_id, &party));
+    }
+    Ok(())
 }
 
 pub(super) fn with_moved_notice(

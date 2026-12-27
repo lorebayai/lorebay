@@ -6,9 +6,8 @@
   gap: var(--space-lg);
 }
 
-.editor,
 .actions {
-  inline-size: min(100%, 48rem);
+  inline-size: min(100%, var(--page-column-editor-width));
   margin-inline: auto;
 }
 

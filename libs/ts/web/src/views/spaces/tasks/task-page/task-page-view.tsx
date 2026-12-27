@@ -351,7 +351,14 @@ function TaskPage({
     );
   }
   if (view.availability === "loading")
-    return <LoadingTask phone={phone} tight={view.tight} pageRef={page} />;
+    return (
+      <LoadingTask
+        phone={phone}
+        tight={view.tight}
+        page={view.layout === "page"}
+        pageRef={page}
+      />
+    );
   if (view.availability === "not-found" || view.availability === "no-access")
     return <MissingTask view={view} />;
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
@@ -882,7 +889,13 @@ function TaskPage({
       data-delivered={delivered || undefined}
       data-reading={(result && !view.historyRequest) || undefined}
       data-single={(resultPage && !phone) || undefined}
-      data-wide={result || undefined}
+      data-page-column={
+        view.layout === "page"
+          ? result || (resultPage && !phone)
+            ? "wide"
+            : "record"
+          : undefined
+      }
       data-verdict-focus={Boolean(view.onCloseFocus) || undefined}
     >
       {phoneSheet ? (

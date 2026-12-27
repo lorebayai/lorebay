@@ -134,6 +134,7 @@ export function InboxRecord({
   focusPane,
   written,
   onWrite,
+  answerSent,
   viewed,
   onView,
   undo,
@@ -154,6 +155,7 @@ export function InboxRecord({
   focusPane: () => void;
   written: Readonly<Record<string, string>>;
   onWrite: (id: string, text: string) => void;
+  answerSent?: boolean;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
   undo: (request: Request) => (() => void) | undefined;
@@ -417,7 +419,7 @@ export function InboxRecord({
                 actor={requestActor(child, actors)}
                 phone={phone}
                 when={child.age}
-                words={requestWords(t, child)}
+                words={requestWords(t, child, undefined, phone)}
                 detail={
                   error ??
                   (outcome ? (
@@ -426,7 +428,7 @@ export function InboxRecord({
                       answer: outcome.answer,
                     })
                   ) : (
-                    <RequestByline request={child} />
+                    <RequestByline request={child} wrap={phone} />
                   ))
                 }
                 detailError={!!error}
@@ -435,7 +437,7 @@ export function InboxRecord({
                 choose={() => {
                   openFoldChild(child.id);
                 }}
-                onUndo={undo(child)}
+                onUndo={phone ? undefined : undo(child)}
               />
             );
           })}
@@ -677,6 +679,8 @@ export function InboxRecord({
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
         written={written[id]}
+        answerSent={answerSent}
+        sending={busy.has(`decision:${id}`)}
         onWrite={(text) => {
           onWrite(id, text);
         }}

@@ -198,6 +198,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     pageNames: readPageNames(locale),
     namespace: {
       id: namespace.id,
+      slug: namespace.slug,
       name: namespace.name,
       person: namespace.person_name,
       initial: initials(namespace.person_name ?? namespace.name, 1),

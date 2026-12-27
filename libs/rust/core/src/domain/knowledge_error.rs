@@ -22,12 +22,24 @@ pub enum KnowledgeError {
     InvalidCursor,
     #[error("{}", self.message().english())]
     InvalidFilter,
+    #[error("{}", self.message().english())]
+    InvalidHealthFlag,
+    #[error("{}", self.message().english())]
+    InvalidHealthFolder,
+    #[error("{}", self.message().english())]
+    InvalidMarkBatch { limit: u64 },
+    #[error("{}", self.message().english())]
+    InvalidMarkVersionConflict,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("{}", self.message().english())]
+    InvalidReviewDate,
     #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
     #[error("{}", self.message().english())]
     NotFound,
+    #[error("{}", self.message().english())]
+    OwnVersionMark,
     #[error("{}", self.message().english())]
     RulesLimitReached { needed: u64, left: u64 },
     #[error("{}", self.message().english())]
@@ -45,12 +57,28 @@ impl KnowledgeError {
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter => message!(messages, "request-invalid-query-knowledge-filter"),
+            Self::InvalidHealthFlag => {
+                message!(messages, "request-invalid-query-knowledge-health-flag")
+            }
+            Self::InvalidHealthFolder => {
+                message!(messages, "request-invalid-query-knowledge-health-folder")
+            }
+            Self::InvalidMarkBatch { limit } => message!(
+                messages,
+                "knowledge-invalid-mark-batch",
+                limit = count(*limit),
+            ),
+            Self::InvalidMarkVersionConflict => {
+                message!(messages, "knowledge-invalid-mark-version-conflict")
+            }
+            Self::InvalidReviewDate => message!(messages, "knowledge-invalid-review-date"),
             Self::InvalidPageSize(error) => error.message(),
             Self::NameTaken { deleted: true } => {
                 message!(messages, "knowledge-name-taken-deleted")
             }
             Self::NameTaken { deleted: false } => message!(messages, "knowledge-name-taken"),
             Self::NotFound => message!(messages, "knowledge-not-found"),
+            Self::OwnVersionMark => message!(messages, "knowledge-own-version-mark"),
             Self::RulesLimitReached { needed, left } => message!(
                 messages,
                 "knowledge-rules-limit-reached",
@@ -71,11 +99,17 @@ impl KnowledgeError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Input(_) => "request.invalid_body",
-            Self::InvalidCursor | Self::InvalidFilter | Self::InvalidPageSize(_) => {
-                "request.invalid_query"
-            }
+            Self::InvalidCursor
+            | Self::InvalidFilter
+            | Self::InvalidHealthFlag
+            | Self::InvalidHealthFolder
+            | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::InvalidMarkBatch { .. }
+            | Self::InvalidMarkVersionConflict
+            | Self::InvalidReviewDate => "validation.failed",
             Self::NameTaken { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
+            Self::OwnVersionMark => "access.role_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::VersionChanged { .. } => "knowledge.version_changed",
         }

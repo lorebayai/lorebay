@@ -643,10 +643,13 @@ async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_conc
         let read = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())
             .await
             .unwrap();
-        assert_eq!(
-            serde_json::to_value(read).unwrap(),
-            serde_json::to_value(changed).unwrap()
-        );
+        let mut read_json = serde_json::to_value(read).unwrap();
+        if let Some(obj) = read_json.as_object_mut() {
+            obj.remove("flags");
+            obj.remove("review_date");
+            obj.remove("can_mark");
+        }
+        assert_eq!(read_json, serde_json::to_value(changed).unwrap());
         assert_eq!(
             records.lock().unwrap()[0][0].operation,
             WriteOperation::ChangeKnowledgeEntry

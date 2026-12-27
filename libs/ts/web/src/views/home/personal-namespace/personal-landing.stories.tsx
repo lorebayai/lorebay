@@ -109,6 +109,7 @@ function PersonalLandingStory({
   const retained = visit && packageRouteAddress(visit.href, retainedScope);
   const href = retained?.href ?? initialHref;
   const scope = retained ? retainedScope : sourceScope;
+  const path = href.split("?", 1)[0];
   function navigate(next: string) {
     const target = packageRouteAddress(next, scope);
     if (target) setVisit({ href: target.href, scope });
@@ -129,7 +130,7 @@ function PersonalLandingStory({
     onNavigate: navigate,
   };
   const directLanding =
-    href === session.personalNamespace.href || href === routePath("home");
+    href === session.personalNamespace.href || path === routePath("home");
   const landingState: PersonalLandingState | undefined = !directLanding
     ? undefined
     : state === "loading"
@@ -160,7 +161,7 @@ function PersonalLandingStory({
   );
   const navigation = sampleNavigation(frame, mounted.onNavigate);
   const location =
-    suppliedLocation ?? (href === routePath("home") ? "home" : "spaces");
+    suppliedLocation ?? (path === routePath("home") ? "home" : "spaces");
   return (
     <FrameWebBase.Provider value={webBase}>
       <SampleRouteScope.Provider value={scope}>
@@ -191,7 +192,7 @@ function PersonalLandingStory({
             spacesTabEmpty={spacesTabEmpty}
           />
         ) : href === session.personalNamespace.href ||
-          (initial === "home-setup" && href === routePath("home")) ? (
+          (initial === "home-setup" && path === routePath("home")) ? (
           <PersonalNamespaceStory
             session={session}
             phone={phone}
@@ -244,6 +245,18 @@ export const NoSpace: Story = {
     location: "home",
     homeEmpty: <SlotPlaceholder name="homeEmpty" layout="block" />,
   },
+};
+export const NoSpaceAlone: Story = {
+  ...story("empty", "A personal namespace with no space and nothing else"),
+  tags: ["rtl"],
+};
+export const NoSpaceAlonePhone: Story = {
+  ...story(
+    "empty",
+    "A personal namespace with no space and nothing else",
+    true,
+  ),
+  tags: ["rtl"],
 };
 export const NoSpacePhone: Story = {
   ...story("empty", "A personal namespace with no space", true),
@@ -502,10 +515,13 @@ export const PersonalSpaceMountedHome: Story = {
   args: { initial: "personal-space", webBase: "/rowanfield" },
   play: async ({ canvas, userEvent }) => {
     const home = await canvas.findByRole("link", { name: "Home" });
-    await expect(home).toHaveAttribute("href", "/rowanfield/home");
+    await expect(home).toHaveAttribute(
+      "href",
+      "/rowanfield/home?namespace=elena",
+    );
     await userEvent.click(home);
     await expect(canvas.getByLabelText("Delivered address")).toHaveTextContent(
-      /^\/home$/,
+      /^\/home\?namespace=elena$/,
     );
   },
 };

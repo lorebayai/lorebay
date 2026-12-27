@@ -8,6 +8,7 @@ import {
   type RouteId,
   type PageRoutes,
 } from "../routes";
+import { takesNamespaceQuery } from "../routes/namespace";
 
 type Params = Readonly<Record<string, string>>;
 type NavigationSpace = {
@@ -330,6 +331,22 @@ function withNamespace(address: Destination, namespace: string) {
   );
 }
 
+/** `href` naming `namespace`, where it opens a page that takes one in its query. */
+export function namespacedHref(
+  base: string,
+  href: string,
+  namespace: string | undefined,
+  pages?: PageRoutes,
+) {
+  // A fragment or a query alone stays on the page that shows the link.
+  if (!namespace || /^[#?]/u.test(href)) return href;
+  const target = basedAddress(base, href, false, pages);
+  // `/` takes none itself, but leads to the start page with its query.
+  return target && (target.id === "start" || takesNamespaceQuery(target, pages))
+    ? withNamespace(target, namespace)
+    : href;
+}
+
 /** Validates the address against the active frame and its caller-projected access. */
 export function allowedRouteHref(
   base: string,
@@ -346,7 +363,9 @@ export function allowedRouteHref(
     if (!isAllowedDestination(base, navigation, target, expected, options))
       return;
   }
-  return options.selectNamespace && navigation.namespace
+  return navigation.namespace &&
+    (options.selectNamespace ||
+      takesNamespaceQuery(target, navigation.pageRoutes))
     ? withNamespace(target, navigation.namespace)
     : target.href;
 }
