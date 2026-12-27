@@ -3,11 +3,32 @@
 import { useEffect, useEffectEvent, useReducer, useState } from "react";
 
 const mark = "__lorebayBackStep";
-// The address whose entry the mounted step pushed; any other mark is left from a reload or an earlier visit.
+const pageSession =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : String(Math.random());
+let nextStep = 0;
+// The address, state, and token owned by the active step; any other mark is stale.
 let steppedAt: string | undefined;
 let steppedState: Record<string, unknown> | undefined;
+let steppedToken: string | undefined;
 let leaving: Promise<void> | undefined;
 const activeSteps = new Set<symbol>();
+const popListeners = new Set<(event: PopStateEvent) => void>();
+let guardInstalled = false;
+
+/** Registers the root popstate listener ahead of the framework router's listener. */
+export function installBackStepGuard(): void {
+  if (guardInstalled || typeof window === "undefined") return;
+  guardInstalled = true;
+  window.addEventListener(
+    "popstate",
+    (event) => {
+      for (const listener of [...popListeners]) listener(event);
+    },
+    true,
+  );
+}
 
 type BrowserNavigateEvent = Event & {
   navigationType: string;
@@ -37,12 +58,25 @@ function cloneState(state: unknown): Record<string, unknown> {
     : {};
 }
 
-function marked(state: unknown) {
-  return Boolean((state as Record<string, unknown> | null)?.[mark]);
+function readMark(state: unknown): unknown {
+  return (state as Record<string, unknown> | null)?.[mark];
 }
 
-function onStep() {
-  return marked(window.history.state);
+function isCurrentStep(state: unknown): boolean {
+  return (
+    steppedToken !== undefined &&
+    readMark(state) === steppedToken &&
+    window.location.href === steppedAt
+  );
+}
+
+function onStep(): boolean {
+  return isCurrentStep(window.history.state);
+}
+
+function newStepToken(): string {
+  nextStep += 1;
+  return `${pageSession}:${String(nextStep)}`;
 }
 
 function step(
@@ -51,9 +85,11 @@ function step(
   baseState: unknown = window.history.state,
 ) {
   const saved = cloneState(baseState);
-  window.history[write]({ ...saved, [mark]: true }, "", url);
+  const token = newStepToken();
+  window.history[write]({ ...saved, [mark]: token }, "", url);
   steppedAt = url;
   steppedState = saved;
+  steppedToken = token;
 }
 
 // Going back from a left-over mark could leave the page, so only the mark goes.
@@ -68,10 +104,12 @@ function unmark() {
 
 /** Leaves the step's history entry. Await it before a refresh or navigation, which going back would cancel. */
 export function leaveBackStep(): Promise<void> {
-  const owned = steppedAt === window.location.href;
+  const owned = isCurrentStep(window.history.state);
+  const hasMark = readMark(window.history.state) !== undefined;
   steppedAt = undefined;
   steppedState = undefined;
-  if (!leaving && onStep()) {
+  steppedToken = undefined;
+  if (!leaving && hasMark) {
     if (!owned) unmark();
     else
       leaving = new Promise((resolve) => {
@@ -99,17 +137,30 @@ export function useBackStep(
   const [stepId] = useState(() => Symbol());
   // The router's own listener may have rendered and marked the entry again; the event still says what was popped.
   const popped = useEffectEvent((event: PopStateEvent) => {
-    if (!active || leaving || marked(event.state)) return;
+    if (!active || leaving || isCurrentStep(event.state)) return;
     const savedUrl = steppedAt;
     const savedState = steppedState;
     const jumped = savedUrl !== undefined && window.location.href !== savedUrl;
-    if (onStep()) unmark();
+    const resumeJump = jumped
+      ? () => {
+          // Leaving the pushed landing entry already returned to the selected destination.
+        }
+      : undefined;
+    const stayed = back(resumeJump);
+    if (!stayed) {
+      if (readMark(window.history.state) !== undefined) unmark();
+      steppedAt = undefined;
+      steppedState = undefined;
+      steppedToken = undefined;
+      return;
+    }
+    event.stopImmediatePropagation();
+    if (readMark(window.history.state) !== undefined) unmark();
     steppedAt = undefined;
     steppedState = undefined;
-    if (back()) {
-      if (jumped) step("pushState", savedUrl, savedState);
-      else step("pushState");
-    }
+    steppedToken = undefined;
+    if (jumped) step("pushState", savedUrl, savedState);
+    else step("pushState");
   });
   // Runs before the router can replace the view on a multi-step Back jump where supported.
   const navigated = useEffectEvent((event: Event) => {
@@ -138,22 +189,24 @@ export function useBackStep(
   });
   // Added once: a listener replaced while `popstate` is being dispatched never hears it.
   useEffect(() => {
+    installBackStepGuard();
     const pop = (event: PopStateEvent) => {
       popped(event);
     };
+    popListeners.add(pop);
     const nav = browserNavigation();
     const onNavigate = (event: Event) => {
       navigated(event);
     };
-    window.addEventListener("popstate", pop, true);
     nav?.addEventListener("navigate", onNavigate);
     return () => {
-      window.removeEventListener("popstate", pop, true);
+      popListeners.delete(pop);
       nav?.removeEventListener("navigate", onNavigate);
       activeSteps.delete(stepId);
       if (activeSteps.size === 0) {
         steppedAt = undefined;
         steppedState = undefined;
+        steppedToken = undefined;
       }
     };
   }, [stepId]);
