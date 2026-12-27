@@ -4,6 +4,7 @@ import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { usePathname, useRouter } from "next/navigation";
 import {
   useCallback,
@@ -28,6 +29,10 @@ import {
   FocusedRequestRecovery,
   FocusedRequestView,
 } from "../../views/spaces/requests/focused-request/focused-request-view";
+import {
+  TakeBackDialog,
+  useNotMeMessages,
+} from "../../views/spaces/requests/take-back-dialog";
 import type { KnowledgeReviewActions } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 import type { DecisionReview } from "../../api/decision-review";
 import { mergeKnowledgeEntries } from "./inbox-projection";
@@ -205,6 +210,7 @@ export function FocusedRequestClient({
   finalFocus?: string;
 }) {
   const t = useTranslations();
+  const notMeMessages = useNotMeMessages();
   const router = useRouter();
   const refresh = useAppRefresh();
   const pathname = usePathname();
@@ -220,6 +226,14 @@ export function FocusedRequestClient({
   const [notMeHold, setNotMeHold] = useState<
     { decisionId: string; until: number } | undefined
   >(() => clientNotMeHold(model?.notMeHold));
+  const [notMePreview, setNotMePreview] = useState<{
+    decisionId: string;
+    items: unknown[];
+  }>();
+  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<
+    | { kind: "refused" }
+    | { kind: "failed"; messageKey?: Parameters<Translate>[0]; detail?: string }
+  >();
   const [optimisticOutcome, setOptimisticOutcome] = useState<
     OptimisticOutcome | undefined
   >();
@@ -246,6 +260,8 @@ export function FocusedRequestClient({
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
       setRefusedDecline(undefined);
+      setNotMePreview(undefined);
+      setNotMeDialogOutcome(undefined);
       setSettled({});
     } else if (model?.status !== "pending" && !failedDecline) {
       setFailedWrite(undefined);
@@ -551,6 +567,105 @@ export function FocusedRequestClient({
     }
   }
 
+  async function fetchNotMePreview(space: string, decisionId: string) {
+    const result = await notMeRequestAction({
+      namespace: currentModel.writeTarget.namespace,
+      space,
+      request: currentModel.writeTarget.request,
+      decision: decisionId,
+      phase: "preview",
+      idempotencyKey: newIdempotencyKey(),
+    });
+    if (!result.ok) {
+      setError({
+        messageKey: result.messageKey,
+        detail: result.detail,
+        fallback: "notMe",
+      });
+      if (refreshErrorCodes.has(result.code)) refresh();
+      return;
+    }
+    if (result.value.kind === "preview") {
+      setNotMePreview({ decisionId, items: result.value.items });
+    }
+  }
+
+  async function requestNotMePreview(decisionId: string) {
+    const space = currentModel.writeTarget.space;
+    if (!space || busy || closed) return;
+    setBusy(true);
+    setError(undefined);
+    setErrorCode(undefined);
+    setNotMeDialogOutcome(undefined);
+    try {
+      await fetchNotMePreview(space, decisionId);
+    } catch {
+      setError({ fallback: "notMe" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmNotMePreview() {
+    const space = currentModel.writeTarget.space;
+    if (!space || !notMePreview || busy || closed) return;
+    setBusy(true);
+    setNotMeDialogOutcome(undefined);
+    try {
+      const result = await notMeRequestAction({
+        namespace: currentModel.writeTarget.namespace,
+        space,
+        request: currentModel.writeTarget.request,
+        decision: notMePreview.decisionId,
+        phase: "confirm",
+        preview: notMePreview.items,
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!result.ok) {
+        if (refreshErrorCodes.has(result.code)) {
+          setNotMePreview(undefined);
+          setError({
+            messageKey: result.messageKey,
+            detail: result.detail,
+            fallback: "notMe",
+          });
+          refresh();
+          return;
+        }
+        setNotMeDialogOutcome({
+          kind: "failed",
+          messageKey: result.messageKey,
+          detail: result.detail,
+        });
+        return;
+      }
+      if (result.value.kind === "preview-changed") {
+        if (result.value.items) {
+          setNotMePreview({
+            decisionId: notMePreview.decisionId,
+            items: result.value.items,
+          });
+          setNotMeDialogOutcome({ kind: "refused" });
+        } else {
+          setNotMePreview(undefined);
+          await fetchNotMePreview(space, notMePreview.decisionId);
+        }
+        return;
+      }
+      if (
+        result.value.kind === "write" &&
+        result.value.value.outcome === "done"
+      ) {
+        setNotMePreview(undefined);
+        refresh();
+      }
+    } catch {
+      setNotMeDialogOutcome({ kind: "failed" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const request = withSettledProposals(
     currentModel.request,
     currentModel.status,
@@ -659,18 +774,34 @@ export function FocusedRequestClient({
             },
           },
         }
-      : currentModel.receipt && currentModel.notMe?.mode === "hold"
+      : currentModel.receipt && currentModel.notMe
         ? {
             ...currentModel.receipt,
             action: {
               label: t("web.requests.notMe.notMe"),
               run: () => {
                 const target = currentModel.notMe;
-                if (target) void runNotMe(target.decisionId, "hold");
+                if (!target) return;
+                if (target.mode === "hold") {
+                  void runNotMe(target.decisionId, "hold");
+                } else {
+                  void requestNotMePreview(target.decisionId);
+                }
               },
             },
           }
         : currentModel.receipt;
+
+  const renderedNotMeDialogOutcome: WriteOutcome | undefined =
+    notMeDialogOutcome
+      ? notMeDialogOutcome.kind === "refused"
+        ? { kind: "refused", message: notMeMessages.previewChanged }
+        : {
+            kind: "failed",
+            message:
+              refusalText(t, notMeDialogOutcome) ?? notMeMessages.unavailable,
+          }
+      : undefined;
 
   const view = (
     <FocusedRequestView
@@ -723,6 +854,23 @@ export function FocusedRequestClient({
         />
       )}
       {view}
+      {notMePreview && (
+        <TakeBackDialog
+          effects={notMePreview.items.filter(
+            (item): item is string => typeof item === "string",
+          )}
+          phone={phone}
+          pending={busy}
+          outcome={renderedNotMeDialogOutcome}
+          onConfirm={() => {
+            void confirmNotMePreview();
+          }}
+          onClose={() => {
+            setNotMePreview(undefined);
+            setNotMeDialogOutcome(undefined);
+          }}
+        />
+      )}
     </>
   );
 }
