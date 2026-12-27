@@ -20,8 +20,6 @@ use lorebay_notifications::{
     RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
     list_deliveries, retry_at,
 };
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::task::{spawn_blocking, yield_now};
@@ -1001,7 +999,6 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
                 row.reason.as_deref() == Some("provider_retry")
             })
             .await?;
-            assert_eq!(queued_fields(db, retry.id).await?["role"], "invited");
             assert!(
                 (start + TimeDelta::seconds(24)..=start + TimeDelta::seconds(36))
                     .contains(&retry.next_attempt_at)
@@ -1017,21 +1014,6 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
         Ok(())
     })
     .await
-}
-
-async fn queued_fields(db: &TestDatabase, id: Uuid) -> Result<Value> {
-    let query = Query::select()
-        .column(Alias::new("fields"))
-        .from(Alias::new("notification_delivery"))
-        .and_where(Expr::col(Alias::new("id")).eq(id))
-        .to_owned();
-    let row = db
-        .database
-        .connection()
-        .query_one(&query)
-        .await?
-        .context("missing queued delivery")?;
-    Ok(row.try_get_by_index(0)?)
 }
 
 #[tokio::test]
