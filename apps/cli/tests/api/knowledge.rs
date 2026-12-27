@@ -492,7 +492,16 @@ async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
     );
     assert_single_knowledge_entry(&server, &space).await;
     assert_viewer_reads_knowledge(&server, &space, &waiting).await;
+    assert_viewer_blocked_and_approve(&server, &space, &key, edit_json_key.as_deref().unwrap())
+        .await;
+}
 
+async fn assert_viewer_blocked_and_approve(
+    server: &Server,
+    space: &str,
+    key: &str,
+    request_key: &str,
+) {
     let blocked = server
         .run_as(
             SECOND_USERNAME,
@@ -501,7 +510,7 @@ async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
                 "write",
                 "viewer-blocked.md",
                 "--space",
-                &space,
+                space,
                 "--summary",
                 "Blocked",
                 "--content",
@@ -511,18 +520,11 @@ async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
         )
         .await;
     assert_knowledge_error(&blocked, "json", "access.role_not_allowed");
-
     let approve = server
-        .run(&[
-            "request",
-            "approve",
-            edit_json_key.as_deref().unwrap(),
-            "--space",
-            &space,
-        ])
+        .run(&["request", "approve", request_key, "--space", space])
         .await;
     assert_success(&approve);
-    let updated = show_entry(&server, &space, &key).await;
+    let updated = show_entry(server, space, key).await;
     assert_eq!(updated["version"], 2);
     assert_eq!(updated["content"], "password=[secret removed by Lorebay]");
 }
@@ -796,27 +798,7 @@ async fn knowledge_show_reads_key_form_as_key() {
         without_health_fields(show_entry(&server, &space, second["id"].as_str().unwrap()).await),
         second
     );
-    for name in [
-        "K-01",
-        "K-0",
-        "K-+1",
-        "K-1.md",
-        "K-1a",
-        "K-9223372036854775808",
-        "folder/rules",
-    ] {
-        let entry = create_entry(&server, &space, name, "Name", "Named content").await;
-        assert_eq!(
-            without_health_fields(
-                show_entry(&server, &space, entry["key"].as_str().unwrap()).await
-            ),
-            entry
-        );
-    }
-    assert_eq!(
-        show_entry(&server, &space, "folder/rules").await["path"],
-        "folder/rules"
-    );
+    assert_key_shaped_names(&server, &space).await;
     assert_key_history(&server, &space).await;
     let changed = server
         .run(&[
@@ -842,6 +824,30 @@ async fn knowledge_show_reads_key_form_as_key() {
         "Updated"
     );
     assert_key_deletion(&server, &space).await;
+}
+
+async fn assert_key_shaped_names(server: &Server, space: &str) {
+    for name in [
+        "K-01",
+        "K-0",
+        "K-+1",
+        "K-1.md",
+        "K-1a",
+        "K-9223372036854775808",
+        "folder/rules",
+    ] {
+        let entry = create_entry(server, space, name, "Name", "Named content").await;
+        let key = entry["key"].as_str().unwrap_or_default();
+        assert!(!key.is_empty());
+        assert_eq!(
+            without_health_fields(show_entry(server, space, key).await),
+            entry
+        );
+    }
+    assert_eq!(
+        show_entry(server, space, "folder/rules").await["path"],
+        "folder/rules"
+    );
 }
 
 #[tokio::test]

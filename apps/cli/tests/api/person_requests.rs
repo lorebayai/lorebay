@@ -107,44 +107,55 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
     .into_iter()
     .enumerate()
     {
-        let mode = if index % 2 == 0 { "human" } else { "json" };
-        let mut arguments = vec!["request", "delete", entry, "--version", "1"];
-        if !entry.starts_with("team/") {
-            arguments.extend(["--space", &space]);
-        }
-        let output = server.run(&output_args(mode, &arguments)).await;
-        assert_success(&output);
-        assert!(output.stderr.is_empty());
-        let key = request_key(index + 1);
-        let person_request = show_person_request(&server, &space, &key).await;
-        assert_eq!(person_request["status"], "pending");
-        assert_eq!(person_request["proposals"][0]["action"], "delete");
-        assert_eq!(
-            person_request["target"],
-            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"short_link":expected["short_link"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
-        );
-        assert_eq!(
-            without_health_fields(
-                show_entry(&server, &space, expected["key"].as_str().unwrap()).await
-            ),
-            while_waiting(expected)
-        );
-        if mode == "json" {
-            assert_eq!(parent_submission(done_body(&output)), person_request);
-        } else {
-            let target = format!(
-                "{} {}",
-                expected["key"].as_str().unwrap(),
-                expected["path"].as_str().unwrap()
-            );
-            assert_person_request_fields(&output, &person_request, &target);
-        }
+        assert_delete_request_case(&server, &space, index, entry, expected).await;
     }
     person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await["kind"],
         "deletion"
     );
+}
+
+async fn assert_delete_request_case(
+    server: &Server,
+    space: &str,
+    index: usize,
+    entry: &str,
+    expected: &Value,
+) {
+    let mode = if index.is_multiple_of(2) {
+        "human"
+    } else {
+        "json"
+    };
+    let mut arguments = vec!["request", "delete", entry, "--version", "1"];
+    if !entry.starts_with("team/") {
+        arguments.extend(["--space", space]);
+    }
+    let output = server.run(&output_args(mode, &arguments)).await;
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    let key = request_key(index + 1);
+    let person_request = show_person_request(server, space, &key).await;
+    assert_eq!(person_request["status"], "pending");
+    assert_eq!(person_request["proposals"][0]["action"], "delete");
+    assert_eq!(
+        person_request["target"],
+        json!({"kind":"entry","id":expected["id"],"key":expected["key"],"short_link":expected["short_link"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
+    );
+    let expected_key = expected["key"].as_str().unwrap_or_default();
+    let expected_path = expected["path"].as_str().unwrap_or_default();
+    assert!(!expected_key.is_empty() && !expected_path.is_empty());
+    assert_eq!(
+        without_health_fields(show_entry(server, space, expected_key).await),
+        while_waiting(expected)
+    );
+    if mode == "json" {
+        assert_eq!(parent_submission(done_body(&output)), person_request);
+    } else {
+        let target = format!("{expected_key} {expected_path}");
+        assert_person_request_fields(&output, &person_request, &target);
+    }
 }
 
 #[tokio::test]
