@@ -25,11 +25,18 @@
   background: var(--cover-ink);
 }
 
-.bars[data-variant="phone"] {
-  flex: 1 1 0;
+.bars:is([data-variant="cover"], [data-variant="phone"]) {
+  flex: 1 1 4rem;
   inline-size: auto;
-  min-inline-size: min(100%, var(--space-xl));
-  max-inline-size: 120px;
+  min-inline-size: 0;
+}
+
+/* Bars much taller than the number would push it away from its label's row. */
+.bars[data-variant="cover"] {
+  block-size: var(--space-control-sm);
+}
+
+.bars[data-variant="phone"] {
   block-size: var(--space-lg);
 }
 
@@ -37,26 +44,6 @@
   flex: none;
   inline-size: 82px;
   block-size: var(--space-xl);
-}
-
-@container knowledge-cover (width > 852px) {
-  .bars[data-variant="cover"] {
-    inline-size: 224px;
-    block-size: var(--space-target-touch);
-  }
-}
-
-@container knowledge-cover (width < 572px) {
-  .bars[data-variant="cover"] {
-    inline-size: 88px;
-    block-size: var(--space-control-sm);
-  }
-}
-
-@container knowledge-cover (width < 332px) {
-  .bars[data-variant="cover"] {
-    display: none;
-  }
 }
 
 @container knowledge-page (width <= 9rem) {

@@ -1,7 +1,6 @@
 .byline {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   align-items: center;
   gap: var(--space-md);
   padding-block-end: var(--space-md);
@@ -84,11 +83,6 @@ button.identity:hover strong,
   max-inline-size: 100%;
 }
 
-.usage {
-  justify-content: end;
-  text-align: end;
-}
-
 .readCount {
   display: grid;
   row-gap: 1lh;
@@ -100,7 +94,7 @@ button.identity:hover strong,
 }
 
 .byline:has(.tools) .identity {
-  flex: 1 1 max-content;
+  flex: 0 1 max-content;
   max-inline-size: 100%;
 }
 
@@ -200,7 +194,6 @@ button.identity:hover strong,
 
   .usage {
     justify-content: space-between;
-    text-align: start;
   }
 }
 
@@ -226,9 +219,12 @@ button.identity:hover strong,
 }
 
 @container (width >= 17.5rem) {
-  .byline[data-phone]:has(.tools) .identity,
-  .byline[data-phone] .tools {
+  .byline[data-phone]:has(.tools) .identity {
     flex: 0 1 auto;
+  }
+
+  .byline[data-phone] .tools {
+    flex: 1 1 auto;
   }
 
   .byline[data-phone] .tools .usage {
