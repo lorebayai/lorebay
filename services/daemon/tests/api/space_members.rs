@@ -4,6 +4,7 @@ use crate::helpers::done_result;
 use crate::helpers::promote_person_admin;
 use crate::idempotency;
 use crate::personal_context::pc_path;
+use crate::requests::inbox::{get_inbox, wait_for_inbox_update};
 use crate::requests::person_requests::helpers as requests;
 use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 use crate::spaces::create_with_visibility;
@@ -23,6 +24,59 @@ use helpers::*;
 
 pub(super) mod helpers;
 mod leave;
+
+#[tokio::test]
+async fn archive_projects_one_inbox_update_for_a_sponsor() {
+    let (server, owner, space) = setup_with_space().await;
+    add(&server, &owner, "bob", "contributor").await;
+    let bob = login(&server, "bob").await;
+    authorize_for(&server, &bob, "Moss").await;
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{}/archive", namespace_space_path("team")),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let inbox = "/v1/namespaces/team/inbox";
+    let bob = bob["access_token"].as_str().unwrap();
+    let is_archive = |row: &Value| row["text"] == "alice archived Team";
+    let page = wait_for_inbox_update(&server, bob, inbox, is_archive)
+        .await
+        .unwrap();
+    let mut notices = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| is_archive(row));
+    let row = notices.next().unwrap();
+    assert!(notices.next().is_none());
+    assert_eq!(row["kind"], "space");
+    assert_eq!(row["space"]["id"], space["id"]);
+    assert!(row["occurred_at"].is_string());
+    let detail = get_inbox(
+        &server,
+        bob,
+        &format!("{inbox}/{}", row["id"].as_str().unwrap()),
+    )
+    .await
+    .unwrap();
+    let tenant = server.namespace_id(Some(bob), "team").await;
+    let id = space["id"].as_str().unwrap();
+    assert!(
+        detail["action"]["url"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/{tenant}/{id}"))
+    );
+    let page = get_inbox(&server, owner["access_token"].as_str().unwrap(), inbox)
+        .await
+        .unwrap();
+    assert!(!page["items"].as_array().unwrap().iter().any(is_archive));
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn joining_a_private_space_is_refused() {
