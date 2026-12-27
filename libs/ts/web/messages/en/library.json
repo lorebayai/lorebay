@@ -211,6 +211,8 @@
   "client": {
     "viewerReason": "Viewer in {space} · set by {space}. You can only read Personal context.",
     "readOnly": "This space is read-only.",
+    "archivedSpaceReason": "{space} is archived, so this can’t be published.",
+    "writeLost": "You can only read this space now, so this can’t be published.",
     "invalidTitle": "Enter a title using letters or numbers.",
     "review": "Review",
     "seeYourChange": "See your change",
