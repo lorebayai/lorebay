@@ -1216,9 +1216,7 @@ impl RequestProjection<'_> {
             space: self.space_identity(row.space_id)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
-            due: row
-                .if_no_answer_at
-                .map(|at| ApiTime(at.with_timezone(&Utc))),
+            due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
             acknowledged: None,
             hand_offs: hand_offs(&history),
             held_space_detail: self.held_space_detail(row),
