@@ -64,16 +64,13 @@ test("core/spaces/tasks: Give a planned task to a teammate on the web", async ({
   const inbox = new InboxPage(recipient.page, web);
   await inbox.open(org.slug);
   await inbox.select("Will you take");
-  await expect(recipient.page.getByText(note, { exact: true })).toBeVisible();
+  const record = recipient.page.getByLabel("Selected record");
+  await expect(record.getByText(note, { exact: true })).toBeVisible();
   await expect(
-    recipient.page.getByRole("button", { name: "No thanks", exact: true }),
+    record.getByRole("button", { name: "No thanks", exact: true }),
   ).toBeVisible();
   await inbox.decide("Take it");
-  await expect(
-    recipient.page
-      .getByLabel("Selected record")
-      .getByText(/^Answered Take it\b/u),
-  ).toBeVisible();
+  await expect(record.getByText(/^Answered Take it\b/u)).toBeVisible();
   await new TaskPage(recipient.page, web).open(org.slug, space.slug, key);
   await expect(
     recipient.page.getByText("Taken by", { exact: true }),
