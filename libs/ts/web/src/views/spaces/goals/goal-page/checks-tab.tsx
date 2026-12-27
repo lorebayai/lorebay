@@ -2,13 +2,21 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { CheckListRow, CheckPage } from "@lorebay/ui/check-row";
+import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
-import { TargetReadings } from "@lorebay/ui/target-readings";
+import {
+  measure,
+  TargetReadings,
+  targetWords,
+} from "@lorebay/ui/target-readings";
+import type { Translate } from "@lorebay/ui/messages";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Check, ChevronDown, Circle, Flag, X } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { shortName } from "../goals-list/goal-words";
 import { CheckAuthor, CheckBadge } from "./check-author";
 import { remainingChecks, type GoalCheck } from "./goal-model";
 import css from "./goal-tabs.module.css";
@@ -55,6 +63,278 @@ export function Fold({
   );
 }
 
+function checkWords(t: Translate, check: GoalCheck) {
+  const usesDefault = check.state === "unchecked" || check.state === "proposed";
+  return {
+    finding:
+      usesDefault && check.defaultFinding && !check.finding
+        ? t(
+            check.defaultFinding === "not_checked_yet"
+              ? "web.goals.checksTab.notCheckedYetDetail"
+              : "web.goals.checksTab.defaultFinding",
+          )
+        : check.finding,
+    summary:
+      usesDefault && check.defaultSummary && !check.summary
+        ? t("web.goals.checksTab.notCheckedYet")
+        : check.summary,
+  };
+}
+
+/** The one line under a check's title on a phone: what happened to it last. */
+function checkLine(t: Translate, formats: Formats, check: GoalCheck) {
+  const v = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  const { target, by } = check;
+  const reading = target?.readings.find(
+    ({ setsState, version }) => setsState && version === target.version,
+  );
+  if (target && reading)
+    return t.rich(
+      reading.independent
+        ? "web.goals.checksTab.readingChecked"
+        : "web.goals.checksTab.readingReported",
+      {
+        author: reading.source,
+        value: measure(t, formats, reading.value, reading.unit),
+        terms: targetWords(
+          t,
+          formats,
+          target.direction,
+          target.target,
+          target.unit,
+        ),
+        v,
+      },
+    );
+  const named = by?.kind === "action" ? by.actor : undefined;
+  const text = by?.kind === "text" ? by.text : undefined;
+  const author =
+    typeof named === "string"
+      ? named
+      : (check.badge?.name ?? (typeof text === "string" ? text : undefined));
+  const date =
+    by?.kind === "action" && typeof by.date === "string"
+      ? by.date
+      : check.observedOn;
+  const words = {
+    author: author ?? "",
+    dated: date ? "yes" : "no",
+    date: date ?? "",
+    v,
+  };
+  switch (check.state) {
+    case "passed":
+    case "frozen":
+      if (author) return t.rich("web.goals.checksTab.passedLine", words);
+      return check.state === "passed"
+        ? t("web.goals.checksTab.passedBare")
+        : checkWords(t, check).summary;
+    case "failed":
+      return author
+        ? t.rich("web.goals.checksTab.failedLine", words)
+        : t("web.goals.checksTab.failedBare");
+    case "claimed":
+    case "says":
+      // A token's claim names both its person and the token only in its summary.
+      if (by?.kind === "channel") return check.summary;
+      return author
+        ? t.rich("web.goals.checksTab.claimedLine", words)
+        : t("web.goals.checksTab.claimedBare");
+    case "cleared":
+      return t("web.goals.checksTab.clearedLine");
+    case "unchecked":
+    case "proposed":
+      if (check.decider && check.state === "unchecked") {
+        if (check.mayDecide) return t("web.goals.checksTab.youDecideLine");
+        return t.rich("web.goals.checksTab.decidesLine", {
+          decider: shortName(check.decider),
+          v,
+        });
+      }
+      return (
+        checkWords(t, check).summary || t("web.goals.checksTab.notCheckedYet")
+      );
+  }
+}
+
+function CheckEvidence({
+  check,
+  finding,
+  proofLink,
+  action,
+  earlier,
+  onEarlier,
+  phone,
+}: {
+  check: GoalCheck;
+  finding?: string;
+  proofLink?: ReactNode;
+  action?: ReactNode;
+  earlier: boolean;
+  onEarlier: () => void;
+  phone: boolean;
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      {finding !== undefined && <p>{finding}</p>}
+      {check.by?.kind === "channel" && (
+        <p>
+          <ProvenanceLine segments={[check.by]} />
+        </p>
+      )}
+      {check.evidence?.map((evidence, index) => (
+        <p key={index}>{evidence}</p>
+      ))}
+      {check.target && <TargetReadings {...check.target} />}
+      <div className={css.evidenceActions} data-phone={phone || undefined}>
+        <div className={css.evidenceLinks}>
+          {check.attachments
+            ?.filter(
+              ({ wordingVersion }) =>
+                wordingVersion === (check.wordingVersion ?? "1"),
+            )
+            .map(({ file }, index) => (
+              <Link
+                key={index}
+                render={<button type="button" />}
+                onClick={() => {
+                  const href = URL.createObjectURL(file);
+                  const link = document.createElement("a");
+                  link.href = href;
+                  link.download = file.name;
+                  link.click();
+                  setTimeout(() => {
+                    URL.revokeObjectURL(href);
+                  }, 1000);
+                }}
+              >
+                {file.name}
+              </Link>
+            ))}
+          {proofLink}
+          {!!check.history?.length && (
+            <Link
+              variant="ink"
+              render={<button type="button" />}
+              aria-expanded={earlier}
+              className={css.earlierTrigger}
+              onClick={onEarlier}
+            >
+              {t("web.goals.checksTab.earlierFindings")}{" "}
+              <Icon icon={ChevronDown} />
+            </Link>
+          )}
+        </div>
+        {action}
+      </div>
+      {earlier && (
+        <ul className={css.history}>
+          {check.history?.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+export function openedCheck<T extends GoalCheck>(
+  checks: readonly T[],
+  openCheck: string | undefined,
+  phone: boolean,
+) {
+  return phone ? checks.find(({ id }) => id === openCheck) : undefined;
+}
+
+/** Returns focus to a check's phone row when the check's page closes. */
+export function useCheckRowFocus(opened: string | undefined) {
+  const list = useRef<HTMLElement>(null);
+  const last = useRef<string>(undefined);
+  useEffect(() => {
+    if (opened !== undefined) last.current = opened;
+    else if (last.current !== undefined) {
+      list.current
+        ?.querySelector<HTMLElement>(
+          `[data-check-row="${CSS.escape(last.current)}"]`,
+        )
+        ?.focus();
+      last.current = undefined;
+    }
+  }, [opened]);
+  return list;
+}
+
+export function CheckSubView({
+  check,
+  terms,
+  headingLevel,
+  onBack,
+  onCheck,
+}: {
+  check: GoalCheck;
+  /** A target kept as words only, with no readings to draw. */
+  terms?: string;
+  headingLevel: 1 | 3;
+  onBack: () => void;
+  onCheck?: (id: string) => void;
+}) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const [earlier, setEarlier] = useState(false);
+  const { finding } = checkWords(t, check);
+  // A new check keeps its proof where the finding goes until someone records one.
+  const findingIsProof =
+    (check.state === "unchecked" || check.state === "proposed") &&
+    !check.proof &&
+    !check.proofWords &&
+    check.defaultFinding !== "not_checked_yet";
+  const proof = check.proof ? (
+    <Link href={check.proof.href}>{check.proof.label}</Link>
+  ) : (
+    check.proofWords || (findingIsProof ? finding : "") || undefined
+  );
+  return (
+    <CheckPage
+      headingLevel={headingLevel}
+      onBack={onBack}
+      state={check.state === "claimed" ? "says" : check.state}
+      title={check.title}
+      line={checkLine(t, formats, check)}
+      number={check.number}
+      proof={proof}
+      action={
+        check.canCheck &&
+        onCheck && (
+          <Button
+            variant="primary"
+            size="touch"
+            onClick={() => {
+              onCheck(check.id);
+            }}
+          >
+            {t("web.goals.checksTab.checkThis")}
+          </Button>
+        )
+      }
+    >
+      <CheckAuthor check={check} />
+      <div className={css.pageEvidence}>
+        {terms && <p dir="auto">{terms}</p>}
+        <CheckEvidence
+          check={check}
+          finding={findingIsProof ? undefined : finding}
+          earlier={earlier}
+          onEarlier={() => {
+            setEarlier(!earlier);
+          }}
+          phone
+        />
+      </div>
+    </CheckPage>
+  );
+}
+
 function CheckRow({
   check,
   expanded,
@@ -89,19 +369,7 @@ function CheckRow({
       : check.state === "passed"
         ? "passed"
         : "unchecked";
-  const usesDefault = check.state === "unchecked" || check.state === "proposed";
-  const finding =
-    usesDefault && check.defaultFinding && !check.finding
-      ? t(
-          check.defaultFinding === "not_checked_yet"
-            ? "web.goals.checksTab.notCheckedYetDetail"
-            : "web.goals.checksTab.defaultFinding",
-        )
-      : check.finding;
-  const summary =
-    usesDefault && check.defaultSummary && !check.summary
-      ? t("web.goals.checksTab.notCheckedYet")
-      : check.summary;
+  const { finding, summary } = checkWords(t, check);
   return (
     <li className={css.item}>
       <button
@@ -151,71 +419,29 @@ function CheckRow({
       </button>
       <div id={id} className={css.evidence} hidden={!expanded}>
         {expanded && (
-          <>
-            <p>{finding}</p>
-            {by?.kind === "channel" && (
-              <p>
-                <ProvenanceLine segments={[by]} />
-              </p>
-            )}
-            {check.evidence?.map((evidence, index) => (
-              <p key={index}>{evidence}</p>
-            ))}
-            {check.target && <TargetReadings {...check.target} />}
-            <div
-              className={css.evidenceActions}
-              data-phone={phone || undefined}
-            >
-              <div className={css.evidenceLinks}>
-                {check.attachments
-                  ?.filter(
-                    ({ wordingVersion }) =>
-                      wordingVersion === (check.wordingVersion ?? "1"),
-                  )
-                  .map(({ file }, index) => (
-                    <Link
-                      key={index}
-                      render={<button type="button" />}
-                      onClick={() => {
-                        const href = URL.createObjectURL(file);
-                        const link = document.createElement("a");
-                        link.href = href;
-                        link.download = file.name;
-                        link.click();
-                        setTimeout(() => {
-                          URL.revokeObjectURL(href);
-                        }, 1000);
-                      }}
-                    >
-                      {file.name}
-                    </Link>
-                  ))}
-                {(proofHref || check.proof) && (
-                  <Link
-                    href={proofHref ?? check.proof?.href}
-                    title={check.proof?.label}
-                  >
-                    {proofHref && proofHref === check.proof?.href
-                      ? check.proof.label
-                      : t("web.goals.checksTab.seeProof")}
-                  </Link>
-                )}
-                {!!check.history?.length && (
-                  <Link
-                    variant="ink"
-                    render={<button type="button" />}
-                    aria-expanded={earlier}
-                    className={css.earlierTrigger}
-                    onClick={() => {
-                      setEarlier(!earlier);
-                    }}
-                  >
-                    {t("web.goals.checksTab.earlierFindings")}{" "}
-                    <Icon icon={ChevronDown} />
-                  </Link>
-                )}
-              </div>
-              {check.canCheck && onCheck && (
+          <CheckEvidence
+            check={check}
+            finding={finding}
+            earlier={earlier}
+            onEarlier={() => {
+              setEarlier(!earlier);
+            }}
+            phone={phone}
+            proofLink={
+              (proofHref || check.proof) && (
+                <Link
+                  href={proofHref ?? check.proof?.href}
+                  title={check.proof?.label}
+                >
+                  {proofHref && proofHref === check.proof?.href
+                    ? check.proof.label
+                    : t("web.goals.checksTab.seeProof")}
+                </Link>
+              )
+            }
+            action={
+              check.canCheck &&
+              onCheck && (
                 <Button
                   className={css.checkAction}
                   size={phone ? "touch" : "lg"}
@@ -223,16 +449,9 @@ function CheckRow({
                 >
                   {t("web.goals.checksTab.checkThis")}
                 </Button>
-              )}
-            </div>
-            {earlier && (
-              <ul className={css.history}>
-                {check.history?.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            )}
-          </>
+              )
+            }
+          />
         )}
       </div>
     </li>
@@ -261,9 +480,10 @@ export function ChecksTab({
   appearance,
 }: ChecksTabProps) {
   const t = useTranslations();
+  const formats = useFormats();
   const left = remainingChecks(checks);
   const passed = checks.filter(({ state }) => state === "passed");
-  const row = (check: GoalCheck) => (
+  const computerRow = (check: GoalCheck) => (
     <CheckRow
       key={check.id}
       check={check}
@@ -283,7 +503,22 @@ export function ChecksTab({
       proofHref={evidenceHref?.(check)}
     />
   );
-  if (evidenceHref) return <ul className={css.rows}>{checks.map(row)}</ul>;
+  if (evidenceHref)
+    return <ul className={css.rows}>{checks.map(computerRow)}</ul>;
+  const phoneRow = (check: GoalCheck) => (
+    <li key={check.id}>
+      <CheckListRow
+        data-check-row={check.id}
+        state={check.state === "claimed" ? "says" : check.state}
+        title={check.title}
+        line={checkLine(t, formats, check)}
+        onClick={() => {
+          onOpenCheck(check.id);
+        }}
+      />
+    </li>
+  );
+  const row = phone ? phoneRow : computerRow;
   return (
     <ul className={css.rows}>
       {left.map(row)}
