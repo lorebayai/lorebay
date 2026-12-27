@@ -102,10 +102,11 @@ export interface CommentSend {
 
 export interface CommentThreadComposerProps {
   replyTo: CommentRoot | undefined;
-  onSend: (
+  onSend?: (
     text: string,
     metadata?: Omit<CommentSend, "text" | "replyToId">,
   ) => void | Promise<void>;
+  readOnlyReason?: string;
   onCancelReply: () => void;
   focusRef: (element: HTMLElement | null) => void;
 }
@@ -214,14 +215,18 @@ function CommentEditor({
   comment,
   members,
   phone,
+  blocked,
   onSave,
   onCancel,
+  onDirtyChange,
 }: {
   comment: CommentMessage;
   members: readonly CommentComposerMember[];
   phone: boolean;
-  onSave: (submission: CommentComposerSubmission) => Promise<void>;
+  blocked?: string;
+  onSave?: (submission: CommentComposerSubmission) => Promise<void>;
   onCancel: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const t = useTranslations();
   const [draft, setDraft] = useState<CommentComposerDraft>(() => ({
@@ -238,6 +243,15 @@ function CommentEditor({
     editor.focus({ preventScroll: true });
     editor.setSelectionRange(editor.value.length, editor.value.length);
   }, []);
+  useLayoutEffect(() => {
+    onDirtyChange(draft.text !== comment.text);
+  }, [comment.text, draft.text, onDirtyChange]);
+  useLayoutEffect(
+    () => () => {
+      onDirtyChange(false);
+    },
+    [onDirtyChange],
+  );
 
   return (
     <ComposerForm
@@ -252,7 +266,8 @@ function CommentEditor({
       )}
       onDraftChange={setDraft}
       textareaRef={setField}
-      onSend={onSave}
+      blocked={blocked}
+      onSend={blocked === undefined ? onSave : undefined}
       onCancelEdit={onCancel}
     />
   );
@@ -345,6 +360,9 @@ interface CommentItemProps {
   mentions: RegExp | undefined;
   onReply?: () => void;
   onEdit?: (submission: CommentComposerSubmission) => Promise<void>;
+  editBlocked?: string;
+  onEditDirtyChange: (dirty: boolean) => void;
+  onRequestCancelEdit: (close: () => void) => void;
   onStartEdit: () => void;
   onCloseEdit: () => void;
   onDelete?: (trigger: HTMLElement) => void;
@@ -411,6 +429,9 @@ function CommentItem({
   mentions,
   onReply,
   onEdit,
+  editBlocked,
+  onEditDirtyChange,
+  onRequestCancelEdit,
   onStartEdit,
   onCloseEdit,
   onDelete,
@@ -529,16 +550,24 @@ function CommentItem({
         </div>
         {comment.deleted ? (
           <p className={styles.notice}>{t("ui.comments.thread.deleted")}</p>
-        ) : live && editing && onEdit ? (
+        ) : live && editing ? (
           <CommentEditor
             comment={comment}
             members={members}
             phone={phone}
-            onSave={async (submission) => {
-              await onEdit(submission);
-              closeEditor();
+            blocked={onEdit ? undefined : editBlocked}
+            onSave={
+              onEdit
+                ? async (submission) => {
+                    await onEdit(submission);
+                    closeEditor();
+                  }
+                : undefined
+            }
+            onCancel={() => {
+              onRequestCancelEdit(closeEditor);
             }}
-            onCancel={closeEditor}
+            onDirtyChange={onEditDirtyChange}
           />
         ) : (
           <>
@@ -662,6 +691,17 @@ export function CommentThread({
   const onEdit = readOnlyReason ? undefined : editComment;
   const onDelete = readOnlyReason ? undefined : deleteComment;
   const [editingId, setEditingId] = useState(defaultEditingId);
+  const [pendingDiscard, setPendingDiscard] = useState<
+    { kind: "close"; close: () => void } | { kind: "switch"; id: string }
+  >();
+  const [builtInDraft, setBuiltInDraft] = useState<CommentComposerDraft>({
+    text: "",
+    mentions: [],
+  });
+  const editingDirtyRef = useRef(false);
+  const setEditingDirty = useCallback((dirty: boolean) => {
+    editingDirtyRef.current = dirty;
+  }, []);
   const [replyToId, setReplyToId] = useState<string>();
   const [openReplies, setOpenReplies] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -681,15 +721,12 @@ export function CommentThread({
       id === replyToId && !deleted && !removedText,
   );
   const all = comments.flatMap((root) => [root, ...(root.replies ?? [])]);
-  const editing = Boolean(
-    onEdit &&
-    all.some(
-      (comment) =>
-        comment.id === editingId &&
-        comment.author.id === viewerId &&
-        !comment.deleted &&
-        !comment.removedText,
-    ),
+  const editing = all.some(
+    (comment) =>
+      comment.id === editingId &&
+      comment.author.id === viewerId &&
+      !comment.deleted &&
+      !comment.removedText,
   );
   const phone = variant === "phone";
   const target = decision && all.find(({ id }) => id === decision.id);
@@ -781,6 +818,9 @@ export function CommentThread({
     if (phone && recordLabel && thread) return bindViewport(thread);
   }, [phone, recordLabel]);
   const canCompose = Boolean(onSend && (renderComposer ?? members));
+  const showBuiltInComposer = Boolean(
+    !renderComposer && members && (onSend || builtInDraft.text),
+  );
   const eligible = members ?? noMembers;
   const mentions = useMemo(
     () =>
@@ -837,6 +877,10 @@ export function CommentThread({
       arriving: arrivingId === comment.id,
       highlighted: highlightedCommentId === comment.id,
       onStartEdit() {
+        if (editing && editingId !== comment.id && editingDirtyRef.current) {
+          setPendingDiscard({ kind: "switch", id: comment.id });
+          return;
+        }
         setEditingId(comment.id);
       },
       onCloseEdit() {
@@ -844,6 +888,15 @@ export function CommentThread({
           current === comment.id ? undefined : current,
         );
       },
+      onEditDirtyChange: setEditingDirty,
+      onRequestCancelEdit(close) {
+        if (editingDirtyRef.current) {
+          setPendingDiscard({ kind: "close", close });
+          return;
+        }
+        close();
+      },
+      editBlocked: onEdit ? undefined : (readOnlyReason ?? ""),
       onEdit:
         own && onEdit
           ? async ({ text, ...metadata }) => {
@@ -948,24 +1001,32 @@ export function CommentThread({
   const body = (
     <>
       {stream}
-      {canCompose && renderComposer ? (
+      {renderComposer ? (
         <ComposerSlot
           renderComposer={renderComposer}
           hidden={editing || decisionOpen}
           replyTo={replyTo}
-          onSend={send}
+          onSend={onSend ? send : undefined}
+          readOnlyReason={postingLocked ? readOnlyReason : undefined}
           onCancelReply={cancelReply}
           focusRef={focusRef}
         />
-      ) : canCompose ? (
+      ) : showBuiltInComposer ? (
         <div className={styles.composer} hidden={editing || decisionOpen}>
           <CommentComposer
             members={eligible}
             variant={phone ? "docked" : "inline"}
+            draft={builtInDraft}
+            onDraftChange={setBuiltInDraft}
             replyTo={replyTo?.author.name}
             onCancelReply={cancelReply}
             textareaRef={focusRef}
-            onSend={({ text, ...metadata }) => send(text, metadata)}
+            blocked={onSend ? undefined : (readOnlyReason ?? "")}
+            onSend={
+              onSend
+                ? ({ text, ...metadata }) => send(text, metadata)
+                : undefined
+            }
           />
         </div>
       ) : postingLocked && !decision ? (
@@ -1073,6 +1134,27 @@ export function CommentThread({
             </p>
           )}
         </ConfirmDialog>
+      )}
+      {pendingDiscard && (
+        <ConfirmDialog
+          open
+          presentation={phone ? "sheet" : "dialog"}
+          tone="danger"
+          title={t("ui.comments.thread.discardEditTitle")}
+          description={t("ui.comments.thread.discardEditDescription")}
+          cancelLabel={t("ui.comments.thread.keepEditing")}
+          confirmLabel={t("ui.comments.thread.discardEdit")}
+          onOpenChange={(open) => {
+            if (!open) setPendingDiscard(undefined);
+          }}
+          onConfirm={() => {
+            const action = pendingDiscard;
+            setPendingDiscard(undefined);
+            editingDirtyRef.current = false;
+            if (action.kind === "switch") setEditingId(action.id);
+            else action.close();
+          }}
+        />
       )}
     </>
   );
