@@ -39,6 +39,7 @@ import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { OfferControls } from "./offer-dialog";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
 import { requiresInboxHandoff } from "../../../../api/requests";
@@ -178,6 +179,15 @@ export interface ResultChoice {
 }
 
 export type VoidedVerdict = EarlierVerdict & { mark: string };
+
+export interface ReviewDraft {
+  /** Names the review these choices were made on; another review starts blank. */
+  key: string;
+  picked: Verdict | null;
+  changes: ReasonFieldValue;
+  decline: ReasonFieldValue;
+  duplicateKey: string;
+}
 
 interface ReadingRequest {
   id: string;
@@ -1002,6 +1012,9 @@ export function useTask(
   if (!reviewRequested && reviewBinding) setReviewBinding(undefined);
   else if (reviewRequested && !reviewBinding && canDecideResult && !stale)
     setReviewBinding({ version, revision: liveRevision });
+  // The review sheet remounts when the window crosses a phone width, so its choices live here.
+  const [reviewDraft, setReviewDraft] = useState<ReviewDraft>();
+  if (!reviewRequested && reviewDraft) setReviewDraft(undefined);
   const reviewChanged =
     reviewRequested &&
     reviewBinding !== undefined &&
@@ -1628,6 +1641,8 @@ export function useTask(
     reviewKey,
     reviewVersion: reviewBinding?.version ?? version,
     reviewRevision: reviewBinding?.revision,
+    reviewDraft,
+    setReviewDraft,
     reviewChanged,
     reviewLatest,
     currentVerdict,

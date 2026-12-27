@@ -25,6 +25,7 @@ const IGNORED: &[&str] = &[
     "export.created",
     "file.bytes_freed",
     "file.linked",
+    "file.removed",
     "file.store_ended",
     "file.uploaded",
     "file.version_deleted",
