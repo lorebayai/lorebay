@@ -248,6 +248,7 @@ impl DeliveryWorker {
             }
             let context = RenderContext {
                 comment: digest_comment(facts, limit),
+                decision: facts.decision.clone(),
                 space_paths: row_paths(&space_paths, &update, facts),
                 names: digest_names(&update, facts, kept.get(&update.row.event_id), limit),
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
