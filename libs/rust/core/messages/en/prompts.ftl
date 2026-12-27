@@ -12,7 +12,12 @@ join-prompt-connect-step-codex =
     ```url
     { $address }
     ```
-    Save and select Restart (Restart extension in the IDE). Select Authenticate and sign in when your browser opens. Then start a new chat in Codex and paste the message above.
+    Save and select Restart (Restart extension in the IDE). Select Authenticate and sign in when your browser opens.
+    If you use Codex only in a terminal, run this instead:
+    ```bash
+    { $command }
+    ```
+    Then start a new chat in Codex and paste the message above.
 join-prompt-connect-step-antigravity =
     This replaces any other organization in Lorebay that agy is connected to. This step installs no program. Run it in a terminal:
     ```bash

@@ -224,7 +224,8 @@ pub(crate) fn connect_step(
         "codex" => message!(
             messages,
             "join-prompt-connect-step-codex",
-            address = Value::Text(address.to_owned())
+            address = Value::Text(address.to_owned()),
+            command = Value::Text(add_codex(address))
         )
         .english(),
         "antigravity" => message!(

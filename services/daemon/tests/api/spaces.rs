@@ -1314,9 +1314,8 @@ fn assert_connect_message(tool: &str, answer: &Value) {
     if tool == "codex" {
         assert!(message.contains("codex mcp list"), "{message}");
         assert!(step.contains("MCP servers"), "{step}");
-    } else {
-        assert!(step.contains(&add), "{step}");
     }
+    assert!(step.contains(&add), "{step}");
     // Connecting installs no program and asks for no setting.
     for install in ["plugin install", "plugin add", "plugin marketplace"] {
         assert!(!message.contains(install), "{message}");
