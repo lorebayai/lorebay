@@ -69,12 +69,14 @@ export function SpacePageLoading({
   phone,
   showTitle = true,
   headingLevel = 1,
+  column = "wide",
 }: {
   page: string;
   release: 0 | 1;
   phone: boolean;
   showTitle?: boolean;
   headingLevel?: 1 | 2;
+  column?: "wide" | "library";
 }) {
   const t = useTranslations();
   const knownHeadingKey = Object.hasOwn(headingKeys, page)
@@ -90,7 +92,7 @@ export function SpacePageLoading({
       data-page={page}
       data-inline={!showTitle || undefined}
       data-page-column={
-        showTitle && page === "knowledge-entry" ? "wide" : undefined
+        showTitle && page === "knowledge-entry" ? column : undefined
       }
       data-phone={phone || undefined}
       role="status"
