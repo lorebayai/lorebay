@@ -65,11 +65,11 @@ pub async fn relay_copy_say(
 
 fn relay_filter(operation: WriteOperation, id: Uuid) -> Option<Condition> {
     use WriteOperation::{
-        AcceptTask, AnswerRequest, ApprovePersonRequest, ConfirmGoal, DeclineRequest, DeclineTask,
-        NotYetGoal, RejectPersonRequest, ReturnTask,
+        AcceptTask, AnswerRequest, ApprovePersonRequest, ApproveRequest, ConfirmGoal,
+        DeclineRequest, DeclineTask, NotYetGoal, RejectPersonRequest, ReturnTask,
     };
     let filter = match operation {
-        AnswerRequest | DeclineRequest => {
+        AnswerRequest | ApproveRequest | DeclineRequest => {
             let decision = Query::select()
                 .column(request::Column::DecisionId)
                 .from(request::Entity)
