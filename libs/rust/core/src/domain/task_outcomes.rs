@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_database::cursor_timestamp;
 use lorebay_messages::Catalogs;
@@ -196,7 +198,7 @@ pub async fn list_task_outcomes(
                     want as u64,
                 )
                 .await?;
-                batch.sort_by(|left, right| right.position().cmp(&left.position()));
+                batch.sort_by_key(|left| Reverse(left.position()));
                 batch.truncate(want);
                 let exhausted = batch.len() < want;
                 position = batch.last().map(Candidate::position);

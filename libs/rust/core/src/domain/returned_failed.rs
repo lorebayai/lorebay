@@ -333,6 +333,8 @@ fn live_record(column: impl ColumnTrait) -> Expr {
     ))
 }
 
+pub(super) type PolicyRecord = (Option<Uuid>, Option<(Uuid, Uuid)>);
+
 pub(super) struct Readable {
     goals: HashSet<Uuid>,
     tasks: HashSet<Uuid>,
@@ -345,7 +347,7 @@ impl Readable {
         tx: &DatabaseTransaction,
         (tenant, space): (Uuid, Uuid),
         (state, caller): (&LibraryState, &Caller),
-        records: &[(Option<Uuid>, Option<(Uuid, Uuid)>)],
+        records: &[PolicyRecord],
     ) -> Result<Self, AgentFileError> {
         let (goal_ids, task_ids) = policy_records((tenant, space), records);
         let policy = state.caller_policy();
@@ -441,7 +443,7 @@ async fn counts(
 
 fn policy_records(
     (tenant, space): (Uuid, Uuid),
-    rows: &[(Option<Uuid>, Option<(Uuid, Uuid)>)],
+    rows: &[PolicyRecord],
 ) -> (Vec<ReadRecord>, Vec<ReadRecord>) {
     let record = |id, target_id| ReadRecord {
         tenant_id: tenant,
