@@ -976,6 +976,7 @@ export function TaskClient({
         onTest={allowCheck ? review.onTest : undefined}
       />
       <FocusedRequestClient
+        key={focusedRequest?.id}
         variant="drawer"
         model={focusedRequest}
         closed={space.closed}

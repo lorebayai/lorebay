@@ -64,6 +64,13 @@ export interface ReviewSheetBodyProps {
   hiddenText?: number;
   currentTaskKey?: string;
   checks?: ReviewChecks;
+  checkDrafts?: readonly {
+    key: string;
+    itemId: string;
+    itemTitle: string;
+    words: string;
+  }[];
+  onDiscardCheckDraft?: (key: string) => void;
   stale?: ReviewStale;
   pending?: boolean;
   readOnly?: boolean;
@@ -97,6 +104,8 @@ export function ReviewSheetBody({
   hiddenText = 0,
   currentTaskKey,
   checks,
+  checkDrafts,
+  onDiscardCheckDraft,
   stale,
   pending = false,
   readOnly = false,
@@ -117,7 +126,9 @@ export function ReviewSheetBody({
   const formId = useId();
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
-  const hasDraft = Boolean(changeValue.text.trim() || duplicateKey.trim());
+  const hasDraft = Boolean(
+    changeValue.text.trim() || duplicateKey.trim() || checkDrafts?.length,
+  );
   const locked = readOnly || staleShown;
   const picked = locked
     ? pickedState
@@ -316,6 +327,21 @@ export function ReviewSheetBody({
               phone={phone}
             />
           )}
+        {checkDrafts?.map(({ key, itemId, itemTitle, words }) => (
+          <UnsentWords
+            key={key}
+            title={`${itemId} · ${itemTitle}`}
+            words={words}
+            phone={phone}
+            onDismiss={
+              onDiscardCheckDraft
+                ? () => {
+                    onDiscardCheckDraft(key);
+                  }
+                : undefined
+            }
+          />
+        ))}
         {checksLine}
         {!mayAccept && (
           <p className={css.authority}>
@@ -554,6 +580,10 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         }
       : undefined;
   const stale = view.reviewReadOnly ? undefined : reviewStale(t, view);
+  const boundDrafts =
+    !checks || view.version !== view.latestVersion || Boolean(stale)
+      ? view.readOnlyCheckDrafts.filter((draft) => draft.version === version)
+      : [];
   const body = (
     <ReviewSheetBody
       key={`${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`}
@@ -567,6 +597,10 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       hiddenText={hiddenTextCount(view)}
       currentTaskKey={view.scene.key}
       checks={checks}
+      checkDrafts={boundDrafts}
+      onDiscardCheckDraft={(key) => {
+        view.discardCheckDraft(key);
+      }}
       stale={stale}
       pending={view.pendingVerdict}
       readOnly={view.reviewReadOnly}

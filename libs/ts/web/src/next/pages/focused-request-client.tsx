@@ -225,7 +225,10 @@ export function FocusedRequestClient({
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
-  const [refusedDecline, setRefusedDecline] = useState<string>();
+  const [refusedDecline, setRefusedDecline] = useState<{
+    requestId: string;
+    words: string;
+  }>();
   const failedDecline =
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
@@ -338,9 +341,11 @@ export function FocusedRequestClient({
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     if (closed) return;
+    const sentId = currentModel.id;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
+    if (intent.kind === "decline_knowledge") setRefusedDecline(undefined);
     try {
       const result = await networkResult(() =>
         sendDecision(currentModel.writeTarget, intent, idempotencyKey),
@@ -360,12 +365,8 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
-        if (
-          intent.kind === "decline_knowledge" &&
-          intent.text?.trim() &&
-          result.code === "request.already_withdrawn"
-        )
-          setRefusedDecline(intent.text);
+        if (intent.kind === "decline_knowledge" && intent.text?.trim())
+          setRefusedDecline({ requestId: sentId, words: intent.text });
         setErrorCode(result.code);
         setError({
           messageKey: result.messageKey,
@@ -625,9 +626,9 @@ export function FocusedRequestClient({
               }
         }
       />
-    ) : refusedDecline ? (
+    ) : refusedDecline?.requestId === currentModel.id ? (
       <UnsentWords
-        words={refusedDecline}
+        words={refusedDecline.words}
         phone={phone}
         onDismiss={() => {
           setRefusedDecline(undefined);

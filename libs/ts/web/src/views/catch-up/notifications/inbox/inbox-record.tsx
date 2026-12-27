@@ -7,6 +7,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { useState, type ReactNode, type RefObject } from "react";
 import {
   RequestManagementForm,
@@ -511,6 +512,7 @@ export function InboxRecord({
     ? { ...current, review: knowledgeDraft }
     : current;
   const refusal = view.errors?.[id];
+  const unsentDecline = view.unsentDeclines?.[id];
   const knowledgeRefusal =
     detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
       ? refusal
@@ -551,12 +553,27 @@ export function InboxRecord({
         phone={phone}
         offline={view.offline}
         recovery={
-          (knowledgeRefusal || Boolean(writeRetries?.length)) && (
+          (knowledgeRefusal ||
+            unsentDecline ||
+            Boolean(writeRetries?.length)) && (
             <>
               {knowledgeRefusal && (
                 <Notice tone="danger" role="alert">
                   {knowledgeRefusal}
                 </Notice>
+              )}
+              {unsentDecline && (
+                <UnsentWords
+                  words={unsentDecline}
+                  phone={phone}
+                  onDismiss={
+                    view.onDismissUnsentDecline
+                      ? () => {
+                          view.onDismissUnsentDecline?.(id);
+                        }
+                      : undefined
+                  }
+                />
               )}
               <FailedWrites
                 retries={writeRetries}

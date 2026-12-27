@@ -579,6 +579,9 @@ export function InboxClient({
   const [errorRows, setErrors] = useState<Readonly<Record<string, ClientText>>>(
     {},
   );
+  const [unsentDeclines, setUnsentDeclines] = useState<
+    Readonly<Record<string, string>>
+  >({});
   const [readError, setReadError] = useState<ClientText>();
   const [loading, setLoading] = useState(false);
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
@@ -1252,6 +1255,14 @@ export function InboxClient({
           brand: true,
         };
         recordError(row, problem);
+        if (
+          intent.kind === "decision" &&
+          intent.operation === "decline_knowledge"
+        ) {
+          const words = intent.fields.text ?? intent.fields.duplicateKey;
+          if (words?.trim())
+            setUnsentDeclines((previous) => ({ ...previous, [row]: words }));
+        }
         setReceipt({ row, message: problem, refused: true });
         acceptedWrites.current.delete(accepted);
         setFailedWrites((previous) =>
@@ -2469,6 +2480,14 @@ export function InboxClient({
       head={head}
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
+      unsentDeclines={unsentDeclines}
+      onDismissUnsentDecline={(id) => {
+        setUnsentDeclines((previous) =>
+          Object.fromEntries(
+            Object.entries(previous).filter(([entry]) => entry !== id),
+          ),
+        );
+      }}
       focusRetry={retryFocus || undefined}
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}
