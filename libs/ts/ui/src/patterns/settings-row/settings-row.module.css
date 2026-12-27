@@ -278,6 +278,13 @@
   }
 }
 
+/* The value's row takes a tall button's spare height, so the value stays under its label. */
+@container settings-row (width > 280px) and (width > 17rem) and (width <= 440px) {
+  .row:is([data-variant="columns"], [data-variant="profile"]) .content {
+    grid-template-rows: auto 1fr;
+  }
+}
+
 @container settings-row (width > 560px) {
   .row[data-variant="columns"] .content {
     grid-template-columns:
