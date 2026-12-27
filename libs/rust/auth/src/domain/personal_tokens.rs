@@ -68,11 +68,22 @@ pub(crate) enum PersonalTokenError {
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
     #[error(transparent)]
-    SpaceWrite(#[from] SpaceError),
-    #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("You can only read here, so your token can only read.")]
     ViewerReadOnly,
+}
+
+impl From<SpaceError> for PersonalTokenError {
+    fn from(error: SpaceError) -> Self {
+        match error {
+            SpaceError::Access(error) => Self::Space(error),
+            SpaceError::Caller(error) => Self::Caller(error),
+            SpaceError::Database(error) => Self::Database(error),
+            SpaceError::Tenant(error) => Self::Tenant(error),
+            SpaceError::Internal(error) => Self::Internal(error),
+            other => Self::Internal(other.into()),
+        }
+    }
 }
 
 pub(crate) async fn create(

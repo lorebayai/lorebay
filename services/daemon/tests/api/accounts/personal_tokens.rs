@@ -624,6 +624,20 @@ async fn personal_token_cannot_click_an_approval() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn create_token_refuses_unknown_space_with_not_found() {
+    let (server, browser) = fresh().await;
+    let response = make(
+        &server,
+        &browser,
+        json!({"name":"bad-space","space":"no-such-space"}),
+        &Uuid::now_v7().to_string(),
+    )
+    .await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
 async fn assert_security_hidden(server: &Server, token: &Value, notice: &Value) {
     let path = namespace_path("/inbox");
     let page = list_page(server, token, &path, &[]).await;
