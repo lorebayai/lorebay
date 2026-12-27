@@ -516,6 +516,7 @@
   }
 }
 
-.content[data-presentation="sheet"] .footer[data-actions] :is(button, a) {
+.content[data-presentation="sheet"] .footer[data-actions] :is(button, a),
+.footer[data-sheet][data-actions] :is(button, a) {
   min-block-size: var(--space-2xl);
 }
