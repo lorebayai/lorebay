@@ -31,7 +31,7 @@ export function knowledgeReceiptValues({
 
 export function knowledgeReceipt(t: Translate, counts: DecisionCounts) {
   return t(
-    "web.knowledge.focusedReview.receipt",
+    "web.knowledgeReview.focusedReview.receipt",
     knowledgeReceiptValues(counts),
   );
 }
