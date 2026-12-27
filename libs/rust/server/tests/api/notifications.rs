@@ -1422,6 +1422,51 @@ async fn read_decisions_hides_deleted_task_title_and_removed_decider() -> Result
     Ok(())
 }
 
+#[tokio::test]
+async fn read_decisions_hides_unreadable_task_title() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    fixture.config.bases.web = Some("http://localhost:8080".parse()?);
+    let (builder, received) = capture_auth(users_file_builder(fixture.config.clone()));
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let (public, auth) = (public.context("no public listener")?, received.recv()?);
+    let (alice, bob) = (
+        browser_session(internal, "alice").await,
+        browser_session(internal, "bob").await,
+    );
+    let (_, _, ev_id) =
+        seed_answered_task_question((public, internal), &auth, &alice, &bob).await?;
+    let policy = ConfigurableReadPolicy::new(
+        "get_task",
+        "test.task_read",
+        "Task read refused.",
+        Vec::new(),
+    );
+    policy.refuse_reads.store(true, Ordering::SeqCst);
+    let caller = session_caller(&auth, &bob, "team").await?;
+    let tx = begin_read(auth.database.connection()).await?;
+    let reads = read_decisions_in(
+        &tx,
+        &caller,
+        &policy,
+        &"http://localhost:8080".parse()?,
+        &[ev_id],
+    )
+    .await?;
+    tx.rollback().await?;
+    let read = reads.get(&ev_id).context("missing decision read")?;
+    ensure!(
+        read.target_key.as_deref() == Some("T-1") && read.target_title.is_none(),
+        "{read:?}"
+    );
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
 async fn seed_answered_task_question(
     (public, internal): (SocketAddr, SocketAddr),
     auth: &AuthState,
@@ -1431,8 +1476,22 @@ async fn seed_answered_task_question(
     let (agent, space) = agent_in_space((public, internal), alice, "Team").await?;
     let spaces = "/v1/namespaces/team/spaces";
     let members = format!("{spaces}/team/members");
-    json_call(internal, ("POST", &members), alice, json!({"person":"bob","role":"contributor"}), 201).await;
-    let people = json_call(internal, ("GET", "/v1/namespaces/team/people"), alice, Value::Null, 200).await;
+    json_call(
+        internal,
+        ("POST", &members),
+        alice,
+        json!({"person":"bob","role":"contributor"}),
+        201,
+    )
+    .await;
+    let people = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/people"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
     let alice_pid: Uuid = people["items"]
         .as_array()
         .into_iter()
@@ -1442,14 +1501,46 @@ async fn seed_answered_task_question(
         .as_str()
         .context("alice id")?
         .parse()?;
-    let task = tool(public, &agent, "start_task", json!({"space_id":space,"title":"Secret deleted title"})).await?;
+    let task = tool(
+        public,
+        &agent,
+        "start_task",
+        json!({"space_id":space,"title":"Secret deleted title"}),
+    )
+    .await?;
     let ask = json!({"to":alice_pid,"question":"When?","options":[],"task_id":task["task_id"]});
-    let asked = json_call(internal, ("POST", &format!("{spaces}/team/requests/ask")), bob, ask, 201).await;
+    let asked = json_call(
+        internal,
+        ("POST", &format!("{spaces}/team/requests/ask")),
+        bob,
+        ask,
+        201,
+    )
+    .await;
     let req_id = asked["id"].as_str().context("req id")?;
-    json_call(internal, ("POST", &format!("{spaces}/team/requests/{req_id}/answer")), alice, json!({"text":"Final answer"}), 200).await;
+    json_call(
+        internal,
+        ("POST", &format!("{spaces}/team/requests/{req_id}/answer")),
+        alice,
+        json!({"text":"Final answer"}),
+        200,
+    )
+    .await;
     let conn = auth.database.connection();
-    let task_id: Uuid = col(&conn.query_one(&qeq("space_task", "id", "number", 1_i64)).await?.context("missing task")?, 0)?;
-    let ev_id: Uuid = col(&conn.query_one(&qeq("event", "id", "kind", "request.resolved")).await?.context("missing event")?, 0)?;
+    let task_id: Uuid = col(
+        &conn
+            .query_one(&qeq("space_task", "id", "number", 1_i64))
+            .await?
+            .context("missing task")?,
+        0,
+    )?;
+    let ev_id: Uuid = col(
+        &conn
+            .query_one(&qeq("event", "id", "kind", "request.resolved"))
+            .await?
+            .context("missing event")?,
+        0,
+    )?;
     Ok((task_id, alice_pid, ev_id))
 }
 
