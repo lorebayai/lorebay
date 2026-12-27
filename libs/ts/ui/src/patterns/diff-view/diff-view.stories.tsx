@@ -320,7 +320,9 @@ const source = "<!-- Finance reviews this at month end. -->";
 export const MarkdownSource: Story = {
   ...reviewBody("", source),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText(source, { exact: false })).toBeVisible();
+    await expect(
+      canvas.getByRole("region", { name: "Markdown source" }),
+    ).toHaveTextContent(source);
     await expect(canvas.queryByText("No changes")).toBeNull();
   },
 };
@@ -328,6 +330,11 @@ export const MarkdownSource: Story = {
 export const LongAddressPhone: Story = {
   ...reviewBody(handbook(reviewAddresses.old), handbook(reviewAddresses.long)),
   globals: Phone.globals,
+  play: async ({ canvasElement }) => {
+    const address = canvasElement.querySelector('ins bdi[dir="ltr"]');
+    await expect(address).toHaveTextContent(reviewAddresses.long);
+    await expect(address?.getClientRects().length).toBeGreaterThan(1);
+  },
 };
 
 export const RightToLeftAddress: Story = {
