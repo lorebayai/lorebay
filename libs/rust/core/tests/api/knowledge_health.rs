@@ -840,3 +840,40 @@ async fn assert_key_folder_emphasis_and_bold_image(
     assert_flag_state(&report, &setup.id, false);
     assert_flag_state(&report, &bold_img.id, true);
 }
+
+#[tokio::test]
+async fn bold_short_link_and_reference_definition_title_stay_accurate() {
+    with_sqlite(async |fixture, _| assert_bold_short_and_ref_def(fixture).await).await;
+    with_postgres(assert_bold_short_and_ref_def).await;
+}
+
+async fn assert_bold_short_and_ref_def(fixture: &Fixture) {
+    fixture.space().await;
+    let target = seed_entry(&fixture.state, &fixture.person, "guides/bold-target", "T").await;
+    let short_url = target.short_link.clone().unwrap();
+    let bold_source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "bold-link",
+        &format!("**{short_url}**"),
+    )
+    .await;
+    let ref_source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "ref-def",
+        &format!("![diagram][fig]\n\n[fig]: /diagram.png \"Run `open {short_url}`\""),
+    )
+    .await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    assert_flag_state(&report, &target.id, false);
+    for id in [&bold_source.id, &ref_source.id] {
+        let item = report.page.items.iter().find(|i| i.id == *id).unwrap();
+        assert!(!has_flag(&item.flags, KnowledgeFlagCode::BrokenLink));
+    }
+}

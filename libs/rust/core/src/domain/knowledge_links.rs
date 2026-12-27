@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use lorebay_types::{ParsedAddress, ParsedLink, Reference, parse_link_on_server};
 use percent_encoding::percent_decode_str;
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use sea_orm::DatabaseTransaction;
 use url::Url;
 use uuid::Uuid;
@@ -135,30 +135,33 @@ pub(super) fn extract_links(body: &str, web_base: Option<&Url>) -> Vec<LinkTarge
             found.push(target);
         }
     };
-    let excluded = collect_excluded_ranges(body, web_base, &mut push);
+    let (excluded, style_spans) = collect_excluded_and_styles(body, web_base, &mut push);
     if let Some(base) = web_base {
         let mut pos = 0_usize;
         for range in excluded {
             if range.start > pos {
-                scan_plain_text_for_urls(&body[pos..range.start], base, &mut push);
+                scan_plain_text_for_urls((body, pos, range.start), &style_spans, base, &mut push);
             }
             pos = pos.max(range.end);
         }
         if pos < body.len() {
-            scan_plain_text_for_urls(&body[pos..], base, &mut push);
+            scan_plain_text_for_urls((body, pos, body.len()), &style_spans, base, &mut push);
         }
     }
     found
 }
 
-fn collect_excluded_ranges(
+fn collect_excluded_and_styles(
     body: &str,
     web_base: Option<&Url>,
     push: &mut impl FnMut(LinkTarget),
-) -> Vec<Range<usize>> {
+) -> (Vec<Range<usize>>, Vec<(usize, usize)>) {
     let mut excluded: Vec<Range<usize>> = Vec::new();
+    let mut style_spans: Vec<(usize, usize)> = Vec::new();
     let mut in_image = 0_usize;
-    for (event, range) in Parser::new(body).into_offset_iter() {
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
+    let mut iter = Parser::new_ext(body, options).into_offset_iter();
+    for (event, range) in iter.by_ref() {
         match event {
             Event::Start(Tag::Link { dest_url, .. }) => {
                 excluded.push(range);
@@ -173,6 +176,11 @@ fn collect_excluded_ranges(
                 in_image += 1;
             }
             Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
+            Event::Start(ref tag @ (Tag::Emphasis | Tag::Strong | Tag::Strikethrough)) => {
+                if let Some(content_end) = style_content_end(body, &range, tag) {
+                    style_spans.push((range.start, content_end));
+                }
+            }
             Event::Start(Tag::CodeBlock(_))
             | Event::Code(_)
             | Event::Html(_)
@@ -180,7 +188,28 @@ fn collect_excluded_ranges(
             _ => {}
         }
     }
-    merge_ranges(excluded)
+    excluded.extend(
+        iter.reference_definitions()
+            .iter()
+            .map(|(_, def)| def.span.clone()),
+    );
+    (merge_ranges(excluded), style_spans)
+}
+
+fn style_content_end(body: &str, range: &Range<usize>, tag: &Tag<'_>) -> Option<usize> {
+    let width = match tag {
+        Tag::Emphasis => 1,
+        Tag::Strong => 2,
+        Tag::Strikethrough => {
+            if body[range.start..range.end].starts_with("~~") {
+                2
+            } else {
+                1
+            }
+        }
+        _ => return None,
+    };
+    (range.end >= range.start + 2 * width).then_some(range.end - width)
 }
 
 fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
@@ -291,18 +320,30 @@ fn address_target(address: ParsedAddress) -> Option<LinkTarget> {
     })
 }
 
-fn scan_plain_text_for_urls(text: &str, web_base: &Url, push: &mut impl FnMut(LinkTarget)) {
-    let mut rest = text;
-    while !rest.is_empty() {
-        if let Some(url) = match_bare_url(rest) {
+fn scan_plain_text_for_urls(
+    (body, start, end): (&str, usize, usize),
+    style_spans: &[(usize, usize)],
+    web_base: &Url,
+    push: &mut impl FnMut(LinkTarget),
+) {
+    let mut pos = start;
+    while pos < end {
+        let limit = style_spans
+            .iter()
+            .filter(|(s, e)| *s < pos && pos < *e)
+            .map(|(_, e)| *e)
+            .min()
+            .unwrap_or(end)
+            .min(end);
+        if let Some(url) = match_bare_url(&body[pos..limit]) {
             if let Some(target) = classify_url(url, web_base) {
                 push(target);
             }
-            rest = &rest[url.len()..];
+            pos += url.len();
             continue;
         }
-        let step = rest.chars().next().map_or(1, char::len_utf8);
-        rest = &rest[step..];
+        let step = body[pos..end].chars().next().map_or(1, char::len_utf8);
+        pos += step;
     }
 }
 
