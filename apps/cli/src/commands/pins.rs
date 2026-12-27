@@ -2,6 +2,7 @@ use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use url::Url;
 use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key};
@@ -29,9 +30,13 @@ pub(super) async fn run(command: PinCommand, store: &Store, mode: OutputMode) ->
             record,
             version,
         } => {
-            let pin = if is_record_short_link(&record) {
+            let pin = if let Some((kind, raw_query)) = record_short_link(&record) {
                 let space = Space::of_record(store, space.as_deref(), &record, PIN_GROUP).await?;
                 require_pins(&space)?;
+                let query = Url::parse(&format!("http://localhost/?{raw_query}"))
+                    .map(|url| url.query_pairs().into_owned().collect::<Vec<_>>())
+                    .map_err(|_| wrong_kind())?;
+                check_short_query(kind, &query, version)?;
                 PinInput {
                     space,
                     record: Record::Reference(record),
@@ -272,10 +277,7 @@ async fn resolve(
     let (store, address, version) = match link {
         Link::Address(address) => (store.clone(), address, version),
         Link::Short(short) => {
-            let version = records::merge_version(records::version_query(&short.query)?, version)?;
-            if version.is_some() && short.kind != "f" {
-                return Err(wrong_kind());
-            }
+            let version = check_short_query(&short.kind, &short.query, version)?;
             let (store, link) = records::read_short_pin(store, &short, &api).await?;
             if matches!(short.kind.as_str(), "f" | "k") {
                 return short_item_pin(&store, &short, &link, &api, version).await;
@@ -331,12 +333,26 @@ async fn short_item_pin(
     })
 }
 
-fn is_record_short_link(input: &str) -> bool {
+fn check_short_query(
+    kind: &str,
+    query: &[(String, String)],
+    version: Option<i64>,
+) -> Result<Option<i64>> {
+    let version = records::merge_version(records::version_query(query)?, version)?;
+    if version.is_some() && kind != "f" {
+        return Err(wrong_kind());
+    }
+    Ok(version)
+}
+
+fn record_short_link(input: &str) -> Option<(&str, &str)> {
     let path = input.split_once('#').map_or(input, |(path, _)| path);
-    let path = path.split_once('?').map_or(path, |(path, _)| path);
-    path.strip_prefix("/f/")
-        .or_else(|| path.strip_prefix("/k/"))
-        .is_some_and(|token| !token.is_empty() && !token.contains('/'))
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let kind = path
+        .strip_prefix("/f/")
+        .map(|token| ("f", token))
+        .or_else(|| path.strip_prefix("/k/").map(|token| ("k", token)))?;
+    (!kind.1.is_empty() && !kind.1.contains('/')).then_some((kind.0, query))
 }
 
 fn address_record(parts: &[&str], rest: &[&str], query: &[(String, String)]) -> Result<Record> {

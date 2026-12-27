@@ -615,6 +615,68 @@ async fn pins_use_short_link_ids_and_accept_path_only_targets() {
     let saved_space = server.run(&["pin", "add", &rel_entry, "--json"]).await;
     assert_success(&saved_space);
     assert_eq!(body(&saved_space)["pin"]["target"]["id"], entry_id);
+    assert_refused_relative_links(&proxy, &space, (file_tok, entry_tok)).await;
+}
+
+async fn assert_refused_relative_links(
+    proxy: &Proxy,
+    space: &str,
+    (file_tok, entry_tok): (&str, &str),
+) {
+    proxy.requests.lock().await.clear();
+    let compare = format!("/f/{file_tok}?compare=1..2");
+    let bad_ver = format!("/f/{file_tok}?v=0");
+    let conflict = format!("/f/{file_tok}?v=1");
+    let entry_ver = format!("/k/{entry_tok}?v=1");
+    let entry = format!("/k/{entry_tok}");
+    for (args, exit, code) in [
+        (
+            vec!["pin", "add", &compare, "--space", space, "--json"],
+            7,
+            "server.feature_unsupported",
+        ),
+        (
+            vec!["pin", "add", &bad_ver, "--space", space, "--json"],
+            2,
+            "cli.usage",
+        ),
+        (
+            vec![
+                "pin",
+                "add",
+                &conflict,
+                "--version",
+                "2",
+                "--space",
+                space,
+                "--json",
+            ],
+            2,
+            "cli.usage",
+        ),
+        (
+            vec!["pin", "add", &entry_ver, "--space", space, "--json"],
+            2,
+            "cli.usage",
+        ),
+        (
+            vec![
+                "pin",
+                "add",
+                &entry,
+                "--version",
+                "1",
+                "--space",
+                space,
+                "--json",
+            ],
+            2,
+            "cli.usage",
+        ),
+    ] {
+        assert_json_error(&proxy.server.run(&args).await, exit, code);
+    }
+    assert!(pin_writes(proxy).await.is_empty());
 }
 
 async fn assert_short_link_add(
