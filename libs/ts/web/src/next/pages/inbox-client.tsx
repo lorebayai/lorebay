@@ -27,6 +27,7 @@ import { LostAccessBanner } from "../../shell/lost-access-banner";
 import { leaveBackStep } from "../../shell/back-step";
 import {
   requiresInboxHandoff,
+  type InboxFocusRequestDetail,
   type InboxOperation,
   type InboxRequest,
   type NotMe,
@@ -116,8 +117,14 @@ import { refreshErrorCodes } from "./request-decision";
 import { closedRequestNotice } from "./request-projection";
 import {
   clearMemoryDraft,
+  clearMemoryDraftIfMatches,
+  clearMemoryInboxSelectionIfMatches,
   readMemoryDrafts,
+  readMemoryInboxSelection,
   writeMemoryDraft,
+  writeMemoryInboxSelection,
+  type MemoryDraftOwner,
+  type SavedInboxSelection,
 } from "./unsent-draft-memory";
 import { watchReadReturn } from "./use-fresh-read";
 
@@ -177,11 +184,21 @@ type ClientReceipt = Omit<InboxWriteReceipt, "message"> & {
   message: ClientText;
 };
 
+type ClosedInboxRequest = Extract<
+  InboxFocusRequestDetail,
+  { state: "withdrawn" | "stale" }
+>;
+
+function closedAsInboxRequest(row: ClosedInboxRequest): InboxRequest {
+  return { ...row, state: "resolved", resolution: null, decisions: [] };
+}
+
 type SelectedRecord = { position: InboxSelection; source: InboxItem };
 type FocusState = {
   source: InboxItem;
   detail: InboxDetail;
   receivedAt: number;
+  verifiedMissing?: boolean;
 };
 
 function subscribePhone(notify: () => void) {
@@ -513,9 +530,33 @@ export function InboxClient({
     filters,
     matches: true,
   });
+  const inboxOwner = useMemo<MemoryDraftOwner>(
+    () => ({
+      viewer: scope.viewer,
+      namespaceId: scope.namespaceId,
+      slot: "inbox",
+    }),
+    [scope.viewer, scope.namespaceId],
+  );
+  const [initialWritten] = useState(() => readMemoryDrafts(inboxOwner));
+  const [clearedDraftIds, setClearedDraftIds] = useState<string[]>([]);
   const [selection, select] = useState(() =>
     addressedRecord(data, filters.tab, addressed, linked),
   );
+  const [rechecking, setRechecking] = useState<SavedInboxSelection | undefined>(
+    () => {
+      if (addressedRecord(data, filters.tab, addressed, linked))
+        return undefined;
+      const saved = readMemoryInboxSelection(scope.viewer, scope.namespaceId);
+      if (!saved || !initialWritten[saved.id]?.trim()) return undefined;
+      return saved;
+    },
+  );
+  const [recheckError, setRecheckError] = useState<{
+    id: string;
+    detail: ClientText;
+  }>();
+  const [recheckAttempt, setRecheckAttempt] = useState(0);
   const [focus, setFocus] = useState<FocusState>();
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
@@ -591,11 +632,13 @@ export function InboxClient({
   const selected =
     matched ??
     selection?.source ??
-    (windowState.matches
-      ? query.tab === "waiting"
-        ? rows.find((item) => "row" in item && item.row.state === "open")
-        : rows[0]
-      : undefined);
+    (rechecking
+      ? undefined
+      : windowState.matches
+        ? query.tab === "waiting"
+          ? rows.find((item) => "row" in item && item.row.state === "open")
+          : rows[0]
+        : undefined);
   const selectedId = selected ? itemId(selected) : undefined;
   const selectedSpace =
     selected && "row" in selected ? selected.row.space : null;
@@ -621,7 +664,8 @@ export function InboxClient({
       ? focus.detail
       : undefined;
   const confirmedReadable =
-    detail?.kind === "request" || detail?.kind === "closed_request";
+    (!spaceMissingFromDirectory || Boolean(focus?.verifiedMissing)) &&
+    (detail?.kind === "request" || detail?.kind === "closed_request");
   const hideUnverifiedSpace = spaceMissingFromDirectory && !confirmedReadable;
 
   function publishWindow(next: typeof windowState) {
@@ -648,9 +692,91 @@ export function InboxClient({
   });
 
   useEffect(() => {
-    if (!currentWindow || !selected || lostSelectedSpace) return;
+    if (!rechecking || !currentWindow) return;
+    let active = true;
+    void networkResult(() =>
+      focusInbox(scope, {
+        request: { id: rechecking.id, space: rechecking.space },
+      }),
+    ).then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        if (
+          result.value.kind === "closed_request" ||
+          result.value.kind === "request"
+        ) {
+          const row =
+            result.value.kind === "closed_request"
+              ? closedAsInboxRequest(result.value.row)
+              : result.value.row;
+          const source: InboxItem = { row };
+          const rowSpace = row.space;
+          const verifiedMissing = Boolean(
+            rowSpace &&
+            spacesComplete &&
+            !frame.spaces.some(({ id }) => id === rowSpace.id),
+          );
+          select({
+            position: { id: row.id, section: rechecking.section },
+            source,
+          });
+          setFocus({
+            source,
+            detail: result.value,
+            receivedAt: Date.now(),
+            verifiedMissing,
+          });
+        }
+        setRecheckError(undefined);
+        setRechecking(undefined);
+      } else {
+        const missing =
+          result.code.startsWith("not_found.") ||
+          result.code === "access.denied";
+        if (missing) {
+          clearMemoryDraft(inboxOwner, rechecking.id);
+          clearMemoryInboxSelectionIfMatches(
+            scope.viewer,
+            scope.namespaceId,
+            rechecking.id,
+          );
+          setClearedDraftIds((prior) =>
+            prior.includes(rechecking.id) ? prior : [...prior, rechecking.id],
+          );
+          setRecheckError(undefined);
+          setRechecking(undefined);
+          return;
+        }
+        setRecheckError({
+          id: rechecking.id,
+          detail: {
+            kind: "refusal",
+            messageKey: result.messageKey,
+            detail: result.detail,
+            fallback: "web.catchUp.inbox.focusUnavailable",
+          },
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    rechecking,
+    recheckAttempt,
+    currentWindow,
+    focusInbox,
+    scope,
+    inboxOwner,
+    spacesComplete,
+    frame.spaces,
+  ]);
+
+  useEffect(() => {
+    if (!currentWindow || !selected || lostSelectedSpace || rechecking) return;
     let active = true;
     const generation = focusSequence.current;
+    const checkedMissing = spaceMissingFromDirectory;
     void networkResult(() => focusInbox(scope, readFocus(selected))).then(
       (result) => {
         if (!active || generation !== focusSequence.current) return;
@@ -660,14 +786,21 @@ export function InboxClient({
             source: selected,
             detail: result.value,
             receivedAt: Date.now(),
+            verifiedMissing: checkedMissing,
           });
         } else {
           setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
             result.code === "access.denied";
-          if (missing && "row" in selected)
-            clearMemoryDraft(scope.viewer, scope.namespaceId, selected.row.id);
+          if (missing && "row" in selected) {
+            clearMemoryDraft(inboxOwner, selected.row.id);
+            setClearedDraftIds((prior) =>
+              prior.includes(selected.row.id)
+                ? prior
+                : [...prior, selected.row.id],
+            );
+          }
           if (
             missing &&
             "update" in selected &&
@@ -695,11 +828,14 @@ export function InboxClient({
   }, [
     focusInbox,
     scope,
+    inboxOwner,
     selected,
     focusAttempt,
     currentWindow,
     current,
     lostSelectedSpace,
+    spaceMissingFromDirectory,
+    rechecking,
   ]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
@@ -786,6 +922,8 @@ export function InboxClient({
       previous.kind !== wanted.kind ||
       previous.order !== wanted.order;
     if (changedSelection) {
+      setRechecking(undefined);
+      setRecheckError(undefined);
       select(addressedRecord(data, wanted.tab, addressed, linked));
     }
     if (wanted.agent || wanted.unread) {
@@ -1005,6 +1143,8 @@ export function InboxClient({
       }
       url.searchParams.delete("request");
       window.history.replaceState(null, "", url);
+      setRechecking(undefined);
+      setRecheckError(undefined);
       select(undefined);
       void refresh(next, true);
     });
@@ -1496,8 +1636,8 @@ export function InboxClient({
       } else {
         if (intent.operation === "answer_request") {
           const sentText = details?.pickedOptionId ? undefined : answer.trim();
-          if (sentText === undefined)
-            clearMemoryDraft(scope.viewer, scope.namespaceId, subject.id);
+          if (sentText === undefined) clearMemoryDraft(inboxOwner, subject.id);
+          else clearMemoryDraftIfMatches(inboxOwner, subject.id, sentText);
           setAnswerSent((before) => ({
             ...before,
             [subject.id]: { text: sentText },
@@ -2014,17 +2154,19 @@ export function InboxClient({
     : [];
   const selectedView =
     selection?.position ??
-    (selectedId
-      ? {
-          id: selectedId,
-          section:
-            query.tab === "all"
-              ? ("all" as const)
-              : resolved.some(({ id }) => id === selectedId)
-                ? ("resolved" as const)
-                : ("queue" as const),
-        }
-      : undefined);
+    (rechecking
+      ? { id: rechecking.id, section: rechecking.section }
+      : selectedId
+        ? {
+            id: selectedId,
+            section:
+              query.tab === "all"
+                ? ("all" as const)
+                : resolved.some(({ id }) => id === selectedId)
+                  ? ("resolved" as const)
+                  : ("queue" as const),
+          }
+        : undefined);
   const closedDetail =
     detail?.kind === "closed_request" ? detail.row : undefined;
   const closedUnavailable = closedDetail
@@ -2173,6 +2315,38 @@ export function InboxClient({
           detail: failedFocus ? showText(t, failedFocus.detail) : undefined,
         }
       : undefined;
+  const verifyingMissing = Boolean(
+    windowState.matches &&
+    spaceMissingFromDirectory &&
+    selected &&
+    !lostSelectedSpace &&
+    !failedFocus &&
+    !confirmedReadable,
+  );
+  const pendingSelection = rechecking
+    ? recheckError?.id === rechecking.id
+      ? {
+          id: rechecking.id,
+          state: "error" as const,
+          detail: showText(t, recheckError.detail),
+          onRetry: () => {
+            setRecheckError(undefined);
+            setRecheckAttempt((before) => before + 1);
+          },
+        }
+      : { id: rechecking.id, state: "loading" as const }
+    : spaceMissingFromDirectory && selectedId && !lostSelectedSpace
+      ? failedFocus && !failedFocus.missing
+        ? {
+            id: selectedId,
+            state: "error" as const,
+            detail: showText(t, failedFocus.detail),
+            onRetry: rerunFocus,
+          }
+        : verifyingMissing
+          ? { id: selectedId, state: "loading" as const }
+          : undefined
+      : undefined;
   const recordDialog = goalConsent
     ? {
         id: goalConsent.intent.request.id,
@@ -2261,9 +2435,6 @@ export function InboxClient({
         retryWrite(accepted);
       },
     }));
-  const [initialWritten] = useState(() =>
-    readMemoryDrafts(scope.viewer, scope.namespaceId),
-  );
   const orgActor: KindActor = useMemo(
     () => ({
       name: frame.namespace.name,
@@ -2404,8 +2575,31 @@ export function InboxClient({
       unavailable={closedUnavailable}
       answerSent={answerSent}
       initialWritten={initialWritten}
+      clearedDraftIds={clearedDraftIds}
+      pendingSelection={pendingSelection}
       onDraft={(id, text) => {
-        writeMemoryDraft(scope.viewer, scope.namespaceId, id, text);
+        writeMemoryDraft(inboxOwner, id, text);
+        const activeSelected = selectedRef.current;
+        if (text.trim()) {
+          const item =
+            activeSelected && itemId(activeSelected) === id
+              ? activeSelected
+              : rows.find((entry) => itemId(entry) === id);
+          if (item && "row" in item) {
+            writeMemoryInboxSelection(scope.viewer, scope.namespaceId, {
+              id,
+              space: item.row.space
+                ? { id: item.row.space.id, slug: item.row.space.slug }
+                : null,
+              section:
+                query.tab === "all"
+                  ? "all"
+                  : item.row.state === "resolved"
+                    ? "resolved"
+                    : "queue",
+            });
+          }
+        }
         if (
           text.trim() &&
           selection?.position.id !== id &&
@@ -2515,7 +2709,7 @@ export function InboxClient({
           : empty
       }
       shortcutsEnabled={frame.singleKeyShortcuts}
-      initiallyOpen={Boolean(addressed && selection)}
+      initiallyOpen={Boolean((addressed && selection) || rechecking)}
       initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
       older={older}
       onTabChange={(tab) => {
@@ -2541,6 +2735,8 @@ export function InboxClient({
       onSelect={(next) => {
         const source = rows.find((item) => itemId(item) === next.id);
         if (!source) return;
+        setRechecking(undefined);
+        setRecheckError(undefined);
         select({ position: next, source });
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);

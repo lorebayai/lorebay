@@ -333,6 +333,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
   answerDrafts?: Readonly<Record<string, string>>;
+  answerTitles?: Readonly<Record<string, string>>;
   onAnswerDraftChange?: (
     requestId: string,
     text: string,
@@ -916,7 +917,9 @@ export function useTask(
   const answerDraftMap: Record<string, string> = {
     ...(props.answerDrafts ?? {}),
   };
-  const answerTitleMap: Record<string, string> = {};
+  const answerTitleMap: Record<string, string> = {
+    ...(props.answerTitles ?? {}),
+  };
   for (const [id, draft] of Object.entries(requestDrafts)) {
     if (draft.kind === "answer") {
       answerDraftMap[id] = draft.text;
@@ -934,8 +937,7 @@ export function useTask(
     ([id, draft]) =>
       draft.text &&
       draft.wasReadOnly &&
-      draft.kind === "approval" &&
-      ask?.id !== id
+      !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
         ? [{ id, ...draft }]
         : [],
   );

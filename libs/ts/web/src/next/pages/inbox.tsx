@@ -5,11 +5,9 @@ import { pageTitleMetadata } from "../page-metadata";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased, releasedSurfaces } from "../../capabilities";
-import { routePath } from "../../routes";
 import {
   readInboxDocumentRestriction,
   requestAddress,
-  webAddress,
 } from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
@@ -22,7 +20,7 @@ import {
 } from "../../server/session";
 import { filled, slotContext } from "../../slots";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
-import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { PageFailure } from "./page-failure";
 import {
   deliverInboxSubmission,
   focusInbox,
@@ -150,14 +148,8 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
   if (result.kind === "failed") {
     const t = await getTranslations();
     return (
-      <AddressStateView
-        state="error"
+      <PageFailure
         detail={result.detail ?? t("web.catchUp.inbox.loadFailed")}
-        retryHref={
-          address === "/"
-            ? webAddress(host.bases, routePath("inbox")).href
-            : new URL(address, host.bases.web).href
-        }
       />
     );
   }

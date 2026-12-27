@@ -170,6 +170,13 @@ interface InboxContentProps {
     >
   >;
   focusRetry?: { id: string; run: () => void; detail?: string };
+  pendingSelection?: {
+    id: string;
+    state: "loading" | "error";
+    detail?: string;
+    onRetry?: () => void;
+  };
+  clearedDraftIds?: readonly string[];
   writeRetries?: readonly InboxWriteRetry[];
   /** Why the list on screen is an earlier read. */
   readError?: string;

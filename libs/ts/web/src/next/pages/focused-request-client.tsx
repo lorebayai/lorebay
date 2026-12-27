@@ -38,7 +38,21 @@ import {
   clearMemoryDraft,
   readMemoryDrafts,
   writeMemoryDraft,
+  type MemoryDraftOwner,
 } from "./unsent-draft-memory";
+
+function draftOwnerOf(
+  viewer: string,
+  variant: "page" | "drawer",
+  model: FocusedRequestModel,
+): MemoryDraftOwner {
+  return {
+    viewer,
+    namespaceId: model.writeTarget.namespace,
+    slot: variant === "page" ? "request-page" : "request-drawer",
+    spaceId: model.writeTarget.space,
+  };
+}
 import {
   clientHold,
   clientNotMeHold,
@@ -94,6 +108,7 @@ type OptimisticOutcome = {
 };
 
 type FailedWrite = {
+  requestId: string;
   intent: WriteIntent;
   idempotencyKey: string;
   error: ClientError;
@@ -232,16 +247,20 @@ export function FocusedRequestClient({
     OptimisticOutcome | undefined
   >();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
+  const currentFailedWrite =
+    failedWrite?.requestId === model?.id ? failedWrite : undefined;
   const failedDecline =
-    failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
+    currentFailedWrite?.intent.kind === "decline" &&
+    currentFailedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(() =>
     viewer && model
-      ? readMemoryDrafts(viewer, model.writeTarget.namespace)
+      ? readMemoryDrafts(draftOwnerOf(viewer, variant, model))
       : {},
   );
+  const [heldOptionRequestId, setHeldOptionRequestId] = useState<string>();
   const [acceptedAnswer, setAcceptedAnswer] = useState<{
     requestId: string;
     text?: string;
@@ -250,20 +269,27 @@ export function FocusedRequestClient({
     Readonly<Record<string, SettledProposal>>
   >({});
   const latestModel = useRef(model);
+  const writeTokenRef = useRef(0);
   useLayoutEffect(() => {
     latestModel.current = model;
   }, [model]);
 
   if (tracked !== model) {
+    const previousModel = tracked;
     setTracked(model);
     if (model) {
       if (lastModelId && lastModelId !== model.id) {
+        setBusy(false);
         setError(undefined);
         setErrorCode(undefined);
         setFailedWrite(undefined);
+        setHeldOptionRequestId(undefined);
         setAcceptedAnswer(undefined);
-        if (viewer)
-          clearMemoryDraft(viewer, model.writeTarget.namespace, lastModelId);
+        if (viewer && previousModel)
+          clearMemoryDraft(
+            draftOwnerOf(viewer, variant, previousModel),
+            lastModelId,
+          );
         setDrafts((prior) =>
           lastModelId in prior
             ? Object.fromEntries(
@@ -274,6 +300,23 @@ export function FocusedRequestClient({
         setSettled({});
       } else if (model.status !== "pending" && !failedDecline) {
         setFailedWrite(undefined);
+      }
+      if (heldOptionRequestId === model.id) {
+        if (model.status !== "pending") {
+          setHeldOptionRequestId(undefined);
+          setAcceptedAnswer({ requestId: model.id });
+          if (viewer)
+            clearMemoryDraft(draftOwnerOf(viewer, variant, model), model.id);
+          setDrafts((prior) =>
+            model.id in prior
+              ? Object.fromEntries(
+                  Object.entries(prior).filter(([id]) => id !== model.id),
+                )
+              : prior,
+          );
+        } else if (!model.hold) {
+          setHeldOptionRequestId(undefined);
+        }
       }
       if (lastModelId !== model.id) setLastModelId(model.id);
     }
@@ -286,7 +329,7 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold !== undefined ||
-    (failedWrite !== undefined &&
+    (currentFailedWrite !== undefined &&
       (model?.status === "pending" || Boolean(closed && failedDecline)));
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
@@ -297,12 +340,27 @@ export function FocusedRequestClient({
     if (!hold) return;
     const timer = setTimeout(() => {
       setHold(undefined);
+      const target = latestModel.current;
+      if (heldOptionRequestId && target && heldOptionRequestId === target.id) {
+        const requestId = heldOptionRequestId;
+        setHeldOptionRequestId(undefined);
+        setAcceptedAnswer({ requestId });
+        if (viewer)
+          clearMemoryDraft(draftOwnerOf(viewer, variant, target), requestId);
+        setDrafts((prior) =>
+          requestId in prior
+            ? Object.fromEntries(
+                Object.entries(prior).filter(([id]) => id !== requestId),
+              )
+            : prior,
+        );
+      }
       refresh();
     }, holdDelay(hold.until));
     return () => {
       clearTimeout(timer);
     };
-  }, [hold, refresh]);
+  }, [hold, heldOptionRequestId, refresh, variant, viewer]);
 
   useEffect(() => {
     if (!notMeHold) return;
@@ -316,11 +374,16 @@ export function FocusedRequestClient({
   }, [notMeHold, refresh]);
 
   const closeDrawer = useCallback(() => {
+    writeTokenRef.current++;
     const closingModel = latestModel.current;
+    latestModel.current = undefined;
     if (closingModel) {
       const closingId = closingModel.id;
       if (viewer)
-        clearMemoryDraft(viewer, closingModel.writeTarget.namespace, closingId);
+        clearMemoryDraft(
+          draftOwnerOf(viewer, variant, closingModel),
+          closingId,
+        );
       setDrafts((prior) =>
         closingId in prior
           ? Object.fromEntries(
@@ -329,9 +392,11 @@ export function FocusedRequestClient({
           : prior,
       );
     }
+    setBusy(false);
     setError(undefined);
     setErrorCode(undefined);
     setFailedWrite(undefined);
+    setHeldOptionRequestId(undefined);
     setAcceptedAnswer(undefined);
     setSettled({});
     setLastModelId(undefined);
@@ -347,7 +412,7 @@ export function FocusedRequestClient({
         scroll: false,
       });
     });
-  }, [onClose, pathname, router, viewer]);
+  }, [onClose, pathname, router, variant, viewer]);
 
   if (!model) {
     if (!failure) return null;
@@ -388,6 +453,12 @@ export function FocusedRequestClient({
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     if (closed) return;
     const targetId = currentModel.id;
+    const targetOwner = viewer
+      ? draftOwnerOf(viewer, variant, currentModel)
+      : undefined;
+    const token = ++writeTokenRef.current;
+    const isCurrent = () =>
+      latestModel.current?.id === targetId && writeTokenRef.current === token;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
@@ -395,10 +466,12 @@ export function FocusedRequestClient({
       const result = await networkResult(() =>
         sendDecision(currentModel.writeTarget, intent, idempotencyKey),
       );
+      if (!isCurrent()) return;
 
       if (!result.ok) {
         if (result.code === "unavailable") {
           setFailedWrite({
+            requestId: targetId,
             intent,
             idempotencyKey,
             error: {
@@ -421,7 +494,10 @@ export function FocusedRequestClient({
           intent.kind === "approve_knowledge" ||
           intent.kind === "decline_knowledge"
         ) {
-          if (intent.kind === "undo") setHold(undefined);
+          if (intent.kind === "undo") {
+            setHold(undefined);
+            setHeldOptionRequestId(undefined);
+          }
           router.refresh();
         }
         return;
@@ -431,6 +507,7 @@ export function FocusedRequestClient({
       switch (intent.kind) {
         case "undo":
           setHold(undefined);
+          setHeldOptionRequestId(undefined);
           setOptimisticOutcome(undefined);
           setAcceptedAnswer(undefined);
           router.refresh();
@@ -439,19 +516,16 @@ export function FocusedRequestClient({
           const nextHold = holdFromResult(result.value);
           if (nextHold) {
             setHold(nextHold);
+            setHeldOptionRequestId(targetId);
             setOptimisticOutcome({
               verb: "Answered",
               answer: nextHold.optionLabel,
             });
             return;
           }
+          setHeldOptionRequestId(undefined);
           setAcceptedAnswer({ requestId: targetId });
-          if (viewer)
-            clearMemoryDraft(
-              viewer,
-              currentModel.writeTarget.namespace,
-              targetId,
-            );
+          if (targetOwner) clearMemoryDraft(targetOwner, targetId);
           setDrafts((prior) =>
             targetId in prior
               ? Object.fromEntries(
@@ -468,12 +542,7 @@ export function FocusedRequestClient({
           setAcceptedAnswer({ requestId: targetId, text: sentText });
           setDrafts((prior) => {
             if (prior[targetId]?.trim() !== sentText) return prior;
-            if (viewer)
-              clearMemoryDraft(
-                viewer,
-                currentModel.writeTarget.namespace,
-                targetId,
-              );
+            if (targetOwner) clearMemoryDraft(targetOwner, targetId);
             return Object.fromEntries(
               Object.entries(prior).filter(([id]) => id !== targetId),
             );
@@ -539,15 +608,15 @@ export function FocusedRequestClient({
         }
       }
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 
   function submitIntent(intent: WriteIntent) {
     if (busy) return;
     const key =
-      failedWrite && sameWriteIntent(failedWrite.intent, intent)
-        ? failedWrite.idempotencyKey
+      currentFailedWrite && sameWriteIntent(currentFailedWrite.intent, intent)
+        ? currentFailedWrite.idempotencyKey
         : newIdempotencyKey();
     void runWrite(intent, key);
   }
@@ -663,27 +732,29 @@ export function FocusedRequestClient({
       : undefined;
 
   const recovery =
-    failedWrite &&
+    currentFailedWrite &&
     ((!closed && currentModel.status === "pending") ||
       (closed && failedDecline)) ? (
       <FocusedRequestRecovery
         detail={
           closed
             ? undefined
-            : (showClientError(t, failedWrite.error) ?? requestUnavailable(t))
+            : (showClientError(t, currentFailedWrite.error) ??
+              requestUnavailable(t))
         }
         unsentLabel={
-          failedWrite.intent.kind === "text"
+          currentFailedWrite.intent.kind === "text"
             ? t("web.requestPages.focused.unsentAnswer")
-            : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
+            : currentFailedWrite.intent.kind === "decline" &&
+                currentFailedWrite.intent.reason
               ? t("web.requestPages.focused.unsentReason")
               : undefined
         }
         unsentText={
-          failedWrite.intent.kind === "text"
-            ? failedWrite.intent.text
-            : failedWrite.intent.kind === "decline"
-              ? failedWrite.intent.reason
+          currentFailedWrite.intent.kind === "text"
+            ? currentFailedWrite.intent.text
+            : currentFailedWrite.intent.kind === "decline"
+              ? currentFailedWrite.intent.reason
               : undefined
         }
         busy={busy}
@@ -693,7 +764,10 @@ export function FocusedRequestClient({
             ? undefined
             : () => {
                 if (busy) return;
-                void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
+                void runWrite(
+                  currentFailedWrite.intent,
+                  currentFailedWrite.idempotencyKey,
+                );
               }
         }
       />
@@ -769,8 +843,7 @@ export function FocusedRequestClient({
       onWrite={(text) => {
         if (viewer)
           writeMemoryDraft(
-            viewer,
-            currentModel.writeTarget.namespace,
+            draftOwnerOf(viewer, variant, currentModel),
             currentModel.id,
             text,
           );

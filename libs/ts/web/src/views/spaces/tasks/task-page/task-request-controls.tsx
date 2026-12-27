@@ -275,52 +275,55 @@ export function TaskQuestionControls({
 export function ReadOnlyRequestDrafts({
   view,
   hideQuestion = false,
+  approvalsOnly = false,
 }: {
   view: TaskView;
   hideQuestion?: boolean;
+  approvalsOnly?: boolean;
 }) {
   const t = useTranslations();
-  return view.readOnlyRequestDrafts.map(
-    ({ id, title, text, kind, payment }) => (
-      <Field key={id} className={css.form}>
-        {!hideQuestion && (
-          <FieldLabel>
-            <q dir="auto">{title}</q>
-          </FieldLabel>
-        )}
-        <Textarea
-          aria-label={
-            kind === "approval"
-              ? t("web.tasks.taskReview.whyDecline")
-              : hideQuestion
-                ? title
-                : undefined
-          }
-          value={text}
-          rows={3}
-          readOnly
-        />
-        <div className={css.answerReceipt}>
-          <Button variant="primary" size={view.buttonSize} disabled>
-            {kind === "answer"
-              ? t("web.tasks.taskPage.sendAnswer")
-              : payment
-                ? t("web.tasks.taskPage.declinePayment")
-                : t("web.tasks.taskPage.declineApproval")}
-          </Button>
-          <Button
-            variant="ghost"
-            size={view.buttonSize}
-            onClick={() => {
-              view.discardRequestDraft(id);
-            }}
-          >
-            {t("web.tasks.taskPage.dismiss")}
-          </Button>
-        </div>
-      </Field>
-    ),
-  );
+  const drafts = approvalsOnly
+    ? view.readOnlyRequestDrafts.filter((draft) => draft.kind === "approval")
+    : view.readOnlyRequestDrafts;
+  return drafts.map(({ id, title, text, kind, payment }) => (
+    <Field key={id} className={css.form}>
+      {!hideQuestion && (
+        <FieldLabel>
+          <q dir="auto">{title}</q>
+        </FieldLabel>
+      )}
+      <Textarea
+        aria-label={
+          kind === "approval"
+            ? t("web.tasks.taskReview.whyDecline")
+            : hideQuestion
+              ? title
+              : undefined
+        }
+        value={text}
+        rows={3}
+        readOnly
+      />
+      <div className={css.answerReceipt}>
+        <Button variant="primary" size={view.buttonSize} disabled>
+          {kind === "answer"
+            ? t("web.tasks.taskPage.sendAnswer")
+            : payment
+              ? t("web.tasks.taskPage.declinePayment")
+              : t("web.tasks.taskPage.declineApproval")}
+        </Button>
+        <Button
+          variant="ghost"
+          size={view.buttonSize}
+          onClick={() => {
+            view.discardRequestDraft(id);
+          }}
+        >
+          {t("web.tasks.taskPage.dismiss")}
+        </Button>
+      </div>
+    </Field>
+  ));
 }
 
 export function TaskApprovalControls({

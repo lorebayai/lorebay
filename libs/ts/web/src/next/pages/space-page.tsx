@@ -15,8 +15,8 @@ import { readFrameProjection } from "../../server/frame";
 import { spaceModeEntries } from "../../server/frame-counts";
 import { pageNamespace } from "../../server/namespace";
 import { readSpace } from "../../server/space";
-import { AddressStateView } from "../../shell/not-found/address-state-view";
 import type { RouteNavigation } from "../../shell/route-navigation";
+import { PageFailure } from "./page-failure";
 
 /** Reads the namespace and space a page draws in, with the links its reader may open. */
 export async function readSpacePage(scope: {
@@ -81,19 +81,10 @@ export function redirectToCurrentSpace(
 }
 
 export function SpacePageFailure({
-  address,
   detail,
 }: {
-  address: string;
+  address?: string;
   detail?: string;
 }) {
-  const base = new URL(host.bases.web);
-  const { pathname, search } = new URL(address, base);
-  return (
-    <AddressStateView
-      state="error"
-      detail={detail}
-      retryHref={new URL(pathname + search, base.origin).href}
-    />
-  );
+  return <PageFailure detail={detail} />;
 }

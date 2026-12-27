@@ -45,8 +45,9 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import { isSameSpacePanelHref, spaceFileHref } from "./files-data";
 import {
   clearMemoryDraft,
-  readMemoryDrafts,
+  readMemoryDraftEntries,
   writeMemoryDraft,
+  type MemoryDraftOwner,
 } from "./unsent-draft-memory";
 import { FocusedRequestClient } from "./focused-request-client";
 import type { FocusedRequestModel } from "./request-projection";
@@ -190,9 +191,37 @@ export function TaskClient({
   const [checkedDetailsDecisionId, setCheckedDetailsDecisionId] =
     useState<string>();
   const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
+  const taskDraftOwner: MemoryDraftOwner | undefined = reader
+    ? {
+        viewer: reader,
+        namespaceId,
+        slot: "task",
+        spaceId: scene.spaceId,
+        containerId: first.task_id,
+      }
+    : undefined;
   const [answerDrafts, setAnswerDrafts] = useState<
     Readonly<Record<string, string>>
-  >(() => (reader ? readMemoryDrafts(reader, namespaceId) : {}));
+  >(() =>
+    taskDraftOwner
+      ? Object.fromEntries(
+          Object.entries(readMemoryDraftEntries(taskDraftOwner)).map(
+            ([id, entry]) => [id, entry.text],
+          ),
+        )
+      : {},
+  );
+  const [answerTitles, setAnswerTitles] = useState<
+    Readonly<Record<string, string>>
+  >(() =>
+    taskDraftOwner
+      ? Object.fromEntries(
+          Object.entries(readMemoryDraftEntries(taskDraftOwner)).flatMap(
+            ([id, entry]) => (entry.title ? [[id, entry.title]] : []),
+          ),
+        )
+      : {},
+  );
   const [sentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -919,15 +948,16 @@ export function TaskClient({
         answerRecord={decision.answerRecord}
         openRequestIds={openRequestIds}
         answerDrafts={answerDrafts}
+        answerTitles={answerTitles}
         sentAnswerIds={sentAnswerIds}
-        onAnswerDraftChange={(id, text, _title, sentText) => {
+        onAnswerDraftChange={(id, text, title, sentText) => {
           setAnswerDrafts((prior) => {
             if (sentText !== undefined && (prior[id] ?? "").trim() !== sentText)
               return prior;
             if (prior[id] === text) return prior;
-            if (reader) {
-              if (text) writeMemoryDraft(reader, namespaceId, id, text);
-              else clearMemoryDraft(reader, namespaceId, id);
+            if (taskDraftOwner) {
+              if (text) writeMemoryDraft(taskDraftOwner, id, text, title);
+              else clearMemoryDraft(taskDraftOwner, id);
             }
             return text
               ? { ...prior, [id]: text }
@@ -935,6 +965,19 @@ export function TaskClient({
                   Object.entries(prior).filter(([entry]) => entry !== id),
                 );
           });
+          if (title) {
+            setAnswerTitles((prior) =>
+              prior[id] === title ? prior : { ...prior, [id]: title },
+            );
+          } else if (!text && sentText === undefined) {
+            setAnswerTitles((prior) =>
+              id in prior
+                ? Object.fromEntries(
+                    Object.entries(prior).filter(([entry]) => entry !== id),
+                  )
+                : prior,
+            );
+          }
         }}
         onAnswerSent={(id) => {
           setSentAnswerIds((prior) => new Set(prior).add(id));

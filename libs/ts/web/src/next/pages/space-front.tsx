@@ -181,6 +181,7 @@ async function SpaceFrontPage({
             key={viewStateKey(page.namespace.id, page.space.id, asked.ref)}
             variant="drawer"
             model={asked.model}
+            viewer={page.namespace.person_id}
             closed={page.closed}
             failure={asked.failure}
             navigation={navigation}
