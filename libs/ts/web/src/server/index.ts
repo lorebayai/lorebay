@@ -4,6 +4,10 @@ export type { Capabilities } from "../api/discovery";
 export type { Bases, Slots } from "../host";
 export type * from "./auth";
 export { ossAuth } from "./auth";
+export {
+  languageVendorCodes,
+  type LanguageVendorCodes,
+} from "../language-options";
 export { check, type ConformanceCase } from "./conformance/cases";
 export { webAuthCases, type WebAuthHarness } from "./conformance/web-auth";
 export {

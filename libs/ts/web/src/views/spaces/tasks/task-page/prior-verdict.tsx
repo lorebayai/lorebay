@@ -2,6 +2,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { useFormats } from "@lorebay/ui/format";
 import type { ReactNode } from "react";
+import { relayProvenance } from "../../../../relay-provenance";
 import { Mark } from "./frame";
 import { VerdictName } from "./request-details";
 import type { EarlierVerdict, TaskView } from "./use-task";
@@ -26,14 +27,14 @@ export function PriorVerdict({
   const dup = record.declineOfKey
     ? t("web.tasks.taskReview.duplicateOf", { key: record.declineOfKey })
     : undefined;
+  const provenance = relayProvenance(record.channel, record.relayAttribution);
   const metaParts = [
     (!structured || declined) &&
       t("web.tasks.taskPage.versionLabel", { version: record.version }),
     record.tag,
     !declined && (dup ?? record.declineReason),
     record.when,
-    record.channel,
-    record.relayAttribution,
+    provenance,
   ].filter((part): part is string => Boolean(part));
   const relayBy = record.relayBy ?? record.who;
   const allowNotMe = takenBack ? undefined : onNotMe;
@@ -70,16 +71,13 @@ export function PriorVerdict({
         )}
         <small>
           {takenBack ? (
-            <>
-              {t("web.tasks.taskReview.takenBackMeta", {
-                who: record.who,
-                version: record.version,
-                when: record.when,
-                hasChannel: record.channel ? "yes" : "no",
-                channel: record.channel,
-              })}
-              {record.relayAttribution && ` · ${record.relayAttribution}`}
-            </>
+            t("web.tasks.taskReview.takenBackMeta", {
+              who: record.who,
+              version: record.version,
+              when: record.when,
+              hasChannel: provenance ? "yes" : "no",
+              channel: provenance ?? "",
+            })
           ) : record.review && !declined ? (
             format.list(metaParts, "dot")
           ) : (

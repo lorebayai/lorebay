@@ -20,6 +20,7 @@ use super::access::AccessError;
 use super::account::account_scoped_record;
 use super::account_deletion::refuse_deleted_account;
 use super::account_link;
+use super::appearance::{publish_display_change, save_language};
 use super::person_sign_in::{
     LoginError, PasswordAge, PasswordAttemptError, check_password_attempt, holds_passwords,
     issue_tokens, new_refresh_token, token_audiences,
@@ -108,6 +109,16 @@ pub(crate) struct DeviceSignIn<'a> {
     pub signed_in_at: DateTimeWithTimeZone,
 }
 
+/// Optional language choice and browser match sent when a session is opened.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SignInLanguages {
+    #[builder(default = None)]
+    pub language: Option<String>,
+    #[builder(default = None)]
+    pub detected: Option<String>,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PasswordSessionInput<'a> {
@@ -119,6 +130,8 @@ pub(crate) struct PasswordSessionInput<'a> {
     pub fresh_challenge: Option<Secret<&'a str>>,
     #[builder(default = None)]
     pub request_link: Option<&'a str>,
+    #[builder(default = SignInLanguages::default())]
+    pub languages: SignInLanguages,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -132,6 +145,8 @@ pub(crate) struct SessionStart<'a> {
     pub challenge: Option<&'a Secret<&'a str>>,
     #[builder(default = None)]
     pub request_link: Option<&'a str>,
+    #[builder(default = SignInLanguages::default())]
+    pub languages: SignInLanguages,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -235,6 +250,7 @@ pub(crate) async fn create_password_session(
                     SessionStart::builder()
                         .challenge(challenge)
                         .request_link(input.request_link)
+                        .languages(input.languages)
                         .build(),
                 )
                 .await
@@ -262,9 +278,10 @@ pub(crate) async fn create_recovery_session(
     state: &AuthState,
     code: &Secret<String>,
     device: &DeviceHeaders<'_>,
+    languages: SignInLanguages,
 ) -> Result<SessionCreated, SessionError> {
     let tx = state.database.begin_write().await?;
-    let result = recovery_in(state, &tx, code, device).await;
+    let result = recovery_in(state, &tx, code, device, languages).await;
     finish_write(&state.library, tx, result, "recovery session creation").await
 }
 
@@ -273,6 +290,7 @@ async fn recovery_in(
     tx: &DatabaseTransaction,
     code: &Secret<String>,
     device: &DeviceHeaders<'_>,
+    languages: SignInLanguages,
 ) -> Result<PreparedWrite<SessionCreated>, SessionError> {
     let now = DateTime::<Utc>::from(state.clock.now());
     let link = account_link::take_in(
@@ -289,6 +307,7 @@ async fn recovery_in(
     let start = SessionStart::builder()
         .method("recovery")
         .recovery(Some(proof))
+        .languages(languages)
         .build();
     let created = write_session_and_device(state, tx, link.account_id, device, start).await?;
     let record = account_scoped_record(
@@ -351,6 +370,40 @@ fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionE
     }
 }
 
+/// Stores the signed-out choice only when the account has none, and records browser detection.
+/// Returns true when the account's chosen language changed and its display hint was published.
+pub(crate) async fn adopt_languages(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account: &account::Model,
+    languages: &SignInLanguages,
+    now: DateTimeWithTimeZone,
+) -> Result<bool, SessionError> {
+    let language = languages
+        .language
+        .as_ref()
+        .filter(|_| account.language.is_none());
+    let detected = languages
+        .detected
+        .as_ref()
+        .filter(|value| Some(*value) != account.language_detected.as_ref());
+    if language.is_none() && detected.is_none() {
+        return Ok(false);
+    }
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    let next_language = language.cloned().map(Some);
+    save_language(&accounts, account.id, next_language.as_ref(), detected, now)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if language.is_some() {
+        publish_display_change(state, transaction, account.id)
+            .await
+            .map_err(anyhow::Error::from)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub(crate) async fn write_session_and_device(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -369,6 +422,7 @@ pub(crate) async fn write_session_and_device(
     }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let signed_in_at = stored_time(now)?;
+    adopt_languages(state, transaction, &account, &start.languages, signed_in_at).await?;
     let session_id = primary_key();
     let device = DeviceSignIn::builder()
         .account_id(account.id)

@@ -6,7 +6,9 @@ use sea_orm::DatabaseTransaction;
 use super::account::account_scoped_record;
 use super::account_deletion::account_is_live_in;
 use super::account_link::{self, SIGN_UP, SIGN_UP_LABEL};
-use super::session::{SessionCreated, SessionError, SessionStart, write_session_and_device};
+use super::session::{
+    SessionCreated, SessionError, SessionStart, SignInLanguages, write_session_and_device,
+};
 use super::write::{PreparedWrite, finish_write};
 use crate::hosted::DeviceHeaders;
 use crate::repository::account::AccountRepository;
@@ -18,6 +20,7 @@ pub(crate) async fn create_session(
     state: &AuthState,
     code: &Secret<String>,
     device: &DeviceHeaders<'_>,
+    languages: SignInLanguages,
 ) -> Result<SessionCreated, SessionError> {
     let key = confirmable_address(state, code).await?;
     if let Some(key) = &key {
@@ -26,7 +29,7 @@ pub(crate) async fn create_session(
     let mut retry = true;
     loop {
         let tx = state.database.begin_write().await?;
-        let result = confirm_in(state, &tx, code, device).await;
+        let result = confirm_in(state, &tx, code, device, &languages).await;
         match finish_write(&state.library, tx, result, "email confirmation").await {
             Err(SessionError::Inbound(InboundError::EmailUnavailable)) if retry => {
                 retry = false;
@@ -79,6 +82,7 @@ async fn confirm_in(
     tx: &DatabaseTransaction,
     code: &Secret<String>,
     device: &DeviceHeaders<'_>,
+    languages: &SignInLanguages,
 ) -> Result<PreparedWrite<SessionCreated>, SessionError> {
     let now = DateTime::<Utc>::from(state.clock.now());
     let link = account_link::take_in(tx, &state.identity.hash_key, code, SIGN_UP, now)
@@ -97,7 +101,10 @@ async fn confirm_in(
         tx,
         link.account_id,
         device,
-        SessionStart::builder().method("email_link").build(),
+        SessionStart::builder()
+            .method("email_link")
+            .languages(languages.clone())
+            .build(),
     )
     .await?;
     let mut prepared = PreparedWrite::from(outcome).with_value(created);

@@ -36,6 +36,7 @@ import {
   type InboxViewProps,
 } from "./inbox-model";
 import { requestActor } from "./waiting-list";
+import { relayProvenance } from "../../../../relay-provenance";
 import css from "./inbox-view.module.css";
 
 function bindingKey({ operation, targetId, version }: InboxDecisionBinding) {
@@ -106,9 +107,8 @@ export function receiptOf(
             })
           : verbLabel(t, receipt.verb)),
     detail: [
-      channel,
+      relayProvenance(channel, receipt.attribution),
       item.after,
-      receipt.attribution,
       receipt.reply &&
         t("web.catchUp.inbox.said", {
           name: `\u2068${receipt.replyBy ?? item.actor ?? ""}\u2069`,
@@ -580,11 +580,13 @@ export function InboxRecord({
                       .filter(Boolean)
                       .join(" · ")}
                     detail={[
-                      facts.channelCode === "web"
-                        ? t("web.catchUp.inbox.onTheWebTitle")
-                        : facts.channel,
+                      relayProvenance(
+                        facts.channelCode === "web"
+                          ? t("web.catchUp.inbox.onTheWebTitle")
+                          : facts.channel,
+                        facts.attribution,
+                      ),
                       entry.after,
-                      facts.attribution,
                       facts.reply &&
                         t("web.catchUp.inbox.said", {
                           name: `\u2068${facts.replyBy ?? entry.actor ?? ""}\u2069`,

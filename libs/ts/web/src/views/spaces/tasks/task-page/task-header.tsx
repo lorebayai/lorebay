@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { relayProvenance } from "../../../../relay-provenance";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
@@ -87,6 +88,10 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       ? view.takeBackVerdict
       : undefined;
   const verdictChannel = scene.verdictChannel;
+  const provenance = relayProvenance(
+    verdictChannel,
+    scene.verdictRelayAttribution,
+  );
   const verdict =
     statusName && verdictChannel !== undefined ? (
       <>
@@ -135,13 +140,12 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             )}
           </>
         )}
-        {verdictChannel && (
+        {provenance && (
           <>
             {" · "}
-            {verdictChannel}
+            {provenance}
           </>
         )}
-        {scene.verdictRelayAttribution && ` · ${scene.verdictRelayAttribution}`}
         {scene.verdictRelayQuote && relayBy && (
           <>
             {" · "}

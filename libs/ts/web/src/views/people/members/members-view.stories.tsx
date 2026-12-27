@@ -139,7 +139,7 @@ export const RoleChangeOnAPhone: Story = {
   play: async (context) => {
     const details = await openReaderPreview(context);
     await expect(
-      details.getByText(/^1 goal in 1 private space/u),
+      details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
   },
 };
@@ -200,7 +200,7 @@ export const RemoveMember: Story = {
     ).toBeVisible();
     for (const effect of [
       "Quill",
-      "1 pursuit released",
+      "1 goal loses its agent",
       "1 task canceled",
       "1 planned task returned to Planned",
       "1 task request withdrawn",
@@ -456,7 +456,9 @@ export const RoleResumedChangedPreview: Story = {
         "What this change does is different now. Check the list above and confirm to continue.",
       ),
     ).toBeVisible();
-    await expect(inside.getByText(/^1 goal in 1 private space/u)).toBeVisible();
+    await expect(
+      inside.getByText(/^1 goal and 2 requests in 1 private space/u),
+    ).toBeVisible();
     await expect(
       canvas.getByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
@@ -544,7 +546,7 @@ export const GiveRoleCappingSpaceRoles: Story = {
       details.getByText("G-3", { selector: "bdi" }).parentElement,
     ).toHaveTextContent("G-3 · passes to Crew launch’s Owner");
     await expect(
-      details.getByText(/^1 goal in 1 private space/u),
+      details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
     await expect(
       details.getByText("They leave the Weekly digest list."),
@@ -593,10 +595,7 @@ export const GiveRoleWithOnlyPrivateSpaces: Story = {
   play: async (context) => {
     const details = await openReaderPreview(context);
     await expect(
-      details.getByText(/^1 goal in 1 private space/u),
-    ).toBeVisible();
-    await expect(
-      details.getByText(/^2 requests in 1 private space/u),
+      details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
     await expect(
       details.getByText("They leave the Weekly digest list."),

@@ -2,13 +2,16 @@
 
 import { host } from "@host";
 import { cookies } from "next/headers";
+import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import { startOidc } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
+import { languageVendorCodes } from "../../language-options";
 import { matchRoute, relativeWebPath } from "../../routes";
 import { readAccountDiscovery } from "../../server/discovery";
 import { takeFreshChallenge } from "../../server/fresh-challenge";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   emailInput,
   signInInput,
@@ -103,6 +106,7 @@ export async function signInAction(
       !methods.oidc.some(({ id }) => id === input.data.provider)
     )
       return { ok: false, code: "unavailable", draft };
+    const uiLocale = languageVendorCodes[await getLocale()]?.identity;
     return localAuthAction(
       () =>
         host.auth.signIn({
@@ -110,6 +114,7 @@ export async function signInAction(
           ...input.data,
           freshChallenge,
           reauthenticate,
+          ...(uiLocale !== undefined && { uiLocale }),
         }),
       { device: true },
     );
@@ -175,6 +180,7 @@ export async function signInAction(
     return { ok: false, code: "bot_check.failed", draft };
   const surfaces = releasedSurfaces(discovery);
   const requestLink = requestLinkToken(nextPath, surfaces);
+  const languages = await signInLanguages();
   const result = await localAuthAction(
     () =>
       host.auth.signIn({
@@ -186,6 +192,7 @@ export async function signInAction(
         ...(discovery.capabilities.bot_check &&
           check.data.botCheck && { botCheck: check.data.botCheck }),
         ...(requestLink ? { requestLink } : {}),
+        ...(languages && { languages }),
       }),
     { device: true, receipt: { route: "sign_in", next } },
   );

@@ -316,6 +316,24 @@ export const Arrivals: Story = { args: { checkpoints: 12, arrivals: 3 } };
 export const ChildTasks: Story = { args: { children: true } };
 export const Outline: Story = { args: { outline: true } };
 export const Waiting: Story = { args: { view: "waiting" } };
+export const TaskDetailsOpen: Story = {
+  args: { view: "waiting" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Task details" }),
+    );
+  },
+};
+
+export const TaskDetailsOpenPhone: Story = {
+  args: { view: "waiting" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Task details" }),
+    );
+  },
+};
 export const WaitingOnSomeoneElse: Story = { args: { view: "other" } };
 export const AnswerHeld: Story = { args: { view: "held" } };
 export const Record: Story = { args: { view: "standard" } };
