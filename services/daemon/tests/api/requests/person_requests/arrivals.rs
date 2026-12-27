@@ -776,16 +776,24 @@ async fn archive_cancellation_requires_current_sponsor_membership() {
     let agent = authorize_for(&server, &bob, "Bob helper").await;
     session_task(&server, &agent, "working").await;
     let space = namespace_space_path(server.space_id());
-    for action in ["archive", "restore"] {
-        post_json(
-            &server,
-            &owner,
-            &format!("{space}/{action}"),
-            json!({"confirm":true}),
-            StatusCode::OK,
-        )
-        .await;
-    }
+    post_json(
+        &server,
+        &owner,
+        &format!("{space}/archive"),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    let pending = list_arrivals_mcp(&server, &agent, "working", None).await;
+    assert_eq!(pending["items"][0]["kind"], "cancellation");
+    post_json(
+        &server,
+        &owner,
+        &format!("{space}/restore"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
     space_member(&server, &owner, Method::DELETE, "").await;
     let items = list_arrivals_mcp(&server, &agent, "fresh", None).await;
     assert_eq!(items["items"], json!([]));

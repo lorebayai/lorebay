@@ -299,7 +299,10 @@ pub(crate) fn build_update_detail(
     let row = &item.update.row;
     let action = if row.type_key == SPACES_ARCHIVED {
         actor_info.space.as_ref().and_then(|space| {
-            let url = action_url(web_base?, &format!("{}/{}", scope.namespace.slug, space.slug))?;
+            let url = action_url(
+                web_base?,
+                &format!("{}/{}", scope.namespace.slug, space.slug),
+            )?;
             Some(InboxActionResponse {
                 label: worded(&open_label(MessageValue::Text(space.name.clone())), locale),
                 url: url.to_string(),
