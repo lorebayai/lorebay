@@ -28,9 +28,7 @@ URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal rou
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` overrides or suppresses Core's words at each
 `ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.
-An `AccountJoinPrompt` entry turns on `org_join_prompt`; `entry_with_surface`
-limits the entry to its released surface. Its empty words leave the prompt null.
-`RouteAsk.space` is optional: an org join routes with none.
+An `AccountJoinPrompt` entry turns on `org_join_prompt`; empty words leave the prompt null. `entry_with_surface` gates this entry on its released surface. `RouteAsk.space` is optional: an org join routes with none.
 
 Register a host migrator with `.migrations(HostMigrations::of::<M>())` from
 `lorebay-database`. `OssMigrator` applies every numbered migration into
