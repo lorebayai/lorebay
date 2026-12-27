@@ -2119,7 +2119,9 @@ async fn assert_entry_comments(server: &Server, owner: &Value) {
     let ordinary_path = "K-03/comments/3";
     let ordinary = seed(server, owner, ordinary_path).await;
     assert_eq!(
-        read(server, owner, &resource(&knowledge_path(), ordinary_path)).await,
+        without_health_fields(
+            read(server, owner, &resource(&knowledge_path(), ordinary_path)).await
+        ),
         ordinary
     );
     let path = resource(&by_key("k-1"), "comments");

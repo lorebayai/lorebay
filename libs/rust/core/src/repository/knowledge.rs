@@ -110,16 +110,11 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
-    pub async fn by_link_tokens_in_tenant(
-        &self,
-        tenant_id: Uuid,
-        tokens: &[String],
-    ) -> Result<Vec<Model>, DbErr> {
+    pub async fn by_link_tokens(&self, tokens: &[String]) -> Result<Vec<Model>, DbErr> {
         let mut rows = Vec::new();
         for chunk in tokens.chunks(super::RESULT_BATCH) {
             rows.extend(
                 Entity::find()
-                    .filter(Column::TenantId.eq(tenant_id))
                     .filter(Column::LinkToken.is_in(chunk.iter().cloned()))
                     .all(self.connection)
                     .await?,

@@ -715,6 +715,11 @@ async fn assert_case_and_bare_urls(fixture: &Fixture) {
     let key_target = seed_entry(&fixture.state, &fixture.person, "guides/key-target", "K").await;
     let bare_target = seed_entry(&fixture.state, &fixture.person, "guides/bare-target", "B").await;
     let hist_target = seed_entry(&fixture.state, &fixture.person, "guides/setup", "S").await;
+    let other_ns = super::isolation::other_tenant(fixture).await;
+    let foreign_short = seed_entry(&fixture.state, &other_ns, "guides/foreign", "F")
+        .await
+        .short_link
+        .unwrap();
     let short_url = bare_target.short_link.clone().unwrap();
     let web_root = format!(
         "{}/{}/{}/knowledge",
@@ -731,7 +736,7 @@ async fn assert_case_and_bare_urls(fixture: &Fixture) {
         &fixture.person,
         "links",
         &format!(
-            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) [Guides]({web_root}/guides) [Changes]({history_url}) **{short_url}** {missing_url}",
+            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) [Guides]({web_root}/guides) [Changes]({history_url}) [Foreign]({foreign_short}) **{short_url}** {missing_url}",
             target.id, key_target.key
         ),
     )

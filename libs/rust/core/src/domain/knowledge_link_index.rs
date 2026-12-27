@@ -72,6 +72,7 @@ pub(super) struct ExternalLinkResolver {
     short_targets: HashMap<String, entry::Model>,
     space_id: Uuid,
     space_ids: HashMap<String, Uuid>,
+    tenant_id: Uuid,
 }
 
 impl ExternalLinkResolver {
@@ -87,10 +88,13 @@ impl ExternalLinkResolver {
             Vec::new()
         } else {
             let repo = KnowledgeRepository::builder().connection(tx).build();
-            repo.by_link_tokens_in_tenant(context.tenant_id, &tokens)
-                .await?
+            repo.by_link_tokens(&tokens).await?
         };
-        let mut candidates: BTreeSet<_> = short_rows.iter().map(|row| row.space_id).collect();
+        let mut candidates: BTreeSet<_> = short_rows
+            .iter()
+            .filter(|row| row.tenant_id == context.tenant_id)
+            .map(|row| row.space_id)
+            .collect();
         candidates.remove(&context.space_id);
         let allowed_spaces = allowed_space_set(tx, caller, candidates).await?;
         let short_targets =
@@ -102,6 +106,7 @@ impl ExternalLinkResolver {
             short_targets,
             space_id: context.space_id,
             space_ids,
+            tenant_id: context.tenant_id,
         })
     }
 
@@ -124,6 +129,9 @@ impl ExternalLinkResolver {
         let Some(row) = self.short_targets.get(token) else {
             return TargetResolution::Broken;
         };
+        if row.tenant_id != self.tenant_id {
+            return TargetResolution::Ignored;
+        }
         if row.space_id == self.space_id {
             let live = local.is_none_or(|idx| idx.by_id.contains_key(&row.id));
             if live {
@@ -257,19 +265,23 @@ async fn filter_readable_shorts(
     allowed_spaces: &HashSet<Uuid>,
     rows: Vec<entry::Model>,
 ) -> anyhow::Result<HashMap<String, entry::Model>> {
-    let live: Vec<_> = rows
-        .into_iter()
-        .filter(|r| r.latest_version.is_some() && r.deleted_at.is_none())
-        .filter(|r| r.space_id == context.space_id || allowed_spaces.contains(&r.space_id))
-        .collect();
-    if live.is_empty() {
-        return Ok(HashMap::new());
+    let (mut out, mut live) = (HashMap::new(), Vec::new());
+    for row in rows {
+        if row.tenant_id != context.tenant_id {
+            out.insert(row.link_token.clone(), row);
+        } else if row.latest_version.is_some()
+            && row.deleted_at.is_none()
+            && (row.space_id == context.space_id || allowed_spaces.contains(&row.space_id))
+        {
+            live.push(row);
+        }
     }
-    let readable = readable_entries(state, tx, Some(caller), live).await?;
-    Ok(readable
-        .into_iter()
-        .map(|r| (r.link_token.clone(), r))
-        .collect())
+    if !live.is_empty() {
+        for row in readable_entries(state, tx, Some(caller), live).await? {
+            out.insert(row.link_token.clone(), row);
+        }
+    }
+    Ok(out)
 }
 
 pub(super) async fn load_left_paths(

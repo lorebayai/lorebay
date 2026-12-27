@@ -300,7 +300,10 @@ async fn knowledge_move_changes_path_and_keeps_field_edits_separate() {
     for field in ["id", "key", "summary", "content"] {
         assert_eq!(moved[field], entry[field]);
     }
-    assert_eq!(show_entry(&server, &space, name).await, moved);
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, name).await),
+        moved
+    );
     let renamed = server
         .run(&[
             "knowledge",
@@ -326,7 +329,10 @@ async fn knowledge_move_changes_path_and_keeps_field_edits_separate() {
     assert_eq!(moved["version"], 3);
     assert_eq!(moved["summary"], "Moved summary");
     assert_eq!(moved["content"], entry["content"]);
-    assert_eq!(show_entry(&server, &space, name).await, moved);
+    assert_eq!(
+        without_health_fields(show_entry(&server, &space, name).await),
+        moved
+    );
 }
 
 async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &Value, path: &str) {
