@@ -7,7 +7,12 @@ import { writesClosed } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
-import { matchRoute, relativeWebPath, routePath } from "../../routes";
+import {
+  matchRoute,
+  pageRoute,
+  relativeWebPath,
+  routePath,
+} from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -65,15 +70,20 @@ async function SpaceLayout({
   const address = await requestAddress();
   const base = new URL(host.bases.web);
   const parsed = new URL(address, base);
+  const pages = readPageRoutes();
   const match = matchRoute(
     relativeWebPath(host.bases.web, parsed.pathname),
-    readPageRoutes(),
+    pages,
   );
-  const settings = match?.id === "space_settings";
   const result = await guardedRead(address, async () => {
-    const access = await gate(settings ? "space_settings" : "space");
+    const { namespace, space } = await params;
+    const route =
+      match?.params.space === space && pageRoute(match.id, pages)?.built
+        ? match.id
+        : "space";
+    const settings = route === "space_settings";
+    const access = await gate(route);
     if (access.kind === "open") {
-      const { namespace, space } = await params;
       const record = await readSpaceAddress(namespace, space, !settings);
       const member = "caller_person" in record;
       const lead =

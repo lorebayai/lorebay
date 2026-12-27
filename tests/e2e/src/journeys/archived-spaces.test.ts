@@ -174,6 +174,10 @@ test("web/spaces/spaces: Read Members and restore the space from its archive ban
   await owner.page.goto(at(web, `${spacePath}/members`).href);
   if (!test.needs("surface.space_pages")) {
     await expectLinkNotice(owner.page);
+    if (test.needs("surface.files_page")) {
+      await owner.page.goto(at(web, `${spacePath}/files`).href);
+      await expect(owner.page.getByText(/^Archived by /u)).toBeVisible();
+    }
     if (test.needs("surface.space_settings")) {
       await owner.page.goto(at(web, `${spacePath}/settings`).href);
       await expect(owner.page.getByText(/^Archived by /u)).toBeVisible();
