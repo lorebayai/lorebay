@@ -3173,7 +3173,13 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
     .await?;
     let mut waiting = serde_json::to_value(&restored)?;
     waiting["state"] = json!("change_waiting");
-    assert_eq!(serde_json::to_value(current)?, waiting);
+    let mut current_json = serde_json::to_value(current)?;
+    if let Some(obj) = current_json.as_object_mut() {
+        obj.remove("flags");
+        obj.remove("review_date");
+        obj.remove("can_mark");
+    }
+    assert_eq!(current_json, waiting);
     let current_deleted = read_knowledge_entry(
         &fixture.state,
         &fixture.person,

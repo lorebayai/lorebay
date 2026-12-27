@@ -663,7 +663,7 @@ async fn roll_back_knowledge_entry_keeps_current_name() {
     assert_eq!(rolled["version"], 4);
     assert_eq!(rolled["summary"], first["summary"]);
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         rolled
     );
     assert_eq!(
@@ -759,7 +759,7 @@ async fn roll_back_knowledge_entry_fails_when_caller_is_viewer() {
     )
     .await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         first
     );
     assert_eq!(
@@ -1490,7 +1490,7 @@ async fn create_knowledge_entry_fails_when_name_differs_only_in_case() {
     )
     .await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         first
     );
 }
@@ -1882,7 +1882,7 @@ async fn move_knowledge_entry_keeps_key_and_adds_content_version() {
     assert_eq!(changed["content"], first["content"]);
     assert!(changed["provenance"]["at"].as_str() >= first["provenance"]["at"].as_str());
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         changed
     );
     mark(&server, &owner, &by_key(&knowledge_key(1)), true).await;
@@ -1926,7 +1926,7 @@ async fn rename_knowledge_entry_succeeds_when_only_case_changes() {
     assert_eq!(changed["key"], knowledge_key(1));
     assert_eq!(changed["version"], 2);
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         changed
     );
 }
@@ -1957,7 +1957,7 @@ async fn rename_knowledge_entry_fails_when_name_belongs_to_another_entry() {
             assert!(error["detail"].as_str().unwrap().contains("roll it back"));
         }
         assert_eq!(
-            read(&server, &owner, &by_key(&knowledge_key(1))).await,
+            without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
             original
         );
     }
@@ -2067,11 +2067,11 @@ async fn read_knowledge_entry_finds_entry_by_key() {
     let first = seed(&server, &owner, "Guide").await;
     let key_named = seed(&server, &owner, "K-1.txt").await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         first
     );
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(2))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(2))).await),
         key_named
     );
     let target = by_key(&knowledge_key(1));

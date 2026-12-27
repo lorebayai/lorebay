@@ -20,7 +20,7 @@ use crate::helpers::{
     propose_rollback, read_entry_version, request_key, request_proposal_id, rule_approvals,
     rule_request, rule_request_on, run_list_hint, server_without_step_up, show_entry,
     show_person_request, space_path, step_up_line, submit_agent_person_request, team,
-    while_waiting,
+    while_waiting, without_health_fields,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
@@ -124,7 +124,9 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
             json!({"kind":"entry","id":expected["id"],"key":expected["key"],"short_link":expected["short_link"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
         );
         assert_eq!(
-            show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
+            without_health_fields(
+                show_entry(&server, &space, expected["key"].as_str().unwrap()).await
+            ),
             while_waiting(expected)
         );
         if mode == "json" {
@@ -186,7 +188,7 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
             propose_rollback(&server, &space, current["path"].as_str().unwrap()).await;
         assert_proposal_snapshot(&person_request, &prior, &current);
         assert_eq!(
-            show_entry(&server, &space, &knowledge_key(1)).await,
+            without_health_fields(show_entry(&server, &space, &knowledge_key(1)).await),
             while_waiting(&current)
         );
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
@@ -569,7 +571,10 @@ async fn assert_approved_entry_readback(
         .await;
     read["provenance"]["written_by"]["agent"]["name"] =
         json!(format!("{SECOND_USERNAME}'s Writer"));
-    assert_eq!(read, show_entry(server, space, &knowledge_key(1)).await);
+    assert_eq!(
+        read,
+        without_health_fields(show_entry(server, space, &knowledge_key(1)).await)
+    );
     assert_eq!(read["path"], person_request["proposals"][0]["new_path"]);
     assert_eq!(
         read["summary"],
