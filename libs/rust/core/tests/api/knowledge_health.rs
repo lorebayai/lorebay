@@ -638,3 +638,129 @@ fn assert_flag_state(report: &KnowledgeHealth, entry_id: &str, expect_orphaned: 
         expect_orphaned
     );
 }
+
+#[tokio::test]
+async fn proposal_blocks_moved_path_fallback_and_history_prefers_current_parent() {
+    with_sqlite(async |fixture, _| assert_proposal_and_history_precedence(fixture).await).await;
+    with_postgres(assert_proposal_and_history_precedence).await;
+}
+
+async fn move_entry(fixture: &Fixture, entry: &KnowledgeEntry, to: &str) {
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
+        entry.version.unwrap(),
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            move_knowledge_entry(write, &fixture.person, SPACE, target, to.to_owned()).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn assert_proposal_and_history_precedence(fixture: &Fixture) {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let discounts = seed_entry(&fixture.state, &fixture.person, "orders/discounts", "D").await;
+    move_entry(fixture, &discounts, "guides/discounts").await;
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "overview",
+        "[Discounts](entry:orders/discounts)",
+    )
+    .await;
+    let input = NewKnowledgeEntry::new(
+        "orders/discounts".to_owned(),
+        None,
+        "New".to_owned(),
+        "Draft".to_owned(),
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| create_knowledge_entry(write, &bob, SPACE, input).await)
+        .await
+        .unwrap();
+    let moved_hist = seed_entry(&fixture.state, &fixture.person, "Guide/history", "H").await;
+    move_entry(fixture, &moved_hist, "Archive/guide").await;
+    let parent = seed_entry(&fixture.state, &fixture.person, "Guide", "G").await;
+    let hist_url = format!(
+        "{}/{}/{}/knowledge/Guide/history",
+        fixture.state.settings().web_base.trim_end_matches('/'),
+        fixture.person.tenant_id,
+        SPACE
+    );
+    seed_entry(&fixture.state, &fixture.person, "hist-ref", &hist_url).await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    assert_flag_state(&report, &discounts.id, true);
+    assert_flag_state(&report, &moved_hist.id, true);
+    assert_flag_state(&report, &parent.id, false);
+    let src_item = report
+        .page
+        .items
+        .iter()
+        .find(|i| i.id == source.id)
+        .unwrap();
+    assert!(has_flag(&src_item.flags, KnowledgeFlagCode::BrokenLink));
+}
+
+#[tokio::test]
+async fn uuid_case_and_emphasis_in_bare_page_url_stay_accurate() {
+    with_sqlite(async |fixture, _| assert_uuid_case_and_emphasis(fixture).await).await;
+    with_postgres(assert_uuid_case_and_emphasis).await;
+}
+
+async fn assert_uuid_case_and_emphasis(fixture: &Fixture) {
+    fixture.space().await;
+    let target = seed_entry(&fixture.state, &fixture.person, "guides/uuid-target", "T").await;
+    let draft = seed_entry(&fixture.state, &fixture.person, "guides/_draft_", "D").await;
+    let draft_url = format!(
+        "{}/{}/{}/knowledge/guides/_draft_",
+        fixture.state.settings().web_base.trim_end_matches('/'),
+        fixture.person.tenant_id,
+        SPACE
+    );
+    let upper = target.id.to_uppercase();
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "links",
+        &format!(
+            "[upper](entry:{upper}) [lower](entry:{}) See {draft_url} now.",
+            target.id
+        ),
+    )
+    .await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    let src_item = report
+        .page
+        .items
+        .iter()
+        .find(|i| i.id == source.id)
+        .unwrap();
+    let broken_count = src_item
+        .flags
+        .iter()
+        .find(|f| f.flag == KnowledgeFlagCode::BrokenLink)
+        .and_then(|f| f.count)
+        .unwrap();
+    assert_eq!(broken_count, 1);
+    assert_flag_state(&report, &target.id, false);
+    assert_flag_state(&report, &draft.id, false);
+}

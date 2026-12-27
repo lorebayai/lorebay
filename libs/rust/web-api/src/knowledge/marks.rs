@@ -363,7 +363,6 @@ pub(crate) async fn up_to_date<S: WebApiState>(
 #[derive(Serialize)]
 struct BoundMarkItem {
     entry_id: Option<String>,
-    requested_id: Option<String>,
     version: i64,
 }
 
@@ -384,16 +383,16 @@ fn mark_key_binding(
         .zip(resolved_ids.iter().copied())
         .zip(items.iter())
     {
-        if let Some(id) = resolved {
+        // Keep an explicitly supplied canonical ID in the binding even if visibility changes.
+        let bound_id = match Reference::parse(raw) {
+            Reference::Id(id) => Some(id),
+            Reference::Name(_) => resolved,
+        };
+        if let Some(id) = bound_id {
             ids.push(id);
         }
-        let requested_id = match Reference::parse(raw) {
-            Reference::Id(id) => Some(id.to_string()),
-            Reference::Name(_) => None,
-        };
         bound.push(BoundMarkItem {
-            entry_id: resolved.map(|id| id.to_string()),
-            requested_id,
+            entry_id: bound_id.map(|id| id.to_string()),
             version: item.version,
         });
     }

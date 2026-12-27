@@ -164,6 +164,30 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         Ok(rows)
     }
 
+    /// Returns `(space_id, path_key)` for every entry occupying a path (live, removed, or proposed).
+    pub async fn occupied_path_keys_in_spaces(
+        &self,
+        tenant_id: Uuid,
+        space_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in super::unique_uuids(space_ids).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::SpaceId)
+                    .column(Column::PathKey)
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(Column::SpaceId.is_in(chunk.iter().copied()))
+                    .filter(Column::PathKey.is_not_null())
+                    .into_tuple::<(Uuid, String)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn by_path_keys(&self, space: &str, keys: &[String]) -> Result<Vec<Model>, DbErr> {
         if keys.is_empty() {
             return Ok(Vec::new());

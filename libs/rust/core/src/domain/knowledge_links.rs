@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 use lorebay_types::{ParsedAddress, ParsedLink, Reference, parse_link_on_server};
 use percent_encoding::percent_decode_str;
@@ -63,9 +64,8 @@ impl SpaceEntryIndex {
         }
     }
 
-    pub fn resolve_ref(&self, reference: &str) -> Option<Uuid> {
+    pub fn resolve_current_ref(&self, reference: &str) -> Option<Uuid> {
         if let Reference::Id(id) = Reference::parse(reference) {
-            // Canonical ID misses are final and never fall back to a path match.
             return self.by_id.contains_key(&id).then_some(id);
         }
         if is_key_shaped(KeyKind::Knowledge, reference) {
@@ -77,11 +77,21 @@ impl SpaceEntryIndex {
                 },
             };
         }
-        let key = reference.to_lowercase();
-        self.by_path_key
-            .get(&key)
-            .copied()
-            .or_else(|| self.left_paths.get(&key).copied())
+        self.by_path_key.get(&reference.to_lowercase()).copied()
+    }
+
+    pub fn resolve_left_ref(&self, reference: &str) -> Option<Uuid> {
+        if matches!(Reference::parse(reference), Reference::Id(_))
+            || is_key_shaped(KeyKind::Knowledge, reference)
+        {
+            return None;
+        }
+        self.left_paths.get(&reference.to_lowercase()).copied()
+    }
+
+    pub fn resolve_ref(&self, reference: &str) -> Option<Uuid> {
+        self.resolve_current_ref(reference)
+            .or_else(|| self.resolve_left_ref(reference))
     }
 }
 
@@ -110,45 +120,143 @@ pub(super) fn extract_links(body: &str, web_base: Option<&Url>) -> Vec<LinkTarge
             found.push(target);
         }
     };
-    let mut in_link = 0_usize;
-    let mut in_image = 0_usize;
-    let mut in_code_block = 0_usize;
-    for event in Parser::new(body) {
+    let mut scanner = LinkEventScanner {
+        body,
+        web_base,
+        in_link: 0,
+        in_image: 0,
+        in_code_block: 0,
+        pending: None,
+        open_styles: 0,
+    };
+    for (event, range) in Parser::new(body).into_offset_iter() {
+        scanner.handle(event, range, &mut push);
+    }
+    scanner.flush(&mut push);
+    found
+}
+
+struct LinkEventScanner<'a> {
+    body: &'a str,
+    web_base: Option<&'a Url>,
+    in_link: usize,
+    in_image: usize,
+    in_code_block: usize,
+    pending: Option<(usize, usize)>,
+    open_styles: usize,
+}
+
+impl LinkEventScanner<'_> {
+    fn plain_text_active(&self) -> bool {
+        self.in_link == 0 && self.in_image == 0 && self.in_code_block == 0
+    }
+
+    fn handle(&mut self, event: Event<'_>, range: Range<usize>, push: &mut impl FnMut(LinkTarget)) {
         match event {
             Event::Start(Tag::Link { dest_url, .. }) => {
-                in_link += 1;
-                if in_image == 0
-                    && let Some(target) = classify_destination(&dest_url, web_base)
+                self.flush(push);
+                self.in_link += 1;
+                if self.in_image == 0
+                    && let Some(target) = classify_destination(&dest_url, self.web_base)
                 {
                     push(target);
                 }
             }
-            Event::End(TagEnd::Link) => in_link = in_link.saturating_sub(1),
-            Event::Start(Tag::Image { .. }) => in_image += 1,
-            Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
-            Event::Start(Tag::CodeBlock(_)) => in_code_block += 1,
-            Event::End(TagEnd::CodeBlock) => in_code_block = in_code_block.saturating_sub(1),
-            Event::Text(text) if in_link == 0 && in_image == 0 && in_code_block == 0 => {
-                if let Some(base) = web_base {
-                    scan_plain_text_for_urls(&text, base, &mut push);
-                }
+            Event::End(TagEnd::Link) => {
+                self.flush(push);
+                self.in_link = self.in_link.saturating_sub(1);
             }
-            _ => {}
+            Event::Start(Tag::Image { .. }) => {
+                self.flush(push);
+                self.in_image += 1;
+            }
+            Event::End(TagEnd::Image) => {
+                self.flush(push);
+                self.in_image = self.in_image.saturating_sub(1);
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                self.flush(push);
+                self.in_code_block += 1;
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                self.flush(push);
+                self.in_code_block = self.in_code_block.saturating_sub(1);
+            }
+            Event::Text(_) if self.plain_text_active() => self.extend_text(range, push),
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
+                if self.plain_text_active() =>
+            {
+                self.extend_style_open(range);
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough)
+                if self.plain_text_active() =>
+            {
+                self.extend_style_close(range, push);
+            }
+            _ => self.flush(push),
         }
     }
-    found
+
+    fn extend_text(&mut self, range: Range<usize>, push: &mut impl FnMut(LinkTarget)) {
+        match self.pending {
+            Some((_, ref mut end)) if *end == range.start => *end = range.end,
+            Some(_) => {
+                self.flush(push);
+                self.pending = Some((range.start, range.end));
+                self.open_styles = 0;
+            }
+            None => {
+                self.pending = Some((range.start, range.end));
+                self.open_styles = 0;
+            }
+        }
+    }
+
+    fn extend_style_open(&mut self, range: Range<usize>) {
+        if let Some((_, ref mut end)) = self.pending
+            && *end == range.start
+        {
+            *end = range.end;
+            self.open_styles += 1;
+        }
+    }
+
+    fn extend_style_close(&mut self, range: Range<usize>, push: &mut impl FnMut(LinkTarget)) {
+        if self.open_styles > 0
+            && let Some((_, ref mut end)) = self.pending
+            && *end == range.start
+        {
+            *end = range.end;
+            self.open_styles -= 1;
+            return;
+        }
+        self.flush(push);
+    }
+
+    fn flush(&mut self, push: &mut impl FnMut(LinkTarget)) {
+        self.open_styles = 0;
+        let Some((start, end)) = self.pending.take() else {
+            return;
+        };
+        if let Some(base) = self.web_base {
+            scan_plain_text_for_urls(&self.body[start..end], base, push);
+        }
+    }
+}
+
+fn dedupe_segment(text: &str) -> String {
+    if Uuid::parse_str(text).is_ok() {
+        text.to_owned()
+    } else {
+        text.to_lowercase()
+    }
 }
 
 fn normalized_link_key(target: &LinkTarget) -> String {
     match target {
         LinkTarget::Entry(raw) => {
             let decoded = decode_percent(raw).unwrap_or_else(|| raw.clone());
-            let folded = if matches!(Reference::parse(&decoded), Reference::Id(_)) {
-                decoded
-            } else {
-                decoded.to_lowercase()
-            };
-            format!("e:{folded}")
+            format!("e:{}", dedupe_segment(&decoded))
         }
         LinkTarget::Short(token) => format!("s:{token}"),
         LinkTarget::Page {
@@ -156,23 +264,10 @@ fn normalized_link_key(target: &LinkTarget) -> String {
             space,
             rest,
         } => {
-            let ns = if matches!(Reference::parse(namespace), Reference::Id(_)) {
-                namespace.clone()
-            } else {
-                namespace.to_lowercase()
-            };
-            let sp = if matches!(Reference::parse(space), Reference::Id(_)) {
-                space.clone()
-            } else {
-                space.to_lowercase()
-            };
+            let ns = dedupe_segment(namespace);
+            let sp = dedupe_segment(space);
             let joined = rest.join("/");
-            let path = if matches!(Reference::parse(&joined), Reference::Id(_)) {
-                joined
-            } else {
-                joined.to_lowercase()
-            };
-            format!("p:{ns}/{sp}/{path}")
+            format!("p:{ns}/{sp}/{}", dedupe_segment(&joined))
         }
     }
 }
@@ -625,6 +720,15 @@ async fn load_left_paths(
     tenant_id: Uuid,
     space_ids: &[Uuid],
 ) -> anyhow::Result<HashMap<Uuid, HashMap<String, Uuid>>> {
+    let occupied_rows = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .occupied_path_keys_in_spaces(tenant_id, space_ids)
+        .await?;
+    let mut occupied: HashMap<Uuid, HashSet<String>> = HashMap::new();
+    for (space_id, path_key) in occupied_rows {
+        occupied.entry(space_id).or_default().insert(path_key);
+    }
     let rows = KnowledgeVersionRepository::builder()
         .connection(tx)
         .build()
@@ -632,6 +736,12 @@ async fn load_left_paths(
         .await?;
     let mut grouped: HashMap<Uuid, HashMap<String, Uuid>> = HashMap::new();
     for (space_id, path_key, knowledge_id) in rows {
+        if occupied
+            .get(&space_id)
+            .is_some_and(|keys| keys.contains(&path_key))
+        {
+            continue;
+        }
         grouped
             .entry(space_id)
             .or_default()
@@ -693,14 +803,22 @@ fn resolve_entry_target(raw: &str, index: &SpaceEntryIndex) -> TargetResolution 
 
 fn resolve_page_segments(rest: &[String], index: &SpaceEntryIndex) -> Option<Uuid> {
     let joined = rest.join("/");
-    if let Some(id) = index.resolve_ref(&joined) {
+    if let Some(id) = index.resolve_current_ref(&joined) {
         return Some(id);
     }
-    if rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history") {
-        let without_history = rest[..rest.len() - 1].join("/");
-        return index.resolve_ref(&without_history);
+    let parent = (rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history"))
+        .then(|| rest[..rest.len() - 1].join("/"));
+    if let Some(parent) = parent.as_deref()
+        && let Some(id) = index.resolve_current_ref(parent)
+    {
+        return Some(id);
     }
-    None
+    if let Some(id) = index.resolve_left_ref(&joined) {
+        return Some(id);
+    }
+    parent
+        .as_deref()
+        .and_then(|parent| index.resolve_left_ref(parent))
 }
 
 async fn resolve_entry_in_db(
@@ -728,18 +846,73 @@ async fn resolve_page_in_db(
     rest: &[String],
 ) -> anyhow::Result<TargetResolution> {
     let joined = rest.join("/");
-    if let Some(id) = lookup_readable_ref((state, tx, caller), context, &joined).await? {
+    if let Some(found) = lookup_current_ref((state, tx, caller), context, &joined).await? {
+        return Ok(found.map_or(TargetResolution::Broken, TargetResolution::SameSpace));
+    }
+    let parent = (rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history"))
+        .then(|| rest[..rest.len() - 1].join("/"));
+    if let Some(parent) = parent.as_deref()
+        && let Some(found) = lookup_current_ref((state, tx, caller), context, parent).await?
+    {
+        return Ok(found.map_or(TargetResolution::Broken, TargetResolution::SameSpace));
+    }
+    if let Some(id) = lookup_left_ref((state, tx, caller), context, &joined).await? {
         return Ok(TargetResolution::SameSpace(id));
     }
-    if rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history") {
-        let without_history = rest[..rest.len() - 1].join("/");
-        if let Some(id) =
-            lookup_readable_ref((state, tx, caller), context, &without_history).await?
-        {
-            return Ok(TargetResolution::SameSpace(id));
-        }
+    if let Some(parent) = parent.as_deref()
+        && let Some(id) = lookup_left_ref((state, tx, caller), context, parent).await?
+    {
+        return Ok(TargetResolution::SameSpace(id));
     }
     Ok(TargetResolution::Broken)
+}
+
+async fn lookup_current_ref(
+    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    context: &LinkContext,
+    reference: &str,
+) -> anyhow::Result<Option<Option<Uuid>>> {
+    let Ok(target) = KnowledgeTarget::from_reference(reference.to_owned()) else {
+        return Ok(None);
+    };
+    let repo = KnowledgeRepository::builder().connection(tx).build();
+    let Some(row) = repo
+        .target(&context.space_id.to_string(), &target, false)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if row.latest_version.is_none() || row.deleted_at.is_some() {
+        return Ok(Some(None));
+    }
+    let readable = readable_entries(state, tx, Some(caller), vec![row]).await?;
+    Ok(Some(readable.into_iter().next().map(|row| row.id)))
+}
+
+async fn lookup_left_ref(
+    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    context: &LinkContext,
+    reference: &str,
+) -> anyhow::Result<Option<Uuid>> {
+    if matches!(Reference::parse(reference), Reference::Id(_))
+        || is_key_shaped(KeyKind::Knowledge, reference)
+    {
+        return Ok(None);
+    }
+    let repo = KnowledgeRepository::builder().connection(tx).build();
+    let Some(row) = repo
+        .left_path(
+            &context.tenant_id.to_string(),
+            &context.space_id.to_string(),
+            reference,
+        )
+        .await?
+        .filter(|row| row.latest_version.is_some() && row.deleted_at.is_none())
+    else {
+        return Ok(None);
+    };
+    let readable = readable_entries(state, tx, Some(caller), vec![row]).await?;
+    Ok(readable.into_iter().next().map(|row| row.id))
 }
 
 async fn lookup_readable_ref(

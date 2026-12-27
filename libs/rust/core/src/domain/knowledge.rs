@@ -578,6 +578,153 @@ async fn resolve_target_id(
         .await
 }
 
+pub(super) async fn named_entries_bulk(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    space_id: Uuid,
+    items: Vec<(entry::Model, version::Model)>,
+) -> Result<Vec<KnowledgeEntry>, KnowledgeError> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tx = handle.transaction();
+    let space = super::space_identity(handle, &space_id.to_string()).await?;
+    let audience = read_audience(state, handle, caller).await?;
+    let now = live_database_now(tx).await?;
+    let open_counts = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .open_entry_counts(space_id, None, now)
+        .await?;
+    let removal_versions = load_removal_versions(tx, &items).await?;
+    let (sources, slots) = collect_bulk_sources(&items, &removal_versions);
+    let provenances =
+        read_provenance((state, handle), caller, (space_id, audience), &sources).await?;
+    items
+        .into_iter()
+        .zip(slots)
+        .map(|((entry, version), (own_idx, rem_idx))| {
+            let provenance = provenances.get(own_idx).cloned();
+            let removal_prov = rem_idx.and_then(|i| provenances.get(i));
+            assemble_named_entry(
+                state,
+                &space,
+                &open_counts,
+                (entry, version),
+                (provenance, removal_prov),
+            )
+        })
+        .collect()
+}
+
+async fn load_removal_versions(
+    tx: &DatabaseTransaction,
+    items: &[(entry::Model, version::Model)],
+) -> Result<HashMap<(Uuid, i64), version::Model>, KnowledgeError> {
+    let pairs: Vec<(Uuid, i64)> = items
+        .iter()
+        .filter(|(entry, version)| {
+            entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
+        })
+        .filter_map(|(entry, _)| Some((entry.id, entry.latest_version?)))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tenant_id = items[0].0.tenant_id;
+    let rows = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_exact_pairs(tenant_id, &pairs)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ((row.knowledge_id, row.version), row))
+        .collect())
+}
+
+fn collect_bulk_sources(
+    items: &[(entry::Model, version::Model)],
+    removals: &HashMap<(Uuid, i64), version::Model>,
+) -> (Vec<ProvenanceSource>, Vec<(usize, Option<usize>)>) {
+    let mut sources = Vec::with_capacity(items.len());
+    let mut slots = Vec::with_capacity(items.len());
+    for (entry, version) in items {
+        let own_idx = sources.len();
+        sources.push(ProvenanceSource::from(version));
+        let rem_idx = if entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
+        {
+            entry
+                .latest_version
+                .and_then(|ver| removals.get(&(entry.id, ver)))
+                .map(|rem| {
+                    let idx = sources.len();
+                    sources.push(ProvenanceSource::from(rem));
+                    idx
+                })
+        } else {
+            None
+        };
+        slots.push((own_idx, rem_idx));
+    }
+    (sources, slots)
+}
+
+fn assemble_named_entry(
+    state: &LibraryState,
+    space: &super::SpaceIdentity,
+    open_counts: &HashMap<Uuid, u64>,
+    (entry, version): (entry::Model, version::Model),
+    (provenance, removal_prov): (Option<KnowledgeProvenance>, Option<&KnowledgeProvenance>),
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
+    let rule_notice = rule_notice_for(&space.name, &entry, &version, kind);
+    let removed = entry
+        .deleted_at
+        .and(removal_prov.or(provenance.as_ref()))
+        .and_then(removal_from_provenance);
+    let entry_state = if entry.deleted_at.is_some() {
+        KnowledgeEntryState::Removed
+    } else if entry.latest_version != Some(version.version)
+        || open_counts.get(&entry.id).copied().unwrap_or(0) == 0
+    {
+        KnowledgeEntryState::InForce
+    } else {
+        KnowledgeEntryState::ChangeWaiting
+    };
+    Ok(KnowledgeEntry {
+        space: Some(space.clone()),
+        rule: version.rule,
+        rule_notice,
+        moved_notice: None,
+        id: entry.id.to_string(),
+        key: format_key(KeyKind::Knowledge, entry.number),
+        short_link: entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                super::short_links::short_link(
+                    state.settings(),
+                    LinkKind::Knowledge,
+                    &entry.link_token,
+                )
+            })
+            .flatten(),
+        state: entry_state,
+        name: resolved_display_name(&entry),
+        path: entry.path,
+        version: Some(version.version),
+        kind: Some(kind),
+        summary: version.summary,
+        content: version.content,
+        provenance,
+        removed,
+        flags: None,
+        review_date: None,
+        can_mark: None,
+    })
+}
+
 pub(super) async fn named_entry(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,

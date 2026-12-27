@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use super::id::primary_key;
 use super::knowledge::{
-    SpaceWriteLock, knowledge_write_entry, knowledge_write_space_with_lock, latest, named_entry,
-    readable_entries, readable_entry,
+    SpaceWriteLock, knowledge_write_entry, knowledge_write_space_with_lock, latest,
+    named_entries_bulk, named_entry, readable_entries, readable_entry,
 };
 use super::knowledge_flags::{KnowledgeFlagCode, review_passed};
 use super::knowledge_provenance::{
@@ -706,29 +706,27 @@ async fn build_batch_result(
         from_ref(&caller.person_id),
     )
     .await?;
-    let mut entries = Vec::with_capacity(planned.len());
-    for item in planned {
-        let mark_summary = latest_mark_summary(
-            from_ref(&item.mark),
-            &people,
-            &item.party,
-            (item.entry.id, item.version.version),
-        );
-        let mut entry = named_entry(
-            (write.state(), caller),
-            write.handle(),
-            item.entry,
-            item.version,
-        )
-        .await?;
-        if let Some(provenance) = entry.provenance.as_mut() {
-            provenance.marked_up_to_date = mark_summary;
-        }
-        entries.push(KnowledgeMarkCleared {
-            entry,
-            cleared: item.cleared,
-        });
-    }
+    let space_id = planned.first().map(|item| item.entry.space_id);
+    let (pairs, meta): (Vec<_>, Vec<_>) = planned
+        .into_iter()
+        .map(|item| {
+            let summary = latest_mark_summary(
+                from_ref(&item.mark),
+                &people,
+                &item.party,
+                (item.entry.id, item.version.version),
+            );
+            ((item.entry, item.version), (item.cleared, summary))
+        })
+        .unzip();
+    let entries = finish_batch_entries(
+        (write.state(), caller),
+        write.handle(),
+        space_id,
+        pairs,
+        meta,
+    )
+    .await?;
     let refused = refused
         .into_iter()
         .map(|item| KnowledgeMarkRefused {
@@ -744,6 +742,31 @@ async fn build_batch_result(
         refused,
         run_id,
     })
+}
+
+type MarkEntryMeta = (Vec<KnowledgeFlagCode>, Option<KnowledgeMarkSummary>);
+
+async fn finish_batch_entries(
+    (state, caller): (&LibraryState, &Caller),
+    handle: crate::OperationHandle<'_>,
+    space_id: Option<Uuid>,
+    pairs: Vec<(entry::Model, version::Model)>,
+    meta: Vec<MarkEntryMeta>,
+) -> Result<Vec<KnowledgeMarkCleared>, KnowledgeError> {
+    let named = match space_id {
+        Some(space_id) => named_entries_bulk((state, caller), handle, space_id, pairs).await?,
+        None => Vec::new(),
+    };
+    Ok(named
+        .into_iter()
+        .zip(meta)
+        .map(|(mut entry, (cleared, summary))| {
+            if let Some(provenance) = entry.provenance.as_mut() {
+                provenance.marked_up_to_date = summary;
+            }
+            KnowledgeMarkCleared { entry, cleared }
+        })
+        .collect())
 }
 
 struct ReplayLoaded {
@@ -895,7 +918,8 @@ async fn assemble_replay(
     run_id: Uuid,
     loaded: ReplayLoaded,
 ) -> Result<KnowledgeMarkBatchResult, KnowledgeError> {
-    let mut entries = Vec::new();
+    let mut pairs = Vec::new();
+    let mut meta = Vec::new();
     let mut refused = Vec::new();
     let mut any_refused = false;
     for row in loaded.rows {
@@ -917,16 +941,9 @@ async fn assemble_replay(
             let Some(version) = loaded.versions.get(&(entry.id, latest_ver)).cloned() else {
                 continue;
             };
-            let cleared = cleared_flags(mark);
             let summary = loaded.summaries.get(&(entry.id, latest_ver)).cloned();
-            let mut named = named_entry((state, caller), handle, entry, version).await?;
-            if let Some(provenance) = named.provenance.as_mut() {
-                provenance.marked_up_to_date = summary;
-            }
-            entries.push(KnowledgeMarkCleared {
-                entry: named,
-                cleared,
-            });
+            meta.push((cleared_flags(mark), summary));
+            pairs.push((entry, version));
         } else if let Some(code) = row.refusal_code {
             any_refused = true;
             refused.push(replay_refusal(
@@ -937,6 +954,8 @@ async fn assemble_replay(
             ));
         }
     }
+    let space_id = pairs.first().map(|(entry, _)| entry.space_id);
+    let entries = finish_batch_entries((state, caller), handle, space_id, pairs, meta).await?;
     let outcome = if any_refused {
         KnowledgeMarkOutcome::PartlyDone
     } else {
