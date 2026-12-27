@@ -1,3 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { cliFor } from "../cli";
+import { makePersonalToken } from "../personal-token";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -332,7 +338,49 @@ test("core/spaces/knowledge: Exclude another party, a team bot and a token, lose
   });
 
   if (await needsWithRefusals(surfaces, "surface.tokens")) {
-    // v1 #720 adds the present branch when `tokens` is released.
+    const folder = await mkdtemp(
+      join(tmpdir(), "lorebay-e2e-token-isolation-"),
+    );
+    try {
+      const env = await makePersonalToken(
+        owners,
+        org.web ?? discovery.bases.web,
+        owner,
+        "context-isolation",
+      );
+      const script = cliFor({
+        executable: target.cli,
+        home: join(folder, "cli"),
+        certificateFile: target.authority.certificateFile,
+        env,
+      });
+      for (const command of [
+        ["context", "show", "--space", space.slug],
+        [
+          "context",
+          "set",
+          "--space",
+          space.slug,
+          "--revision",
+          ownerContext.revision,
+          "--text",
+          "Script note",
+        ],
+      ]) {
+        const refused = await script.run(...command);
+        expect(refused.exitCode).toBe(1);
+        expect(refused.problem?.code).toBe(
+          "token.personal_context_not_allowed",
+        );
+      }
+      expect(
+        cliRecord<PersonalContextView>(
+          await owners.cli.run("context", "show", "--space", space.slug),
+        ).text,
+      ).toBe("Owner private preference");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   }
 
   await test.step("demoted viewer keeps read access and loses write access", async () => {

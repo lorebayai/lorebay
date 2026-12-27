@@ -1,3 +1,4 @@
+use crate::accounts::personal_tokens;
 use std::time::Duration;
 
 use lorebay_testkit::age_step_up_windows;
@@ -20,6 +21,7 @@ use super::knowledge_proposals::authorize_claude_agent;
 const APPROVED_CHANNEL: &str = "on the step-up page";
 
 enum RuleMode {
+    TokenStepUp,
     NoShortLinks,
     Off,
     StepUp,
@@ -38,6 +40,7 @@ impl RuleTeam {
             &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
             |config| match mode {
                 RuleMode::StepUp => {}
+                RuleMode::TokenStepUp => config["sign_in"]["fresh_for"] = json!("15m"),
                 RuleMode::Off => config["release"]["step_up"] = json!(false),
                 RuleMode::NoShortLinks => config["release"]["short_links"] = json!(false),
             },
@@ -1174,4 +1177,74 @@ async fn not_yet_names_the_step_up_page_only_with_an_opener() {
         );
     }
     team.server.stop().await;
+}
+
+#[tokio::test]
+async fn token_claimant_keeps_bobs_name_when_sam_steps_up_and_confirms() {
+    let team = RuleTeam::start(RuleMode::TokenStepUp).await;
+    let created = bobs_personal_token(&team).await;
+    let token = json!({"access_token":created["secret"]});
+    let path = format!("{}/goals", namespace_space_path("team"));
+    let goal = body(request(&team.server, &team.sam, Method::POST, &path,
+        json!({"title":"Release","outcome":"Release works","due":"2099-12-31","checks":[{"wording":"It works"}]})).await, StatusCode::CREATED).await;
+    let goal_path = format!("{path}/{}", goal["id"].as_str().unwrap());
+    body(request(&team.server, &token, Method::POST, &format!("{goal_path}/checks/C-1/findings"),
+        json!({"verdict":"pass","evidence":"https://ci.example.com/runs/1","wording_version":1})).await, StatusCode::CREATED).await;
+    let goal = list_page(&team.server, &team.sam, &goal_path, &[]).await;
+    let req = read(
+        &team.server,
+        &team.sam,
+        goal["waiting"][0]["request"]["id"].as_str().unwrap(),
+    )
+    .await;
+    let response = request(
+        &team.server,
+        &team.sam,
+        Method::POST,
+        &confirm_goal_path(&req),
+        json!({"request":req["id"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let waiting: Value = response.json().await.unwrap();
+    assert!(
+        waiting.to_string().contains(
+            "Only release-bot (bob's token) says C-1 passes, so confirming G-1 steps up."
+        ),
+        "{waiting}"
+    );
+    assert!(req.to_string().contains("release-bot (bob's token)"));
+    assert_ne!(
+        list_page(&team.server, &team.sam, &goal_path, &[]).await["state"],
+        "achieved"
+    );
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    confirm_claimed_goal(&team, &web, &req).await;
+    let goal = list_page(&team.server, &team.sam, &goal_path, &[]).await;
+    assert_eq!(goal["state"], "achieved");
+    let check = &goal["checks"][0];
+    assert!(
+        check
+            .to_string()
+            .contains("release-bot (bob's token)'s evidence"),
+        "{check}"
+    );
+    let owner_finding = check["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["independent"] == true && f["source"]["token"].is_null())
+        .unwrap();
+    assert_eq!(owner_finding["evidence"]["by"]["id"], created["id"]);
+    team.server.stop().await;
+}
+
+async fn bobs_personal_token(team: &RuleTeam) -> Value {
+    let browser = create_password_session_for(&team.server, "bob", DEVICE_A).await;
+    personal_tokens::token(
+        &team.server,
+        &browser,
+        json!({"name":"release-bot","can":"read-write"}),
+    )
+    .await
 }

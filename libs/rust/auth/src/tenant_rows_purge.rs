@@ -18,7 +18,8 @@ use uuid::Uuid;
 use crate::entity::{
     agent, agent_session, agent_sign_in, agent_sign_in_agent as sign_in_link,
     consent_hand_off as hand_off, device_sign_in_request as device_request, oauth_code,
-    person_sign_in, refresh_token_history as history, setup_link, setup_link_confirm as confirm,
+    person_sign_in, personal_token, refresh_token_history as history, setup_link,
+    setup_link_confirm as confirm,
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
@@ -28,7 +29,7 @@ pub fn tenant_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(TenantSignInRows), Arc::new(TenantAccounts)]
 }
 
-const SIGN_IN_STEPS: usize = 13;
+const SIGN_IN_STEPS: usize = 14;
 
 struct TenantSignInRows;
 
@@ -132,6 +133,11 @@ async fn remove_sign_in_batch(
     let id = scope.id;
     // The purge cursor persists these step numbers across restarts.
     let delete = match step {
+        13 => delete_batch(
+            personal_token::Entity,
+            personal_token::Column::TenantId.eq(id),
+            limit,
+        ),
         0 => delete_batch(
             agent_session::Entity,
             agent_session::Column::TenantId.eq(id),

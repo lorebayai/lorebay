@@ -54,5 +54,6 @@ mod search_text;
 mod server_words;
 mod storage;
 mod text_safety;
+mod token_policy;
 mod transaction;
 mod vendors;

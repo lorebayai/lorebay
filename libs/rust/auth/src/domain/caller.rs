@@ -17,7 +17,9 @@ use crate::OrgTenant;
 use crate::caller_resolver::CallerAccess;
 use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
-use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, Verified};
+use crate::token_verifier::{
+    AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PERSONAL_TOKEN_METHOD, Verified,
+};
 
 #[derive(Clone, Debug, Error, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -49,6 +51,13 @@ impl VerifiedCaller {
             Self::Person(_) => None,
         };
         Caller {
+            token: match self {
+                Self::Person(person) => match &person.sign_in {
+                    PersonSignIn::Token(token) => Some(token.clone()),
+                    _ => None,
+                },
+                _ => None,
+            },
             sign_in_device: match self {
                 Self::Person(caller) => caller.sign_in_device.clone(),
                 Self::Agent(_) => None,
@@ -66,6 +75,7 @@ impl VerifiedCaller {
                 Self::Agent(_) => None,
                 Self::Person(caller) => match &caller.sign_in {
                     PersonSignIn::Cli(id) | PersonSignIn::Session(id) => Some(id.clone()),
+                    PersonSignIn::Token(_) => None,
                 },
             },
             agent,
@@ -125,7 +135,7 @@ pub(crate) async fn load_verified_caller(
     let session_id = stored_id(&verified.session).ok_or(AccessError::Unauthorized)?;
     let transaction = access.connection.begin().await?;
     let tenant_id = match verified.method.as_str() {
-        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD => {
+        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD | PERSONAL_TOKEN_METHOD => {
             verified.tenant.ok_or(AccessError::Unauthorized)?
         }
         _ => browser_tenant(&transaction, account_id, access.org_tenant, target).await?,
@@ -157,7 +167,9 @@ pub(crate) async fn load_verified_caller(
                 .build(),
         ));
     }
-    let sign_in = if verified.method == CLI_SIGN_IN_METHOD {
+    let sign_in = if verified.method == PERSONAL_TOKEN_METHOD {
+        PersonSignIn::Token(verified.token.ok_or(AccessError::Unauthorized)?)
+    } else if verified.method == CLI_SIGN_IN_METHOD {
         PersonSignIn::Cli(session_id.to_string())
     } else {
         PersonSignIn::Session(session_id.to_string())

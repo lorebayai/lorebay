@@ -217,6 +217,7 @@ async fn bot_check_and_sign_up_reject_invalid_challenges() -> Result<()> {
                 .build(),
         )?;
         let mut parts = Arc::into_inner(harness.parts).expect("unique harness parts");
+        parts.insert(released_state.library.settings().released.clone());
         parts.insert(released_state.library);
         let accounts = Arc::new(DatabaseAccounts::default());
         parts.insert::<Arc<DatabaseAccounts>>(accounts.clone());

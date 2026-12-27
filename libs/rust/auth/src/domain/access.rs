@@ -72,6 +72,7 @@ pub struct AgentCaller {
 pub enum PersonSignIn {
     Cli(String),
     Session(String),
+    Token(lorebay_core::TokenIdentity),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

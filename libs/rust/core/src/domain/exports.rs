@@ -458,6 +458,11 @@ async fn scope_access(
         own_org_of = None;
         Some((authorized.space.id, authorized.slug, authorized.role))
     } else {
+        if let Some(error) =
+            super::space_access::token_outside_space(handle.transaction(), caller, None).await?
+        {
+            return Err(error.into());
+        }
         None
     };
     Ok(ScopeAccess {

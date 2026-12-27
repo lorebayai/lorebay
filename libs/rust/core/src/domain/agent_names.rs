@@ -9,6 +9,10 @@ use crate::repository::MemberRepository;
 use crate::{ActorChannel, Caller};
 
 /// Names an agent to a reader, adding the agent's person when they differ.
+pub(super) fn qualified_token_name(token: &str, person: &str) -> String {
+    format!("{token} ({person}'s token)")
+}
+
 pub fn qualified_agent_name(agent: &str, person: Option<&str>) -> String {
     match person {
         Some(person) => format!("{person}'s {agent}"),

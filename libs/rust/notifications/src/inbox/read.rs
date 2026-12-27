@@ -77,6 +77,8 @@ pub(crate) struct InboxListOptions {
 
 #[derive(Debug, Error)]
 pub(crate) enum InboxReadError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
     #[error("invalid after cursor")]
     InvalidAfter,
     #[error("invalid update code")]
@@ -217,7 +219,7 @@ pub(crate) async fn list_inbox_page(
 }
 
 pub(crate) async fn show_inbox_update(
-    state: &NotificationsState,
+    (state, library): (&NotificationsState, &LibraryState),
     scope: &InboxScope,
     account_id: Uuid,
     (raw_code, locale): (&str, Locale),
@@ -226,6 +228,32 @@ pub(crate) async fn show_inbox_update(
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
     let reader = InboxReader::new(state, scope, account_id, caller)?;
     let base = render_context_for(state, account_id).await?;
+    if caller.token_space().is_some()
+        && let Some(update) = reader
+            .db
+            .find_code(account_id, &canonical)
+            .await
+            .map_err(anyhow::Error::from)?
+    {
+        reader.check_token_security(&update)?;
+        if update.row.tenant_id.is_none_or(|id| id == scope.tenant_id)
+            && let Some(space) = update.row.space_id
+        {
+            lorebay_core::read_space(library, caller, &space.to_string())
+                .await
+                .map_err(|error| match error {
+                    SpaceError::Caller(error)
+                    | SpaceError::Access(SpaceAccessError::Caller(error)) => {
+                        InboxReadError::Caller(error)
+                    }
+                    SpaceError::Access(SpaceAccessError::NotFound) | SpaceError::Tenant(_) => {
+                        InboxReadError::NotFound(raw_code.into())
+                    }
+                    error => InboxReadError::Unavailable(error.into()),
+                })?;
+        }
+    }
+
     let resolved = reader
         .visible_code(&canonical, &base)
         .await?
@@ -652,9 +680,15 @@ impl<'a> InboxReader<'a> {
             .filter(|n| n.surface.is_none_or(|s| self.state.released.contains(s)))
             .filter(|n| {
                 n.all_policies().any(|p| {
-                    p.update_kind
-                        .as_ref()
-                        .is_some_and(|k| kind.is_none_or(|g| k.group() == g))
+                    p.update_kind.as_ref().is_some_and(|k| {
+                        (self
+                            .reader
+                            .caller
+                            .as_ref()
+                            .is_none_or(|c| c.token.is_none())
+                            || !matches!(k, UpdateKind::Security))
+                            && kind.is_none_or(|g| k.group() == g)
+                    })
                 })
             })
             .map(|n| n.key.clone())
@@ -959,6 +993,30 @@ impl<'a> InboxReader<'a> {
         }
     }
 
+    fn check_token_security(&self, update: &StoredUpdate) -> Result<(), InboxReadError> {
+        let Some(token) = self
+            .reader
+            .caller
+            .as_ref()
+            .and_then(|caller| caller.token.as_ref())
+        else {
+            return Ok(());
+        };
+        let fields: Fields =
+            serde_json::from_value(update.row.fields.clone()).map_err(anyhow::Error::from)?;
+        if self
+            .state
+            .registry
+            .get(&update.row.type_key)
+            .and_then(|notice| notice.policy_for(&fields))
+            .and_then(|policy| policy.update_kind)
+            .is_some_and(|kind| matches!(kind, UpdateKind::Security))
+        {
+            return Err(CallerError::Refused(token.security()).into());
+        }
+        Ok(())
+    }
+
     async fn visible_code(
         &self,
         code: &str,
@@ -975,6 +1033,7 @@ impl<'a> InboxReader<'a> {
         if u.row.tenant_id.is_some_and(|t| t != self.scope.tenant_id) {
             return Ok(None);
         }
+        self.check_token_security(&u)?;
         let Some(resolved) = self.evaluate_batch(vec![u], None).await?.pop() else {
             return Ok(None);
         };
@@ -1069,6 +1128,15 @@ impl<'a> InboxReader<'a> {
         kind_filter: Option<KindGroup>,
     ) -> Option<(Fields, UpdateKind, NotificationCandidate)> {
         let row = &u.row;
+        if self
+            .reader
+            .caller
+            .as_ref()
+            .and_then(Caller::token_space)
+            .is_some_and(|id| row.space_id != Some(id))
+        {
+            return None;
+        }
         if row.occurred_at.to_utc() < self.cutoff {
             return None;
         }
@@ -1081,6 +1149,15 @@ impl<'a> InboxReader<'a> {
         }
         let fields: Fields = serde_json::from_value(row.fields.clone()).ok()?;
         let kind = notice.policy_for(&fields)?.update_kind?;
+        if self
+            .reader
+            .caller
+            .as_ref()
+            .is_some_and(|c| c.token.is_some())
+            && matches!(kind, UpdateKind::Security)
+        {
+            return None;
+        }
         if kind_filter.is_some_and(|g| kind.group() != g) {
             return None;
         }

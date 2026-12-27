@@ -1015,6 +1015,7 @@ pub(super) async fn record_void(
     let decision = relay.id;
     let actor = require_stored_id(caller.person_id())?;
     RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .void(relay, actor, at)
@@ -1164,6 +1165,7 @@ pub(super) async fn locked_relay(
     observed: &relay::Model,
 ) -> Result<relay::Model, PersonRequestError> {
     RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .locked(request, observed.id)
@@ -1205,6 +1207,7 @@ async fn latest_hold_relay(
         .and_then(|hold| hold.decision_id)
         .ok_or(PersonRequestError::NotFound)?;
     RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .peek(observed.id, decision)
@@ -1221,6 +1224,7 @@ async fn latest_relay_for_void(
     let person = stored_id(caller.person_id()).ok_or(PersonRequestError::NotFound)?;
     let fallback = (observed.kind == "knowledge").then_some(APPROVE_KNOWLEDGE);
     if let Some(relay) = RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .latest_for_person((observed.tenant_id, observed.id), person, fallback)
@@ -1240,6 +1244,7 @@ async fn relay_for_void(
     decision: Uuid,
 ) -> Result<relay::Model, PersonRequestError> {
     let relay = RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .peek(observed.id, decision)
@@ -1299,6 +1304,7 @@ async fn not_me_parent(
     target: super::PersonRequestTarget<'_>,
 ) -> Result<request::Model, PersonRequestError> {
     let repository = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build();
     let (space, item) = match target {

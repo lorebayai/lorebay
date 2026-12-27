@@ -1238,6 +1238,7 @@ async fn save_checkpoint_and_result(
     active.latest_checkpoint_at = Set(Some(stored_time(time)?));
     active.checkpoint_count = Set(next_count);
     let task = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(transaction)
         .build()
         .update(active.reset_all())
@@ -1281,6 +1282,7 @@ pub async fn change_task(
         return task_write_response(write, caller, task, removed).await;
     }
     let task = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .update(changed.into_active_model().reset_all())
@@ -1681,12 +1683,9 @@ pub async fn list_namespace_tasks(
     state
         .run_read(caller, LIST_TASKS, CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
-            let agent_id = if caller.is_agent() {
-                Some(require_stored_id(caller.agent()?)?)
-            } else {
-                None
-            };
+            let agent_id = caller.agent_id();
             let query = NamespaceTaskQuery::builder()
+                .token_space(caller.token_space())
                 .tenant_id(caller.tenant_id.as_str())
                 .person_id(caller.person_id())
                 .agent_id(agent_id)
@@ -2167,6 +2166,7 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
         models.push(model);
     }
     let mut tasks = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .insert_many(models)
@@ -2224,6 +2224,7 @@ async fn create_new_task(
         apply_started_lease(&mut model, now, write.task_settings().claim_lease)?;
     }
     let task = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .insert(model)
@@ -2414,6 +2415,7 @@ pub(super) async fn parents_for(
         let ids: Vec<_> = missing.into_iter().collect();
         rows.extend(
             TaskRepository::builder()
+                .token_space(caller.and_then(Caller::token_space))
                 .connection(handle.transaction())
                 .build()
                 .by_ids(&ids)
@@ -2583,6 +2585,7 @@ async fn read_full_task(
     let goal_rows = goal_rows_for(handle, from_ref(&task)).await?;
     let goals = goal_references(&goal_rows);
     let holding = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .effective_open_for_tasks(&[task.id], db_now)
@@ -3514,6 +3517,7 @@ pub(super) async fn namespace_task_spaces(
     query: &NamespaceTaskQuery<'_>,
 ) -> Result<Vec<Uuid>, TaskError> {
     let candidates = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .namespace_spaces(query)
@@ -3716,6 +3720,7 @@ pub(super) async fn settle_task_requests(
         .map_err(anyhow::Error::from)?;
     }
     TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .by_id(&task.id.to_string())

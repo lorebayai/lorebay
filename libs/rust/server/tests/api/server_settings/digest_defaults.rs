@@ -107,6 +107,7 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
         .concat(),
         Vec::new(),
     )?;
+    p.insert(library.settings().released.clone());
     p.insert(library);
     p.insert(e);
     p.insert(default_blob_store(&s, &StorageSettings::default()).await?);

@@ -283,6 +283,10 @@ fn verification_refusal(error: anyhow::Error) -> Response {
             | CallerError::FreshSignInRequired { .. }
             | CallerError::SecondStepRequired
             | CallerError::SessionEnded
+            | CallerError::TokenExpired { .. }
+            | CallerError::TokenRevoked { .. }
+            | CallerError::TokenStopped { .. }
+            | CallerError::TokensOff
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),
         ) => return WebApiError::from(caller_error).into_response(),

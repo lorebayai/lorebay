@@ -665,6 +665,11 @@ fn finding() -> TableCreateStatement {
         .col(uuid(PersonId))
         .col(uuid_null(AgentId))
         .col(uuid_null(EvidenceAgentId))
+        .col(uuid_null(TokenId))
+        .col(text_null(TokenName))
+        .col(uuid_null(EvidenceTokenId))
+        .col(text_null(EvidenceTokenName))
+        .col(uuid_null(EvidenceTokenPersonId))
         .col(boolean(Independent))
         .col(boolean(SetsState))
         .col(text(Verdict))
@@ -729,10 +734,13 @@ fn finding_checks(table: &mut TableCreateStatement) {
     use SpaceGoalFinding::*;
     table.check((
         "space_goal_finding_evidence_agent_check",
-        Cond::any()
-            .add(Expr::col(EvidenceAgentId).is_null())
-            .add(Expr::col(AgentId).is_null()),
+        Cond::any().add(Expr::col(EvidenceAgentId).is_null()).add(
+            Cond::all()
+                .add(Expr::col(AgentId).is_null())
+                .add(Expr::col(TokenId).is_null()),
+        ),
     ));
+    finding_token_checks(table);
     table
         .check((
             "space_goal_finding_verdict_check",
@@ -969,4 +977,44 @@ async fn create_spend_reports(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
         ))
         .await?;
     Ok(())
+}
+
+fn finding_token_checks(table: &mut TableCreateStatement) {
+    use SpaceGoalFinding::*;
+    table.check((
+        "space_goal_finding_token_check",
+        Cond::all()
+            .add(
+                Expr::col(TokenId)
+                    .is_null()
+                    .eq(Expr::col(TokenName).is_null()),
+            )
+            .add(
+                Cond::any()
+                    .add(Expr::col(TokenId).is_null())
+                    .add(Expr::col(AgentId).is_null()),
+            ),
+    ));
+    table.check((
+        "space_goal_finding_evidence_token_check",
+        Cond::all()
+            .add(
+                Expr::col(EvidenceTokenId)
+                    .is_null()
+                    .eq(Expr::col(EvidenceTokenName).is_null()),
+            )
+            .add(
+                Expr::col(EvidenceTokenId)
+                    .is_null()
+                    .eq(Expr::col(EvidenceTokenPersonId).is_null()),
+            )
+            .add(
+                Cond::any().add(Expr::col(EvidenceTokenId).is_null()).add(
+                    Cond::all()
+                        .add(Expr::col(EvidenceAgentId).is_null())
+                        .add(Expr::col(AgentId).is_null())
+                        .add(Expr::col(TokenId).is_null()),
+                ),
+            ),
+    ));
 }

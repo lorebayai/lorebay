@@ -15,7 +15,9 @@ use crate::caller_resolver::{
 };
 use crate::domain::caller::{PersonCallerError, VerifiedCaller};
 use crate::problem::{AuthProblem, internal_problem};
-use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, Verified};
+use crate::token_verifier::{
+    AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PERSONAL_TOKEN_METHOD, Verified,
+};
 
 /// Request header naming the agent, among its sign-in's, that a Web API call acts as.
 pub const AGENT_HEADER: &str = "Lorebay-Agent";
@@ -40,11 +42,22 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let state = AuthState::from_ref(state);
-        let (account_id, session_id, method, tenant) = verified_account(&state, parts).await?;
+        let verified = verify_web_api_bearer(&state, &parts.headers, &parts.extensions)
+            .await
+            .map_err(verification_problem)?
+            .ok_or_else(AuthProblem::unauthorized)?;
+        if let Some(token) = &verified.token
+            && parts.method != Method::GET
+        {
+            return Err(CallerError::Refused(token.control()).into());
+        }
+        let (account_id, session_id) = account_ids(&verified)?;
+        let (method, tenant) = (verified.method, verified.tenant);
         if method == AGENT_SIGN_IN_METHOD {
             return Err(PersonCallerError::PersonRequired.into());
         }
-        let cli_tenant_id = if method == CLI_SIGN_IN_METHOD {
+        let cli_tenant_id = if matches!(method.as_str(), CLI_SIGN_IN_METHOD | PERSONAL_TOKEN_METHOD)
+        {
             Some(tenant.ok_or_else(AuthProblem::unauthorized)?)
         } else {
             None
@@ -99,7 +112,10 @@ impl SignedInAccount {
         session_id: Uuid,
         method: &str,
     ) -> Result<Self, AuthProblem> {
-        if matches!(method, AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD) {
+        if matches!(
+            method,
+            AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD | PERSONAL_TOKEN_METHOD
+        ) {
             return Err(AuthProblem::browser_only(state));
         }
         Ok(Self::builder()

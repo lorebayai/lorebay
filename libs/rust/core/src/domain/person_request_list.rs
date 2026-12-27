@@ -589,6 +589,7 @@ pub async fn list_person_requests(
                 .await?;
                 let now = live_database_now(handle.transaction()).await?;
                 let mut rows = PersonRequestRepository::builder()
+                    .token_space(caller.token_space())
                     .connection(handle.transaction())
                     .build()
                     .list(PersonRequestListRequest {
@@ -678,6 +679,7 @@ async fn request_list_position(
             return Err(PersonRequestError::InvalidCursor);
         }
         let row = PersonRequestRepository::builder()
+            .token_space(caller.token_space())
             .connection(tx)
             .build()
             .read(space, ItemRef::Id(&position.id.to_string()))
@@ -997,6 +999,7 @@ async fn projection_relays(
         }))
         .collect();
     let relays: HashMap<_, _> = crate::repository::RequestRelayRepository::builder()
+        .token_space(caller.and_then(Caller::token_space))
         .connection(handle.transaction())
         .build()
         .by_ids(&relay_ids)
@@ -2551,6 +2554,7 @@ async fn request_agent_counts(
         return Ok(HashMap::new());
     }
     Ok(WaitingRequestRepository::builder()
+        .token_space(caller.token_space())
         .now(now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())

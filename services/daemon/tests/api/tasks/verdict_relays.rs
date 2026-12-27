@@ -1,3 +1,4 @@
+use crate::accounts::personal_tokens;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1004,4 +1005,42 @@ async fn assert_not_me_refusal_cases(
             assert_shared_decision_link(server, &error, my_req);
         }
     }
+}
+
+#[tokio::test]
+async fn personal_token_acceptance_names_the_person_and_token() {
+    let (server, browser) = personal_tokens::fresh().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let agent = authorize_for(&server, &person, "Worker").await;
+    let task = finish_for_verdict(&server, &agent, "Token review", true, None).await;
+    let created = personal_tokens::token(
+        &server,
+        &browser,
+        json!({"name":"release-bot","can":"read-write"}),
+    )
+    .await;
+    let token = json!({"access_token":created["secret"]});
+    let path = format!("{}/{}/accept", tasks_path(), task["key"].as_str().unwrap());
+    let answer = body(
+        request(&server, &token, Method::POST, &path, json!({"version":1})).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        answer["verdict"]["channel"], "CLI, token release-bot",
+        "{answer}"
+    );
+    assert_eq!(answer["verdict"]["channel_code"], "cli_token");
+    assert_eq!(answer["verdict"]["by"]["name"], "alice");
+    let audit = personal_tokens::audit_with(&server, &person, "release-bot").await;
+    assert!(
+        audit["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["actor"]["token"]["id"] == created["id"]
+                && e["actor"]["person"]["name"] == "alice")
+    );
+    server.stop().await;
 }

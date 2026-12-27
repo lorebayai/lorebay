@@ -44,6 +44,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("mcp"), true),
     (Surface("oauth"), true),
     (Surface("web_api"), true),
+    (Surface("tokens"), true),
     (UPLOADS_SURFACE, true),
     (Surface("api_reference"), true),
     (Surface("cli_sign_in"), true),

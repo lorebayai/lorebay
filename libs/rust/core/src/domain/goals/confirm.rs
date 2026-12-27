@@ -525,7 +525,16 @@ async fn record_claimed_passes(
                 wording_version: Some(goal.terms_version),
             },
             round_id: None,
-            evidence_agent_id: Some(finding.source.by.id),
+            evidence_agent_id: finding
+                .source
+                .token
+                .is_none()
+                .then_some(finding.source.by.id),
+            evidence_token: finding
+                .source
+                .token
+                .as_ref()
+                .map(|token| (token.id, token.name.clone(), finding.source.by.id)),
         });
     }
     insert_findings(
@@ -893,6 +902,7 @@ fn claimed_summary(checks: &[StandingCheck]) -> Option<(Message, MessageValue)> 
         many => message!(
             messages,
             "goal-confirm-claimed-many",
+            kind = MessageValue::Text(confirmation::claimant_kind(checks).into()),
             count = MessageValue::Count(i64::try_from(many.len()).unwrap_or(i64::MAX)),
             keys = keys.clone(),
             pass = pass,

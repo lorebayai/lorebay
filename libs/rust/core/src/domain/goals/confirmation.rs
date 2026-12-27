@@ -15,7 +15,7 @@ use super::check_state::{Board, CLAIMED_PASS, PASSED};
 use super::words::{self, Names};
 use super::{GoalConfirmation, GoalError, GoalFinding, GoalNotYet, GoalRequest, GoalWaiting};
 use crate::domain::agent_members::and_list;
-use crate::domain::agent_names::qualified_agent_name;
+use crate::domain::agent_names::{qualified_agent_name, qualified_token_name};
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -111,11 +111,20 @@ impl StandingCheck {
     }
 
     /// The agent whose claim alone passes the check.
-    pub fn claimant(&self) -> Option<(Uuid, &str)> {
+    pub fn claimant(&self) -> Option<(Uuid, String)> {
         self.setter
             .as_ref()
             .filter(|_| self.check.state == CLAIMED_PASS)
-            .map(|finding| (finding.source.by.id, finding.source.by.name.as_str()))
+            .map(|finding| {
+                (
+                    finding
+                        .source
+                        .token
+                        .as_ref()
+                        .map_or(finding.source.by.id, |t| t.id),
+                    self.reader_source(),
+                )
+            })
     }
 
     /// The agent whose claim alone passes the check, always named with its person.
@@ -123,7 +132,16 @@ impl StandingCheck {
         self.setter
             .as_ref()
             .filter(|_| self.check.state == CLAIMED_PASS)
-            .map(|finding| (finding.source.by.id, self.source()))
+            .map(|finding| {
+                (
+                    finding
+                        .source
+                        .token
+                        .as_ref()
+                        .map_or(finding.source.by.id, |t| t.id),
+                    self.source(),
+                )
+            })
     }
 
     /// The setting finding's source formatted without a reader (always `"Sam's Quill"`).
@@ -131,6 +149,9 @@ impl StandingCheck {
         let Some(source) = self.setter.as_ref().map(|finding| &finding.source) else {
             return String::new();
         };
+        if let Some(token) = &source.token {
+            return qualified_token_name(&token.name, &source.by.name);
+        }
         let Some(sponsor) = &source.sponsor else {
             return source.by.name.clone();
         };
@@ -141,7 +162,12 @@ impl StandingCheck {
     pub fn reader_source(&self) -> String {
         self.setter
             .as_ref()
-            .map(|finding| finding.source.by.name.clone())
+            .map(|finding| {
+                finding.source.token.as_ref().map_or_else(
+                    || finding.source.by.name.clone(),
+                    |token| qualified_token_name(&token.name, &finding.source.by.name),
+                )
+            })
             .unwrap_or_default()
     }
 
@@ -152,11 +178,17 @@ impl StandingCheck {
         let Some(evidence) = &finding.evidence else {
             return Vec::new();
         };
-        let attached = (finding.source.sponsor.is_none() && evidence.by.id == finding.source.by.id)
-            .then(|| {
-                let day = format_month_day(evidence.at.0.fixed_offset());
-                format!("attached by {} · {day}", evidence.by.name)
-            });
+        let attached = (finding.source.sponsor.is_none()
+            && evidence.by.id
+                == finding
+                    .source
+                    .token
+                    .as_ref()
+                    .map_or(finding.source.by.id, |token| token.id))
+        .then(|| {
+            let day = format_month_day(evidence.at.0.fixed_offset());
+            format!("attached by {} · {day}", evidence.by.name)
+        });
         let link = evidence.link.iter().map(|link| (link, Some(link.clone())));
         let note = evidence.note.iter().map(|note| (note, None));
         link.chain(note)
@@ -193,8 +225,22 @@ pub(super) fn claimants(checks: &[StandingCheck]) -> Vec<String> {
     unique_claimant_names(items)
 }
 
+pub(super) fn claimant_kind(checks: &[StandingCheck]) -> &'static str {
+    if checks
+        .iter()
+        .any(|c| c.setter.as_ref().is_some_and(|f| f.source.token.is_some()))
+    {
+        "sources"
+    } else {
+        "agents"
+    }
+}
+
 fn stored_claimants(checks: &[StandingCheck]) -> String {
-    format_claimants(checks.iter().filter_map(StandingCheck::claimant_source))
+    format_claimants(
+        checks.iter().filter_map(StandingCheck::claimant_source),
+        claimant_kind(checks),
+    )
 }
 
 fn unique_claimant_names(items: impl IntoIterator<Item = (Uuid, String)>) -> Vec<String> {
@@ -209,12 +255,12 @@ fn unique_claimant_names(items: impl IntoIterator<Item = (Uuid, String)>) -> Vec
     names
 }
 
-fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>) -> String {
+fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>, kind: &str) -> String {
     let names = unique_claimant_names(items);
     match names.len() {
         1 => format!("{} says", names[0]),
         2 => format!("{} report", and_list(&names)),
-        count => format!("{count} agents report"),
+        count => format!("{count} {kind} report"),
     }
 }
 

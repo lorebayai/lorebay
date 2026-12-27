@@ -260,7 +260,11 @@ async fn read_authorized_page(
 ) -> Result<AuditEventsPage, Response> {
     let binding = cursor_binding(context, query).map_err(IntoResponse::into_response)?;
     let after = decode_cursor(page, &binding).map_err(IntoResponse::into_response)?;
-    let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+    let visible = active_member_space_subquery(
+        context.tenant_id,
+        context.caller_person_id,
+        context.token_space,
+    );
     let audit_query = AuditQuery {
         tenant_id: context.tenant_id,
         actor_kind: query.actor_kind(),

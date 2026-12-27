@@ -98,6 +98,7 @@ pub async fn submit_person_request_with_space(
 ) -> Result<(SubmittedPersonRequest, SpaceIdentity), PersonRequestError> {
     let request = submit_person_request(write, caller, source, content).await?;
     let space = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .space_of(&caller.tenant_id, &request.person_request.details.id)
@@ -128,6 +129,7 @@ pub async fn read_person_request_in_namespace(
                 None
             };
             let rows = PersonRequestRepository::builder()
+                .token_space(caller.token_space())
                 .connection(handle.transaction())
                 .build()
                 .namespace_key(&caller.tenant_id, caller.person_id(), agent, number)
@@ -200,6 +202,7 @@ pub async fn read_person_request_after_withdrawal(
             CallTarget::Object(TargetKind::Request, request_id),
             async |handle| {
                 if let Some(row) = PersonRequestRepository::builder()
+                    .token_space(caller.token_space())
                     .connection(handle.transaction())
                     .build()
                     .by_id(request_id)
@@ -361,6 +364,7 @@ async fn add_kind_details(
     let decider =
         !caller.is_agent() && waits_on.is_some_and(|person| person.id == caller.person_id());
     let Some(row) = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .by_id(&details.id)
@@ -445,6 +449,7 @@ pub(super) async fn read_request_in_tenant(
         .await
         .map_err(SpaceAccessError::from)?;
     let row = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .read_in_tenant(&caller.tenant_id, request_id)
@@ -463,6 +468,11 @@ pub(super) async fn read_request_in_tenant(
     super::space_access::check_active_person(handle, caller)
         .await
         .map_err(|err| unknown_request(err.into()))?;
+    if let Some(error) =
+        super::space_access::token_outside_space(handle.transaction(), caller, None).await?
+    {
+        return Err(error.into());
+    }
     if caller.is_agent() && !is_asking_agent(caller, &row) {
         return Err(PersonRequestError::NotFound);
     }
@@ -800,6 +810,7 @@ async fn held_void_entries(
         return Ok(BTreeSet::new());
     };
     let Some(open) = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .open_task(task)
@@ -822,6 +833,7 @@ async fn submission_parents(
     count: usize,
 ) -> Result<Vec<person_request::Model>, PersonRequestError> {
     let requests = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build();
     let existing = if caller.is_agent()
@@ -871,6 +883,7 @@ async fn open_batch(
     (id, task_id): (Uuid, Option<Uuid>),
 ) -> Result<Option<person_request::Model>, PersonRequestError> {
     let mut parent = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .locked(space, ItemRef::Id(&id.to_string()))
@@ -884,6 +897,7 @@ async fn open_batch(
     if !same_agent {
         if let Some(task_id) = task_id {
             PersonRequestRepository::builder()
+                .token_space(caller.token_space())
                 .connection(write.transaction())
                 .build()
                 .close_batch(task_id)
@@ -956,6 +970,7 @@ pub(super) async fn person_request_result(
     item: ItemRef<'_>,
 ) -> Result<PersonRequest, PersonRequestError> {
     let repository = PersonRequestRepository::builder()
+        .token_space(caller.and_then(Caller::token_space))
         .connection(handle.transaction())
         .build();
     let row = match space {
@@ -990,6 +1005,7 @@ pub(super) async fn project_request_result(
     .ok_or(PersonRequestError::NotFound)?;
     let task = if let Some(task) = row.from_task_id {
         TaskRepository::builder()
+            .token_space(caller.and_then(Caller::token_space))
             .connection(handle.transaction())
             .build()
             .by_id(&task.to_string())
@@ -1272,6 +1288,7 @@ pub(in crate::domain) async fn request_in_space(
 ) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
     let (observed, _) = tenant_space(handle.transaction(), caller, space).await?;
     let row = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .read(&observed.id.to_string(), item)

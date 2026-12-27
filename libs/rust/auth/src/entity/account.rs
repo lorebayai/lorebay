@@ -60,6 +60,8 @@ pub enum Relation {
     OauthCode,
     #[sea_orm(has_many = "super::person_sign_in::Entity")]
     PersonSignIn,
+    #[sea_orm(has_many = "super::personal_token::Entity")]
+    PersonalToken,
     #[sea_orm(has_many = "super::session::Entity")]
     Session,
     #[sea_orm(has_many = "super::setup_link::Entity")]
@@ -128,6 +130,18 @@ impl Related<super::oauth_code::Entity> for Entity {
     }
 }
 
+impl Related<super::person_sign_in::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PersonSignIn.def()
+    }
+}
+
+impl Related<super::personal_token::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PersonalToken.def()
+    }
+}
+
 impl Related<super::session::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Session.def()
@@ -143,15 +157,6 @@ impl Related<super::setup_link::Entity> for Entity {
 impl Related<super::setup_link_confirm::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SetupLinkConfirm.def()
-    }
-}
-
-impl Related<super::person_sign_in::Entity> for Entity {
-    fn to() -> RelationDef {
-        super::account_person::Relation::PersonSignIn.def()
-    }
-    fn via() -> Option<RelationDef> {
-        Some(super::account_person::Relation::Account.def().rev())
     }
 }
 

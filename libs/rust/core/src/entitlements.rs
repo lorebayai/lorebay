@@ -507,6 +507,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::CreateAccount
+        | WriteOperation::CreateToken
+        | WriteOperation::RevokeToken
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::AddComment

@@ -100,6 +100,7 @@ async fn person_bearer_resolves_bound_tenant_when_org_handle_is_unset() {
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
         parts.insert(auth.agent_timers.clone());
+        parts.insert(auth.library.settings().released.clone());
         parts.insert(auth.settings.clone());
         parts.insert(auth.bases.clone());
         let org_tenant = OrgTenant::default();
@@ -175,6 +176,7 @@ async fn with_account_store(
     parts.insert(auth.database.clone());
     parts.insert(auth.clock.clone());
     parts.insert(auth.agent_timers.clone());
+    parts.insert(auth.library.settings().released.clone());
     parts.insert(auth.settings.clone());
     let mut rebuilt = auth.clone();
     rebuilt.identity = Arc::new(
@@ -466,6 +468,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         transaction.commit().await?;
         assert_resolved_people(&fixture, (&auth, &source_parts), &token, &alice.id, None).await?;
         let caller = Caller {
+            token: None,
             sign_in_device: None,
             account_id: None,
             person_id: alice.id.clone(),
@@ -567,6 +570,7 @@ async fn seed_rule_proposal(auth: &AuthState) -> Result<SubmittedPersonRequest> 
         .await?
         .remove(0);
     let caller = Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         person_id: alice.id,
@@ -993,6 +997,7 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
         parts.insert(auth.agent_timers.clone());
+        parts.insert(auth.library.settings().released.clone());
         parts.insert(auth.settings.clone());
         parts.insert(auth.bases.clone());
         parts.insert(auth.token_verifier.clone());
@@ -2123,6 +2128,7 @@ pub(super) fn verifier_for(auth: &AuthState) -> Result<Arc<dyn TokenVerifier>> {
     parts.insert(auth.identity.clone());
     parts.insert(auth.clock.clone());
     parts.insert(auth.agent_timers.clone());
+    parts.insert(auth.library.settings().released.clone());
     token_verifier(&parts)
 }
 
@@ -2152,6 +2158,7 @@ pub(super) async fn caller_parts(
     parts.insert(auth.database.connection().clone());
     parts.insert(auth.clock.clone());
     parts.insert(auth.agent_timers.clone());
+    parts.insert(auth.library.settings().released.clone());
     parts.insert(auth.settings.clone());
     parts.insert(auth.bases.clone());
     parts.insert(Arc::new(

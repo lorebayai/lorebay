@@ -924,7 +924,31 @@ pub(crate) async fn begin_space_creation(
     Ok(input)
 }
 
-/// Creates the space with the caller's person as its Owner.
+/// Checks membership and locks the space before a personal token is created.
+pub async fn check_personal_token_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<(Uuid, SpaceRole), SpaceError> {
+    let authorized = super::space_access::check_space_membership(
+        write.access(),
+        caller,
+        reference,
+        super::space_access::READ_ROLES,
+        true,
+    )
+    .await?;
+    let locked = lock_space(write.transaction(), authorized).await?;
+    let role = crate::read_role(
+        write.transaction(),
+        caller.person_id(),
+        &locked.space.id.to_string(),
+    )
+    .await?
+    .ok_or(SpaceAccessError::NotFound)?;
+    Ok((locked.space.id, role))
+}
+
 pub async fn create_space(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1089,6 +1113,7 @@ async fn space_page_in(
     handle.check_live_tenant(&caller.tenant_id).await?;
     let caller_person = person_for(handle, caller).await?;
     let request = MembershipPage {
+        token_space: caller.token_space(),
         person_id: caller.person_id(),
         tenant_id: &caller.tenant_id,
         after: position
@@ -1194,6 +1219,7 @@ async fn caller_memberships(
         return Ok(read_memberships(handle, request).await?);
     }
     let rows = MemberRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .agent_membership_page(request, caller.agent()?)
@@ -1266,6 +1292,7 @@ async fn reach_space(
     let transaction = handle.transaction();
     let (space, _) = tenant_space(transaction, caller, slug).await?;
     let is_member = MemberRepository::builder()
+        .token_space(caller.token_space())
         .connection(transaction)
         .build()
         .by_space_and_account(&space.id.to_string(), caller.person_id())
@@ -1649,6 +1676,7 @@ async fn authorize_task_change_repeat(
         return Err(SpaceAccessError::PermissionRequired.into());
     };
     let task = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .by_random_id(id)
@@ -2118,7 +2146,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ChangeSpaceTemplate, ChangeTask, ChangeTenant, ChangeViewChoice, ClaimTask,
         CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink,
         CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession, CreateSetupLink,
-        CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
+        CreateSpace, CreateStepUp, CreateTask, CreateTenant, CreateToken, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
         DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
@@ -2133,8 +2161,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
         RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
         RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        RevokeToken, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2240,6 +2269,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | CreateAccount
         | AddRun
         | CreateAgentSignIn
+        | CreateToken
+        | RevokeToken
         | CreateCliSignIn
         | DeleteCliSignIn
         | CreateSession
@@ -2304,6 +2335,7 @@ async fn authorize_cancel_repeat(
         return Err(SpaceAccessError::PermissionRequired.into());
     };
     let task = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .by_random_id(id)

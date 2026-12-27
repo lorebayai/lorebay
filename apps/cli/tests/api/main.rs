@@ -62,3 +62,9 @@ mod person_requests;
 mod pins;
 mod revisions;
 mod search;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the daemon's token responses and CLI output."
+)]
+mod tokens;

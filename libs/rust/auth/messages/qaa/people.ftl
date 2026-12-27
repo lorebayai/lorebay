@@ -14,3 +14,7 @@ setup-link-pass-on = [qaa] Pass it to { $name } yourself.
 setup-link-person-only = [qaa] A setup link is printed only to a person's own CLI sign-in, so { $sponsor } runs it there.
     .title = [qaa] Person required
 person-users-file-self = [qaa] Your account comes from this server's users file, so it can't be deleted here.
+
+personal-token-invalid = Send a valid token { $field }.
+personal-token-name-taken = That token name is already in use.
+personal-token-viewer-read-only = You can only read here, so your token can only read.

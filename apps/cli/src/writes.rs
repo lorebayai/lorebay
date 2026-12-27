@@ -36,6 +36,9 @@ impl WriteKey {
     pub async fn begin_with_target(store: &Store, sign_in: &SignIn) -> Result<Self> {
         let _lock = store.lock().await?;
         let mut write = Self::pending_key(store, sign_in, None)?;
+        if store.token.is_some() {
+            return Ok(write);
+        }
         let users = OpenOptions::new()
             .read(true)
             .write(true)

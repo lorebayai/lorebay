@@ -34,7 +34,11 @@ pub(crate) async fn personal_context_access_in_transaction(
     if caller.is_agent() {
         return agent_access(transaction, caller, account, now).await;
     }
-    // TODO(#720): Answer `PersonalToken` for a verified personal token.
+    if caller.token.is_some() {
+        return Ok(PersonalContextAccess::Ineligible(
+            IneligibleReason::PersonalToken,
+        ));
+    }
     let Some(sign_in) = caller.person_sign_in_id.as_deref().and_then(stored_id) else {
         return Ok(UNVERIFIED);
     };

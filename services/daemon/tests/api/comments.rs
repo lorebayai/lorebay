@@ -1,3 +1,4 @@
+use crate::accounts::personal_tokens;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -949,4 +950,32 @@ async fn assert_browser_removal(server: &Server, owner: &Value, path: &str, comm
     let removed = assert_comment_removed(response, comment, &comment["author"]).await;
     let listed = list_page(server, owner, path, &[]).await;
     assert_eq!(listed["items"][0], removed);
+}
+
+#[tokio::test]
+async fn personal_token_cannot_remove_comment_text() {
+    let server = Server::configured_with_users(USERS, |config| {
+        config["release"]["comments"] = json!(true);
+        config["sign_in"]["fresh_for"] = json!("15m");
+    })
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let created = personal_tokens::token(
+        &server,
+        &browser,
+        json!({"name":"release-bot","can":"read-write"}),
+    )
+    .await;
+    let token = json!({"access_token":created["secret"]});
+    let agent = authorize_for(&server, &owner, "Report agent").await;
+    let (path, _) = records(&server, &agent).await;
+    let comment = add(&server, &owner, &path, json!({"body":"Keep the figures."})).await;
+    let item = format!("{path}/{}/text", comment["number"]);
+    let response = confirm_removal(&server, &token, &item).await;
+    assert_problem(response, StatusCode::FORBIDDEN, "token.control").await;
+    let page = list_page(&server, &owner, &path, &[]).await;
+    assert_eq!(page["items"][0]["body"], "Keep the figures.");
+    server.stop().await;
 }

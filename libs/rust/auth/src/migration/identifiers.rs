@@ -440,3 +440,24 @@ pub(crate) enum AccountLink {
     Table,
     UpdatedAt,
 }
+
+#[derive(DeriveIden)]
+pub(super) enum PersonalToken {
+    AccountId,
+    CreatedAt,
+    EndState,
+    EndedAt,
+    ExpiresAt,
+    Can,
+    Id,
+    LastUsedAt,
+    Name,
+    PersonId,
+    ReasonCode,
+    ReasonName,
+    SecretHash,
+    SpaceId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}

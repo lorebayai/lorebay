@@ -221,6 +221,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}/agents/{agent}/sign-ins"),
     ("GET", "/v1/namespaces/{namespace}/tokens"),
+    ("POST", "/v1/namespaces/{namespace}/tokens"),
+    ("POST", "/v1/namespaces/{namespace}/tokens/{token}/revoke"),
     (
         "DELETE",
         "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}",

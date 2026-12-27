@@ -1,3 +1,4 @@
+use crate::token_policy::space_refusal;
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -17,8 +18,8 @@ use crate::members::{SpaceMemberCounts, may_join_open};
 use crate::operation::OperationAccess;
 use crate::repository::{MemberRepository, OutsideSpaceRow, OutsideSpaces, SpaceRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, MembershipPosition, OperationHandle, Page, PageOptions,
-    SpaceAccessError, TenantKind,
+    CallTarget, Caller, CallerError, LibraryState, MembershipPosition, OperationHandle, Page,
+    PageOptions, SpaceAccessError, TenantKind,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -107,7 +108,8 @@ pub async fn list_spaces_filtered(
     state
         .run_read(caller, "list_spaces", CallTarget::None, async |handle| {
             let limit = options.page_size;
-            let outside = !caller.is_agent()
+            let outside = caller.token_space().is_none()
+                && !caller.is_agent()
                 && caller.tenant_kind == TenantKind::Org
                 && view == SpaceView::Active;
             if outside || found_position.is_some() {
@@ -198,7 +200,14 @@ pub(in crate::domain) async fn read_directory_space(
         Err(SpaceAccessError::NotFound)
             if !caller.is_agent() && caller.tenant_kind == TenantKind::Org =>
         {
-            read_outside_space(handle, caller, slug, include_summary).await
+            let outside = read_outside_space(handle, caller, slug, include_summary).await?;
+            if let Some(token) = caller.token.as_ref().filter(|token| token.space.is_some()) {
+                return Err(CallerError::Refused(
+                    space_refusal(handle.transaction(), token).await?,
+                )
+                .into());
+            }
+            Ok(outside)
         }
         Err(error) => Err(error.into()),
     }

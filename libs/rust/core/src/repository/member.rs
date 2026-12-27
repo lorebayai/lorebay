@@ -69,6 +69,8 @@ pub(crate) struct GroupedPersonRecord {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct MemberRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -882,6 +884,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::SpaceId.is_in(space_ids.iter().copied()))
             .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::AgentId.is_null())
+            .filter(self.token_space.map_or_else(Condition::all, |id| {
+                Condition::all().add(Column::SpaceId.eq(id))
+            }))
             .filter(Column::State.eq("active"))
             .all(self.connection)
             .await
@@ -943,7 +948,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.eq(stored_id(agent)))
             .filter(Column::State.eq("active"))
-            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(request.person_id, None)));
+            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(
+                request.person_id,
+                None,
+                self.token_space,
+            )));
         finish_membership_page(self.connection, query, request).await
     }
 
@@ -964,7 +973,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AccountId.eq(stored_id(person_id)))
             .filter(Column::AgentId.eq(stored_id(agent_id)))
             .filter(Column::State.is_in(["active", "pending"]))
-            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person_id, None)))
+            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(
+                person_id,
+                None,
+                self.token_space,
+            )))
             .filter(addressable_space((Entity, Column::SpaceId)))
             .order_by_asc(collated(
                 self.connection.get_database_backend(),
@@ -981,6 +994,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         request: MembershipPage<'_>,
     ) -> Result<Vec<Model>, DbErr> {
         let query = Entity::find()
+            .filter(self.token_space.map_or_else(Condition::all, |id| {
+                Condition::all().add(Column::SpaceId.eq(id))
+            }))
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
             .filter(space::Column::State.eq(request.view.as_str()))
@@ -1190,6 +1206,14 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await?;
         Ok(())
     }
+}
+
+pub(crate) fn reader_spaces_within(person: Uuid, token_space: Option<Uuid>) -> SelectStatement {
+    let mut query = reader_active_spaces(person);
+    if let Some(id) = token_space {
+        query.and_where(Column::SpaceId.eq(id));
+    }
+    query
 }
 
 pub(crate) fn reader_active_spaces(person: Uuid) -> SelectStatement {
@@ -1462,19 +1486,26 @@ enum SponsorMember {
     Table,
 }
 
-pub(crate) fn readable_spaces_subquery(person_id: &str, agent_id: Option<Uuid>) -> SelectStatement {
+pub(crate) fn readable_spaces_subquery(
+    person_id: &str,
+    agent_id: Option<Uuid>,
+    token_space: Option<Uuid>,
+) -> SelectStatement {
     let mut query = Entity::find()
         .select_only()
         .column(Column::SpaceId)
         .filter(Column::AccountId.eq(stored_id(person_id)))
         .filter(Column::State.eq("active"));
     query = if let Some(agent_id) = agent_id {
-        query
-            .filter(Column::AgentId.eq(agent_id))
-            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person_id, None)))
+        query.filter(Column::AgentId.eq(agent_id)).filter(
+            Column::SpaceId.in_subquery(readable_spaces_subquery(person_id, None, token_space)),
+        )
     } else {
         query.filter(Column::AgentId.is_null())
     };
+    if let Some(id) = token_space {
+        query = query.filter(Column::SpaceId.eq(id));
+    }
     query.into_query()
 }
 

@@ -1,10 +1,13 @@
-use crate::agent_shell;
+use std::env;
+
+use crate::agent_shell::{self, Source};
 use crate::args::{Command, OutputMode};
-use crate::constants::FEATURE_UNSUPPORTED;
+use crate::constants::{CALLER_PERSON_ONLY, FEATURE_UNSUPPORTED};
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
 use crate::output::Outcome;
+use crate::personal_token::{self, TOKEN_ENV};
 
 mod agent_files;
 mod agents;
@@ -37,6 +40,7 @@ mod spaces;
 mod spend;
 mod status;
 mod tasks;
+mod tokens;
 mod users;
 
 pub(super) use pages::{
@@ -50,14 +54,14 @@ pub(crate) async fn run(
     json: bool,
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
-    let mut store = Store::from_environment()?;
-    (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
+    let store = selected_store(namespace).await?;
     let mode = if json {
         OutputMode::Json
     } else {
         OutputMode::Human
     };
     match command {
+        Command::Token { command } => tokens::run(command, &store).await,
         Command::Audit { command } => audit::run(command, &store, json).await,
         Command::Comment { command } => comments::run(command, &store, mode).await,
         Command::AgentFile { command } => agent_files::run(command, &store).await,
@@ -102,6 +106,29 @@ pub(crate) async fn run(
         }
         Command::Agent { command } => agents::run(command, &store, mode).await,
     }
+}
+
+async fn selected_store(namespace: Option<String>) -> Result<Store> {
+    let mut store = Store::from_environment()?;
+    (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
+    if let Some(value) = env::var_os(TOKEN_ENV) {
+        match store.agent.as_ref().map(|a| &a.source) {
+            Some(Source::Run(_)) => {}
+            Some(Source::Shell(_)) => {
+                return Err(Failure::local(
+                    CALLER_PERSON_ONLY,
+                    "Agents don't use personal tokens; each agent signs in as itself.",
+                ));
+            }
+            None => store.token = Some(personal_token::sign_in(&value).await?),
+        }
+    }
+    if store.token.is_some()
+        && let Some(namespace) = &store.namespace
+    {
+        personal_token::check_namespace(&store.session()?, namespace).await?;
+    }
+    Ok(store)
 }
 
 pub(crate) fn unsupported(arguments: &[String]) -> Failure {

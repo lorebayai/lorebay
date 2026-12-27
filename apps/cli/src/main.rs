@@ -7,6 +7,7 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use crate::args::{Cli, Command, OutputMode};
 use crate::constants::{GATED_COMMANDS, RUN_CREDENTIAL_ENV, SERVER_GROUP, SETUP_LINK_VERB};
 use crate::error::{Failure, Result};
+use crate::personal_token::TOKEN_ENV;
 
 mod addressing;
 mod agent_shell;
@@ -21,6 +22,7 @@ mod http;
 mod links;
 mod login;
 mod output;
+mod personal_token;
 mod unattended_run;
 mod writes;
 
@@ -84,7 +86,9 @@ async fn run(
 
 fn help_command() -> clap::Command {
     let command = Cli::command();
-    if env::var_os(RUN_CREDENTIAL_ENV).is_some() || !matches!(agent_shell::read_pointer(), Ok(None))
+    if env::var_os(RUN_CREDENTIAL_ENV).is_some()
+        || env::var_os(TOKEN_ENV).is_some()
+        || !matches!(agent_shell::read_pointer(), Ok(None))
     {
         return command;
     }

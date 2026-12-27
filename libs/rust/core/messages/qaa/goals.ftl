@@ -45,3 +45,5 @@ goal-spend-vendor = [qaa] , in { $vendor }
 goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
+
+goal-confirm-claimed-many = [qaa] Only { $count } { $kind } report { $keys } pass

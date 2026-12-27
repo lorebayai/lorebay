@@ -97,7 +97,11 @@ where
         )
         .route(
             "/namespaces/{namespace}/tokens",
-            get(person_sign_in::list_tokens),
+            get(person_sign_in::list_tokens).post(personal_tokens::create),
+        )
+        .route(
+            "/namespaces/{namespace}/tokens/{token}/revoke",
+            post(personal_tokens::revoke),
         )
         .layer(idempotency_layer())
 }
@@ -269,6 +273,7 @@ mod device_sign_in;
 mod openapi;
 pub(crate) mod people;
 mod person_sign_in;
+mod personal_tokens;
 mod recovery_links;
 mod server_accounts;
 pub(crate) mod sessions;

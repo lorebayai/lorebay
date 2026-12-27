@@ -372,6 +372,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
         "/v1/namespaces/{namespace}/step-ups" => &["web_api", "step_up"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
+        "/v1/namespaces/{namespace}/tokens" if method == "post" => &["web_api", "tokens"],
+        "/v1/namespaces/{namespace}/tokens/{token}/revoke" => &["web_api", "tokens"],
         "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
         "/v1/namespaces/{namespace}/inbox"
         | "/v1/namespaces/{namespace}/inbox/{update}"

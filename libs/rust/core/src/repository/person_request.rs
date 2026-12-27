@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::folded_condition;
-use super::member::{readable_spaces_subquery, reader_active_spaces};
+use super::member::{readable_spaces_subquery, reader_spaces_within};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
     held_not_me_by, held_void_scope,
@@ -46,6 +46,8 @@ pub(crate) enum OutsideAsker {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -440,7 +442,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Number.eq(number))
-            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)))
+            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(
+                person,
+                agent,
+                self.token_space,
+            )))
             .limit(2)
             .all(self.connection)
             .await
@@ -454,7 +460,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(reader, self.token_space)))
             .filter(Column::RequesterAgentId.eq(agent));
         self.effectively_waiting(query, sponsor, now)
             .await?
@@ -892,10 +898,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if limit == 0 {
             return Ok((Vec::new(), None));
         }
-        let visible = reader_active_spaces(reader);
+        let visible = reader_spaces_within(reader, self.token_space);
         let mut query = resolved_agent_requests_query(tenant).filter(
             Condition::any()
-                .add(Column::SpaceId.is_null())
+                .add(
+                    Column::SpaceId
+                        .is_null()
+                        .and(Expr::val(self.token_space.is_none())),
+                )
                 .add(Column::SpaceId.in_subquery(visible)),
         );
         if let Some(after) = after {

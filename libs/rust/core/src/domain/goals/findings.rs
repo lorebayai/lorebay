@@ -77,6 +77,7 @@ pub async fn add_finding(
             input,
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
         }],
     )
     .await
@@ -93,12 +94,14 @@ pub(super) struct FindingInput<'a> {
     pub input: NewFinding,
     pub round_id: Option<Uuid>,
     pub evidence_agent_id: Option<Uuid>,
+    pub evidence_token: Option<(Uuid, String, Uuid)>,
 }
 
 struct ValidatedFinding<'a> {
     check: &'a space_goal_term_check::Model,
     round_id: Option<Uuid>,
     evidence_agent_id: Option<Uuid>,
+    evidence_token: Option<(Uuid, String, Uuid)>,
     verdict: &'static str,
     reading: Option<(f64, String)>,
     evidence_link: Option<String>,
@@ -208,6 +211,7 @@ fn validate_finding<'a>(
         check: item.check,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        evidence_token: item.evidence_token,
         verdict,
         reading,
         evidence_link,
@@ -293,7 +297,7 @@ fn build_finding_row(
 ) -> (space_goal_finding::Model, String) {
     let sets_state = match item.check.decider_person_id {
         None => true,
-        Some(_) if caller.is_agent() => false,
+        Some(_) if caller.is_agent() || caller.token.is_some() => false,
         Some(named) => {
             Some(deciding(named, row.owner_person_id, &context.absent))
                 == stored_id(caller.person_id())
@@ -323,6 +327,11 @@ fn build_finding_row(
         failing_since: None,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        token_id: caller.token.as_ref().and_then(|token| stored_id(&token.id)),
+        token_name: caller.token.as_ref().map(|token| token.name.clone()),
+        evidence_token_id: item.evidence_token.as_ref().map(|token| token.0),
+        evidence_token_name: item.evidence_token.as_ref().map(|token| token.1.clone()),
+        evidence_token_person_id: item.evidence_token.as_ref().map(|token| token.2),
         created_at: context.now,
     };
     let last = context.latest_by_check.get(&finding.check_id).cloned();
@@ -517,6 +526,9 @@ async fn require_role(
 
 /// A person's finding is independent; an agent's only outside every pursuer's party.
 async fn independent(write: &Write<'_>, caller: &Caller, goal: Uuid) -> Result<bool, GoalError> {
+    if caller.token.is_some() {
+        return Ok(false);
+    }
     let Some(agent) = caller.agent_id() else {
         return Ok(true);
     };

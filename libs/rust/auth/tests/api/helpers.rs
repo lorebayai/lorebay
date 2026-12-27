@@ -769,6 +769,11 @@ impl AuthHarness {
         let mut parts = Parts::default();
         insert_config(&mut parts, &config, &SignInConfig::default())?;
         parts.insert(agent_timers());
+        parts.insert(
+            Released::builder()
+                .surfaces(HashSet::from([Surface("tokens")]))
+                .build(),
+        );
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
@@ -1101,6 +1106,7 @@ impl AuthHarness {
                 .context("missing KeyProvider")?,
         );
         parts.insert(self.state.bases.clone());
+        parts.insert(self.state.library.settings().released.clone());
         parts.insert(accounts as Arc<dyn AccountStore>);
         parts.insert(
             self.parts

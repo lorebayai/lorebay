@@ -198,7 +198,7 @@ pub enum Verdict {
 
 /// What approving a control Approval still has to do.
 pub(super) enum Prepared {
-    Change(Arc<dyn ControlOperation>, Caller),
+    Change(Arc<dyn ControlOperation>, Box<Caller>),
     Nothing,
     Withdraw {
         cause: &'static str,
@@ -582,7 +582,7 @@ pub(super) fn prepare_change<'a>(
                 subject.as_ref().map(OwnSubject::subject),
             )
             .await??;
-        Ok(Prepared::Change(control, approver))
+        Ok(Prepared::Change(control, Box::new(approver)))
     }
     .boxed()
 }

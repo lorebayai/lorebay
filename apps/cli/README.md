@@ -66,9 +66,8 @@ cargo run -p lorebay-cli -- feed list --space acme/team --since 2026-11-18
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
-Sign in per server and namespace with a device code; `login` uses the last
-server or asks. Commands use the namespace last signed in to or set by
-`space use`, kept by ID; `--namespace <slug or ID>` selects another once.
+Device-code `login` asks or reuses a server; commands use its last namespace.
+`space use` keeps that ID; `--namespace <slug or ID>` selects another once.
 Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
 act as the agent (`--rationale` on `request create`/`change`/`delete`).
@@ -94,6 +93,7 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 | --- | --- | --- |
 | `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
 | `LOREBAY_RUN_CREDENTIAL`, `LOREBAY_SERVER` | Unset | A run's secret `<client_id>.<credential>`, which puts its agent ahead of any other sign-in and is never saved, and its server's host name or API base, refused before any call if it isn't one or could hold a secret: an empty host label, a last host label of 43 or more characters, or a path part of 43 or more base64url characters |
+| `LOREBAY_TOKEN`, `LOREBAY_SERVER` | Unset | An opaque personal-token secret, stored and sent by scripts exactly as printed without taking it apart, and its server; used without saving or refreshing credentials. An unattended run takes precedence; an agent shell refuses the token. Paths use the namespace ID carried by the secret; status reads the namespace name from the server. |
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
 | `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in, after its result |

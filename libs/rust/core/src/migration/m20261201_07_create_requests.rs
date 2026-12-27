@@ -982,7 +982,13 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::DecidedChannel))
         .check((
             "space_person_request_decided_channel_check",
-            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+            Expr::col(SpacePersonRequest::DecidedChannel).is_in([
+                "web",
+                "cli",
+                "cli_token",
+                "relay",
+                "step_up",
+            ]),
         ))
         .col(text_null(SpacePersonRequest::ResolutionDecision))
         .check((
@@ -1063,7 +1069,7 @@ fn request_hold() -> TableCreateStatement {
         .col(text_null(SpaceRequestHold::BeatenChannel))
         .check((
             "space_request_hold_beaten_channel_check",
-            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli", "relay"]),
+            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli", "cli_token", "relay"]),
         ))
         .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
@@ -1696,7 +1702,13 @@ fn knowledge_proposal_decision_columns(table: &mut TableCreateStatement) {
         .col(text_null(Proposal::DecidedChannel))
         .check((
             "space_knowledge_proposal_decided_channel_check",
-            Expr::col(Proposal::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+            Expr::col(Proposal::DecidedChannel).is_in([
+                "web",
+                "cli",
+                "cli_token",
+                "relay",
+                "step_up",
+            ]),
         ))
         .col(text_null(Proposal::DecidedDevice))
         .check((

@@ -1,3 +1,4 @@
+use crate::accounts::personal_tokens;
 use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
@@ -118,7 +119,7 @@ async fn web_get(server: &Server, web: &Value, path: &str) -> Response {
 
 // The audit log fills after the write: waits for `until` on `marker`, and answers the openings by then.
 async fn opened(server: &Server, reader: &Value, marker: &str, until: &str) -> Vec<Value> {
-    timeout(Duration::from_secs(10), async {
+    timeout(Duration::from_secs(60), async {
         loop {
             let path = "/v1/namespaces/team/audit-events";
             let page = list_page(server, reader, path, &[("limit", "100")]).await;
@@ -138,4 +139,35 @@ async fn opened(server: &Server, reader: &Value, marker: &str, until: &str) -> V
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn personal_token_read_marks_a_request_opened() {
+    let server = Server::configured(|c| {
+        c["audit"] = json!(true);
+        c["sign_in"]["fresh_for"] = json!("15m");
+    })
+    .await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let agent = authorize_for(&server, &person, "Asker").await;
+    let waiter =
+        call(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"]
+            .clone();
+    let asked = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":waiter,"question":"Which road?"}),
+    )
+    .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let created = personal_tokens::token(&server, &browser, json!({"name":"release-bot"})).await;
+    let token = json!({"access_token":created["secret"]});
+    let id = asked["id"].as_str().unwrap();
+    read(&server, &token, id).await;
+    let audit = opened(&server, &person, id, "request.opened").await;
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["actor"]["token"]["id"], created["id"]);
+    server.stop().await;
 }

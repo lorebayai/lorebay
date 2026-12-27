@@ -1,3 +1,4 @@
+use crate::repository::personal_token::PersonalTokenRepository;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::slice::from_ref;
 
@@ -913,6 +914,16 @@ pub(super) async fn delete_account_rows(
     history.delete_by_sessions(&session_ids).await?;
     sessions.delete_by_account(account_id).await?;
     erase_person_sign_ins(transaction, &person_sign_in_ids).await?;
+    let repo = PersonalTokenRepository::builder()
+        .connection(transaction)
+        .build();
+    let ids = repo
+        .lock_account(account_id)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    repo.delete_ids(&ids).await?;
     DeviceRepository::builder()
         .connection(transaction)
         .build()

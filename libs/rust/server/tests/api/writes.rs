@@ -1770,6 +1770,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
         Root::new(&fixture.config.storage.root).unwrap(),
     );
     let caller = Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         tenant_kind: TenantKind::Org,

@@ -291,7 +291,8 @@ pub async fn findable_space_names(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut catalog = load_space_catalog(transaction, tenant, person, sees_open, None).await?;
+    let mut catalog =
+        load_space_catalog(transaction, tenant, (person, None), sees_open, None).await?;
     catalog
         .meta
         .retain(|id, _| ids.contains(id) && catalog.findable_ids.contains(id));
@@ -311,7 +312,7 @@ pub(super) async fn load_facts_in_tx(
     let catalog = load_space_catalog(
         tx,
         &caller.tenant_id,
-        reader_person_id,
+        (reader_person_id, caller.token_space()),
         sees_open,
         Some(state.settings().clone()),
     )
@@ -380,7 +381,7 @@ async fn load_named_agent_facts(
 async fn load_space_catalog(
     tx: &DatabaseTransaction,
     tenant: &str,
-    reader_id: Uuid,
+    (reader_id, token_space): (Uuid, Option<Uuid>),
     sees_open: bool,
     settings: Option<LibrarySettings>,
 ) -> Result<SpaceCatalog, DbErr> {
@@ -389,6 +390,10 @@ async fn load_space_catalog(
         .build()
         .in_tenant(tenant)
         .await?;
+    let spaces: Vec<_> = spaces
+        .into_iter()
+        .filter(|s| token_space.is_none_or(|id| id == s.id))
+        .collect();
     let ids: Vec<Uuid> = spaces.iter().map(|space| space.id).collect();
     let active_ids = spaces
         .iter()
@@ -939,6 +944,7 @@ async fn load_resolved_agent_requests(
 ) -> Result<ResolvedAgentRequestsFacts, AgentListError> {
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let repo = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build();
     let (rows, next) = repo
