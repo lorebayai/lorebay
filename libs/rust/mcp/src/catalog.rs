@@ -211,6 +211,7 @@ pub(crate) fn tool_target(
         | ToolName::GetGoal
         | ToolName::JoinGoal
         | ToolName::NotYetGoal
+        | ToolName::ProposeGoalChange
         | ToolName::PursueGoal
         | ToolName::ReleaseGoal
         | ToolName::RevisePlan => {
@@ -236,7 +237,6 @@ pub(crate) fn tool_target(
         | ToolName::ProposePersonalContext
         | ToolName::SetPersonalContext
         | ToolName::ProposeGoal
-        | ToolName::ProposeGoalChange
         | ToolName::StartTask => arg("space_id").map(OwnedCallTarget::Space),
         ToolName::GetKnowledge => arg("entry_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))

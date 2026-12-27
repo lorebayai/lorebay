@@ -1989,9 +1989,13 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
     assert_eq!(approved.status(), StatusCode::OK);
     let saved: Value = approved.json().await.unwrap();
     assert_eq!(saved["terms"]["version"], 2);
+    let other = create_space(&server, &person, "Other").await;
+    join_agent_in_space(&server, &person, &agent, "other", "Research agent").await;
+    call(&server, &agent, "list_tasks", json!({"space_id": other["id"]})).await;
     let pending = call(&server, &agent, "propose_goal_change", json!({"goal_id":goal["id"],"version":2,"title":"Partner launch","rationale":"Name its audience"})).await;
     assert_eq!(pending["outcome"], "done", "{pending}");
     assert_eq!(pending["terms"]["version"], 2);
     assert_eq!(pending["changes_waiting"], "1 change waiting");
+    assert_eq!(pending["space_context"]["space_id"], goal["space"]["id"]);
     server.stop().await;
 }
