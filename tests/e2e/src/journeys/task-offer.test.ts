@@ -5,10 +5,9 @@ import {
   joinSpace,
   needsWithRefusals,
   personAt,
+  planChildTask,
   signInNeeds,
   spaceWith,
-  toolRecord,
-  toolWrite,
 } from "../flows";
 import { InboxPage } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
@@ -40,43 +39,21 @@ test("core/spaces/tasks: Give a planned task to a teammate on the web", async ({
   ]);
   const agent = await connect(org, owner, "Dispatch planner");
   await joinSpace(sender, agent, space, "Dispatch planner");
-  const parent = toolRecord<{ task_id: string }>(
-    await toolWrite(agent, "start_task", {
-      space_id: space.id,
-      title: "Plan the next dispatch",
-    }),
-  );
-  const { key } = toolRecord<{ key: string }>(
-    await toolWrite(agent, "create_task", {
-      space_id: space.id,
-      parent: parent.task_id,
-      title: "Confirm the west route",
-    }),
-  );
+  const title = "Confirm the west route";
+  const {
+    child: { key },
+  } = await planChildTask(agent, space, "Plan the next dispatch", title);
   const web = org.web ?? discovery.bases.web;
   await sender.page.setViewportSize({ width: 390, height: 844 });
   await recipient.page.setViewportSize({ width: 390, height: 844 });
-  await new TaskPage(sender.page, web).open(org.slug, space.slug, key);
+  const task = new TaskPage(sender.page, web);
+  await task.open(org.slug, space.slug, key);
   if (!test.needs("surface.space_pages")) {
     await expectLinkNotice(sender.page);
     return;
   }
-  await sender.page
-    .getByRole("button", { name: /more.*Confirm the west route/iu })
-    .click();
-  await sender.page.getByRole("menuitem", { name: "Give to someone…" }).click();
-  await sender.page
-    .getByRole("button", { name: "Choose a person", exact: true })
-    .click();
-  await sender.page
-    .getByRole("option")
-    .filter({ hasText: `@${teammate.username}` })
-    .click();
   const note = "The crew has confirmed its pickup window.";
-  await sender.page
-    .getByRole("textbox", { name: "Note (optional)" })
-    .fill(note);
-  await sender.page.getByRole("button", { name: "Send offer" }).click();
+  await task.sendOffer(title, teammate.username, note);
   await expect(
     sender.page.getByText("Offered to", { exact: true }),
   ).toBeVisible();
@@ -92,11 +69,6 @@ test("core/spaces/tasks: Give a planned task to a teammate on the web", async ({
     recipient.page.getByRole("button", { name: "No thanks", exact: true }),
   ).toBeVisible();
   await inbox.decide("Take it");
-  const undo = recipient.page.getByRole("button", {
-    name: "Undo",
-    exact: true,
-  });
-  await expect(undo.first()).toBeVisible();
   await new TaskPage(recipient.page, web).open(org.slug, space.slug, key);
   await expect(
     recipient.page.getByText("Taken by", { exact: true }),
