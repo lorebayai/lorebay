@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
+import { appendFileSync, closeSync, openSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -32,8 +32,8 @@ export const journeyTimers = {
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */
 export function addresses(block = 0) {
   const first = Number(process.env.LOREBAY_E2E_PORT ?? "27180");
-  if (!Number.isInteger(first) || first < 1024 || first > 65528) {
-    throw new Error("LOREBAY_E2E_PORT must be a port from 1024 to 65528");
+  if (!Number.isInteger(first) || first < 1024 || first > 65524) {
+    throw new Error("LOREBAY_E2E_PORT must be a port from 1024 to 65524");
   }
   const base = first + 4 * block;
   if (base + 3 > 65535) {
@@ -87,6 +87,7 @@ interface ServerProcess {
   readonly spawned: Promise<number>;
   readonly ended: Promise<string>;
   readonly closed: Promise<Exit>;
+  setupLinkCode?: string;
   started: boolean;
   isClosed: boolean;
 }
@@ -98,7 +99,7 @@ export async function requireFreePort(port: number): Promise<void> {
       if (error.code === "EADDRINUSE") {
         reject(
           new Error(
-            `127.0.0.1:${String(port)} is in use; set LOREBAY_E2E_PORT to the first of eight free ports`,
+            `127.0.0.1:${String(port)} is in use; set LOREBAY_E2E_PORT to the first of twelve free ports`,
           ),
         );
       } else {
@@ -121,6 +122,7 @@ function start(
   args: string[],
   env: NodeJS.ProcessEnv,
   folder: string,
+  captureSetupLink = false,
 ): ServerProcess {
   const log = join(folder, `${name}.log`);
   // Readiness must see this process's markers even when a rename reuses a slug.
@@ -129,7 +131,7 @@ function start(
     const child = spawn(command, args, {
       cwd: folder,
       env,
-      stdio: ["ignore", fd, fd],
+      stdio: captureSetupLink ? ["ignore", "pipe", fd] : ["ignore", fd, fd],
     });
     const spawned = Promise.withResolvers<number>();
     const ended = Promise.withResolvers<string>();
@@ -144,6 +146,26 @@ function start(
       started: false,
       isClosed: false,
     };
+    if (captureSetupLink && child.stdout) {
+      let pending = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        pending += chunk;
+        const lines = pending.split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.startsWith("Setup link for")) {
+            const rawUrl = line.split(": ").slice(1).join(": ");
+            if (rawUrl) {
+              server.setupLinkCode =
+                new URL(rawUrl).searchParams.get("code") ?? undefined;
+            }
+          } else {
+            appendFileSync(log, `${line}\n`);
+          }
+        }
+      });
+    }
     child.once("spawn", () => {
       server.started = true;
       spawned.resolve(performance.now());
@@ -308,8 +330,8 @@ export interface ServerOptions {
   readonly folder: string;
   readonly at: Addresses;
   readonly org: { readonly slug: string; readonly name: string };
-  /** The users file the daemon applies at each start. */
-  readonly users: string;
+  /** The users file the daemon applies at each start; omit for database accounts. */
+  readonly users?: string;
   readonly databaseUrl: string;
   readonly previewBase?: string;
 }
@@ -318,6 +340,8 @@ export interface ServerOptions {
 export interface Server {
   readonly web: string;
   readonly at: Addresses;
+  /** Setup link code printed at first start on database accounts. */
+  readonly setupLinkCode?: string;
   /** Restarts the daemon with its org's slug set to `slug`; the app, the database and every sign-in stay. */
   renameOrg(slug: string): Promise<void>;
   /** Stops both processes and waits until they exit. */
@@ -348,7 +372,7 @@ function serverConfig(
   return {
     database_url: options.databaseUrl,
     data_directory: join(options.folder, "data"),
-    users_file: options.users,
+    ...(options.users !== undefined ? { users_file: options.users } : {}),
     server_admins: [{ name: "Server admin", username: serverAdmin }],
     listen_address: options.at.listen,
     internal_listen_address: options.at.internal,
@@ -364,7 +388,10 @@ function serverConfig(
     audit: true,
     telemetry: { log_format: "json" },
     ...timerGroups(),
-    identity: { hash_key: hashKey },
+    identity:
+      options.users === undefined
+        ? { hash_key: hashKey, sign_up: "invite_only" }
+        : { hash_key: hashKey },
     sign_in: {
       advanced: {
         // Every journey signs its people in from one address.
@@ -415,6 +442,7 @@ export async function startServerUntilClose(
       ["--config", config],
       env,
       folder,
+      options.users === undefined,
     );
     await waitForStartup(
       daemon,
@@ -467,6 +495,7 @@ export async function startServerUntilClose(
   return {
     web: at.web,
     at,
+    setupLinkCode: daemon.setupLinkCode,
     renameOrg(slug) {
       renamed = renamed.then(async () => {
         closing.throwIfAborted();
