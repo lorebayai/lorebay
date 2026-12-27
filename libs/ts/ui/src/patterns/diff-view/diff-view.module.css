@@ -155,13 +155,6 @@
   text-decoration: inherit;
 }
 
-.address {
-  margin-inline-start: var(--space-2xs);
-  font: var(--type-mono-sm);
-  overflow-wrap: anywhere;
-  unicode-bidi: isolate-override;
-}
-
 .prose :is(img, svg, figure, math) {
   max-inline-size: 100%;
 }

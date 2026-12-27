@@ -172,7 +172,18 @@
 
 .body pre.wrapCode {
   overflow: visible;
-  text-indent: 2ch hanging;
+  text-indent: 2ch hanging each-line;
+}
+
+.address {
+  margin-inline-start: var(--space-2xs);
+  font: var(--type-mono-sm);
+  overflow-wrap: anywhere;
+}
+
+.address,
+.body pre.wrapCode code.source {
+  unicode-bidi: isolate-override;
 }
 
 .body pre.wrapCode code {
@@ -232,27 +243,30 @@
   vertical-align: top;
 }
 
-.cellLabel {
-  display: none;
+.tableScroll[data-review] :is(table, thead, tbody, tr, td) {
+  display: block;
 }
 
-@container (width <= 480px) {
-  .tableScroll[data-review] :is(table, thead, tbody, tr, td) {
-    display: block;
+.tableScroll[data-review] th {
+  display: inline-block;
+  max-inline-size: 100%;
+}
+
+.tableScroll[data-review] tr + tr {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.cellLabel {
+  font-weight: 600;
+}
+
+@container (width > 480px) {
+  .tableScroll[data-review="columns"] :is(table, thead, tbody, tr, th, td) {
+    display: revert;
   }
 
-  .tableScroll[data-review] th {
-    display: inline-block;
-    max-inline-size: 100%;
-  }
-
-  .tableScroll[data-review] tr + tr {
-    border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  }
-
-  .cellLabel {
-    display: inline;
-    font-weight: 600;
+  .tableScroll[data-review="columns"] .cellLabel {
+    display: none;
   }
 }
 

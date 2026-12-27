@@ -16,17 +16,21 @@ export function linkDestinationEnd(text: string) {
   let next = -1;
   let parentheses: Map<number, number> | undefined;
   return (start: number, allowEntryPath = true) => {
-    if (allowEntryPath && text.startsWith("entry:", start)) {
-      // An unfinished draft can have many open destinations on one line.
-      parentheses ??= closingParentheses(text);
-      const close = parentheses.get(start - 1);
-      if (close !== undefined) return close;
-    }
+    // Cache the boundaries for drafts with many unfinished destinations.
+    parentheses ??= closingParentheses(text);
+    const close = parentheses.get(start - 1);
+    if (close === undefined || close === start) return -1;
+    if (allowEntryPath && text.startsWith("entry:", start)) return close;
     if (next < start) {
       delimiter.lastIndex = start;
       next = delimiter.exec(text)?.index ?? text.length;
     }
-    return next > start && text[next] === ")" ? next : -1;
+    return next === close ||
+      (next > start &&
+        text[next] === ")" &&
+        !/\s/u.test(text.slice(next, close)))
+      ? close
+      : -1;
   };
 }
 
@@ -44,6 +48,19 @@ export function* markdownLinks(markdown: string) {
   }
 }
 export const inlineLink =
-  /(!?)\[([^\[\]]*)\]\((<[^>\n]+>|entry:[^()\n]+|(?:[^()\s]|\([^()\s]*\))+)\)/u;
+  /(!?)\[([^\[\]]*)\]\((entry:(?:[^()\r\n]|\([^()\r\n]*\))+|(?:[^()\s]|\([^()\s]*\))+)\)/u;
+
+export function wholeLink(text: string) {
+  const opening = /^(!?)\[([^\[\]]*)\]\(/u.exec(text);
+  if (!opening) return;
+  const start = opening[0].length;
+  const end = linkDestinationEnd(text)(start, !opening[1]);
+  if (end !== text.length - 1) return;
+  return {
+    image: opening[1],
+    label: opening[2],
+    target: text.slice(start, end),
+  };
+}
 
 export const bareAddress = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;

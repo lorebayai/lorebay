@@ -880,7 +880,18 @@ export function KnowledgeProposal({
     ? undefined
     : change.difference.too_large;
   const rows = Array.isArray(change.difference) ? change.difference : [];
-  const { spacing, body } = textChange(rows);
+  const marked = textChange(rows);
+  const after = entry === null ? "" : entry.body;
+  const fullBody =
+    before &&
+    !tooLarge &&
+    change.text_changed &&
+    proposal.previousBody !== undefined &&
+    typeof after === "string"
+      ? { before: proposal.previousBody, after }
+      : undefined;
+  const body = fullBody ?? marked.body;
+  const spacing = fullBody ? [] : marked.spacing;
   // The last row compares the text when it changed.
   const serverRows = (change.text_changed ? rows.slice(0, -1) : rows).filter(
     (row) =>

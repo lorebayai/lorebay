@@ -108,6 +108,7 @@ export function MarkdownView({
       entries={entries}
       preserveListStart
       review={variant === "review"}
+      discloseAddresses={variant === "review"}
     />
   );
   return renderElement(

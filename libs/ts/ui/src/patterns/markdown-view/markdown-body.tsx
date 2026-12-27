@@ -5,12 +5,14 @@ import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
-import {
-  bareAddress,
-  inlineLink,
-  linkDestinationEnd,
-} from "./link-destination";
+import { bareAddress, linkDestinationEnd } from "./link-destination";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
+import {
+  hasFenceMetadata,
+  reviewAddress,
+  reviewText,
+  sourceSyntax,
+} from "./review-text";
 
 export interface MarkdownEntryLink {
   /** The Knowledge entry's site-relative path. */
@@ -20,6 +22,7 @@ export interface MarkdownEntryLink {
 }
 
 type Entries = Readonly<Record<string, MarkdownEntryLink>>;
+const maxReviewColumns = 8;
 
 export function resolveMarkdownEntryLink(
   entries: Entries | undefined,
@@ -120,15 +123,20 @@ function link(text: string, target: string, entries: Entries | undefined) {
 export function renderMarkdownInline(
   text: string,
   entries: Entries | undefined,
-  showAddress?: (address: string) => ReactNode,
+  options?: {
+    review?: boolean;
+    showAddress?: (address: string) => ReactNode;
+    labelOnly?: boolean;
+  },
 ): ReactNode[] {
+  const { review, showAddress, labelOnly } = options ?? {};
+  const words = (text: string) => (review ? reviewText(text) : text);
   const nodes: ReactNode[] = [];
   const marks = new RegExp(
     `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]*)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${bareAddress})`,
     "g",
   );
   const findLinkEnd = linkDestinationEnd(text);
-  const reviewedLink = new RegExp(inlineLink.source, "yu");
   let offset = 0;
 
   for (let match = marks.exec(text); match; match = marks.exec(text)) {
@@ -150,22 +158,18 @@ export function renderMarkdownInline(
     if (code !== undefined) {
       node = (
         <code key={index} dir="ltr">
-          {code}
+          {words(code)}
         </code>
       );
     } else if (strong !== undefined) {
       node = (
         <strong key={index}>
-          {renderMarkdownInline(strong, entries, showAddress)}
+          {renderMarkdownInline(strong, entries, options)}
         </strong>
       );
     } else if (label !== undefined) {
-      reviewedLink.lastIndex = index;
-      const reviewed = showAddress && reviewedLink.exec(text);
-      const delimiter = reviewed
-        ? index + reviewed[0].length - 1
-        : findLinkEnd(end, !image);
-      if (delimiter < 0 || (!label && !showAddress)) {
+      const delimiter = findLinkEnd(end, !image);
+      if (delimiter < 0 || (!label && !showAddress && !labelOnly)) {
         marks.lastIndex = index + 1;
         continue;
       }
@@ -174,11 +178,13 @@ export function renderMarkdownInline(
       marks.lastIndex = end;
       node = (
         <Fragment key={index}>
-          {image
-            ? showAddress
-              ? label
-              : text.slice(index, end)
-            : link(label, href, entries)}
+          {labelOnly
+            ? words(label)
+            : image
+              ? showAddress
+                ? words(label)
+                : words(text.slice(index, end))
+              : link(words(label), href, entries)}
           {showAddress?.(href)}
         </Fragment>
       );
@@ -191,24 +197,32 @@ export function renderMarkdownInline(
       marks.lastIndex = end;
       node = (
         <Fragment key={index}>
-          {showAddress ? showAddress(url) : link(url, url, entries)}
+          {showAddress
+            ? showAddress(url)
+            : labelOnly
+              ? words(url)
+              : link(words(url), url, entries)}
         </Fragment>
       );
     } else if (emphasis !== undefined) {
       node = (
-        <em key={index}>
-          {renderMarkdownInline(emphasis, entries, showAddress)}
-        </em>
+        <em key={index}>{renderMarkdownInline(emphasis, entries, options)}</em>
       );
     }
     nodes.push(
-      ...isolateValues(text.slice(offset, index), String(offset)),
+      ...isolateValues(
+        words(text.slice(offset, index)),
+        String(offset),
+        review,
+      ),
       node,
     );
     offset = end;
   }
 
-  nodes.push(...isolateValues(text.slice(offset), String(offset)));
+  nodes.push(
+    ...isolateValues(words(text.slice(offset)), String(offset), review),
+  );
   return nodes;
 }
 
@@ -217,17 +231,24 @@ export function MarkdownTable({
   rows,
   entries,
   review,
-  renderCell = (text) => renderMarkdownInline(text, entries),
+  renderCell = (text) => renderMarkdownInline(text, entries, { review }),
 }: Extract<MarkdownBlock, { kind: "table" }> & {
   entries: Entries | undefined;
   review?: boolean;
-  renderCell?: (text: string) => ReactNode;
+  renderCell?: (text: string, column: number, row?: number) => ReactNode;
 }) {
   const t = useTranslations();
   return (
     <div
       className={styles.tableScroll}
-      data-review={review || undefined}
+      data-review={
+        review
+          ? columns.length > maxReviewColumns ||
+            rows.some(({ cells }) => cells.length > maxReviewColumns)
+            ? "stacked"
+            : "columns"
+          : undefined
+      }
       tabIndex={review ? undefined : 0}
       role={review ? undefined : "region"}
       aria-label={
@@ -243,13 +264,13 @@ export function MarkdownTable({
                 role={review ? "columnheader" : undefined}
                 key={`${String(index)}:${column}`}
               >
-                <bdi>{renderCell(column)}</bdi>
+                <bdi>{renderCell(column, index)}</bdi>
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ line, cells }) => (
+          {rows.map(({ line, cells }, row) => (
             <tr key={line} role={review ? "row" : undefined}>
               {cells.map((cell, index) => (
                 <td
@@ -258,11 +279,14 @@ export function MarkdownTable({
                 >
                   {review && columns[index] && (
                     <bdi className={styles.cellLabel} aria-hidden="true">
-                      {columns[index]}
+                      {renderMarkdownInline(columns[index], entries, {
+                        review,
+                        labelOnly: true,
+                      })}
                       {": "}
                     </bdi>
                   )}
-                  <bdi>{renderCell(cell)}</bdi>
+                  <bdi>{renderCell(cell, index, row)}</bdi>
                 </td>
               ))}
             </tr>
@@ -283,6 +307,7 @@ export type MarkdownBodyProps = {
   entries: Entries | undefined;
   preserveListStart?: boolean;
   review?: boolean;
+  discloseAddresses?: boolean;
 };
 
 export function headingRank(level: number, depth: number, topDepth: number) {
@@ -296,14 +321,39 @@ export function MarkdownBody({
   entries,
   preserveListStart = false,
   review,
+  discloseAddresses,
 }: MarkdownBodyProps) {
   const t = useTranslations();
   const blocks = parseMarkdown(markdown);
+  const lines = discloseAddresses
+    ? markdown.replace(/\r\n?/gu, "\n").split("\n")
+    : undefined;
+  const render = (text: string) =>
+    renderMarkdownInline(text, entries, {
+      review,
+      showAddress: discloseAddresses ? reviewAddress : undefined,
+    });
   const top =
     topDepth === "first"
       ? (blocks.find((block) => block.kind === "heading")?.depth ?? 0)
       : topDepth;
-  return blocks.map((block) => {
+  return blocks.map((block, index) => {
+    if (lines) {
+      const source = lines
+        .slice(block.line, blocks[index + 1]?.line)
+        .join("\n")
+        .trimEnd();
+      if (
+        sourceSyntax.test(source) ||
+        (block.kind === "code" && hasFenceMetadata(source))
+      ) {
+        return (
+          <pre className={styles.wrapCode} dir="ltr" key={block.line}>
+            <code className={styles.source}>{reviewText(source)}</code>
+          </pre>
+        );
+      }
+    }
     switch (block.kind) {
       case "heading": {
         const Heading =
@@ -315,20 +365,20 @@ export function MarkdownBody({
             dir="auto"
             key={block.line}
           >
-            {renderMarkdownInline(block.text, entries)}
+            {render(block.text)}
           </Heading>
         );
       }
       case "paragraph":
         return (
           <p key={block.line} dir="auto">
-            {renderMarkdownInline(block.text, entries)}
+            {render(block.text)}
           </p>
         );
       case "quote":
         return (
           <blockquote key={block.line} dir="auto">
-            <p>{renderMarkdownInline(block.text, entries)}</p>
+            <p>{render(block.text)}</p>
           </blockquote>
         );
       case "code":
@@ -341,7 +391,7 @@ export function MarkdownBody({
             key={block.line}
             dir="ltr"
           >
-            <code>{block.text}</code>
+            <code>{review ? reviewText(block.text) : block.text}</code>
           </pre>
         );
       case "bullet-list":
@@ -364,7 +414,7 @@ export function MarkdownBody({
             }
           >
             {block.items.map(({ line, text }) => (
-              <li key={line}>{renderMarkdownInline(text, entries)}</li>
+              <li key={line}>{render(text)}</li>
             ))}
           </List>
         );
@@ -376,6 +426,7 @@ export function MarkdownBody({
             {...block}
             entries={entries}
             review={review}
+            renderCell={render}
           />
         );
     }

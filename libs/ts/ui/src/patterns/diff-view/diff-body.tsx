@@ -12,6 +12,7 @@ import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
+import { wholeLink } from "../markdown-view/link-destination";
 import {
   headingRank,
   MarkdownBody,
@@ -24,7 +25,8 @@ import {
   orderedListStart,
   parseMarkdown,
 } from "../markdown-view/parse-markdown";
-import { blockMarkdown, wholeLink, type DiffRow } from "./diff";
+import { reviewAddress, reviewText } from "../markdown-view/review-text";
+import { blockMarkdown, markdownSpanComparer, type DiffRow } from "./diff";
 import styles from "./diff-view.module.css";
 
 type Entries = Readonly<Record<string, MarkdownEntryLink>>;
@@ -32,15 +34,6 @@ type Unchanged = Extract<DiffRow, { kind: "unchanged" }>;
 type Changed = Exclude<DiffRow, Unchanged>;
 type Block = Unchanged["blocks"][number];
 type Side = "inline" | "before" | "after";
-
-const codePoint = (character: string) =>
-  `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`;
-const invisible = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Z}]/gu;
-const showAddress = (address: string) => (
-  <bdi dir="ltr" className={styles.address}>
-    {address.replace(invisible, codePoint)}
-  </bdi>
-);
 
 type BodyProps = {
   rows: readonly DiffRow[];
@@ -165,7 +158,11 @@ function RedlineBlock({
             }
             dir="ltr"
           >
-            <code>{children}</code>
+            <code
+              className={block.kind === "source" ? markdown.source : undefined}
+            >
+              {children}
+            </code>
           </pre>
         </div>
       );
@@ -185,18 +182,20 @@ function addressChange(
   entries?: Entries,
 ) {
   const text = side === "before" ? removed : added;
-  const [, image, label] = wholeLink.exec(text) ?? [];
+  const shown = wholeLink(text);
   return (
     <>
-      {image ? label : renderMarkdownInline(text, entries)}
+      {shown?.image || !shown?.label
+        ? reviewText(shown?.label ?? "")
+        : renderMarkdownInline(text, entries, { review: true })}
       {side !== "after" && (
         <DiffMark kind="removal">
-          {showAddress(wholeLink.exec(removed)?.[3] ?? removed)}
+          {reviewAddress(wholeLink(removed)?.target ?? removed)}
         </DiffMark>
       )}
       {side !== "before" && (
         <DiffMark kind="addition">
-          {showAddress(wholeLink.exec(added)?.[3] ?? added)}
+          {reviewAddress(wholeLink(added)?.target ?? added)}
         </DiffMark>
       )}
     </>
@@ -222,21 +221,71 @@ function Redline({
         ? row.before
         : row.after
       : row.block;
-  const rich = block.kind !== "code" && block.kind !== "table";
-  const render = (text: string, changed = false) => {
-    if (block.kind === "source") {
-      const blankChange = changed && !text.trim();
-      return text.replace(invisible, (character) =>
-        /[ \t\n]/u.test(character) && !blankChange
-          ? character
-          : codePoint(character),
-      );
-    }
-    return rich
-      ? renderMarkdownInline(text, entries, changed ? showAddress : undefined)
-      : text;
-  };
+  const render = (text: string, changed = false) =>
+    block.kind === "source" ||
+    block.kind === "code" ||
+    (changed && !text.trim())
+      ? reviewText(text, changed && !text.trim())
+      : renderMarkdownInline(text, entries, {
+          review: true,
+          showAddress: changed ? reviewAddress : undefined,
+        });
+  const renderSpans = (spans: Extract<DiffRow, { kind: "changed" }>["spans"]) =>
+    spans.map((span, index) => (
+      <Fragment key={index}>
+        {"same" in span ? (
+          render(span.same)
+        ) : span.addressOnly ? (
+          addressChange(span.removed, span.added, side, entries)
+        ) : (
+          <>
+            {side !== "after" && span.removed && (
+              <DiffMark kind="removal">{render(span.removed, true)}</DiffMark>
+            )}
+            {side !== "before" && span.added && (
+              <DiffMark kind="addition">{render(span.added, true)}</DiffMark>
+            )}
+          </>
+        )}
+      </Fragment>
+    ));
   if (block.kind === "table") {
+    if (row.kind === "changed") {
+      const before = parseMarkdown(row.before.source)[0];
+      const after = parseMarkdown(row.after.source)[0];
+      if (
+        before?.kind === "table" &&
+        after?.kind === "table" &&
+        before.columns.length === after.columns.length &&
+        before.rows.length === after.rows.length &&
+        before.rows.every(
+          ({ cells }, index) =>
+            cells.length === after.rows[index]?.cells.length,
+        )
+      ) {
+        const compare = markdownSpanComparer();
+        return (
+          <div className={styles.redline} data-change="changed">
+            <MarkdownTable
+              {...(side === "before" ? before : after)}
+              entries={entries}
+              review
+              renderCell={(_text, column, line) => {
+                const left =
+                  line === undefined
+                    ? before.columns
+                    : before.rows[line]?.cells;
+                const right =
+                  line === undefined ? after.columns : after.rows[line]?.cells;
+                return renderSpans(
+                  compare(left?.[column] ?? "", right?.[column] ?? ""),
+                );
+              }}
+            />
+          </div>
+        );
+      }
+    }
     const blocks =
       row.kind === "changed" && side === "inline"
         ? [row.before, row.after]
@@ -262,12 +311,15 @@ function Redline({
               review
               renderCell={(text) => (
                 <DiffMark kind={mark}>
-                  {renderMarkdownInline(text, entries, showAddress)}
+                  {renderMarkdownInline(text, entries, {
+                    review: true,
+                    showAddress: reviewAddress,
+                  })}
                 </DiffMark>
               )}
             />
           ) : (
-            <DiffMark kind={mark}>{value.source}</DiffMark>
+            <DiffMark kind={mark}>{reviewText(value.source)}</DiffMark>
           )}
         </div>
       );
@@ -275,24 +327,7 @@ function Redline({
   }
   const content =
     row.kind === "changed" ? (
-      row.spans.map((span, index) => (
-        <Fragment key={index}>
-          {"same" in span ? (
-            render(span.same)
-          ) : span.addressOnly ? (
-            addressChange(span.removed, span.added, side, entries)
-          ) : (
-            <>
-              {side !== "after" && span.removed && (
-                <DiffMark kind="removal">{render(span.removed, true)}</DiffMark>
-              )}
-              {side !== "before" && span.added && (
-                <DiffMark kind="addition">{render(span.added, true)}</DiffMark>
-              )}
-            </>
-          )}
-        </Fragment>
-      ))
+      renderSpans(row.spans)
     ) : (
       <DiffMark kind={row.kind === "added" ? "addition" : "removal"}>
         {render(block.text, true)}
@@ -343,6 +378,7 @@ function Fold({
           tabIndex={-1}
         >
           <MarkdownBody
+            review
             preserveListStart
             markdown={blockMarkdown(blocks)}
             entries={entries}
@@ -417,6 +453,7 @@ export function InlineDiff({
         return (
           <Fragment key={index}>
             <MarkdownBody
+              review
               preserveListStart
               markdown={blockMarkdown(
                 fold ? row.blocks.slice(0, fold.leading) : row.blocks,
@@ -435,6 +472,7 @@ export function InlineDiff({
                   top={top}
                 />
                 <MarkdownBody
+                  review
                   preserveListStart
                   markdown={blockMarkdown(row.blocks.slice(fold.end))}
                   entries={entries}
@@ -502,6 +540,7 @@ export function ComparedDiff({
                   </VisuallyHidden>
                 ) : row.kind === "unchanged" ? (
                   <MarkdownBody
+                    review
                     preserveListStart
                     markdown={blockMarkdown(row.blocks)}
                     entries={entries}

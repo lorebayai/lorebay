@@ -519,7 +519,6 @@ export function EntryHistory({
                 />
               ) : (
                 <MarkdownView
-                  variant="review"
                   markdown={chosenDraft.body}
                   entries={entryLinks}
                 />
@@ -1220,7 +1219,11 @@ export function EntryConfirmation({
       )}
       {contributor && (
         <EntryFold title={t("web.library.confirm.previewAsApproved")}>
-          <MarkdownView markdown={target.body} entries={entryLinks} />
+          <MarkdownView
+            markdown={target.body}
+            entries={entryLinks}
+            variant="review"
+          />
         </EntryFold>
       )}
       <OutcomeLine outcome={outcome} />

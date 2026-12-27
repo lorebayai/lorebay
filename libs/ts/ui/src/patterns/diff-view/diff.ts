@@ -1,4 +1,13 @@
-import { bareAddress, inlineLink } from "../markdown-view/link-destination";
+import {
+  bareAddress,
+  inlineLink,
+  wholeLink,
+} from "../markdown-view/link-destination";
+import {
+  fenceMetadata,
+  hasFenceMetadata,
+  sourceSyntax,
+} from "../markdown-view/review-text";
 
 type Match = { before: number; after: number };
 
@@ -216,11 +225,9 @@ const markdownWord = new RegExp(
   `${inlineLink.source}|${bareAddress}|${word.source}`,
   "gu",
 );
-export const wholeLink = new RegExp(`^${inlineLink.source}$`, "u");
-
 function linkLabel(token: string) {
-  const link = wholeLink.exec(token);
-  return link ? `${link[1] ?? ""}[${link[2] ?? ""}]` : token;
+  const link = wholeLink(token);
+  return link ? `${link.image ?? ""}[${link.label ?? ""}]` : token;
 }
 
 function wordDiff(
@@ -299,6 +306,12 @@ export type LineRow =
   | { kind: "unchanged" | "added" | "removed"; text: string }
   | { kind: "changed"; spans: Span[] };
 
+export function markdownSpanComparer(cells = maxAlignmentCells) {
+  const budget = { remaining: cells };
+  return (before: string, after: string) =>
+    wordDiff(before, after, budget, true);
+}
+
 function textLines(text: string) {
   const lines = text.replace(/\r\n?/gu, "\n").split("\n");
   return lines.at(-1) === "" ? lines.slice(0, -1) : lines;
@@ -340,15 +353,18 @@ export type DiffRow =
   | { kind: "changed"; before: Block; after: Block; spans: Span[] }
   | { kind: "added" | "removed"; block: Block };
 
-const sourceSyntax = /<!--|^\s*\[[^\]\n]+\]:|\]\([^()[\]\n]*?\s["']/mu;
-
 function visibleBlock(block: Block, other?: Block): Block {
   const marker = (block: Block) =>
-    block.kind === "code" || block.kind === "table"
-      ? block.source.split("\n")[block.kind === "code" ? 0 : 1]
-      : (block.kind === "item" ? listItem : heading).exec(block.source)?.[0];
+    block.kind === "code"
+      ? fenceMetadata(block.source).join("\n")
+      : block.kind === "table"
+        ? block.source.split("\n")[1]
+        : (block.kind === "item" ? listItem : heading).exec(block.source)?.[0];
   return sourceSyntax.test(block.source) ||
     !block.text.trim() ||
+    (block.kind === "code" &&
+      other?.kind !== "code" &&
+      hasFenceMetadata(block.source)) ||
     (other?.kind === block.kind &&
       (marker(block) !== marker(other) ||
         block.text === other.text ||

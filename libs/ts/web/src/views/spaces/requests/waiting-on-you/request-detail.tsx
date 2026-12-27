@@ -672,20 +672,20 @@ export function RequestDetail({
               facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
-                value: <span dir="auto">{isolateValues(value)}</span>,
+                value: <span dir="auto">{isolateValues(value, "", true)}</span>,
               }))}
             />
           )}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
-              {isolateValues(request.approval.gate)}
+              {isolateValues(request.approval.gate, "", true)}
             </p>
           )}
           {!!request.approval.preview?.length && (
             <ul>
               {request.approval.preview.map((line, index) => (
                 <li key={index}>
-                  <bdi>{isolateValues(line)}</bdi>
+                  <bdi>{isolateValues(line, "", true)}</bdi>
                 </li>
               ))}
             </ul>
