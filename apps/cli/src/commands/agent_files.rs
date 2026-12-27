@@ -160,7 +160,9 @@ async fn resolve_erased_remove_target(
         .await
         .err()
         .ok_or_else(invalid_response)?;
-    let item = remove_preview_file(&preview_err).ok_or(preview_err)?;
+    let Some(item) = remove_preview_file(&preview_err) else {
+        return Err(preview_err);
+    };
     let ns = item["namespace_id"]
         .as_str()
         .unwrap_or(&space.session.sign_in.namespace)
@@ -201,7 +203,7 @@ async fn confirm_remove(
     if matches!(mode, OutputMode::Json) {
         return Err(preview_err);
     }
-    let prompt = format_remove_label(preview, label);
+    let prompt = format_remove_label(&preview, label);
     output::confirm("Remove", &prompt).map_err(|error| {
         if error.exit_code() == 2 {
             Failure::local(
@@ -214,7 +216,7 @@ async fn confirm_remove(
     })
 }
 
-fn confirm_required_preview(error: &Failure) -> Option<&[Value]> {
+fn confirm_required_preview(error: &Failure) -> Option<Vec<Value>> {
     let body = error.body();
     if body["status"] != 422 {
         return None;
@@ -229,12 +231,12 @@ fn confirm_required_preview(error: &Failure) -> Option<&[Value]> {
     body["preview"]
         .as_array()
         .filter(|items| !items.is_empty())
-        .map(Vec::as_slice)
+        .cloned()
 }
 
-fn remove_preview_file(error: &Failure) -> Option<&Value> {
+fn remove_preview_file(error: &Failure) -> Option<Value> {
     confirm_required_preview(error)?
-        .iter()
+        .into_iter()
         .find(|item| item["kind"] == "file")
 }
 

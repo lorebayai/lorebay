@@ -836,7 +836,7 @@ async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
         (_, true) => Some("fail"),
         _ => None,
     };
-    let mut request = json!({"verdict": verdict, "reading": reading, "evidence": options.evidence,
+    let request = json!({"verdict": verdict, "reading": reading, "evidence": options.evidence,
         "note": options.note, "wording_version": options.wording_version});
     let path = space.path(&[GOALS, &goal, "checks", &options.check, "findings"])?;
     let body = if let Some(file_path) = options.file {
