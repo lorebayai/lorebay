@@ -2289,10 +2289,10 @@ async fn assert_scanned_versions(store: &StoreFixture, task: &CreatedTask) {
         task,
         "clean.pdf",
         include_bytes!("../fixtures/clean.pdf").as_slice(),
-        ("", 0, None),
+        ("Hello\n\nWorld\n", 0, None),
     )
     .await;
-    assert!(!clean.is_empty());
+    assert_eq!(clean, "Hello\n\nWorld\n");
     upload_and_assert_scanned(
         store,
         task,
@@ -3932,4 +3932,42 @@ async fn get_file_storage_admits_member_once_storage_limit_is_near() {
 async fn member(fixture: &Fixture, name: &str, spaces: &[&str]) -> (Caller, String) {
     let resolver = Default::default();
     super::helpers::org_member(&fixture.state, &resolver, &fixture.person, name, spaces).await
+}
+
+#[tokio::test]
+async fn read_agent_file_reports_unread_pdf_pages() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = new_task(&fixture.state, &fixture.agent, "CJK PDF").await;
+        let pdf = include_bytes!("../fixtures/cjk.pdf");
+        let file = start_named(store, &fixture.state, &task, "cjk.pdf", pdf.len() as u64)
+            .await
+            .unwrap();
+        put(store, &task, &file, 0, pdf.to_vec()).await.unwrap();
+        report(store, &fixture.state, &task, &file, pdf.len() as u64)
+            .await
+            .unwrap();
+
+        let read = read_agent_file(
+            &fixture.state,
+            &store.streams,
+            &fixture.person,
+            &file.file_id,
+            None,
+        )
+        .await
+        .unwrap();
+        let text = live(read.detail).file.file.text.unwrap();
+        assert_eq!(
+            text,
+            "[Page 1: its text can't be read]\n\
+             [Page 2: its text can't be read]\n\
+             [Page 3: its text can't be read]\n\
+             [Page 4: some of its text can't be read]\nPage four\n\n\
+             Clean page\n"
+        );
+        assert_eq!(read.hidden_runs, Some(0));
+    })
+    .await;
 }

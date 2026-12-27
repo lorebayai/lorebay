@@ -2540,11 +2540,69 @@ async fn end_abandoned_store(
 }
 
 #[derive(Clone, Debug)]
-struct PreparedText {
-    location: Location,
+pub(super) struct PreparedText {
+    pub(super) location: Location,
+    pub(super) plain_size: u64,
+    pub(super) hidden_runs: u64,
+    pub(super) lines: Option<u64>,
+}
+
+pub(super) struct EncodedText {
+    runs_len_be: [u8; file_scan::RUNS_LEN_BYTES],
+    runs_json: Vec<u8>,
+    raw_bytes: Vec<u8>,
     plain_size: u64,
     hidden_runs: u64,
     lines: Option<u64>,
+}
+
+pub(super) fn encode_text(
+    extracted: file_scan::ExtractedText,
+    count_lines: bool,
+) -> Result<EncodedText, AgentFileError> {
+    let hidden_runs = extracted.hidden_runs.len() as u64;
+    let lines = count_lines.then(|| file_scan::text_line_count(&extracted.text));
+    let (runs_len_be, runs_json) = file_scan::encode_runs_header(&extracted.hidden_runs)?;
+    let raw_bytes = extracted.text.into_bytes();
+    let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
+        .checked_add(runs_json.len() as u64)
+        .and_then(|len| len.checked_add(raw_bytes.len() as u64))
+        .ok_or(AgentFileError::FileTooLarge)?;
+    Ok(EncodedText {
+        runs_len_be,
+        runs_json,
+        raw_bytes,
+        plain_size,
+        hidden_runs,
+        lines,
+    })
+}
+
+pub(super) async fn write_sealed_text(
+    streams: &FileStreams,
+    row: &version::Model,
+    location: Location,
+    encoded: EncodedText,
+) -> Result<PreparedText, AgentFileError> {
+    let key = streams.keys.for_write(&scope_chain(row)?).await?;
+    let plain = stream::iter([
+        Ok(encoded.runs_len_be.to_vec().into()),
+        Ok(encoded.runs_json.into()),
+        Ok(encoded.raw_bytes.into()),
+    ])
+    .boxed();
+    write_blob(
+        streams.blobs.clone(),
+        location.as_str(),
+        seal(&key, &location, plain),
+    )
+    .await?;
+    Ok(PreparedText {
+        location,
+        plain_size: encoded.plain_size,
+        hidden_runs: encoded.hidden_runs,
+        lines: encoded.lines,
+    })
 }
 
 pub(super) fn version_location(value: &str) -> Result<Option<Location>, AgentFileError> {
@@ -2696,15 +2754,8 @@ async fn write_texts_object(
     (row, name): (&version::Model, &str),
     extracted: file_scan::ExtractedText,
 ) -> Result<Option<PreparedText>, AgentFileError> {
-    let hidden_runs = extracted.hidden_runs.len() as u64;
-    let lines = file_scan::is_own_text(file_scan::classify_file_kind(name))
-        .then(|| file_scan::text_line_count(&extracted.text));
-    let (runs_len_be, runs_json) = file_scan::encode_runs_header(&extracted.hidden_runs)?;
-    let raw_bytes = extracted.text.into_bytes();
-    let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
-        .checked_add(runs_json.len() as u64)
-        .and_then(|len| len.checked_add(raw_bytes.len() as u64))
-        .ok_or(AgentFileError::FileTooLarge)?;
+    let count_lines = file_scan::is_own_text(file_scan::classify_file_kind(name));
+    let encoded = encode_text(extracted, count_lines)?;
     let location = Location::new(
         &streams.root,
         &Scope {
@@ -2720,25 +2771,9 @@ async fn write_texts_object(
     if !reserved {
         return Ok(None);
     }
-    let key = streams.keys.for_write(&scope_chain(row)?).await?;
-    let plain = stream::iter([
-        Ok(runs_len_be.to_vec().into()),
-        Ok(runs_json.into()),
-        Ok(raw_bytes.into()),
-    ])
-    .boxed();
-    write_blob(
-        streams.blobs.clone(),
-        location.as_str(),
-        seal(&key, &location, plain),
-    )
-    .await?;
-    Ok(Some(PreparedText {
-        location,
-        plain_size,
-        hidden_runs,
-        lines,
-    }))
+    Ok(Some(
+        write_sealed_text(streams, row, location, encoded).await?,
+    ))
 }
 
 async fn reserve_extracted_text(

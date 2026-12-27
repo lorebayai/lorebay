@@ -6,14 +6,15 @@ use futures_util::future::BoxFuture;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
-    FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
-    PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_events,
-    read_render_source,
+    FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob,
+    PreviewError, PreviewText, delete_agent_file, get_file_preview, get_file_preview_text,
+    read_agent_file, read_events, read_render_source,
 };
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
-    Facts, Pack, PreviewKind, PreviewRenderer, PreviewRendererCapabilities, RenderError,
-    RenderRequest, RenderStream, RendererClient, write_pack,
+    ExtractedRun, Facts, HiddenKind, PAGE_TEXT_PART, Pack, PageText, PreviewKind, PreviewRenderer,
+    PreviewRendererCapabilities, RenderError, RenderRequest, RenderStream, RendererClient,
+    RenditionKind, write_pack,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::ConnectionTrait;
@@ -26,8 +27,8 @@ use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    StoreFixture, StoresRecorded, erase_scope, listing, make_render_jobs, make_render_jobs_for,
-    names_file, put, report, start_named,
+    StoreFixture, StoresRecorded, erase_scope, listing, live, make_render_jobs,
+    make_render_jobs_for, names_file, put, report, start_named,
 };
 use super::{
     job_parts, run_jobs, run_jobs_with, run_purges, uploaded_named, version_scope, wait_for_listing,
@@ -643,4 +644,160 @@ impl PreviewRenderer for HeldRenderer {
             })
         })
     }
+}
+
+struct FakePdfRenderer(Vec<PageText>);
+
+impl PreviewRenderer for FakePdfRenderer {
+    fn capabilities(&self) -> PreviewRendererCapabilities {
+        PreviewRendererCapabilities {
+            kinds: self.kinds(),
+        }
+    }
+
+    fn kinds(&self) -> Vec<PreviewKind> {
+        vec![PreviewKind::Pdf]
+    }
+
+    fn render<'a>(
+        &'a self,
+        request: &'a RenderRequest,
+    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
+        let mut pack = Pack::default();
+        if request.rendition_kind == RenditionKind::Pages {
+            pack.part("1", "image/jpeg", vec![1]);
+            pack.part(
+                PAGE_TEXT_PART,
+                "application/json",
+                serde_json::to_vec(&self.0).unwrap(),
+            );
+        } else {
+            pack.part("240", "image/png", vec![1]);
+        }
+        let (sender, facts) = oneshot::channel();
+        sender
+            .send(Facts {
+                pages: Some(self.0.len() as u32),
+                ..Facts::default()
+            })
+            .unwrap();
+        Box::pin(async move {
+            Ok(RenderStream {
+                bytes: stream::iter([Ok(write_pack(pack).unwrap().into())]).boxed(),
+                facts,
+            })
+        })
+    }
+}
+
+fn cjk_pages(first_text: &str) -> Vec<PageText> {
+    vec![
+        PageText::builder()
+            .text(first_text.to_owned())
+            .unread(false)
+            .build(),
+        PageText::builder()
+            .text("あ".to_owned())
+            .unread(false)
+            .build(),
+        PageText::builder()
+            .text("가".to_owned())
+            .unread(false)
+            .build(),
+        PageText::builder()
+            .text("Page four more hidden".to_owned())
+            .unread(true)
+            .hidden_runs(vec![
+                ExtractedRun::builder()
+                    .start(15_u64)
+                    .end(21_u64)
+                    .kind(HiddenKind::OffPage)
+                    .build(),
+            ])
+            .build(),
+        PageText::builder()
+            .text("Wrong renderer page".to_owned())
+            .unread(false)
+            .build(),
+    ]
+}
+
+async fn run_pdf_pages_dispatch(
+    store: &StoreFixture,
+    pages: Vec<PageText>,
+) -> (LibraryState, AgentFileStore) {
+    let fixture = &store.fixture;
+    fixture.space().await;
+    let state = fixture.state_on(
+        &fixture.database,
+        Gates {
+            previews: true,
+            renderer_kinds: vec![PreviewKind::Pdf],
+            ..Gates::default()
+        },
+    );
+    let task = new_task(&state, &fixture.agent, "CJK PDF preview").await;
+    let pdf = include_bytes!("../../fixtures/cjk.pdf");
+    let file = uploaded_named(store, &task, "cjk.pdf", pdf).await;
+    make_render_jobs_for(store, &file, &[PreviewKind::Pdf]).await;
+    let runner = dispatch_with(store, &state, FakePdfRenderer(pages)).await;
+    let ready = |event: &Event| {
+        is_change(event)
+            && names_file(event, &file)
+            && event.metadata["rendition"] == "pages"
+            && event.metadata["state"] == "ready"
+    };
+    wait_for_events(&fixture.database, 1, ready).await.unwrap();
+    runner.stop().await;
+    (state, file)
+}
+
+#[tokio::test]
+async fn dispatch_replaces_unread_pdf_pages_with_renderer_text() {
+    with_blob_stores(async |store| {
+        let (state, file) = run_pdf_pages_dispatch(store, cjk_pages("中文")).await;
+        let read = read_agent_file(
+            &state,
+            &store.streams,
+            &store.fixture.person,
+            &file.file_id,
+            None,
+        )
+        .await
+        .unwrap();
+        let text = live(read.detail).file.file.text.unwrap();
+        assert_eq!(
+            text,
+            "中文\n\
+             あ\n\
+             가\n\
+             [Page 4: some of its text can't be read]\nPage four more \n\
+             Clean page\n"
+        );
+        assert_eq!(read.hidden_runs, Some(1));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dispatch_keeps_stored_text_when_renderer_text_holds_secret() {
+    with_blob_stores(async |store| {
+        let (state, file) = run_pdf_pages_dispatch(store, cjk_pages("password=secret12")).await;
+        let read = read_agent_file(
+            &state,
+            &store.streams,
+            &store.fixture.person,
+            &file.file_id,
+            None,
+        )
+        .await
+        .unwrap();
+        let text = live(read.detail).file.file.text.unwrap();
+        assert!(!text.contains("secret12"));
+        assert!(text.contains("[Page 1: its text can't be read]"));
+        assert!(text.contains("Page four"));
+        assert!(text.contains("Clean page"));
+        assert_eq!(read.hidden_runs, Some(0));
+    })
+    .await;
 }

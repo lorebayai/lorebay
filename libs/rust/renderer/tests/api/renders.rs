@@ -18,8 +18,9 @@ use http_body_util::StreamBody;
 use image::load_from_memory;
 use lorebay_http::HttpLimits;
 use lorebay_renderer::{
-    Facts, FileKind, HiddenRun, PreviewKind, PreviewRenderer, RenderError, RenderRequest,
-    RenderStream, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
+    Facts, FileKind, HiddenRun, PAGE_TEXT_PART, PageText, PreviewKind, PreviewRenderer,
+    RenderError, RenderRequest, RenderStream, RendererClient, RenditionKind, SIDECAR_KINDS,
+    read_pack,
 };
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER, TE, TRAILER};
 use reqwest::{Client, StatusCode};
@@ -77,10 +78,24 @@ async fn render_pdf_streams_a_still_with_its_facts() -> Result<()> {
         u64::try_from(pages.len())? <= PAGES_BOUND,
         "the full-size pages fit the caller's bound"
     );
-    assert_pages(&pages, facts, 1600)?;
+    let page_text = assert_pages(&pages, facts, 1600)?;
+    assert!(page_text.is_some(), "full-size pages include text");
 
-    // Exclude the full-size pack without depending on its encoder's exact byte count.
-    let tight_bound = u64::try_from(pages.len())? - 1;
+    // A bound just below the pack with text drops the optional text before shrinking images.
+    let no_text_bound = u64::try_from(pages.len())? - 1;
+    let no_text_request = pdf_request(&source, size, RenditionKind::Pages, no_text_bound)?;
+    let (no_text, facts) = collect_render(client.render(&no_text_request).await?).await?;
+    assert!(
+        u64::try_from(no_text.len())? <= no_text_bound,
+        "the textless pages fit the tighter bound"
+    );
+    assert!(
+        assert_pages(&no_text, facts, 1600)?.is_none(),
+        "text is omitted before shrinking page images"
+    );
+
+    // Exclude the image-only full-size pack without depending on its encoder's exact byte count.
+    let tight_bound = u64::try_from(no_text.len())? - 1;
     let smaller_request = pdf_request(&source, size, RenditionKind::Pages, tight_bound)?;
     let (smaller, facts) = collect_render(client.render(&smaller_request).await?).await?;
     assert!(
@@ -88,6 +103,47 @@ async fn render_pdf_streams_a_still_with_its_facts() -> Result<()> {
         "the resized pages fit the tighter bound"
     );
     assert_pages(&smaller, facts, 1000)?;
+    app.stop().await
+}
+
+#[tokio::test]
+async fn render_pdf_pages_give_each_page_text() -> Result<()> {
+    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
+    let client = app.client()?;
+    let source = MockServer::start().await;
+    let pdf = include_bytes!("../fixtures/cjk.pdf");
+    let request = pdf_request(&source, pdf.len(), RenditionKind::Pages, PAGES_BOUND)?;
+    mount_source(
+        &source,
+        ResponseTemplate::new(200).set_body_bytes(pdf.as_slice()),
+    )
+    .await;
+
+    let (bytes, facts) = collect_render(client.render(&request).await?).await?;
+    assert_eq!(facts.pages, Some(5));
+    let parts = read_pack(&bytes)?;
+    let text_part = parts
+        .iter()
+        .find(|part| part.name == PAGE_TEXT_PART)
+        .context("pages pack includes the text part")?;
+    let pages: Vec<PageText> = serde_json::from_slice(text_part.bytes)?;
+    assert_eq!(pages.len(), 5);
+    assert!(
+        !pages[0].unread && !pages[0].text.trim().is_empty(),
+        "{:?}",
+        pages[0]
+    );
+    assert_eq!(pages[1].text.trim(), "あ");
+    assert!(!pages[1].unread);
+    assert!(
+        !pages[2].unread && !pages[2].text.trim().is_empty(),
+        "{:?}",
+        pages[2]
+    );
+    assert!(pages[3].unread, "{:?}", pages[3]);
+    assert!(pages[3].text.contains("Page four"), "{:?}", pages[3]);
+    assert_eq!(pages[4].text.trim(), "Clean page");
+    assert!(!pages[4].unread);
     app.stop().await
 }
 
@@ -346,7 +402,7 @@ fn assert_still(bytes: &[u8], facts: Facts) -> Result<()> {
     Ok(())
 }
 
-fn assert_pages(bytes: &[u8], facts: Facts, view_side: u32) -> Result<()> {
+fn assert_pages(bytes: &[u8], facts: Facts, view_side: u32) -> Result<Option<Vec<PageText>>> {
     assert_eq!(
         facts,
         Facts {
@@ -356,7 +412,9 @@ fn assert_pages(bytes: &[u8], facts: Facts, view_side: u32) -> Result<()> {
         "page packs describe the document's page count"
     );
     let parts = read_pack(bytes)?;
-    let names: Vec<_> = parts.iter().map(|part| part.name.as_str()).collect();
+    let (images, optional): (Vec<_>, Vec<_>) =
+        parts.iter().partition(|part| part.name != PAGE_TEXT_PART);
+    let names: Vec<_> = images.iter().map(|part| part.name.as_str()).collect();
     assert_eq!(
         names,
         ["1", "1/strip", "2", "2/strip"],
@@ -368,7 +426,7 @@ fn assert_pages(bytes: &[u8], facts: Facts, view_side: u32) -> Result<()> {
         (view_side, Ordering::Greater),
         (160, Ordering::Greater),
     ];
-    for (part, (side, orientation)) in parts.iter().zip(expected) {
+    for (part, (side, orientation)) in images.iter().zip(expected) {
         let image = load_from_memory(part.bytes)?;
         assert_eq!(
             image.width().max(image.height()),
@@ -381,7 +439,14 @@ fn assert_pages(bytes: &[u8], facts: Facts, view_side: u32) -> Result<()> {
             "each image follows its source page's orientation"
         );
     }
-    Ok(())
+    match optional.as_slice() {
+        [] => Ok(None),
+        [text] => {
+            assert_eq!(text.media_type, "application/json");
+            Ok(Some(serde_json::from_slice(text.bytes)?))
+        }
+        _ => bail!("expected at most one text part"),
+    }
 }
 
 async fn assert_busy_response(base: &Url, request: &RenderRequest) -> Result<()> {

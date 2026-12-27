@@ -36,6 +36,11 @@ file-part-changed = The unfinished part has different bytes
     .title = File refused
 file-part-misaligned = A part before the last must contain whole frames and be at least 5 MiB
     .title = File refused
+file-page-unread =
+    { $gap ->
+        [part] Page { $page }: some of its text can't be read
+       *[whole] Page { $page }: its text can't be read
+    }
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
