@@ -47,6 +47,13 @@ test("web/account/accounts: Sign in while the security check still runs", async 
   hostRun.backend.set({ botCheck: true });
   await openSignIn(page, discovery.bases.web);
   await page.waitForFunction(() => "fixtureCheck" in window);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { fixtureCheck: { language?: string } })
+          .fixtureCheck.language,
+    ),
+  ).toBe("en");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Checking…" })).toBeVisible();
   expect(calls).toHaveLength(0);
