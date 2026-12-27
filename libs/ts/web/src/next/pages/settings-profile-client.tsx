@@ -405,9 +405,9 @@ export function SettingsProfileClient({
         })
         .catch((error: unknown) => {
           if (isRedirectError(error)) {
+            clearHeldDeletion(idempotencyKey);
             const base = basePathRef.current.replace(/\/+$/u, "");
             if (isAccountDeletedRedirect(error, base)) {
-              clearHeldDeletion(idempotencyKey);
               window.location.replace(`${base}${routePath("account_deleted")}`);
               return;
             }
