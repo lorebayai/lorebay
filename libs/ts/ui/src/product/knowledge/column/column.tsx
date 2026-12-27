@@ -146,7 +146,7 @@ export function TrailRow({
   );
 }
 
-const pageSize = 60;
+const defaultPageSize = 60;
 
 function isOpen(row: HTMLElement) {
   return (
@@ -166,6 +166,7 @@ export interface ColumnProps {
   phone?: boolean;
   tight?: boolean;
   letterHeadings?: boolean;
+  pageSize?: number;
   onBack?: () => void;
   /** Moves into the open folder's column. */
   onForward?: () => void;
@@ -190,6 +191,7 @@ export function Column({
   phone,
   tight,
   letterHeadings = true,
+  pageSize = defaultPageSize,
   onBack,
   onForward,
   hrefFor,

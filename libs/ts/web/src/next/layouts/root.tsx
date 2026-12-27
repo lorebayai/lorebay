@@ -11,9 +11,12 @@ import { isReleased } from "../../capabilities";
 import { readInboxDocumentRestriction } from "../../server/address";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readAppearance } from "../../server/appearance";
+import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { getViewer } from "../../server/session";
 import { AppNavigation } from "../../shell/navigation";
+import { WebSettingsProvider } from "../../shell/web-settings";
+import { pickWebSettings } from "../../web-settings";
 import { BaseMessages } from "../messages";
 
 export function generateMetadata(): Metadata {
@@ -41,6 +44,7 @@ export default async function RootLayout({
   children: ReactNode;
 }) {
   await connection();
+  const webSettings = pickWebSettings(getConfig());
   const locale = await getLocale();
   const restriction = await readInboxDocumentRestriction();
   const [appearance, timeZone] =
@@ -68,10 +72,14 @@ export default async function RootLayout({
       data-motion={appearance?.motion === "less" ? "reduce" : undefined}
       data-text={appearance?.text === "larger" ? "larger" : undefined}
       data-underline-links={appearance?.underline_links ? "" : undefined}
+      data-retry-first={String(webSettings.live.reconnectFirstMs)}
+      data-retry-longest={String(webSettings.live.reconnectLongestMs)}
     >
       <body>
         <BaseMessages timeZone={timeZone}>
-          <AppNavigation>{children}</AppNavigation>
+          <WebSettingsProvider value={webSettings}>
+            <AppNavigation>{children}</AppNavigation>
+          </WebSettingsProvider>
         </BaseMessages>
       </body>
     </html>

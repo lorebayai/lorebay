@@ -1,8 +1,13 @@
 import "server-only";
 
-import { z } from "zod";
+import { z, type ZodObject } from "zod";
 
 import type { Bases } from "../host";
+import {
+  defaultWebSettings,
+  MAX_LIST_PAGE,
+  type WebSettings,
+} from "../web-settings";
 
 const httpUrl = z
   .url({ protocol: /^https?$/ })
@@ -27,12 +32,54 @@ const seconds = (fallback: number) =>
     .transform(Number)
     .pipe(z.int().positive().max(86_400))
     .default(fallback);
+
+const wholeNumber = (min: number, max: number, fallback: number) =>
+  z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().min(min).max(max))
+    .default(fallback);
+
+const durationUnits = {
+  ms: 1,
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+} as const;
+
+function parseDurationMs(value: string): number | undefined {
+  const match = /^(\d+)(ms|s|m|h|d)$/u.exec(value);
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  const unit = match[2] as keyof typeof durationUnits;
+  const ms = amount * durationUnits[unit];
+  return Number.isSafeInteger(ms) ? ms : undefined;
+}
+
+const durationField = (minMs: number, maxMs: number) =>
+  z.string().transform((value, ctx) => {
+    const ms = parseDurationMs(value);
+    if (ms === undefined || ms < minMs || ms > maxMs) {
+      ctx.addIssue({ code: "custom" });
+      return z.NEVER;
+    }
+    return ms;
+  });
+
+const duration = (minMs: number, maxMs: number, fallbackMs: number) =>
+  durationField(minMs, maxMs).default(fallbackMs);
+
 const environment = z.object({
   WEB__BASES__WEB: base,
   WEB__BASES__API: base,
   WEB__BASES__MCP: base,
   WEB__BASES__PREVIEWS: base.optional(),
   WEB__API__URL: origin,
+  // Wait for JSON API calls that pass no timeout; streams follow the request signal.
+  WEB__API__TIMEOUT: duration(1_000, 300_000, 10_000),
+  // Wait for password saves alone; independent of WEB__API__TIMEOUT.
   WEB__API__PASSWORD_TIMEOUT_MS: z
     .string()
     .regex(/^\d+$/)
@@ -48,6 +95,76 @@ const environment = z.object({
   WEB__CONNECT__CHECK_INTERVAL_SECONDS: seconds(3),
   WEB__CONNECT__CHECK_DURATION_SECONDS: seconds(900),
   WEB__DELETED_NOTICE__LIFETIME_SECONDS: seconds(60),
+  WEB__LISTS__ROWS: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.rows,
+  ),
+  WEB__LISTS__CARDS: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.cards,
+  ),
+  WEB__LISTS__KNOWLEDGE_ROWS: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.knowledgeRows,
+  ),
+  WEB__LISTS__LARGE_ROWS: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.largeRows,
+  ),
+  WEB__LISTS__AUDIT_ROWS: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.auditRows,
+  ),
+  WEB__LISTS__SPACES_AT_ONCE: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.spacesAtOnce,
+  ),
+  WEB__LIVE__RECONNECT_FIRST: duration(
+    100,
+    3_600_000,
+    defaultWebSettings.live.reconnectFirstMs,
+  ),
+  // Unset, derives max(30s, WEB__LIVE__RECONNECT_FIRST) so raising first alone stays valid.
+  WEB__LIVE__RECONNECT_LONGEST: durationField(100, 3_600_000).optional(),
+  // At least 1s so no hint kind refreshes more than once a second; time-sensitive hints cap at 1s.
+  WEB__LIVE__HINT_GAP: duration(
+    1_000,
+    60_000,
+    defaultWebSettings.live.hintGapMs,
+  ),
+  WEB__LIVE__RECHECK: duration(
+    1_000,
+    300_000,
+    defaultWebSettings.live.recheckMs,
+  ),
+  WEB__LIVE__CLOCK: duration(1_000, 3_600_000, defaultWebSettings.live.clockMs),
+  WEB__FORMS__SEARCH_DELAY: duration(
+    1,
+    10_000,
+    defaultWebSettings.forms.searchDelayMs,
+  ),
+  WEB__FORMS__TOAST: duration(1_000, 600_000, defaultWebSettings.forms.toastMs),
+  WEB__FORMS__BOT_CHECK_WAIT: duration(
+    1_000,
+    300_000,
+    defaultWebSettings.forms.botCheckWaitMs,
+  ),
+  WEB__FORMS__SEEN_DELAY: duration(
+    1,
+    10_000,
+    defaultWebSettings.forms.seenDelayMs,
+  ),
+  WEB__FORMS__DIFF_CELLS: wholeNumber(
+    1,
+    10_000_000,
+    defaultWebSettings.forms.diffCells,
+  ),
   // Offers the test language `qaa`; only tests set it.
   WEB__LOCALE__FIXTURE: z.stringbool().optional(),
   NODE_ENV: z.string().optional(),
@@ -57,10 +174,11 @@ const production = environment.extend({
 });
 
 /** Server configuration shared across requests in this process. */
-export interface Config {
+export interface Config extends WebSettings {
   readonly bases: Bases;
   readonly api: {
     readonly url: string;
+    readonly timeoutMs: number;
     readonly passwordTimeoutMs: number;
   };
   readonly proxy: { readonly trustedHops: number };
@@ -76,33 +194,93 @@ export interface Config {
   readonly localeFixture: boolean;
 }
 
+const knownKeys = new Set(Object.keys(environment.shape));
+
 let config: Config | undefined;
+let hostConfig: Readonly<Record<string, unknown>> | undefined;
 
-/** Loads configuration on first use and reports invalid variables by name. */
-export function getConfig(): Config {
-  if (config) return config;
+function parseField<T extends z.ZodType>(
+  schema: T,
+  value: unknown,
+): { ok: true; value: z.output<T> } | { ok: false } {
+  const parsed = schema.safeParse(value);
+  return parsed.success ? { ok: true, value: parsed.data } : { ok: false };
+}
 
-  const env = process.env;
+function collectShared(env: NodeJS.ProcessEnv): {
+  values?: z.output<typeof environment>;
+  problems: string[];
+} {
   const schema = env.NODE_ENV === "production" ? production : environment;
   const parsed = schema.safeParse(env);
+  const wrong = new Set<string>();
   if (!parsed.success) {
-    const names = new Set(
-      parsed.error.issues.map(({ path }) => path.join(".")),
-    );
-    throw new Error(
-      `Invalid web configuration: ${Array.from(names).join(", ")}`,
-    );
+    for (const issue of parsed.error.issues) {
+      const name = issue.path.join(".");
+      if (name) wrong.add(name);
+    }
   }
 
-  const values = parsed.data;
+  const checkInterval = parseField(
+    environment.shape.WEB__CONNECT__CHECK_INTERVAL_SECONDS,
+    env.WEB__CONNECT__CHECK_INTERVAL_SECONDS,
+  );
+  const checkDuration = parseField(
+    environment.shape.WEB__CONNECT__CHECK_DURATION_SECONDS,
+    env.WEB__CONNECT__CHECK_DURATION_SECONDS,
+  );
   if (
-    values.WEB__CONNECT__CHECK_DURATION_SECONDS <
-    values.WEB__CONNECT__CHECK_INTERVAL_SECONDS
-  )
-    throw new Error(
-      "Invalid web configuration: WEB__CONNECT__CHECK_DURATION_SECONDS",
+    checkInterval.ok &&
+    checkDuration.ok &&
+    checkDuration.value < checkInterval.value
+  ) {
+    wrong.add("WEB__CONNECT__CHECK_DURATION_SECONDS");
+  }
+
+  const reconnectFirst = parseField(
+    environment.shape.WEB__LIVE__RECONNECT_FIRST,
+    env.WEB__LIVE__RECONNECT_FIRST,
+  );
+  const reconnectLongest = parseField(
+    environment.shape.WEB__LIVE__RECONNECT_LONGEST,
+    env.WEB__LIVE__RECONNECT_LONGEST,
+  );
+  if (
+    reconnectFirst.ok &&
+    reconnectLongest.ok &&
+    reconnectLongest.value !== undefined &&
+    reconnectLongest.value < reconnectFirst.value
+  ) {
+    wrong.add("WEB__LIVE__RECONNECT_LONGEST");
+  }
+
+  const largeRows = parseField(
+    environment.shape.WEB__LISTS__LARGE_ROWS,
+    env.WEB__LISTS__LARGE_ROWS,
+  );
+  const auditRows = parseField(
+    environment.shape.WEB__LISTS__AUDIT_ROWS,
+    env.WEB__LISTS__AUDIT_ROWS,
+  );
+  if (largeRows.ok && auditRows.ok && auditRows.value < largeRows.value) {
+    wrong.add("WEB__LISTS__AUDIT_ROWS");
+  }
+
+  const problems = [...wrong].sort().map((name) => `wrong value for ${name}`);
+  return {
+    values: problems.length === 0 && parsed.success ? parsed.data : undefined,
+    problems,
+  };
+}
+
+function buildConfig(values: z.output<typeof environment>): Config {
+  const reconnectLongestMs =
+    values.WEB__LIVE__RECONNECT_LONGEST ??
+    Math.max(
+      defaultWebSettings.live.reconnectLongestMs,
+      values.WEB__LIVE__RECONNECT_FIRST,
     );
-  config = Object.freeze({
+  return Object.freeze({
     bases: Object.freeze({
       web: values.WEB__BASES__WEB,
       api: values.WEB__BASES__API,
@@ -111,6 +289,7 @@ export function getConfig(): Config {
     }),
     api: Object.freeze({
       url: values.WEB__API__URL,
+      timeoutMs: values.WEB__API__TIMEOUT,
       passwordTimeoutMs: values.WEB__API__PASSWORD_TIMEOUT_MS,
     }),
     proxy: Object.freeze({ trustedHops: values.WEB__PROXY__TRUSTED_HOPS }),
@@ -121,9 +300,109 @@ export function getConfig(): Config {
     deletedNotice: Object.freeze({
       lifetimeSeconds: values.WEB__DELETED_NOTICE__LIFETIME_SECONDS,
     }),
+    lists: Object.freeze({
+      rows: values.WEB__LISTS__ROWS,
+      cards: values.WEB__LISTS__CARDS,
+      knowledgeRows: values.WEB__LISTS__KNOWLEDGE_ROWS,
+      largeRows: values.WEB__LISTS__LARGE_ROWS,
+      auditRows: values.WEB__LISTS__AUDIT_ROWS,
+      spacesAtOnce: values.WEB__LISTS__SPACES_AT_ONCE,
+    }),
+    live: Object.freeze({
+      reconnectFirstMs: values.WEB__LIVE__RECONNECT_FIRST,
+      reconnectLongestMs,
+      hintGapMs: values.WEB__LIVE__HINT_GAP,
+      recheckMs: values.WEB__LIVE__RECHECK,
+      clockMs: values.WEB__LIVE__CLOCK,
+    }),
+    forms: Object.freeze({
+      searchDelayMs: values.WEB__FORMS__SEARCH_DELAY,
+      toastMs: values.WEB__FORMS__TOAST,
+      botCheckWaitMs: values.WEB__FORMS__BOT_CHECK_WAIT,
+      seenDelayMs: values.WEB__FORMS__SEEN_DELAY,
+      diffCells: values.WEB__FORMS__DIFF_CELLS,
+    }),
     actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",
     development: values.NODE_ENV === "development",
     localeFixture: values.WEB__LOCALE__FIXTURE ?? false,
   });
+}
+
+/** Checks shared settings, any host schema, relations and unknown `WEB__` keys at once. */
+export function checkConfig(hostSchema?: ZodObject): Config {
+  const env = process.env;
+  const shared = collectShared(env);
+  const problems = [...shared.problems];
+
+  const hostKeys = hostSchema ? Object.keys(hostSchema.shape) : [];
+  const allowed = new Set([...knownKeys, ...hostKeys]);
+  let parsedHost: Readonly<Record<string, unknown>> | undefined;
+  if (hostSchema) {
+    const result = hostSchema.safeParse(env);
+    if (!result.success) {
+      const wrong = new Set<string>();
+      for (const issue of result.error.issues) {
+        const name = issue.path.join(".");
+        if (name) wrong.add(name);
+      }
+      for (const name of [...wrong].sort()) {
+        problems.push(`wrong value for ${name}`);
+      }
+    } else {
+      parsedHost = Object.freeze(result.data);
+    }
+  }
+
+  const unknown = Object.keys(env)
+    .filter((key) => key.startsWith("WEB__") && !allowed.has(key))
+    .sort();
+  for (const name of unknown) {
+    problems.push(`unknown key ${name}`);
+  }
+
+  if (problems.length > 0 || !shared.values) {
+    throw new Error(problems.join("\n"));
+  }
+  config = buildConfig(shared.values);
+  if (parsedHost) hostConfig = parsedHost;
   return config;
+}
+
+/** Prints startup validation problems without values and stops the Node process. */
+export function failStartup(error: unknown): never {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
+
+/** Loads configuration on first use and reports invalid variables by name. */
+export function getConfig(): Config {
+  if (config) return config;
+
+  const shared = collectShared(process.env);
+  if (shared.problems.length > 0 || !shared.values) {
+    throw new Error(shared.problems.join("\n"));
+  }
+  config = buildConfig(shared.values);
+  return config;
+}
+
+/** Returns the frozen host configuration cached by `checkConfig`, or parses `schema` on first use. */
+export function getHostConfig<T extends ZodObject>(
+  schema: T,
+): Readonly<z.output<T>> {
+  if (hostConfig) return hostConfig as Readonly<z.output<T>>;
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success) {
+    const names = new Set(
+      parsed.error.issues.map(({ path }) => path.join(".")).filter(Boolean),
+    );
+    throw new Error(
+      [...names]
+        .sort()
+        .map((name) => `wrong value for ${name}`)
+        .join("\n"),
+    );
+  }
+  hostConfig = Object.freeze(parsed.data);
+  return hostConfig as Readonly<z.output<T>>;
 }
