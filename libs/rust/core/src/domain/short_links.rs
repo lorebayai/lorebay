@@ -456,9 +456,6 @@ pub fn file_link_value(
         "space": item_space_json(space),
         "notice": null,
     });
-    if let Some(requested) = requested {
-        attach_file_version(&mut body, versions, requested);
-    }
     if let Some(asked) = not_kept {
         let current = file.version.ok_or(LinkReadError::NotFound)?;
         body["version"] = json!(asked);
@@ -472,6 +469,8 @@ pub fn file_link_value(
             )
             .english()
         );
+    } else if let Some(requested) = requested {
+        attach_file_version(&mut body, versions, requested);
     }
     Ok(body)
 }
