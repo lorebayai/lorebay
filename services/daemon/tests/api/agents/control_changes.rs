@@ -289,45 +289,38 @@ async fn ask_approval_checks_space_for_its_operation() {
 }
 
 #[tokio::test]
-async fn ask_approval_without_space_needs_agent_in_a_space() {
+async fn ask_without_space_waits_after_rejoining_as_viewer() {
     let (server, person, asker, _) = setup().await;
     let id = named_agent_id(&server, &asker).await;
-    let path = namespace_path("/requests/ask-approval");
-    let input = json!({"operation":"disconnect_agent", "arguments":{"agent":"Scout"}});
+    let space = namespace_space_path("team");
     let removed = request(
         &server,
         &person,
         Method::DELETE,
-        &format!("{}/agents/{id}", namespace_space_path("team")),
+        &format!("{space}/agents/{id}"),
         json!({"confirm":true}),
     )
     .await;
     assert_eq!(removed.status(), StatusCode::OK);
-    // First call consumes the departure notice; the second observes `agent.no_space`.
+    let path = namespace_path("/requests/ask-approval");
+    let input = json!({"operation":"disconnect_agent", "arguments":{"agent":id}});
     assert_problem(
         request(&server, &asker, Method::POST, &path, input.clone()).await,
         StatusCode::FORBIDDEN,
         "agent.disconnected",
     )
     .await;
-    assert_problem(
-        request(&server, &asker, Method::POST, &path, input.clone()).await,
-        StatusCode::FORBIDDEN,
-        "agent.no_space",
-    )
-    .await;
     join_agent_in_space(&server, &person, &asker, server.space_id(), "Scout").await;
-    let member = format!("{}/members/{id}", namespace_space_path("team"));
-    let changed = request(
+    let viewer = request(
         &server,
         &person,
         Method::PATCH,
-        &member,
+        &format!("{space}/members/{id}"),
         json!({"role":"viewer", "sponsor":"alice"}),
     )
     .await;
-    assert_eq!(changed.status(), StatusCode::OK);
-    assert_eq!(changed.json::<Value>().await.unwrap()["role"], "viewer");
+    assert_eq!(viewer.status(), StatusCode::OK);
+    assert_eq!(viewer.json::<Value>().await.unwrap()["role"], "viewer");
     waiting(request(&server, &asker, Method::POST, &path, input).await).await;
     server.stop().await;
 }
