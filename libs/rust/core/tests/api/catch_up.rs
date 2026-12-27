@@ -4,7 +4,7 @@ use std::iter::once;
 use std::mem::take;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::task::yield_now;
 use tokio::time::timeout;
 
@@ -59,6 +59,7 @@ use super::helpers::{
     org_member, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
+use super::task_claims::StepClock;
 
 const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
 
@@ -2298,21 +2299,28 @@ async fn card_states_reads_past_many_refused_requests_when_feed_batch_is_thousan
 }
 
 async fn seed_crowded_request_card(fixture: &Fixture, base: DateTime<Utc>) -> Uuid {
-    use lorebay_core::{AskQuestion, ask_question, decode_task_id};
+    use lorebay_core::{AGENT_WRITE_WINDOW, AskQuestion, ask_question};
 
     fixture.space().await;
     let task = fixture.task("Crowded card").await;
+    let rate_clock = Arc::new(StepClock::at(SystemTime::now()));
+    let write_state = fixture.state_with(Gates {
+        rate_limits: Some(Arc::new(lorebay_http::MemoryRateLimitStore::new(
+            rate_clock.clone(),
+        ))),
+        ..Gates::default()
+    });
     for _ in 0..1_000 {
         let input = AskQuestion::builder()
             .to(fixture.person.person_id.clone())
             .question("Which route?".to_owned())
             .task_id(Some(task.task_id.clone()))
             .build();
-        fixture
-            .state
+        write_state
             .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
             .await
             .unwrap();
+        rate_clock.advance(AGENT_WRITE_WINDOW.as_secs());
     }
     let mut requests: Vec<_> = read_events(&fixture.database, Position::START, 2_000)
         .await
@@ -2321,14 +2329,14 @@ async fn seed_crowded_request_card(fixture: &Fixture, base: DateTime<Utc>) -> Uu
         .filter(|event| event.kind == "request.created")
         .collect();
     assert_eq!(requests.len(), 1_000);
+    let task_id: Uuid = requests[0].metadata["task_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     let mut readable = feed_event(&requests[0], base);
     readable.kind = "task.started".into();
-    readable.refs.record = Some(
-        RecordRef::builder()
-            .kind("task")
-            .id(decode_task_id(task.task_id.expose()).unwrap())
-            .build(),
-    );
+    readable.refs.record = Some(RecordRef::builder().kind("task").id(task_id).build());
     readable.metadata.clear();
     for (offset, event) in requests.iter_mut().enumerate() {
         event.occurred_at = base + TimeDelta::milliseconds(offset as i64 + 1);
