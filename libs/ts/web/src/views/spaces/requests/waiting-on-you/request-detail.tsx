@@ -102,6 +102,7 @@ export function RequestDetail({
   initialWriteAnswer,
   written,
   onWrite,
+  onWriteDecline,
   answerSent,
   sending,
   notice,
@@ -148,6 +149,7 @@ export function RequestDetail({
   /** A half-written answer to start the box with. */
   written?: string;
   onWrite?: (text: string) => void;
+  onWriteDecline?: (proposalId: string, text: string, title: string) => void;
   /** Whether a send from this component was accepted. */
   answerSent?: boolean;
   /** Whether a send for this request is currently in flight. */
@@ -214,9 +216,11 @@ export function RequestDetail({
           ? (c) => ({ ...c, [key]: { requestId: request.id, title, value } })
           : drop(key),
       );
+      onWriteDecline?.(id, value.text, title);
     },
-    clear: (id, hash) => {
+    clear: (id, hash, sent) => {
       setKnowledgeDrafts(drop(knowledgeKey(id, hash)));
+      if (!sent) onWriteDecline?.(id, "", "");
     },
   };
   const shownProposals = new Set(
@@ -226,14 +230,15 @@ export function RequestDetail({
         )
       : [],
   );
-  const goneKnowledgeDrafts = Object.entries(knowledgeDrafts).flatMap(
-    ([key, entry]) =>
-      entry.requestId === request.id &&
-      entry.value.text.trim() &&
-      !shownProposals.has(key)
-        ? [{ key, ...entry }]
-        : [],
-  );
+  const goneKnowledgeDrafts = onWriteDecline
+    ? []
+    : Object.entries(knowledgeDrafts).flatMap(([key, entry]) =>
+        entry.requestId === request.id &&
+        entry.value.text.trim() &&
+        !shownProposals.has(key)
+          ? [{ key, ...entry }]
+          : [],
+      );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
   if (declineDraft.text && outcome && !writesClosed)

@@ -154,8 +154,6 @@ interface InboxContentProps {
   offline?: boolean;
   remoteOutcome?: string;
   errors?: Readonly<Record<string, string | undefined>>;
-  unsentDeclines?: Readonly<Record<string, string | undefined>>;
-  onDismissUnsentDecline?: (id: string) => void;
   unavailable?: Readonly<Record<string, Receipt | undefined>>;
   receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
   notes?: Readonly<Record<string, string | undefined>>;

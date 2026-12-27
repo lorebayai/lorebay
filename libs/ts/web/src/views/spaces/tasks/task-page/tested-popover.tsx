@@ -611,10 +611,22 @@ function Evidence({
   );
 }
 
-export function ReadOnlyCheckDrafts({ view }: { view: TaskView }) {
+export function CheckDraftList({
+  drafts,
+  phone,
+  onDismiss,
+}: {
+  drafts: readonly {
+    key: string;
+    itemId: string;
+    itemTitle: string;
+    words: string;
+  }[];
+  phone: boolean;
+  onDismiss: (key: string) => void;
+}) {
   const t = useTranslations();
-  if (view.reviewOpen || !view.readOnlyCheckDrafts.length) return null;
-  return view.readOnlyCheckDrafts.map(({ key, itemId, itemTitle, words }) => (
+  return drafts.map(({ key, itemId, itemTitle, words }) => (
     <div key={key} data-check-draft="">
       <p className={css.outcomeMeta} role="status">
         {t("web.tasks.taskReview.readOnly")}
@@ -622,13 +634,26 @@ export function ReadOnlyCheckDrafts({ view }: { view: TaskView }) {
       <UnsentWords
         title={`${itemId} · ${itemTitle}`}
         words={words}
-        phone={view.phone}
+        phone={phone}
         onDismiss={() => {
-          view.discardCheckDraft(key);
+          onDismiss(key);
         }}
       />
     </div>
   ));
+}
+
+export function ReadOnlyCheckDrafts({ view }: { view: TaskView }) {
+  if (view.reviewOpen || !view.readOnlyCheckDrafts.length) return null;
+  return (
+    <CheckDraftList
+      drafts={view.readOnlyCheckDrafts}
+      phone={view.phone}
+      onDismiss={(key) => {
+        view.discardCheckDraft(key);
+      }}
+    />
+  );
 }
 
 export function TestedRows({

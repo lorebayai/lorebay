@@ -909,7 +909,8 @@ function InboxContent(projection: InboxViewProps) {
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));
-        }
+        } else if (action.operation === "decline_knowledge" && action.targetId)
+          dropWritten(`${subject.id}:${action.targetId}`);
         if (
           !isCurrent(committedReady.current) ||
           !inboxRequests(committedReady.current).some(
@@ -1200,6 +1201,15 @@ function InboxContent(projection: InboxViewProps) {
             );
         } else if (!text) dropWritten(id);
       }}
+      onWriteDecline={(id, proposalId, text, title) => {
+        const key = `${id}:${proposalId}`;
+        if (text.trim()) {
+          setWritten((prior) => ({ ...prior, [key]: text }));
+          setWrittenTitles((prior) =>
+            prior[key] === title ? prior : { ...prior, [key]: title },
+          );
+        } else dropWritten(key);
+      }}
       viewed={viewed}
       onView={(id, changes) => {
         setViewed((prior) => {
@@ -1353,14 +1363,27 @@ function InboxContent(projection: InboxViewProps) {
       allRows.flatMap(({ request }) => (request ? [request] : [])),
     ),
   ]);
-  const leftList = Object.entries(written).flatMap(([id, text]) =>
-    text.trim() &&
-    !openIds.has(id) &&
-    paneRecordId !== id &&
-    !busy.has(`decision:${id}`)
-      ? [{ id, text, title: writtenTitles[id] }]
+  const openProposalKeys = new Set(
+    paneRequest?.review?.kind === "knowledge"
+      ? paneRequest.review.proposals.map((p) => `${paneRequest.id}:${p.id}`)
       : [],
   );
+  const leftList = Object.entries(written).flatMap(([id, text]) => {
+    if (!text.trim()) return [];
+    const [reqId = "", propId] = id.split(":");
+    if (propId)
+      return !busy.has(`decision:${reqId}`) &&
+        (!openIds.has(reqId) ||
+          paneRecordId !== reqId ||
+          !openProposalKeys.has(id))
+        ? [{ id, text, title: writtenTitles[id] }]
+        : [];
+    return !openIds.has(id) &&
+      paneRecordId !== id &&
+      !busy.has(`decision:${id}`)
+      ? [{ id, text, title: writtenTitles[id] }]
+      : [];
+  });
   const receiptShown =
     refusedRow !== undefined &&
     projection.errors?.[refusedRow] !== undefined &&

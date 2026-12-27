@@ -52,6 +52,7 @@ import {
   inboxFilters,
   readAuthorizedSpace,
   readFocusedRequest,
+  readOpenableRequest,
   readInbox,
   readInboxTarget,
   readInboxReview,
@@ -611,7 +612,8 @@ async function prepareDecision(
 ): Promise<PreparedWrite> {
   const { request, targetId, operation, bound, fields, undo } = intent;
   if (operation === "confirm_goal") changed();
-  const row = await readFocusedRequest(scope.namespaceId, request);
+  const row = await readOpenableRequest(scope.namespaceId, request);
+  if (!row) changed();
   if (row.state === "resolved") await alreadyDecided(row, reader);
   const taskDecision =
     operation === "accept_task" ||

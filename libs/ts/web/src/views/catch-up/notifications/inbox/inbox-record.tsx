@@ -7,7 +7,6 @@ import { Notice } from "@lorebay/ui/notice";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
-import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { useState, type ReactNode, type RefObject } from "react";
 import {
   RequestManagementForm,
@@ -135,6 +134,7 @@ export function InboxRecord({
   focusPane,
   written,
   onWrite,
+  onWriteDecline,
   answerSent,
   viewed,
   onView,
@@ -156,6 +156,12 @@ export function InboxRecord({
   focusPane: () => void;
   written: Readonly<Record<string, string>>;
   onWrite: (id: string, text: string) => void;
+  onWriteDecline: (
+    id: string,
+    proposalId: string,
+    text: string,
+    title: string,
+  ) => void;
   answerSent?: boolean;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
@@ -512,7 +518,6 @@ export function InboxRecord({
     ? { ...current, review: knowledgeDraft }
     : current;
   const refusal = view.errors?.[id];
-  const unsentDecline = view.unsentDeclines?.[id];
   const knowledgeRefusal =
     detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
       ? refusal
@@ -553,27 +558,12 @@ export function InboxRecord({
         phone={phone}
         offline={view.offline}
         recovery={
-          (knowledgeRefusal ||
-            unsentDecline ||
-            Boolean(writeRetries?.length)) && (
+          (knowledgeRefusal || Boolean(writeRetries?.length)) && (
             <>
               {knowledgeRefusal && (
                 <Notice tone="danger" role="alert">
                   {knowledgeRefusal}
                 </Notice>
-              )}
-              {unsentDecline && (
-                <UnsentWords
-                  words={unsentDecline}
-                  phone={phone}
-                  onDismiss={
-                    view.onDismissUnsentDecline
-                      ? () => {
-                          view.onDismissUnsentDecline?.(id);
-                        }
-                      : undefined
-                  }
-                />
               )}
               <FailedWrites
                 retries={writeRetries}
@@ -700,6 +690,9 @@ export function InboxRecord({
         sending={busy.has(`decision:${id}`)}
         onWrite={(text) => {
           onWrite(id, text);
+        }}
+        onWriteDecline={(proposalId, text, title) => {
+          onWriteDecline(id, proposalId, text, title);
         }}
         onDecision={(verb, answer, pointer, details) => {
           const binding = callbacks?.inline?.[verb];
