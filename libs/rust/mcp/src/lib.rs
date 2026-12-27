@@ -26,8 +26,8 @@ use url::Url;
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
     DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    TaskPluginOfferHint, TaskPluginOfferRequest, deliver_arrivals_after_tool, deliver_session,
-    find_matching_repeat, resolve_agent_space,
+    TaskPluginOfferHint, TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool,
+    deliver_session, find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::{IdempotencyKey, ProblemResponse, ResponseDeadline, malformed};
 use lorebay_problem::InvalidField;
@@ -403,13 +403,19 @@ impl McpServer {
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
         // A session start tells of others' work itself, so it isn't told again after it.
-        let news = tool != "get_session_start" && !holds_session_start(&result);
+        let news = if tool == "get_session_start" || holds_session_start(&result) {
+            ToolArrivalNews::Omit
+        } else {
+            ToolArrivalNews::Include
+        };
         let offer = context.extensions.get::<Parts>().and_then(|parts| {
             let hint = parts.extensions.get::<TaskPluginOfferHint>()?;
-            Some(TaskPluginOfferRequest {
-                space: hint.completed_space()?,
-                deadline: parts.extensions.get::<ResponseDeadline>(),
-            })
+            Some(
+                TaskPluginOfferRequest::builder()
+                    .space(hint.completed_space()?)
+                    .deadline(parts.extensions.get::<ResponseDeadline>())
+                    .build(),
+            )
         });
         let (mut arrivals, offer) =
             match deliver_arrivals_after_tool(&self.state, caller, news, offer).await {

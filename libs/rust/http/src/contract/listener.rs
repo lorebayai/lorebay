@@ -362,13 +362,13 @@ async fn bound_request(mut request: Request, next: Next) -> Response {
 }
 
 /// Time left for a handler's response once the request body has been read.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ResponseDeadline {
     budget: Duration,
     start: ResponseStart,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum ResponseStart {
     AfterBody(watch::Receiver<Option<BodyEnd>>),
     Started(Instant),
@@ -522,7 +522,7 @@ fn refusal_response(problem: Problem) -> Response {
     ProblemResponse::from(problem).into_response()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum BodyRefusal {
     TimedOut,
     TooLarge(usize),
@@ -537,7 +537,7 @@ impl BodyRefusal {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct BodyEnd {
     at: Instant,
     refusal: Option<BodyRefusal>,

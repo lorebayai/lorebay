@@ -256,8 +256,11 @@ impl TaskPluginOfferHint {
 }
 
 /// The completed task's space and the originating response's deadline.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct TaskPluginOfferRequest<'a> {
     pub space: &'a str,
+    #[builder(default)]
     pub deadline: Option<&'a ResponseDeadline>,
 }
 

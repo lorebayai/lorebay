@@ -515,23 +515,25 @@ pub async fn deliver_ordinary_arrivals_with_news(
     read_session_arrivals(state, caller, (ArrivalDelivery::Ordinary, moment)).await
 }
 
+/// Whether to include others' work in an MCP tool response's arrivals.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolArrivalNews {
+    Include,
+    Omit,
+}
+
 /// Delivers ordinary arrivals and claims an eligible offer on the same writer.
 pub async fn deliver_arrivals_after_tool(
     state: &LibraryState,
     caller: &Caller,
-    news: bool,
+    news: ToolArrivalNews,
     offer: Option<TaskPluginOfferRequest<'_>>,
 ) -> Result<(ArrivalsList, Option<PluginSuggestion>), PersonRequestError> {
-    deliver_session_arrivals(
-        state,
-        caller,
-        (
-            ArrivalDelivery::Ordinary,
-            news.then_some(NewsMoment::Answer),
-        ),
-        offer,
-    )
-    .await
+    let moment = match news {
+        ToolArrivalNews::Include => Some(NewsMoment::Answer),
+        ToolArrivalNews::Omit => None,
+    };
+    deliver_session_arrivals(state, caller, (ArrivalDelivery::Ordinary, moment), offer).await
 }
 
 /// Opens a session at the current stream position without changing an existing cursor.
