@@ -835,7 +835,7 @@ async fn check_all(
         kinds: supplied.kinds,
         ..Default::default()
     };
-    filters.validate()?;
+    filters.validate(access.state.settings().core.filter_ids)?;
     if token.filters != filters || token.mutes != mutes.unwrap_or_default() {
         return Err(invalid_position());
     }
