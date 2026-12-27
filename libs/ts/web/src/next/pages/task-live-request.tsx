@@ -76,14 +76,17 @@ export function LiveRequest({
   const view = useTask({ ...unused, ...props }, useDecisionCapture());
   const t = useTranslations();
   const receipt = decisionReceipt(view);
-  const matchingDraft = (id?: string) =>
-    id !== undefined && view.readOnlyRequestDrafts.some((d) => d.id === id) ? (
-      <ReadOnlyRequestDrafts view={view} hideQuestion matchId={id} />
+  const draftFor = (id?: string, hide = false) => {
+    const list = view.readOnlyRequestDrafts.filter((d) =>
+      hide ? d.id === id : d.id !== id,
+    );
+    return list.length ? (
+      <ReadOnlyRequestDrafts
+        view={{ ...view, readOnlyRequestDrafts: list }}
+        hideQuestion={hide}
+      />
     ) : null;
-  const otherDrafts = (excludeId?: string) =>
-    view.readOnlyRequestDrafts.some((d) => d.id !== excludeId) ? (
-      <ReadOnlyRequestDrafts view={view} excludeId={excludeId} />
-    ) : null;
+  };
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
   if (closed && !view.requestPending && !view.answerRecord && !receipt) {
@@ -109,8 +112,7 @@ export function LiveRequest({
       openLabel: t("web.tasks.taskPage.viewAction"),
       actions: (
         <>
-          {matchingDraft(closed.id)}
-          {otherDrafts(closed.id)}
+          {draftFor(closed.id, true)}
           {variant === "dock" && (
             <Button size="touch" onClick={closed.close}>
               {t("web.tasks.taskPage.closeAction")}
@@ -119,27 +121,34 @@ export function LiveRequest({
         </>
       ),
     };
-    return variant === "dock" ? (
-      <Dock
-        action={notice}
-        open={props.decisionOpen ?? false}
-        onOpenChange={(open) => {
-          if (open) props.onDecisionOpenChange(true);
-          else closed.close();
-        }}
-      />
-    ) : (
-      // The control that had focus is gone with the request.
-      <div ref={takeFocus} tabIndex={-1} role="group" aria-label={said}>
-        <WaitingCard action={notice} />
-      </div>
+    const closedCard =
+      variant === "dock" ? (
+        <Dock
+          action={notice}
+          open={props.decisionOpen ?? false}
+          onOpenChange={(open) => {
+            if (open) props.onDecisionOpenChange(true);
+            else closed.close();
+          }}
+        />
+      ) : (
+        // The control that had focus is gone with the request.
+        <div ref={takeFocus} tabIndex={-1} role="group" aria-label={said}>
+          <WaitingCard action={notice} />
+        </div>
+      );
+    return (
+      <>
+        {closedCard}
+        {draftFor(closed.id)}
+      </>
     );
   }
   const action = currentAction(view, t);
   const readOnly = !action && !receipt ? readOnlyRequest(view, t) : undefined;
   const cardId = (action ?? readOnly)?.id;
-  const matched = matchingDraft(cardId);
-  const unmatched = otherDrafts(cardId);
+  const matched = cardId ? draftFor(cardId, true) : null;
+  const unmatched = draftFor(cardId);
   const waiting =
     readOnly && matched
       ? {

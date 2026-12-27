@@ -45,7 +45,6 @@ import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { usePageRoutes } from "../../shell/page-routes";
 import {
   routeIsVisible,
-  viewStateKey,
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import type {
@@ -2319,17 +2318,6 @@ export function InboxClient({
         retryWrite(accepted);
       },
     }));
-  const declinedProposals = useMemo(
-    () =>
-      new Set(
-        Object.entries(settledProposals).flatMap(([reqId, proposals]) =>
-          Object.values(proposals)
-            .filter(({ state }) => state === "declined")
-            .map(({ id, change }) => viewStateKey(reqId, id, change.hash)),
-        ),
-      ),
-    [settledProposals],
-  );
   const orgActor: KindActor = useMemo(
     () => ({
       name: frame.namespace.name,
@@ -2469,7 +2457,6 @@ export function InboxClient({
       heldPicks={heldPicks}
       recentOutcomes={noHold}
       settledChanges={empty}
-      declinedProposals={declinedProposals}
       unread={unread}
       spaces={spaces}
       actors={orgActors}

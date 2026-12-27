@@ -36,7 +36,7 @@ import type { DecisionDetails } from "../../requests/request";
 import type { ResultVerdict } from "../../requests/waiting-on-you/result-verdict";
 import { Pips } from "./frame";
 import { acceptWords } from "./model";
-import { ReadOnlyCheckDrafts, TestedContent } from "./tested-popover";
+import { TestedContent } from "./tested-popover";
 import { isOtherTaskKey } from "./task-verdict-reason";
 import { checkedWords, type TaskView } from "./use-task";
 import css from "./review-sheet.module.css";
@@ -64,11 +64,9 @@ export interface ReviewSheetBodyProps {
   hiddenText?: number;
   currentTaskKey?: string;
   checks?: ReviewChecks;
-  boundChecks?: ReactNode;
   stale?: ReviewStale;
   pending?: boolean;
   readOnly?: boolean;
-  hasCheckDraft?: boolean;
   error?: string;
   phone?: boolean;
   onSubmit: (
@@ -99,11 +97,9 @@ export function ReviewSheetBody({
   hiddenText = 0,
   currentTaskKey,
   checks,
-  boundChecks,
   stale,
   pending = false,
   readOnly = false,
-  hasCheckDraft = false,
   error,
   phone = false,
   onSubmit,
@@ -121,9 +117,7 @@ export function ReviewSheetBody({
   const formId = useId();
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
-  const hasDraft = Boolean(
-    hasCheckDraft || changeValue.text.trim() || duplicateKey.trim(),
-  );
+  const hasDraft = Boolean(changeValue.text.trim() || duplicateKey.trim());
   const locked = readOnly || staleShown;
   const picked = locked
     ? pickedState
@@ -322,7 +316,6 @@ export function ReviewSheetBody({
               phone={phone}
             />
           )}
-        {boundChecks}
         {checksLine}
         {!mayAccept && (
           <p className={css.authority}>
@@ -530,46 +523,36 @@ export function ReviewSheet({ view }: { view: TaskView }) {
   useLayoutEffect(() => {
     if (!open || view.phone) return;
     const frame = requestAnimationFrame(() => {
-      const next =
+      setAnchor(
         document.querySelector<HTMLElement>("[data-review-open]") ??
-        document.querySelector<HTMLElement>("[data-task-menu]") ??
-        document.querySelector<HTMLElement>("[data-task-status]");
-      if (next) setAnchor(next);
-      else if (view.availability !== "loading") setAnchor(null);
+          document.querySelector<HTMLElement>("[data-task-menu]") ??
+          document.querySelector<HTMLElement>("[data-task-status]"),
+      );
     });
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [
-    open,
-    view.phone,
-    view.availability,
-    version,
-    view.verdictDialog,
-    view.reviewChanged,
-  ]);
+  }, [open, view.phone, version, view.verdictDialog, view.reviewChanged]);
   if (!open) return null;
-  const sameVersion = view.version === version;
-  const checks = sameVersion
-    ? {
-        pips: view.tested.length > 0 ? <Pips items={view.tested} /> : undefined,
-        words: view.tested.length
-          ? (view.verifiedCount ?? checkedWords(view.tested, t))
-          : t("web.tasks.taskReview.noneStated"),
-        content: (
-          <TestedContent
-            view={view}
-            onOpenEvidence={(file) => {
-              view.closeVerdictDialog();
-              view.openResultFile(file);
-            }}
-          />
-        ),
-      }
-    : undefined;
-  const boundChecks = !sameVersion ? (
-    <ReadOnlyCheckDrafts view={view} version={version} />
-  ) : undefined;
+  const checks =
+    view.version === version
+      ? {
+          pips:
+            view.tested.length > 0 ? <Pips items={view.tested} /> : undefined,
+          words: view.tested.length
+            ? (view.verifiedCount ?? checkedWords(view.tested, t))
+            : t("web.tasks.taskReview.noneStated"),
+          content: (
+            <TestedContent
+              view={view}
+              onOpenEvidence={(file) => {
+                view.closeVerdictDialog();
+                view.openResultFile(file);
+              }}
+            />
+          ),
+        }
+      : undefined;
   const stale = view.reviewReadOnly ? undefined : reviewStale(t, view);
   const body = (
     <ReviewSheetBody
@@ -584,13 +567,9 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       hiddenText={hiddenTextCount(view)}
       currentTaskKey={view.scene.key}
       checks={checks}
-      boundChecks={boundChecks}
       stale={stale}
       pending={view.pendingVerdict}
       readOnly={view.reviewReadOnly}
-      hasCheckDraft={Object.values(view.checkDrafts).some(
-        (draft) => draft.version === version && Boolean(draft.words.trim()),
-      )}
       error={view.decisionError}
       phone={view.phone}
       onSubmit={view.decide}

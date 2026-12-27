@@ -351,45 +351,14 @@ function TaskPage({
       />
     );
   }
-  const cancel = (
-    <ConfirmDialogPresence
-      selection={view.mode === "cancel" ? scene : undefined}
-      presentation={phone ? "sheet" : "dialog"}
-    >
-      {(scene, presence) => (
-        <CancelTaskDialog
-          presence={presence}
-          focusRoot={page}
-          phone={phone}
-          agent={scene.agent}
-          harness={scene.harness}
-          sponsor={scene.sponsor}
-          personIsAgentSponsor={scene.personIsAgentSponsor}
-          sponsorIsViewer={view.isSponsor}
-          pending={view.cancelPending}
-          error={view.cancelError}
-          refused={view.cancelRefused}
-          readOnly={view.readOnly || !view.canCancelTask}
-          onCancel={() => {
-            view.setMode("ask");
-          }}
-          onConfirm={view.cancel}
-        />
-      )}
-    </ConfirmDialogPresence>
-  );
   if (view.availability === "loading")
     return (
-      <>
-        <LoadingTask
-          phone={phone}
-          tight={view.tight}
-          page={view.layout === "page"}
-          pageRef={page}
-        />
-        <ReviewSheet view={view} />
-        {cancel}
-      </>
+      <LoadingTask
+        phone={phone}
+        tight={view.tight}
+        page={view.layout === "page"}
+        pageRef={page}
+      />
     );
   if (view.availability === "not-found" || view.availability === "no-access")
     return <MissingTask view={view} />;
@@ -446,6 +415,33 @@ function TaskPage({
       {!resultPage && <Facts view={view} />}
       {offerFollowup}
     </div>
+  );
+  const cancel = (
+    <ConfirmDialogPresence
+      selection={view.mode === "cancel" ? scene : undefined}
+      presentation={phone ? "sheet" : "dialog"}
+    >
+      {(scene, presence) => (
+        <CancelTaskDialog
+          presence={presence}
+          focusRoot={page}
+          phone={phone}
+          agent={scene.agent}
+          harness={scene.harness}
+          sponsor={scene.sponsor}
+          personIsAgentSponsor={scene.personIsAgentSponsor}
+          sponsorIsViewer={view.isSponsor}
+          pending={view.cancelPending}
+          error={view.cancelError}
+          refused={view.cancelRefused}
+          readOnly={view.readOnly || !view.canCancelTask}
+          onCancel={() => {
+            view.setMode("ask");
+          }}
+          onConfirm={view.cancel}
+        />
+      )}
+    </ConfirmDialogPresence>
   );
   if (props.embedded) {
     const chip = scene.status && stylesFor[scene.status];
@@ -741,48 +737,46 @@ function TaskPage({
       retry
     );
     return (
-      <>
-        <article ref={page} className={css.panelBody} data-task-panel="">
-          <PhoneHeaderRow view={view} />
-          <Header view={view} level={2} />
-          <ReadOnlyRequestDrafts view={view} />
-          <ReadOnlyCheckDrafts view={view} />
-          {!view.historyRequest &&
-            view.stale &&
-            !view.verdictDialog &&
-            !view.reviewOpen &&
-            view.decisionAsk?.kind !== "verdict" &&
-            (view.latestVersion !== undefined ||
-              view.verdictConflict?.kind === "version_changed") && (
-              <Button
-                className={css.latestVersion}
-                variant="primary"
-                size={view.buttonSize}
-                onClick={view.latest}
-              >
-                {view.latestVersion === undefined
-                  ? t("web.tasks.taskReview.reviewLatestVersion")
-                  : t("web.tasks.taskReview.reviewVersion", {
-                      version: view.latestVersion,
-                    })}
-              </Button>
-            )}
-          <TaskBody view={view} compact />
-          {!view.historyRequest && (
-            <>
-              <NoReviewerCard view={view} />
-              <DeliveredActs view={view} />
-              <AcceptanceAuthorityNotice view={view} />
-              {!resultPage && <Facts view={view} />}
-              {offerFollowup}
-            </>
+      <article ref={page} className={css.panelBody} data-task-panel="">
+        <PhoneHeaderRow view={view} />
+        <Header view={view} level={2} />
+        <ReadOnlyRequestDrafts view={view} />
+        <ReadOnlyCheckDrafts view={view} />
+        {!view.historyRequest &&
+          view.stale &&
+          !view.verdictDialog &&
+          !view.reviewOpen &&
+          view.decisionAsk?.kind !== "verdict" &&
+          (view.latestVersion !== undefined ||
+            view.verdictConflict?.kind === "version_changed") && (
+            <Button
+              className={css.latestVersion}
+              variant="primary"
+              size={view.buttonSize}
+              onClick={view.latest}
+            >
+              {view.latestVersion === undefined
+                ? t("web.tasks.taskReview.reviewLatestVersion")
+                : t("web.tasks.taskReview.reviewVersion", {
+                    version: view.latestVersion,
+                  })}
+            </Button>
           )}
-          {pinnedActions && <SidePanelActions main={pinnedActions} />}
-          {detailed && <DetailsDrawer view={view} />}
-        </article>
-        <ReviewSheet view={view} />
+        <TaskBody view={view} compact />
+        {!view.historyRequest && (
+          <>
+            <NoReviewerCard view={view} />
+            <DeliveredActs view={view} />
+            <AcceptanceAuthorityNotice view={view} />
+            {!resultPage && <Facts view={view} />}
+            {offerFollowup}
+          </>
+        )}
+        {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
-      </>
+        <ReviewSheet view={view} />
+        {detailed && <DetailsDrawer view={view} />}
+      </article>
     );
   }
 
@@ -885,50 +879,48 @@ function TaskPage({
     </>
   );
   return (
-    <>
-      <article
-        ref={page}
-        className={css.page}
-        data-task-view=""
-        data-review-dock={reviewDockActive || undefined}
-        data-server-markup={serverMarkup || undefined}
-        data-phone-header-pending={serverMarkup || undefined}
-        data-tight={view.tight || undefined}
-        data-phone={phone || undefined}
-        data-sheet={phoneSheet || undefined}
-        data-delivered={delivered || undefined}
-        data-reading={(result && !view.historyRequest) || undefined}
-        data-single={(resultPage && !phone) || undefined}
-        data-page-column={
-          view.layout === "page"
-            ? result || (resultPage && !phone)
-              ? "wide"
-              : "record"
-            : undefined
-        }
-        data-verdict-focus={Boolean(view.onCloseFocus) || undefined}
-      >
-        {phoneSheet ? (
-          <>
-            <div className={css.sheetScroll} data-task-sheet-scroll="">
-              {content}
-              {additionalActions}
-            </div>
-            {dock}
-            {reviewDock}
-          </>
-        ) : (
-          <>
+    <article
+      ref={page}
+      className={css.page}
+      data-task-view=""
+      data-review-dock={reviewDockActive || undefined}
+      data-server-markup={serverMarkup || undefined}
+      data-phone-header-pending={serverMarkup || undefined}
+      data-tight={view.tight || undefined}
+      data-phone={phone || undefined}
+      data-sheet={phoneSheet || undefined}
+      data-delivered={delivered || undefined}
+      data-reading={(result && !view.historyRequest) || undefined}
+      data-single={(resultPage && !phone) || undefined}
+      data-page-column={
+        view.layout === "page"
+          ? result || (resultPage && !phone)
+            ? "wide"
+            : "record"
+          : undefined
+      }
+      data-verdict-focus={Boolean(view.onCloseFocus) || undefined}
+    >
+      {phoneSheet ? (
+        <>
+          <div className={css.sheetScroll} data-task-sheet-scroll="">
             {content}
-            {dock}
-            {reviewDock}
             {additionalActions}
-          </>
-        )}
-        {detailed && <DetailsDrawer view={view} />}
-      </article>
-      <ReviewSheet view={view} />
+          </div>
+          {dock}
+          {reviewDock}
+        </>
+      ) : (
+        <>
+          {content}
+          {dock}
+          {reviewDock}
+          {additionalActions}
+        </>
+      )}
       {cancel}
-    </>
+      <ReviewSheet view={view} />
+      {detailed && <DetailsDrawer view={view} />}
+    </article>
   );
 }

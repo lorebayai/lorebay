@@ -111,7 +111,6 @@ interface InboxContentProps {
   heldPicks: Readonly<Record<string, HeldPick | undefined>>;
   recentOutcomes: ReadonlySet<string>;
   settledChanges: Readonly<Record<string, Settled | undefined>>;
-  declinedProposals?: ReadonlySet<string>;
   /** The All window in the caller’s merged order, including requests. */
   updates: readonly Activity[];
   addressedActivity?: Activity;

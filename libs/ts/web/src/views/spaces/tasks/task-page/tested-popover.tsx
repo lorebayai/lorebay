@@ -82,7 +82,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   const saved = view.checkDrafts[draftKey];
   const words = saved?.words ?? "";
   const [open, setOpen] = useState(
-    view.initialCheck === item.id || Boolean(saved?.words.trim()),
+    view.initialCheck === item.id || Boolean(words.trim()),
   );
   const [outcome, setOutcome] = useState<"passed" | "failed" | undefined>(
     saved?.outcome,
@@ -611,21 +611,10 @@ function Evidence({
   );
 }
 
-export function ReadOnlyCheckDrafts({
-  view,
-  version,
-}: {
-  view: TaskView;
-  version?: number;
-}) {
+export function ReadOnlyCheckDrafts({ view }: { view: TaskView }) {
   const t = useTranslations();
-  const drafts = view.readOnlyCheckDrafts.filter((draft) =>
-    version !== undefined
-      ? draft.version === version
-      : !(view.reviewOpen && draft.version === view.reviewVersion),
-  );
-  if (!drafts.length) return null;
-  return drafts.map(({ key, itemId, itemTitle, words }) => (
+  if (view.reviewOpen || !view.readOnlyCheckDrafts.length) return null;
+  return view.readOnlyCheckDrafts.map(({ key, itemId, itemTitle, words }) => (
     <div key={key} data-check-draft="">
       <p className={css.outcomeMeta} role="status">
         {t("web.tasks.taskReview.readOnly")}

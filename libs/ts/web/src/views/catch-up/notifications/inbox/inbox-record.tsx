@@ -520,8 +520,6 @@ export function InboxRecord({
       <RequestDetail
         key={id}
         request={detailRequest}
-        draftScopeId={id}
-        declinedProposals={view.declinedProposals}
         shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? true}
         answerScope={answerScope}
         actor={requestActor(current, actors)}

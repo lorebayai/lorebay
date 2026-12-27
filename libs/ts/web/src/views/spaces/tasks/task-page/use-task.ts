@@ -1672,10 +1672,10 @@ export function useTask(
     ) {
       setCheckDrafts((current) => {
         const entry = current[key];
-        if (!entry) return current;
         if (
-          only &&
-          (entry.outcome !== only.outcome || entry.words !== only.words)
+          !entry ||
+          (only &&
+            (entry.outcome !== only.outcome || entry.words !== only.words))
         )
           return current;
         return Object.fromEntries(
