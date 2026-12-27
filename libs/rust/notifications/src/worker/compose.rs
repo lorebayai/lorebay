@@ -179,6 +179,7 @@ impl DeliveryWorker {
             released: self.settings.released.clone(),
             offers_email: true,
             names: facts.names,
+            proposal: facts.proposal,
             space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,

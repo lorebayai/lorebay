@@ -5,9 +5,9 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     CallTarget, Caller, CallerError, InboxRecordFact, InboxRecordRef, InboxRecords, InboxScope,
-    LibraryState, SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written,
-    inbox_scope_in, inbox_task_record, read_authorized_inbox_record, read_inbox_records_in,
-    write_once,
+    LibraryState, ProposalFacts, SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation,
+    Written, inbox_scope_in, inbox_task_record, read_authorized_inbox_record,
+    read_inbox_records_in, write_once,
 };
 use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -497,6 +497,7 @@ struct Resolved {
     fields: Fields,
     kind: UpdateKind,
     names: BTreeMap<Uuid, MessageValue>,
+    proposal: Option<ProposalFacts>,
     update: StoredUpdate,
 }
 
@@ -845,6 +846,7 @@ impl<'a> InboxReader<'a> {
                     current: r.names,
                     fields: &r.fields,
                     kept: &kept,
+                    proposal: r.proposal,
                     update: &r.update,
                 },
             ) else {
@@ -940,6 +942,7 @@ impl<'a> InboxReader<'a> {
                 current: resolved.names,
                 fields: &resolved.fields,
                 kept: &kept,
+                proposal: resolved.proposal,
                 update: &resolved.update,
             },
         ) else {
@@ -990,6 +993,7 @@ impl<'a> InboxReader<'a> {
                     ),
                     kind,
                     names: f.names.clone(),
+                    proposal: f.proposal.clone(),
                     update,
                 }),
                 Some(CurrentNotification::Denied) => {}

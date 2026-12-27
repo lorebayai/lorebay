@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
-use lorebay_core::{Event, HOME_SURFACE};
+use lorebay_core::{Event, HOME_SURFACE, ProposalFacts};
 use lorebay_messages::{AccountLanguage, Locale, Message, Value as MessageValue, message};
 use lorebay_types::Surface;
 use serde::{Deserialize, Serialize};
@@ -21,9 +21,7 @@ use crate::{CommentNoticeFacts, RequestFacts, messages};
 
 pub use exports::*;
 pub use kind::*;
-pub(crate) use knowledge::{
-    KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
-};
+pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields};
 pub use registry::*;
 pub use requests::{QuoteLimits, email_quote};
 pub(crate) use requests::{
@@ -237,9 +235,12 @@ pub struct RenderContext {
     /// Whether the server's notifier offers `email`.
     pub offers_email: bool,
     /// Display names of the people, agents, spaces, orgs and tokens the fields and request facts name,
-    /// by ID; a proposal's notice also finds its entry's title and why it was declined.
+    /// by ID, including proposal entry titles.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, MessageValue>,
+    /// The current authorized path or reason for this proposal update.
+    #[builder(default = None)]
+    pub proposal: Option<ProposalFacts>,
     /// Each space's `namespace/space` web path by space ID; only a digest reads them.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,

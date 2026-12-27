@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::tz::TimeZone;
-use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope, NamespaceIdentity};
+use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope, NamespaceIdentity, ProposalFacts};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Locale, Message, Value as MessageValue};
 use sea_orm::DatabaseTransaction;
@@ -175,6 +175,7 @@ pub(crate) struct RenderCandidate<'a> {
     pub(crate) current: BTreeMap<Uuid, MessageValue>,
     pub(crate) fields: &'a Fields,
     pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
+    pub(crate) proposal: Option<ProposalFacts>,
     pub(crate) update: &'a StoredUpdate,
 }
 
@@ -245,6 +246,7 @@ pub(crate) fn render_text(
     let ctx = RenderContext {
         names,
         comment: candidate.comment,
+        proposal: candidate.proposal,
         agent_person: candidate.agent_person,
         ..base.clone()
     };

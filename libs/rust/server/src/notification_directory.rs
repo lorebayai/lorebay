@@ -1003,6 +1003,7 @@ fn map_decisions(
             NotificationReadDecision::Denied => CurrentNotification::Denied,
             NotificationReadDecision::Ready {
                 mut names,
+                proposal,
                 relay_decision,
                 unresolved_ids,
             } => {
@@ -1029,6 +1030,7 @@ fn map_decisions(
                 });
                 let f = NotificationFacts::builder()
                     .names(as_values(names))
+                    .proposal(proposal)
                     .relay_decision(relay)
                     .build();
                 CurrentNotification::Ready(f)

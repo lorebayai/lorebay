@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
-
 use lorebay_core::{
     DeclineReason, Event, FactsReader, KnowledgeTarget, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, PersonRequestContent,
-    PersonRequestRejection, PersonRequestSource, VersionedKnowledgeTarget, approve_person_request,
-    create_knowledge_entry, delete_knowledge_entry, moment_facts, read_notifications_in,
-    reject_person_request, submit_person_requests,
+    PersonRequestRejection, PersonRequestSource, ProposalFacts, VersionedKnowledgeTarget,
+    approve_person_request, create_knowledge_entry, delete_knowledge_entry, moment_facts,
+    read_notifications_in, reject_person_request, submit_person_requests,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use uuid::Uuid;
@@ -62,11 +60,17 @@ struct Decided {
     entry: Uuid,
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct NoticeWords {
+    title: Option<String>,
+    proposal: Option<ProposalFacts>,
+}
+
 async fn assert_gone(fixture: &Fixture, cause: ErasureCause) {
     let (decided, _) = mark_each_part(fixture, cause).await;
 
-    for (decided, names) in decided.iter().zip(read(fixture, &decided).await) {
-        assert_eq!(names, Vec::<String>::new(), "{}", decided.event.kind);
+    for (decided, words) in decided.iter().zip(read(fixture, &decided).await) {
+        assert_eq!(words, NoticeWords::default(), "{}", decided.event.kind);
     }
 }
 
@@ -81,7 +85,7 @@ async fn assert_kept_when_removed(fixture: &Fixture) {
 async fn mark_each_part(
     fixture: &Fixture,
     cause: ErasureCause,
-) -> (Vec<Decided>, Vec<Vec<String>>) {
+) -> (Vec<Decided>, Vec<NoticeWords>) {
     fixture.space().await;
     let mut decided = Vec::new();
     for name in ["First", "Second", "Third"] {
@@ -89,9 +93,21 @@ async fn mark_each_part(
     }
     decided.push(decide(fixture, "Fourth", None).await);
     let before = read(fixture, &decided).await;
-    for names in &before {
-        assert!(!names.is_empty());
+    for words in &before {
+        assert!(words.title.is_some());
     }
+    assert_eq!(
+        before[0].proposal,
+        Some(ProposalFacts::Declined {
+            why: "Not needed".into()
+        })
+    );
+    assert_eq!(
+        before[3].proposal,
+        Some(ProposalFacts::Approved {
+            path: "Fourth".into()
+        })
+    );
 
     let space = space_id(fixture).await;
     let lost = [
@@ -126,7 +142,13 @@ async fn assert_approved_removal(fixture: &Fixture) {
 
     let approved = [settle(fixture, "First", vec![removal], None).await];
 
-    assert_eq!(read(fixture, &approved).await, [["Guide"]]);
+    assert_eq!(
+        read(fixture, &approved).await,
+        [NoticeWords {
+            title: Some("Guide".into()),
+            proposal: None
+        }]
+    );
 }
 
 async fn assert_no_title_kept(fixture: &Fixture) {
@@ -183,9 +205,11 @@ async fn assert_removed_duplicate(fixture: &Fixture) {
     let entry = direct_entry(written.unwrap()).unwrap().entry;
     let declined = [decide(fixture, "First", Some(DeclineReason::Duplicate)).await];
     let before = read(fixture, &declined).await.remove(0);
-    assert!(
-        before.contains(&"Duplicate of Guide".to_owned()),
-        "{before:?}"
+    assert_eq!(
+        before.proposal,
+        Some(ProposalFacts::Declined {
+            why: "Duplicate of Guide".into()
+        })
     );
 
     let target = KnowledgeTarget::from_reference(entry.id).unwrap();
@@ -199,7 +223,12 @@ async fn assert_removed_duplicate(fixture: &Fixture) {
         .unwrap();
 
     let after = read(fixture, &declined).await.remove(0);
-    assert!(after.contains(&"Duplicate".to_owned()), "{after:?}");
+    assert_eq!(
+        after.proposal,
+        Some(ProposalFacts::Declined {
+            why: "Duplicate".into()
+        })
+    );
 }
 
 /// The agent proposes an entry and its sponsor declines it, or approves it without a reason.
@@ -256,7 +285,15 @@ async fn settle(
             .unwrap();
         "knowledge.approved"
     };
-    let this = |event: &Event| event.kind == kind && title_and_words_ids(event).contains(&request);
+    let this = |event: &Event| {
+        event.kind == kind
+            && (event_uuid(event, "request") == Some(request)
+                || event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id == request))
+    };
     let events = wait_for_events(&fixture.database, 1, this).await.unwrap();
     Decided {
         event: events.into_iter().find(this).unwrap(),
@@ -266,18 +303,11 @@ async fn settle(
     }
 }
 
-/// The IDs a notice's title and words are named under.
-fn title_and_words_ids(event: &Event) -> Vec<Uuid> {
-    let metadata = ["decision", "request"].into_iter().filter_map(|key| {
-        let id = event.metadata.get(key)?.as_str()?;
-        Uuid::parse_str(id).ok()
-    });
-    let record = event.refs.record.as_ref().map(|record| record.id);
-    record.into_iter().chain(metadata).collect()
+fn event_uuid(event: &Event, key: &str) -> Option<Uuid> {
+    event.metadata.get(key)?.as_str()?.parse().ok()
 }
 
-/// What each notice says of its proposal, as Core names it to the proposer.
-async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<Vec<String>> {
+async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<NoticeWords> {
     let candidates: Vec<_> = decided
         .iter()
         .map(|Decided { event, .. }| {
@@ -301,13 +331,30 @@ async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<Vec<String>> {
             .unwrap();
     decided
         .iter()
-        .map(|Decided { event, .. }| {
-            let names = match decisions.remove(&event.id) {
-                Some(NotificationReadDecision::Ready { names, .. }) => names,
-                _ => BTreeMap::new(),
-            };
-            let ids = title_and_words_ids(event);
-            ids.iter().filter_map(|id| names.get(id).cloned()).collect()
-        })
+        .map(
+            |Decided {
+                 event,
+                 request,
+                 entry,
+                 ..
+             }| {
+                match decisions.remove(&event.id) {
+                    Some(NotificationReadDecision::Ready {
+                        mut names,
+                        proposal,
+                        ..
+                    }) => {
+                        assert!(!names.contains_key(request));
+                        let title = names.remove(
+                            &event_uuid(event, "decision")
+                                .filter(|_| event.kind == "knowledge.declined")
+                                .unwrap_or(*entry),
+                        );
+                        NoticeWords { title, proposal }
+                    }
+                    _ => NoticeWords::default(),
+                }
+            },
+        )
         .collect()
 }

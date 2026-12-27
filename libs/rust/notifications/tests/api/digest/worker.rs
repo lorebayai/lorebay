@@ -8,8 +8,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, inbox_records,
-    read_events,
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, ProposalFacts, RecordRef,
+    inbox_records, read_events,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -800,10 +800,9 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
         let (person, space) = (template.recipients[0], Uuid::from_u128(30));
         let (proposal, decision) = (Uuid::from_u128(31), Uuid::from_u128(32));
         add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
-        let org = current_org(tenant, "Acme");
         directory
             .digest_scopes
-            .insert((ACCOUNT, tenant), org.clone());
+            .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
         directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
         let mut erased = inbox_event(&template, at);
         erased.kind = "knowledge.declined".into();
@@ -819,13 +818,18 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
             .metadata
             .insert("decision".into(), decision.to_string().into());
         // Core omits the erased decision's title even when the space and decline words remain.
-        let names = BTreeMap::from([(space, named("Team")), (proposal, named("Needs sources"))]);
-        let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
-        let added = inbox_event(&template, at);
-        directory.current_digest.insert((ACCOUNT, erased.id), facts);
-        directory.current_digest.insert((ACCOUNT, added.id), org);
+        let facts = NotificationFacts::builder()
+            .names(BTreeMap::from([(space, named("Team"))]))
+            .proposal(Some(ProposalFacts::Declined {
+                why: "Needs sources".into(),
+            }))
+            .build();
+        let approved = approved_update(inbox_event(&template, at), &mut directory, space, proposal);
+        directory
+            .current_digest
+            .insert((ACCOUNT, erased.id), CurrentNotification::Ready(facts));
         seed_directory(db, Some(tenant), &directory).await?;
-        queue_mail(db, core_types(), &directory, &clock, &[erased, added]).await?;
+        queue_mail(db, core_types(), &directory, &clock, &[erased, approved]).await?;
         seed_daily_digest(db, &clock).await?;
         clock.set(FIRST.parse()?);
         run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
@@ -846,12 +850,48 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
             news.contains("A notice about a proposed change was erased · Team"),
             "{news}"
         );
-        for leaked in ["R-1", "Needs sources", "/knowledge", "/requests"] {
+        assert!(email.html.contains("/team/launch/knowledge/Shipping"));
+        for leaked in ["R-1", "Needs sources", "/requests"] {
             assert!(!news.contains(leaked), "digest leaked {leaked}: {news}");
         }
         Ok(())
     })
     .await
+}
+
+fn approved_update(
+    mut event: Event,
+    directory: &mut Directory,
+    space: Uuid,
+    request: Uuid,
+) -> Event {
+    let entry = Uuid::from_u128(33);
+    event.kind = "knowledge.approved".into();
+    event.refs.space_id = Some(space);
+    event.refs.record = Some(
+        RecordRef::builder()
+            .id(entry)
+            .kind("knowledge")
+            .key(Some("K-1".into()))
+            .build(),
+    );
+    event
+        .metadata
+        .insert("request".into(), request.to_string().into());
+    let facts = NotificationFacts::builder()
+        .names(BTreeMap::from([
+            (space, named("Team")),
+            (entry, named("Shipping")),
+        ]))
+        .proposal(Some(ProposalFacts::Approved {
+            path: "Shipping".into(),
+        }))
+        .build();
+    directory.space_paths.insert(space, "team/launch".into());
+    directory
+        .current_digest
+        .insert((ACCOUNT, event.id), CurrentNotification::Ready(facts));
+    event
 }
 
 /// Mails one update on its own, then composes a digest set to send on quiet days, whose read of
