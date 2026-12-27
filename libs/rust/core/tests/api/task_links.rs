@@ -1,13 +1,20 @@
 use lorebay_core::{
-    CancelTaskInput, CreatedTask, LibraryState, NewTask, TaskCancelCode, TaskCancelReason,
-    TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskRead, TaskState, cancel_task,
-    claim_task, list_namespace_tasks, list_task_groups, plan_task, read_space, read_task,
-    read_task_by_id, read_task_outline,
+    Caller, CancelTaskInput, CreatedTask, FoundLink, LibraryState, LinkKind, LinkReadError,
+    NewTask, PersonDetails, TaskCancelCode, TaskCancelReason, TaskError, TaskFlagKind,
+    TaskGroupQuery, TaskOutlineInput, TaskRead, TaskState, add_person, cancel_task, claim_task,
+    list_namespace_tasks, list_task_groups, plan_task, read_browser_link, read_item_link,
+    read_space, read_task, read_task_by_id, read_task_outline,
 };
-use lorebay_storage::{Scope, ScopeKind};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind};
+use serde_json::json;
+use uuid::Uuid;
 
+use super::agent_file_stores::support::{erase_with_cause, put, report, start};
 use super::declined_duplicates::{refused_state, task_id};
-use super::helpers::{Fixture, SPACE, filters, page, target, title, with_postgres, with_sqlite};
+use super::helpers::{
+    Fixture, OTHER_TENANT_ID, SPACE, filters, page, spawn_tenant, target, title,
+    with_local_blob_stores, with_postgres, with_sqlite,
+};
 use super::pins::{space_id, tombstone};
 use super::space_target;
 
@@ -428,4 +435,88 @@ fn assert_invalid_duplicate(error: &TaskError) {
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn linked_version_not_kept_opens_current() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Linked versions").await;
+        let mut versions = Vec::new();
+        for _ in 0..2 {
+            let file = start(store, &fixture.state, &task, 4).await.unwrap();
+            put(store, &task, &file, 0, b"note".to_vec()).await.unwrap();
+            report(store, &fixture.state, &task, &file, 4)
+                .await
+                .unwrap();
+            versions.push(file);
+        }
+        let first = &versions[0];
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: first.id.parse().unwrap(),
+        };
+        erase_with_cause(store, scope, ErasureCause::Erasure).await;
+        let link = first.short_link.as_ref().unwrap();
+        let token = link.rsplit('/').next().unwrap();
+        let found = FoundLink::File {
+            tenant_id: fixture.person.tenant_id.clone(),
+            space_id: first.space_id.clone(),
+            id: first.file_id.clone(),
+        };
+        let outsider = linked_file_outsider(fixture).await;
+        let state = &fixture.state;
+        let kind = LinkKind::File;
+        let read = async |caller: &Caller, asked| {
+            [
+                read_item_link(state, caller, &found, token, Some(asked)).await,
+                read_browser_link(state, caller, (&found, token), kind, Some(asked)).await,
+            ]
+        };
+        for asked in [1, 9] {
+            for got in read(&fixture.person, asked).await {
+                let got = got.unwrap();
+                assert_eq!(got["id"], json!(first.file_id));
+                assert_eq!(got["version"], asked);
+                assert_eq!(got["latest_version"], 2);
+                assert_eq!(
+                    got["notice"],
+                    format!("v{asked} isn't kept. You're reading v2, the current version.")
+                );
+            }
+            for refused in read(&outsider, asked).await {
+                assert!(matches!(refused, Err(LinkReadError::NotFound)));
+            }
+        }
+    })
+    .await;
+}
+
+async fn linked_file_outsider(fixture: &Fixture) -> Caller {
+    let outsider = Caller {
+        tenant_id: OTHER_TENANT_ID.to_owned(),
+        person_id: Uuid::now_v7().to_string(),
+        ..fixture.person.clone()
+    };
+    spawn_tenant(fixture.state.clone(), outsider.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let details = PersonDetails::new("bob".to_owned(), "Bob".to_owned()).unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &outsider.tenant_id,
+                outsider.tenant_kind,
+                &outsider.person_id,
+                details,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    outsider
 }

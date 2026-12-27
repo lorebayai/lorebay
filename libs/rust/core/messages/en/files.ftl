@@ -57,6 +57,7 @@ file-store-name-taken = This name was taken while the file was uploading. Start 
     .title = File refused
 file-too-large = The file exceeds the store size limit
     .title = File refused
+file-version-not-kept = v{ $asked } isn't kept. You're reading v{ $current }, the current version.
 file-version-deleted = The file version was deleted.
     .title = File refused
 step-create-export = Confirm starting an export of { $target } from the Lorebay CLI on { $device }? Code { $code }

@@ -155,8 +155,25 @@ async fn knowledge_entry(space: &Space, path: &str, revision: Option<i64>) -> Re
 }
 
 async fn file_record(space: &Space, file: &str, version: Option<i64>) -> Result<Outcome> {
-    let outcome = agent_files::read(space, file, version).await?;
-    Ok(file_later_version(outcome, version))
+    let read = agent_files::read(space, file, version).await;
+    let Some(asked) = version else {
+        return read;
+    };
+    match read {
+        Ok(outcome)
+            if outcome.body["tombstone"].is_string() && outcome.body["versions"].is_null() => {}
+        Err(failure) if failure.exit_code() == NOT_FOUND_EXIT => {}
+        result => return result.map(|outcome| file_later_version(outcome, version)),
+    }
+    let current = agent_files::read(space, file, None).await?;
+    let Some(number) = current.body["version"].as_i64() else {
+        return Ok(current);
+    };
+    let mut current = current.with_notice(&format!(
+        "v{asked} isn't kept. You're reading v{number}, the current version."
+    ));
+    current.body[LATEST_VERSION] = json!(number);
+    Ok(current)
 }
 
 async fn task_file_record(
@@ -165,8 +182,8 @@ async fn task_file_record(
     name: &str,
     version: Option<i64>,
 ) -> Result<Outcome> {
-    let outcome = agent_files::read_on_task(space, task, name, version).await?;
-    Ok(file_later_version(outcome, version))
+    let id = agent_files::file_id_on_task(space, task, name).await?;
+    file_record(space, &id, version).await
 }
 
 fn file_later_version(outcome: Outcome, version: Option<i64>) -> Outcome {
