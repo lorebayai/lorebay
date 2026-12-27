@@ -132,7 +132,7 @@ async function assertNoOverlap(canvasElement: HTMLElement) {
   const trigger = headings.find((el) =>
     el.textContent.includes("Update the Crew plan policy"),
   );
-  const proposal = trigger?.closest("[class*='proposal']");
+  const proposal = trigger?.closest("h3")?.parentElement;
   await expect(proposal).toBeInstanceOf(HTMLElement);
   if (!(proposal instanceof HTMLElement)) return;
   await expect(proposal.querySelector("[data-sticky]")).toBeNull();
