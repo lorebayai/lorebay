@@ -382,10 +382,12 @@ function FileDetailView({
     },
     pin,
   });
-  const { panelOpen, reportActiveFileId } = useSpacePanelKept();
+  const { panelOpen, reportActiveFile } = useSpacePanelKept();
   useEffect(() => {
-    if (layout === "panel") reportActiveFileId(file.id);
-  }, [file.id, layout, reportActiveFileId]);
+    if (layout === "panel") {
+      reportActiveFile({ id: file.id, title: file.title });
+    }
+  }, [file.id, file.title, layout, reportActiveFile]);
   const sidePanelPhone = useSidePanelPhone();
   const pagePhone = usePhone();
   const inPanel = layout === "panel";

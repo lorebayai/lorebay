@@ -27,13 +27,15 @@ import type {
 } from "../../views/spaces/knowledge/library/knowledge-view";
 import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
 
+type PanelFile = { id: string; title: string };
+
 const SpacePanelKeptContext = createContext<{
   keptRecord: string | undefined;
   clearKeptRecord: () => void;
   panelOpen: boolean;
   activeFileId: string | undefined;
   activeFilePath: string | undefined;
-  reportActiveFileId: (id: string | undefined) => void;
+  reportActiveFile: (file: PanelFile) => void;
   knowledgeFocus: KnowledgeFocusStore | undefined;
 }>({
   keptRecord: undefined,
@@ -41,7 +43,7 @@ const SpacePanelKeptContext = createContext<{
   panelOpen: false,
   activeFileId: undefined,
   activeFilePath: undefined,
-  reportActiveFileId: () => undefined,
+  reportActiveFile: () => undefined,
   knowledgeFocus: undefined,
 });
 
@@ -64,14 +66,10 @@ function interceptedRecord(t: Translate, segments: readonly string[]) {
   if (rest.length === 0) return undefined;
   if (route === "(.)files") {
     const joined = rest.join("/");
-    const last = joined.split("/").filter(Boolean).at(-1) ?? "";
-    const name = decodeSegment(last);
     return {
       key: `file:${joined}`,
       contentKey: joined,
-      label: name
-        ? t("web.spaces.spacePanel.fileLabel", { name: `\u2068${name}\u2069` })
-        : t("web.spaces.spacePanel.fileFallback"),
+      label: t("web.spaces.spacePanel.fileFallback"),
       kept: undefined,
     };
   }
@@ -106,30 +104,18 @@ export function SpacePanel({
   const activeFilePath = active?.key.startsWith("file:")
     ? decodedFilePath(active.contentKey)
     : undefined;
-  const activeFileKey =
-    activeFilePath !== undefined ? `file:${activeFilePath}` : undefined;
-  const [reportedFile, setReportedFile] = useState<{
-    key: string;
-    id: string;
-  }>();
-  const activeFileId =
-    activeFileKey && reportedFile?.key === activeFileKey
-      ? reportedFile.id
-      : undefined;
-  const reportActiveFileId = useCallback(
-    (id: string | undefined) => {
-      if (!activeFileKey) return;
-      setReportedFile((prev) =>
-        id === undefined
-          ? prev?.key === activeFileKey
-            ? undefined
-            : prev
-          : prev?.key === activeFileKey && prev.id === id
-            ? prev
-            : { key: activeFileKey, id },
-      );
+  const [reportedFile, setReportedFile] = useState<
+    PanelFile & { path: string }
+  >();
+  const activeFile =
+    reportedFile?.path === activeFilePath ? reportedFile : undefined;
+  const reportActiveFile = useCallback(
+    (file: PanelFile) => {
+      if (activeFilePath !== undefined) {
+        setReportedFile({ ...file, path: activeFilePath });
+      }
     },
-    [activeFileKey],
+    [activeFilePath],
   );
   const knowledgeFocusRef = useRef<KnowledgeFocusRequest | undefined>(
     undefined,
@@ -161,15 +147,21 @@ export function SpacePanel({
           setKeptRecord(undefined);
         },
         panelOpen,
-        activeFileId,
+        activeFileId: activeFile?.id,
         activeFilePath,
-        reportActiveFileId,
+        reportActiveFile,
         knowledgeFocus,
       }}
     >
       <SidePanel
         pinned
-        label={active?.label ?? t("web.spaces.spacePanel.recordFallback")}
+        label={
+          activeFile
+            ? t("web.spaces.spacePanel.fileLabel", {
+                name: `\u2068${activeFile.title}\u2069`,
+              })
+            : (active?.label ?? t("web.spaces.spacePanel.recordFallback"))
+        }
         open={panelOpen}
         onOpenChange={() => {
           // A second press before the panel closes would go back past the page behind it.
