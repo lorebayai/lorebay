@@ -26,6 +26,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { leaveBackStep, useBackStep } from "../../../../shell/back-step";
 import { HoldMove, RegisterLeaveGuard } from "../../../../shell/hold-move";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
@@ -546,10 +547,9 @@ export function PersonalContextPanel({
   const holdMove = useContext(HoldMove);
   const registerLeaveGuard = useContext(RegisterLeaveGuard);
   const [draftDirty, setDraftDirty] = useState(false);
-  const [pendingLeave, setPendingLeave] = useState<{
-    href: string;
-    proceed: () => void;
-  }>();
+  const [pendingLeave, setPendingLeave] = useState<
+    { kind: "back" } | { kind: "navigate"; href: string; proceed: () => void }
+  >();
   const skipUnloadRef = useRef(false);
   const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
   const reportDirty = useCallback((dirty: boolean) => {
@@ -573,7 +573,7 @@ export function PersonalContextPanel({
   useEffect(() => {
     if (!draftDirty) return;
     const release = registerLeaveGuard((href, proceed) => {
-      setPendingLeave({ href, proceed });
+      setPendingLeave({ kind: "navigate", href, proceed });
       return true;
     });
     leaveGuardReleaseRef.current = release;
@@ -584,6 +584,10 @@ export function PersonalContextPanel({
       }
     };
   }, [draftDirty, registerLeaveGuard]);
+  useBackStep(draftDirty, true, () => {
+    setPendingLeave({ kind: "back" });
+    return true;
+  });
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
@@ -622,6 +626,7 @@ export function PersonalContextPanel({
       open={lifecycle.open}
       onOpenChange={(open) => {
         if (!open) {
+          void leaveBackStep();
           end();
           onClose();
         }
@@ -835,9 +840,12 @@ export function PersonalContextPanel({
             leaveGuardReleaseRef.current = undefined;
             skipUnloadRef.current = true;
             setDraftDirty(false);
-            end();
-            onClose();
-            leave.proceed();
+            void leaveBackStep().then(() => {
+              end();
+              onClose();
+              if (leave.kind === "navigate") leave.proceed();
+              else window.history.back();
+            });
           }}
         />
       )}

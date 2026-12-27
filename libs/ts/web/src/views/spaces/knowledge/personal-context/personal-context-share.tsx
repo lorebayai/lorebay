@@ -127,10 +127,7 @@ export function ShareStep({
     wasChanged.current = changed;
   }, [changed]);
 
-  const dirty =
-    range !== null ||
-    path !== (initial?.path ?? "") ||
-    summary !== (initial?.summary ?? "");
+  const dirty = range !== null || hasText(path) || hasText(summary);
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
