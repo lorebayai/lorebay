@@ -232,7 +232,7 @@ async fn archives(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn read_request_names_space_as_renamed_when_archive_is_pending() {
+async fn change_space_rewrites_archive_approval_when_one_is_pending() {
     with_postgres(async |fixture| renames_archive(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| renames_archive(fixture).await.unwrap()).await;
 }
@@ -246,17 +246,24 @@ async fn renames_archive(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |w| change_space(w, &person, SPACE, changes).await)
         .await?;
-    let id = asked.request.details.id;
-    assert_eq!(asked_action(fixture, &id).await?, "Archive Crew");
-    let person = browser(&fixture.person);
-    assert_resolved(&approve(&fixture.state, &person, &id).await?);
-    assert_eq!(asked_action(fixture, &id).await?, "Archive Crew");
+
+    assert_eq!(found(fixture, "Crew").await?, 1);
+    assert_eq!(found(fixture, "Team").await?, 0);
+    let approved = approve(&fixture.state, &person, &asked.request.details.id).await?;
+    let ApproveRequestOutcome::Done(decided) = approved else {
+        panic!("{approved:?}");
+    };
+    let words = serde_json::to_value(&decided.request.details.words)?;
+    assert_eq!(words["action"], "Archive Crew");
     Ok(())
 }
 
-async fn asked_action(fixture: &Fixture, id: &str) -> anyhow::Result<Value> {
-    let read = request(fixture, id).await?;
-    Ok(serde_json::to_value(&read.details.words)?["action"].clone())
+async fn found(fixture: &Fixture, keyword: &str) -> anyhow::Result<usize> {
+    let filters = PersonRequestFilters::new(None, Some(keyword.into()))?;
+    let page = PageOptions::new(None, None, PageSizes::default())?;
+    let listed =
+        list_person_requests(&fixture.state, &fixture.person, SPACE, page, filters).await?;
+    Ok(listed.items.len())
 }
 
 #[tokio::test]

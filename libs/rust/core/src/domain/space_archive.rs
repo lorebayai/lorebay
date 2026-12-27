@@ -2,7 +2,7 @@ use chrono::DateTime;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -10,16 +10,18 @@ use uuid::Uuid;
 
 use super::agent_departure::SpaceDeparture;
 use super::control_operations::{
-    ControlOperation, NoArguments, ResolveAsk, ResolvedAsk, Verdict, parse, row_space,
+    ControlOperation, NoArguments, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space, parse,
+    row_space,
 };
 use super::person_request_input::PersonRequestError;
 use super::request_ask::ApprovalValue;
+use super::request_routing::lock_control_caller;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, check_space_membership,
 };
 use super::spaces::{Space, SpaceError, build_space, person_for};
 use super::stored::{require_stored_id, stored_time};
-use crate::entity::space_person_request;
+use crate::entity::{space, space_person_request};
 use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{MemberRepository, PersonRequestRepository, SpaceRepository};
@@ -177,6 +179,15 @@ impl ControlOperation for ArchiveControl {
         resolve_archive(write, ask).boxed()
     }
 
+    fn lock<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        observed: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        lock_archive(write, caller, observed).boxed()
+    }
+
     fn rights<'a>(
         &'a self,
         write: &'a Write<'_>,
@@ -214,8 +225,23 @@ impl ControlOperation for ArchiveControl {
     }
 }
 
-/// What an archive Approval asks, under the space's name at the time of reading.
-pub(super) fn archive_prompt(space: &str) -> String {
+/// Makes pending archive Approvals name the space as now, for reads, search and email alike.
+pub(super) async fn rename_pending_archives(
+    write: &Write<'_>,
+    space: &space::Model,
+) -> Result<(), DbErr> {
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    for request in requests.pending_archives(space.id).await? {
+        let mut renamed = request.into_active_model();
+        renamed.prompt = Set(Some(archive_prompt(&space.name)));
+        requests.update(renamed).await?;
+    }
+    Ok(())
+}
+
+fn archive_prompt(space: &str) -> String {
     message!(
         messages,
         "request-archive-prompt",
@@ -248,6 +274,16 @@ async fn refuse_other_than_owner(
         return Err(owner_required(found.space.name));
     }
     Ok(())
+}
+
+/// Takes no departure rows: under the exclusive tenant lock the one pass after deciding is enough.
+async fn lock_archive(
+    write: &Write<'_>,
+    caller: &Caller,
+    observed: &space_person_request::Model,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    lock_control_caller(write, caller).await?;
+    lock_request_and_space(write, row_space(observed)?, observed.id).await
 }
 
 async fn resolve_archive(
@@ -312,14 +348,6 @@ async fn approve_archive(
         &[SpaceRole::Owner],
     )
     .await?;
-    // The record keeps the name its person approved, which a rename may have changed since the ask.
-    let mut approved = row.clone().into_active_model();
-    approved.prompt = Set(Some(archive_prompt(&authorized.space.name)));
-    PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(approved)
-        .await?;
     let plan = SpaceDeparture::read(write.transaction(), space)
         .await
         .map_err(anyhow::Error::from)?;

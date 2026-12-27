@@ -31,10 +31,9 @@ use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_prop
 use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
-use super::space_archive::archive_prompt;
 use super::space_hold::EffectivePick;
 use super::space_state::HeldRequest;
-use super::spaces::{SpaceIdentity, SpaceVisibility};
+use super::spaces::SpaceIdentity;
 use super::task_verdicts::{
     TaskVerdict, VerdictRelayContext, readable_duplicates, verdict_from_row,
 };
@@ -762,8 +761,8 @@ pub(super) async fn project_requests_at(
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
-    let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows, mode).await?;
-    let private = held_private_spaces(handle, &spaces).await?;
+    let ((spaces, private), roles, tasks, attached) =
+        projection_context(handle, caller, rows, mode).await?;
     let goals = request_goals(handle, rows).await?;
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
@@ -2226,27 +2225,9 @@ impl RequestProjection<'_> {
                 }
                 return request_words(row);
             }
-            "approval"
-                if row.status == "pending" && row.operation.as_deref() == Some("archive_space") =>
-            {
-                return self.archive_words(row);
-            }
             _ => return request_words(row),
         };
         Ok(Some(words))
-    }
-
-    /// A pending archive names the space as it is called now; its counts stay as asked.
-    fn archive_words(
-        &self,
-        row: &space_person_request::Model,
-    ) -> Result<Option<RequestWords>, PersonRequestError> {
-        let mut words = request_words(row)?;
-        let space = row.space_id.and_then(|id| self.spaces.get(&id));
-        if let (Some(RequestWords::Approval(approval)), Some(space)) = (&mut words, space) {
-            approval.action = archive_prompt(&space.name);
-        }
-        Ok(words)
     }
 
     fn join_approval_words(
@@ -2495,7 +2476,7 @@ fn request_cursor(
 }
 
 type ProjectionContext = (
-    HashMap<Uuid, SpaceIdentity>,
+    (HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>),
     HashMap<Uuid, Option<SpaceRole>>,
     HashMap<Uuid, space_task::Model>,
     HashMap<Uuid, Vec<Uuid>>,
@@ -2554,7 +2535,7 @@ async fn projection_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let spaces = load_projection_spaces(handle, caller, rows, &space_ids, mode).await?;
+    let (spaces, private) = load_projection_spaces(handle, caller, rows, &space_ids, mode).await?;
     let roles = match caller {
         Some(caller)
             if !caller.is_agent()
@@ -2567,7 +2548,7 @@ async fn projection_context(
         _ => space_ids.iter().map(|id| (*id, None)).collect(),
     };
     let tasks = request_tasks(handle, rows).await?;
-    Ok((spaces, roles, tasks, attached))
+    Ok(((spaces, private), roles, tasks, attached))
 }
 
 async fn load_projection_spaces(
@@ -2576,9 +2557,9 @@ async fn load_projection_spaces(
     rows: &[space_person_request::Model],
     space_ids: &[Uuid],
     mode: RequestProjectionMode<'_>,
-) -> Result<HashMap<Uuid, SpaceIdentity>, PersonRequestError> {
+) -> Result<(HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>), PersonRequestError> {
     let Some(row) = rows.first() else {
-        return Ok(HashMap::new());
+        return Ok(Default::default());
     };
     let repo = SpaceRepository::builder()
         .connection(handle.transaction())
@@ -2586,7 +2567,7 @@ async fn load_projection_spaces(
     let tenant = row.tenant_id.to_string();
     if matches!(mode, RequestProjectionMode::ActiveAgentSummary) {
         let Some(agent) = caller.and_then(|c| c.agent.as_ref().map(|a| (c, a))) else {
-            return Ok(HashMap::new());
+            return Ok(Default::default());
         };
         let pair = (
             require_stored_id(agent.0.person_id())?,
@@ -2596,35 +2577,13 @@ async fn load_projection_spaces(
             .identities_for_active_agent(&tenant, space_ids, pair, handle.catalogs())
             .await?);
     }
-    let spaces = repo
-        .identities(&tenant, space_ids, handle.catalogs())
+    let (spaces, private) = repo
+        .identities_with_private(&tenant, space_ids, handle.catalogs())
         .await?;
     if spaces.len() != space_ids.len() {
         return Err(anyhow::anyhow!("Space has no current identity").into());
     }
-    Ok(spaces)
-}
-
-/// The held spaces that are Private, the only ones a hold lets an ask open.
-async fn held_private_spaces(
-    handle: OperationHandle<'_>,
-    spaces: &HashMap<Uuid, SpaceIdentity>,
-) -> Result<HashSet<Uuid>, PersonRequestError> {
-    let held = spaces
-        .iter()
-        .filter(|(_, space)| space.hold.is_some())
-        .map(|(id, _)| id.to_string())
-        .collect();
-    let rows = SpaceRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .live_by_ids(held)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .filter(|row| row.visibility.as_deref() == Some(SpaceVisibility::Private.as_str()))
-        .map(|row| row.id)
-        .collect())
+    Ok((spaces, private))
 }
 
 async fn space_roles(

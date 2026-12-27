@@ -27,6 +27,7 @@ use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
     check_space, check_space_membership, roles_in_spaces, tenant_space,
 };
+use super::space_archive::rename_pending_archives;
 use super::space_slug::{checked_slug, claim_new_space_slug, free_space_slug, rename_space_slug};
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::storage_totals::{live_scope, live_space};
@@ -1357,6 +1358,10 @@ async fn lock_space_for_change(
     changes: &SpaceChanges,
 ) -> Result<AuthorizedSpace, SpaceError> {
     let access_setting = changes.joining_role.is_some() || changes.adders.is_some();
+    // A rename rewrites pending archive Approvals, so it waits out their asks and decisions.
+    if changes.name.is_some() {
+        lock_tenant_for_space_state(write.transaction(), &caller.tenant_id).await?;
+    }
     let authorized = if changes.visibility.is_some() || access_setting {
         lock_tenant_for_space_state(write.transaction(), &caller.tenant_id).await?;
         let authorized =
@@ -1476,6 +1481,9 @@ async fn persist_space_change(
             now,
         )
         .await?;
+    }
+    if space.name != locked.space.name {
+        rename_pending_archives(write, &space).await?;
     }
     write.record_metadata(
         WriteOperation::ChangeSpace,
