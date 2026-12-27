@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
+use lorebay_types::shown_characters;
 use reqwest::header::CONTENT_DISPOSITION;
 use reqwest::{Method, Response};
 use serde_json::Value;
@@ -822,7 +823,10 @@ fn plain_name(value: &str) -> Option<String> {
 
 fn safe_name(value: String) -> Option<String> {
     let name = value.rsplit(['/', '\\']).next()?;
-    if matches!(name, "" | "." | "..") || name.chars().any(char::is_control) {
+    if matches!(name, "" | "." | "..")
+        || name.chars().any(char::is_control)
+        || shown_characters(name.chars()) != name
+    {
         return None;
     }
     Some(name.to_owned())
@@ -833,4 +837,19 @@ fn invalid_download() -> Failure {
         CLI_CONNECTION,
         "The server returned an invalid file download.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_name;
+
+    #[test]
+    fn safe_name_rejects_hidden_characters() {
+        assert_eq!(safe_name("a\u{202e}fdp.txt".to_owned()), None);
+        assert_eq!(safe_name("a\u{200b}b.txt".to_owned()), None);
+        assert_eq!(
+            safe_name("تقرير.pdf".to_owned()).as_deref(),
+            Some("تقرير.pdf")
+        );
+    }
 }

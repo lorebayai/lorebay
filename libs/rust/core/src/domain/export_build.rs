@@ -22,6 +22,7 @@ use lorebay_storage::{
     lock_scope_for_publish, matching_tombstone_up_to, non_removal_tombstones, queue_erased_bytes,
     record_bytes, seal_part, sealed_len, take_bytes,
 };
+use lorebay_types::shown_characters;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
@@ -1247,7 +1248,12 @@ impl ExportWriter<'_> {
         let mut item = manifest_item(
             file.parent.id,
             format_key(KeyKind::File, file.parent.number),
-            file.parent.file_name.clone().unwrap_or(name),
+            file.parent
+                .file_name
+                .as_deref()
+                .map(|raw| shown_characters(raw.chars()))
+                .filter(|clean| !matches!(clean.trim(), "" | "." | ".."))
+                .unwrap_or_else(|| name.clone()),
         );
         item.path = path;
         Ok(Some(item))
@@ -2142,24 +2148,33 @@ impl Paths {
 }
 
 fn safe_segment(segment: &str) -> String {
-    let segment = segment.trim_start_matches('.');
-    let segment: String = segment
-        .chars()
-        .map(|ch| {
-            if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
-                '-'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let segment = truncate_segment(&segment, 200);
+    let segment = shown_characters(segment.chars().map(|ch| {
+        if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
+            '-'
+        } else {
+            ch
+        }
+    }));
+    let segment = truncate_segment(segment.trim_start_matches('.'), 200);
+    let segment = shown_characters(segment.chars());
     if segment.is_empty() {
         return "_".to_owned();
     }
-    segment.to_owned()
+    segment
 }
 
 fn truncate_segment(segment: &str, bytes: usize) -> &str {
     &segment[..segment.floor_char_boundary(bytes)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_segment;
+
+    #[test]
+    fn safe_segment_removes_hidden_characters_before_trimming_dots() {
+        assert_eq!(safe_segment("a\u{202e}\u{200b}fdp.txt"), "afdp.txt");
+        assert_eq!(safe_segment("\u{202e}..foo"), "foo");
+        assert_eq!(safe_segment("\u{202e}.."), "_");
+    }
 }
