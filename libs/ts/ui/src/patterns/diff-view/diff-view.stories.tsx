@@ -437,6 +437,15 @@ export const ChangedFence: Story = {
   },
 };
 
+export const AddedFence: Story = {
+  ...reviewBody("", reviewTextExamples.codeBefore),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("region", { name: "Markdown source" }),
+    ).toHaveTextContent("python");
+  },
+};
+
 export const RightToLeftSource: Story = {
   ...reviewBody("", reviewTextExamples.reference),
   globals: { direction: "rtl" },
@@ -452,9 +461,13 @@ export const RightToLeftSource: Story = {
 };
 
 export const WideTable: Story = {
-  ...reviewBody("", wideTable),
+  ...reviewBody(wideTable.before, wideTable.after),
   play: async ({ canvas, canvasElement }) => {
-    await expect(canvas.getByRole("table")).toBeVisible();
+    const last = canvas.getAllByRole("cell").at(-1);
+    await expect(last && getComputedStyle(last).display).toBe("block");
+    await expect(last?.querySelector("ins")).toHaveTextContent(
+      wideTable.approval,
+    );
     await expectFits(
       canvasElement.querySelector("[data-prose]") ?? canvasElement,
     );

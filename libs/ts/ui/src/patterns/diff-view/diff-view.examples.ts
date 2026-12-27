@@ -109,12 +109,12 @@ export const reviewTextExamples = {
   comment: "<!-- Finance reviews this at month end. -->",
   instruction: "Check the status of the refund.",
   reference: `[Refund handbook]: ${reviewAddresses.reference}`,
-  codeBefore: "```\nrefund = pending\n```",
+  codeBefore: "```python\nrefund = pending\n```",
   codeAfter: "```python\nrefund = posted\u200E\n``` keep backups",
   order: `#${"4821".repeat(20)}`,
 };
 
-export const wideTable = [
+const pendingTable = [
   tableRow(
     Array.from(
       { length: 37 },
@@ -123,8 +123,13 @@ export const wideTable = [
   ),
   tableRow(Array.from({ length: 40 }, () => "---")),
   tableRow(
-    Array.from({ length: 39 }, () => "Pending").concat(
-      "Finance approved the final order.",
-    ),
+    Array.from({ length: 39 }, () => "Pending").concat("Awaiting approval."),
   ),
 ].join("\n");
+
+const approval = "Finance approved the final order";
+export const wideTable = {
+  before: pendingTable,
+  after: pendingTable.replace("Awaiting approval", approval),
+  approval,
+};
