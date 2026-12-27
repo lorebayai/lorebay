@@ -4,6 +4,130 @@ use crate::requests::person_requests::helpers::body;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
 #[tokio::test]
+async fn pending_achievement_is_decided_after_surface_turns_off() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["achievement_requests"] = json!(false);
+    })
+    .await;
+    body(
+        request(&server, &person, Method::POST, &findings, pass).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let path = format!("{GOALS}/G-1/confirm");
+    let headers = ("127.0.0.1", None, Some("step-up"));
+    let preview = assert_problem(
+        web_post_with(&server, &web, &path, headers, json!({})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    body(
+        web_post_with(
+            &server,
+            &web,
+            &path,
+            headers,
+            json!({"revision":preview["preview"][0]["revision"],"confirm":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(goal["state"], "achieved");
+    assert!(goal["confirmation"].is_null(), "{goal}");
+    let waiting = list_page(
+        &server,
+        &person,
+        "/v1/namespaces/team/requests",
+        &[("view", "waiting")],
+    )
+    .await;
+    assert_eq!(waiting["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_confirmation_supersedes_answered_request_after_surface_turns_off() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let path = format!("{GOALS}/G-1/not-yet");
+    let headers = ("127.0.0.1", None, Some("step-up"));
+    body(
+        web_post_with(
+            &server,
+            &web,
+            &path,
+            headers,
+            json!({"reason":"First review"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["achievement_requests"] = json!(false);
+    })
+    .await;
+    body(
+        request(&server, &person, Method::POST, &findings, pass).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert!(goal["confirmation"]["label"].is_string(), "{goal}");
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    body(
+        web_post_with(
+            &server,
+            &web,
+            &path,
+            headers,
+            json!({"reason":"Second review"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(goal["confirmation"]["not_yet"]["reason"], "Second review");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn answering_achievement_after_surface_turns_on_clears_goal_wait() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    claim_pass(&server, &person, &agent).await;
+    let directory = server.stop().await;
+    let server = Server::restart(directory).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    body(
+        web_post_with(
+            &server,
+            &web,
+            &format!("{GOALS}/G-1/not-yet"),
+            ("127.0.0.1", None, Some("step-up")),
+            json!({"reason":"Review again"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let waiting = list_page(&server, &person, GOALS, &[("view", "waiting")]).await;
+    assert_eq!(waiting["items"], json!([]), "{waiting}");
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(goal["confirmation"]["not_yet"]["reason"], "Review again");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn owner_confirms_on_the_goal_link_without_a_request() {
     let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;

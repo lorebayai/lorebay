@@ -236,7 +236,7 @@ async fn record_not_yet(
             (relay, from_step_up_page),
         )
         .await?;
-        None
+        ctx.columns.as_ref().map(|columns| columns.apply(ctx.goal))
     } else {
         let columns = ConfirmationColumns {
             state: Some("not_yet".into()),
@@ -794,15 +794,10 @@ async fn resolve_goal_request<'a>(
     goal: &'a mut space_goal::Model,
     (reference, answer): (Option<&str>, Answer<'_>),
 ) -> Result<ConfirmContext<'a>, GoalError> {
-    if reference.is_none()
-        && !write
-            .state()
-            .settings()
-            .released
-            .contains(ACHIEVEMENT_REQUESTS_SURFACE)
-    {
-        return resolve_goal_wait(write, caller, space, goal).await;
-    }
+    let Some(reference) = reference else {
+        require_confirmable(goal)?;
+        return open_achievement(write, (caller, space), goal).await;
+    };
     let context = |goal: &'a space_goal::Model, request, reopened, repeated| ConfirmContext {
         space,
         goal,
@@ -810,11 +805,6 @@ async fn resolve_goal_request<'a>(
         columns: None,
         reopened,
         repeated,
-    };
-    let Some(reference) = reference else {
-        require_confirmable(goal)?;
-        let (request, opened) = open_achievement(write, (caller, space), goal).await?;
-        return Ok(context(goal, request, opened, false));
     };
     let mut row = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -940,22 +930,46 @@ async fn decided(
     Ok(GoalError::RequestDecided(detail))
 }
 
-/// The goal's open Achievement request, opening or reopening one when ready.
-async fn open_achievement(
+/// An open Achievement request remains authoritative even after its surface turns off.
+async fn open_achievement<'a>(
     write: &mut Write<'_>,
-    (caller, space): (&Caller, &AuthorizedSpace),
-    goal: &space_goal::Model,
-) -> Result<(space_person_request::Model, bool), GoalError> {
-    if let Some((row, reopened)) = pending_achievement(write, goal).await? {
-        return Ok((row, reopened));
+    (caller, space): (&Caller, &'a AuthorizedSpace),
+    goal: &'a mut space_goal::Model,
+) -> Result<ConfirmContext<'a>, GoalError> {
+    if let Some((request, reopened)) = pending_achievement(write, goal).await? {
+        return Ok(ConfirmContext {
+            space,
+            goal,
+            request: Some(request),
+            columns: goal
+                .confirmation_state
+                .is_some()
+                .then(ConfirmationColumns::default),
+            reopened,
+            repeated: false,
+        });
+    }
+    if !write
+        .state()
+        .settings()
+        .released
+        .contains(ACHIEVEMENT_REQUESTS_SURFACE)
+    {
+        return resolve_goal_wait(write, caller, space, goal).await;
     }
     // Checks can pass with no request open: an archive withdrew it, or none was released yet.
-    if confirmation::sync(write, (caller, space), goal, Touched::Nothing)
-        .await?
-        .waiting
+    let synced = confirmation::sync(write, (caller, space), goal, Touched::Nothing).await?;
+    if synced.waiting
         && let Some((row, _)) = pending_achievement(write, goal).await?
     {
-        return Ok((row, true));
+        return Ok(ConfirmContext {
+            space,
+            goal,
+            request: Some(row),
+            columns: synced.columns,
+            reopened: true,
+            repeated: false,
+        });
     }
     Err(not_ready(write, space, goal).await?)
 }

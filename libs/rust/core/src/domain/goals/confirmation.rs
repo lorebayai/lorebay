@@ -364,7 +364,9 @@ pub(super) fn view(
     request: Option<&space_person_request::Model>,
     (names, reader): (&Names, &str),
 ) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
-    let Some(request) = request else {
+    let Some(request) =
+        request.filter(|row| row.status == "pending" || goal.confirmation_state.is_none())
+    else {
         return goal_view(goal, names, reader);
     };
     let owner = words::person(names, goal.owner_person_id)?;
@@ -510,7 +512,7 @@ pub(super) async fn sync(
             Synced::default()
         });
     }
-    if !released {
+    if !released && open.is_none() {
         return sync_goal_wait(write, goal, &checks, touched).await;
     }
     let waiting = sync_request(write, caller, goal, (open, answered), (&checks, touched)).await?;
