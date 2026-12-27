@@ -22,6 +22,17 @@ impl<C: ConnectionTrait> GoalPeriodRepository<'_, C> {
     pub async fn update(&self, row: ActiveModel) -> Result<Model, DbErr> {
         row.update(self.connection).await
     }
+    pub async fn update_many(&self, ids: &[Uuid], changes: ActiveModel) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .set(changes)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
     pub async fn for_goals(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());

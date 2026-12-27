@@ -273,11 +273,10 @@ pub(super) async fn end(
     ending: &super::finish::Ending,
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, GoalError> {
-    let periods = GoalPeriodRepository::builder()
+    let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
-        .build()
-        .for_goals(&[row.id])
-        .await?;
+        .build();
+    let periods = repo.for_goals(&[row.id]).await?;
     let returned_reason = matches!(ending, super::finish::Ending::ReturnedToProposed).then(|| {
         message!(
             messages,
@@ -287,28 +286,38 @@ pub(super) async fn end(
         .english()
     });
     // Several grace windows can still be open after an outage; the goal ends them together.
-    for period in &periods {
-        if (returned_reason.is_none() && period.outcome.is_some())
-            || (returned_reason.is_some() && period.health_reason.is_some())
-        {
-            continue;
-        }
-        let mut active = period.clone().into_active_model();
-        if period.outcome.is_none() {
-            active.outcome = Set(Some("ended".to_owned()));
-            active.ended_at = Set(Some(now.fixed_offset()));
-        }
+    let open_ids: Vec<_> = periods
+        .iter()
+        .filter(|p| p.outcome.is_none() && (returned_reason.is_none() || p.health_reason.is_none()))
+        .map(|p| p.id)
+        .collect();
+    if !open_ids.is_empty() {
+        let mut active = space_goal_period::ActiveModel {
+            outcome: Set(Some("ended".to_owned())),
+            ended_at: Set(Some(now.fixed_offset())),
+            ..Default::default()
+        };
         if let Some(reason) = &returned_reason {
             active.health = Set(None);
             active.health_reason = Set(Some(reason.clone()));
         }
-        GoalPeriodRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(active)
-            .await?;
+        repo.update_many(&open_ids, active).await?;
     }
-    if returned_reason.is_some() {
+    if let Some(reason) = returned_reason {
+        let closed_uncaptured_ids: Vec<_> = periods
+            .iter()
+            .filter(|p| p.outcome.is_some() && p.health_reason.is_none())
+            .map(|p| p.id)
+            .collect();
+        repo.update_many(
+            &closed_uncaptured_ids,
+            space_goal_period::ActiveModel {
+                health: Set(None),
+                health_reason: Set(Some(reason)),
+                ..Default::default()
+            },
+        )
+        .await?;
         return Ok(None);
     }
     Ok(periods
@@ -319,26 +328,27 @@ pub(super) async fn end(
 }
 
 pub(super) async fn restore(write: &Write<'_>, row: &space_goal::Model) -> Result<(), GoalError> {
-    let periods = GoalPeriodRepository::builder()
+    let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
-        .build()
+        .build();
+    let ids: Vec<_> = repo
         .for_goals(&[row.id])
-        .await?;
-    for period in periods
+        .await?
         .into_iter()
         .filter(|p| p.outcome.as_deref() == Some("ended") && p.ended_at == row.finished_at)
-    {
-        let mut active = period.into_active_model();
-        active.outcome = Set(None);
-        active.ended_at = Set(None);
-        active.health = Set(None);
-        active.health_reason = Set(None);
-        GoalPeriodRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(active)
-            .await?;
-    }
+        .map(|p| p.id)
+        .collect();
+    repo.update_many(
+        &ids,
+        space_goal_period::ActiveModel {
+            outcome: Set(None),
+            ended_at: Set(None),
+            health: Set(None),
+            health_reason: Set(None),
+            ..Default::default()
+        },
+    )
+    .await?;
     Ok(())
 }
 
