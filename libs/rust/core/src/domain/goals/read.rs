@@ -1059,6 +1059,12 @@ pub(super) async fn render_draft(
     identities.extend(draft.identities);
     draft.identities = identities;
     let mut goal = Box::pin(render(context, row.clone(), space, None)).await?;
+    goal.health = draft_health(context, row, (&draft, &goal)).await?;
+    for check in &mut draft.checks {
+        if check.wording_version == 0 {
+            check.wording_version = row.terms_version + 1;
+        }
+    }
     let board = Board::load(
         (tx, state, Some(caller)),
         row,
@@ -1076,7 +1082,6 @@ pub(super) async fn render_draft(
     )
     .await?;
     let checks = words::checks(&draft.identities, &draft.checks, &names, &board)?;
-    goal.health = draft_health(context, row, (&draft, &goal)).await?;
     goal.title = draft.terms.title.clone();
     goal.terms = words::terms(&draft.terms, checks, &names)?;
     Ok(goal)

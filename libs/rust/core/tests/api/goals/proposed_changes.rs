@@ -768,3 +768,17 @@ async fn pursuer_relaying_decline_of_goal_change_gets_working_attribution() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false, true)).await;
+        let key = request(&propose(&r.state, &r.quill, change(1, json!({"checks":[{"check":"C-1","wording":{"parts":[{"quoted":"Partners can use the release"}]}}]}))).await);
+        let detail = serde_json::to_value(read_person_request(&r.state, &r.sam, SPACE, &key).await.unwrap()).unwrap();
+        let proposal = &detail["words"]["proposals"][0];
+        let reset = proposal["goal"]["terms"]["checks"][0]["reset"].as_str().unwrap_or("");
+        assert!(reset.contains("on version 1"), "{proposal}");
+        assert!(proposal["effects"].as_array().unwrap().iter().any(|e| e.as_str() == Some(reset)), "{proposal}");
+    })
+    .await;
+}
