@@ -423,16 +423,19 @@ const phoneStory = {
 export const Phone: Story = {
   ...phoneStory,
   render: () => <PhoneChecks checks={phoneChecks} />,
+  tags: ["rtl"],
 };
 
 export const PhoneCheckPage: Story = {
   ...phoneStory,
   render: () => <PhoneChecks checks={phoneChecks} initial="C-2" />,
+  tags: ["rtl"],
 };
 
 export const PhoneLong: Story = {
   ...phoneStory,
   render: () => <PhoneChecks checks={longChecks} />,
+  tags: ["rtl"],
 };
 
 export const PhoneRightToLeft: Story = {
@@ -448,6 +451,7 @@ export const PhoneLargeText: Story = {
       <PhoneChecks checks={phoneChecks} />
     </EnlargedText>
   ),
+  tags: ["rtl"],
 };
 
 const kindRows = [

@@ -146,6 +146,7 @@ const phone = { viewport: { value: "phone", isRotated: false } };
 export const PhoneRows: Story = {
   render: () => <PhoneGoals />,
   globals: phone,
+  tags: ["rtl"],
 };
 export const PhoneRightToLeft: Story = {
   render: () => <PhoneGoals arabic />,
@@ -158,6 +159,7 @@ export const PhoneLargeText: Story = {
     </EnlargedText>
   ),
   globals: phone,
+  tags: ["rtl"],
 };
 
 export const AggregateChecks: Story = {
