@@ -456,10 +456,16 @@ pub(super) fn person_is_party(person: Uuid, row: &person_request::Model) -> bool
     row.requested_by == person || row.waits_on == Some(person)
 }
 
-/// A private change's decision words go to its parties alone, on every read.
+/// A private change's decision and withdrawal words go to its parties alone, on every read.
 pub(super) fn withhold_change_words(row: &mut person_request::Model, party: bool) {
-    if row.details.is_some() && !party {
-        row.resolution_text = None;
+    if party || row.details.is_none() {
+        return;
+    }
+    row.resolution_text = None;
+    (row.reason, row.reason_code, row.reason_values) = (None, None, None);
+    // A server's withdrawal without its words would read as the asker's own, so it names no one.
+    if row.cause.take().is_some() {
+        row.decided_by = None;
     }
 }
 
@@ -1065,7 +1071,8 @@ pub(super) fn decided(
     if details.status == PersonRequestStatus::Pending {
         return (None, None);
     }
-    (decider, row.decided_at.map(wire_time))
+    let withheld = row.cause.is_some() && details.cause.is_none();
+    (decider.filter(|_| !withheld), row.decided_at.map(wire_time))
 }
 
 async fn submission_space(

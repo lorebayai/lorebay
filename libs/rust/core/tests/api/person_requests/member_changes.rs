@@ -155,10 +155,6 @@ async fn reads_reason(store: &StoreFixture) -> anyhow::Result<()> {
     member(fixture, "olive", SpaceRole::Owner).await?;
     let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
     decline(fixture, &fixture.person, &id, Some(DECLINE_REASON)).await?;
-    wait_for_events(&fixture.database, 1, |event| {
-        event.kind == "request.resolved"
-    })
-    .await?;
     index_feed(fixture, 2, |record| record.kind == "request").await;
     let state = fresh_state(store, Gates::default());
 
@@ -239,6 +235,45 @@ async fn export_text(
             .read_to_string(file)?;
     }
     Ok(files)
+}
+
+#[tokio::test]
+async fn withdrawal_reason_of_member_change_reaches_its_parties_alone() {
+    with_local_blob_stores(async |store| reads_withdrawal(store).await.unwrap()).await;
+}
+
+async fn reads_withdrawal(store: &StoreFixture) -> anyhow::Result<()> {
+    const GONE: &str = "The member is no longer in this space.";
+    let fixture = &store.fixture;
+    fixture.space().await;
+    contributors(fixture, &["lee"]).await?;
+    let owner = person(fixture, "olive").await?;
+    member(fixture, "olive", SpaceRole::Owner).await?;
+    let wanted = json!({"member": "lee", "role": "admin"});
+    let id = ask(fixture, "change_member", wanted).await?;
+    let confirmed = RemovalConfirmation::Confirmed;
+    remove_space_member(&fixture.state, &fixture.person, SPACE, "lee", confirmed).await?;
+    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+
+    for party in [&fixture.person, &fixture.agent] {
+        let (read, _) = read_person_request_by_id(&fixture.state, party, &id).await?;
+        assert_eq!(read.details.reason.as_deref(), Some(GONE));
+    }
+    let (read, _) = read_person_request_by_id(&fixture.state, &owner, &id).await?;
+    let details = &read.details;
+    assert_eq!((&details.reason, &details.reason_code), (&None, &None));
+    assert_eq!((&details.cause, &read.decided_by), (&None, &None));
+    let refused = decline(fixture, &owner, &id, None).await.unwrap_err();
+    let PersonRequestError::Withdrawn(detail) = refused else {
+        panic!("{refused:?}");
+    };
+    let detail = detail.english();
+    assert!(!detail.contains(GONE), "{detail}");
+    let state = fresh_state(store, Gates::default());
+    for file in export_text(store, &state, &owner, &id).await? {
+        assert!(!file.contains(GONE), "{file}");
+    }
+    Ok(())
 }
 
 #[tokio::test]

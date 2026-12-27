@@ -846,7 +846,10 @@ async fn project_parents(
                     .is_some_and(|id| projection.spaces.contains_key(&id))
         })
         .map(|row| {
-            let mut item = projection.parent(row)?;
+            let mut read = row.clone();
+            let as_reader = projection.mode.reader(projection.caller);
+            withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
+            let mut item = projection.parent(&read)?;
             let title = projection.source_task_title(row, &readable);
             if let (Some(task), Some(target)) = (&item.task, &mut item.target)
                 && target.kind == "task"
@@ -1696,8 +1699,6 @@ impl RequestProjection<'_> {
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
         let resolution_relay = self.relay(row)?;
         let reader = self.mode.reader(self.caller);
-        let mut read = row.clone();
-        withhold_change_words(&mut read, reader.is_some_and(|r| is_party(r, row)));
         let web = reader.is_some_and(|r| !r.is_agent() && r.channel == Some(ActorChannel::Web));
         let (outcome, bare, names_take_back, detail) =
             match self.resolution_verdict(row, resolution_relay.as_ref())? {
@@ -1707,7 +1708,7 @@ impl RequestProjection<'_> {
                 }
                 None => {
                     let (outcome, bare) = knowledge.map_or_else(
-                        || (decision_outcome(&read), web && own_words(&read).is_none()),
+                        || (decision_outcome(row), web && own_words(row).is_none()),
                         |(_, outcome, bare)| (outcome, bare),
                     );
                     (outcome, bare, false, None)
