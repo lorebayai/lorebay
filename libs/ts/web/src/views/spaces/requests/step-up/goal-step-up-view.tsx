@@ -101,11 +101,6 @@ export function GoalStepUpView({
                 {preview.effects.map((effect) => (
                   <p key={effect}>{effect}</p>
                 ))}
-                {preview.spend.map((line) => (
-                  <p key={line} className={css.policy}>
-                    {line}
-                  </p>
-                ))}
               </SheetBand>
               <ul className={css.checks}>
                 {preview.checks.map((check) => (
@@ -124,6 +119,15 @@ export function GoalStepUpView({
                   />
                 ))}
               </ul>
+              {!!preview.spend.length && (
+                <div>
+                  {preview.spend.map((line) => (
+                    <p key={line} className={css.policy}>
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              )}
             </>
           )}
           <SheetDetails>{opener && <p>{opener}</p>}</SheetDetails>

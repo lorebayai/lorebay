@@ -779,7 +779,11 @@ const leaf = (path: string) => segments(path).at(-1) ?? "";
 /** What approving does besides changing the text, read from the entry before and after. */
 function proposalFacts(
   { before, change: { entry }, effects, rule_change }: Proposal,
-  { around, topLevel }: { around?: { named?: boolean }; topLevel: string },
+  {
+    around,
+    sheet,
+    topLevel,
+  }: { around?: { named?: boolean }; sheet: boolean; topLevel: string },
 ): ChangeFacts {
   const facts: ChangeFacts = {
     effects,
@@ -789,7 +793,7 @@ function proposalFacts(
         ? "becomes"
         : before?.rule && !entry?.rule
           ? "stops"
-          : around && rule_change
+          : around && rule_change && (!sheet || entry?.rule)
             ? "changes"
             : undefined,
   };
@@ -934,6 +938,7 @@ export function KnowledgeProposal({
   );
   const facts = proposalFacts(proposal, {
     around,
+    sheet: Boolean(sheet),
     topLevel: topLevelText(t),
   });
   const evidence = (
@@ -1105,7 +1110,7 @@ export function KnowledgeProposal({
             surface="embedded"
             context={proposal.rule_change ? "full" : "folded"}
             header="legend"
-            headingLevel={sub === 4 ? 3 : 2}
+            headingLevel={sub === 2 ? 1 : sub === 3 ? 2 : 3}
           />
         )}
       </ChangeToDecide>

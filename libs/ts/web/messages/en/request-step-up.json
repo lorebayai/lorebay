@@ -1,5 +1,5 @@
 {
-  "titleOne": "{act, select, new {Add the {name} Rule} becomes {Make {name} a Rule} change {Change the {name} Rule} stops {Stop {name} being a Rule} other {Remove the {name} Rule}}",
+  "titleOne": "{act, select, new {Add the {name} Rule} becomes {Make {name} a Rule} change {Change the {name} Rule} edit {Change {name}} stops {Stop {name} being a Rule} other {Remove the {name} Rule}}",
   "dialog": {
     "titleMultiple": "{count, plural, one {Review Rule change} other {Review # Rule changes}}",
     "claim": "{name}’s claim",

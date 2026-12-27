@@ -19,6 +19,12 @@
   display: none;
 }
 
+/* Primary links fall under 4.5:1 on an added run's darker fill. */
+.band.band ins a {
+  color: var(--color-on-primary-subtle);
+  text-decoration-color: currentColor;
+}
+
 /* A sheet never scrolls sideways, so code and tables wrap inside the band. */
 .band.band :is(pre, code) {
   white-space: pre-wrap;

@@ -276,6 +276,12 @@
     flex: 1 0 auto;
   }
 
+  .content > [data-decision-reason] {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
   .sheetActions {
     margin-block-start: auto;
   }

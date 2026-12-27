@@ -36,4 +36,10 @@
   .change:last-child > .confirmForm {
     flex: 1 0 auto;
   }
+
+  .change:last-child > [data-decision-reason] {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
 }

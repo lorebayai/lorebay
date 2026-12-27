@@ -109,11 +109,13 @@ export function RuleStepUpView({
       ? "new"
       : !change.entry
         ? "removal"
-        : !before.rule
-          ? "becomes"
-          : change.entry.rule
+        : before.rule
+          ? change.entry.rule
             ? "change"
-            : "stops";
+            : "stops"
+          : change.entry.rule
+            ? "becomes"
+            : "edit";
     const name = change.entry?.name ?? before?.name ?? "";
     return t("web.requestStepUp.titleOne", {
       act,

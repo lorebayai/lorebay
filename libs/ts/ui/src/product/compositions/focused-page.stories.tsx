@@ -271,7 +271,9 @@ function SheetPreview({ long }: { long?: boolean }) {
         <DisclosurePanel>Opened from the command line</DisclosurePanel>
       </Disclosure>
       <DialogFooter data-ends-as-dialog="">
-        <Button size="page-action">Decline…</Button>
+        <Button variant="secondary" size="page-action">
+          Decline…
+        </Button>
         <Button variant="primary" size="page-action">
           Continue to approval
         </Button>

@@ -14,7 +14,7 @@ import {
 import { FactList } from "@lorebay/ui/fact-list";
 import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
-import { isolateValues } from "@lorebay/ui/ltr-value";
+import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId, type ReactNode } from "react";
@@ -64,11 +64,14 @@ export function TargetLink({
   showKey?: boolean;
   navigation: RouteNavigation;
 }) {
-  const format = useFormats();
   const words =
-    showKey && target.objectKey
-      ? format.list([target.objectKey, target.title], "dot")
-      : target.title;
+    showKey && target.objectKey ? (
+      <DotValues
+        values={[<LtrValue>{target.objectKey}</LtrValue>, target.title]}
+      />
+    ) : (
+      target.title
+    );
   const href = target.href;
   return href ? (
     <Link
@@ -123,10 +126,18 @@ export function Provenance({
             </span>
           ),
         })}
-        {showRequestKey && requestKey && ` · ${requestKey}`}
-        {target.space &&
-          target.space !== target.title &&
-          ` · ${target.space}`}{" "}
+        {showRequestKey && requestKey && (
+          <>
+            {" · "}
+            <LtrValue>{requestKey}</LtrValue>
+          </>
+        )}
+        {target.space && target.space !== target.title && (
+          <>
+            {" · "}
+            <bdi>{target.space}</bdi>
+          </>
+        )}{" "}
         ·{" "}
         <TargetLink
           target={target}
@@ -380,17 +391,6 @@ export function Evidence({
             {subject.preview.effects.map((effect, index) => (
               <p key={index}>{effect}</p>
             ))}
-            {!!subject.preview.spend.length && (
-              <section
-                aria-label={t("web.requestPages.stepUpView.reportedSpend")}
-              >
-                {subject.preview.spend.map((line, index) => (
-                  <p key={index} className={css.policy}>
-                    {line}
-                  </p>
-                ))}
-              </section>
-            )}
           </SheetBand>
           {why}
           <ul
@@ -414,6 +414,17 @@ export function Evidence({
               />
             ))}
           </ul>
+          {!!subject.preview.spend.length && (
+            <section
+              aria-label={t("web.requestPages.stepUpView.reportedSpend")}
+            >
+              {subject.preview.spend.map((line, index) => (
+                <p key={index} className={css.policy}>
+                  {line}
+                </p>
+              ))}
+            </section>
+          )}
           {last}
         </>
       );
