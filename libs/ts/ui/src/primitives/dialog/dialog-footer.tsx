@@ -21,7 +21,11 @@ import { partClassName } from "../../styles/part-class-name";
 import { DialogFooterLayout } from "./dialog-footer-layout";
 import styles from "./dialog.module.css";
 
-export type DialogFooterProps = PartProps<"div"> & { align?: "start" };
+export type DialogFooterProps = PartProps<"div"> & {
+  align?: "start";
+  /** Keeps the caller's order instead of moving the main action to its place. */
+  keepOrder?: boolean;
+};
 
 type ActionProps = {
   "data-dialog-submit"?: string;
@@ -68,8 +72,15 @@ function unwrapFragments(children: ReactNode): ReactNode {
   return children;
 }
 
-function arrangeActions(children: ReactNode, submitFirst: boolean): ReactNode {
-  const items = Children.toArray(unwrapFragments(children));
+// One way of keying for every order, so a change never remounts a focused button.
+function toActions(children: ReactNode) {
+  return Children.toArray(unwrapFragments(children));
+}
+
+function arrangeActions(
+  items: ReturnType<typeof toActions>,
+  submitFirst: boolean,
+) {
   const roles = items.map(actionRole);
   const targetRole = roles.includes("submit") ? "submit" : "primary";
   const submitIndex = roles.indexOf(targetRole);
@@ -95,13 +106,14 @@ export function arrangeDialogActions(
   children: ReactNode,
   submitFirst: boolean,
 ): ReactNode {
-  return arrangeActions(children, submitFirst) ?? children;
+  return arrangeActions(toActions(children), submitFirst) ?? children;
 }
 
 export function DialogFooter({
   render,
   className,
   align,
+  keepOrder,
   children,
   ...props
 }: DialogFooterProps) {
@@ -125,12 +137,13 @@ export function DialogFooter({
     }
   }, [stacked]);
   const content = typeof children === "function" ? children({}) : children;
-  const ordered = arrangeActions(content, stacked);
+  const items = toActions(content);
+  const ordered = keepOrder ? undefined : arrangeActions(items, stacked);
   const own = {
     "data-slot": "dialog-footer",
     "data-align": ordered ? undefined : align,
     className: partClassName(styles.footer, className),
-    children: ordered ?? content,
+    children: ordered ?? items,
   };
   // The measurement marker stays outside the caller's render and children.
   return (

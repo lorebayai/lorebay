@@ -263,7 +263,11 @@ export function OfferDialog({
               <OutcomeLine outcome={{ kind: "refused", message: refusal }} />
             )}
           </div>
-          <DialogFooter className={css.actions}>
+          <DialogFooter
+            className={css.actions}
+            // With Try again beside them, these are three actions, which keep their order.
+            keepOrder={people === undefined && available}
+          >
             <Button
               type="button"
               variant="secondary"
