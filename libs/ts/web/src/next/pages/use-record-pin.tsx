@@ -8,7 +8,14 @@ import {
   ToastRegion,
 } from "@lorebay/ui/toast";
 import { useRouter } from "next/navigation";
-import { useContext, useOptimistic, useState, useTransition } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
 import type { WritesClosed } from "../../api/space-settings";
 import type { RecordPinState } from "../../server/record-pin-read";
@@ -58,6 +65,12 @@ export function useRecordPin({
     record && optimisticPin?.recordId === record.id ? optimisticPin : undefined;
   const canPin =
     (space.role === "owner" || space.role === "admin") && !space.closed;
+  const canPinNow = useRef(canPin);
+  const undoKey = record && `${record.kind ?? "record"}:${record.id}`;
+  useLayoutEffect(() => {
+    canPinNow.current = canPin;
+    if (!canPin && undoKey) pinFeedback?.dismiss(undoKey);
+  }, [canPin, pinFeedback, undoKey]);
   const displayedPin: RecordPinState | undefined = activePin
     ? activePin.pinned && activePin.version === record?.version
       ? activePin
@@ -70,7 +83,7 @@ export function useRecordPin({
     intent?: "undo",
     restore?: { place?: number; version?: number; by?: string },
   ) => {
-    if (!canPin) return;
+    if (!canPinNow.current) return;
     const place =
       next && intent === "undo"
         ? restore?.place
@@ -146,7 +159,7 @@ export function useRecordPin({
       }
       if (next) {
         pinFeedback?.pinned(key, pinnedText);
-      } else {
+      } else if (canPinNow.current) {
         const undoBy =
           activePin?.pinned && activePin.recordId === target.id
             ? activePin.by

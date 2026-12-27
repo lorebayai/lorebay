@@ -213,7 +213,7 @@ export function TaskQuestionControls({
                 : undefined
             }
             onDraftChange={(text) => {
-              view.setAnswerDraft(ask.id, text);
+              view.setAnswerDraft(ask, text);
             }}
             onPick={({ option, text }) => {
               if (busy) return;
@@ -270,6 +270,32 @@ export function TaskQuestionControls({
       </div>
     </div>
   );
+}
+
+export function ReadOnlyAnswerDrafts({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  return view.readOnlyAnswerDrafts.map(({ id, title, text }) => (
+    <Field key={id} className={css.form}>
+      <FieldLabel>
+        <q dir="auto">{title}</q>
+      </FieldLabel>
+      <Textarea value={text} rows={3} readOnly />
+      <div className={css.answerReceipt}>
+        <Button variant="primary" size={view.buttonSize} disabled>
+          {t("web.tasks.taskPage.sendAnswer")}
+        </Button>
+        <Button
+          variant="ghost"
+          size={view.buttonSize}
+          onClick={() => {
+            view.discardAnswerDraft(id);
+          }}
+        >
+          {t("web.tasks.taskPage.dismiss")}
+        </Button>
+      </div>
+    </Field>
+  ));
 }
 
 export function TaskApprovalControls({

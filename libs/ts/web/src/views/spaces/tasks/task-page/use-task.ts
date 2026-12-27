@@ -496,7 +496,9 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
-  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const [answerDrafts, setAnswerDrafts] = useState<
+    Record<string, { title: string; text: string; wasReadOnly?: boolean }>
+  >({});
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
@@ -869,8 +871,37 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
+  if (
+    props.readOnly &&
+    Object.values(answerDrafts).some((draft) => !draft.wasReadOnly)
+  )
+    setAnswerDrafts(
+      Object.fromEntries(
+        Object.entries(answerDrafts).map(([id, draft]) => [
+          id,
+          { ...draft, wasReadOnly: true },
+        ]),
+      ),
+    );
+  const readOnlyAnswerDrafts = Object.entries(answerDrafts).flatMap(
+    ([id, draft]) =>
+      draft.text && draft.wasReadOnly && !openAnswerIds.includes(id)
+        ? [{ id, title: draft.title, text: draft.text }]
+        : [],
+  );
+  function discardAnswerDraft(requestId: string) {
+    setAnswerDrafts((current) =>
+      requestId in current
+        ? Object.fromEntries(
+            Object.entries(current).filter(([id]) => id !== requestId),
+          )
+        : current,
+    );
+  }
   const holdMove = useContext(HoldMove);
-  const hasDraft = openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "");
+  const hasDraft =
+    readOnlyAnswerDrafts.length > 0 ||
+    openAnswerIds.some((id) => Boolean(answerDrafts[id]?.text));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const supplementVerdicts =
     canDecideResult &&
@@ -1301,12 +1332,14 @@ export function useTask(
     requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
     requestPending,
-    answerDraft: decisionAsk ? answerDrafts[decisionAsk.id] : undefined,
-    setAnswerDraft(requestId: string, text: string) {
+    answerDraft: decisionAsk ? answerDrafts[decisionAsk.id]?.text : undefined,
+    readOnlyAnswerDrafts,
+    discardAnswerDraft,
+    setAnswerDraft(ask: Ask, text: string) {
       setAnswerDrafts((current) =>
-        current[requestId] === text
+        current[ask.id]?.text === text
           ? current
-          : { ...current, [requestId]: text },
+          : { ...current, [ask.id]: { title: ask.title, text } },
       );
     },
     requestPager: props.requestPager
@@ -1472,13 +1505,7 @@ export function useTask(
         t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         "text" in input
           ? () => {
-              setAnswerDrafts((current) =>
-                ask.id in current
-                  ? Object.fromEntries(
-                      Object.entries(current).filter(([id]) => id !== ask.id),
-                    )
-                  : current,
-              );
+              discardAnswerDraft(ask.id);
             }
           : undefined,
       );
