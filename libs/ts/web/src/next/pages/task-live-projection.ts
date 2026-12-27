@@ -435,6 +435,42 @@ function checkKey(version: number | undefined, item: string | undefined) {
   return `${String(version)}:${item ?? ""}`;
 }
 
+/** Applies tombstones from freshly loaded outline verification records to published checks. */
+function mergedVerified(
+  verified: NonNullable<TaskDetail["result"]>["verified"],
+  rows: readonly OutlineObject[],
+  testedVersion: number | undefined,
+) {
+  if (testedVersion === undefined) return verified;
+  const tombstones = new Map(
+    rows.flatMap((row) =>
+      row.kind === "verification" &&
+      row.result_version === testedVersion &&
+      row.record.evidence_tombstone
+        ? [
+            [
+              checkKey(row.result_version, row.record.key),
+              {
+                tombstone: row.record.evidence_tombstone,
+                fileKey: row.record.evidence_file_key,
+              },
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  if (tombstones.size === 0) return verified;
+  return verified.map((item) => {
+    const fresh = tombstones.get(checkKey(testedVersion, item.key));
+    if (!fresh || item.evidence_tombstone) return item;
+    return {
+      ...item,
+      evidence_file_key: item.evidence_file_key ?? fresh.fileKey,
+      evidence_tombstone: fresh.tombstone,
+    };
+  });
+}
+
 /** What each check says, by result version and item. */
 function checkTitles(
   task: TaskDetail,
@@ -800,7 +836,8 @@ export function projectLiveScene({
   const end = terminal && task.ended_at ? Date.parse(task.ended_at) : clock.now;
   const latest = index?.header?.latest_chapter;
   const latestAt = index?.chapters.find(({ number }) => number === latest)?.at;
-  const steps = [...(index?.objects ?? []), ...(open.body?.objects ?? [])]
+  const loadedRows = [...(index?.objects ?? []), ...(open.body?.objects ?? [])];
+  const steps = loadedRows
     .filter((row) => row.kind === "checkpoint")
     .find((row) => row.chapter === latest)?.record.steps;
   const verdict = standingVerdict(
@@ -841,18 +878,19 @@ export function projectLiveScene({
       ? projectTested(
           t,
           reader,
-          task.result.verified,
+          mergedVerified(task.result.verified, loadedRows, testedVersion),
           agent.name,
           clock,
           agent.harness,
         )
       : [],
     chapters,
-    files: shelfFiles(
-      index?.header?.files ?? [],
-      [...(index?.objects ?? []), ...(open.body?.objects ?? [])],
-      { task, clock, download, fileHref },
-    ),
+    files: shelfFiles(index?.header?.files ?? [], loadedRows, {
+      task,
+      clock,
+      download,
+      fileHref,
+    }),
     requests: questions(t, reader, task, waits, agent, clock, taskHref),
     children: children(t, reader, task, index, open, childHref),
     canSuggest: false,

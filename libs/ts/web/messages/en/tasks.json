@@ -231,7 +231,6 @@
     "sectionNext": "Next",
     "sectionConfidence": "Confidence",
     "decisionWithReason": "{choice} — {reason}",
-    "deliverableTombstone": "- {key} — {tombstone}",
     "deliverableLink": "- {key} {title} ({address})",
     "deliverableFile": "- {key} {title}",
     "verifiedItem": "- {key} {what} ({stateLine})",

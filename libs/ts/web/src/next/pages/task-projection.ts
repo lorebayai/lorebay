@@ -501,16 +501,8 @@ function plainLine(text: string): string {
 
 function formatDeliverable(
   t: Translate,
-  item: TaskResult["deliverables"][number],
-  clock?: TaskClock,
+  item: Exclude<TaskResult["deliverables"][number], { tombstone: string }>,
 ): string {
-  if ("tombstone" in item)
-    return t("web.tasks.taskPage.deliverableTombstone", {
-      key: item.key,
-      tombstone: plainLine(
-        clock ? fileTombstoneText(t, item, clock) : item.tombstone,
-      ),
-    });
   if (item.link)
     return t("web.tasks.taskPage.deliverableLink", {
       key: item.key,
@@ -594,11 +586,16 @@ function resultText(
   if (!result) return undefined;
   const sections: string[] = [];
   const deliverables = result.deliverables.filter(
-    (item) => !("tombstone" in item),
+    (
+      item,
+    ): item is Exclude<
+      TaskResult["deliverables"][number],
+      { tombstone: string }
+    > => !("tombstone" in item),
   );
   if (deliverables.length > 0) {
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${deliverables.map((item) => formatDeliverable(t, item, clock)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
