@@ -126,6 +126,17 @@
   background: var(--color-surface-sunken);
 }
 
+/* A decision's record holds no box inside its panel. */
+.target[data-flat] {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.closing {
+  text-align: center;
+}
+
 .amount {
   font: var(--type-headline-lg);
   font-variant-numeric: tabular-nums;

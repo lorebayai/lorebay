@@ -20,6 +20,7 @@ import { Ellipsis } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import type { Request } from "../request";
+import { ActionRow } from "../waiting-on-you/action-row";
 import css from "./hand-off-view.module.css";
 
 export type ManagementMode = "menu" | "hand-off" | "answer-later";
@@ -310,7 +311,7 @@ export function RequestManagementForm({
     <>
       <Button
         variant="primary"
-        size={reassign ? "page-action" : undefined}
+        size="page-action"
         type="submit"
         form={id}
         disabled={
@@ -327,12 +328,7 @@ export function RequestManagementForm({
             : label
           : t("web.requestPages.handOff.answerBy", { day: dayLabel })}
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size={reassign ? "page-action" : undefined}
-        onClick={cancel}
-      >
+      <Button type="button" variant="ghost" size="page-action" onClick={cancel}>
         {t("web.requestPages.handOff.cancel")}
       </Button>
     </>
@@ -426,11 +422,7 @@ export function RequestManagementForm({
           </p>
         </>
       )}
-      {!reassign && (
-        <div className={css.formActions} data-phone={phone || undefined}>
-          {buttons}
-        </div>
-      )}
+      {!reassign && <ActionRow>{buttons}</ActionRow>}
     </form>
   );
   if (!reassign) return fields;

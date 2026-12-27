@@ -1633,6 +1633,7 @@ export function SelectedReview({
   knowledge,
   knowledgeSuspended,
   headShown,
+  sheet,
 }: {
   request: Request;
   navigation: RouteNavigation;
@@ -1641,18 +1642,38 @@ export function SelectedReview({
   knowledgeSuspended?: boolean;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
+  /** Bands what is decided on the request's sheet, with its why after the band. */
+  sheet?: { why?: ReactNode };
 }) {
   const review = request.review;
   const context = { navigation, spaceId: request.target.spaceId };
   if (request.reviewError)
-    return <Notice tone="warning">{request.reviewError}</Notice>;
-  if (!review) return null;
+    return (
+      <>
+        {sheet?.why}
+        <Notice tone="warning">{request.reviewError}</Notice>
+      </>
+    );
+  if (!review) return sheet?.why;
   switch (review.kind) {
     case "result":
-      return <ResultReview {...context} phone={phone} review={review} />;
+      return (
+        <ResultReview
+          {...context}
+          phone={phone}
+          review={review}
+          sheet={sheet}
+        />
+      );
     case "goal":
+      return <GoalProposal review={review} sheet={sheet} />;
     case "goal-terms":
-      return <GoalProposal review={review} />;
+      return (
+        <>
+          {sheet?.why}
+          <GoalProposal review={review} />
+        </>
+      );
     case "knowledge": {
       const decidable = review.proposals
         .filter(
@@ -1662,7 +1683,7 @@ export function SelectedReview({
         )
         .map(({ id }) => id)
         .join();
-      return review.proposals.map((proposal) => (
+      const proposals = review.proposals.map((proposal) => (
         <KnowledgeProposal
           key={`${proposal.id}:${proposal.change.hash}`}
           {...context}
@@ -1681,6 +1702,12 @@ export function SelectedReview({
           suspended={knowledgeSuspended}
         />
       ));
+      return (
+        <>
+          {sheet?.why}
+          {proposals}
+        </>
+      );
     }
   }
 }
