@@ -266,6 +266,7 @@ mod bot_checks;
 mod cli_steps;
 mod confirmation_links;
 mod device_sign_in;
+mod email_changes;
 mod openapi;
 pub(crate) mod people;
 mod person_sign_in;
@@ -313,6 +314,15 @@ where
     S: Clone + Send + Sync + 'static,
 {
     post(recovery_links::create)
+}
+
+/// Confirms a local email change signed out on the Internal listener, behind Profile.
+pub fn confirm_email_change_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(email_changes::confirm)
 }
 
 /// Internal requests for a new sign-up confirmation link.
