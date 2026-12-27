@@ -362,7 +362,38 @@
 .header[data-task-header][data-outlined]:not([data-phone]) .byline {
   min-block-size: var(--space-lg);
 }
-.header[data-task-header]:not([data-phone]) .pursuit summary {
+.taskDetailsTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.taskDetailsTrigger:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+.taskDetailsContent {
+  gap: var(--space-sm);
+  font: var(--type-body-sm);
+}
+.taskDetailsContent[data-presentation="popover"] {
+  --popover-width: max-content;
+  max-inline-size: min(25rem, var(--available-width));
+}
+.taskDetailsContent p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  margin: 0;
+}
+.header[data-task-header]:not([data-phone]) .taskDetailsTrigger {
   min-block-size: 32px;
 }
 .header[data-task-header][data-phone] .titleRow h1 {
@@ -386,23 +417,12 @@
   align-items: center;
   gap: 0 var(--space-sm);
 }
-.header[data-task-header][data-phone] .pursuit {
-  position: static;
-}
-.header[data-task-header][data-phone] .pursuit summary {
+.header[data-task-header][data-phone] .taskDetailsTrigger {
   justify-content: start;
   border: 0;
   padding-inline: 0;
   background: transparent;
   min-block-size: var(--space-target-touch);
-}
-.header[data-task-header][data-phone] .pursuitBody {
-  inset-inline: auto 0;
-  inline-size: min(18rem, 100%);
-  max-inline-size: none;
-}
-.header[data-task-header][data-phone] .pursuitBody p {
-  flex-wrap: wrap;
 }
 
 .titleRow:has(> .viewTools[data-pin]) {

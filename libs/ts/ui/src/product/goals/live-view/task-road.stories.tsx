@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { useLayoutEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "../../../primitives/button";
@@ -316,6 +317,35 @@ export const Arrivals: Story = { args: { checkpoints: 12, arrivals: 3 } };
 export const ChildTasks: Story = { args: { children: true } };
 export const Outline: Story = { args: { outline: true } };
 export const Waiting: Story = { args: { view: "waiting" } };
+export const TaskDetailsDismiss: Story = {
+  args: { view: "waiting" },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const trigger = await page.findByRole("button", { name: "Task details" });
+    await userEvent.click(trigger);
+    const dialog = await page.findByRole("dialog", { name: "Task details" });
+    await waitFor(() => expect(dialog).toBeVisible());
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        page.queryByRole("dialog", { name: "Task details" }),
+      ).not.toBeInTheDocument(),
+    );
+    await expect(trigger).toHaveFocus();
+    await userEvent.click(trigger);
+    await waitFor(async () =>
+      expect(
+        await page.findByRole("dialog", { name: "Task details" }),
+      ).toBeVisible(),
+    );
+    await userEvent.click(page.getByRole("heading", { level: 1 }));
+    await waitFor(() =>
+      expect(
+        page.queryByRole("dialog", { name: "Task details" }),
+      ).not.toBeInTheDocument(),
+    );
+  },
+};
 export const WaitingOnSomeoneElse: Story = { args: { view: "other" } };
 export const AnswerHeld: Story = { args: { view: "held" } };
 export const Record: Story = { args: { view: "standard" } };

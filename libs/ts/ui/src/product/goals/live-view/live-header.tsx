@@ -16,6 +16,11 @@ import {
 } from "../../../primitives/menu";
 import { Notice } from "../../../primitives/notice";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../../primitives/popover";
+import {
   SegmentedControl,
   SegmentedControlItem,
 } from "../../../primitives/segmented-control";
@@ -805,13 +810,20 @@ function TaskHeading({
               </span>
             )}
           </p>
-          <details className={local.pursuit}>
-            <summary>
+          <Popover presentation={phone ? "sheet" : "popover"}>
+            <PopoverTrigger className={local.taskDetailsTrigger}>
               {t("ui.goalLive.liveHeader.taskDetails")}{" "}
               <Icon icon={ChevronDown} />
-            </summary>
-            <div className={local.pursuitBody}>{task.detail}</div>
-          </details>
+            </PopoverTrigger>
+            <PopoverContent
+              aria-label={t("ui.goalLive.liveHeader.taskDetails")}
+              sideOffset={10}
+              initialFocus="content"
+              className={local.taskDetailsContent}
+            >
+              {task.detail}
+            </PopoverContent>
+          </Popover>
           {Boolean(task.presence?.length) && (
             <AvatarStack
               people={task.presence ?? []}
