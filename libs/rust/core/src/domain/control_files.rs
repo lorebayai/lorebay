@@ -159,10 +159,13 @@ impl ControlOperation for DeleteFile {
             };
             Ok(match result {
                 Ok(_) => Verdict::Ready(None),
-                Err(error @ (AgentFileError::VersionDeleted { .. } | AgentFileError::NotFound)) => {
+                Err(AgentFileError::VersionDeleted { .. } | AgentFileError::NotFound) => {
                     Verdict::Gone {
                         cause: "file.version_deleted",
-                        words: error.message().english(),
+                        words: crate::StoredReason::coded(
+                            "work_end.target_gone",
+                            message!(messages, "work-end-target-gone"),
+                        ),
                     }
                 }
                 Err(error) => return Err(error.into()),
