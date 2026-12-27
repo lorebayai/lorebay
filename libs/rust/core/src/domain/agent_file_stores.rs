@@ -929,14 +929,21 @@ pub(super) async fn resolve_file_version(
     let scopes = file_scopes(parent.tenant_id, parent);
     let tombstones = covering_tombstones(tx, &scopes).await?;
     if let Some(tombstone) = pick_tombstone(&scopes, &tombstones) {
-        let version = selected
-            .and_then(|n| u64::try_from(n).ok())
-            .filter(|n| *n > 0);
+        let version = if parent.link_address.is_some() {
+            None
+        } else {
+            selected
+                .or(parent.latest_version)
+                .and_then(|n| u64::try_from(n).ok())
+                .filter(|n| *n > 0)
+        };
+        let tombstone_code = gone_code(tombstone.cause).to_owned();
+        let tombstone_values = erased_values(version, Some(tombstone.created_at));
+        let tombstone = gone_line(&tombstone_code, &tombstone_values);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(
-                gone_code(tombstone.cause),
-                &erased_values(version, Some(tombstone.created_at)),
-            ),
+            tombstone,
+            tombstone_code: Some(tombstone_code),
+            tombstone_values: Some(tombstone_values),
         });
     }
     if parent.link_address.is_some() && selected.is_none() {
@@ -1608,30 +1615,18 @@ async fn purge_deliverable_references(
         .references_to_files(file_ids, version, limit + 1)
         .await
         .map_err(storage_db)?;
-    let remaining = references.get(limit as usize).map(|(file, _, _)| *file);
+    let remaining = references.get(limit as usize).map(|(file, _)| *file);
     references.truncate(limit as usize);
+    let ids = references.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
     if kind == ScopeKind::Tenant {
-        let ids = references
-            .into_iter()
-            .map(|(_, id, _)| id)
-            .collect::<Vec<_>>();
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
-        let mut by_version: BTreeMap<Option<i64>, Vec<Uuid>> = BTreeMap::new();
-        for (_, id, file_version) in references {
-            by_version.entry(file_version).or_default().push(id);
-        }
-        for (file_version, ids) in by_version {
-            let version = file_version
-                .and_then(|number| u64::try_from(number).ok())
-                .filter(|number| *number > 0);
-            let values = erased_values(version, at);
-            let values = (!values.is_empty()).then_some(Value::Object(values));
-            deliverables
-                .tombstone_ids(&ids, gone_code(rule.cause), values)
-                .await
-                .map_err(storage_db)?;
-        }
+        let values = erased_values(None, at);
+        let values = (!values.is_empty()).then_some(Value::Object(values));
+        deliverables
+            .tombstone_ids(&ids, gone_code(rule.cause), values)
+            .await
+            .map_err(storage_db)?;
     }
     Ok(remaining)
 }
@@ -1824,8 +1819,12 @@ pub(super) async fn check_scopes<C: ConnectionTrait>(
             .version_number
             .and_then(|n| u64::try_from(n).ok())
             .filter(|n| *n > 0);
+        let tombstone_values = erased_values(version, erased_at);
+        let tombstone = gone_line(&code, &tombstone_values);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(&code, &erased_values(version, erased_at)),
+            tombstone,
+            tombstone_code: Some(code),
+            tombstone_values: Some(tombstone_values),
         });
     }
     Ok(())

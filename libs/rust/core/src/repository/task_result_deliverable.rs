@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
-
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, RelationTrait, UpdateMany,
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -62,34 +60,70 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         delete_by_uuid_batched::<Entity, _>(self.connection, Column::TaskResultId, result_ids).await
     }
 
-    pub async fn tombstone_for_files(
+    pub async fn tombstone_for_file(
         &self,
-        file_ids: &[Uuid],
+        tenant_id: Uuid,
+        file_id: Uuid,
         tombstone_code: &str,
-        base_values: &Map<String, Value>,
+        tombstone_values: Option<Value>,
         deleted_name: Option<&str>,
     ) -> Result<(), DbErr> {
-        for chunk in file_ids.chunks(RESULT_BATCH) {
-            let rows = Entity::find()
-                .select_only()
-                .columns([Column::Id, Column::FileVersionNumber])
-                .filter(Column::FileId.is_in(chunk.iter().copied()))
-                .into_tuple::<(Uuid, Option<i64>)>()
-                .all(self.connection)
+        tombstone_update(tombstone_code, tombstone_values, deleted_name)
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::FileId.eq(file_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn tombstone_for_file_versions(
+        &self,
+        (tenant_id, file_id): (Uuid, Uuid),
+        versions: &[i64],
+        tombstone_code: &str,
+        tombstone_values: Option<Value>,
+        deleted_name: Option<&str>,
+    ) -> Result<(), DbErr> {
+        for chunk in versions.chunks(RESULT_BATCH) {
+            tombstone_update(tombstone_code, tombstone_values.clone(), deleted_name)
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::FileId.eq(file_id))
+                .filter(Column::FileVersionNumber.is_in(chunk.iter().copied()))
+                .exec(self.connection)
                 .await?;
-            let mut by_version: BTreeMap<Option<i64>, Vec<Uuid>> = BTreeMap::new();
-            for (id, version) in rows {
-                by_version.entry(version).or_default().push(id);
-            }
-            for (version, ids) in by_version {
-                let values = with_version(base_values, version);
-                let values = (!values.is_empty()).then_some(Value::Object(values));
-                tombstone_update(tombstone_code, values, deleted_name)
-                    .filter(Column::Id.is_in(ids))
-                    .exec(self.connection)
-                    .await?;
-            }
         }
+        Ok(())
+    }
+
+    pub async fn tombstone_for_file_excluding_versions(
+        &self,
+        (tenant_id, file_id): (Uuid, Uuid),
+        excluded_versions: &[i64],
+        tombstone_code: &str,
+        tombstone_values: Option<Value>,
+        deleted_name: Option<&str>,
+    ) -> Result<(), DbErr> {
+        if excluded_versions.is_empty() {
+            return self
+                .tombstone_for_file(
+                    tenant_id,
+                    file_id,
+                    tombstone_code,
+                    tombstone_values,
+                    deleted_name,
+                )
+                .await;
+        }
+        tombstone_update(tombstone_code, tombstone_values, deleted_name)
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::FileId.eq(file_id))
+            .filter(
+                Column::FileVersionNumber
+                    .is_null()
+                    .or(Column::FileVersionNumber.is_not_in(excluded_versions.iter().copied())),
+            )
+            .exec(self.connection)
+            .await?;
         Ok(())
     }
 
@@ -99,10 +133,12 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         tombstone_code: &str,
         tombstone_values: Option<Value>,
     ) -> Result<(), DbErr> {
-        tombstone_update(tombstone_code, tombstone_values, None)
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .exec(self.connection)
-            .await?;
+        for chunk in ids.chunks(RESULT_BATCH) {
+            tombstone_update(tombstone_code, tombstone_values.clone(), None)
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
@@ -111,13 +147,13 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         file_ids: &[Uuid],
         version: Option<i64>,
         limit: u64,
-    ) -> Result<Vec<(Uuid, Uuid, Option<i64>)>, DbErr> {
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
         if file_ids.is_empty() {
             return Ok(Vec::new());
         }
         Entity::find()
             .select_only()
-            .columns([Column::FileId, Column::Id, Column::FileVersionNumber])
+            .columns([Column::FileId, Column::Id])
             .filter(Column::FileId.is_in(file_ids.iter().copied()))
             .apply_if(version, |query, number| {
                 query.filter(Column::FileVersionNumber.eq(number))
@@ -135,17 +171,6 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     }
 }
 
-fn with_version(base: &Map<String, Value>, version: Option<i64>) -> Map<String, Value> {
-    let mut values = base.clone();
-    if let Some(number) = version
-        .and_then(|v| u64::try_from(v).ok())
-        .filter(|v| *v > 0)
-    {
-        values.insert("version".to_owned(), Value::Number(number.into()));
-    }
-    values
-}
-
 fn tombstone_update(
     tombstone_code: &str,
     tombstone_values: Option<Value>,
@@ -153,7 +178,6 @@ fn tombstone_update(
 ) -> UpdateMany<Entity> {
     Entity::update_many()
         .col_expr(Column::FileId, Expr::value(Option::<Uuid>::None))
-        .col_expr(Column::FileVersionNumber, Expr::value(Option::<i64>::None))
         .col_expr(
             Column::TombstoneCode,
             Expr::value(tombstone_code.to_owned()),

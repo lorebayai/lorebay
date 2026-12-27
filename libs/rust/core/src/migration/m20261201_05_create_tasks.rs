@@ -857,6 +857,13 @@ fn task_verified_item() -> TableCreateStatement {
                 .is_null()
                 .or(length(SpaceTaskVerifiedItem::Evidence).between(1, TEXT_CEILING)),
         ))
+        .col(big_integer_null(SpaceTaskVerifiedItem::EvidenceFileNumber))
+        .check((
+            "space_task_verified_item_evidence_file_number_check",
+            Expr::col(SpaceTaskVerifiedItem::EvidenceFileNumber)
+                .is_null()
+                .or(Expr::col(SpaceTaskVerifiedItem::EvidenceFileNumber).gte(1)),
+        ))
         .col(text_null(SpaceTaskVerifiedItem::TextFolded))
         .col(uuid_null(SpaceTaskVerifiedItem::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskVerifiedItem::CreatedAt))

@@ -2,26 +2,29 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
+use chrono::{DateTime, FixedOffset};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
-use super::agent_file_stores::cleanup_file_versions;
+use super::agent_file_stores::{cleanup_file_versions, file_scopes, version_scopes};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
-use super::file_gone::FILE_GONE_DELETED;
+use super::file_gone::{FILE_GONE_DELETED, erased_values};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
+use super::space_files::FileVisibility;
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task, check_task_party};
@@ -40,7 +43,7 @@ use crate::operation::{object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, CommentRecordKey, CommentRepository,
-    CommentTargetRepository, SpaceRepository, TaskRepository,
+    CommentTargetRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
 };
 use crate::{
     AgentFileRole, Caller, Entitlements, LibrarySettings, OperationHandle, TenantError,
@@ -102,7 +105,11 @@ pub enum AgentFileError {
         error: AgentFileTextError,
     },
     #[error("{}", tombstone.english())]
-    VersionDeleted { tombstone: Message },
+    VersionDeleted {
+        tombstone: Message,
+        tombstone_code: Option<String>,
+        tombstone_values: Option<Map<String, Value>>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -324,6 +331,8 @@ impl From<StorageError> for AgentFileError {
         match error {
             StorageError::ScopeErased(_) => Self::VersionDeleted {
                 tombstone: message!(messages, "file-version-deleted"),
+                tombstone_code: None,
+                tombstone_values: None,
             },
             error => Self::Storage(error),
         }
@@ -400,7 +409,7 @@ impl AgentFileError {
             Self::StoreIncomplete { .. } => message!(messages, "file-store-incomplete"),
             Self::Tenant(error) => error.message(),
             Self::Text { error, .. } => error.message(),
-            Self::VersionDeleted { tombstone } => tombstone.clone(),
+            Self::VersionDeleted { tombstone, .. } => tombstone.clone(),
         }
     }
 
@@ -512,14 +521,14 @@ async fn delete_file_source(
     person_id: Uuid,
     at_millis: i64,
 ) -> Result<(), AgentFileError> {
-    if file.completed_at.is_some() || file.latest_version.is_some() {
-        tombstone_deleted_deliverable(tx, file, person_id, at_millis).await?;
-    }
     let versions = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
         .delete_for_file(file.id)
         .await?;
+    if file.completed_at.is_some() || file.latest_version.is_some() {
+        tombstone_deleted_deliverable(tx, file, &versions, person_id, at_millis).await?;
+    }
     AgentFileRepository::builder()
         .connection(tx)
         .build()
@@ -542,27 +551,85 @@ async fn delete_file_source(
 async fn tombstone_deleted_deliverable(
     tx: &DatabaseTransaction,
     file: &agent_file::Model,
+    versions: &[version::Model],
     person_id: Uuid,
     at_millis: i64,
 ) -> Result<(), AgentFileError> {
-    let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
-    let mut values = serde_json::Map::new();
-    values.insert("at".to_owned(), serde_json::Value::String(at));
-    values.insert(
-        "by_id".to_owned(),
-        serde_json::Value::String(person_id.to_string()),
-    );
-    crate::repository::TaskResultDeliverableRepository::builder()
+    let repo = TaskResultDeliverableRepository::builder()
         .connection(tx)
-        .build()
-        .tombstone_for_files(
-            from_ref(&file.id),
-            FILE_GONE_DELETED,
-            &values,
-            Some(&file_display_name(file)),
-        )
-        .await?;
+        .build();
+    let parents = file_scopes(file.tenant_id, file);
+    let scopes = parents
+        .iter()
+        .copied()
+        .chain(versions.iter().flat_map(version_scopes));
+    let covered = FileVisibility::load_covered(tx, scopes).await?;
+    if let Some((code, at)) = parents.iter().find_map(|scope| covered.get(scope).copied()) {
+        let values = optional_erased_values(Some(at));
+        repo.tombstone_for_file(file.tenant_id, file.id, code, values, None)
+            .await?;
+        return Ok(());
+    }
+    let (covered_groups, covered_numbers) = partition_covered_versions(versions, &covered);
+    for ((code, erased_at), numbers) in covered_groups {
+        let values = optional_erased_values(erased_at);
+        repo.tombstone_for_file_versions((file.tenant_id, file.id), &numbers, code, values, None)
+            .await?;
+    }
+    let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
+    let mut values = Map::new();
+    values.insert("at".to_owned(), Value::String(at));
+    values.insert("by_id".to_owned(), Value::String(person_id.to_string()));
+    repo.tombstone_for_file_excluding_versions(
+        (file.tenant_id, file.id),
+        &covered_numbers,
+        FILE_GONE_DELETED,
+        Some(Value::Object(values)),
+        Some(&file_display_name(file)),
+    )
+    .await?;
     Ok(())
+}
+
+type CoveredVersionGroups<'a> = (
+    BTreeMap<(&'a str, Option<DateTime<FixedOffset>>), Vec<i64>>,
+    Vec<i64>,
+);
+
+fn partition_covered_versions<'a>(
+    versions: &'a [version::Model],
+    covered: &HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
+) -> CoveredVersionGroups<'a> {
+    let mut groups: BTreeMap<(&'a str, Option<DateTime<FixedOffset>>), Vec<i64>> = BTreeMap::new();
+    let mut numbers = Vec::new();
+    for row in versions {
+        let Some(number) = row.version_number else {
+            continue;
+        };
+        let entry = row
+            .tombstone_code
+            .as_deref()
+            .map(|code| (code, row.erased_at))
+            .or_else(|| {
+                covered
+                    .get(&Scope {
+                        kind: ScopeKind::Version,
+                        id: row.id,
+                    })
+                    .copied()
+                    .map(|(code, at)| (code, Some(at)))
+            });
+        if let Some(entry) = entry {
+            groups.entry(entry).or_default().push(number);
+            numbers.push(number);
+        }
+    }
+    (groups, numbers)
+}
+
+fn optional_erased_values(at: Option<DateTime<FixedOffset>>) -> Option<Value> {
+    let values = erased_values(None, at);
+    (!values.is_empty()).then_some(Value::Object(values))
 }
 
 async fn delete_file_comments(

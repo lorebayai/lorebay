@@ -465,7 +465,7 @@ pub(super) async fn snapshot_deliverables(
     task: &space_task::Model,
     result_id: Uuid,
     created_at: DateTimeWithTimeZone,
-) -> Result<Vec<Uuid>, TaskError> {
+) -> Result<(Vec<Uuid>, HashMap<Uuid, i64>), TaskError> {
     let files = AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -473,6 +473,7 @@ pub(super) async fn snapshot_deliverables(
         .await?;
     let versions = FileVisibility::load(transaction, &files).await?;
     let mut version_ids = Vec::new();
+    let mut file_numbers = HashMap::new();
     let models = files
         .into_iter()
         .filter(|file| versions.visible(file))
@@ -480,6 +481,7 @@ pub(super) async fn snapshot_deliverables(
         .map(|(index, file)| {
             let version = versions.version(file.id);
             version_ids.extend(version.map(|row| row.id));
+            file_numbers.insert(file.id, file.number);
             space_task_result_deliverable::ActiveModel {
                 id: Set(primary_key()),
                 tenant_id: Set(task.tenant_id),
@@ -505,7 +507,7 @@ pub(super) async fn snapshot_deliverables(
         .build()
         .insert_many(models)
         .await?;
-    Ok(version_ids)
+    Ok((version_ids, file_numbers))
 }
 
 pub(super) async fn load_decisions_for_results<C: ConnectionTrait>(
@@ -1090,6 +1092,13 @@ fn tombstone_deliverable(
         })
         .unwrap_or_default();
     values.remove("by");
+    if let Some(version) = row
+        .file_version_number
+        .and_then(|number| u64::try_from(number).ok())
+        .filter(|number| *number > 0)
+    {
+        values.insert("version".to_owned(), Value::Number(version.into()));
+    }
     if code == FILE_GONE_ERASED {
         values.remove("by_id");
     } else if let Some(name) = values

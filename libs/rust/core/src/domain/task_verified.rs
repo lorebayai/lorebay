@@ -20,7 +20,9 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::task_endings::clean_task_text;
 use super::task_marks::{add_agent_marks, verified_slots};
-use super::task_result_sections::{RESULT_SECTION_MAX_CHARACTERS, ResultSection};
+use super::task_result_sections::{
+    RESULT_SECTION_MAX_CHARACTERS, ResultDeliverableTombstone, ResultSection,
+};
 use super::tasks::{TaskError, TaskTarget, readable_task};
 use super::{AgentFileTextError, AgentMark, TaskNote, TaskTextError, reject_nul};
 use crate::entity::{
@@ -98,6 +100,10 @@ pub struct VerifiedItem {
     pub what: String,
     pub outcome: VerifiedAgentOutcome,
     pub evidence: Option<String>,
+    #[builder(default = None)]
+    pub evidence_file_key: Option<String>,
+    #[builder(default = None)]
+    pub evidence_tombstone: Option<ResultDeliverableTombstone>,
     pub state: VerifiedItemState,
     pub state_line: String,
     pub checkpoint: Option<String>,
@@ -419,6 +425,7 @@ pub(super) async fn insert_verified_items(
             what: Set(item.what),
             agent_outcome: Set(item.outcome.as_str().to_owned()),
             evidence: Set(item.evidence),
+            evidence_file_number: Set(None),
             checkpoint_id: Set(checkpoint_id),
             created_at: Set(created_at),
         })
@@ -885,6 +892,10 @@ fn build_verified_map(
                     .what(row.what)
                     .outcome(agent_outcome)
                     .evidence(row.evidence)
+                    .evidence_file_key(
+                        row.evidence_file_number
+                            .map(|number| format_key(KeyKind::File, number)),
+                    )
                     .state(state)
                     .state_line(state_line)
                     .checkpoint(row.checkpoint_id.map(|id| id.to_string()))

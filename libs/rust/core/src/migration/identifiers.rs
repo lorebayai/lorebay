@@ -702,6 +702,7 @@ pub(super) enum SpaceTaskVerifiedItem {
     CheckpointId,
     CreatedAt,
     Evidence,
+    EvidenceFileNumber,
     Id,
     Number,
     Table,
