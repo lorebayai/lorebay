@@ -1,8 +1,8 @@
 # lorebay-notifications
 
-`lorebay-notifications` turns recorded events into Inbox updates and email. It gives
-Hosts Core's notices for security, tenancy, spaces, tasks, Knowledge, agents, tokens
-and requests, a checked registry for Host types, and jobs for delivery and retention.
+`lorebay-notifications` turns events into Inbox updates and email. It provides
+Core notices for security, tenancy, spaces, goals, tasks, Knowledge, agents,
+tokens and requests, a Host type registry, and delivery and retention jobs.
 
 ## Usage
 
