@@ -193,10 +193,15 @@
   grid-row: 2;
   min-inline-size: 0;
   max-inline-size: 100%;
+  margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
 }
 
 .profile[data-compact] [data-profile-edit] {
+  --button-ghost-text-color: var(--color-primary);
+
+  justify-items: start;
   min-block-size: var(--space-target-touch);
+  text-align: start;
 }
 
 .profile[data-compact] .record [data-slot="settings-row-content"] {

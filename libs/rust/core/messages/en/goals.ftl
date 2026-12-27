@@ -260,6 +260,7 @@ goal-spend-total = Spend { $total } of { $budget }
 goal-spend-nothing-budget = { $budget } budget · nothing reported
 goal-spend-nothing = Nothing reported yet
 goal-spend-figure = { $amount } · { $basis } · { $age }
+agent-spend-series = Agent spend · { $agent } · { $days } days · { $amounts } · today incomplete
 goal-spend-over-budget = Spend { $percent }% of budget
 goal-spend-zero-budget = Spend { $total } over a { $budget } budget
 goal-spend-bounds = Each agent's own tool enforces its limits.

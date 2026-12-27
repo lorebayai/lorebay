@@ -231,6 +231,8 @@
     "saveFailed": "{brand} couldn’t save this change.",
     "backToFolder": "Back to folder",
     "savedEarlier": "Saved earlier version. Your newer edits stay in the editor.",
+    "versionNotKept": "v{version} isn’t kept.",
+    "readingCurrentVersion": "You’re reading v{version}, the current version.",
     "viewingVersion": "Version {version}.",
     "versionInForce": "Version {version} is in force.",
     "viewCurrentVersion": "View current version",

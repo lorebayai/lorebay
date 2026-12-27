@@ -210,7 +210,7 @@ async function HomePage() {
     return (
       <AddressStateView
         state="error"
-        detail={result.detail ?? t("web.shell.home.loadFailed")}
+        detail={result.detail ?? t("web.pageServer.home.loadFailed")}
         retryHref={new URL(pathname + search, base.origin).href}
       />
     );
@@ -236,7 +236,6 @@ async function HomePage() {
 
 export default withAreas(
   [
-    "web.agents",
     "ui.charts",
     "comments",
     "web.connectAi",
@@ -246,6 +245,7 @@ export default withAreas(
     "ui.homeOnlyWidgets",
     "ui.homeWidgets",
     "web.knowledge",
+    "web.knowledgeReview",
     "web.requestReview",
     "requests",
     "ui.widgetPatterns",

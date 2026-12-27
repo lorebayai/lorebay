@@ -294,6 +294,7 @@ fn member() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Member::RemovedAt))
         .col(text_null(Member::RemovedCause))
         .col(text_null(Member::RemovedActorName))
+        .col(boolean(Member::ReturnNeedsOk).default(false))
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
         .col(uuid_null(Member::ContextRevision))
@@ -357,6 +358,7 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
         .check(
             Expr::col(Member::AgentId)
                 .is_null()
+                .or(Expr::col(Member::ReturnNeedsOk).eq(true))
                 .or(Expr::col(Member::OwnRole).equals(Member::Role)),
         )
         .check(

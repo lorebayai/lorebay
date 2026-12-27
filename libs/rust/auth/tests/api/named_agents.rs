@@ -1733,7 +1733,8 @@ async fn create_space_as_named_answers_departure_notice_after_refusing_other_cas
         assert!(refused.is_err());
         let (_, _, notice) = create_named(&auth, &unnamed, input, None).await?;
         let notice = notice.context("create notice")?;
-        assert!(notice.contains("disconnected Helper"), "{notice}");
+        assert!(notice.contains("Helper was removed from"), "{notice}");
+        assert!(notice.ends_with("can let it back in."), "{notice}");
         let after = start(&auth, token(&tool)?, "").await?;
         assert!(after.get("notice").is_none());
         Ok(())
@@ -9541,7 +9542,7 @@ async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
         let NamedAgentError::Departure { sentence, source } = err else {
             anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
         };
-        assert!(sentence.contains("disconnected Comet"), "{sentence}");
+        assert!(sentence.contains("Comet was removed from"), "{sentence}");
         assert!(matches!(
             *source,
             NamedAgentError::Validation {
@@ -9625,7 +9626,7 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
         let NamedAgentError::Departure { sentence, source } = err else {
             anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
         };
-        assert!(sentence.contains("disconnected Alpha"), "{sentence}");
+        assert!(sentence.contains("Alpha was removed from"), "{sentence}");
         assert!(matches!(
             *source,
             NamedAgentError::Validation {

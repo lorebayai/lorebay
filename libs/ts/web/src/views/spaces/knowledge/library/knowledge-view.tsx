@@ -1226,6 +1226,7 @@ function KnowledgeLibrary(
                 order={order}
                 depth={path.length}
                 {...{ path, levels, entry, opened, reading, limit }}
+                facts={!entry && numbers(at, true)}
                 rowHref={rowHref}
                 options={columnOptions}
                 phone
