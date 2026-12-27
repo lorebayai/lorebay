@@ -48,7 +48,8 @@ export async function startProvider() {
             200,
             [...accounts.values()].find(
               (account) =>
-                account.username === body.username &&
+                (account.username === body.username ||
+                  account.email === body.username) &&
                 account.password === body.password,
             ) ?? { subject: null },
           );

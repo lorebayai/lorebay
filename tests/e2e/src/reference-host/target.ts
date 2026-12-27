@@ -48,15 +48,16 @@ export const referenceHost: Target = {
     const username = `person-${randomBytes(8).toString("hex")}`;
     const person = {
       username,
+      login: `${username}@lorebay.example.com`,
       password: randomBytes(24).toString("base64url"),
     };
     await post(`${provider}/accounts/create`, {
       ...person,
-      email: `${username}@lorebay.example.com`,
+      email: person.login,
     });
     const session = await post(
       `http://${addresses().internal}/v1/me/sessions`,
-      { method: "password", login: username, password: person.password },
+      { method: "password", login: person.login, password: person.password },
     );
     const slug = `team-${randomBytes(8).toString("hex")}`;
     const name = "Harbor Studio";

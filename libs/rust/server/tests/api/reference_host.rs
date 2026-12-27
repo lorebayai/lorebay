@@ -315,7 +315,7 @@ async fn reference_host_offers_org_join_prompt_and_tool() -> Result<()> {
     assert!(words.contains("Please join my organization"), "{words}");
     assert!(words.contains("join_org"), "{words}");
     assert!(words.contains(text(&published["bases"], "mcp")?), "{words}");
-    assert!(prompt["join_code"].is_null());
+    assert_eq!(prompt["join_code"], Value::Null);
     assert!(!words.contains("code "), "{words}");
     let token = server
         .host
