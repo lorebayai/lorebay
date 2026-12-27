@@ -487,6 +487,13 @@ fn withdrawn_receipt(
                 reason = Value::Message(reason)
             )
         }
+    } else if let Some(cause) = parent.cause.as_deref() {
+        message!(
+            messages,
+            "request-already-withdrawn-reason-period",
+            request = label("the-start"),
+            reason = Value::Text(cause.replace('_', " "))
+        )
     } else if parent.status == "withdrawn" && parent.decided_by.is_none() {
         // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
         message!(

@@ -1792,6 +1792,35 @@ async fn server_ends_join(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn late_approval_of_declined_sibling_join_keeps_server_cause() {
+    with_postgres(async |fixture| declined_sibling_receipt(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| declined_sibling_receipt(fixture).await.unwrap()).await;
+}
+
+async fn declined_sibling_receipt(fixture: &Fixture) -> anyhow::Result<()> {
+    let rig = bob_holds(fixture).await?;
+    let ops = ops_space(fixture, &rig).await?;
+    let (agent, lead) = join_echo(fixture, &rig, &ops).await?;
+    let held = held_request(&rig, &agent).await?;
+
+    rig.state
+        .run_write(async |write| {
+            decline_request_in_namespace(write, &fixture.person, &lead, RequestDecline::default())
+                .await
+        })
+        .await?;
+
+    let late = person_approves(&rig.state, &rig.host, held).await;
+    let message = late.unwrap_err().to_string();
+    assert!(
+        message.ends_with("was withdrawn: agent declined."),
+        "{message}"
+    );
+    assert!(!message.contains("Echo withdrew"), "{message}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn withdraw_request_by_agent_ends_the_held_join_without_a_reason() {
     with_postgres(async |fixture| agent_ends_join(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| agent_ends_join(fixture).await.unwrap()).await;
