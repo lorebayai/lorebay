@@ -808,7 +808,7 @@ async fn superseded_revisions(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-// A revision over changed words, then a refresh onto the entry's newer version.
+// A revision over changed words, then a revision with content onto the entry's newer version.
 async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
     let (key, submitted) = proposed_content_change(fixture).await?;
     let id = submitted.person_request.details.id.clone();
@@ -941,6 +941,7 @@ async fn assert_outdated_refused(
 
 async fn outdated_content_revision(fixture: &Fixture) -> anyhow::Result<()> {
     let (_, submitted) = outdated_change(fixture).await?;
+    let first_hash = submitted.person_request.details.proposals[0].hash.clone();
     let revised = call_revise(
         fixture,
         &submitted,
@@ -952,8 +953,24 @@ async fn outdated_content_revision(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(proposal.outdated, Some(false));
     assert_eq!(proposal.base_version, Some(2));
     assert!(proposal.revised_at.is_some());
+    assert_ne!(proposal.hash, first_hash);
     let diff = serde_json::to_string(&revised.person_request.details.words)?;
     assert!(diff.contains("Landed") && diff.contains("First"), "{diff}");
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            approve_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &submitted.proposal_ids[0],
+                (first_hash, None),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "knowledge.proposal_changed");
     Ok(())
 }
 

@@ -223,9 +223,10 @@ fn check_revision_target(
         && proposal_outdated(proposal, entry)
         && changes.is_none_or(|changes| changes.content.is_none())
     {
-        return Err(PersonRequestError::RevisionNeedsContent {
-            current_version: entry.latest_version,
-        });
+        let current_version = entry
+            .latest_version
+            .ok_or_else(|| anyhow::anyhow!("Changed entry has no version"))?;
+        return Err(PersonRequestError::RevisionNeedsContent { current_version });
     }
     Ok(())
 }

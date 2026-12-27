@@ -321,7 +321,7 @@ pub enum PersonRequestError {
     #[error("{}", self.message().english())]
     RelayNotAllowed(Message),
     #[error("{}", self.message().english())]
-    RevisionNeedsContent { current_version: Option<i64> },
+    RevisionNeedsContent { current_version: i64 },
     #[error("{}", self.message().english())]
     RuleStepUpRelay {
         request_id: Uuid,
@@ -477,15 +477,10 @@ impl PersonRequestError {
             ),
             Self::ProposalChanged { .. } => message!(messages, "knowledge-proposal-changed"),
             Self::ProposalStale => message!(messages, "knowledge-proposal-stale"),
-            Self::RevisionNeedsContent {
-                current_version: None,
-            } => message!(messages, "knowledge-proposal-revise-needs-content-unknown"),
-            Self::RevisionNeedsContent {
-                current_version: Some(version),
-            } => message!(
+            Self::RevisionNeedsContent { current_version } => message!(
                 messages,
                 "knowledge-proposal-revise-needs-content",
-                version = Value::Count(*version)
+                version = Value::Count(*current_version)
             ),
             Self::Space(error) => error.message(),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
