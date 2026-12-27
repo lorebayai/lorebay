@@ -467,6 +467,17 @@ async fn request_holds_hosted_session_at_second_step_when_token_names_passkey() 
     .await
 }
 
+async fn appearance_of(auth: &AuthState, bearer: &str) -> Result<Value> {
+    auth_json(
+        auth,
+        (Method::GET, "/me/appearance"),
+        Value::Null,
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await
+}
+
 #[tokio::test]
 async fn create_session_records_named_provider_when_hosted() -> Result<()> {
     with_database(async |db| {
@@ -485,16 +496,8 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
 
         assert_eq!(started["session"]["method"], "google");
         assert_eq!(listed_method(auth, bearer.expose()).await?, "google");
-        let appearance = auth_json(
-            auth,
-            (Method::GET, "/me/appearance"),
-            Value::Null,
-            Some(bearer.expose()),
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(appearance["language"], "en");
-        assert_eq!(appearance["revision"], 1);
+        let appearance = appearance_of(auth, bearer.expose()).await?;
+        assert_eq!((&appearance["language"], &appearance["revision"]), (&json!("en"), &json!(1)));
         auth_json(
             auth,
             (Method::POST, "/me/sessions"),
@@ -511,8 +514,7 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
             StatusCode::OK,
         )
         .await?;
-        assert_eq!(cleared["language"], Value::Null);
-        assert_eq!(cleared["revision"], 2);
+        assert_eq!((&cleared["language"], &cleared["revision"]), (&Value::Null, &json!(2)));
         let repeated = auth_json(
             auth,
             (Method::POST, "/me/sessions"),
@@ -522,16 +524,8 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
         )
         .await?;
         assert_eq!(repeated["session"]["method"], "google");
-        let after_repeat = auth_json(
-            auth,
-            (Method::GET, "/me/appearance"),
-            Value::Null,
-            Some(bearer.expose()),
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(after_repeat["language"], Value::Null);
-        assert_eq!(after_repeat["revision"], 2);
+        let after_repeat = appearance_of(auth, bearer.expose()).await?;
+        assert_eq!((&after_repeat["language"], &after_repeat["revision"]), (&Value::Null, &json!(2)));
         account.guard.finish().await
     })
     .await

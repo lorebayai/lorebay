@@ -30,7 +30,9 @@ use crate::domain::session::{
     create_recovery_session, reset_address_limit, valid_device_id,
 };
 use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
-use crate::hosted::{DeviceHeaders, HostedSessionError, HostedSessionInput, start_hosted_session};
+use crate::hosted::{
+    DeviceHeaders, HostedSession, HostedSessionError, HostedSessionInput, start_hosted_session,
+};
 use crate::me::appearance::parse_language;
 use crate::oauth::no_store_headers;
 use crate::oidc_verifier::valid_method;
@@ -507,6 +509,10 @@ async fn create_hosted(
             drain_display_hints(state).await;
         }
     }
+    Ok(hosted_response(hosted))
+}
+
+fn hosted_response(hosted: HostedSession) -> Response {
     let status = if hosted.created {
         StatusCode::CREATED
     } else {
@@ -530,7 +536,7 @@ async fn create_hosted(
         )
         .recovery_reference(hosted.recovery.map(|proof| proof.reference))
         .build();
-    Ok((status, no_store_headers(), Json(response)).into_response())
+    (status, no_store_headers(), Json(response)).into_response()
 }
 
 fn unaccepted_password_member(request: &SessionFields) -> Option<&str> {
