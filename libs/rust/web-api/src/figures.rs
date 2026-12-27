@@ -1,8 +1,9 @@
 use axum::routing::get;
 use axum::{Json, Router, extract::State};
 use lorebay_core::{
-    AgentFileError, DoneLately, DoneLatelyGoals, NamedSpace, RETURNED_FAILED_SURFACE,
-    ReturnedFailed, ReturnedFailedCounts, SpaceIdentity, read_done_lately, read_returned_failed,
+    AgentFileError, AgentSpendItem, DoneLately, DoneLatelyGoals, NamedSpace,
+    RETURNED_FAILED_SURFACE, ReturnedFailed, ReturnedFailedCounts, SpaceIdentity, read_agent_spend,
+    read_done_lately, read_returned_failed,
 };
 use lorebay_http::{ApiTime, PageQuery, feature_unsupported};
 use lorebay_messages::{Value, message};
@@ -20,11 +21,11 @@ use crate::problems::{ApiProblem, FIGURES_SUBJECT_NOT_OFFERED};
 use crate::times::api_time;
 
 const DONE_LATELY: &str = "done-lately";
+const AGENT_SPEND: &str = "agent-spend";
 const RETURNED_FAILED: &str = "returned-failed";
 /// The contract's figures this server doesn't read.
-const UNSERVED: [&str; 9] = [
+const UNSERVED: [&str; 8] = [
     "agent-activity",
-    "agent-spend",
     "spend-pace",
     "goal-activity",
     "tasks-ended",
@@ -121,6 +122,10 @@ struct FigurePoint {
 pub fn figure_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route("/namespaces/{namespace}/figures/{figure}", get(read::<S>))
+        .route(
+            "/namespaces/{namespace}/figures/agent-spend",
+            get(read_spend::<S>),
+        )
         .route(
             "/namespaces/{namespace}/figures/returned-failed",
             get(read_returned::<S>),
@@ -294,7 +299,7 @@ fn subject(space: SpaceIdentity) -> FigureSubject {
 #[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ReturnedQuery {
+pub(crate) struct SpaceFigureQuery {
     /// A space's slug or ID.
     space: Option<String>,
     /// The space's ID; beside `space`, both must name the same space.
@@ -362,7 +367,7 @@ struct ReturnedReason {
     operation_id = "get_returned_failed_figure",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
-        ReturnedQuery,
+        SpaceFigureQuery,
         PageQuery,
     ),
     responses(
@@ -382,18 +387,42 @@ pub(crate) async fn read_returned<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     page: PageQuery,
-    ApiQuery(query): ApiQuery<ReturnedQuery>,
+    ApiQuery(query): ApiQuery<SpaceFigureQuery>,
 ) -> Result<Json<ReturnedResponse>, ApiProblem> {
     let library = state.library();
     if !library
         .settings()
         .released
         .contains(RETURNED_FAILED_SURFACE)
-        || (query.space.is_none() && query.space_id.is_none())
+    {
+        return Err(feature_unsupported(RETURNED_FAILED_SURFACE.0).into());
+    }
+    let named = space_figure(&query, RETURNED_FAILED, RETURNED_FAILED_SURFACE.0)?;
+    let zone = state
+        .caller_time_zone(caller.person_id())
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let figure = read_returned_failed(
+        library,
+        &caller,
+        named,
+        (zone.as_deref(), page_options(&page)),
+    )
+    .await
+    .map_err(figure_space_error)?;
+    Ok(Json(returned_failed(figure)?))
+}
+
+fn space_figure<'a>(
+    query: &'a SpaceFigureQuery,
+    figure: &str,
+    unsupported: &str,
+) -> Result<NamedSpace<'a>, ApiProblem> {
+    if (query.space.is_none() && query.space_id.is_none())
         || query.agent.is_some()
         || query.agents.is_some()
     {
-        return Err(feature_unsupported(RETURNED_FAILED_SURFACE.0).into());
+        return Err(feature_unsupported(unsupported).into());
     }
     if query.check.is_some() && query.goal.is_none() {
         return Err(ApiProblem::invalid(
@@ -403,7 +432,7 @@ pub(crate) async fn read_returned<S: WebApiState>(
         ));
     }
     if query.goal.is_some() {
-        return Err(refused_subject(RETURNED_FAILED, "--goal"));
+        return Err(refused_subject(figure, "--goal"));
     }
     if query.goals.is_some() {
         return Err(ApiProblem::invalid(
@@ -412,21 +441,84 @@ pub(crate) async fn read_returned<S: WebApiState>(
             message!(messages, "web-api-figures-goals"),
         ));
     }
-    let named = space_names(query.space.as_deref(), query.space_id.as_deref())?;
-    let page = page_options(&page);
+    space_names(query.space.as_deref(), query.space_id.as_deref())
+}
+
+fn figure_space_error(error: AgentFileError) -> ApiProblem {
+    match error {
+        AgentFileError::InvalidFilter("space_id") => {
+            ApiProblem::invalid("space_id", "disagree", error.message())
+        }
+        error => error.into(),
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub(crate) struct AgentSpendResponse {
+    figure: &'static str,
+    subject: FigureSubject,
+    #[schema(required = true)]
+    agent: Option<()>,
+    window: FigureWindow,
+    items: Vec<AgentSpendItem>,
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/figures/agent-spend",
+    operation_id = "get_agent_spend_figure",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        SpaceFigureQuery,
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = AgentSpendResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; figures.subject_not_offered", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn read_spend<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    page: PageQuery,
+    ApiQuery(query): ApiQuery<SpaceFigureQuery>,
+) -> Result<Json<AgentSpendResponse>, ApiProblem> {
+    let named = space_figure(&query, AGENT_SPEND, "figure")?;
     let zone = state
         .caller_time_zone(caller.person_id())
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()))?;
-    let figure = read_returned_failed(library, &caller, named, (zone.as_deref(), page))
-        .await
-        .map_err(|error| match error {
-            AgentFileError::InvalidFilter("space_id") => {
-                ApiProblem::invalid("space_id", "disagree", error.message())
-            }
-            error => error.into(),
-        })?;
-    Ok(Json(returned_failed(figure)?))
+    let figure = read_agent_spend(
+        state.library(),
+        &caller,
+        named,
+        (zone.as_deref(), page_options(&page)),
+    )
+    .await
+    .map_err(figure_space_error)?;
+    Ok(Json(AgentSpendResponse {
+        figure: AGENT_SPEND,
+        subject: subject(figure.space),
+        agent: None,
+        window: FigureWindow {
+            start: figure.start,
+            end: figure.end,
+            unit: "day",
+            time_zone: figure.time_zone,
+        },
+        items: figure.page.items,
+        next_cursor: figure.page.next_cursor,
+    }))
 }
 
 fn returned_failed(figure: ReturnedFailed) -> Result<ReturnedResponse, ApiProblem> {

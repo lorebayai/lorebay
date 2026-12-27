@@ -375,7 +375,7 @@ async fn get_figure_serves_returned_failed_and_preserves_done_lately() -> Result
         json!({}),
     )
     .await?;
-    let unserved = get(format!("{figures}/agent-spend")).await?;
+    let unserved = get(format!("{figures}/agent-activity")).await?;
     let unknown = get(format!("{figures}/done-lately?since=1")).await?;
     let other = uuid::Uuid::now_v7();
     let beside = get(format!(
@@ -403,6 +403,40 @@ async fn get_figure_serves_returned_failed_and_preserves_done_lately() -> Result
     problem(unserved, StatusCode::NOT_IMPLEMENTED, unsupported).await?;
     problem(unknown, StatusCode::BAD_REQUEST, "validation.malformed").await?;
     problem(beside, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    server.finish().await
+}
+
+#[tokio::test]
+async fn get_agent_spend_serves_the_space_subject_and_refuses_agent_selectors() -> Result<()> {
+    let (server, tenants) = served().await?;
+    let space = space(&server, &tenants).await?;
+    let found = send(&server, Method::GET, &space, &tenants.alice, json!({})).await?;
+    let found = body(found, StatusCode::OK).await?;
+    let id = found["id"].as_str().unwrap();
+    let org = &tenants.org_a.as_ref().unwrap().slug;
+    let route = format!("/v1/namespaces/{org}/figures/agent-spend");
+    let get = async |path: &str| send(&server, Method::GET, path, &tenants.alice, json!({})).await;
+    let answer = body(
+        get(&format!("{route}?space_id={id}")).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(answer["figure"], "agent-spend");
+    assert_eq!(answer["subject"]["id"], id);
+    assert_eq!(answer["window"]["unit"], "day");
+    assert_eq!(answer["items"], json!([]));
+    for path in [
+        route.clone(),
+        format!("{route}?space_id={id}&agent=Scout"),
+        format!("{route}?space_id={id}&agents={id}"),
+    ] {
+        problem(
+            get(&path).await?,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    }
     server.finish().await
 }
 

@@ -1,7 +1,11 @@
+use std::sync::Arc;
+
 use lorebay_core::{
-    Caller, GoalError, GoalHealthValue, GoalQuery, LibraryState, NewGoalBudget, NewRound,
-    RecordedSpendReport, SpendInput, add_round, add_spend_report, list_goals,
+    AgentFileError, AgentSpend, Caller, GoalError, GoalHealthValue, GoalQuery, LibraryState,
+    NamedSpace, NewGoalBudget, NewRound, PageOptions, RecordedSpendReport, SpaceRole, SpendInput,
+    add_round, add_spend_report, list_goals, read_agent_spend, set_goal,
 };
+use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use tokio::sync::oneshot::{self, Sender};
 use tokio::task::JoinHandle;
 
@@ -10,9 +14,14 @@ use serde_json::json;
 use super::pursuit::{at, clocked, pursue, read};
 use super::tasks::{ask, start};
 use super::{databases, input, member};
+use crate::declined_duplicates::RefuseReadTarget;
 use crate::helpers::{
-    Fixture, Gates, Records, SPACE, page, target, wait_for_database_lock_waiters, with_postgres,
+    Fixture, Gates, Records, SPACE, mk_space, page, target, wait_for_database_lock_waiters,
+    with_postgres,
 };
+use crate::pins::{mark_content, space_id};
+
+const SHARE_BASIS: &str = "subscription_share";
 
 fn report(amount: f64, unit: &str) -> SpendInput {
     SpendInput::builder()
@@ -47,6 +56,176 @@ async fn send(
     state
         .run_write(async |w| add_spend_report(w, caller, at("G-1"), input).await)
         .await
+}
+
+async fn report_at(
+    state: &LibraryState,
+    agent: &Caller,
+    goal: &str,
+    (amount, unit, basis, time): (f64, &str, &str, &str),
+) {
+    let mut spend = report(amount, unit);
+    spend.basis = Some(basis.into());
+    spend.as_of = Some(time.into());
+    state
+        .run_write(async |w| add_spend_report(w, agent, at(goal), spend).await)
+        .await
+        .unwrap();
+}
+
+async fn spend_figure(state: &LibraryState, person: &Caller) -> AgentSpend {
+    read_agent_spend(
+        state,
+        person,
+        NamedSpace {
+            slug_or_id: Some(SPACE),
+            id: None,
+        },
+        (Some("America/New_York"), page()),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn agent_spend_assigns_signed_deltas_to_days_and_keeps_unsplit_intervals() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        for (amount, time) in [
+            (10.0, "2026-11-17T23:00:00Z"),
+            (16.0, "2026-11-18T06:00:00Z"),
+            (13.0, "2026-11-18T07:00:00Z"),
+        ] {
+            report_at(&state, &f.agent, "G-1", (amount, "USD", SHARE_BASIS, time)).await;
+        }
+        let figure = spend_figure(&state, &f.person).await;
+        let item = &figure.page.items[0];
+        assert_eq!(item.points.len(), 14);
+        assert_eq!(
+            item.points[0].start.wire_value(),
+            "2026-11-18T05:00:00.000Z"
+        );
+        assert_eq!(item.points[0].amount, -3.0);
+        assert!(item.points[0].incomplete);
+        assert!(!item.points[1].incomplete);
+        assert!(item.points[13].incomplete);
+        assert_eq!(item.intervals.len(), 1);
+        assert_eq!(item.intervals[0].amount, 6.0);
+        assert_eq!(
+            item.intervals[0].from.wire_value(),
+            "2026-11-17T23:00:00.000Z"
+        );
+        assert!(!item.reporting);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_spend_totals_latest_reports_on_readable_goals_only() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        let removed = state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
+            .await
+            .unwrap();
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
+            .await
+            .unwrap();
+        for key in ["G-1", "G-2", "G-3"] {
+            pursue(&state, &f.agent, key).await.unwrap();
+        }
+        for (key, spend) in [
+            ("G-1", (13.0, "USD", "metered", "2026-12-01T07:00:00Z")),
+            ("G-2", (90.0, "USD", "estimated", "2026-12-01T08:00:00Z")),
+            ("G-3", (7.0, "usd", SHARE_BASIS, "2026-11-17T18:00:00Z")),
+        ] {
+            report_at(&state, &f.agent, key, spend).await;
+        }
+        let scope = Scope {
+            kind: ScopeKind::Record,
+            id: removed.id,
+        };
+        mark_content(f, space_id(f).await, scope, ErasureCause::Deletion).await;
+
+        let figure = spend_figure(&state, &f.person).await;
+        let item = &figure.page.items[0];
+        assert_eq!(item.total.amount, 20.0);
+        assert_eq!(
+            item.total.bases,
+            ["metered".into(), SHARE_BASIS.into()].into()
+        );
+        assert_eq!(item.latest.amount, 13.0);
+        let newest = read(&state, &f.person, "G-1").await;
+        assert_eq!(item.latest.goal.id, newest.id);
+        assert_eq!(item.points[13].amount, 13.0);
+        assert!(item.intervals.is_empty());
+        assert!(item.reporting);
+        let denied = f.state_with(Gates {
+            clock: Some(super::health::clock()),
+            caller_policy: Some(Arc::new(RefuseReadTarget {
+                operation: "get_goal",
+                target: newest.id.to_string(),
+                agent_only: false,
+            })),
+            ..Gates::default()
+        });
+        let visible = spend_figure(&denied, &f.person).await;
+        let item = &visible.page.items[0];
+        assert_eq!(item.total.amount, 7.0);
+        assert_ne!(item.latest.goal.id, newest.id);
+        assert!(item.points.iter().all(|point| point.amount == 0.0));
+        assert!(item.intervals.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_spend_pages_by_unit_and_refuses_a_cursor_from_another_reader_or_space() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        for unit in ["USD", "EUR"] {
+            send(&state, &f.agent, report(10.0, unit)).await.unwrap();
+        }
+        let other = mk_space(&state, &f.person, "ops").await;
+        let reader = member(f, "reviewer", SpaceRole::Viewer).await;
+        let read = async |caller: &Caller, space: &str, cursor| {
+            read_agent_spend(
+                &state,
+                caller,
+                NamedSpace {
+                    slug_or_id: Some(space),
+                    id: None,
+                },
+                (
+                    None,
+                    PageOptions {
+                        page_size: 1,
+                        cursor,
+                    },
+                ),
+            )
+            .await
+        };
+        let first = read(&f.person, SPACE, None).await.unwrap().page;
+        assert_eq!(first.items[0].unit, "EUR");
+        let cursor = first.next_cursor.unwrap();
+        let second = read(&f.person, SPACE, Some(cursor.clone()))
+            .await
+            .unwrap()
+            .page;
+        assert_eq!(second.items[0].unit, "USD");
+        assert!(second.next_cursor.is_none());
+        for (caller, space) in [(&reader, SPACE), (&f.person, other.as_str())] {
+            assert!(matches!(
+                read(caller, space, Some(cursor.clone())).await,
+                Err(AgentFileError::InvalidCursor)
+            ));
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
