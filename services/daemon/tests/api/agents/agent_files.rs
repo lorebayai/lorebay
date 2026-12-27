@@ -427,6 +427,8 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
         assert_eq!(response.status(), StatusCode::OK);
         let progress = response.json::<Value>().await.unwrap();
         assert_eq!(progress["outcome"], "done");
+        assert_eq!(progress["file_id"], store["file"]["id"]);
+        assert_eq!(progress["store_id"], store["id"]);
         assert_eq!(progress["received"], end);
     }
     let report_path = format!("{}&sent={}", store["upload"].as_str().unwrap(), bytes.len());

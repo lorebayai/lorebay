@@ -177,7 +177,21 @@ pub enum StartedAgentFile {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StoreProgress {
+    pub space_id: String,
+    pub file_id: String,
+    pub store_id: String,
     pub received: u64,
+}
+
+impl StoreProgress {
+    fn from_row(row: &version::Model, received: u64) -> Self {
+        Self {
+            space_id: row.space_id.to_string(),
+            file_id: row.file_id.to_string(),
+            store_id: row.id.to_string(),
+            received,
+        }
+    }
 }
 
 #[derive(TypedBuilder)]
@@ -412,9 +426,7 @@ pub async fn put_agent_file_part(
     };
     let (_, _, row) = read_store(state, caller, Some(part.at.clone()), part.store).await?;
     if !part_open(&row, part.offset)? || first.is_none() {
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     let multipart = multipart(&row)?;
     let declared_size = stored_declared_size(&row)?;
@@ -2159,9 +2171,7 @@ async fn send_part(
 ) -> Result<StoreProgress, AgentFileError> {
     let (_, _, row) = read_store(state, caller, Some(part.at.clone()), part.store).await?;
     if !part_open(&row, part.offset)? {
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     let current = multipart(&row)?;
     let storage_key = stored_key(&row)?;
@@ -2185,7 +2195,7 @@ async fn send_part(
     let (claim, _) = claimed?;
     let (upload, number) = match claim {
         Claim::Changed(received) => return Err(AgentFileError::PartChanged { received }),
-        Claim::Progress(received) => return Ok(StoreProgress { received }),
+        Claim::Progress(received) => return Ok(StoreProgress::from_row(&row, received)),
         Claim::Upload(upload, number) => (upload, number),
     };
     let receipt = streams
@@ -2208,9 +2218,7 @@ async fn commit_part(
     let (_, row) = begin_part(write, caller, &part.at, part.store).await?;
     if !part_open(&row, part.offset)? {
         write.finish_without_record();
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     let mut state = multipart(&row)?;
     if state
@@ -2235,14 +2243,13 @@ async fn commit_part(
             .update(updated)
             .await?;
         write.finish_without_record();
-        return Ok(StoreProgress {
-            received: received(&row)? + sealed.plain_len,
-        });
+        return Ok(StoreProgress::from_row(
+            &row,
+            received(&row)? + sealed.plain_len,
+        ));
     }
     write.finish_without_record();
-    Ok(StoreProgress {
-        received: received(&row)?,
-    })
+    Ok(StoreProgress::from_row(&row, received(&row)?))
 }
 
 async fn claim_part(
@@ -2388,9 +2395,7 @@ async fn end_oversized(
         })
         .await?;
     if row.completed_at.is_some() {
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     if row.refused_at.is_some()
         && row.end_code.as_deref() != Some(AgentFileError::LargerThanDeclared.code())

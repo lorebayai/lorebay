@@ -60,6 +60,10 @@ pub(super) enum UploadCaller {
 #[builder(field_defaults(setter(into)))]
 struct UploadProgress {
     outcome: WriteOutcome,
+    namespace_id: String,
+    space_id: String,
+    file_id: String,
+    store_id: String,
     received: u64,
 }
 
@@ -124,7 +128,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
         description = "With offset, send an empty body to read progress or send raw part bytes as application/octet-stream. A part can be up to 8 MiB. Before the last part, send whole frames and at least 5 MiB. With sent, send an empty body and omit Content-Length or set it to the literal 0."
     ),
     responses(
-        (status = 200, description = "The bytes received so far.", body = UploadProgress),
+        (status = 200, description = "The store's IDs and bytes received so far.", body = UploadProgress),
         (status = 201, description = "The completed file after reporting the sent bytes.", body = FileAnswer),
         (status = 400, description = "validation.malformed (invalid query, a nonempty report body, or a report Content-Length other than 0)", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized (also an upload address that no longer works); caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
@@ -181,6 +185,10 @@ pub(super) async fn upload<S: WebApiState>(
             .map_err(|error| sender.refusal(error))?;
             Ok(Json(UploadProgress {
                 outcome: WriteOutcome::Done,
+                namespace_id: caller.tenant_id.clone(),
+                space_id: progress.space_id,
+                file_id: progress.file_id,
+                store_id: progress.store_id,
                 received: progress.received,
             })
             .into_response())
