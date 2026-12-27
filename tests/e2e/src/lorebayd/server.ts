@@ -115,7 +115,7 @@ export async function requireFreePort(port: number): Promise<void> {
   });
 }
 
-function start(
+export function start(
   children: ServerProcess[],
   name: string,
   command: string,
@@ -195,7 +195,7 @@ async function tail(log: string): Promise<string> {
   return lines.slice(-40).join("\n");
 }
 
-function daemonReady(log: string, at: Addresses): boolean {
+export function daemonReady(log: string, at: Addresses): boolean {
   let listening = false;
   for (const line of log.split("\n")) {
     let entry: {
@@ -223,7 +223,7 @@ function daemonReady(log: string, at: Addresses): boolean {
   return false;
 }
 
-function webReady(log: string): boolean {
+export function webReady(log: string): boolean {
   return /^✓ Ready in\b/m.test(stripVTControlCharacters(log));
 }
 
@@ -263,7 +263,7 @@ async function probeWhenReady(
   throw new Error(`wasn't ready at ${address} in 90 seconds`);
 }
 
-async function waitForStartup(
+export async function waitForStartup(
   server: ServerProcess,
   address: string,
   confirmedBy: (log: string) => boolean,
@@ -303,7 +303,7 @@ async function waitForStartup(
   }
 }
 
-async function stop(server: ServerProcess): Promise<void> {
+export async function stop(server: ServerProcess): Promise<void> {
   if (!server.started) await Promise.race([server.spawned, server.closed]);
   if (server.isClosed) return;
   server.child.kill("SIGTERM");
@@ -351,7 +351,7 @@ export interface Server {
 type Group = Record<string, unknown>;
 
 /** The journey timers as server config's groups hold them. */
-function timerGroups(): Group {
+export function timerGroups(): Group {
   const root: Group = {};
   for (const [path, ms] of Object.entries(journeyTimers)) {
     const groups = path.split(".");

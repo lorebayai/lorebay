@@ -24,7 +24,6 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
       ...signInNeeds,
       ...agentNeeds,
       "surface.my_agents",
-      "org_join_prompt",
     ))
   )
     return;
@@ -33,6 +32,12 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   const address = new URL("/agents", org.web ?? discovery.bases.web);
   address.searchParams.set("namespace", org.slug);
   await session.page.goto(address.href);
+  if (!test.needs("org_join_prompt")) {
+    await expect(offer(session.page)).toHaveCount(0);
+    const agent = await connect(org, person, "Codex");
+    await expectOrgJoinUnavailable(discovery.bases.api, org.slug, agent.token);
+    return;
+  }
   await checkOfflineAndConnectOffer(session.page);
   const agent = await connect(org, person, "Codex");
   await session.page.goto(address.href);
@@ -64,7 +69,31 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
 const offer = (page: Page) =>
   page.getByRole("button", { name: "Set up with your agent", exact: true });
 
+async function expectOrgJoinUnavailable(
+  api: string,
+  namespace: string,
+  token: string,
+) {
+  const refused = await fetch(
+    new URL(`v1/namespaces/${namespace}/join`, `${api}/`),
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name: "Harbor" }),
+    },
+  );
+  expect(refused.status).toBe(501);
+  expect(await refused.json()).toMatchObject({
+    code: "server.feature_unsupported",
+    exit_code: 7,
+  });
+}
+
 async function checkOfflineAndConnectOffer(page: Page) {
+  await expect(offer(page)).toBeVisible();
   await page.context().setOffline(true);
   await expect(
     page.getByRole("button", {
