@@ -196,12 +196,7 @@ fn departure_notices(
                 agent_name: Set(member.agent_name.clone().unwrap_or_default()),
                 sponsor_name: Set(sponsor.clone()),
                 cause: Set(input.cause.clone()),
-                actor_name: Set(actor.and_then(|id| names.get(&id)).cloned().or_else(|| {
-                    member
-                        .removed_actor_name
-                        .clone()
-                        .filter(|_| member.return_needs_ok)
-                })),
+                actor_name: Set(actor.and_then(|id| names.get(&id)).cloned()),
                 occurred_at: Set(stored_time(input.now)?),
             })
         })
