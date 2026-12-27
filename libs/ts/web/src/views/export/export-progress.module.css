@@ -69,6 +69,12 @@
   align-items: flex-start;
 }
 
+.exportRow[data-compact][data-stacked-actions]
+  .rowActions:has(> :nth-child(2))
+  > [data-variant="ghost"] {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
 .rows.rows {
   gap: 0;
   padding-block: 0;

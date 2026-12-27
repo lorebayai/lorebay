@@ -34,7 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
+import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
 import { Tile } from "@lorebay/ui/tile";
@@ -339,15 +339,13 @@ function Preferences({
         )}
         {email && digest && digest.enabled && (
           <>
-            <SettingsRows>
-              <SettingsRow
-                variant="profile"
-                label={
+            <SettingsRow
+              empty
+              value={
+                <div className={styles.schedule}>
                   <span id={frequencyId}>
                     {t("web.catchUp.notificationSettings.howOften")}
                   </span>
-                }
-                value={
                   <Select
                     value={digest.frequency}
                     disabled={disabled}
@@ -373,16 +371,9 @@ function Preferences({
                       </SelectList>
                     </SelectContent>
                   </Select>
-                }
-              />
-              <SettingsRow
-                variant="profile"
-                label={
                   <span id={timeId}>
                     {t("web.catchUp.notificationSettings.time")}
                   </span>
-                }
-                value={
                   <Select
                     value={String(digest.time)}
                     disabled={disabled}
@@ -410,10 +401,10 @@ function Preferences({
                       </SelectList>
                     </SelectContent>
                   </Select>
-                }
-                hint={<span id={zoneId}>{digest.timeZone}</span>}
-              />
-            </SettingsRows>
+                  <p id={zoneId}>{digest.timeZone}</p>
+                </div>
+              }
+            />
             <ToggleSetting
               label={t("web.catchUp.notificationSettings.skipQuietDays")}
               checked={digest.skipQuiet}

@@ -201,6 +201,12 @@
   margin-block-start: var(--space-3xs);
 }
 
+.methodRow[data-phone][data-variant="sign-in"]
+  [data-slot="settings-row-action"]
+  > [data-variant="ghost"] {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
 .unlinkAddress {
   display: inline-block;
   max-inline-size: 100%;

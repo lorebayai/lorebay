@@ -25,7 +25,8 @@
   min-inline-size: 0;
 }
 
-.option label {
+.option label,
+.schedule > span {
   color: var(--color-on-surface);
   font: var(--type-label-md);
 }
@@ -38,7 +39,30 @@
   flex: none;
 }
 
-.control {
+.schedule {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+  overflow-wrap: anywhere;
+}
+
+.schedule > p {
+  grid-column: 2;
+  margin: 0;
+}
+
+@container settings-row (width <= 17rem) {
+  .schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .schedule > p {
+    grid-column: 1;
+  }
+}
+
+.schedule .control {
   --time-field-height: var(--space-control-lg);
   --select-width: min(100%, 10.75rem);
 
@@ -273,7 +297,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.layout[data-compact] .control {
+.layout[data-compact] .schedule .control {
   --time-field-height: calc(var(--space-target-touch) + var(--space-2xs));
 
   min-block-size: var(--time-field-height);
@@ -301,7 +325,7 @@
     max-inline-size: 33rem;
   }
 
-  .control {
+  .schedule .control {
     --select-width: min(100%, 11.75rem);
 
     inline-size: min(100%, 11.75rem);
