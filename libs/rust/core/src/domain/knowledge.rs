@@ -1136,7 +1136,7 @@ pub(super) async fn latest(
         .await?)
 }
 
-pub(super) async fn entry_in_space(
+async fn entry_in_space(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     space: &str,

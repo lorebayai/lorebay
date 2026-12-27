@@ -13,7 +13,7 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, Knowled
 use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 
 use super::key::{KeyKind, format_key};
-use super::knowledge::{entry_in_space, entry_visible_to, named_entry};
+use super::knowledge::{entry_visible_to, latest, named_entry};
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::short_links::knowledge_version_not_kept_notice;
@@ -126,13 +126,11 @@ pub async fn read_knowledge_version(
                 if let Some(kept) = kept {
                     return named_entry((state, caller), handle, entry, kept).await;
                 }
-                let target = KnowledgeTarget {
-                    path: None,
-                    key: Some(entry.id.to_string()),
-                };
-                let mut current = entry_in_space((state, caller), handle, &space, &target).await?;
-                let latest = current.version.ok_or(KnowledgeError::NotFound)?;
-                current.not_kept_notice = Some(knowledge_version_not_kept_notice(version, latest));
+                let kept = latest(handle.transaction(), &entry).await?;
+                let latest_version = kept.version;
+                let mut current = named_entry((state, caller), handle, entry, kept).await?;
+                current.not_kept_notice =
+                    Some(knowledge_version_not_kept_notice(version, latest_version));
                 Ok(current)
             },
         )
