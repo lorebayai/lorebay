@@ -212,44 +212,14 @@ async fn later_decision_suppresses_earlier_reply_quote() -> Result<()> {
     let relay = json!({"request_id": req_id, "text": "First words", "quote": "First words"});
     call(&server, &juno, "answer_request", relay).await;
     let sam_bearer = sam["access_token"].as_str().context("sam token")?;
-    let first = wait_for_inbox_update(&server, sam_bearer, REPLY_INBOX, |item| {
-        item["text"]
-            .as_str()
-            .is_some_and(|t| t.contains("First words"))
-    })
-    .await
-    .context("Sam's first Reply update")?;
+    let first = wait_for_reply(&server, sam_bearer, "First words").await?;
     let first_id = first["items"][0]["id"]
         .as_str()
         .context("first id")?
         .to_owned();
-    let req_path = format!("{}/requests/{req_id}", namespace_space_path(slug));
-    let current: Value = request(&server, &dana, Method::GET, &req_path, Value::Null)
-        .await
-        .json()
-        .await?;
-    let not_me = json!({"decision": current["resolution"]["not_me"]["decision"]});
-    let taken = request(
-        &server,
-        &dana,
-        Method::POST,
-        &format!("{req_path}/not-me"),
-        not_me,
-    )
-    .await;
-    ensure!(
-        taken.status() == StatusCode::OK,
-        "not-me failed: {}",
-        taken.text().await?
-    );
+    take_back_relay(&server, &dana, slug, req_id).await?;
     answer_with(&server, &dana, slug, req_id, "Second words").await?;
-    wait_for_inbox_update(&server, sam_bearer, REPLY_INBOX, |item| {
-        item["text"]
-            .as_str()
-            .is_some_and(|t| t.contains("Second words"))
-    })
-    .await
-    .context("Sam's second Reply update")?;
+    wait_for_reply(&server, sam_bearer, "Second words").await?;
     let items = get_inbox(&server, sam_bearer, REPLY_INBOX).await?["items"]
         .as_array()
         .cloned()
@@ -266,6 +236,37 @@ async fn later_decision_suppresses_earlier_reply_quote() -> Result<()> {
         "{items:?}"
     );
     server.stop().await;
+    Ok(())
+}
+
+async fn wait_for_reply(server: &Server, bearer: &str, needle: &str) -> Result<Value> {
+    wait_for_inbox_update(server, bearer, REPLY_INBOX, |item| {
+        item["text"].as_str().is_some_and(|t| t.contains(needle))
+    })
+    .await
+    .with_context(|| format!("Sam's Reply update containing {needle}"))
+}
+
+async fn take_back_relay(server: &Server, dana: &Value, slug: &str, req_id: &str) -> Result<()> {
+    let req_path = format!("{}/requests/{req_id}", namespace_space_path(slug));
+    let current: Value = request(server, dana, Method::GET, &req_path, Value::Null)
+        .await
+        .json()
+        .await?;
+    let not_me = json!({"decision": current["resolution"]["not_me"]["decision"]});
+    let taken = request(
+        server,
+        dana,
+        Method::POST,
+        &format!("{req_path}/not-me"),
+        not_me,
+    )
+    .await;
+    ensure!(
+        taken.status() == StatusCode::OK,
+        "not-me failed: {}",
+        taken.text().await?
+    );
     Ok(())
 }
 
