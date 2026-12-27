@@ -160,6 +160,7 @@ function withSettledProposals(
   const live = review?.kind === "knowledge" ? review.proposals : [];
   if (!live.length && status !== "pending") return request;
   const proposals = live.map((proposal) => {
+    if (proposal.state !== "open") return proposal;
     const done = settled[proposal.id];
     return done && done.change.hash === proposal.change.hash ? done : proposal;
   });

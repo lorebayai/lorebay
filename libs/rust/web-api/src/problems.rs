@@ -984,13 +984,14 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
 
 impl From<lorebay_core::GoalError> for ApiProblem {
     fn from(error: lorebay_core::GoalError) -> Self {
-        match &error {
+        match error {
             lorebay_core::GoalError::UnitMismatch { .. } => {
                 Self::new(GOAL_UNIT_MISMATCH, error.message())
             }
             lorebay_core::GoalError::DeciderNotAllowed(_) => {
                 Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
+            lorebay_core::GoalError::File(file_error) => file_error.into(),
             _ => error
                 .problem()
                 .map_or_else(|| Self::internal(&error), Into::into),

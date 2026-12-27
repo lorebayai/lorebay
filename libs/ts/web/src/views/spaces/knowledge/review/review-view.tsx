@@ -47,6 +47,7 @@ import {
   type ReviewEntryIntent,
   type ReviewOpening,
   type ReviewProposal,
+  type StartReviewNotMe,
 } from "./review-model";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
@@ -72,6 +73,7 @@ export interface ReviewViewProps extends SceneNavigation {
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onTakeBack?: TakeBackChange;
+  onNotMe?: StartReviewNotMe;
   completedAction?: ReactNode;
   spaceBanner?: ReactNode;
   /** Rendered while `proposal` is the one on screen. */
@@ -167,6 +169,7 @@ function KnowledgeReview({
   onBack,
   onSettle,
   onTakeBack,
+  onNotMe,
   completedAction,
   spaceBanner,
   signal,
@@ -607,6 +610,7 @@ function KnowledgeReview({
               settle(current, { [id]: decision });
             }}
             onTakeBack={onTakeBack && takeBack}
+            onNotMe={onNotMe}
             // The phone's pane covers the page's line.
             outcome={phone ? refusal : undefined}
             onApproveAll={(results) => {

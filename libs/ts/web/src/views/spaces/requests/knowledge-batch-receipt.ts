@@ -1,0 +1,116 @@
+import type { Translate } from "@lorebay/ui/messages";
+import {
+  inboxKnowledgeProposals,
+  type InboxRequest,
+} from "../../../api/requests";
+import { isKnowledgeProposal } from "../../../tables/request-notice";
+
+type DecisionCounts = {
+  approved: number;
+  declined: number;
+  withdrawn: number;
+  stale: number;
+};
+
+export function knowledgeReceiptValues({
+  approved,
+  declined,
+  withdrawn,
+  stale,
+}: DecisionCounts) {
+  const present = (count: number) => (count ? "yes" : "no");
+  return {
+    approved,
+    declined,
+    withdrawn,
+    stale,
+    hasApproved: present(approved),
+    hasDeclined: present(declined),
+    hasWithdrawn: present(withdrawn),
+    hasStale: present(stale),
+    sep1: present(approved && (declined || withdrawn || stale)),
+    sep2: present(declined && (withdrawn || stale)),
+    sep3: present(withdrawn && stale),
+  };
+}
+
+export function knowledgeReceipt(t: Translate, counts: DecisionCounts) {
+  return t(
+    "web.requests.resolved.knowledgeBatchReceipt",
+    knowledgeReceiptValues(counts),
+  );
+}
+
+export function proposalDifference(
+  words: InboxRequest["words"],
+  proposalId: string,
+): string[] | undefined {
+  if (!words || !("proposals" in words)) return undefined;
+  const item = words.proposals.find(({ id }) => id === proposalId);
+  return item && "difference" in item && Array.isArray(item.difference)
+    ? item.difference
+    : undefined;
+}
+
+export function knowledgeBatchOutcome(
+  t: Translate,
+  row: {
+    kind: string;
+    target: { kind: string } | null;
+    proposals: readonly unknown[];
+    words: InboxRequest["words"];
+  },
+  decision: string,
+) {
+  if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
+  const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
+  if (!proposals.success) return;
+  const approved = proposals.data.filter(({ status }) => status === "approved");
+  const rejected = proposals.data.filter(({ status }) => status === "rejected");
+  const dismissed = proposals.data.filter(
+    ({ status }) => status === "dismissed",
+  );
+  const closing =
+    decision === "approve_knowledge"
+      ? approved
+      : decision === "decline_knowledge"
+        ? rejected
+        : decision === "dismiss_knowledge"
+          ? dismissed
+          : [];
+  const [last, previous] = closing.toSorted(
+    (first, second) =>
+      Date.parse(second.decided_at ?? "") - Date.parse(first.decided_at ?? ""),
+  );
+  const title =
+    last && (!previous || last.decided_at !== previous.decided_at)
+      ? last.proposed_title
+      : undefined;
+  return {
+    summary: knowledgeReceipt(t, {
+      approved: approved.length,
+      declined: rejected.length + dismissed.length,
+      withdrawn: proposals.data.filter(({ status }) => status === "withdrawn")
+        .length,
+      stale: proposals.data.filter(({ status }) => status === "stale").length,
+    }),
+    closing: t("web.requests.resolved.closingKnowledgeDecision", {
+      decision,
+      named: title ? "yes" : "no",
+      title: title ? `\u2068${title}\u2069` : "",
+    }),
+    decisions: proposals.data.map((proposal) => {
+      const difference = proposalDifference(row.words, proposal.id);
+      return {
+        id: proposal.id,
+        words: t("web.requests.resolved.knowledgeChangeOutcome", {
+          title: `\u2068${proposal.proposed_title}\u2069`,
+          status: proposal.status,
+        }),
+        actor: proposal.decided_by,
+        reason: proposal.reject_reason,
+        ...(difference ? { difference } : {}),
+      };
+    }),
+  };
+}
