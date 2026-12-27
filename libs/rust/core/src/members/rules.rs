@@ -532,6 +532,7 @@ pub async fn add_space_member(
 ) -> Result<MemberAddition, SpaceMemberError> {
     let role = role.into();
     retry_stale_plan(
+        state.settings().core.write_tries,
         || {
             state.run_write(async |write| {
                 add_space_member_in(write, caller, slug, (username, None), role)

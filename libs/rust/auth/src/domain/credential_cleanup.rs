@@ -27,8 +27,6 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 
-const CLEANUP_BATCH_SIZE: u64 = 100;
-
 #[derive(Debug, Error)]
 pub enum CredentialCleanupError {
     #[error(transparent)]
@@ -63,6 +61,7 @@ pub async fn remove_expired_credentials(
         database,
         library,
         now,
+        batch: settings.accounts_batch,
     };
     remove_account_links(&target).await?;
     let consent_hand_offs = remove_hand_offs(&target).await?;
@@ -77,9 +76,14 @@ pub async fn remove_expired_credentials(
     clear_expired_refresh_successors(&target, settings.refresh_reuse).await?;
     let person_sign_ins =
         remove_tenant_kind(&target, TenantCleanup::PersonSignIns { last_used_before }).await?;
-    let agent_sign_ins =
-        super::agent_lifecycle::clean_agent_connections(database, library, clock, agent_timers)
-            .await?;
+    let agent_sign_ins = super::agent_lifecycle::clean_agent_connections(
+        database,
+        library,
+        clock,
+        agent_timers,
+        settings.accounts_batch,
+    )
+    .await?;
     let device_sign_in_requests = remove_device_requests(&target).await?;
     let unused_clients = remove_unused_clients(&target, client_created_before).await?;
     Ok(RemovedCredentials::builder()
@@ -96,6 +100,7 @@ pub async fn remove_expired_credentials(
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct CleanupTarget<'a> {
+    batch: u64,
     database: &'a Database,
     library: &'a LibraryState,
     now: i64,
@@ -147,14 +152,14 @@ impl TenantCleanup {
                 OauthCodeRepository::builder()
                     .connection(connection)
                     .build()
-                    .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
+                    .expired_page(target.now, after, target.batch)
                     .await
             }
             Self::PersonSignIns { last_used_before } => {
                 PersonSignInRepository::builder()
                     .connection(connection)
                     .build()
-                    .expired_page(target.now, last_used_before, after, CLEANUP_BATCH_SIZE)
+                    .expired_page(target.now, last_used_before, after, target.batch)
                     .await
             }
         }
@@ -289,23 +294,23 @@ impl ParentHistoryCleanup {
             .build();
         match self {
             Self::AgentSignIns => {
-                repo.agent_history_page(target.now, after, CLEANUP_BATCH_SIZE)
+                repo.agent_history_page(target.now, after, target.batch)
                     .await
             }
             Self::PersonSignIns { last_used_before } => {
-                repo.person_history_page(target.now, last_used_before, after, CLEANUP_BATCH_SIZE)
+                repo.person_history_page(target.now, last_used_before, after, target.batch)
                     .await
             }
             Self::AgentSuccessors { cutoff } => {
-                repo.clearable_agent_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                repo.clearable_agent_successor_page(cutoff, after, target.batch)
                     .await
             }
             Self::PersonSuccessors { cutoff } => {
-                repo.clearable_person_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                repo.clearable_person_successor_page(cutoff, after, target.batch)
                     .await
             }
             Self::SessionSuccessors { cutoff } => {
-                repo.clearable_session_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                repo.clearable_session_successor_page(cutoff, after, target.batch)
                     .await
             }
         }
@@ -444,7 +449,7 @@ async fn remove_tenant_kind(
     let mut after = None;
     loop {
         let page = cleanup.page(target, after).await?;
-        let full = is_full_page(page.len());
+        let full = is_full_page(page.len(), target.batch);
         after = page.last().map(|(id, _)| *id);
         let groups = group_by_owner(page);
         if !groups.is_empty() {
@@ -463,9 +468,9 @@ async fn remove_account_links(target: &CleanupTarget<'_>) -> Result<(), Credenti
         let page = AccountLinkRepository::builder()
             .connection(target.database.connection())
             .build()
-            .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
+            .expired_page(target.now, after, target.batch)
             .await?;
-        let full = is_full_page(page.len());
+        let full = is_full_page(page.len(), target.batch);
         after = page.last().map(|(id, _)| *id);
         let groups = group_by_owner(page);
         if !groups.is_empty() {
@@ -484,9 +489,9 @@ async fn remove_device_requests(target: &CleanupTarget<'_>) -> Result<u64, Crede
         let page = DeviceSignInRequestRepository::builder()
             .connection(target.database.connection())
             .build()
-            .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
+            .expired_page(target.now, after, target.batch)
             .await?;
-        let full = is_full_page(page.len());
+        let full = is_full_page(page.len(), target.batch);
         after = page.last().map(|(id, _)| *id);
         let (owned, unowned) = split_device_page(page);
         if !owned.is_empty() {
@@ -509,9 +514,9 @@ async fn remove_refresh_history(target: &CleanupTarget<'_>) -> Result<u64, Crede
         let page = RefreshTokenHistoryRepository::builder()
             .connection(target.database.connection())
             .build()
-            .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
+            .expired_page(target.now, after, target.batch)
             .await?;
-        let full = is_full_page(page.len());
+        let full = is_full_page(page.len(), target.batch);
         after = page.last().map(|(id, _)| *id);
         let groups = group_by_owner(page);
         if !groups.is_empty() {
@@ -547,7 +552,7 @@ async fn remove_parent_refresh_history(
     let mut after = None;
     loop {
         let page = cleanup.page(target, after).await?;
-        let full = is_full_page(page.len());
+        let full = is_full_page(page.len(), target.batch);
         after = page.last().map(|(id, _, _)| *id);
         let groups = group_parent_history_by_account(page);
         if !groups.is_empty() {
@@ -635,9 +640,9 @@ async fn remove_hand_offs(target: &CleanupTarget<'_>) -> Result<u64, CredentialC
         let page = crate::repository::consent_hand_off::ConsentHandOffRepository::builder()
             .connection(target.database.connection())
             .build()
-            .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
+            .expired_page(target.now, after, target.batch)
             .await?;
-        let full = is_full_page(page.len());
+        let full = is_full_page(page.len(), target.batch);
         after = page.last().copied();
         if !page.is_empty() {
             removed += run_server_batch(target, ServerCleanup::ConsentHandOffs, page).await?;
@@ -657,9 +662,9 @@ async fn remove_unused_clients(
     let mut after = None;
     loop {
         let page = OAuthClientRepository::new(target.database.connection())
-            .unused_page(created_before, after, CLEANUP_BATCH_SIZE)
+            .unused_page(created_before, after, target.batch)
             .await?;
-        let full = is_full_page(page.len());
+        let full = is_full_page(page.len(), target.batch);
         after = page.last().copied();
         if !page.is_empty() {
             removed += run_server_batch(
@@ -676,8 +681,8 @@ async fn remove_unused_clients(
     Ok(removed)
 }
 
-fn is_full_page(len: usize) -> bool {
-    u64::try_from(len).unwrap_or(u64::MAX) == CLEANUP_BATCH_SIZE
+fn is_full_page(len: usize, limit: u64) -> bool {
+    u64::try_from(len).unwrap_or(u64::MAX) == limit
 }
 
 fn group_by_owner(rows: Vec<(Uuid, Uuid)>) -> BTreeMap<Uuid, Vec<Uuid>> {

@@ -163,6 +163,7 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         &self,
         now: DateTime<Utc>,
         after: Option<(DateTime<Utc>, Uuid)>,
+        limit: u64,
     ) -> Result<Option<(DateTime<Utc>, Model)>, DbErr> {
         let scope = due_request_scope();
         let base = Entity::find()
@@ -176,14 +177,14 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             .one(self.connection)
             .await?
             .map(|row| (row.deadline_at.to_utc(), row));
-        self.due_with_history(base.filter(affected), now, after, unaffected)
+        self.due_with_history(base.filter(affected), (now, limit), after, unaffected)
             .await
     }
 
     async fn due_with_history(
         &self,
         base: Select<Entity>,
-        now: DateTime<Utc>,
+        (now, limit): (DateTime<Utc>, u64),
         after: Option<(DateTime<Utc>, Uuid)>,
         mut best: Option<(DateTime<Utc>, Model)>,
     ) -> Result<Option<(DateTime<Utc>, Model)>, DbErr> {
@@ -197,7 +198,7 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
                         .or(Column::DeadlineAt.eq(*at).and(Column::Id.lt(row.id))),
                 );
             }
-            let rows = query.limit(SETTLE_PAGE_SIZE).all(self.connection).await?;
+            let rows = query.limit(limit).all(self.connection).await?;
             let Some(last) = rows.last() else {
                 return Ok(best);
             };
@@ -384,8 +385,6 @@ fn attached_interval((start, end): Episode, span: &span::Model) -> Episode {
     };
     (Ord::max(start, span.db_attached_at.to_utc()), end)
 }
-
-const SETTLE_PAGE_SIZE: u64 = 32;
 
 fn seek_due(query: Select<Entity>, after: Option<(DateTime<Utc>, Uuid)>) -> Select<Entity> {
     if let Some((at, id)) = after {

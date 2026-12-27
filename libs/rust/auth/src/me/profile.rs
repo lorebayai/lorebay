@@ -381,8 +381,9 @@ pub(crate) async fn attach_username_suggestion(
     raw: &str,
     name: Option<&str>,
     problem: AuthProblem,
+    batch: u64,
 ) -> AuthProblem {
-    let Ok(suggestion) = suggest_username(tx, Some(raw), name).await else {
+    let Ok(suggestion) = suggest_username(tx, Some(raw), name, batch).await else {
         return problem;
     };
     let mut inner = problem.into_problem();
@@ -404,7 +405,14 @@ pub(crate) async fn with_username_suggestion(
     let Ok(read) = begin_read(state.database.connection()).await else {
         return problem;
     };
-    let enriched = attach_username_suggestion(&read, raw, name, problem).await;
+    let enriched = attach_username_suggestion(
+        &read,
+        raw,
+        name,
+        problem,
+        state.library.settings().core.new_name_tries,
+    )
+    .await;
     let _ = read.commit().await;
     enriched
 }

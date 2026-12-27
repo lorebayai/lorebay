@@ -130,11 +130,12 @@ pub fn valid_link_token(token: &str) -> bool {
 pub async fn reserve_link_token<C: ConnectionTrait>(
     connection: &C,
     kind: LinkKind,
+    tries: usize,
 ) -> Result<String, DbErr> {
     let reservations = ShortLinkRepository::builder()
         .connection(connection)
         .build();
-    for _ in 0..ALLOCATION_ATTEMPTS {
+    for _ in 0..tries {
         let token = random_link_token()
             .map_err(|error| DbErr::Custom(format!("Could not generate short link: {error}")))?;
         if reservations.reserve(&token, kind.letter()).await? {
@@ -1226,5 +1227,3 @@ impl LinkKind {
         }
     }
 }
-
-const ALLOCATION_ATTEMPTS: usize = 4;

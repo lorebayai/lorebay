@@ -65,7 +65,6 @@ use crate::{
 };
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
-const BATCH: u64 = 100;
 const INDEX_BATCH: usize = 200;
 
 /// Builds export ZIPs and schedules expired bytes for deletion.
@@ -1067,7 +1066,7 @@ impl ExportWriter<'_> {
     ) -> Result<Vec<ManifestCommentFile>> {
         let targets: Vec<_> = targets.into_values().collect();
         let mut files = Vec::new();
-        for batch in targets.chunks(BATCH as usize) {
+        for batch in targets.chunks(self.state.settings().core.export_batch as usize) {
             let comments = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
@@ -1280,20 +1279,41 @@ async fn read_batch(
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let tx = handle.transaction();
     match contents {
-        Contents::Knowledge => read_knowledge(tx, scope, after).await,
+        Contents::Knowledge => {
+            read_knowledge(tx, scope, after, state.settings().core.export_batch).await
+        }
         Contents::Tasks => {
-            let (rows, next) = read_tasks(handle, state, scope, after, BATCH).await?;
+            let (rows, next) = read_tasks(
+                handle,
+                state,
+                scope,
+                after,
+                state.settings().core.export_batch,
+            )
+            .await?;
             let entries = rows.into_iter().map(task_entry).collect::<Result<_>>()?;
             Ok((entries, next))
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests((tx, handle.catalogs()), query, after).await
+            read_requests(
+                (tx, handle.catalogs()),
+                query,
+                after,
+                state.settings().core.export_batch,
+            )
+            .await
         }
         Contents::NamespaceRequests => {
-            read_requests((tx, handle.catalogs()), namespace_requests(scope), after).await
+            read_requests(
+                (tx, handle.catalogs()),
+                namespace_requests(scope),
+                after,
+                state.settings().core.export_batch,
+            )
+            .await
         }
-        Contents::Files => read_files(tx, scope, after).await,
+        Contents::Files => read_files(tx, scope, after, state.settings().core.export_batch).await,
     }
 }
 
@@ -1307,6 +1327,7 @@ async fn read_requests(
     (tx, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
     query: Select<request::Entity>,
     after: Option<Uuid>,
+    limit: u64,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let rows = page(
         query.filter(exportable(
@@ -1315,6 +1336,7 @@ async fn read_requests(
         )),
         request::Column::Id,
         after,
+        limit,
     )
     .all(tx)
     .await?;
@@ -1336,6 +1358,7 @@ async fn read_knowledge(
     tx: &DatabaseTransaction,
     space: Uuid,
     after: Option<Uuid>,
+    limit: u64,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let query = knowledge_rows()
         .filter(knowledge::Column::SpaceId.eq(space))
@@ -1343,7 +1366,9 @@ async fn read_knowledge(
             ScopeKind::Record,
             Expr::col((knowledge::Entity, knowledge::Column::Id)),
         ));
-    let rows = page(query, knowledge::Column::Id, after).all(tx).await?;
+    let rows = page(query, knowledge::Column::Id, after, limit)
+        .all(tx)
+        .await?;
     let next = rows.last().map(|row| row.id);
     let versions = rows
         .iter()
@@ -1423,9 +1448,12 @@ async fn read_files(
     tx: &DatabaseTransaction,
     space: Uuid,
     after: Option<Uuid>,
+    limit: u64,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let query = live_versions().filter(version::Column::SpaceId.eq(space));
-    let rows = page(query, version::Column::Id, after).all(tx).await?;
+    let rows = page(query, version::Column::Id, after, limit)
+        .all(tx)
+        .await?;
     let next = rows.last().map(|row| row.id);
     let tasks = live_tasks(tx, rows.iter().map(|row| row.task_id)).await?;
     let mut ids: Vec<_> = rows.iter().map(|row| row.file_id).collect();
@@ -1516,8 +1544,13 @@ fn knowledge_rows() -> Select<knowledge::Entity> {
         .filter(knowledge::Column::LatestVersion.is_not_null())
 }
 
-fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) -> Select<E> {
-    let query = query.order_by_asc(id).limit(BATCH);
+fn page<E: EntityTrait>(
+    query: Select<E>,
+    id: E::Column,
+    after: Option<Uuid>,
+    limit: u64,
+) -> Select<E> {
+    let query = query.order_by_asc(id).limit(limit);
     match after {
         Some(after) => query.filter(id.gt(after)),
         None => query,

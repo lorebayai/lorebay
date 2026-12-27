@@ -246,16 +246,26 @@ async fn read_sign_up(
             if TenantSlug::try_from(request.username.clone()).is_err() {
                 let name = request.name.trim();
                 let name = (!name.is_empty()).then_some(name);
-                return Err(
-                    attach_username_suggestion(&read, &request.username, name, problem).await,
-                );
+                return Err(attach_username_suggestion(
+                    &read,
+                    &request.username,
+                    name,
+                    problem,
+                    state.library.settings().core.new_name_tries,
+                )
+                .await);
             }
             return Err(problem);
         }
     };
-    let available = tenant_slug_availability(&read, &details.username, TenantKind::Personal)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let available = tenant_slug_availability(
+        &read,
+        &details.username,
+        TenantKind::Personal,
+        state.library.settings().core.new_name_tries,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     if let Some(suggestion) = available.suggestion {
         return Err(profile_problem(
             TenantError::SlugTaken { suggestion }.into(),

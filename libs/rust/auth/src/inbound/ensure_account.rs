@@ -92,6 +92,7 @@ impl AccountInbound {
             transaction,
             claimed_username.as_deref(),
             claimed_name.as_deref(),
+            self.state.library.settings().core.new_name_tries,
         )
         .await
         .map_err(anyhow::Error::from)?;

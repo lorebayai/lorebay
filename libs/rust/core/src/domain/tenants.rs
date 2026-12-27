@@ -260,6 +260,7 @@ pub async fn create_tenant(
         &model.slug,
         &model.id.to_string(),
         input.kind,
+        write.state().settings().core.new_name_tries,
     )
     .await?;
     write.created_tenant(&model.id.to_string());
@@ -303,7 +304,14 @@ pub async fn change_tenant(
     }
     if tenant.slug != input.slug.0 {
         let max = write.state().settings().core.spaces.old_names_kept;
-        move_slug(write.transaction(), &tenant, &input.slug.0, kind, max).await?;
+        move_slug(
+            write.transaction(),
+            &tenant,
+            &input.slug.0,
+            kind,
+            (max, write.state().settings().core.new_name_tries),
+        )
+        .await?;
     }
     let mut model = tenant.into_active_model();
     model.name = Set(input.name);
@@ -322,7 +330,7 @@ async fn move_slug(
     tenant: &space_tenant::Model,
     slug: &str,
     kind: TenantKind,
-    max: NonZeroU32,
+    (max, batch): (NonZeroU32, u64),
 ) -> Result<(), TenantError> {
     let slugs = TenantSlugRepository::builder()
         .connection(transaction)
@@ -341,7 +349,7 @@ async fn move_slug(
             name: namespace_name(kind, tenant.name.clone()).name,
         });
     }
-    claim_slug(transaction, slug, &id, kind).await?;
+    claim_slug(transaction, slug, &id, kind, batch).await?;
     slugs.retain(&tenant.slug, &id, now_millis()?).await?;
     Ok(())
 }
@@ -662,6 +670,7 @@ pub async fn tenant_slug_availability(
     transaction: &DatabaseTransaction,
     slug: &TenantSlug,
     kind: TenantKind,
+    batch: u64,
 ) -> Result<TenantSlugAvailability, TenantError> {
     let repository = TenantSlugRepository::builder()
         .connection(transaction)
@@ -670,7 +679,7 @@ pub async fn tenant_slug_availability(
     Ok(TenantSlugAvailability {
         available: !taken,
         suggestion: if taken {
-            Some(suggest_slug(transaction, &slug.0, kind).await?)
+            Some(suggest_slug(transaction, &slug.0, kind, batch).await?)
         } else {
             None
         },
@@ -682,6 +691,7 @@ async fn claim_slug(
     slug: &str,
     tenant: &str,
     kind: TenantKind,
+    batch: u64,
 ) -> Result<(), TenantError> {
     if TenantSlugRepository::builder()
         .connection(transaction)
@@ -691,7 +701,7 @@ async fn claim_slug(
         == 0
     {
         return Err(TenantError::SlugTaken {
-            suggestion: suggest_slug(transaction, slug, kind).await?,
+            suggestion: suggest_slug(transaction, slug, kind, batch).await?,
         });
     }
     Ok(())
@@ -701,6 +711,7 @@ async fn suggest_slug(
     transaction: &DatabaseTransaction,
     slug: &str,
     kind: TenantKind,
+    batch: u64,
 ) -> Result<String, TenantError> {
     let repository = TenantSlugRepository::builder()
         .connection(transaction)
@@ -712,7 +723,7 @@ async fn suggest_slug(
     let mut start = 2_u64;
     loop {
         let end = start
-            .checked_add(SUGGESTION_BATCH)
+            .checked_add(batch)
             .ok_or_else(|| anyhow::anyhow!("Tenant slug suggestions exhausted"))?;
         let candidates: Vec<_> = preferred
             .take()
@@ -740,7 +751,6 @@ async fn suggest_slug(
 }
 
 const ORG_SUGGESTION_SUFFIX: &str = "-hq";
-const SUGGESTION_BATCH: u64 = 32;
 
 /// Hold this lock through identity selection and person mutation, before taking person locks.
 pub async fn lock_tenant_for_person_change(

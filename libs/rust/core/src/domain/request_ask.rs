@@ -343,7 +343,7 @@ pub async fn offer_task(
     );
     end_offers(write, caller, &task, ("offered_again", &offered_again)).await?;
     let space_id = authorized.space.id.to_string();
-    let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
+    let (number, link_token) = next_identifiers(write, &space_id).await?;
     let mut row = new_request(
         caller,
         (Some(authorized.space.id), Some(number), link_token),
@@ -598,7 +598,7 @@ async fn control_approval(
             )
             .await??;
     }
-    let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
+    let (number, link_token) = next_identifiers(write, &space).await?;
     let mut row = new_request(
         caller,
         (Some(space_id), Some(number), link_token),
@@ -1327,7 +1327,7 @@ async fn opening(
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
     }
-    let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
+    let (number, link_token) = next_identifiers(write, &space_id).await?;
     let row = new_request(
         caller,
         (Some(authorized.space.id), Some(number), link_token),
@@ -1418,15 +1418,21 @@ async fn eligible_people_detail(
 
 /// Takes the space's next request number and a new request's link token.
 pub(super) async fn next_identifiers(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     space_id: &str,
 ) -> Result<(i64, String), DbErr> {
+    let transaction = write.transaction();
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
         .take_number(space_id, space::Column::NextPersonRequestNumber)
         .await?;
-    let link_token = reserve_link_token(transaction, LinkKind::Request).await?;
+    let link_token = reserve_link_token(
+        transaction,
+        LinkKind::Request,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     Ok((number, link_token))
 }
 
@@ -1472,7 +1478,12 @@ async fn opening_in_tenant(
     if !active {
         return Err(invalid("to", unknown_recipient()));
     }
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
+    let link_token = reserve_link_token(
+        write.transaction(),
+        LinkKind::Request,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     let row = new_request(
         caller,
         (None, None, link_token),

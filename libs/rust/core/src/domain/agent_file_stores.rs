@@ -58,7 +58,7 @@ use crate::repository::{
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
     FileStreams, FileVersionState, LibraryState, NewAgentFile, OperationHandle, PART_MIN_SIZE,
-    Settings, StorageOrigin, TargetKind, TaskTarget, UPLOADS_SURFACE, Write, WriteOperation,
+    StorageOrigin, TargetKind, TaskTarget, UPLOADS_SURFACE, Write, WriteOperation,
     lock_tenant_for_write, messages,
 };
 
@@ -799,12 +799,7 @@ pub fn file_location_owners() -> Vec<Arc<dyn LocationOwner>> {
 pub fn file_purge_functions(
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
-    settings: &Settings,
 ) -> Vec<Arc<dyn PurgeFunction>> {
-    let step_rows = u64::from(settings.file_purge_step_rows.get());
-    let deliverable_step_rows = u64::from(settings.purge_batch_rows.get())
-        .saturating_sub(step_rows)
-        .max(1);
     [
         ScopeKind::Tenant,
         ScopeKind::Space,
@@ -826,8 +821,6 @@ pub fn file_purge_functions(
             Arc::new(FilePurge {
                 kind,
                 cause,
-                step_rows,
-                deliverable_step_rows,
                 entitlements: entitlements.clone(),
                 events: events.clone(),
             }) as Arc<dyn PurgeFunction>
@@ -1235,8 +1228,6 @@ struct FileLocations;
 struct FilePurge {
     kind: ScopeKind,
     cause: ErasureCause,
-    step_rows: u64,
-    deliverable_step_rows: u64,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
 }
@@ -1345,19 +1336,15 @@ impl PurgeFunction for FilePurge {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
         async move {
-            let mut keys = ranged_file_keys(
-                tx,
-                request.scope,
-                request.from,
-                request.to,
-                self.step_rows + 1,
-            )
-            .await?;
-            let more = keys.len() as u64 > self.step_rows;
-            keys.truncate(self.step_rows as usize);
+            let step_rows = request.step_rows.min(request.row_ceiling() * 3 / 4);
+            let mut keys =
+                ranged_file_keys(tx, request.scope, request.from, request.to, step_rows + 1)
+                    .await?;
+            let more = keys.len() as u64 > step_rows;
+            keys.truncate(step_rows as usize);
             let rule = FilePurgeRule {
                 cause: self.cause,
-                deliverable_step_rows: self.deliverable_step_rows,
+                deliverable_step_rows: request.row_ceiling() - step_rows,
             };
             let origins = purge_origins(tx, request.scope, self.cause, &keys).await?;
             let versions = keys
@@ -1367,7 +1354,7 @@ impl PurgeFunction for FilePurge {
             if versions > 0
                 && request.scope.kind == ScopeKind::Version
                 && self.cause != ErasureCause::Removal
-                && !purge_file_version_pins(tx, request.scope.id).await?
+                && !purge_file_version_pins(tx, request.scope.id, request.step_rows).await?
             {
                 return Ok(PurgeStep {
                     done: false,

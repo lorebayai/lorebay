@@ -1,4 +1,3 @@
-use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -20,8 +19,9 @@ use lorebay_core::{
     revise_plan, set_goal, space_storage_in,
 };
 use lorebay_core::{
-    FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
-    log_jobs, parked_events, previews_consumer, register_positions,
+    CommentRecordRef, CommentTarget, FILE_BYTES_FREED, FileSettings, applied_position,
+    change_index_consumer, file_purge_functions, list_comments, log_jobs, parked_events,
+    previews_consumer, register_positions,
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -353,10 +353,7 @@ async fn space_purge_batches_files_and_home_rows_by_settings() {
             kind: ScopeKind::Space,
             id: space_id,
         };
-        let mut settings = lorebay_core::Settings::default();
-        settings.file_purge_step_rows = NonZeroU32::new(TEST_FILE_PURGE_STEP_ROWS).unwrap();
-        settings.purge_batch_rows = NonZeroU32::new(TEST_PURGE_BATCH_ROWS).unwrap();
-        let files = file_purge_functions(port, f.state.events().clone(), &settings)
+        let files = file_purge_functions(port, f.state.events().clone())
             .into_iter()
             .find(|func| {
                 func.scope_kind() == ScopeKind::Space && func.cause() == ErasureCause::Deletion
@@ -366,13 +363,13 @@ async fn space_purge_batches_files_and_home_rows_by_settings() {
             Box::pin(async move { storage_receipts(db).await.len() })
         })
         .await;
-        let home = lorebay_core::home_purge_functions(settings.purge_batch_rows)
+        let home = lorebay_core::home_purge_functions()
             .into_iter()
             .find(|func| {
                 func.scope_kind() == ScopeKind::Space && func.cause() == ErasureCause::Deletion
             })
             .unwrap();
-        assert_batched_steps(&f.database, home.as_ref(), &scope, &[6, 2, 0], |db| {
+        assert_batched_steps(&f.database, home.as_ref(), &scope, &[2, 0], |db| {
             Box::pin(count_table_rows(db, "home_pin"))
         })
         .await;
@@ -467,6 +464,7 @@ async fn assert_batched_steps(
     for _ in 0..16 {
         let tx = db.begin().await.unwrap();
         let request = PurgeRequest {
+            step_rows: u64::from(TEST_FILE_PURGE_STEP_ROWS),
             scope,
             from: cursor.as_deref(),
             to: None,
@@ -675,7 +673,7 @@ async fn insert_batch_overflow(f: &Fixture, (tenant, person): (Uuid, Uuid), spac
         .unwrap()
         .try_get("", "id")
         .unwrap();
-    let rows = (0..=(TEST_PURGE_BATCH_ROWS as i32) * 2).flat_map(|at| {
+    let rows = (0..=8).flat_map(|at| {
         let filtered = filtered_widget((tenant, home), at, json!([space.to_string()]), now);
         let mut added = filtered_widget((tenant, home), at, json!([]), now);
         added.retain(|(column, _)| *column != "filters");
@@ -1045,20 +1043,18 @@ async fn wait_for_purges(f: &Fixture, tenant_deferred: bool) {
 }
 
 const TEST_FILE_PURGE_STEP_ROWS: u32 = 2;
-const TEST_PURGE_BATCH_ROWS: u32 = 4;
 
 fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> ErasureRegistry {
-    let settings = lorebay_core::Settings::default();
     ErasureRegistry::new(
         [
             lorebay_storage::purge_functions(),
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
-            lorebay_core::home_purge_functions(settings.purge_batch_rows),
+            lorebay_core::home_purge_functions(),
             lorebay_core::view_choice_purge_functions(),
             lorebay_core::space_layout_purge_functions(),
             lorebay_core::render_job_purge_functions(),
-            file_purge_functions(port.clone(), events, &settings),
+            file_purge_functions(port.clone(), events),
             lorebay_core::export_purge_functions(),
             lorebay_core::catch_up_purge_functions(),
             lorebay_core::record_deletion_purge_functions(port),
@@ -1613,4 +1609,54 @@ impl ChangeConsumer for Settlement {
             Ok(())
         })
     }
+}
+
+#[tokio::test]
+async fn space_purge_removes_thousand_comments_in_one_step() {
+    databases(async |f| {
+        f.space().await;
+        let entry = create_entry(f, "Purge comments").await;
+        let target = CommentTarget {
+            space: SPACE,
+            record: CommentRecordRef::Entry(&entry.key),
+        };
+        for _ in 0..1_000 {
+            add_test_comment(f, target).await;
+        }
+        assert_eq!(
+            list_comments(&f.state, &f.person, target, page())
+                .await
+                .unwrap()
+                .count,
+            1_000
+        );
+        let scope = Scope {
+            kind: ScopeKind::Space,
+            id: uid(&read_space(&f.state, &f.person, SPACE).await.unwrap().id),
+        };
+        let function = lorebay_core::comment_purge_functions()
+            .into_iter()
+            .find(|f| f.scope_kind() == ScopeKind::Space && f.cause() == ErasureCause::Deletion)
+            .unwrap();
+        let request = PurgeRequest {
+            scope: &scope,
+            step_rows: 1_000,
+            from: None,
+            to: None,
+            class: PurgeClass::Day,
+            part: None,
+        };
+        f.runtime
+            .write(async |tx| function.purge(tx, &request).await)
+            .await
+            .unwrap();
+        assert_eq!(
+            list_comments(&f.state, &f.person, target, page())
+                .await
+                .unwrap()
+                .count,
+            0
+        );
+    })
+    .await;
 }

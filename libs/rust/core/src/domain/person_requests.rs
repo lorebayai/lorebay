@@ -858,7 +858,12 @@ async fn submission_parents(
         .await?
         {
             // Each parent takes its own token, so they are reserved one at a time.
-            let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
+            let link_token = reserve_link_token(
+                write.transaction(),
+                LinkKind::Request,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?;
             parents.push(new_parent(
                 (&caller.tenant_id, caller.person_id(), caller.agent_id()),
                 (space, link_token),
@@ -940,8 +945,17 @@ async fn prepare_batch(
     let mut rule_change = false;
     // Creates reserve their K-key and expose each reserved path to the next item.
     for content in contents {
-        let proposal =
-            proposed_model(write.transaction(), caller, &parent, content, entries).await?;
+        let proposal = proposed_model(
+            (
+                write.transaction(),
+                write.state().settings().core.short_link_tries,
+            ),
+            caller,
+            &parent,
+            content,
+            entries,
+        )
+        .await?;
         rule_change |= proposal.new_rule.is_some()
             || entries
                 .iter()
@@ -1184,14 +1198,15 @@ fn proposal_basis(
 }
 
 async fn proposed_model(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     caller: &Caller,
     parent: &person_request::Model,
     content: PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<proposal::Model, PersonRequestError> {
     let (version, rationale) = proposal_basis(&content, entries)?;
-    let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
+    let (action, entry, changes) =
+        proposal_content((transaction, tries), parent, content, entries).await?;
     if action == "change" {
         super::knowledge_rules::check_proposal_rules_limit(
             transaction,
@@ -1344,7 +1359,7 @@ pub(super) struct PreparedBatch {
 }
 
 async fn proposal_content(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     parent: &person_request::Model,
     content: PersonRequestContent,
     entries: &[entry::Model],
@@ -1361,7 +1376,7 @@ async fn proposal_content(
                 Some(&input.content),
             );
             let entry = insert_entry(
-                transaction,
+                (transaction, tries),
                 (parent.tenant_id, &space_id.to_string()),
                 &input.path,
                 (input.display_name.clone(), derived),

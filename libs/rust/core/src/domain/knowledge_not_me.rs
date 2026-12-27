@@ -554,7 +554,8 @@ async fn open_reversal(
     context: &TakeBackContext,
 ) -> Result<request::Model, PersonRequestError> {
     let relay = &context.relay;
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
+    let tries = write.state().settings().core.short_link_tries;
+    let link_token = reserve_link_token(write.transaction(), LinkKind::Request, tries).await?;
     let mut parent = new_parent(
         (&caller.tenant_id, &relay.person_id.to_string(), None),
         (&relay.space_id.to_string(), link_token),

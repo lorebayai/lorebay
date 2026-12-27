@@ -127,7 +127,12 @@ async fn insert_goal(
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             space_id: Set(space),
             number: Set(number),
-            link_token: Set(reserve_link_token(tx, LinkKind::Goal).await?),
+            link_token: Set(reserve_link_token(
+                tx,
+                LinkKind::Goal,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?),
             title: Set(input.title.clone()),
             state: Set("active".into()),
             kind: Set("finite".into()),

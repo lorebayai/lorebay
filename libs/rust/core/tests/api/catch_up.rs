@@ -450,6 +450,7 @@ async fn record_purge_resumes_past_a_full_part() {
         assert!(last.to.is_none());
         for range in [last, first] {
             let request = PurgeRequest::builder()
+                .step_rows(250_u64)
                 .scope(&scope)
                 .from(range.from.as_deref())
                 .to(range.to.as_deref())
@@ -513,6 +514,7 @@ async fn purge_parts(db: &Database, scope: ErasureScope, cause: ErasureCause) ->
     let mut parts = 0;
     for function in matching_purges(scope, cause) {
         let request = PurgeRequest::builder()
+            .step_rows(250_u64)
             .scope(&scope)
             .from(None)
             .to(None)
@@ -538,6 +540,7 @@ async fn purge_range(
     let mut key = request.from.map(str::to_owned);
     for parts in 0..3 {
         let request = PurgeRequest::builder()
+            .step_rows(request.step_rows)
             .scope(request.scope)
             .from(key.as_deref())
             .to(request.to)

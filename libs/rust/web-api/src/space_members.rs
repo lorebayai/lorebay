@@ -396,6 +396,7 @@ pub(crate) async fn add<S: WebApiState>(
         return ask_for_change(&state, &caller, route, ("add_member", arguments)).await;
     }
     let added = retry_stale_plan(
+        state.library().settings().core.write_tries,
         || add_attempt(state.library(), &caller, (&path.space, key), &request, role),
         ApiProblem::is_stale_plan,
     )

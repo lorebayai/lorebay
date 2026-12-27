@@ -62,7 +62,7 @@ async fn run_held_decisions_tick(tick: &JobContext) -> anyhow::Result<()> {
                     RequestHoldRepository::builder()
                         .connection(tx)
                         .build()
-                        .due(now, after)
+                        .due(now, after, state.settings().core.lapse_batch)
                         .await?,
                 )
             }))

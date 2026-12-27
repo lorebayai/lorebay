@@ -36,7 +36,7 @@ operation, erases the tenant's root scope key and re-erases deleted tenants unti
 slugs use the shared reserved list. A namespace keeps the slugs it has had, up to
 `spaces.advanced.old_names_kept` old ones, and each resolves to it; only
 `release_tenant_slug` frees one while the namespace lasts. Hosts pass the actual
-`TenantKind` to `change_tenant` and `tenant_slug_availability`. Names take
+`TenantKind` to `change_tenant` and `tenant_slug_availability`; the latter also takes `settings.new_name_tries`. Names take
 <= 100 chars. Core's `migrations()` returns its create migrations. Hosts get
 `OssMigrator` from `lorebay-server` and register their migrator with
 `HostMigrations::of::<M>()` on `ServerBuilder::migrations`, or call
