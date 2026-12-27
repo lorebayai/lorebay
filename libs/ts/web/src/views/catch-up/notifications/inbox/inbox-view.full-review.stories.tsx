@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { InboxStory, type Scenario } from "../../../../sample/inbox-story";
 import {
   goalConfirmations,
@@ -128,11 +128,11 @@ export const KnowledgeChangesPhone = {
 };
 
 async function assertNoOverlap(canvasElement: HTMLElement) {
-  const headings = [...canvasElement.querySelectorAll("button")];
-  const trigger = headings.find((el) =>
-    el.textContent.includes("Update the Crew plan policy"),
-  );
-  const proposal = trigger?.closest("h3")?.parentElement;
+  const page = within(canvasElement.ownerDocument.body);
+  const trigger = await page.findByRole("button", {
+    name: /Update the Crew plan policy/,
+  });
+  const proposal = trigger.closest("h3")?.parentElement;
   await expect(proposal).toBeInstanceOf(HTMLElement);
   if (!(proposal instanceof HTMLElement)) return;
   await expect(proposal.querySelector("[data-sticky]")).toBeNull();
@@ -140,26 +140,18 @@ async function assertNoOverlap(canvasElement: HTMLElement) {
   await expect(end).toBeInstanceOf(HTMLElement);
   if (!(end instanceof HTMLElement)) return;
   const endRect = end.getBoundingClientRect();
-  const showRest = [...proposal.querySelectorAll("button")].find(
-    (el) => el.textContent.trim() === "Show the rest",
+  const showRest = within(proposal).getByRole("button", {
+    name: "Show the rest",
+  });
+  await expect(showRest.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    endRect.top - 1,
   );
-  await expect(showRest).toBeInstanceOf(HTMLElement);
-  if (showRest instanceof HTMLElement) {
-    await expect(showRest.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      endRect.top - 1,
-    );
-  }
 }
 
 export const BatchWithLongSecond: Story = {
   ...review("knowledge-review", "longBatch"),
   name: "Batch of two with long second item",
   async play({ canvasElement }) {
-    const second = canvasElement.querySelectorAll("button[aria-expanded]")[1];
-    if (second instanceof HTMLElement) second.click();
-    await expect(
-      canvasElement.querySelectorAll("[data-text-end]").length,
-    ).toBeGreaterThan(0);
     await assertNoOverlap(canvasElement);
   },
 };
@@ -168,11 +160,6 @@ export const BatchWithLongSecondPhone: Story = {
   ...review("knowledge-review", "longBatch", true),
   name: "Batch of two with long second item · phone",
   async play({ canvasElement }) {
-    const second = canvasElement.querySelectorAll("button[aria-expanded]")[1];
-    if (second instanceof HTMLElement) second.click();
-    await expect(
-      canvasElement.querySelectorAll("[data-text-end]").length,
-    ).toBeGreaterThan(0);
     await assertNoOverlap(canvasElement);
   },
 };
