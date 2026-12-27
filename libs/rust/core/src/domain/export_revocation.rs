@@ -1,5 +1,4 @@
 use std::slice::from_ref;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
@@ -41,9 +40,18 @@ impl Job for RevokeExportsJob {
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
-        Box::pin(every(context, Duration::from_secs(1), async move || {
-            tick(&tick_context).await
-        }))
+        Box::pin(async move {
+            let library = context
+                .parts()
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.export_build,
+                async move || tick(&tick_context).await,
+            )
+            .await
+        })
     }
 }
 

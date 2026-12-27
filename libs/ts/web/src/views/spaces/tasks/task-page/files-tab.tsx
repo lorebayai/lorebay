@@ -3,14 +3,29 @@
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { FileDrop } from "@lorebay/ui/file-upload";
 import { FileListRow } from "@lorebay/ui/file-list-row";
 import { formats } from "@lorebay/ui/format";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  AddFileButton,
+  AddFileDropArea,
+  AddFileHeaderRow,
+  UploadRows,
+  type TaskFileAdding,
+} from "./add-file";
 import { fileDownload } from "./file-download";
 import {
   fileMarkLabel,
   fileMarkTone,
+  fileSummary,
   fileWarning,
   versionText,
   type FileRecord,
@@ -52,13 +67,14 @@ function fileLine(
   file: FileRecord,
   groupVersion: number | undefined,
 ) {
+  if (file.tombstone) return file.tombstone;
   return [
     file.preview === "none" ? t("web.tasks.taskPage.noPreview") : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
       ? versionText(t, file)
       : undefined,
     file.size === undefined ? undefined : formats(locale).size(file.size),
-    file.summary,
+    fileSummary(t, file),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -71,6 +87,7 @@ function Group({
   sceneStatus,
   openable,
   onOpen,
+  onChoose,
 }: {
   groupId: FileGroupId;
   files: readonly FileRecord[];
@@ -78,6 +95,7 @@ function Group({
   sceneStatus?: TaskStatus;
   openable: (file: FileRecord) => boolean;
   onOpen: (file: FileRecord) => void;
+  onChoose?: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -99,17 +117,31 @@ function Group({
       : t("web.tasks.taskPage.fileGroup", { group: groupId });
   return (
     <section className={css.group} aria-label={label} data-group={groupId}>
-      <h2 className={css.heading}>
-        <span>{label}</span>
-        <span className={css.count}>
-          {formats(locale).number(files.length)}
-        </span>
-        {groupVersion !== undefined && (
-          <span className={css.headingVersion}>
-            {t("web.tasks.taskPage.versionLabel", { version: groupVersion })}
+      <div className={css.headingRow}>
+        <h2 className={css.heading}>
+          <span>{label}</span>
+          <span className={css.count}>
+            {formats(locale).number(files.length)}
           </span>
+          {groupVersion !== undefined && !onChoose && (
+            <span className={css.headingVersion}>
+              {t("web.tasks.taskPage.versionLabel", { version: groupVersion })}
+            </span>
+          )}
+        </h2>
+        {onChoose && (
+          <div className={css.headingActions}>
+            {groupVersion !== undefined && (
+              <span className={css.headingVersion}>
+                {t("web.tasks.taskPage.versionLabel", {
+                  version: groupVersion,
+                })}
+              </span>
+            )}
+            <AddFileButton phone={phone} onChoose={onChoose} />
+          </div>
         )}
-      </h2>
+      </div>
       <ul className={css.items} id={listId} data-size="small">
         {visible.map((file) => {
           const warning = fileWarning(t, file);
@@ -207,6 +239,9 @@ export interface FilesTabProps {
   onNavigate?: (href: string) => void;
   phone: boolean;
   sceneStatus?: TaskStatus;
+  adding?: TaskFileAdding;
+  heading?: ReactNode;
+  emptyBox?: boolean;
 }
 
 export function FilesTab({
@@ -220,6 +255,9 @@ export function FilesTab({
   onNavigate,
   phone,
   sceneStatus,
+  adding,
+  heading,
+  emptyBox = true,
 }: FilesTabProps) {
   const t = useTranslations();
   const surface = useRef<HTMLDivElement>(null);
@@ -272,6 +310,12 @@ export function FilesTab({
     if (next) open(next);
   }
 
+  const firstNonEmptyGroup = groupIds.find((groupId) =>
+    files.some((candidate) => candidate.group === groupId),
+  );
+  const buttonInGroup =
+    Boolean(adding?.onChoose) && !heading && firstNonEmptyGroup !== undefined;
+
   return (
     <div
       className={css.filesTab}
@@ -296,26 +340,54 @@ export function FilesTab({
         />
       )}
       <div hidden={Boolean(file)}>
-        {!files.length ? (
-          <p className={css.empty}>{t("web.tasks.taskPage.filesEmpty")}</p>
-        ) : (
-          <div className={css.list}>
-            {groupIds.map((groupId) => (
-              <Group
-                key={groupId}
-                groupId={groupId}
-                files={files.filter((candidate) => candidate.group === groupId)}
-                phone={phone}
-                sceneStatus={sceneStatus}
-                openable={openable}
-                onOpen={(next) => {
-                  origin.current = next.id;
-                  open(next);
-                }}
-              />
-            ))}
-          </div>
-        )}
+        <FileDrop
+          disabled={!adding?.onDrop}
+          onDrop={(dropped) => {
+            adding?.onDrop?.(dropped);
+          }}
+        >
+          {!buttonInGroup && (
+            <AddFileHeaderRow
+              heading={heading}
+              phone={phone}
+              onChoose={adding?.onChoose}
+            />
+          )}
+          {adding && <UploadRows adding={adding} phone={phone} />}
+          {!files.length ? (
+            adding?.rows.length ? null : adding?.onChoose &&
+              !phone &&
+              emptyBox ? (
+              <AddFileDropArea onChoose={adding.onChoose} />
+            ) : adding?.onChoose ? null : (
+              <p className={css.empty}>{t("web.tasks.taskPage.filesEmpty")}</p>
+            )
+          ) : (
+            <div className={css.list}>
+              {groupIds.map((groupId) => (
+                <Group
+                  key={groupId}
+                  groupId={groupId}
+                  files={files.filter(
+                    (candidate) => candidate.group === groupId,
+                  )}
+                  phone={phone}
+                  sceneStatus={sceneStatus}
+                  openable={openable}
+                  onChoose={
+                    buttonInGroup && groupId === firstNonEmptyGroup
+                      ? adding?.onChoose
+                      : undefined
+                  }
+                  onOpen={(next) => {
+                    origin.current = next.id;
+                    open(next);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </FileDrop>
       </div>
     </div>
   );

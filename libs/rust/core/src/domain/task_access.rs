@@ -111,11 +111,13 @@ impl TaskAccessError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TaskAction {
     Accept,
+    AddFile,
     AppendCheckpoint,
     Cancel,
     Change,
     Claim,
     CompleteAgentFile,
+    CompletePersonFile,
     Decline,
     Delete,
     DeleteAgentFile,
@@ -171,6 +173,19 @@ pub(super) async fn check_file_task(
     let (task, goals, _) =
         boxed(|| checked_task(access, caller, check, GoalLock::Filing(target_goal))).await?;
     Ok((task, goals))
+}
+
+pub(super) async fn check_task_spend(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+    spend: Option<&crate::SpendInput>,
+) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
+    if spend.is_some() {
+        check_task_with_goal(access, caller, check, &[]).await
+    } else {
+        Ok((check_task(access, caller, check).await?, None))
+    }
 }
 
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
@@ -275,7 +290,7 @@ async fn check_task_party_with_goal(
     check_named_party(connection, &task, caller, role, check.action).await?;
     let (task, goals, descendants) =
         lock_task_with_goals(handle, access, task, check.action, goal_lock).await?;
-    let role = if !caller.is_agent() && check.action == TaskAction::File {
+    let role = if person_filing(caller, check.action) {
         role
     } else {
         role_in_space(handle, caller, &task.space_id.to_string())
@@ -296,7 +311,7 @@ async fn share_person_filing_role(
     action: TaskAction,
     fallback: SpaceRole,
 ) -> Result<SpaceRole, TaskAccessError> {
-    if caller.is_agent() || action != TaskAction::File {
+    if !person_filing(caller, action) {
         return Ok(fallback);
     }
     let OperationAccess::Write(write) = access else {
@@ -310,6 +325,14 @@ async fn share_person_filing_role(
         .ok_or(TaskAccessError::NotFound)?;
     SpaceRole::try_from(member.role.as_str())
         .map_err(|error| TaskAccessError::Internal(error.into()))
+}
+
+fn person_filing(caller: &Caller, action: TaskAction) -> bool {
+    !caller.is_agent()
+        && matches!(
+            action,
+            TaskAction::AddFile | TaskAction::CompletePersonFile | TaskAction::File
+        )
 }
 
 async fn lock_task_with_goals(
@@ -329,7 +352,7 @@ async fn lock_task_with_goals(
             return Ok((task, GoalLocks::default(), descendants));
         }
         GoalLock::PlannedChild(also_lock) => {
-            let current = share_goal_by_id(connection, observed.goal_id).await?;
+            let current = lock_goal_by_id(connection, observed.goal_id).await?;
             (GoalLocks::builder().current(current).build(), also_lock)
         }
         GoalLock::Filing(target_ref) => (
@@ -345,18 +368,15 @@ async fn lock_task_with_goals(
     Ok((task, goals, descendants))
 }
 
-async fn share_goal_by_id(
+async fn lock_goal_by_id(
     connection: &DatabaseTransaction,
     goal_id: Option<Uuid>,
 ) -> Result<Option<space_goal::Model>, TaskAccessError> {
     let Some(goal_id) = goal_id else {
         return Ok(None);
     };
-    Ok(GoalRepository::builder()
-        .connection(connection)
-        .build()
-        .share_by_id(goal_id)
-        .await?)
+    let repository = GoalRepository::builder().connection(connection).build();
+    Ok(repository.lock_by_ids(&[goal_id]).await?.into_iter().next())
 }
 
 async fn share_filing_goals(
@@ -520,10 +540,7 @@ fn check_party(
     role: SpaceRole,
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
-    if matches!(
-        action,
-        TaskAction::Accept | TaskAction::Decline | TaskAction::Return | TaskAction::Verify
-    ) {
+    if space_writer_can_act(action) {
         return if role == SpaceRole::Viewer {
             Err(SpaceAccessError::PermissionRequired.into())
         } else {
@@ -581,6 +598,18 @@ fn check_party(
         return Err(TaskAccessError::PermissionRequired);
     }
     Ok(())
+}
+
+fn space_writer_can_act(action: TaskAction) -> bool {
+    matches!(
+        action,
+        TaskAction::Accept
+            | TaskAction::AddFile
+            | TaskAction::CompletePersonFile
+            | TaskAction::Decline
+            | TaskAction::Return
+            | TaskAction::Verify
+    )
 }
 
 fn check_review_party(
@@ -665,7 +694,8 @@ fn ended_refuses(task: &Model, action: TaskAction) -> bool {
     matches!(task.state.as_str(), "failed" | "canceled")
         && matches!(
             action,
-            TaskAction::AppendCheckpoint
+            TaskAction::AddFile
+                | TaskAction::AppendCheckpoint
                 | TaskAction::Change
                 | TaskAction::Claim
                 | TaskAction::File
@@ -784,11 +814,16 @@ pub(super) async fn check_file_report(
     caller: &Caller,
 ) -> Result<(), TaskAccessError> {
     let connection = handle.transaction();
-    if ended_refuses(task, TaskAction::RegisterAgentFile) {
+    let action = if caller.is_agent() {
+        TaskAction::RegisterAgentFile
+    } else {
+        TaskAction::AddFile
+    };
+    if ended_refuses(task, action) {
         let otherwise = TaskAccessError::StateInvalid(task.state.clone());
         return Err(ended_refusal((state, handle, caller), task, otherwise).await?);
     }
-    match check_task_state(task, caller, TaskAction::RegisterAgentFile) {
+    match check_task_state(task, caller, action) {
         Ok(()) => Ok(()),
         Err(error) => Err(display_error(connection, caller, task, error).await?),
     }
@@ -921,9 +956,12 @@ async fn lock_task(
             .await?;
     }
     let lock = match action {
-        TaskAction::Change | TaskAction::File | TaskAction::PlanChild | TaskAction::Review => {
-            LockType::NoKeyUpdate
-        }
+        TaskAction::AddFile
+        | TaskAction::Change
+        | TaskAction::CompletePersonFile
+        | TaskAction::File
+        | TaskAction::PlanChild
+        | TaskAction::Review => LockType::NoKeyUpdate,
         _ => LockType::Update,
     };
     match (handle, action) {

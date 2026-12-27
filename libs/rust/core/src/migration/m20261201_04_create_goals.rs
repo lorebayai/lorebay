@@ -23,6 +23,7 @@ impl MigrationTrait for Migration {
         manager.create_table(round_found()).await?;
         manager.create_table(finding()).await?;
         manager.create_table(verifier()).await?;
+        create_spend_reports(manager).await?;
         manager
             .create_index(index(
                 "space_goal_round_pursuit_id_number_idx",
@@ -905,4 +906,67 @@ fn term_check_checks(table: &mut TableCreateStatement) {
                     )
                     .and(Expr::col(DeciderPersonId).is_null())),
         ));
+}
+
+fn spend_report() -> TableCreateStatement {
+    use SpaceGoalSpendReport::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(uuid(GoalId))
+        .col(uuid(AgentId))
+        .col(uuid(SponsorPersonId))
+        .col(double(Amount))
+        .col(text(Unit))
+        .col(text(UnitKey))
+        .col(text(Basis))
+        .col(timestamp_with_time_zone(AsOf))
+        .col(uuid_null(RoundId))
+        .col(uuid_null(CheckpointId))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .foreign_key(&mut composite_fk(
+            "space_goal_spend_report_tenant_id_space_id_goal_id_fkey",
+            SpaceGoalSpendReport::Table,
+            (TenantId, SpaceId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_spend_report_tenant_id_sponsor_person_id_fkey",
+            SpaceGoalSpendReport::Table,
+            (TenantId, SponsorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .check((
+            "space_goal_spend_report_amount_check",
+            Expr::col(Amount).gte(0),
+        ))
+        .check((
+            "space_goal_spend_report_unit_check",
+            length(Unit).between(1, LINE_CEILING),
+        ))
+        .check((
+            "space_goal_spend_report_basis_check",
+            Expr::col(Basis).is_in(["metered", "estimated", "subscription_share"]),
+        ))
+        .to_owned()
+}
+
+async fn create_spend_reports(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(spend_report()).await?;
+    manager
+        .create_index(index(
+            "space_goal_spend_report_goal_id_agent_id_as_of_idx",
+            SpaceGoalSpendReport::Table,
+            [
+                SpaceGoalSpendReport::GoalId,
+                SpaceGoalSpendReport::AgentId,
+                SpaceGoalSpendReport::AsOf,
+            ],
+        ))
+        .await?;
+    Ok(())
 }

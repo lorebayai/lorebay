@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::reference_host::{body, start};
+use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
+use crate::listeners::{configure, serve};
 
 #[tokio::test]
 async fn create_home_layout_returns_same_home_when_called_twice() -> Result<()> {
@@ -197,6 +199,45 @@ async fn change_home_layout_returns_layout_changed_when_saved_widget_loses_its_s
 }
 
 #[tokio::test]
+async fn change_home_pins_returns_too_many_pins_when_person_holds_configured_number() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.release.insert("home".into(), true);
+    fixture.config.spaces.advanced.home_pins = Some(3);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    let space = json!({"name":"Pins"});
+    let space = json_call(internal, ("POST", spaces), &alice, space, 201).await;
+    let knowledge = format!("{spaces}/{}/knowledge", space["slug"].as_str().unwrap());
+    let mut pins = Vec::new();
+    for name in ["one.md", "two.md", "three.md", "four.md"] {
+        let entry = json!({"path":name,"summary":"Guide","content":"Steps"});
+        let entry = json_call(internal, ("POST", &knowledge), &alice, entry, 201).await;
+        pins.push(json!({"add":{"kind":"entry","id":entry["id"]}}));
+    }
+    let layout = ("POST", "/v1/namespaces/team/home/layout");
+    json_call(internal, layout, &alice, json!({}), 201).await;
+    let path = ("PATCH", "/v1/namespaces/team/home/pins");
+    for pin in &pins[..3] {
+        json_call(internal, path, &alice, pin.clone(), 200).await;
+    }
+
+    let refused = json_call(internal, path, &alice, pins[3].clone(), 409).await;
+
+    assert_eq!(refused["code"], "home.too_many_pins");
+    assert_eq!(
+        refused["detail"],
+        "Home holds up to 3 pins. Unpin one to pin another."
+    );
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Result<()> {
     let (server, tenants) = served().await?;
     let org = tenants.org_a.as_ref().unwrap();
@@ -307,7 +348,7 @@ async fn hide_setup_card_returns_role_not_allowed_when_demoted_lead_repeats_a_di
 }
 
 #[tokio::test]
-async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Result<()> {
+async fn get_figure_serves_returned_failed_and_preserves_done_lately() -> Result<()> {
     let (server, tenants) = served().await?;
     let space = space(&server, &tenants).await?;
     let found = send(&server, Method::GET, &space, &tenants.alice, json!({})).await?;
@@ -322,6 +363,18 @@ async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Re
         async |path: String| send(&server, Method::GET, &path, &tenants.alice, json!({})).await;
 
     let served = get(format!("{figures}/done-lately?space={slug}&space_id={id}")).await?;
+    let member = json!({"person":tenants.bob.username,"role":"viewer"});
+    let members = format!("{space}/members");
+    let added = send(&server, Method::POST, &members, &tenants.alice, member).await?;
+    anyhow::ensure!(added.status().is_success(), "{}", added.text().await?);
+    let returned = send(
+        &server,
+        Method::GET,
+        &format!("{figures}/returned-failed?space_id={id}"),
+        &tenants.bob,
+        json!({}),
+    )
+    .await?;
     let unserved = get(format!("{figures}/agent-spend")).await?;
     let unknown = get(format!("{figures}/done-lately?since=1")).await?;
     let other = uuid::Uuid::now_v7();
@@ -342,6 +395,10 @@ async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Re
     let every = get(format!("{figures}/done-lately?goals=all")).await?;
     body(every, StatusCode::OK).await?;
     assert_eq!(body(served, StatusCode::OK).await?["subject"]["id"], id);
+    let returned = body(returned, StatusCode::OK).await?;
+    assert_eq!(returned["subject"]["id"], id);
+    assert_eq!(returned["window"]["unit"], "day");
+    assert_eq!(returned["items"], json!([]));
     let unsupported = "server.feature_unsupported";
     problem(unserved, StatusCode::NOT_IMPLEMENTED, unsupported).await?;
     problem(unknown, StatusCode::BAD_REQUEST, "validation.malformed").await?;

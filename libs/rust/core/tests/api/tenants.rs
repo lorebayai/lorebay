@@ -37,7 +37,7 @@ use lorebay_core::{
     tenants_by_id, tenants_by_slug, tenants_without_creator, write_once,
 };
 use lorebay_http::RecordedOutcome;
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, Query, Table};
@@ -418,7 +418,7 @@ async fn tenant_keeps_only_so_many_old_slugs() {
         create(fixture, FIRST_TENANT_ID, "Acme", "acme")
             .await
             .unwrap();
-        for number in 1..=Settings::default().kept_slugs_max.get() {
+        for number in 1..=Settings::default().spaces.old_names_kept.get() {
             let slug = format!("acme-{number}");
             rename(fixture, FIRST_TENANT_ID, &slug).await.unwrap();
         }
@@ -1002,6 +1002,10 @@ impl CallerPolicy for PersonWritePolicy {
         lorebay_core::AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
@@ -1015,7 +1019,7 @@ impl CallerPolicy for PersonWritePolicy {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.policy_refused")
-                    .sentence("Refused by test policy.")
+                    .sentence(Message::verbatim("Refused by test policy."))
                     .build(),
             )))
             .boxed();
@@ -2899,6 +2903,10 @@ struct NamespacePolicy {
 }
 
 impl CallerPolicy for NamespacePolicy {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
@@ -2909,7 +2917,7 @@ impl CallerPolicy for NamespacePolicy {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.namespace_refused")
-                    .sentence("This namespace read is refused.")
+                    .sentence(Message::verbatim("This namespace read is refused."))
                     .build(),
             )
         } else {
@@ -3490,6 +3498,10 @@ pub(super) fn observe_space_deletion(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Test policies supply deliberately verbatim refusal text"
+)]
 async fn delete_allowance(
     tx: &DatabaseTransaction,
     ask: &WriteAsk<'_>,
@@ -3507,7 +3519,7 @@ async fn delete_allowance(
         Allowance::Refused(Refusal {
             kind: RefusalKind::Rule,
             code: "access.role_not_allowed",
-            sentence: "Space deletions are paused.".into(),
+            sentence: Message::verbatim("Space deletions are paused."),
             members: Default::default(),
         })
     } else {
@@ -3515,6 +3527,10 @@ async fn delete_allowance(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Test policies supply deliberately verbatim refusal text"
+)]
 async fn private_allowance(
     tx: &DatabaseTransaction,
     ask: &WriteAsk<'_>,
@@ -3543,7 +3559,7 @@ async fn private_allowance(
     Ok(Allowance::Refused(Refusal {
         kind: RefusalKind::Limit,
         code: "space.capacity",
-        sentence: "There is no room for another Private space.".into(),
+        sentence: Message::verbatim("There is no room for another Private space."),
         members: Default::default(),
     }))
 }
@@ -4189,6 +4205,10 @@ impl MemberAsks {
         assert_eq!(take(&mut *recorded), previews);
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     async fn allow(
         &self,
         tx: &DatabaseTransaction,
@@ -4200,7 +4220,7 @@ impl MemberAsks {
                 Refusal::builder()
                     .kind(RefusalKind::Limit)
                     .code("space.capacity")
-                    .sentence("There is no room for another member.")
+                    .sentence(Message::verbatim("There is no room for another member."))
                     .build(),
             ));
         }
@@ -4277,6 +4297,10 @@ enum SpaceAllowance {
 }
 
 impl lorebay_core::Entitlements for SpaceAllowance {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -4297,7 +4321,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                         Refusal::builder()
                             .kind(RefusalKind::Limit)
                             .code("space.capacity")
-                            .sentence("There is no room to join another space.")
+                            .sentence(Message::verbatim("There is no room to join another space."))
                             .build(),
                     ));
                 }
@@ -4314,7 +4338,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                 return Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Limit,
                     code: "space.capacity",
-                    sentence: "There is no room to restore the space.".into(),
+                    sentence: Message::verbatim("There is no room to restore the space."),
                     members: Default::default(),
                 }));
             }

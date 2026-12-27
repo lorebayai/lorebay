@@ -478,11 +478,14 @@ function Evidence({
   const t = useTranslations();
   const scope = useContext(TaskNavigation);
   const { evidence, outcomes } = item;
-  const file = evidence
-    ? view.files.find(
-        ({ id, filename }) => id === evidence || filename === evidence,
-      )
-    : undefined;
+  const file =
+    view.files.find(
+      ({ id }) => id === item.evidenceFileKey || id === evidence,
+    ) ??
+    (evidence && !item.evidenceFileKey
+      ? view.files.find(({ filename }) => filename === evidence)
+      : undefined);
+  const evidenceNotice = file?.tombstone ?? item.evidenceTombstone;
   const showItemEvidence =
     Boolean(evidence) &&
     (!outcomes?.length ||
@@ -504,10 +507,15 @@ function Evidence({
           else view.openResultFile(file);
         }}
       >
-        <Icon icon={FileText} /> {evidence}
+        <Icon icon={FileText} /> {file.filename ?? file.title}
       </button>
-      {file.tombstone && <p>{file.tombstone}</p>}
+      {evidenceNotice && <p>{evidenceNotice}</p>}
     </>
+  ) : item.evidenceTombstone ? (
+    <p>
+      {item.evidenceFileKey ? `${item.evidenceFileKey} · ` : ""}
+      {item.evidenceTombstone}
+    </p>
   ) : (
     showItemEvidence && evidence && <EvidenceText evidence={evidence} />
   );

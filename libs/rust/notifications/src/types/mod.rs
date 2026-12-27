@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
-use lorebay_core::{Event, HOME_SURFACE};
+use lorebay_core::{Event, HOME_SURFACE, ProposalFacts};
 use lorebay_messages::{AccountLanguage, Locale, Message, Value as MessageValue, message};
 use lorebay_types::Surface;
 use serde::{Deserialize, Serialize};
@@ -17,20 +17,20 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::email::action_url;
-use crate::{CommentNoticeFacts, RequestFacts, messages};
+use crate::{CommentNoticeFacts, DecisionFacts, RequestFacts, messages};
 
+pub use decisions::DECISIONS_RECORDED_TYPE_KEY;
+pub(crate) use decisions::decision_target;
 pub use exports::*;
 pub use kind::*;
-pub(crate) use knowledge::{
-    KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
-};
+pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields};
 pub use registry::*;
-pub use requests::{QuoteLimits, email_quote};
+pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub(crate) use requests::{
     WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question, stored_kind,
 };
 pub use setup_links::*;
-pub(crate) use spaces::{SPACES_ADDED, SPACES_REMOVED, added_to, addition};
+pub(crate) use spaces::{SPACES_ADDED, SPACES_ARCHIVED, SPACES_REMOVED, added_to, addition};
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
@@ -93,7 +93,7 @@ pub trait AddressRead: Send + Sync {
     /// Errors carry safe diagnostics without the address.
     fn address<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, Result<Option<String>>>;
 
-    /// Reads the record's current send state and any transient action on each attempt.
+    /// Reads the record's current send state, action and transient wording fields on each attempt.
     /// Errors carry safe diagnostics without the action or its secrets.
     fn send<'a>(
         &'a self,
@@ -113,6 +113,8 @@ pub enum AddressedSend {
     Ended,
     Owed {
         action: Option<Action>,
+        /// Overrides stored fields for wording on this attempt only. Kept in memory and never used for policy.
+        fields: Fields,
         /// Display names the record read found for the IDs in its fields.
         names: BTreeMap<Uuid, MessageValue>,
         /// Of whoever the mail is for or on behalf of; the default picks the server's language.
@@ -235,10 +237,13 @@ pub struct RenderContext {
     /// Whether the server's notifier offers `email`.
     pub offers_email: bool,
     /// Display names of the people, agents, spaces, orgs and tokens the fields and request facts name,
-    /// by ID; a proposal's notice also finds its entry's title and why it was declined.
+    /// by ID, including proposal entry titles.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, MessageValue>,
-    /// Each space's `namespace/space` web path by space ID; only a digest reads them.
+    /// The current authorized path or reason for this proposal update.
+    #[builder(default = None)]
+    pub proposal: Option<ProposalFacts>,
+    /// Each readable space's `namespace/space` web path by space ID.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,
     /// What a request or reminder email states, read at send.
@@ -247,6 +252,9 @@ pub struct RenderContext {
     /// The current authorized facts for a comment mention.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
+    /// The current authorized facts for a Reply or Relayed update.
+    #[builder(default = None)]
+    pub decision: Option<Box<DecisionFacts>>,
     #[builder(default = TaskNames::default())]
     pub task_names: TaskNames,
     /// The name of the person of the update's agent, set only where the reader is someone else.
@@ -610,6 +618,7 @@ pub fn core_types() -> Vec<NotificationType> {
     types.extend(agents::types());
     types.extend(tokens::types());
     types.extend(requests::types());
+    types.extend(decisions::types());
     types
 }
 
@@ -633,6 +642,7 @@ pub fn with_moment_facts(
 mod account;
 mod agents;
 mod comments;
+mod decisions;
 mod exports;
 mod goals;
 pub(crate) use comments::COMMENT_MENTIONED;

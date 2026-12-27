@@ -25,8 +25,9 @@ impl RootCache {
             entries: Mutex::new(HashMap::new()),
         });
         let weak = Arc::downgrade(&state);
+        let sweep = settings.key_cache_sweep;
         tokio::spawn(async move {
-            let mut tick = interval(SWEEP_INTERVAL);
+            let mut tick = interval(sweep);
             loop {
                 tick.tick().await;
                 let Some(state) = weak.upgrade() else { break };
@@ -127,8 +128,6 @@ impl RootCache {
             );
     }
 }
-
-const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 
 type Loading = Shared<BoxFuture<'static, Result<ScopeKey, Arc<KeyProviderError>>>>;
 

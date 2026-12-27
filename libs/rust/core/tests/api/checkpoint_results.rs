@@ -73,7 +73,7 @@ async fn verify_qualified_snapshot_names(fixture: &Fixture) {
     ] {
         assert!(matches!(
             &snap.result.deliverables[0],
-            ResultDeliverable::File(file) if file.file.agent_name == "alice's research"
+            ResultDeliverable::File(file) if file.file.agent_name.as_deref() == Some("alice's research")
         ));
     }
     assert_eq!(added.checkpoint.agent.name, "research");
@@ -185,7 +185,7 @@ async fn verify_deleted_file_in_snapshot(fixture: &Fixture) {
         .collect();
     assert_eq!(tombstones.len(), 1);
     assert_eq!(tombstones[0].name, "notes.md");
-    assert!(tombstones[0].tombstone.starts_with("deleted by "));
+    assert!(tombstones[0].tombstone.starts_with("v1 deleted by "));
     assert_eq!(snap.open[0].text, "Check line 2");
     assert_eq!(snap.open[0].passage, None);
 }
@@ -405,6 +405,7 @@ async fn checkpoint_with(
     result: TaskResultInput,
 ) -> CheckpointAdded {
     let input = NewCheckpoint {
+        spend: None,
         headline: headline.to_owned().try_into().unwrap(),
         body: None,
         steps: None,

@@ -4,10 +4,10 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    CallTarget, Caller, CallerError, InboxRecordFact, InboxRecordRef, InboxRecords, InboxScope,
-    LibraryState, SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written,
-    inbox_scope_in, inbox_task_record, read_authorized_inbox_record, read_inbox_records_in,
-    write_once,
+    CallTarget, Caller, CallerError, DecisionTarget, InboxRecordFact, InboxRecordRef, InboxRecords,
+    InboxScope, LibraryState, NotMe, NotMeRead, ProposalFacts, SpaceAccessError, SpaceError, Write,
+    WriteCall, WriteOperation, Written, inbox_scope_in, inbox_task_record,
+    read_authorized_inbox_record, read_inbox_records_in, read_not_me_states, write_once,
 };
 use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -32,12 +32,14 @@ use crate::directory::RecipientDirectory;
 use crate::pipeline::BusPublish;
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
 use crate::types::{
-    PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, delivered_result, is_erased, readable_fields,
+    PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, decision_target, delivered_result, is_erased,
+    readable_fields,
 };
 use crate::{
-    CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
-    NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
-    NotificationsState, RenderContext, RenderedText, UpdateKind, parse_update_code,
+    CommentNoticeFacts, CurrentNotification, DecisionFacts, Fields, KindGroup,
+    NotificationCandidate, NotificationReadKind, NotificationReader, NotificationRefs,
+    NotificationSource, NotificationsState, RenderContext, RenderedText, UpdateKind,
+    parse_update_code,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -253,13 +255,62 @@ pub(crate) async fn show_inbox_update(
         rendered: &resolved.rendered,
         update: &resolved.update,
     };
-    Ok(build_update_detail(
-        scope,
-        &item,
-        records,
-        state.web_base.as_ref(),
-        &locale,
+    let mut detail = build_update_detail(scope, &item, records, state.web_base.as_ref(), &locale);
+    (detail.not_me, detail.not_me_command) = inbox_not_me(state, scope, &resolved.fields).await?;
+    Ok(detail)
+}
+
+async fn inbox_not_me(
+    state: &NotificationsState,
+    scope: &InboxScope,
+    fields: &Fields,
+) -> Result<(Option<Value>, Option<String>), InboxReadError> {
+    let Some(target) = decision_target(fields) else {
+        return Ok((None, None));
+    };
+    let tx = begin_read(state.database.connection())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let mut states = read_not_me_states(
+        &tx,
+        scope.tenant_id,
+        scope.person_id,
+        &[target],
+        state.library.settings(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    let Some(NotMeRead::State(not_me)) = states.remove(&target) else {
+        return Ok((None, None));
+    };
+    let command = (not_me.state == "available")
+        .then(|| not_me_command(scope, fields, target, &not_me))
+        .flatten();
+    Ok((
+        Some(serde_json::to_value(not_me).map_err(anyhow::Error::from)?),
+        command,
     ))
+}
+
+fn not_me_command(
+    scope: &InboxScope,
+    fields: &Fields,
+    target: DecisionTarget,
+    not_me: &NotMe,
+) -> Option<String> {
+    let space = scope.spaces.get(&fields.uuid("space_id")?)?;
+    let address = format!("{}/{}", scope.namespace.slug, space.slug);
+    Some(match target {
+        DecisionTarget::Knowledge { version, .. } => format!(
+            "lorebay knowledge not-me {} --version {version} --space {address}",
+            not_me.entry.as_ref()?.key
+        ),
+        DecisionTarget::Request { decision_id, .. } => format!(
+            "lorebay request not-me {} --decision {decision_id} --space {address}",
+            not_me.request.as_ref()?.key
+        ),
+    })
 }
 
 /// The unread updates the caller may see, and the tasks New for you holds.
@@ -494,9 +545,11 @@ struct Resolved {
     agent_person: Option<String>,
     agent_sponsor: Option<(Uuid, String)>,
     comment: Option<Box<CommentNoticeFacts>>,
+    decision: Option<Box<DecisionFacts>>,
     fields: Fields,
     kind: UpdateKind,
     names: BTreeMap<Uuid, MessageValue>,
+    proposal: Option<ProposalFacts>,
     update: StoredUpdate,
 }
 
@@ -843,8 +896,10 @@ impl<'a> InboxReader<'a> {
                     agent_person: r.agent_person,
                     comment: r.comment,
                     current: r.names,
+                    decision: r.decision,
                     fields: &r.fields,
                     kept: &kept,
+                    proposal: r.proposal,
                     update: &r.update,
                 },
             ) else {
@@ -938,8 +993,10 @@ impl<'a> InboxReader<'a> {
                 agent_person: resolved.agent_person,
                 comment: resolved.comment.clone(),
                 current: resolved.names,
+                decision: resolved.decision,
                 fields: &resolved.fields,
                 kept: &kept,
+                proposal: resolved.proposal,
                 update: &resolved.update,
             },
         ) else {
@@ -983,6 +1040,7 @@ impl<'a> InboxReader<'a> {
                     agent_person: f.agent_person(Some(self.scope.person_id)),
                     agent_sponsor: f.agent_sponsor.clone(),
                     comment: f.comment.clone(),
+                    decision: f.decision.clone(),
                     fields: readable_fields(
                         (&update.row.type_key, update.row.record_id),
                         fields,
@@ -990,6 +1048,7 @@ impl<'a> InboxReader<'a> {
                     ),
                     kind,
                     names: f.names.clone(),
+                    proposal: f.proposal.clone(),
                     update,
                 }),
                 Some(CurrentNotification::Denied) => {}

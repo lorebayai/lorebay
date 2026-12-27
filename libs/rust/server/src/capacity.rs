@@ -24,6 +24,9 @@ pub struct Capacity {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct AdvancedCapacity {
+    pub paces: PacesCapacity,
+    pub batches: BatchesCapacity,
+    pub tries: TriesCapacity,
     pub database: DatabaseCapacity,
     pub body: BodyCapacity,
     /// The time `readiness` waits for `/readyz`, `500ms` to `30s`; `3s` by default.
@@ -169,11 +172,122 @@ pub struct ProxyCapacity {
     pub body: Option<SizeText>,
 }
 
+/// The `capacity.advanced.paces` keys.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct PacesCapacity {
+    /// `1s` to `5m`; `15s` by default.
+    pub task_times: Option<DurationText>,
+    /// `1s` to `5m`; `15s` by default.
+    pub request_reminders: Option<DurationText>,
+    /// `1s` to `5m`; `15s` by default.
+    pub goal_health: Option<DurationText>,
+    /// `100ms` to `1s`; `1s` by default.
+    pub held_answers: Option<DurationText>,
+    /// `5s` to `5m`; `20s` by default.
+    pub run_budget: Option<DurationText>,
+    /// `100ms` to `1m`; `1s` by default.
+    pub export_build: Option<DurationText>,
+    /// `1s` to `1h`; `1m` by default.
+    pub export_retry: Option<DurationText>,
+    /// `100ms` to `1m`; `1s` by default.
+    pub preview_claim: Option<DurationText>,
+    /// `100ms` to `1m`; `1s` by default.
+    pub preview_retry: Option<DurationText>,
+    /// `50ms` to `2s`; `500ms` by default.
+    pub event_poll: Option<DurationText>,
+    /// `10ms` to `1s`; `100ms` by default.
+    pub event_wake: Option<DurationText>,
+    /// `100ms` to `10s`; `1s` by default.
+    pub event_wake_window: Option<DurationText>,
+    /// `100ms` to `2s`; `1s` by default.
+    pub event_retry: Option<DurationText>,
+    /// `1s` to `10m`; `30s` by default.
+    pub account_changes: Option<DurationText>,
+    /// `10s` to `1h`; `5m` by default.
+    pub sign_in_clean_up: Option<DurationText>,
+    /// `1s` to `1m`; `5s` by default.
+    pub lease_round: Option<DurationText>,
+    /// `1s` to `30s`; `5s` by default.
+    pub lease_call: Option<DurationText>,
+    /// `1s` to `5m`; `10s` by default.
+    pub lease_stall: Option<DurationText>,
+    /// `100ms` to `10s`; `1s` by default.
+    pub restart_first: Option<DurationText>,
+    /// `10s` to `1h`; `1m` by default.
+    pub restart_longest: Option<DurationText>,
+    /// `100ms` to `2s`; `1s` by default.
+    pub outbox_check: Option<DurationText>,
+    /// `10ms` to `1s`; `100ms` by default.
+    pub outbox_drain: Option<DurationText>,
+    /// `100ms` to `30s`; `1s` by default.
+    pub bus_reconnect: Option<DurationText>,
+    /// `1ms` to `1s`; `20ms` by default.
+    pub local_drain: Option<DurationText>,
+    /// `100ms` to `1m`; `1s` by default.
+    pub email_claim: Option<DurationText>,
+    /// `250ms` to `10m`; `1m` by default.
+    pub digest_plan: Option<DurationText>,
+    /// `1s` to `10m`; `15s` by default.
+    pub relay_copy: Option<DurationText>,
+    /// `100ms` to `1m`; `1s` by default.
+    pub purge: Option<DurationText>,
+    /// `10ms` to `10s`; `100ms` by default.
+    pub journal_retry: Option<DurationText>,
+    /// `100ms` to `1m`; `1s` by default.
+    pub key_cache_sweep: Option<DurationText>,
+    /// `10ms` to `5s`; `100ms` by default.
+    pub accept_retry: Option<DurationText>,
+}
+
+/// The `capacity.advanced.batches` keys.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct BatchesCapacity {
+    /// Rows taken at a time by clean-up queries, 10 to 1,000; 1,000 by default.
+    pub clean_up: Option<i64>,
+}
+
+/// The `capacity.advanced.tries` keys.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct TriesCapacity {
+    /// 1 to 6 attempts, with doubling waits; 3 by default.
+    pub event: Option<i64>,
+    /// 1 to 10 attempts; 3 by default.
+    pub journal: Option<i64>,
+}
+
 impl Capacity {
+    /// The pace keys notifications reads.
+    pub(crate) fn notifications(&self) -> lorebay_notifications::CapacityConfig {
+        let paces = &self.advanced.paces;
+        lorebay_notifications::CapacityConfig {
+            email_claim: paces.email_claim.clone(),
+            digest_plan: paces.digest_plan.clone(),
+            relay_copy: paces.relay_copy.clone(),
+        }
+    }
+
+    /// The pace keys live reads.
+    pub(crate) fn live(&self) -> lorebay_live::CapacityConfig {
+        let paces = &self.advanced.paces;
+        lorebay_live::CapacityConfig {
+            outbox_check: paces.outbox_check.clone(),
+            outbox_drain: paces.outbox_drain.clone(),
+            bus_reconnect: paces.bus_reconnect.clone(),
+            local_drain: paces.local_drain.clone(),
+        }
+    }
+
     /// The keys HTTP reads.
     pub(crate) fn http(&self) -> lorebay_http::CapacityConfig {
         let advanced = &self.advanced;
         lorebay_http::CapacityConfig::builder()
+            .accept_retry(self.advanced.paces.accept_retry.clone())
             .request_timeout(self.request_timeout.clone())
             .quick_request_timeout(advanced.quick_request_timeout.clone())
             .readiness_timeout(advanced.readiness_timeout.clone())
@@ -203,6 +317,8 @@ impl Capacity {
     /// The keys auth reads.
     pub(crate) fn auth(&self) -> lorebay_auth::CapacityConfig {
         lorebay_auth::CapacityConfig::builder()
+            .account_changes(self.advanced.paces.account_changes.clone())
+            .sign_in_clean_up(self.advanced.paces.sign_in_clean_up.clone())
             .ipv6_group(self.advanced.ipv6_group)
             .account_changes_at_once(self.advanced.account_changes_at_once)
             .build()
@@ -212,6 +328,10 @@ impl Capacity {
     pub(crate) fn storage(&self) -> lorebay_storage::CapacityConfig {
         let advanced = &self.advanced;
         lorebay_storage::CapacityConfig::builder()
+            .journal_tries(self.advanced.tries.journal)
+            .purge(self.advanced.paces.purge.clone())
+            .journal_retry(self.advanced.paces.journal_retry.clone())
+            .key_cache_sweep(self.advanced.paces.key_cache_sweep.clone())
             .storage_timeout(advanced.storage_timeout.clone())
             .keys_cache(advanced.keys.cache.clone())
             .keys_provider_timeout(advanced.keys.provider_timeout.clone())
@@ -226,6 +346,12 @@ impl Capacity {
     pub(crate) fn jobs(&self) -> lorebay_jobs::CapacityConfig {
         let advanced = &self.advanced;
         lorebay_jobs::CapacityConfig::builder()
+            .clean_up(self.advanced.batches.clean_up)
+            .lease_round(self.advanced.paces.lease_round.clone())
+            .lease_call(self.advanced.paces.lease_call.clone())
+            .lease_stall(self.advanced.paces.lease_stall.clone())
+            .restart_first(self.advanced.paces.restart_first.clone())
+            .restart_longest(self.advanced.paces.restart_longest.clone())
             .job_step_time(advanced.job_step_time.clone())
             .clean_up_every(advanced.clean_up_every.clone())
             .sqlite_regrow(advanced.sqlite.regrow)
@@ -235,6 +361,20 @@ impl Capacity {
     /// The keys Core reads.
     pub(crate) fn core(&self) -> lorebay_core::CapacityConfig {
         lorebay_core::CapacityConfig::builder()
+            .event_tries(self.advanced.tries.event)
+            .task_times(self.advanced.paces.task_times.clone())
+            .request_reminders(self.advanced.paces.request_reminders.clone())
+            .goal_health(self.advanced.paces.goal_health.clone())
+            .held_answers(self.advanced.paces.held_answers.clone())
+            .run_budget(self.advanced.paces.run_budget.clone())
+            .export_build(self.advanced.paces.export_build.clone())
+            .export_retry(self.advanced.paces.export_retry.clone())
+            .preview_claim(self.advanced.paces.preview_claim.clone())
+            .preview_retry(self.advanced.paces.preview_retry.clone())
+            .event_poll(self.advanced.paces.event_poll.clone())
+            .event_wake(self.advanced.paces.event_wake.clone())
+            .event_wake_window(self.advanced.paces.event_wake_window.clone())
+            .event_retry(self.advanced.paces.event_retry.clone())
             .previews_at_once(self.previews_at_once)
             .exports_at_once(self.advanced.exports_at_once)
             .filter_ids(self.advanced.filter_ids)

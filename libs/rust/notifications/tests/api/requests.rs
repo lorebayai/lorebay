@@ -4,20 +4,24 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, HandlerFailure, RecordRef, Refs};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, HandlerFailure, RecordRef, Refs, States,
+};
 use lorebay_messages::Value as MessageValue;
 use lorebay_notifications::{
-    Category, Choice, CurrentNotification, DeliveryIntent, DeliveryState, EmailPace, EmailRule,
-    IdenticalAsk, NotificationClass, NotificationFacts, NotificationType, RenderedEmail,
-    RequestFacts, TypeRegistry, core_types, list_deliveries, set_notification_preference,
+    Category, Choice, CurrentNotification, DecisionFacts, DeliveryIntent, DeliveryState, EmailPace,
+    EmailRule, IdenticalAsk, NotificationClass, NotificationFacts, NotificationType,
+    REQUESTS_ANSWERED_TYPE_KEY, RenderedEmail, RequestFacts, TypeRegistry, core_types,
+    list_deliveries, set_notification_preference,
 };
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use crate::delivery::{declaration, delivery_when, queue_mail};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, moment, request_facts, run_worker,
-    seed_directory, until, values, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, moment, render_context, request_facts,
+    run_worker, seed_directory, until, values, with_database, worker_settings,
 };
 use crate::pipeline::Directory;
 use crate::unsubscribe::keys;
@@ -1102,4 +1106,297 @@ fn by_subject<'a>(emails: &'a [RenderedEmail], subject: &str) -> Result<&'a Rend
         .iter()
         .find(|email| email.subject == subject)
         .with_context(|| format!("no email titled {subject}"))
+}
+
+#[test]
+fn requests_answered_accepts_only_person_asked_questions_and_approvals() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .get(REQUESTS_ANSWERED_TYPE_KEY)
+        .context("missing requests.answered")?;
+    for kind in ["question", "approval"] {
+        let dec = Some(Uuid::now_v7());
+        let event = resolved_event("AnswerRequest", kind, Some(SAM), dec, "resolved")?;
+        assert!(notice.handler.fields(&event).is_some(), "{kind} accepted");
+        assert_eq!(
+            notice.handler.recipients(&event),
+            Some(BTreeSet::from([SAM]))
+        );
+        assert_eq!(notice.handler.agent(&event), None);
+    }
+    assert_rejected_resolved_events(notice)
+}
+
+fn assert_rejected_resolved_events(notice: &NotificationType) -> Result<()> {
+    for (op, kind, asker, dec, after) in [
+        (
+            "AnswerRequest",
+            "proposal",
+            Some(SAM),
+            Some(Uuid::now_v7()),
+            "resolved",
+        ),
+        (
+            "AcceptTask",
+            "result",
+            Some(SAM),
+            Some(Uuid::now_v7()),
+            "resolved",
+        ),
+        (
+            "ConfirmGoal",
+            "achievement",
+            Some(SAM),
+            Some(Uuid::now_v7()),
+            "resolved",
+        ),
+        (
+            "WithdrawRequest",
+            "question",
+            Some(SAM),
+            Some(Uuid::now_v7()),
+            "resolved",
+        ),
+        ("AnswerRequest", "question", Some(SAM), None, "resolved"),
+        (
+            "AnswerRequest",
+            "question",
+            None,
+            Some(Uuid::now_v7()),
+            "resolved",
+        ),
+        (
+            "WithdrawRequest",
+            "question",
+            Some(SAM),
+            Some(Uuid::now_v7()),
+            "withdrawn",
+        ),
+    ] {
+        let event = resolved_event(op, kind, asker, dec, after)?;
+        assert!(
+            notice.handler.fields(&event).is_none(),
+            "rejected ({op}, {kind})"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn requests_answered_renders_inbox_email_and_omits_words_when_absent() -> Result<()> {
+    with_database(async |db| {
+        let decision = sample_decision_facts()?;
+        let mut event = resolved_event(
+            "AnswerRequest",
+            "question",
+            Some(LARK),
+            Some(Uuid::now_v7()),
+            "resolved",
+        )?;
+        event.recipients = vec![LARK, PRIYA];
+        let current = CurrentNotification::Ready(
+            NotificationFacts::builder()
+                .names(names())
+                .decision(Some(Box::new(decision.clone())))
+                .build(),
+        );
+        let (emails, _) = mail(db, vec![(event, current)], AT.parse()?).await?;
+        assert_eq!(emails.len(), 1);
+        assert_eq!(
+            emails[0].subject,
+            "Sam answered your question on T-59: \"stopping it after this run\" · Annual plans"
+        );
+        assert!(
+            emails[0]
+                .text
+                .contains("This request is on T-59 Refunds batch 3 in Annual plans.")
+        );
+        assert!(
+            emails[0]
+                .text
+                .contains("Lorebay always sends answers to your requests.")
+        );
+        assert_answered_without_words(decision)
+    })
+    .await
+}
+
+fn sample_decision_facts() -> Result<DecisionFacts> {
+    Ok(DecisionFacts::builder()
+        .decider_id(Some(SAM))
+        .decision(Some("answer_request".to_owned()))
+        .request_kind("question")
+        .target_key(Some("T-59".to_owned()))
+        .target_title(Some("Refunds batch 3".to_owned()))
+        .words(Some("stopping it after this run".to_owned()))
+        .space_id(Some(SPACE))
+        .decided_at(None)
+        .link(Some(Url::parse(
+            "https://lorebay.example.com/team/annual-plans/requests/R-12",
+        )?))
+        .build())
+}
+
+fn assert_answered_without_words(decision: DecisionFacts) -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .get(REQUESTS_ANSWERED_TYPE_KEY)
+        .context("missing type")?;
+    let mut fields_event = resolved_event(
+        "AnswerRequest",
+        "question",
+        Some(SAM),
+        Some(Uuid::now_v7()),
+        "resolved",
+    )?;
+    fields_event.recipients = vec![SAM];
+    let fields = notice.handler.fields(&fields_event).context("fields")?;
+    let mut ctx = render_context()?;
+    ctx.names = names();
+    ctx.decision = Some(Box::new(DecisionFacts {
+        words: None,
+        ..decision
+    }));
+    let rendered = notice.handler.render(&fields, &ctx).context("rendered")?;
+    assert_eq!(
+        rendered
+            .subject
+            .render(&lorebay_messages::Locale::ENGLISH)
+            .as_deref(),
+        Some("Sam answered your question on T-59 · Annual plans")
+    );
+    Ok(())
+}
+
+#[test]
+fn requests_answered_words_dismissed_approved_and_declined() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .get(REQUESTS_ANSWERED_TYPE_KEY)
+        .context("missing type")?;
+    let base = sample_decision_facts()?;
+    for (op, req_kind, dec, words, expected) in [
+        (
+            "DeclineRequest",
+            "question",
+            "decline_request",
+            Some("Already handled"),
+            "Sam dismissed your question on T-59: \"Already handled\" · Annual plans",
+        ),
+        (
+            "ApproveRequest",
+            "approval",
+            "approve_request",
+            Some("Should not appear"),
+            "Sam approved your request on T-59 · Annual plans",
+        ),
+        (
+            "DeclineRequest",
+            "approval",
+            "decline_request",
+            Some("Out of scope"),
+            "Sam declined your request on T-59: \"Out of scope\" · Annual plans",
+        ),
+    ] {
+        let mut event = resolved_event(op, req_kind, Some(SAM), Some(Uuid::now_v7()), "resolved")?;
+        event.recipients = vec![SAM];
+        let fields = notice.handler.fields(&event).context("fields")?;
+        let mut ctx = render_context()?;
+        ctx.names = names();
+        ctx.decision = Some(Box::new(DecisionFacts {
+            request_kind: req_kind.to_owned(),
+            decision: Some(dec.to_owned()),
+            words: words.map(str::to_owned),
+            ..base.clone()
+        }));
+        let rendered = notice.handler.render(&fields, &ctx).context("rendered")?;
+        assert_eq!(
+            rendered
+                .subject
+                .render(&lorebay_messages::Locale::ENGLISH)
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn requests_answered_context_lines_are_sentences() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .get(REQUESTS_ANSWERED_TYPE_KEY)
+        .context("missing type")?;
+    let base = sample_decision_facts()?;
+    for (target_key, target_title, space_id, expected) in [
+        (
+            Some("T-59"),
+            None,
+            Some(SPACE),
+            "This request is on T-59 in Annual plans.",
+        ),
+        (None, None, None, "This request is in Acme."),
+    ] {
+        let mut event = resolved_event(
+            "AnswerRequest",
+            "question",
+            Some(SAM),
+            Some(Uuid::now_v7()),
+            "resolved",
+        )?;
+        if space_id.is_none() {
+            event.refs.space_id = None;
+        }
+        event.recipients = vec![SAM];
+        let fields = notice.handler.fields(&event).context("fields")?;
+        let mut ctx = render_context()?;
+        ctx.names = names();
+        ctx.decision = Some(Box::new(DecisionFacts {
+            target_key: target_key.map(str::to_owned),
+            target_title: target_title.map(str::to_owned),
+            space_id,
+            ..base.clone()
+        }));
+        let rendered = notice.handler.email_text(&fields, &ctx).context("email")?;
+        assert_eq!(
+            rendered
+                .lines
+                .first()
+                .and_then(|line| line.render(&lorebay_messages::Locale::ENGLISH))
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
+fn resolved_event(
+    operation: &str,
+    kind: &str,
+    asker: Option<Uuid>,
+    decision: Option<Uuid>,
+    after: &str,
+) -> Result<Event> {
+    let mut event = request_event(
+        "request.resolved",
+        json!({
+            "kind": kind,
+            "asker": asker,
+            "decision": decision,
+        }),
+    )?;
+    event.operation = operation.into();
+    event.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Agent)
+            .person_id(SAM)
+            .agent_id(Some(HARBOR))
+            .channel(ActorChannel::Mcp)
+            .build(),
+    );
+    event.states = Some(States {
+        before: Some("pending".into()),
+        after: Some(after.into()),
+    });
+    Ok(event)
 }

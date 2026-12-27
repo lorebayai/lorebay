@@ -5,6 +5,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import {
   CommentComposer,
+  ReadOnlyCommentComposer,
   type CommentComposerMember,
 } from "@lorebay/ui/comment-composer";
 import {
@@ -149,6 +150,7 @@ function DraftComposer({
   onCancelReply,
   focusRef,
   onSend,
+  readOnlyReason,
 }: CommentThreadComposerProps & {
   record: RecordComments;
   layout: Layout;
@@ -169,6 +171,14 @@ function DraftComposer({
     record.viewerId ?? "",
     replyTo?.id,
   );
+  if (!onSend && !draft.text) {
+    return readOnlyReason !== undefined ? (
+      <ReadOnlyCommentComposer
+        variant={phone ? "docked" : "inline"}
+        reason={readOnlyReason || undefined}
+      />
+    ) : null;
+  }
   return (
     <CommentComposer
       variant={phone ? "docked" : "inline"}
@@ -181,16 +191,24 @@ function DraftComposer({
       textareaRef={bindField}
       pendingSend={pendingSend}
       outcome={record.outcomes?.get(replyTo?.id)}
-      onSend={async ({ text, ...metadata }) => {
-        await submit(() => onSend(text, metadata));
-        if (layout === "result" && !phone) {
-          requestAnimationFrame(() => {
-            const form = field.current?.form;
-            if (form?.contains(form.ownerDocument.activeElement))
-              form.scrollIntoView({ block: "nearest", behavior: "instant" });
-          });
-        }
-      }}
+      blocked={onSend ? undefined : (readOnlyReason ?? "")}
+      onSend={
+        onSend
+          ? async ({ text, ...metadata }) => {
+              await submit(() => onSend(text, metadata));
+              if (layout === "result" && !phone) {
+                requestAnimationFrame(() => {
+                  const form = field.current?.form;
+                  if (form?.contains(form.ownerDocument.activeElement))
+                    form.scrollIntoView({
+                      block: "nearest",
+                      behavior: "instant",
+                    });
+                });
+              }
+            }
+          : undefined
+      }
       onDone={onClose}
     />
   );
@@ -282,17 +300,13 @@ function CommentsBody({
           <span>{t("web.comments.panel.empty", { layout })}</span>
         ) : undefined
       }
-      renderComposer={
-        send
-          ? (props) => (
-              <DraftComposer
-                key={props.replyTo?.id ?? "root"}
-                {...props}
-                {...{ record, layout, phone, onClose }}
-              />
-            )
-          : undefined
-      }
+      renderComposer={(props) => (
+        <DraftComposer
+          key={props.replyTo?.id ?? "root"}
+          {...props}
+          {...{ record, layout, phone, onClose }}
+        />
+      )}
     />
   );
 }

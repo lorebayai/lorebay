@@ -75,6 +75,8 @@ export const fileStateSchema = z.enum([
   "superseded",
 ]);
 
+export const fileAdderSchema = z.object({ id: z.string(), name: z.string() });
+
 export const spaceFileSummarySchema = z.object({
   id: z.string(),
   key: z.string(),
@@ -84,8 +86,9 @@ export const spaceFileSummarySchema = z.object({
   summary: z.string().optional(),
   role: z.enum(["requested", "supporting"]).optional(),
   text: z.string().optional(),
-  agent_id: z.string(),
-  agent_name: z.string(),
+  agent_id: z.string().optional(),
+  agent_name: z.string().optional(),
+  added_by: fileAdderSchema.optional(),
   agent_vendor: vendor.optional(),
   agent_sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
   size: z.number().int().nonnegative().optional(),
@@ -129,15 +132,18 @@ const fileVersionSchema = z.union([
     id: z.string(),
     number: z.number().int().positive(),
     created_at: z.string(),
-    author: z.object({
-      kind: z.literal("agent"),
-      id: z.string(),
-      name: z.string(),
-      vendor: z
-        .object({ code: z.string().optional(), name: z.string() })
-        .optional(),
-      for: z.object({ id: z.string(), name: z.string() }),
-    }),
+    author: z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("agent"),
+        id: z.string(),
+        name: z.string(),
+        vendor: z
+          .object({ code: z.string().optional(), name: z.string() })
+          .optional(),
+        for: z.object({ id: z.string(), name: z.string() }),
+      }),
+      fileAdderSchema.extend({ kind: z.literal("person") }),
+    ]),
     size: z.number().int().nonnegative(),
     hash: z.string(),
     scanned: z.boolean(),
@@ -254,5 +260,106 @@ export const listNamespaceResults = endpoint({
     next_cursor: z.string().nullable(),
   }),
   surface: "files_page",
+  caller: "web_session",
+});
+
+// Server minimum non-final part size; stays under Next's 10 MB proxy limit and nginx's 7 MB limit.
+export const UPLOAD_PART_BYTES = 5 * 1024 * 1024;
+
+export function isRetryableUploadStatus(
+  status: number,
+  code?: string,
+): boolean {
+  if (status === 501) return false;
+  return (
+    status === 408 ||
+    status === 429 ||
+    status >= 500 ||
+    (status === 409 && code === "idempotency.in_progress")
+  );
+}
+
+export const uploadStoreAnswerSchema = z.object({
+  outcome: z.literal("done"),
+  id: z.string(),
+  namespace_id: z.string(),
+  space_id: z.string(),
+  task_id: z.string(),
+  file: z.object({
+    id: z.string(),
+    key: z.string(),
+    short_link: z.string().nullable(),
+  }),
+  declared_size: z.number().int().nonnegative(),
+  received: z.number().int().nonnegative(),
+  state: z.literal("open"),
+});
+
+export const uploadFileAnswerSchema = z.object({
+  outcome: z.literal("done"),
+  id: z.string(),
+  namespace_id: z.string(),
+  space_id: z.string(),
+  store_id: z.string(),
+  task_id: z.string(),
+  key: z.string(),
+  name: z.string(),
+  size: z.number().int().nonnegative(),
+  state: fileStateSchema,
+});
+
+export const uploadProgressSchema = z.object({
+  outcome: z.literal("done"),
+  namespace_id: z.string(),
+  space_id: z.string(),
+  file_id: z.string(),
+  store_id: z.string(),
+  received: z.number().int().nonnegative(),
+});
+
+export type UploadStoreAnswer = z.output<typeof uploadStoreAnswerSchema>;
+export type UploadFileAnswer = z.output<typeof uploadFileAnswerSchema>;
+export type UploadProgress = z.output<typeof uploadProgressSchema>;
+
+export const startTaskUpload = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
+  input: scope.extend({
+    task: z.string(),
+    name: z.string().min(1),
+    size: z.number().int().nonnegative().optional(),
+    content: z.string().optional(),
+    encoding: z.literal("utf-8").optional(),
+  }),
+  answer: z.union([uploadFileAnswerSchema, uploadStoreAnswerSchema]),
+  surface: "web_uploads",
+  caller: "web_session",
+});
+
+export const sendUploadPart = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
+  queryInput: true,
+  input: scope.extend({
+    file: z.string(),
+    store: z.string(),
+    offset: z.number().int().nonnegative(),
+  }),
+  answer: uploadProgressSchema,
+  surface: "web_uploads",
+  caller: "web_session",
+});
+
+export const reportUpload = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
+  queryInput: true,
+  input: scope.extend({
+    file: z.string(),
+    store: z.string(),
+    sent: z.number().int().nonnegative(),
+  }),
+  answer: uploadFileAnswerSchema,
+  surface: "web_uploads",
   caller: "web_session",
 });

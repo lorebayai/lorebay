@@ -4,13 +4,13 @@ use std::ops::Range;
 use std::slice::from_ref;
 use std::str;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
-use lorebay_messages::{Catalogs, message};
+use lorebay_messages::{Catalogs, Value as MessageValue, message};
 use lorebay_problem::Problem;
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
@@ -19,11 +19,11 @@ use lorebay_storage::{
     lock_scope_for_publish, open, open_range, record_bytes, record_bytes_many, seal, seal_part,
     sealed_len, take_bytes, write as write_blob,
 };
-use lorebay_types::{Clock, Sha256, TextHiddenRun};
+use lorebay_types::{Clock, Secret, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -38,7 +38,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
-use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
+use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
 use super::space_state::{SpaceEntry, open_locked_space, open_space};
 use super::storage_events::{PurgeEvents, StorageSettlement, ended_store_refs};
@@ -51,19 +51,18 @@ use super::upload_address::upload_key;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
-    SpaceRepository, TaskRepository, TaskResultDeliverableRepository, TenantRepository,
-    active_space_holds,
+    AgentFileRepository, AgentFileVersionRepository, DeliverableTombstone, RESULT_BATCH,
+    RenderJobRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
+    TenantRepository, active_space_holds,
 };
 use crate::{
-    AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
-    FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, Settings, StorageOrigin, TargetKind,
-    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
+    AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
+    FileStreams, FileVersionState, LibraryState, NewAgentFile, OperationHandle, PART_MIN_SIZE,
+    Settings, StorageOrigin, TargetKind, TaskTarget, UPLOADS_SURFACE, Write, WriteOperation,
+    lock_tenant_for_write, messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
-const PREPARED_TEXT_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Debug)]
 pub enum ByteRange {
@@ -153,6 +152,10 @@ pub struct AgentFileStore {
     pub version: Option<u64>,
     #[serde(skip_serializing)]
     pub space_id: String,
+    #[serde(skip_serializing)]
+    pub namespace_id: String,
+    #[serde(skip_serializing)]
+    pub task_id: Secret<String>,
     pub upload: String,
     pub declared_size: u64,
     pub received: u64,
@@ -177,7 +180,21 @@ pub enum StartedAgentFile {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StoreProgress {
+    pub space_id: String,
+    pub file_id: String,
+    pub store_id: String,
     pub received: u64,
+}
+
+impl StoreProgress {
+    fn from_row(row: &version::Model, received: u64) -> Self {
+        Self {
+            space_id: row.space_id.to_string(),
+            file_id: row.file_id.to_string(),
+            store_id: row.id.to_string(),
+            received,
+        }
+    }
 }
 
 #[derive(TypedBuilder)]
@@ -263,12 +280,14 @@ pub fn store_start_upload_refusal(state: &LibraryState, has_inline: bool) -> Opt
     if has_inline || state.settings().released.contains(UPLOADS_SURFACE) {
         return None;
     }
+    let limit = MessageValue::Size(state.settings().core.files.inline_upload);
     Some(
         Problem::builder()
             .code(SERVER_FEATURE_UNSUPPORTED)
             .detail(message!(
                 messages,
-                "core-server-feature-unsupported-uploads"
+                "core-server-feature-unsupported-uploads",
+                limit = limit
             ))
             .build(),
     )
@@ -282,13 +301,23 @@ pub async fn start_agent_file_store(
     target: TaskTarget<'_>,
     input: NewAgentFileStore,
 ) -> Result<AgentFileStore, AgentFileError> {
-    if input.size > STORE_SIZE_LIMIT {
-        return Err(AgentFileError::FileTooLarge);
+    let limit = write.state().settings().core.files.largest_file;
+    if input.size > limit {
+        return Err(AgentFileError::FileTooLarge {
+            name: String::from(input.file.file_name.clone()),
+            size: input.size,
+            limit,
+        });
     }
     write
         .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
         .await??;
-    caller.agent()?;
+    let person_sign_in = if caller.is_agent() {
+        caller.agent()?;
+        None
+    } else {
+        Some(person_store_sign_in(caller)?)
+    };
     let id = Uuid::now_v7();
     write.check_store(caller, id, input.size).await??;
     let location = Location::new(
@@ -300,10 +329,11 @@ pub async fn start_agent_file_store(
         ObjectKind::Versions,
         Uuid::now_v7(),
     )?;
-    let expires = SystemTime::now() + write.state().settings().core.upload_store_lifetime;
+    let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
     let multipart = Multipart::new()?;
     let store = version::ActiveModel {
         id: Set(id),
+        person_sign_in_id: Set(person_sign_in),
         storage_key: Set(Some(location.as_str().to_owned())),
         declared_size: Set(Some(input.size as i64)),
         received: Set(Some(0)),
@@ -313,19 +343,19 @@ pub async fn start_agent_file_store(
         )),
         ..Default::default()
     };
-    let (parent, row, task_title, removed) =
-        insert_registration(write, caller, target, input.file, store).await?;
-    check_scopes(write.transaction(), &row).await?;
+    let registration = insert_registration(write, caller, target, input.file, store).await?;
+    let row = &registration.version;
+    check_scopes(write.transaction(), row).await?;
     record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
     let mut answer = store_answer(
         write.handle(),
         caller,
-        (&parent, &row),
+        (&registration.file, row),
         write.state(),
-        task_title,
+        registration.task,
     )
     .await?;
-    answer.removed = removed;
+    answer.removed = registration.removed;
     Ok(answer)
 }
 
@@ -341,20 +371,7 @@ pub async fn read_started_agent_file(
             WriteOperation::CompleteAgentFile,
             store_target(None, file_id),
             async |handle| {
-                handle
-                    .check_live_tenant(&caller.tenant_id)
-                    .await
-                    .map_err(SpaceAccessError::from)?;
-                let row = store_row(handle.transaction(), caller, file_id).await?;
-                check_space(
-                    OperationAccess::Read(handle),
-                    caller,
-                    &row.space_id.to_string(),
-                    READ_ROLES,
-                )
-                .await
-                .map_err(|error| unknown_file(error.into()))?;
-                check_scopes(handle.transaction(), &row).await?;
+                let row = readable_started_store(handle, caller, file_id).await?;
                 let parent = file_parent(handle.transaction(), row.file_id, false).await?;
                 let task = TaskRepository::builder()
                     .connection(handle.transaction())
@@ -377,13 +394,51 @@ pub async fn read_started_agent_file(
                 if row.refused_at.is_some() {
                     return Err(ended_store_error(&row, caller, &state.settings().catalogs));
                 }
+                if !caller.is_agent() {
+                    check_file_report((state, handle), &task, caller).await?;
+                    preflight_store_hold(handle, &row).await?;
+                }
                 part_open(&row, received(&row)?)?;
-                let store =
-                    store_answer(handle, caller, (&parent, &row), state, task.title).await?;
+                let store = store_answer(
+                    handle,
+                    caller,
+                    (&parent, &row),
+                    state,
+                    (encode_task_id(task.random_id), task.title),
+                )
+                .await?;
                 Ok(StartedAgentFile::Open(store))
             },
         )
         .await
+}
+
+async fn readable_started_store(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    store: &str,
+) -> Result<version::Model, AgentFileError> {
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let row = store_row(handle.transaction(), caller, store).await?;
+    let roles = if caller.is_agent() {
+        READ_ROLES
+    } else {
+        WRITE_ROLES
+    };
+    check_space(
+        OperationAccess::Read(handle),
+        caller,
+        &row.space_id.to_string(),
+        roles,
+    )
+    .await
+    .map_err(|error| unknown_file(error.into()))?;
+    check_store_owner(caller, &row)?;
+    check_scopes(handle.transaction(), &row).await?;
+    Ok(row)
 }
 
 /// The size `store` declared, for a report that brings no count of its own.
@@ -412,15 +467,14 @@ pub async fn put_agent_file_part(
     };
     let (_, _, row) = read_store(state, caller, Some(part.at.clone()), part.store).await?;
     if !part_open(&row, part.offset)? || first.is_none() {
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     let multipart = multipart(&row)?;
     let declared_size = stored_declared_size(&row)?;
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_write(&scope_chain(&row)?).await?;
     let overrun = Arc::new(OnceLock::new());
+    let part_size = state.settings().core.files.part_size;
     let body = stream::iter(first.map(Ok)).chain(body).boxed();
     let sealed = seal_part(
         &key,
@@ -430,12 +484,17 @@ pub async fn put_agent_file_part(
             offset: part.offset,
             object_len: declared_size,
         },
-        counted(body, declared_size, part.offset, overrun.clone()),
+        counted(
+            body,
+            declared_size - part.offset.min(declared_size),
+            part_size,
+            overrun.clone(),
+        ),
     )
     .await;
     match overrun.get() {
         Some(Overrun::Declared) => return end_oversized(state, streams, caller, &part).await,
-        Some(Overrun::Part) => return Err(AgentFileError::PartTooLarge),
+        Some(Overrun::Part) => return Err(AgentFileError::PartTooLarge { limit: part_size }),
         None => {}
     }
     let sealed = sealed.map_err(|error| match error {
@@ -517,12 +576,12 @@ pub async fn complete_agent_file(
             store_target(report.at.as_ref(), report.store),
         )
         .await??;
-    let (mut task, parent, row) = checked_store(
+    let (task, parent, row) = checked_store(
         write.access(),
         caller,
         report.at.as_ref(),
         report.store,
-        true,
+        StoreCheck::Complete,
     )
     .await?;
     report_ready(
@@ -543,20 +602,51 @@ pub async fn complete_agent_file(
         .await;
     }
     check_file_report((write.state(), write.handle()), &task, caller).await?;
+    check_report_name(&parent, &row)?;
+    publish_prepared_file(write, caller, (task, parent, row), reported_at, content).await
+}
+
+fn check_report_name(parent: &file::Model, row: &version::Model) -> Result<(), AgentFileError> {
+    if row.agent_id.is_none() && parent.latest_version.is_some() {
+        return Err(AgentFileError::StoreNameTaken);
+    }
+    Ok(())
+}
+
+async fn publish_prepared_file(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (mut task, parent, row): (space_task::Model, file::Model, version::Model),
+    reported_at: i64,
+    content: Option<PreparedVersion>,
+) -> Result<AgentFileCompleted, AgentFileError> {
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
     }
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let (time, state) = if caller.is_agent() {
+        super::task_leases::renew(write, caller, &mut task).await?;
+        (
+            reported_at.max(wire_time(task.last_activity_at)),
+            FileVersionState::Draft,
+        )
+    } else if task.state == "done" {
+        (reported_at, FileVersionState::Final)
+    } else {
+        (reported_at, FileVersionState::Draft)
+    };
     let id = row.id;
     let size = received(&row)?;
-    let time = reported_at.max(wire_time(task.last_activity_at));
     let content = content.ok_or(StorageError::Corrupt)?;
     let (parent, row) =
-        persist_completed_file(write.transaction(), parent, row, time, content).await?;
+        persist_completed_file(write.transaction(), parent, row, (time, state), content).await?;
     let task_id = encode_task_id(task.random_id);
-    let title = record_file_work(write, task, time).await?;
+    let title = if caller.is_agent() {
+        record_file_work(write, task, time).await?
+    } else {
+        task.title
+    };
     finish_completed_file(write, caller, (parent, &row), (id, size), (task_id, title)).await
 }
 
@@ -605,7 +695,7 @@ async fn persist_completed_file(
     transaction: &DatabaseTransaction,
     parent: file::Model,
     row: version::Model,
-    time: i64,
+    (time, state): (i64, FileVersionState),
     content: PreparedVersion,
 ) -> Result<(file::Model, version::Model), AgentFileError> {
     let number = next_file_version(&parent)?;
@@ -622,10 +712,10 @@ async fn persist_completed_file(
             .lines
             .map(i64::try_from)
             .transpose()
-            .map_err(|_| AgentFileError::FileTooLarge)?);
+            .map_err(|_| StorageError::Corrupt)?);
     }
     row.version_number = Set(Some(number));
-    row.state = Set(Some(FileVersionState::Draft.as_str().to_owned()));
+    row.state = Set(Some(state.as_str().to_owned()));
     row.size = Set(Some(size));
     row.content_hash = Set(Some(content.hash));
     row.scanned = Set(Some(content.scanned));
@@ -635,7 +725,7 @@ async fn persist_completed_file(
         .connection(transaction)
         .build();
     if let Some(previous) = parent.latest_version {
-        versions.supersede_draft(parent.id, previous).await?;
+        versions.supersede_latest(parent.id, previous).await?;
     }
     let row = versions.update(row).await?;
     let mut parent = parent.into_active_model();
@@ -786,15 +876,19 @@ pub async fn get_agent_file_download(
                 let number = row.version_number.ok_or(StorageError::Corrupt)?;
                 let download = format!("{download}?v={number}");
                 let stored = row.state.as_deref().map(FileVersionState::from_db);
-                let state = TurnedDown::load(handle.transaction(), from_ref(&parent))
-                    .await?
-                    .state(parent.id, Some(number as u64), stored.transpose()?)
-                    .filter(|state| {
-                        matches!(
-                            state,
-                            FileVersionState::Canceled | FileVersionState::Declined
-                        )
-                    });
+                let state = if row.agent_id.is_some() {
+                    TurnedDown::load(handle.transaction(), from_ref(&parent))
+                        .await?
+                        .state(parent.id, Some(number as u64), stored.transpose()?)
+                        .filter(|state| {
+                            matches!(
+                                state,
+                                FileVersionState::Canceled | FileVersionState::Declined
+                            )
+                        })
+                } else {
+                    None
+                };
                 Ok(AgentFileDownload { download, state })
             },
         )
@@ -817,7 +911,8 @@ pub async fn read_agent_file(
             async |handle| read_agent_file_record(state, handle, caller, file_id, version).await,
         )
         .await?;
-    read_file_text(streams, detail, download, text_ref).await
+    let limit = state.settings().core.files.scanned_text;
+    read_file_text(streams, detail, download, text_ref, limit).await
 }
 
 pub(super) type FileTextRef = (Location, u64, ScopeChain);
@@ -827,10 +922,11 @@ pub(super) async fn read_file_text(
     mut detail: FileDetailBody,
     download: Option<String>,
     text_ref: Option<FileTextRef>,
+    text_limit: usize,
 ) -> Result<AgentFileRead, AgentFileError> {
     if let Some((location, plain_size, chain)) = text_ref {
         let key = streams.keys.for_read(&chain).await?;
-        let rendered = read_texts_object(streams, &key, &location, plain_size).await?;
+        let rendered = read_texts_object(streams, &key, &location, plain_size, text_limit).await?;
         if let FileDetailBody::Live(detail) = &mut detail {
             detail.file.file.text = Some(rendered.text);
         }
@@ -929,8 +1025,21 @@ pub(super) async fn resolve_file_version(
     let scopes = file_scopes(parent.tenant_id, parent);
     let tombstones = covering_tombstones(tx, &scopes).await?;
     if let Some(tombstone) = pick_tombstone(&scopes, &tombstones) {
+        let version = if parent.link_address.is_some() {
+            None
+        } else {
+            selected
+                .or(parent.latest_version)
+                .and_then(|n| u64::try_from(n).ok())
+                .filter(|n| *n > 0)
+        };
+        let tombstone_code = gone_code(tombstone.cause).to_owned();
+        let tombstone_values = erased_values(version, Some(tombstone.created_at));
+        let tombstone = gone_line(&tombstone_code, &tombstone_values);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(gone_code(tombstone.cause), &Map::new()),
+            tombstone,
+            tombstone_code: Some(tombstone_code),
+            tombstone_values: Some(tombstone_values),
         });
     }
     if parent.link_address.is_some() && selected.is_none() {
@@ -961,7 +1070,7 @@ pub(super) async fn erased_version(
     Ok(version_erasure(tx, row)
         .await?
         .map(|(tombstone_code, erased_at)| {
-            let tombstone_values = erased_values(erased_at);
+            let tombstone_values = erased_values(Some(number), erased_at);
             ErasedFileVersion {
                 number,
                 tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
@@ -1020,11 +1129,21 @@ async fn store_answer(
     caller: &Caller,
     (parent, row): (&file::Model, &version::Model),
     state: &LibraryState,
-    task_title: String,
+    (task_id, task_title): (String, String),
 ) -> Result<AgentFileStore, AgentFileError> {
     let id = row.id;
     let base = &state.settings().authorization_server;
-    let address = content_address(handle, caller, parent, base, "upload").await?;
+    let address = if caller.is_agent() {
+        content_address(handle, caller, parent, base, "upload").await?
+    } else {
+        format!(
+            "{}/v1/namespaces/{}/spaces/{}/files/{}/upload",
+            base.trim_end_matches('/'),
+            row.tenant_id,
+            row.space_id,
+            parent.id
+        )
+    };
     // An agent's tool keeps its token from it, so the address itself lets the bytes be sent.
     let key = caller
         .agent_sign_in_id
@@ -1044,6 +1163,8 @@ async fn store_answer(
             &parent.link_token,
         ),
         space_id: row.space_id.to_string(),
+        namespace_id: row.tenant_id.to_string(),
+        task_id: task_id.into(),
         upload: format!("{address}?store={id}{key}"),
         declared_size: stored_declared_size(row)?,
         received: received(row)?,
@@ -1060,6 +1181,9 @@ pub(super) fn unknown_file(error: AgentFileError) -> AgentFileError {
         error => error,
     }
 }
+
+// A `texts` object this small is read whole; a larger one only in the ranges an agent is shown.
+const TEXTS_READ_WHOLE: u64 = 1 << 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -1608,10 +1732,14 @@ async fn purge_deliverable_references(
     if kind == ScopeKind::Tenant {
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
-        let values = erased_values(at);
-        let values = (!values.is_empty()).then_some(Value::Object(values));
+        let values = erased_values(None, at);
+        let tombstone = DeliverableTombstone {
+            code: gone_code(rule.cause),
+            values: (!values.is_empty()).then_some(Value::Object(values)),
+            deleted_name: None,
+        };
         deliverables
-            .tombstone_ids(&ids, gone_code(rule.cause), values)
+            .tombstone_ids(&ids, &tombstone)
             .await
             .map_err(storage_db)?;
     }
@@ -1801,9 +1929,17 @@ pub(super) async fn check_scopes<C: ConnectionTrait>(
     db: &C,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
-    if let Some((code, _)) = version_erasure(db, row).await? {
+    if let Some((code, erased_at)) = version_erasure(db, row).await? {
+        let version = row
+            .version_number
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| *n > 0);
+        let tombstone_values = erased_values(version, erased_at);
+        let tombstone = gone_line(&code, &tombstone_values);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(&code, &Map::new()),
+            tombstone,
+            tombstone_code: Some(code),
+            tombstone_values: Some(tombstone_values),
         });
     }
     Ok(())
@@ -1831,11 +1967,12 @@ async fn read_report_store(
                     caller,
                     report.at.as_ref(),
                     report.store,
-                    false,
+                    StoreCheck::Report,
                 )
                 .await?;
                 if row.completed_at.is_none() && row.refused_at.is_none() {
                     check_file_report((state, handle), &task, caller).await?;
+                    check_report_name(&parent, &row)?;
                 }
                 Ok::<_, AgentFileError>((parent, row))
             },
@@ -1860,7 +1997,7 @@ async fn read_store(
                     caller,
                     at.as_ref(),
                     store,
-                    false,
+                    StoreCheck::Part,
                 )
                 .await
             },
@@ -1899,8 +2036,16 @@ async fn begin_part(
             store_target(Some(at), store),
         )
         .await??;
-    let (task, _, row) = checked_store(write.access(), caller, Some(at), store, false).await?;
+    let (task, _, row) =
+        checked_store(write.access(), caller, Some(at), store, StoreCheck::Part).await?;
     Ok((task, row))
+}
+
+#[derive(Clone, Copy)]
+enum StoreCheck {
+    Complete,
+    Part,
+    Report,
 }
 
 async fn checked_store(
@@ -1908,9 +2053,17 @@ async fn checked_store(
     caller: &Caller,
     at: Option<&FileAt<'_>>,
     store: &str,
-    completing: bool,
+    check: StoreCheck,
 ) -> Result<(space_task::Model, file::Model, version::Model), AgentFileError> {
-    caller.agent()?;
+    let action = if caller.is_agent() {
+        caller.agent()?;
+        TaskAction::CompleteAgentFile
+    } else {
+        match check {
+            StoreCheck::Part => TaskAction::AddFile,
+            StoreCheck::Complete | StoreCheck::Report => TaskAction::CompletePersonFile,
+        }
+    };
     let handle = access.handle();
     let tx = handle.transaction();
     handle
@@ -1936,13 +2089,35 @@ async fn checked_store(
             path_space: at.map(|at| at.space),
             task_id: &task_id,
         }
-        .check(TaskAction::CompleteAgentFile),
+        .check(action),
     )
     .await
     .map_err(|error| match at {
         Some(_) => error.into(),
         None => unknown_file(error.into()),
     })?;
+    check_store_owner(caller, &candidate)?;
+    let (parent, row) = lock_store(
+        handle,
+        parent,
+        candidate,
+        matches!(check, StoreCheck::Complete),
+    )
+    .await?;
+    check_scopes(tx, &row).await?;
+    if let OperationAccess::Read(_) = access {
+        preflight_store_hold(handle, &row).await?;
+    }
+    Ok((task, parent, row))
+}
+
+async fn lock_store(
+    handle: OperationHandle<'_>,
+    parent: file::Model,
+    candidate: version::Model,
+    completing: bool,
+) -> Result<(file::Model, version::Model), AgentFileError> {
+    let tx = handle.transaction();
     let lock = matches!(handle, OperationHandle::Write(..));
     let parent = if lock {
         file_parent(tx, parent.id, true).await?
@@ -1958,11 +2133,33 @@ async fn checked_store(
         versions.by_id(candidate.id, lock).await?
     }
     .ok_or(AgentFileError::NotFound)?;
-    check_scopes(tx, &row).await?;
-    if let OperationAccess::Read(_) = access {
-        preflight_store_hold(handle, &row).await?;
+    Ok((parent, row))
+}
+
+fn person_store_sign_in(caller: &Caller) -> Result<Uuid, CallerError> {
+    caller
+        .person_sign_in_id
+        .as_deref()
+        .and_then(stored_id)
+        .ok_or(CallerError::InvalidSession)
+}
+
+fn owns_person_store(caller: &Caller, row: &version::Model) -> bool {
+    !caller.is_agent()
+        && row.person_id == stored_id(caller.person_id())
+        && person_store_sign_in(caller).is_ok_and(|id| row.person_sign_in_id == Some(id))
+}
+
+fn check_store_owner(caller: &Caller, row: &version::Model) -> Result<(), AgentFileError> {
+    if caller.is_agent() && row.erased_at.is_some() {
+        return Ok(());
     }
-    Ok((task, parent, row))
+    match (caller.is_agent(), row.agent_id.is_some()) {
+        (true, true) => Ok(()),
+        (false, true) => Err(CallerError::AgentRequired.into()),
+        (false, false) if owns_person_store(caller, row) => Ok(()),
+        _ => Err(AgentFileError::NotFound),
+    }
 }
 
 async fn check_store_path(
@@ -2079,7 +2276,11 @@ fn part_open(row: &version::Model, offset: u64) -> Result<bool, AgentFileError> 
 }
 
 fn ended_store_error(row: &version::Model, caller: &Caller, catalogs: &Catalogs) -> AgentFileError {
-    if caller.agent_id() != row.agent_id {
+    let owns_refusal = row.agent_id.map_or_else(
+        || owns_person_store(caller, row),
+        |id| caller.agent_id() == Some(id),
+    );
+    if !owns_refusal {
         return AgentFileError::StoreEnded;
     }
     match (
@@ -2127,18 +2328,17 @@ fn report_ready(
 
 fn counted<'a>(
     body: ByteStream<'a>,
-    declared_size: u64,
-    offset: u64,
+    remaining: u64,
+    part_size: u64,
     overrun: Arc<OnceLock<Overrun>>,
 ) -> ByteStream<'a> {
-    let remaining = declared_size.saturating_sub(offset);
-    let limit = PART_SIZE_LIMIT.min(remaining);
+    let limit = part_size.min(remaining);
     let mut received = 0;
     body.map(move |chunk| {
         let chunk = chunk?;
         received += chunk.len() as u64;
         if received > limit {
-            let _ = overrun.set(if PART_SIZE_LIMIT < remaining {
+            let _ = overrun.set(if part_size < remaining {
                 Overrun::Part
             } else {
                 Overrun::Declared
@@ -2159,9 +2359,7 @@ async fn send_part(
 ) -> Result<StoreProgress, AgentFileError> {
     let (_, _, row) = read_store(state, caller, Some(part.at.clone()), part.store).await?;
     if !part_open(&row, part.offset)? {
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     let current = multipart(&row)?;
     let storage_key = stored_key(&row)?;
@@ -2185,7 +2383,7 @@ async fn send_part(
     let (claim, _) = claimed?;
     let (upload, number) = match claim {
         Claim::Changed(received) => return Err(AgentFileError::PartChanged { received }),
-        Claim::Progress(received) => return Ok(StoreProgress { received }),
+        Claim::Progress(received) => return Ok(StoreProgress::from_row(&row, received)),
         Claim::Upload(upload, number) => (upload, number),
     };
     let receipt = streams
@@ -2208,9 +2406,7 @@ async fn commit_part(
     let (_, row) = begin_part(write, caller, &part.at, part.store).await?;
     if !part_open(&row, part.offset)? {
         write.finish_without_record();
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     let mut state = multipart(&row)?;
     if state
@@ -2235,14 +2431,13 @@ async fn commit_part(
             .update(updated)
             .await?;
         write.finish_without_record();
-        return Ok(StoreProgress {
-            received: received(&row)? + sealed.plain_len,
-        });
+        return Ok(StoreProgress::from_row(
+            &row,
+            received(&row)? + sealed.plain_len,
+        ));
     }
     write.finish_without_record();
-    Ok(StoreProgress {
-        received: received(&row)?,
-    })
+    Ok(StoreProgress::from_row(&row, received(&row)?))
 }
 
 async fn claim_part(
@@ -2317,7 +2512,7 @@ async fn end_scan_refusal(
                 caller,
                 report.at.as_ref(),
                 report.store,
-                false,
+                StoreCheck::Part,
             )
             .await?;
             if row.completed_at.is_some() || row.refused_at.is_some() {
@@ -2370,8 +2565,14 @@ async fn end_oversized(
                     store_target(Some(&part.at), part.store),
                 )
                 .await??;
-            let (_, _, row) =
-                checked_store(write.access(), caller, Some(&part.at), part.store, false).await?;
+            let (_, _, row) = checked_store(
+                write.access(),
+                caller,
+                Some(&part.at),
+                part.store,
+                StoreCheck::Part,
+            )
+            .await?;
             if row.completed_at.is_some() || row.refused_at.is_some() {
                 write.finish_without_record();
                 return Ok::<_, AgentFileError>(row);
@@ -2388,9 +2589,7 @@ async fn end_oversized(
         })
         .await?;
     if row.completed_at.is_some() {
-        return Ok(StoreProgress {
-            received: received(&row)?,
-        });
+        return Ok(StoreProgress::from_row(&row, received(&row)?));
     }
     if row.refused_at.is_some()
         && row.end_code.as_deref() != Some(AgentFileError::LargerThanDeclared.code())
@@ -2540,11 +2739,69 @@ async fn end_abandoned_store(
 }
 
 #[derive(Clone, Debug)]
-struct PreparedText {
-    location: Location,
+pub(super) struct PreparedText {
+    pub(super) location: Location,
+    pub(super) plain_size: u64,
+    pub(super) hidden_runs: u64,
+    pub(super) lines: Option<u64>,
+}
+
+pub(super) struct EncodedText {
+    runs_len_be: [u8; file_scan::RUNS_LEN_BYTES],
+    runs_json: Vec<u8>,
+    raw_bytes: Vec<u8>,
     plain_size: u64,
     hidden_runs: u64,
     lines: Option<u64>,
+}
+
+pub(super) fn encode_text(
+    extracted: file_scan::ExtractedText,
+    count_lines: bool,
+) -> Result<EncodedText, AgentFileError> {
+    let hidden_runs = extracted.hidden_runs.len() as u64;
+    let lines = count_lines.then(|| file_scan::text_line_count(&extracted.text));
+    let (runs_len_be, runs_json) = file_scan::encode_runs_header(&extracted.hidden_runs)?;
+    let raw_bytes = extracted.text.into_bytes();
+    let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
+        .checked_add(runs_json.len() as u64)
+        .and_then(|len| len.checked_add(raw_bytes.len() as u64))
+        .ok_or(StorageError::Corrupt)?;
+    Ok(EncodedText {
+        runs_len_be,
+        runs_json,
+        raw_bytes,
+        plain_size,
+        hidden_runs,
+        lines,
+    })
+}
+
+pub(super) async fn write_sealed_text(
+    streams: &FileStreams,
+    row: &version::Model,
+    location: Location,
+    encoded: EncodedText,
+) -> Result<PreparedText, AgentFileError> {
+    let key = streams.keys.for_write(&scope_chain(row)?).await?;
+    let plain = stream::iter([
+        Ok(encoded.runs_len_be.to_vec().into()),
+        Ok(encoded.runs_json.into()),
+        Ok(encoded.raw_bytes.into()),
+    ])
+    .boxed();
+    write_blob(
+        streams.blobs.clone(),
+        location.as_str(),
+        seal(&key, &location, plain),
+    )
+    .await?;
+    Ok(PreparedText {
+        location,
+        plain_size: encoded.plain_size,
+        hidden_runs: encoded.hidden_runs,
+        lines: encoded.lines,
+    })
 }
 
 pub(super) fn version_location(value: &str) -> Result<Option<Location>, AgentFileError> {
@@ -2666,7 +2923,8 @@ async fn scan_and_prepare_text(
         });
     };
     let name = input.name.to_owned();
-    let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes))
+    let files = state.settings().core.files;
+    let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes, &files))
         .await
         .map_err(anyhow::Error::from)?;
     let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(input.name) {
@@ -2696,15 +2954,8 @@ async fn write_texts_object(
     (row, name): (&version::Model, &str),
     extracted: file_scan::ExtractedText,
 ) -> Result<Option<PreparedText>, AgentFileError> {
-    let hidden_runs = extracted.hidden_runs.len() as u64;
-    let lines = file_scan::is_own_text(file_scan::classify_file_kind(name))
-        .then(|| file_scan::text_line_count(&extracted.text));
-    let (runs_len_be, runs_json) = file_scan::encode_runs_header(&extracted.hidden_runs)?;
-    let raw_bytes = extracted.text.into_bytes();
-    let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
-        .checked_add(runs_json.len() as u64)
-        .and_then(|len| len.checked_add(raw_bytes.len() as u64))
-        .ok_or(AgentFileError::FileTooLarge)?;
+    let count_lines = file_scan::is_own_text(file_scan::classify_file_kind(name));
+    let encoded = encode_text(extracted, count_lines)?;
     let location = Location::new(
         &streams.root,
         &Scope {
@@ -2720,25 +2971,9 @@ async fn write_texts_object(
     if !reserved {
         return Ok(None);
     }
-    let key = streams.keys.for_write(&scope_chain(row)?).await?;
-    let plain = stream::iter([
-        Ok(runs_len_be.to_vec().into()),
-        Ok(runs_json.into()),
-        Ok(raw_bytes.into()),
-    ])
-    .boxed();
-    write_blob(
-        streams.blobs.clone(),
-        location.as_str(),
-        seal(&key, &location, plain),
-    )
-    .await?;
-    Ok(Some(PreparedText {
-        location,
-        plain_size,
-        hidden_runs,
-        lines,
-    }))
+    Ok(Some(
+        write_sealed_text(streams, row, location, encoded).await?,
+    ))
 }
 
 async fn reserve_extracted_text(
@@ -2763,7 +2998,7 @@ async fn reserve_extracted_text(
     let live = part_open(&row, received(&row)?)?;
     if live {
         let now = purge_time(write.transaction()).await?;
-        let expires = SystemTime::from(now) + PREPARED_TEXT_LIFETIME;
+        let expires = SystemTime::from(now) + write.state().settings().core.files.prepared_text;
         record_bytes_many(
             write.transaction(),
             from_ref(location),
@@ -2798,11 +3033,12 @@ async fn read_texts_object(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
-    if plain_size <= INLINE_STORE_LIMIT {
-        read_texts_inline(streams, key, location, plain_size).await
+    if plain_size <= TEXTS_READ_WHOLE {
+        read_texts_inline(streams, key, location, plain_size, text_limit).await
     } else {
-        read_texts_ranged(streams, key, location, plain_size).await
+        read_texts_ranged(streams, key, location, plain_size, text_limit).await
     }
 }
 
@@ -2811,6 +3047,7 @@ async fn read_texts_inline(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
     let bytes = collect_stream(
         content_bytes(streams, key, location, sealed_len(plain_size), None).await?,
@@ -2834,7 +3071,7 @@ async fn read_texts_inline(
     )?;
     let raw_text = str::from_utf8(bytes.get(runs_end..).ok_or(StorageError::Corrupt)?)
         .map_err(|_| StorageError::Corrupt)?;
-    file_scan::render_agent_text(raw_text, &runs)
+    file_scan::render_agent_text(raw_text, &runs, text_limit)
 }
 
 async fn read_texts_ranged(
@@ -2842,12 +3079,13 @@ async fn read_texts_ranged(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
     let sealed = sealed_len(plain_size);
     let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
     let raw_len = plain_size - text_offset;
     let merged = file_scan::merged_hidden_spans(&runs, raw_len)?;
-    let plan = file_scan::visible_read_plan(&merged, raw_len, FRAME_LEN as u64);
+    let plan = file_scan::visible_read_plan(&merged, raw_len, FRAME_LEN as u64, text_limit);
     let mut chunks = Vec::with_capacity(plan.ranges.len());
     for range in &plan.ranges {
         let bytes = collect_stream(
@@ -2872,6 +3110,7 @@ async fn read_texts_ranged(
         &merged,
         plan.total_stripped_bytes,
         runs.len() as u64,
+        text_limit,
     )
 }
 

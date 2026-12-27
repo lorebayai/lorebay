@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use lorebay_messages::{Message, message};
 use lorebay_renderer::{
-    ArchiveListing, Facts, LISTING_PART, PackPrefix, PackRange, PreviewKind, PreviewText,
-    RenditionKind, read_pack, read_pack_index,
+    ArchiveListing, Facts, LISTING_PART, PackPrefix, PackRange, PreviewText, RenditionKind,
+    read_pack, read_pack_index,
 };
 use lorebay_storage::{
     ByteStream, FRAME_LEN, Location, ObjectKind, ScopeChain, ScopeKey, StorageError, sealed_len,
@@ -25,8 +25,8 @@ use super::super::space_access::{check_active_person, check_caller_namespace};
 use super::super::stored::{require_stored_id, stored_id};
 use super::image::DISPLAY_PART;
 use super::kinds::{
-    PREVIEW_SIZE_LIMIT, Planned, PreviewFileKind, Reason, file_kind, live_media_type, plan,
-    rendition_name, source_media_type, takes_frame,
+    Planned, PreviewFileKind, Reason, file_kind, live_media_type, plan, rendition_name,
+    source_media_type, takes_frame,
 };
 use super::versions::readable_versions;
 use super::{RenditionState, TEXT_PART};
@@ -34,7 +34,7 @@ use crate::entity::{render_job, space_agent_file as file, space_agent_file_versi
 use crate::repository::{AgentFileVersionRepository, RenderJobRepository};
 use crate::{
     ActorChannel, AgentFileError, ByteRange, CallTarget, Caller, CallerError, FileAt, FileStreams,
-    LibraryState, OperationHandle, TenantError, messages,
+    LibrarySettings, LibraryState, OperationHandle, TenantError, messages,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -186,13 +186,8 @@ pub async fn get_file_preview(
                     .build()
                     .for_version(found.row.id)
                     .await?;
-                let preview = file_preview(
-                    &found.row,
-                    &found.name,
-                    found.size,
-                    &state.settings().preview_kinds,
-                    &jobs,
-                )?;
+                let preview =
+                    file_preview(&found.row, &found.name, found.size, state.settings(), &jobs)?;
                 Ok(preview)
             },
         )
@@ -364,10 +359,20 @@ struct Found {
 }
 
 /// Where a recorded rendition's pack, or a version's own bytes, lie and what opens them.
-struct RecordedRendition {
+pub(super) struct RecordedRendition {
     location: Location,
     size: u64,
     chain: ScopeChain,
+}
+
+impl RecordedRendition {
+    pub(super) fn new(location: Location, size: u64, chain: ScopeChain) -> Self {
+        Self {
+            location,
+            size,
+            chain,
+        }
+    }
 }
 
 enum RecordedLive {
@@ -410,7 +415,7 @@ async fn version_rendition(
                     .build()
                     .for_version(found.row.id)
                     .await?;
-                recorded_rendition(&found, &state.settings().preview_kinds, &jobs, kind)
+                recorded_rendition(&found, state.settings(), &jobs, kind)
             },
         )
         .await;
@@ -500,7 +505,7 @@ async fn recorded_image(
         PreviewPart::Page(_) | PreviewPart::PageStrip(_) => RenditionKind::Pages,
         PreviewPart::Sprite => RenditionKind::Sprite,
     };
-    rendition_if_recorded(&found, &state.settings().preview_kinds, &jobs, kind)
+    rendition_if_recorded(&found, state.settings(), &jobs, kind)
 }
 
 async fn recorded_media(
@@ -510,9 +515,8 @@ async fn recorded_media(
 ) -> Result<Option<RecordedMedia>, PreviewError> {
     let asked = ("read_preview_media", version);
     let (found, jobs) = readable_version(handle, (state, caller), asked).await?;
-    let renderer = &state.settings().preview_kinds;
     let playable = RenditionKind::Playable;
-    let Some(pack) = rendition_if_recorded(&found, renderer, &jobs, playable)? else {
+    let Some(pack) = rendition_if_recorded(&found, state.settings(), &jobs, playable)? else {
         return Ok(None);
     };
     // The `playable` job's own facts: a poster's facts can say the source plays before it is done.
@@ -535,7 +539,9 @@ async fn recorded_live(
     let asked = ("read_preview_live", version);
     let (found, jobs) = readable_version(handle, (state, caller), asked).await?;
     let renderer = &state.settings().preview_kinds;
-    if found.size > PREVIEW_SIZE_LIMIT || !takes_frame(&found.name, renderer) {
+    if found.size > state.settings().core.files.largest_preview
+        || !takes_frame(&found.name, renderer)
+    {
         return Ok(None);
     }
     if scripts_on {
@@ -550,7 +556,7 @@ async fn recorded_live(
         Some(PreviewFileKind::Page) => RenditionKind::Scriptless,
         _ => return Ok(None),
     };
-    let Some(pack) = rendition_if_recorded(&found, renderer, &jobs, kind)? else {
+    let Some(pack) = rendition_if_recorded(&found, state.settings(), &jobs, kind)? else {
         return Ok(None);
     };
     Ok(Some(match kind {
@@ -567,7 +573,9 @@ async fn recorded_tab(
     let asked = ("read_preview_tab", version);
     let (found, jobs) = readable_version(handle, (state, caller), asked).await?;
     let renderer = &state.settings().preview_kinds;
-    if found.size > PREVIEW_SIZE_LIMIT || !takes_frame(&found.name, renderer) {
+    if found.size > state.settings().core.files.largest_preview
+        || !takes_frame(&found.name, renderer)
+    {
         return Ok(None);
     }
     let (is_page, kind) = match file_kind(&found.name) {
@@ -575,7 +583,7 @@ async fn recorded_tab(
         Some(PreviewFileKind::Page) => (true, RenditionKind::Scriptless),
         _ => return Ok(None),
     };
-    let scripts_off = match recorded_rendition(&found, renderer, &jobs, kind) {
+    let scripts_off = match recorded_rendition(&found, state.settings(), &jobs, kind) {
         Ok(_) => PreviewTabRendition::Ready,
         Err(PreviewError::NotReady {
             state: "failed", ..
@@ -609,11 +617,11 @@ fn source_rendition(found: &Found) -> Result<RecordedRendition, AgentFileError> 
 
 fn rendition_if_recorded(
     found: &Found,
-    renderer: &[PreviewKind],
+    settings: &LibrarySettings,
     jobs: &[render_job::Model],
     kind: RenditionKind,
 ) -> Result<Option<RecordedRendition>, PreviewError> {
-    match recorded_rendition(found, renderer, jobs, kind) {
+    match recorded_rendition(found, settings, jobs, kind) {
         Ok(recorded) => Ok(Some(recorded)),
         Err(PreviewError::File(AgentFileError::NotFound) | PreviewError::NotReady { .. }) => {
             Ok(None)
@@ -666,7 +674,7 @@ async fn read_scriptless(
         .build())
 }
 
-async fn read_pack_part(
+pub(super) async fn read_pack_part(
     streams: &FileStreams,
     recorded: &RecordedRendition,
     name: &str,
@@ -783,12 +791,13 @@ fn allowed_type(
 
 fn recorded_rendition(
     found: &Found,
-    renderer: &[PreviewKind],
+    settings: &LibrarySettings,
     jobs: &[render_job::Model],
     kind: RenditionKind,
 ) -> Result<RecordedRendition, PreviewError> {
     let scanned = found.row.scanned == Some(true);
-    let file_kind = match plan(&found.name, found.size, renderer, scanned) {
+    let sizes = (found.size, settings.core.files.largest_preview);
+    let file_kind = match plan(&found.name, sizes, &settings.preview_kinds, scanned) {
         Planned::Jobs(file_kind, kinds) if kinds.contains(&kind) => file_kind,
         _ => return Err(AgentFileError::NotFound.into()),
     };
@@ -924,7 +933,7 @@ pub(super) fn file_preview(
     row: &version::Model,
     name: &str,
     size: u64,
-    renderer: &[PreviewKind],
+    settings: &LibrarySettings,
     jobs: &[render_job::Model],
 ) -> Result<FilePreview, anyhow::Error> {
     let mut preview = FilePreview {
@@ -936,11 +945,14 @@ pub(super) fn file_preview(
         facts: Facts::default(),
         changed_slides: None,
     };
-    match plan(name, size, renderer, row.scanned == Some(true)) {
+    let largest = settings.core.files.largest_preview;
+    let sizes = (size, largest);
+    let scanned = row.scanned == Some(true);
+    match plan(name, sizes, &settings.preview_kinds, scanned) {
         Planned::Failed(reason) => {
             preview.state = "failed";
             preview.reason = Some(reason.code().into());
-            preview.detail = Some(reason.detail(size));
+            preview.detail = Some(reason.detail(size, largest));
         }
         Planned::Jobs(kind, kinds) => {
             preview.renditions = kinds
@@ -957,7 +969,7 @@ pub(super) fn file_preview(
                 preview.reason.clone_from(&failed.reason);
                 if let Some(code) = &failed.reason {
                     let reason = Reason::parse(code).ok_or(StorageError::Corrupt)?;
-                    preview.detail = Some(reason.detail(size));
+                    preview.detail = Some(reason.detail(size, largest));
                 }
             } else if counted().all(|rendition| rendition.state == "ready") {
                 preview.state = "ready";

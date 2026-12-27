@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
+use chrono::{DateTime, Datelike, Timelike, Utc};
 use futures_util::stream::{self, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture};
 use lorebay_http::ApiTime;
@@ -42,7 +42,7 @@ use super::export_comments::{ExportCommentTarget, read_record_comments};
 use super::export_revocation::revoke;
 use super::export_storage::{lapse_exports, location};
 use super::export_tasks::{ExportTask, read_tasks};
-use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
+use super::exports::{KEPT_PAST_EXPIRY, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
 use super::request_decide::{database_now, live_database_now};
@@ -67,7 +67,6 @@ use crate::{
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
 const BATCH: u64 = 100;
 const INDEX_BATCH: usize = 200;
-const RETRY_DELAY: Duration = Duration::from_secs(60);
 
 /// Builds export ZIPs and schedules expired bytes for deletion.
 pub struct BuildExportsJob;
@@ -128,7 +127,7 @@ struct Schedule<'a> {
 impl Schedule<'_> {
     async fn run(mut self) {
         let context = self.context;
-        let mut ticks = interval(Duration::from_secs(1));
+        let mut ticks = interval(self.state.settings().core.paces.export_build);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             select! {
@@ -169,7 +168,7 @@ impl Schedule<'_> {
             Ok(false) => context.clean_up_every(),
             Err(error) => {
                 tracing::warn!(%error, "could not clean up expired exports");
-                RETRY_DELAY
+                self.state.settings().core.paces.export_retry
             }
         };
         self.next_expiry = Instant::now() + delay;
@@ -195,7 +194,8 @@ impl Schedule<'_> {
     }
 
     async fn next_waiting(&mut self) -> Option<export::Model> {
-        self.attempted.retain(|_, at| at.elapsed() < RETRY_DELAY);
+        self.attempted
+            .retain(|_, at| at.elapsed() < self.state.settings().core.paces.export_retry);
         let skipped = self.attempted.keys().copied().collect();
         let busy = self.building.iter().copied().collect();
         let (context, state) = (self.context, self.state);
@@ -394,6 +394,7 @@ async fn reserve_upload(
     total: i64,
 ) -> Result<bool> {
     write.begin_server_operation()?;
+    let limit = write.state().settings().core.files.export_time_limit;
     let tx = write.transaction();
     let Some(row) = attempt.lock(tx, attempt.row.storage_key.as_deref()).await? else {
         write.finish_without_record();
@@ -421,7 +422,7 @@ async fn reserve_upload(
         tx,
         &attempt.location,
         PurgeClass::Hour,
-        (now + TimeDelta::days(1)).into(),
+        (now + limit).into(),
     )
     .await?;
     record(write, attempt.row);
@@ -543,6 +544,7 @@ async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Res
 
 async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: u64) -> Result<()> {
     write.begin_server_operation()?;
+    let ready_for = write.state().settings().core.files.export_ready_for;
     let tx = write.transaction();
     match lock_tenant_for_write(tx, &attempt.row.tenant_id.to_string()).await {
         Ok(()) => (),
@@ -561,8 +563,8 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
     let ready = export::ActiveModel {
         size: Set(Some(size.try_into()?)),
         ready_at: Set(Some(now.fixed_offset())),
-        expires_at: Set(Some((now + READY_LIFETIME).fixed_offset())),
-        retain_until: Set((now + READY_RETENTION).fixed_offset()),
+        expires_at: Set(Some((now + ready_for).fixed_offset())),
+        retain_until: Set((now + ready_for + KEPT_PAST_EXPIRY).fixed_offset()),
         running_scope: Set(None),
         progress_done: Set(None),
         progress_total: Set(None),
@@ -576,7 +578,7 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
             take_bytes(tx, &attempt.location).await?,
             "Export upload is no longer reserved"
         );
-        record_ready(write, &row, attempt.recipient, now + READY_LIFETIME);
+        record_ready(write, &row, attempt.recipient, now + ready_for);
     } else {
         revoke_blocked(write, &row, now.fixed_offset()).await?;
     }

@@ -360,13 +360,17 @@ function GoalRecordStory({
   );
   const [openCheck, setOpenCheck] = useState<string | undefined>(
     initialCheck ??
-      {
-        target: "C-4",
-        judgment: "C-3",
-        finding: "C-1",
-        cleared: "C-2",
-      }[state] ??
-      (["default", "active", "question", "two", "three"].includes(state)
+      // On a phone an open check is a page of its own, so the list comes first.
+      (phone && (record || state === "target")
+        ? undefined
+        : {
+            target: "C-4",
+            judgment: "C-3",
+            finding: "C-1",
+            cleared: "C-2",
+          }[state]) ??
+      (!phone &&
+      ["default", "active", "question", "two", "three"].includes(state)
         ? sample.checks.find(({ state }) => state === "failed")?.id
         : undefined),
   );

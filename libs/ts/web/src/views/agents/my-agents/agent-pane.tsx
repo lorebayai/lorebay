@@ -14,6 +14,7 @@ import {
 import { IconButton } from "@lorebay/ui/icon-button";
 import { ArrowLeft, X } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { agentPaneWords } from "../../../shell/agent-pane-words";
 import styles from "./agent-pane.module.css";
 
 export interface AgentPaneFocusReturn {
@@ -67,7 +68,7 @@ function DialogPane({
   open = true,
   onOpenChangeComplete,
 }: PaneProps) {
-  const t = useTranslations();
+  const words = agentPaneWords(useTranslations());
   const full = variant === "record" || variant === "request";
   const presentation = full || !phone ? "dialog" : "sheet";
   return (
@@ -98,18 +99,14 @@ function DialogPane({
                 onClick={onClose}
                 data-pane-back=""
               >
-                {t("web.agents.myAgents.backToMyAgents")}
+                {words.back}
               </Button>
             </div>
           </>
         ) : (
           <header className={styles.head}>
             <DialogTitle className={styles.title}>{title}</DialogTitle>
-            <IconButton
-              label={t("web.agents.myAgents.close")}
-              icon={X}
-              onClick={onClose}
-            />
+            <IconButton label={words.close} icon={X} onClick={onClose} />
           </header>
         )}
         <DialogBody className={styles.phoneBody}>
@@ -141,7 +138,7 @@ function DesktopPane({
   variant,
   focusReturn,
 }: PaneProps) {
-  const t = useTranslations();
+  const words = agentPaneWords(useTranslations());
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const origin = document.activeElement;
@@ -180,11 +177,7 @@ function DesktopPane({
             {title}
           </h2>
         )}
-        <IconButton
-          label={t("web.agents.myAgents.close")}
-          icon={X}
-          onClick={onClose}
-        />
+        <IconButton label={words.close} icon={X} onClick={onClose} />
       </header>
       <div
         className={styles.desktopBody}

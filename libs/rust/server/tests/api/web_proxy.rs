@@ -212,7 +212,14 @@ pub(crate) async fn serve(router: Router) -> (String, JoinHandle<()>) {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let serving = tokio::spawn(async move {
         let (_running, stopped) = watch::channel(false);
-        serve_http(listener, router, stopped).await.unwrap();
+        serve_http(
+            listener,
+            router,
+            stopped,
+            HttpLimits::default().accept_retry,
+        )
+        .await
+        .unwrap();
     });
     (origin, serving)
 }

@@ -36,10 +36,12 @@ import { fileAtVersion, resolveFileLinks } from "./files-panel";
 import {
   checkpointTally,
   childStatusLabel,
+  evidenceFile,
   isolateText,
   isStopped,
   type TaskLiveChapter,
   type TaskLiveChild,
+  type TaskLiveFile,
   type TaskLiveRecord,
   type TaskLiveScene,
 } from "./model";
@@ -142,19 +144,26 @@ export function TaskOutline({
     const related = record.linkTo
       ? latestRecords.get(record.linkTo)
       : undefined;
-    const files = [...new Set([record.fileId, test?.evidence])].flatMap(
-      (id) => {
-        const file = id ? fileIndex.get(id) : undefined;
-        return file
-          ? [
-              fileAtVersion(
-                file,
-                record.kind === "file" ? record.revision : undefined,
-              ),
-            ]
-          : [];
-      },
-    );
+    const files = [
+      ...new Map(
+        [
+          ...(record.fileId
+            ? [fileIndex.get(record.fileId)].filter(
+                (file): file is TaskLiveFile => Boolean(file),
+              )
+            : []),
+          ...[evidenceFile(fileIndex, test, test?.evidence)].filter(
+            (file): file is TaskLiveFile => Boolean(file),
+          ),
+        ].map((file) => [
+          file.id,
+          fileAtVersion(
+            file,
+            record.kind === "file" ? record.revision : undefined,
+          ),
+        ]),
+      ).values(),
+    ];
     const canSuggest =
       scene.canSuggest && !scene.terminal && record.kind !== "break";
     return (

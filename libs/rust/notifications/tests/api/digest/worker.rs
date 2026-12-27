@@ -8,8 +8,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, inbox_records,
-    read_events,
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, ProposalFacts, RecordRef,
+    inbox_records, read_events,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -819,10 +819,16 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
             .metadata
             .insert("decision".into(), decision.to_string().into());
         // Core omits the erased decision's title even when the space and decline words remain.
-        let names = BTreeMap::from([(space, named("Team")), (proposal, named("Needs sources"))]);
-        let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
+        let facts = NotificationFacts::builder()
+            .names(BTreeMap::from([(space, named("Team"))]))
+            .proposal(Some(ProposalFacts::Declined {
+                why: "Needs sources".into(),
+            }))
+            .build();
         let added = inbox_event(&template, at);
-        directory.current_digest.insert((ACCOUNT, erased.id), facts);
+        directory
+            .current_digest
+            .insert((ACCOUNT, erased.id), CurrentNotification::Ready(facts));
         directory.current_digest.insert((ACCOUNT, added.id), org);
         seed_directory(db, Some(tenant), &directory).await?;
         queue_mail(db, core_types(), &directory, &clock, &[erased, added]).await?;
@@ -835,23 +841,26 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
         let digest = namespace_digest(db, tenant).await;
         jobs.stop().await;
         assert_eq!(digest?.state, DeliveryState::Sent);
-        let emails = notifier.emails();
-        let [email] = emails.as_slice() else {
-            anyhow::bail!("expected one digest")
-        };
-        let news = email.text.split("New for you").nth(1).context("no news")?;
-        let news = news.split("Open your Inbox").next().context("no lines")?;
-        assert!(news.starts_with(" (1)"), "{news}");
-        assert!(
-            news.contains("A notice about a proposed change was erased · Team"),
-            "{news}"
-        );
-        for leaked in ["R-1", "Needs sources", "/knowledge", "/requests"] {
-            assert!(!news.contains(leaked), "digest leaked {leaked}: {news}");
-        }
-        Ok(())
+        assert_erased_proposal_digest(&notifier.emails())
     })
     .await
+}
+
+fn assert_erased_proposal_digest(emails: &[RenderedEmail]) -> Result<()> {
+    let [email] = emails else {
+        anyhow::bail!("expected one digest")
+    };
+    let news = email.text.split("New for you").nth(1).context("no news")?;
+    let news = news.split("Open your Inbox").next().context("no lines")?;
+    assert!(news.starts_with(" (1)"), "{news}");
+    assert!(
+        news.contains("A notice about a proposed change was erased · Team"),
+        "{news}"
+    );
+    for leaked in ["R-1", "Needs sources", "/knowledge", "/requests"] {
+        assert!(!news.contains(leaked), "digest leaked {leaked}: {news}");
+    }
+    Ok(())
 }
 
 /// Mails one update on its own, then composes a digest set to send on quiet days, whose read of

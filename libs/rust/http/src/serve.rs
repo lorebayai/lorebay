@@ -18,6 +18,7 @@ pub async fn serve(
     listener: TcpListener,
     router: Router,
     mut stopped: watch::Receiver<bool>,
+    accept_retry: Duration,
 ) -> Result<()> {
     let mut connections = JoinSet::new();
     loop {
@@ -38,7 +39,7 @@ pub async fn serve(
                     },
                     Err(error) => {
                         tracing::error!(%error, "could not accept HTTP connection");
-                        sleep(ACCEPT_RETRY_DELAY).await;
+                        sleep(accept_retry).await;
                     },
                 }
             },
@@ -72,5 +73,3 @@ async fn serve_connection(
         tracing::debug!("HTTP connection closed before completing its exchange");
     }
 }
-
-const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);

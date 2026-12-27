@@ -54,7 +54,7 @@ async function FilesPage({
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
-  const { namespace, space, navigation, query, readAt, timeZone } =
+  const { namespace, space, closed, navigation, query, readAt, timeZone } =
     result.value;
   redirectToCurrentSpace(address, "files", await params, space);
 
@@ -71,7 +71,7 @@ async function FilesPage({
         }}
         webBase={host.bases.web}
         reader={namespace.person_id ?? space.caller_person}
-        space={{ name: space.name, role: space.role }}
+        space={{ name: space.name, role: space.role, closed }}
         query={query}
         readAt={readAt}
         timeZone={timeZone}
@@ -83,6 +83,7 @@ async function FilesPage({
 export default withAreas(
   [
     "comments",
+    "web.fileAttribution",
     "files",
     "ui.goals",
     "ui.knowledge",

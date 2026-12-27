@@ -1,5 +1,6 @@
 "use client";
 
+import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -63,7 +64,11 @@ import {
 } from "../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
-import { HoldMove } from "../layouts/moved-address";
+import {
+  HoldMove,
+  RegisterLeaveGuard,
+  WatchLiveSpace,
+} from "../layouts/moved-address";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import {
   customFolderPathSegments,
@@ -86,7 +91,12 @@ import {
   EntryHistoryActions,
   historyActionsFor,
   type EntryDialog,
+  type EntryHistoryDialog,
 } from "../../views/spaces/knowledge/editor/entry-workflow";
+import {
+  TakeBackDialog,
+  useNotMeMessages,
+} from "../../views/spaces/requests/take-back-dialog";
 import {
   KnowledgeView,
   type KnowledgeFocusStore,
@@ -119,6 +129,7 @@ import {
   withdrawProposalAction,
   editEntryAction,
   moveEntryAction,
+  notMeKnowledgeAction,
   removeEntryAction,
   restoreEntryAction,
   writeEntryAction,
@@ -141,8 +152,9 @@ export interface KnowledgeClientProps {
   webBase: string;
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
-  /** The space is archived or held. */
-  readOnly?: boolean;
+  closed?: WritesClosed;
+  /** Why writing in this space is blocked (archived or held). */
+  readOnlyReason?: string;
   pin?: RecordPinState;
   personalContext?: {
     sessionKey: string;
@@ -176,7 +188,20 @@ type EditorSession = {
   pendingRemoved?: { who?: string; date?: string };
 };
 
-type PendingLeave = Location | { href: string };
+type PendingLeave = Location | { href: string; proceed?: () => void };
+
+type TakeBackSession = {
+  namespace: string;
+  space: string;
+  entryId: string;
+  entryPath: string;
+  reader: string;
+  version: number;
+  confirmKey: string;
+  effects: readonly string[];
+  pending: boolean;
+  outcome?: WriteOutcome;
+};
 
 type BannerReceipt = {
   tone: "success" | "warning" | "info";
@@ -362,7 +387,8 @@ function KnowledgeWorkspace({
   webBase,
   spaceName,
   role,
-  readOnly,
+  closed,
+  readOnlyReason,
   pin,
   personalContext,
   viewer,
@@ -488,6 +514,11 @@ function KnowledgeWorkspace({
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<KnowledgeOrder>("name");
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
+  const [takeBackDialog, setTakeBackDialog] = useState<
+    TakeBackSession | undefined
+  >(undefined);
+  const takeBackRef = useRef(false);
+  const notMeMessages = useNotMeMessages();
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | undefined>(
     undefined,
   );
@@ -526,7 +557,7 @@ function KnowledgeWorkspace({
     if (pendingReceipt?.target === currentReceiptTarget) {
       pendingReceipt = undefined;
     }
-  }, [currentReceiptTarget]);
+  }, [currentReceiptTarget, receipt]);
 
   // Back during a slow navigation must not leave the old entry behind.
   useEffect(() => {
@@ -542,13 +573,27 @@ function KnowledgeWorkspace({
   }, [setLeaving]);
 
   const holdMove = useContext(HoldMove);
+  const registerLeaveGuard = useContext(RegisterLeaveGuard);
+  const watchLiveSpace = useContext(WatchLiveSpace);
+  useEffect(
+    () => watchLiveSpace(scene.spaceId),
+    [scene.spaceId, watchLiveSpace],
+  );
   const editing = editor !== undefined;
   useEffect(() => (editing ? holdMove() : undefined), [editing, holdMove]);
   const unsaved =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
+  const skipUnloadRef = useRef(false);
+  const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
+  function releaseLeaveGuard() {
+    leaveGuardReleaseRef.current?.();
+    leaveGuardReleaseRef.current = undefined;
+  }
   useEffect(() => {
     if (!unsaved) return;
+    skipUnloadRef.current = false;
     const ask = (event: BeforeUnloadEvent) => {
+      if (skipUnloadRef.current) return;
       event.preventDefault();
     };
     window.addEventListener("beforeunload", ask);
@@ -556,6 +601,21 @@ function KnowledgeWorkspace({
       window.removeEventListener("beforeunload", ask);
     };
   }, [unsaved]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const release = registerLeaveGuard((href, proceed) => {
+      setPendingLeave({ href, proceed });
+      setDialog("discard");
+      return true;
+    });
+    leaveGuardReleaseRef.current = release;
+    return () => {
+      release();
+      if (leaveGuardReleaseRef.current === release) {
+        leaveGuardReleaseRef.current = undefined;
+      }
+    };
+  }, [unsaved, registerLeaveGuard]);
   useBackStep(editor !== undefined, true, () => {
     if (unsaved) {
       setDialog("discard");
@@ -573,10 +633,14 @@ function KnowledgeWorkspace({
     latestEditorRef.current = editor;
   }, [editor]);
   const canWrite =
-    !readOnly &&
+    !closed &&
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
+  const blocked =
+    editor && !canWrite
+      ? (readOnlyReason ?? t("web.library.client.writeLost"))
+      : undefined;
   const contributor = role === "contributor";
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
@@ -592,8 +656,7 @@ function KnowledgeWorkspace({
     space: {
       name: spaceName,
       role,
-      archived: Boolean(readOnly),
-      held: false,
+      closed,
     },
     record: canShowEntryPin
       ? { id: resolved.entry.id, objectName: resolved.entry.name }
@@ -610,6 +673,12 @@ function KnowledgeWorkspace({
   if (dialog === "remove" && !removeStillMatches) {
     setDialog(undefined);
     setRemoveTarget(undefined);
+  }
+  if (dialog === "publish" && blocked) {
+    setDialog(undefined);
+  }
+  if (dialog === "restore" && !canWrite) {
+    setDialog(undefined);
   }
   const impact = ruleImpact(t, format, 0, 0, "", "");
   const isEmpty =
@@ -836,7 +905,7 @@ function KnowledgeWorkspace({
     base: editor.base,
     draft: editor.draft,
     contributor,
-    restriction: impact.restriction,
+    restriction: blocked ?? impact.restriction,
     conflict: Boolean(conflict),
     removed: Boolean(removedEntry),
     onClose: (dirty: boolean) => {
@@ -856,7 +925,7 @@ function KnowledgeWorkspace({
           historySelection ?? resolved.versions[0],
           resolved.currentVersion,
           canWrite,
-          () => false,
+          (version) => Boolean(version.mayTakeBack),
         )
       : undefined;
   const confirmationBaseDraft: Draft | undefined =
@@ -873,13 +942,15 @@ function KnowledgeWorkspace({
   const confirmationDraft: Draft | undefined =
     editor?.draft ?? historySelection?.draft ?? confirmationBaseDraft;
 
-  function focusConfirmTrigger(kind: "publish" | "restore") {
-    if (!inlineConfirmation) return;
+  function focusConfirmTrigger(kind: "publish" | "restore" | "not-me") {
+    if (kind !== "not-me" && !inlineConfirmation) return;
+    const selector =
+      kind === "not-me"
+        ? 'button[data-confirm="not-me"]:not(:disabled)'
+        : `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`;
     requestAnimationFrame(() => {
       document
-        .querySelector<HTMLButtonElement>(
-          `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`,
-        )
+        .querySelector<HTMLButtonElement>(selector)
         ?.focus({ preventScroll: true });
     });
   }
@@ -1013,6 +1084,193 @@ function KnowledgeWorkspace({
     }
   }
 
+  async function startNotMe() {
+    if (
+      takeBackRef.current ||
+      !currentEntry ||
+      !historySelection?.mayTakeBack
+    ) {
+      return;
+    }
+    const entryId = currentEntry.id;
+    const version = historySelection.n;
+    const entryPath = [
+      ...(currentEntry.canonicalPath ?? []),
+      currentEntry.slug ?? currentEntry.id,
+    ].join("/");
+    takeBackRef.current = true;
+    try {
+      const result = await notMeKnowledgeAction({
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        entry: entryId,
+        reader,
+        version,
+        phase: "preview",
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!result.ok) {
+        const failure = finishWriteFailure(
+          result,
+          notMeMessages.unavailable,
+          true,
+        );
+        const message = failure?.message ?? notMeMessages.unavailable;
+        if (result.code !== "unavailable") {
+          pendingReceipt = {
+            target: currentReceiptTarget,
+            value: { tone: "warning", title: message },
+          };
+        }
+        setReceipt({ tone: "warning", title: message });
+        return;
+      }
+      if (result.value.kind !== "preview") {
+        setReceipt({ tone: "warning", title: notMeMessages.unavailable });
+        return;
+      }
+      const confirmKey = idempotencyKeyFor(
+        `not-me|${entryId}|${String(version)}|${JSON.stringify(result.value.items)}`,
+      );
+      setTakeBackDialog({
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        entryId,
+        entryPath,
+        reader,
+        version,
+        confirmKey,
+        effects: result.value.items,
+        pending: false,
+      });
+    } catch {
+      setReceipt({ tone: "warning", title: notMeMessages.unavailable });
+    } finally {
+      takeBackRef.current = false;
+    }
+  }
+
+  async function confirmNotMe() {
+    if (!takeBackDialog || takeBackRef.current) return;
+    const current = takeBackDialog;
+    takeBackRef.current = true;
+    setTakeBackDialog((state) =>
+      state === current
+        ? { ...state, pending: true, outcome: undefined }
+        : state,
+    );
+    try {
+      const result = await notMeKnowledgeAction({
+        namespace: current.namespace,
+        space: current.space,
+        entry: current.entryId,
+        reader: current.reader,
+        version: current.version,
+        phase: "confirm",
+        preview: [...current.effects],
+        idempotencyKey: current.confirmKey,
+      });
+      if (!result.ok) {
+        const message = refusalText(t, result) ?? notMeMessages.unavailable;
+        if (result.code === "unavailable") {
+          setTakeBackDialog((state) =>
+            state?.confirmKey === current.confirmKey
+              ? {
+                  ...state,
+                  pending: false,
+                  outcome: { kind: "failed", message },
+                }
+              : state,
+          );
+          return;
+        }
+        attemptRef.current = undefined;
+        setTakeBackDialog(undefined);
+        pendingReceipt = {
+          target: currentReceiptTarget,
+          value: { tone: "warning", title: message },
+        };
+        setReceipt({ tone: "warning", title: message });
+        router.refresh();
+        return;
+      }
+      if (result.value.kind === "preview-changed") {
+        if (result.value.items) {
+          const items = result.value.items;
+          const confirmKey = idempotencyKeyFor(
+            `not-me|${current.entryId}|${String(current.version)}|${JSON.stringify(items)}`,
+          );
+          setTakeBackDialog((state) =>
+            state?.confirmKey === current.confirmKey
+              ? {
+                  ...state,
+                  effects: items,
+                  confirmKey,
+                  pending: false,
+                  outcome: {
+                    kind: "refused",
+                    message: notMeMessages.previewChanged,
+                  },
+                }
+              : state,
+          );
+          return;
+        }
+        attemptRef.current = undefined;
+        setTakeBackDialog(undefined);
+        pendingReceipt = {
+          target: currentReceiptTarget,
+          value: { tone: "warning", title: notMeMessages.previewChanged },
+        };
+        setReceipt({ tone: "warning", title: notMeMessages.previewChanged });
+        router.refresh();
+        return;
+      }
+      if (result.value.kind !== "done") {
+        setTakeBackDialog((state) =>
+          state?.confirmKey === current.confirmKey
+            ? {
+                ...state,
+                pending: false,
+                outcome: { kind: "failed", message: notMeMessages.unavailable },
+              }
+            : state,
+        );
+        return;
+      }
+      attemptRef.current = undefined;
+      setTakeBackDialog(undefined);
+      const nextHistoryHref = `${entryRouteHref(result.value.path)}/history`;
+      if (result.value.path.toLowerCase() !== current.entryPath.toLowerCase()) {
+        setLeaving("away");
+        navigate(nextHistoryHref);
+      } else {
+        router.refresh();
+      }
+    } catch (error) {
+      const answer = thrownWrite(error);
+      const message =
+        answer.kind === "refused"
+          ? (refusalText(t, answer) ?? notMeMessages.unavailable)
+          : notMeMessages.unavailable;
+      setTakeBackDialog((state) =>
+        state?.confirmKey === current.confirmKey
+          ? { ...state, pending: false, outcome: { kind: "failed", message } }
+          : state,
+      );
+    } finally {
+      takeBackRef.current = false;
+    }
+  }
+
+  function handleHistoryDialog(next: EntryHistoryDialog) {
+    if (next === "not-me") {
+      void startNotMe();
+      return;
+    }
+    setDialog(next);
+  }
+
   const confirmation:
     ReactElement<ComponentProps<typeof EntryConfirmation>> | undefined =
     dialog &&
@@ -1039,6 +1297,7 @@ function KnowledgeWorkspace({
               1)
         }
         dialog={dialog}
+        disabled={!canWrite && dialog !== "discard"}
         spaceName={spaceName}
         creating={editor?.creating}
         entryLinks={entryLinks}
@@ -1068,11 +1327,14 @@ function KnowledgeWorkspace({
             setEditor(undefined);
             setDialog(undefined);
             attemptRef.current = undefined;
+            releaseLeaveGuard();
             if (nextLeave) {
               if ("href" in nextLeave) {
                 pendingReceipt = undefined;
+                skipUnloadRef.current = true;
                 setLeaving("away");
-                navigate(nextLeave.href);
+                if (nextLeave.proceed) nextLeave.proceed();
+                else navigate(nextLeave.href);
               } else {
                 navigateToLocation(nextLeave);
               }
@@ -1125,8 +1387,11 @@ function KnowledgeWorkspace({
           }
 
           if (dialog === "restore") {
-            if (!currentEntry) return undefined;
-            const from = historySelection?.from ?? historySelection?.n ?? 1;
+            if (!currentEntry || !canWrite) return undefined;
+            const from =
+              historySelection?.kind === "removed"
+                ? (historySelection.from ?? historySelection.n)
+                : (historySelection?.n ?? 1);
             const latestVersion =
               resolved.mode === "history" ? (resolved.currentVersion ?? 1) : 1;
             const key = idempotencyKeyFor(
@@ -1162,7 +1427,12 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          if (dialog !== "publish" || !editor || editor.pendingConflict)
+          if (
+            dialog !== "publish" ||
+            !editor ||
+            editor.pendingConflict ||
+            blocked
+          )
             return undefined;
 
           const submitted = editor;
@@ -1443,6 +1713,8 @@ function KnowledgeWorkspace({
             );
             if (closesEditor) {
               await leaveBackStep();
+              releaseLeaveGuard();
+              skipUnloadRef.current = true;
               setEditor(undefined);
               setDialog(undefined);
             }
@@ -1495,6 +1767,8 @@ function KnowledgeWorkspace({
           }
 
           await leaveBackStep();
+          releaseLeaveGuard();
+          skipUnloadRef.current = true;
           setEditor(undefined);
           setDialog(undefined);
           navigateToEntryTarget(result.value);
@@ -1628,6 +1902,16 @@ function KnowledgeWorkspace({
   const keep = leaving !== undefined || Boolean(receipt?.keeps) || keepDraft;
   if (gone && !keep) notFound();
 
+  const reviewNavigation = closed
+    ? {
+        ...scene.navigation,
+        permissions: new Set(
+          [...(scene.navigation.permissions ?? [])].filter(
+            (permission) => permission !== "write_content",
+          ),
+        ),
+      }
+    : scene.navigation;
   function buildReviewContext(proposal: ReviewProposal): ReviewContext {
     return {
       space: {
@@ -1642,7 +1926,7 @@ function KnowledgeWorkspace({
       entries: availableEntries,
       baseHref: knowledgeBase,
       webBase,
-      navigation: scene.navigation,
+      navigation: reviewNavigation,
       folders: knowledgeFolderOptions(resolved.root, format.compare),
       entryHref: (id) => entryUrlById.get(id),
       preview: (changing, decisions) =>
@@ -1655,6 +1939,7 @@ function KnowledgeWorkspace({
     proposal: ReviewProposal,
     results: Decisions,
   ): Promise<GoalDecisionResult> {
+    if (!canWrite) return undefined;
     const entries = Object.entries(results).filter(
       (entry): entry is [string, Decision] => entry[1] !== undefined,
     );
@@ -1762,6 +2047,8 @@ function KnowledgeWorkspace({
     return (
       <ReviewView
         {...scene}
+        navigation={reviewNavigation}
+        writesClosed={Boolean(closed)}
         webBase={webBase}
         proposals={mergedProposals}
         decisions={mergedDecisions}
@@ -1801,7 +2088,14 @@ function KnowledgeWorkspace({
   const focusNode = focusedProposal && (
     <FocusedReview
       key={focusedProposal.id}
-      proposal={focusedProposal}
+      writesClosed={Boolean(closed && !focusedProposal.erasure)}
+      proposal={
+        closed &&
+        !focusedProposal.erasure &&
+        focusedProposal.condition !== "decided"
+          ? { ...focusedProposal, condition: "viewer" }
+          : focusedProposal
+      }
       decisions={mergedDecisions}
       opening={{ viewed: [] }}
       context={buildReviewContext(focusedProposal)}
@@ -1875,7 +2169,7 @@ function KnowledgeWorkspace({
         webBase={webBase}
         spaceName={spaceName}
         root={resolved.root}
-        edge={readOnly ? "readonly" : undefined}
+        edge={closed ? "readonly" : undefined}
         focusStore={focusStore}
         personalContext={
           personalContext && contextSource
@@ -1962,6 +2256,9 @@ function KnowledgeWorkspace({
                 folders={folderOptions}
                 creating={editor.creating}
                 contributor={contributor}
+                blocked={blocked}
+                // TODO(#706): the write actions don't send the file.
+                canAttach={false}
                 canSetReviewDate={false}
                 canMarkRule={false}
                 impact={impact}
@@ -2036,6 +2333,7 @@ function KnowledgeWorkspace({
                   )
                 }
                 onDialog={(nextDialog) => {
+                  if (nextDialog === "publish" && blocked) return;
                   if (
                     nextDialog === "discard" &&
                     !hasDraftChanges(editor.draft, editor.base)
@@ -2063,7 +2361,7 @@ function KnowledgeWorkspace({
                 canRestore={canWrite}
                 asProposal={contributor}
                 canErase={false}
-                canVoid={() => false}
+                canVoid={(version) => Boolean(version.mayTakeBack)}
                 disabled={!canWrite || inlineConfirmation}
                 entryLinks={entryLinks}
                 onSelect={(version) => {
@@ -2077,7 +2375,7 @@ function KnowledgeWorkspace({
                 onBack={() => {
                   navigate(entryHref);
                 }}
-                onDialog={setDialog}
+                onDialog={handleHistoryDialog}
               />
               {historyActions && (
                 <EntryHistoryActions
@@ -2085,7 +2383,7 @@ function KnowledgeWorkspace({
                   phone
                   asProposal={contributor}
                   disabled={!canWrite}
-                  onDialog={setDialog}
+                  onDialog={handleHistoryDialog}
                 />
               )}
             </>
@@ -2132,6 +2430,21 @@ function KnowledgeWorkspace({
           </Drawer>
         ))}
       {!(phone && editor) && confirmationPresence}
+      {takeBackDialog && (
+        <TakeBackDialog
+          effects={takeBackDialog.effects}
+          phone={phone}
+          pending={takeBackDialog.pending}
+          outcome={takeBackDialog.outcome}
+          onConfirm={() => {
+            void confirmNotMe();
+          }}
+          onClose={() => {
+            setTakeBackDialog(undefined);
+            focusConfirmTrigger("not-me");
+          }}
+        />
+      )}
       {recordPin.toaster}
     </>
   );

@@ -23,7 +23,12 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useFormats } from "@lorebay/ui/format";
-import { ChecksTab } from "../goal-page/checks-tab";
+import {
+  ChecksTab,
+  CheckSubView,
+  openedCheck,
+  useCheckRowFocus,
+} from "../goal-page/checks-tab";
 import {
   cadenceWords,
   gateWords,
@@ -211,12 +216,17 @@ export function GoalListRecord({
   const noDecision = request && (unavailable || !waiting);
   const marksIcon = (status: string) =>
     Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
-  const targetLines = goal.checks.filter(
-    ({ target, targetTerms, hideTargetTerms }) =>
-      !hideTargetTerms && (target || targetTerms),
-  );
-  return (
-    <article className={css.record}>
+  // A phone says each target on the check's own row and page.
+  const targetLines = phone
+    ? []
+    : goal.checks.filter(
+        ({ target, targetTerms, hideTargetTerms }) =>
+          !hideTargetTerms && (target || targetTerms),
+      );
+  const opened = openedCheck(goal.checks, openCheck, phone);
+  const article = useCheckRowFocus(opened?.id);
+  const record = (
+    <article ref={article} className={css.record} hidden={Boolean(opened)}>
       <header>
         <div className={css.byline}>
           <span className={css.person}>
@@ -480,5 +490,25 @@ export function GoalListRecord({
         </Disclosure>
       )}
     </article>
+  );
+  return (
+    <>
+      {record}
+      {opened && (
+        <CheckSubView
+          key={opened.id}
+          check={opened}
+          terms={
+            opened.target || opened.hideTargetTerms
+              ? undefined
+              : opened.targetTerms
+          }
+          headingLevel={3}
+          onBack={() => {
+            onOpenCheck(undefined);
+          }}
+        />
+      )}
+    </>
   );
 }

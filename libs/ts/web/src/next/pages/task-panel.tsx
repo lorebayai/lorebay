@@ -17,6 +17,7 @@ function TaskPanelPage({
 export default withAreas(
   [
     "comments",
+    "web.fileAttribution",
     "ui.diffView",
     "ui.files",
     "ui.goals",
@@ -26,6 +27,7 @@ export default withAreas(
     "requests",
     "web.spaces",
     "tasks",
+    "web.taskFiles",
     "web.taskOffer",
   ],
   TaskPanelPage,

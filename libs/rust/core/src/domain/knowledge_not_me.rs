@@ -4,6 +4,7 @@ use lorebay_messages::{Message, Value, message};
 use sea_orm::{Set, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -19,7 +20,8 @@ use super::person_requests::{PreparedBatch, new_parent, persist_batches, person_
 use super::request_arrivals::queue_taken_back;
 use super::request_ask::invalid;
 use super::request_not_me::{
-    check_reopened_waiter, decision_noun, not_me_space, reopen_parent, reopened_proposal,
+    check_reopened_waiter, decision_noun, not_me_space, preview_matches, reopen_parent,
+    reopened_proposal,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
 use super::short_links::{LinkKind, reserve_link_token};
@@ -55,6 +57,9 @@ pub struct NotMeKnowledgeInput {
     #[serde(default)]
     #[builder(default = None)]
     pub quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub preview: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -122,11 +127,15 @@ pub async fn not_me_knowledge(
         (input.quote.is_some(), RelayAct::TakeBack),
     )
     .await?;
+    let preview = vec![take_back_preview(write, caller, &context).await?];
+    let noun = decision_noun("knowledge", Some("approve_request"));
     if !input.confirm {
-        return Err(PersonRequestError::ConfirmRequired {
-            noun: decision_noun("knowledge", Some("approve_request")),
-            preview: vec![take_back_preview(write, caller, &context).await?],
-        });
+        return Err(PersonRequestError::ConfirmRequired { noun, preview });
+    }
+    if let Some(sent) = input.preview.as_deref()
+        && !preview_matches(write.handle().catalogs().offered(), &preview, sent)
+    {
+        return Err(PersonRequestError::PreviewChanged { noun, preview });
     }
     let words = relay_words(
         write,
@@ -571,7 +580,13 @@ async fn open_reversal(
     ));
     let (proposal, before) = reversal_proposal(context, parent.id)?;
     let after = EntrySnapshot::read(write.transaction(), &context.locked.entry).await?;
-    let proposal = rebased(proposal.clone(), &before, &after).unwrap_or(proposal);
+    let merge_words = write.state().settings().core.spaces.merge_words;
+    // Merging long texts takes CPU for longer than an async worker may be held.
+    let proposal = spawn_blocking(move || {
+        rebased(proposal.clone(), (&before, &after), merge_words).unwrap_or(proposal)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
     persist_batches(
         write,
         &[PreparedBatch {

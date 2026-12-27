@@ -8,7 +8,7 @@ use lorebay_config::format_duration;
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
-    KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE, LibrarySettings,
+    FileSettings, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LibrarySettings,
     RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
     TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
 };
@@ -29,6 +29,7 @@ pub(crate) enum ToolName {
     AddCheckpoint,
     AddFinding,
     AddRound,
+    AddSpendReport,
     AnswerRequest,
     ApproveKnowledge,
     AskApproval,
@@ -98,6 +99,7 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
+            Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
@@ -190,6 +192,7 @@ pub(crate) fn tool_target(
     match name {
         ToolName::AddFinding
         | ToolName::AddRound
+        | ToolName::AddSpendReport
         | ToolName::ConfirmGoal
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
@@ -413,10 +416,10 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         accept_task(),
         return_task(),
         decline_task(),
-        upload_agent_file(),
-        link_file(),
+        upload_agent_file(&settings.core.files),
+        link_file(settings.core.files.link_people),
         list_files(),
-        get_file(),
+        get_file(settings.core.files.scanned_text),
         get_agent_file_url(),
         knowledge::list_knowledge(),
     ];
@@ -461,7 +464,7 @@ fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
     tool(
         ToolName::GetTask,
         format!(
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with the agent or person who added them and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
         ),
         paged(
             json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
@@ -536,11 +539,11 @@ fn get_task_outline() -> (ToolName, Tool) {
 fn add_checkpoint() -> (ToolName, Tool) {
     tool(
         ToolName::AddCheckpoint,
-        "Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20,000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+        "Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20,000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
             "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "result": task_result_schema()}),
+            "spend": goals::spend_schema(), "result": task_result_schema()}),
         &["task_id", "headline"],
         false,
     )
@@ -643,10 +646,28 @@ fn task_list_properties() -> Value {
     }))
 }
 
-fn upload_agent_file() -> (ToolName, Tool) {
+/// A size in the words a tool states it in.
+pub(crate) fn size_words(bytes: u64) -> String {
+    MessageValue::Size(bytes)
+        .render(&Locale::ENGLISH)
+        .unwrap_or_else(|| bytes.to_string())
+}
+
+fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
+    let inline = size_words(files.inline_upload);
+    let largest = size_words(files.largest_file);
+    let part = size_words(files.part_size);
+    // `split -b` takes `M` for MiB, or a count of bytes.
+    let split = if files.part_size.is_multiple_of(1 << 20) {
+        format!("{}M", files.part_size >> 20)
+    } else {
+        files.part_size.to_string()
+    };
     tool(
         ToolName::UploadAgentFile,
-        "Save a file on a task you hold. At most 1 MiB: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to 100 MB: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over 8 MiB, run split -b 8M and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Binary files of other kinds stay unscanned.",
+        format!(
+            "Save a file on a task you hold. At most {inline}: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to {largest}: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over {part}, run split -b {split} and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Binary files of other kinds stay unscanned."
+        ),
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
@@ -654,7 +675,7 @@ fn upload_agent_file() -> (ToolName, Tool) {
             "size":{"type":"integer", "minimum":0, "description":"The file's exact bytes. Only without content."},
             "role":{"type":"string", "enum":["requested", "supporting"], "default":"requested"},
             "text":{"type":"string", "description":"A text rendition of an image."},
-            "content":{"type":"string", "description":"The whole file, at most 1 MiB decoded."},
+            "content":{"type":"string", "description":format!("The whole file, at most {inline} decoded.")},
             "encoding":{"type":"string", "enum":["utf-8", "base64"]},
             "store_id":{"type":"string", "description":"The id a start returned, passed alone once its bytes are sent."}
         }),
@@ -663,7 +684,7 @@ fn upload_agent_file() -> (ToolName, Tool) {
     )
 }
 
-fn link_file() -> (ToolName, Tool) {
+fn link_file(most_people: usize) -> (ToolName, Tool) {
     tool(
         ToolName::LinkFile,
         "Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent.",
@@ -682,7 +703,7 @@ fn link_file() -> (ToolName, Tool) {
                 "type":"object",
                 "properties":{
                     "kind":{"type":"string", "enum":["space", "org", "people", "restricted", "unknown"]},
-                    "people":{"type":"array", "items":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES}, "minItems":1, "maxItems":LINK_AUDIENCE_MAX_PEOPLE}
+                    "people":{"type":"array", "items":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES}, "minItems":1, "maxItems":most_people}
                 },
                 "required":["kind"],
                 "additionalProperties":false
@@ -719,10 +740,13 @@ fn list_files() -> (ToolName, Tool) {
     )
 }
 
-fn get_file() -> (ToolName, Tool) {
+fn get_file(scanned_text: usize) -> (ToolName, Tool) {
+    let cut = size_words(scanned_text as u64);
     tool(
         ToolName::GetFile,
-        "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
+        format!(
+            "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past {cut}. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked."
+        ),
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task, upload_file or link_file."},
             "v": file_version(),
@@ -861,7 +885,7 @@ fn decline_task() -> (ToolName, Tool) {
 fn change_task() -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+        "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
             "title": task_title_schema(),
@@ -877,10 +901,11 @@ fn finish_task() -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
         format!(
-            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
         ),
         json!({
             "task_id":{"type":"string"},
+            "spend": goals::spend_schema(),
             "state":{"type":"string", "enum":["done", "failed"]},
             "result": task_result_schema(),
             "review":{"type":"boolean"},

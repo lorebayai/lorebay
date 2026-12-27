@@ -21,34 +21,33 @@ use lorebay_renderer::{
 };
 use png::{BitDepth, ColorType, Encoder, EncodingError};
 
-use super::image_process::MEMORY_LIMIT;
+use super::image_process::ChildLimits;
 use super::renditions::Rendition;
-
-pub(super) const DISPLAY_LONG_SIDE: u32 = 4_096;
+use crate::PreviewWork;
 
 /// `None` when the parts pass the still's bound.
-pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
-    let picture = first_picture(source)?;
+pub(super) fn still(source: &[u8], limits: &ChildLimits) -> Result<Option<Rendition>> {
+    let picture = first_picture(source, limits.memory)?;
     let facts = size_facts(picture.width(), picture.height());
-    still_of(picture, &facts, encode_picture)
+    still_of(picture, &facts, encode_picture, &limits.work)
 }
 
 /// `None` when no size of the display fits its bound.
-pub(super) fn display(source: &[u8]) -> Result<Option<Rendition>> {
-    if let Some((frames, _)) = animation(source)? {
+pub(super) fn display(source: &[u8], limits: &ChildLimits) -> Result<Option<Rendition>> {
+    if let Some((frames, _)) = animation(source, limits.memory)? {
         // The animation states its frame count before the frames, so a broken one ends it here.
         let count = frames.take_while(Result::is_ok).count();
         if count > 1 {
-            return animated_display(source, count);
+            return animated_display(source, count, limits);
         }
     }
-    let picture = first_picture(source)?;
+    let picture = first_picture(source, limits.memory)?;
     let facts = size_facts(picture.width(), picture.height());
     let long_side = picture.width().max(picture.height());
-    for side in shrinking(long_side.min(DISPLAY_LONG_SIDE)) {
+    for side in shrinking(long_side.min(limits.work.image_side)) {
         let smaller = (long_side > side).then(|| picture.thumbnail(side, side));
         let shown = smaller.as_ref().unwrap_or(&picture);
-        if let Some(rendition) = display_of(shown, &facts)? {
+        if let Some(rendition) = display_of(shown, &facts, &limits.work)? {
             return Ok(Some(rendition));
         }
     }
@@ -59,17 +58,22 @@ pub(super) fn still_of(
     picture: DynamicImage,
     facts: &Facts,
     encoder: fn(&DynamicImage) -> Result<Encoded, ImageError>,
+    work: &PreviewWork,
 ) -> Result<Option<Rendition>> {
     let mut pack = Pack::default();
     add_still(&mut pack, picture, encoder)?;
-    fitted(pack, (RenditionKind::Still, STILL_PARTS), facts)
+    fitted(pack, (RenditionKind::Still, STILL_PARTS), facts, work)
 }
 
-pub(super) fn display_of(picture: &DynamicImage, facts: &Facts) -> Result<Option<Rendition>> {
+pub(super) fn display_of(
+    picture: &DynamicImage,
+    facts: &Facts,
+    work: &PreviewWork,
+) -> Result<Option<Rendition>> {
     let encoded = encode_picture(picture)?;
     let mut pack = Pack::default();
     pack.part(DISPLAY_PART, encoded.media_type, encoded.bytes);
-    fitted(pack, (RenditionKind::Display, 1), facts)
+    fitted(pack, (RenditionKind::Display, 1), facts, work)
 }
 
 /// `encode` at the quality of the server's own previews.
@@ -93,10 +97,11 @@ fn fitted(
     pack: Pack,
     (kind, parts): (RenditionKind, u32),
     facts: &Facts,
+    work: &PreviewWork,
 ) -> Result<Option<Rendition>> {
     let bytes = write_pack(pack)?;
     Ok(
-        (bytes.len() as u64 <= kind.bound_limit()).then(|| Rendition {
+        (bytes.len() as u64 <= work.rendition_bound(kind)).then(|| Rendition {
             bytes,
             parts,
             facts: facts.clone(),
@@ -105,14 +110,14 @@ fn fitted(
 }
 
 /// The first frame of an animation as shown, or the still picture turned as its orientation tag says.
-fn first_picture(source: &[u8]) -> Result<DynamicImage> {
+fn first_picture(source: &[u8], memory: u64) -> Result<DynamicImage> {
     // A PNG's default image can be a thumbnail apart from its frames.
-    if let Some((mut frames, _)) = animation(source)? {
+    if let Some((mut frames, _)) = animation(source, memory)? {
         let frame = frames.next().context("the animation has no frame")??;
         return Ok(DynamicImage::ImageRgba8(frame.into_buffer()));
     }
     let mut reader = ImageReader::new(Cursor::new(source)).with_guessed_format()?;
-    reader.limits(limits());
+    reader.limits(limits(memory));
     let mut decoder = reader.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut picture = DynamicImage::from_decoder(decoder)?;
@@ -121,16 +126,16 @@ fn first_picture(source: &[u8]) -> Result<DynamicImage> {
 }
 
 /// The frames of an animated GIF, PNG or WebP and how often they play; `None` for a still picture.
-fn animation(source: &[u8]) -> Result<Option<(Frames<'_>, LoopCount)>> {
+fn animation(source: &[u8], memory: u64) -> Result<Option<(Frames<'_>, LoopCount)>> {
     let input = Cursor::new(source);
     Ok(match guess_format(source)? {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(input)?;
-            decoder.set_limits(limits())?;
+            decoder.set_limits(limits(memory))?;
             Some((decoder.into_frames(), gif_plays(source)?))
         }
         ImageFormat::Png => {
-            let decoder = PngDecoder::with_limits(input, limits())?;
+            let decoder = PngDecoder::with_limits(input, limits(memory))?;
             if decoder.is_apng()? {
                 Some(played(decoder.apng()?))
             } else {
@@ -161,23 +166,28 @@ fn gif_plays(source: &[u8]) -> Result<LoopCount> {
     })
 }
 
-fn limits() -> Limits {
+fn limits(memory: u64) -> Limits {
     let mut limits = Limits::default();
-    limits.max_alloc = Some(MEMORY_LIMIT);
+    limits.max_alloc = Some(memory);
     limits
 }
 
-fn animated_display(source: &[u8], count: usize) -> Result<Option<Rendition>> {
-    let canvas = first_picture(source)?;
+fn animated_display(
+    source: &[u8],
+    count: usize,
+    limits: &ChildLimits,
+) -> Result<Option<Rendition>> {
+    let canvas = first_picture(source, limits.memory)?;
     let facts = size_facts(canvas.width(), canvas.height());
     let long_side = canvas.width().max(canvas.height());
-    for side in shrinking(long_side.min(DISPLAY_LONG_SIDE)) {
-        let Some(bytes) = animated_png(source, count, side)? else {
+    for side in shrinking(long_side.min(limits.work.image_side)) {
+        let Some(bytes) = animated_png(source, (count, side), limits)? else {
             continue;
         };
         let mut pack = Pack::default();
         pack.part(DISPLAY_PART, "image/png", bytes);
-        if let Some(rendition) = fitted(pack, (RenditionKind::Display, 1), &facts)? {
+        let shown = (RenditionKind::Display, 1);
+        if let Some(rendition) = fitted(pack, shown, &facts, &limits.work)? {
             return Ok(Some(rendition));
         }
     }
@@ -185,10 +195,14 @@ fn animated_display(source: &[u8], count: usize) -> Result<Option<Rendition>> {
 }
 
 /// The first `count` frames as an animated PNG, each scaled to fit `side`; `None` once it passes the display's bound.
-fn animated_png(source: &[u8], count: usize, side: u32) -> Result<Option<Vec<u8>>> {
-    let limit = usize::try_from(RenditionKind::Display.bound_limit())?;
+fn animated_png(
+    source: &[u8],
+    (count, side): (usize, u32),
+    limits: &ChildLimits,
+) -> Result<Option<Vec<u8>>> {
+    let limit = usize::try_from(limits.work.rendition_bound(RenditionKind::Display))?;
     let mut output = Vec::new().limit(limit).writer();
-    match write_animation(&mut output, source, (count, side)) {
+    match write_animation(&mut output, source, (count, side, limits.memory)) {
         Ok(()) => Ok(Some(output.into_inner().into_inner())),
         // The writer fails only for a write past its limit.
         Err(error) if matches!(error.downcast_ref(), Some(EncodingError::IoError(_))) => Ok(None),
@@ -199,9 +213,10 @@ fn animated_png(source: &[u8], count: usize, side: u32) -> Result<Option<Vec<u8>
 fn write_animation(
     output: &mut impl Write,
     source: &[u8],
-    (count, side): (usize, u32),
+    (count, side, memory): (usize, u32, u64),
 ) -> Result<()> {
-    let (frames, plays) = animation(source)?.context("the file is no longer an animation")?;
+    let animated = animation(source, memory)?;
+    let (frames, plays) = animated.context("the file is no longer an animation")?;
     let mut frames = frames.take(count).map(|frame| {
         frame.map(|frame| {
             let delay = frame.delay();

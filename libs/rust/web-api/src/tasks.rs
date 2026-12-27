@@ -12,7 +12,7 @@ use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
     AgentMembershipError, Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack,
     CheckpointResult, CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, ConnectStep,
-    CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput,
+    CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, FileAdder, HistoryPageInput,
     JoinPromptRequest, KnowledgeProposalVendor, LatestCheckpoint, NamespaceTaskSummary,
     NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
     PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence,
@@ -149,6 +149,9 @@ pub(crate) struct TaskKnowledgeResponse {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddCheckpointRequest {
+    /// Optional cumulative spending on this task's goal.
+    #[builder(default = None)]
+    spend: Option<lorebay_core::SpendInput>,
     #[serde(default, deserialize_with = "present")]
     #[schema(required = true, nullable = false)]
     headline: Option<String>,
@@ -392,6 +395,9 @@ pub(crate) struct ChangeTaskRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FinishTaskRequest {
+    /// Optional cumulative spending on this task's goal.
+    #[builder(default = None)]
+    spend: Option<lorebay_core::SpendInput>,
     state: String,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
@@ -843,6 +849,12 @@ pub(crate) struct VerifiedItemResponse {
     outcome: ApiVerifiedAgentOutcome,
     #[schema(required = true)]
     evidence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    evidence_file_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    evidence_tombstone: Option<DeliverableTombstoneResponse>,
     #[schema(required = true)]
     checkpoint: Option<String>,
     state: ApiVerifiedItemState,
@@ -1388,8 +1400,12 @@ pub(crate) struct AgentFileResponse {
     key: String,
     #[schema(required = true)]
     short_link: Option<String>,
-    agent_id: String,
-    agent_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_by: Option<FileAdder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1569,6 +1585,7 @@ impl TryFrom<AddCheckpointRequest> for NewCheckpoint {
                 .transpose()
                 .map_err(ApiProblem::from)?,
             result: request.result.map(TryInto::try_into).transpose()?,
+            spend: request.spend,
         })
     }
 }
@@ -1696,6 +1713,11 @@ impl TryFrom<VerifiedItem> for VerifiedItemResponse {
             .what(item.what)
             .outcome(item.outcome)
             .evidence(item.evidence)
+            .evidence_file_key(item.evidence_file_key)
+            .evidence_tombstone(
+                item.evidence_tombstone
+                    .map(DeliverableTombstoneResponse::from),
+            )
             .checkpoint(item.checkpoint)
             .state(item.state)
             .state_line(item.state_line)
@@ -2659,6 +2681,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .short_link(file.short_link)
             .agent_id(file.agent_id)
             .agent_name(file.agent_name)
+            .added_by(file.added_by)
             .file_name(file.file_name)
             .summary(file.summary)
             .role(file.role.map(Into::into))
@@ -3321,7 +3344,7 @@ async fn optional_claim_body(mut request: Request) -> Result<Option<ClaimTaskReq
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; goal.not_joined; goal.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),
@@ -3548,7 +3571,7 @@ fn outline_form(query: &[(String, String)]) -> Result<bool, &'static str> {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; goal.not_joined; goal.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4354,6 +4377,7 @@ fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiPr
     }
     let result = request.result.map(TaskResultInput::try_from).transpose()?;
     Ok(TaskFinishInput::builder()
+        .spend(request.spend)
         .result(result)
         .review(request.review)
         .reviewer(request.reviewer.map(ReviewerRef::IdOrUsername))
@@ -4381,6 +4405,7 @@ fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, Ap
         .next(next)
         .build();
     Ok(TaskFinishInput::builder()
+        .spend(request.spend)
         .result(result)
         .review(request.review)
         .reviewer(request.reviewer.map(ReviewerRef::IdOrUsername))

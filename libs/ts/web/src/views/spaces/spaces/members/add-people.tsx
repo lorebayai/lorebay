@@ -22,6 +22,8 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   useCallback,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
   type SubmitEvent,
@@ -129,7 +131,7 @@ export function AddPeople({
   phone,
   current,
   candidates,
-  initialName,
+  name,
   initialId,
   searchLabel,
   availableRoles,
@@ -138,13 +140,15 @@ export function AddPeople({
   spaceId,
   addPeopleOutside,
   org,
+  readOnly,
+  onNameChange,
   onClose,
   onAdd,
 }: {
   phone: boolean;
   current: readonly RosterPerson[];
   candidates: readonly AddPersonCandidate[];
-  initialName?: string;
+  name: string;
   initialId?: string;
   searchLabel?: string;
   availableRoles: readonly SpaceRole[];
@@ -153,13 +157,21 @@ export function AddPeople({
   spaceId: string;
   addPeopleOutside?: AddPeopleFill;
   org: string;
+  readOnly: boolean;
+  onNameChange: (name: string) => void;
   onClose: () => void;
   onAdd: (person: AddPersonCandidate, role?: SpaceRole) => void;
 }) {
   const t = useTranslations();
   const form = useId();
-  const [name, setName] = useState(initialName ?? "");
-  const [id, setId] = useState(initialId ?? "");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const hadFill = useRef(false);
+  const [{ revision, id, note, pickedByHost }, setPerson] = useState({
+    revision: 0,
+    id: initialId ?? "",
+    note: undefined as string | undefined,
+    pickedByHost: false,
+  });
   const [role, setRole] = useState<SpaceRole>();
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [actionsTaken, setActionsTaken] = useState(0);
@@ -169,6 +181,16 @@ export function AddPeople({
       setActionsTaken((count) => count - 1);
     };
   }, []);
+  const pick = useCallback<AddPeopleForm["pick"]>(
+    (personId, note) => {
+      setPerson((current) =>
+        current.revision === revision
+          ? { ...current, id: personId, note, pickedByHost: true }
+          : current,
+      );
+    },
+    [revision],
+  );
   const normalized = foldLetters(name).trim();
   const matched = candidates.filter(
     (person) =>
@@ -178,7 +200,7 @@ export function AddPeople({
   );
   const selected =
     candidates.find((person) => person.id === id) ??
-    (matched.length === 1 ? matched[0] : undefined);
+    (!pickedByHost && matched.length === 1 ? matched[0] : undefined);
   const already =
     selected && current.some((person) => person.id === selected.id);
   const cap = selected?.cap;
@@ -191,10 +213,14 @@ export function AddPeople({
   const roleLabel = t("web.spaceManage.addPeople.roleInSpace", {
     space: `\u2068${space}\u2069`,
   });
-  const outside = normalized && matched.length === 0 && !selected;
+  const outside =
+    !readOnly &&
+    normalized !== "" &&
+    !selected &&
+    (pickedByHost || matched.length === 0);
   const hasFill =
     typeof addPeopleOutside === "function" || filled(addPeopleOutside);
-  const canAdd = Boolean(selected && !already && effectiveRole);
+  const canAdd = !readOnly && Boolean(selected && !already && effectiveRole);
 
   const hostForm: AddPeopleForm = {
     text: name.trim(),
@@ -202,17 +228,30 @@ export function AddPeople({
     spaceRole: effectiveRole ?? defaultRole,
     availableRoles,
     phone,
-    pick: setId,
+    pick,
     close: onClose,
   };
   const fill =
     typeof addPeopleOutside === "function"
       ? outside && addPeopleOutside(hostForm)
       : addPeopleOutside;
+  const showFill = outside && filled(fill);
+  useLayoutEffect(() => {
+    const input = searchInput.current;
+    if (
+      hadFill.current &&
+      selected &&
+      input &&
+      input.ownerDocument.activeElement === input.ownerDocument.body
+    ) {
+      input.focus();
+    }
+    hadFill.current = showFill;
+  }, [selected, showFill]);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || already || !effectiveRole) return;
+    if (readOnly || !selected || already || !effectiveRole) return;
     onAdd(selected, effectiveRole);
     onClose();
   }
@@ -257,11 +296,20 @@ export function AddPeople({
               : t("web.spaceManage.addPeople.findPerson")}
           </FieldLabel>
           <Input
+            ref={searchInput}
             type="search"
             value={name}
+            readOnly={readOnly}
             onChange={(event) => {
-              setName(event.target.value);
-              setId("");
+              const nextName = event.target.value;
+              onNameChange(nextName);
+              setPerson((current) => ({
+                revision:
+                  current.revision + Number(nextName.trim() !== name.trim()),
+                id: "",
+                note: undefined,
+                pickedByHost: false,
+              }));
               setRole(undefined);
             }}
             placeholder={
@@ -275,7 +323,12 @@ export function AddPeople({
             label={t("web.spaceManage.addPeople.personLabel")}
             value={id}
             onChange={(next) => {
-              setId(next);
+              setPerson((current) => ({
+                ...current,
+                id: next,
+                note: undefined,
+                pickedByHost: false,
+              }));
               setRole(undefined);
             }}
             phone={phone}
@@ -302,13 +355,13 @@ export function AddPeople({
           </Notice>
         )}
         {outside &&
-          (filled(fill) ? (
+          (showFill ? (
             <AddPeopleHostContext.Provider
               value={{ form: hostForm, actionSlot, takeAction }}
             >
               {fill}
             </AddPeopleHostContext.Provider>
-          ) : (
+          ) : matched.length === 0 ? (
             <Notice>
               {t.rich("web.spaceManage.addPeople.notInOrg", {
                 name: name.trim(),
@@ -316,7 +369,7 @@ export function AddPeople({
                 bdi: (chunks) => <bdi>{chunks}</bdi>,
               })}
             </Notice>
-          ))}
+          ) : null)}
         {!already && selected && effectiveRole && (
           <>
             {available.length === 1 ? (
@@ -370,6 +423,9 @@ export function AddPeople({
               )}
           </>
         )}
+        <div role="status" className={css.pickNote}>
+          {note && selected?.id === id && !already && <Notice>{note}</Notice>}
+        </div>
       </form>
     </Modal>
   );

@@ -177,6 +177,16 @@ const changeNotificationSettingsInput = z
       waiting_on_you !== undefined || hasDefinedDigestField(digest),
     { error: "No notification preference changes were provided." },
   );
+
+/** `path` naming the posting page's namespace, so signing in again keeps it. */
+async function inPageNamespace(path: string) {
+  const { searchParams } = new URL(await requestAddress(), host.bases.web);
+  const namespace = searchParams.get("namespace");
+  return namespace
+    ? `${path}?namespace=${encodeURIComponent(namespace)}`
+    : path;
+}
+
 export async function updateProfileAction(
   raw: z.input<typeof changeProfile.input> & {
     viewerId: string;
@@ -205,7 +215,7 @@ export async function updateProfileAction(
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
     async () => {
-      const viewer = await requireViewer(returnPath);
+      const viewer = await requireViewer(await inPageNamespace(returnPath));
       if (viewer.userId !== viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(409, "viewer.changed", "problem");
@@ -282,7 +292,7 @@ export async function recordOfferedTimeZoneAction(raw: {
   const route =
     returnPath === routePath("settings") ? "settings" : "settings_profile";
   return answerAction(async () => {
-    const viewer = await requireViewer(returnPath);
+    const viewer = await requireViewer(await inPageNamespace(returnPath));
     if (viewer.userId !== viewerId) {
       throw new WebApiError(
         409,
@@ -323,7 +333,7 @@ export async function deleteSessionAction(raw: {
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
     async () => {
-      const viewer = await requireViewer(returnPath);
+      const viewer = await requireViewer(await inPageNamespace(returnPath));
       if (viewer.userId !== viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(409, "viewer.changed", "problem");
@@ -377,7 +387,7 @@ export async function changePasswordAction(raw: {
       | { done: z.output<typeof changePassword.answer> }
       | { refused: WebApiError }
     > => {
-      const viewer = await requireViewer(returnPath);
+      const viewer = await requireViewer(await inPageNamespace(returnPath));
       if (viewer.userId !== viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(409, "viewer.changed", "problem");
@@ -486,7 +496,7 @@ export async function deleteAccountAction(raw: {
       | { refused: WebApiError }
       | { featureUnsupported: string }
     > => {
-      const viewer = await requireViewer(returnPath);
+      const viewer = await requireViewer(await inPageNamespace(returnPath));
       if (viewer.userId !== viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(
@@ -659,7 +669,7 @@ export async function changeLanguageAction(
       ? previous.retry.key
       : formKey;
   const result = await answerAction(async () => {
-    const viewer = await requireViewer(path);
+    const viewer = await requireViewer(await inPageNamespace(path));
     if (viewer.userId !== viewerId)
       throw appearanceRefusal(
         409,
@@ -734,7 +744,7 @@ export async function changeAppearanceAction(
   } = parsed.data;
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
-    const viewer = await requireViewer(returnPath);
+    const viewer = await requireViewer(await inPageNamespace(returnPath));
     if (viewer.userId !== viewerId) {
       throw appearanceRefusal(
         409,
@@ -798,7 +808,7 @@ export async function changeNotificationSettingsAction(
     parsed.data;
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
-    const viewer = await requireViewer(returnPath);
+    const viewer = await requireViewer(await inPageNamespace(returnPath));
     if (viewer.userId !== viewerId) {
       refusalKey = "web.account.profile.saved.viewerChanged";
       throw new WebApiError(409, "viewer.changed", "problem");

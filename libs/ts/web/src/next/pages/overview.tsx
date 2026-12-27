@@ -1,3 +1,4 @@
+import { writesClosed } from "../../api/space-settings";
 import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 
@@ -33,9 +34,9 @@ export async function readOverview(
       getTranslations(),
     ],
   );
-  const archived = space.state === "archived";
+  const closed = writesClosed(space);
   const asOf = Date.now();
-  const due = cardDue(layout);
+  const due = !closed && cardDue(layout);
   const context = slotContext(discovery, namespace, space, locale);
   return {
     namespaceId: namespace.id,
@@ -59,8 +60,7 @@ export async function readOverview(
       id: space.id,
       slug: space.slug,
       name: space.name,
-      // Nothing in an archived or held space takes a change.
-      role: archived || space.held ? "viewer" : space.role,
+      role: space.role,
       counts: space.counts,
     },
     viewer: {
@@ -68,9 +68,9 @@ export async function readOverview(
       name: frame.viewer.name,
     },
     layout,
-    headline: archived
-      ? t("web.spaceOverview.header.archived")
-      : space.held
+    readOnly: Boolean(closed),
+    headline:
+      closed === "held"
         ? (space.hold?.sentence ?? t("web.spaceOverview.header.readOnly"))
         : undefined,
     today: formats(locale, timeZone).isoDay(asOf),

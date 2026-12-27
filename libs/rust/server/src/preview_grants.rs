@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,14 +33,15 @@ mod purge;
 mod retention;
 mod token;
 
-const GRANT_LIFETIME: Duration = Duration::from_secs(60);
-// A tab's next renewal must come before the grant its last one extended lapses.
-pub(crate) const TAB_RENEWED_EVERY_RANGE: RangeInclusive<Duration> =
-    Duration::from_secs(1)..=GRANT_LIFETIME.saturating_sub(Duration::from_secs(1));
-pub(crate) const DEFAULT_TAB_RENEWED_EVERY: Duration = Duration::from_secs(30);
+/// The checked `files.advanced.preview_link.lasts` and `.kept`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GrantTimes {
+    pub(crate) lasts: Duration,
+    pub(crate) kept: Duration,
+}
 
-/// The checked `previews.tab_renewed_every`.
-#[derive(Clone, Copy)]
+/// The checked `files.advanced.preview_link.renewed_every`.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct TabRenewedEvery(pub(crate) Duration);
 
 #[derive(Clone)]
@@ -54,6 +54,8 @@ pub(crate) struct PreviewGrants {
     has_preview_base: bool,
     /// `sign_in.browser_idle`, after which a tab's browser session opens no preview.
     browser_idle: Duration,
+    /// How long a preview link opens after it is issued or renewed.
+    lasts: Duration,
 }
 
 impl PreviewGrants {
@@ -72,8 +74,10 @@ impl PreviewGrants {
         let identity = parts
             .get::<lorebay_auth::Settings>()
             .context("missing auth Settings")?;
+        let times = parts.get::<GrantTimes>().context("missing GrantTimes")?;
         Ok(Self {
             browser_idle: identity.browser_idle,
+            lasts: times.lasts,
             library,
             database: parts.get::<Database>().context("missing Database")?,
             clock: parts.get::<Arc<dyn Clock>>().context("missing Clock")?,
@@ -339,7 +343,7 @@ impl PreviewGrants {
         }
         let now = self.clock.now();
         let now_utc = DateTimeUtc::from(now);
-        let expires_utc = DateTimeUtc::from(now + GRANT_LIFETIME);
+        let expires_utc = DateTimeUtc::from(now + self.lasts);
         let settled = self
             .database
             .write_with_transaction_timeout(async |tx| {
@@ -391,7 +395,7 @@ impl PreviewGrants {
     ) -> Result<(HashSet<Uuid>, DateTimeUtc), PreviewError> {
         let now = self.clock.now();
         let now_utc = DateTimeUtc::from(now);
-        let expires_utc = DateTimeUtc::from(now + GRANT_LIFETIME);
+        let expires_utc = DateTimeUtc::from(now + self.lasts);
         let renewed = self
             .database
             .write_with_transaction_timeout(async |tx| {

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_audit::AuditRetention;
@@ -14,9 +13,7 @@ use lorebay_notifications::{
 use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 
 use crate::digest_sections::ServerDigestSections;
-use crate::preview_grants::PreviewGrantRetentionJob;
-
-const CREDENTIAL_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
+use crate::preview_grants::{GrantTimes, PreviewGrantRetentionJob};
 
 pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<dyn Job>>> {
     let identity = parts
@@ -28,6 +25,7 @@ pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<d
     let audit = parts
         .get::<AuditRetention>()
         .context("missing AuditRetention")?;
+    let grant_times = parts.get::<GrantTimes>().context("missing GrantTimes")?;
     Ok([
         lorebay_core::jobs(),
         vec![
@@ -35,9 +33,13 @@ pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<d
                 RetentionJob::new(oss_retention_rules(&identity, audit), clock.clone())
                     .with_precise_rules(lorebay_core::retention_rules(&core)),
             ),
-            Arc::new(PreviewGrantRetentionJob::new(clock, identity.browser_idle)),
+            Arc::new(PreviewGrantRetentionJob::new(
+                clock,
+                identity.browser_idle,
+                grant_times.kept,
+            )),
         ],
-        lorebay_auth::jobs(CREDENTIAL_CLEANUP_INTERVAL, &identity),
+        lorebay_auth::jobs(&identity),
     ]
     .concat())
 }

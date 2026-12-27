@@ -26,12 +26,18 @@ import {
   type Request,
 } from "../request";
 import { requestTargetHref } from "../request-target";
+import { usePressHold } from "../use-press-hold";
 import {
   ActionRow,
   type DialogPlacement,
   type SplitDecisionLayout,
 } from "./action-row";
-import { ReasonForm, type DecisionReason } from "./decision-reason";
+import {
+  emptyReason,
+  ReasonForm,
+  type DecisionReason,
+  type ReasonDraft,
+} from "./decision-reason";
 import { ResultCard } from "./result-card";
 import { TermWords } from "./review-evidence";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
@@ -588,7 +594,7 @@ export function DecisionActions({
   initialForm,
   stacked,
   presentation,
-  decide,
+  decide: send,
   onConfirmGoal,
   confirmationWords,
   paymentWords,
@@ -597,6 +603,8 @@ export function DecisionActions({
   navigation,
   isDecisionAllowed = () => true,
   editorKeys,
+  declineDraft,
+  keepDecline,
   dialog,
   dialogShell,
   dialogCancel,
@@ -616,12 +624,18 @@ export function DecisionActions({
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
   editorKeys?: Readonly<Record<string, string>>;
+  declineDraft?: ReasonDraft;
+  keepDecline?: boolean;
   children?: SplitDecisionLayout;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
+  const tooSoon = usePressHold(request.id);
+  const decide = (...details: Parameters<Decide>) => {
+    if (!tooSoon(details[2])) send(...details);
+  };
   const buttons = useRef<HTMLElement>(null);
   const opened = useRef(initialForm ?? -1);
   const size = presentation
@@ -829,12 +843,16 @@ export function DecisionActions({
   }
 
   const { yes, verb, answer, others } = decisions;
-  const form = others[writing];
-  if (form?.form && isDecisionAllowed(form.verb))
+  const form = keepDecline
+    ? others.find((option) => option.verb === "Declined")
+    : others[writing];
+  if (form?.form && (keepDecline || isDecisionAllowed(form.verb)))
     return (
       <ReasonForm
         key={editorKeys?.[form.verb] ?? form.verb}
         form={form.form}
+        draft={form.verb === "Declined" ? declineDraft : undefined}
+        readOnly={keepDecline}
         phone={phone}
         stacked={stacked}
         actionSize={presentation ? size : undefined}
@@ -855,6 +873,8 @@ export function DecisionActions({
           });
         }}
         cancel={() => {
+          if (form.verb === "Declined")
+            declineDraft?.onValueChange(emptyReason);
           setWriting(-1);
           requestAnimationFrame(() =>
             buttons.current
@@ -890,9 +910,10 @@ export function DecisionActions({
           density={density}
           data-decision-verb={verb}
           onClick={(event) => {
-            if (request.goalAction === "confirm" && onConfirmGoal)
-              onConfirmGoal();
-            else decide(verb, answer, event.detail > 0);
+            const pointer = event.detail > 0;
+            if (request.goalAction !== "confirm" || !onConfirmGoal)
+              decide(verb, answer, pointer);
+            else if (!tooSoon(pointer)) onConfirmGoal();
           }}
         >
           {yes}

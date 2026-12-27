@@ -1,9 +1,10 @@
 use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileRead, FileAt, FileDetailBody, FileTaskIdentity, FileVersion, FileVersionAuthor,
-    KnowledgeProposalVendor, Limit, PersonRef, SpaceFileFilters, SpaceFileStorage,
-    SpaceFileSummary, TaskFileGroup, get_file_storage, list_space_files, read_space_file,
+    AgentFileRead, FileAdder, FileAt, FileDetailBody, FileTaskIdentity, FileVersion,
+    FileVersionAuthor, KnowledgeProposalVendor, Limit, PersonRef, SpaceFileFilters,
+    SpaceFileStorage, SpaceFileSummary, TaskFileGroup, get_file_storage, list_space_files,
+    read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -90,8 +91,12 @@ pub(crate) struct SpaceFileResponse {
     role: Option<ApiAgentFileRole>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
-    agent_id: String,
-    agent_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_by: Option<FileAdder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
@@ -128,6 +133,7 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             text: file.file.text,
             agent_id: file.file.agent_id,
             agent_name: file.file.agent_name,
+            added_by: file.file.added_by,
             agent_vendor,
             agent_sponsor,
             size: file.file.size,
@@ -203,6 +209,36 @@ enum FileVersionAuthorResponse {
         #[serde(rename = "for")]
         for_person: FileVersionActorResponse,
     },
+    Person {
+        id: String,
+        name: String,
+    },
+}
+
+impl From<FileVersionAuthor> for FileVersionAuthorResponse {
+    fn from(author: FileVersionAuthor) -> Self {
+        match author {
+            FileVersionAuthor::Agent {
+                id,
+                name,
+                vendor,
+                for_person,
+            } => Self::Agent {
+                id,
+                name,
+                vendor: vendor.map(|mark| FileVersionVendorResponse {
+                    code: mark.code,
+                    name: mark.name,
+                    strength: mark.strength.map(|strength| strength.as_str()),
+                }),
+                for_person: FileVersionActorResponse {
+                    id: for_person.id,
+                    name: for_person.name,
+                },
+            },
+            FileVersionAuthor::Person { id, name } => Self::Person { id, name },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -241,36 +277,16 @@ impl TryFrom<FileVersion> for FileVersionResponse {
                 hash,
                 scanned,
                 state,
-            } => {
-                let FileVersionAuthor::Agent {
-                    id: agent,
-                    name,
-                    vendor,
-                    for_person,
-                } = author;
-                Ok(Self::Live {
-                    id,
-                    number,
-                    created_at: api_time(created_at)?,
-                    size,
-                    hash,
-                    scanned,
-                    state: state.into(),
-                    author: Box::new(FileVersionAuthorResponse::Agent {
-                        id: agent,
-                        name,
-                        vendor: vendor.map(|mark| FileVersionVendorResponse {
-                            code: mark.code,
-                            name: mark.name,
-                            strength: mark.strength.map(|strength| strength.as_str()),
-                        }),
-                        for_person: FileVersionActorResponse {
-                            id: for_person.id,
-                            name: for_person.name,
-                        },
-                    }),
-                })
-            }
+            } => Ok(Self::Live {
+                id,
+                number,
+                created_at: api_time(created_at)?,
+                size,
+                hash,
+                scanned,
+                state: state.into(),
+                author: Box::new(author.into()),
+            }),
         }
     }
 }

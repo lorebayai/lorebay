@@ -4,7 +4,9 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, TargetKind};
+use lorebay_core::{
+    Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, ProposalFacts, TargetKind,
+};
 use lorebay_messages::{AccountLanguage, Value};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -295,8 +297,11 @@ pub enum CurrentNotification {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NotificationFacts {
-    /// What the fields' IDs are called; a proposal notice's IDs give its entry's title and reason.
+    /// Display names by ID, including proposal entry titles.
     pub names: BTreeMap<Uuid, Value>,
+    /// The approved entry path or decline reason visible to this reader.
+    #[builder(default = None)]
+    pub proposal: Option<ProposalFacts>,
     #[builder(default = 0)]
     pub identical_open_requests: u32,
     #[builder(default = None)]
@@ -307,6 +312,9 @@ pub struct NotificationFacts {
     /// Current comment facts, read only for an authorized recipient.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
+    /// Current facts for a Reply or Relayed update, read only for its authorized recipient.
+    #[builder(default = None)]
+    pub decision: Option<Box<DecisionFacts>>,
     /// The ID and current name of the person of the update's agent; none once they are erased.
     /// A request's names already word its agent with the person, so its answer may omit this.
     #[builder(default = None)]
@@ -381,6 +389,29 @@ pub struct RelayDecision {
     pub space_id: Uuid,
     /// The decision, its target, time and provenance for this reader.
     pub text: RenderedText,
+}
+
+/// Authorized facts of a decision on a request or recorded in the reader’s name.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecisionFacts {
+    pub decider_id: Option<Uuid>,
+    pub decision: Option<String>,
+    pub request_kind: String,
+    pub target_key: Option<String>,
+    pub target_title: Option<String>,
+    pub words: Option<String>,
+    pub space_id: Option<Uuid>,
+    pub decided_at: Option<DateTime<Utc>>,
+    pub link: Option<Url>,
+    #[builder(default = None)]
+    pub agent_id: Option<Uuid>,
+    #[builder(default = None)]
+    pub vendor_name: Option<String>,
+    #[builder(default = None)]
+    pub option_label: Option<String>,
+    #[builder(default = false)]
+    pub voided: bool,
 }
 
 impl Debug for AccountEmailState {

@@ -18,8 +18,7 @@
     "confirmLabel": "Archive the space",
     "cancelLabel": "Keep the space",
     "confirmLoadingLabel": "Archiving…",
-    "archivedReceipt": "{space} was archived.",
-    "restoredReceipt": "{space} was restored."
+    "archivedReceipt": "{space} was archived."
   },
   "leave": {
     "loadError": "{brand} couldn’t load the leave details.",
@@ -325,8 +324,6 @@
     "deleteRowArchived": "Permanently deletes the space and everything it holds.",
     "deleteRowActive": "Only an archived space can be deleted.",
     "deleteButton": "Delete…",
-    "archived": "Archived",
-    "archivedBy": "Archived by <bdi>{by}</bdi>",
     "copyJoinPrompt": "Copy the join prompt",
     "manualPromptLabel": "Join prompt to copy by hand"
   }

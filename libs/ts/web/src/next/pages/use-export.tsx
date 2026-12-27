@@ -85,6 +85,8 @@ function readFreshResume(
 
 export type UseExportOptions = {
   readonly scope: ExportScope;
+  /** The namespace the page shows, where it may differ from the export's own. */
+  readonly shownNamespaceId?: string;
   readonly initial: ExportRecord | null;
   readonly allowed: boolean;
   readonly webBase: string;
@@ -119,6 +121,7 @@ export type UseExportResult = {
 
 export function useExport({
   scope,
+  shownNamespaceId,
   initial,
   allowed,
   webBase,
@@ -479,7 +482,7 @@ export function useExport({
         onStart: openConfirm,
         downloadHref:
           ready && record
-            ? exportDownloadHref(webBase, record.id, scope)
+            ? exportDownloadHref(webBase, record.id, scope, shownNamespaceId)
             : undefined,
         editing,
         retrying: unansweredRetry,

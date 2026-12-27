@@ -7,6 +7,7 @@ use lorebay_core::{
     PersonDetails, Refusal, RefusalKind, RequestForm, TenantKind, WriteOperation, add_person,
     find_link, read_browser_link, read_person_request_in_namespace,
 };
+use lorebay_messages::Message;
 use sea_orm::DatabaseTransaction;
 
 use super::host_kinds::{ask_outside, registered};
@@ -52,6 +53,10 @@ impl CallerPolicy for RefuseJoin {
         AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -67,7 +72,7 @@ impl CallerPolicy for RefuseJoin {
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
                         .code("test.join_refused")
-                        .sentence("Join is refused by the Host.")
+                        .sentence(Message::verbatim("Join is refused by the Host."))
                         .build(),
                 ))
             } else {

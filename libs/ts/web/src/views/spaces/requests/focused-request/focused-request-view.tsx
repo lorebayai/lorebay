@@ -49,6 +49,8 @@ export interface FocusedRequestViewProps {
   onDecision: (...details: Parameters<Decide>) => void;
   isDecisionAllowed: (verb: string) => boolean;
   actionsSuspended?: boolean;
+  writesClosed?: boolean;
+  answerSent?: boolean;
   navigation: RouteNavigation;
   phone: boolean;
   offline?: boolean;
@@ -73,19 +75,23 @@ export function FocusedRequestRecovery({
   phone = false,
   onRetry,
 }: {
-  detail: string;
+  detail?: string;
   unsentLabel?: string;
   unsentText?: string;
   busy?: boolean;
   phone?: boolean;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
   const t = useTranslations();
   return (
-    <Notice tone="danger" variant="boxed" role="alert">
+    <Notice
+      tone={onRetry ? "danger" : undefined}
+      variant="boxed"
+      role={onRetry ? "alert" : undefined}
+    >
       <div className={css.recovery} data-phone={phone || undefined}>
         <div className={css.recoveryCopy}>
-          <span>{detail}</span>
+          {detail && <span>{detail}</span>}
           {unsentText && (
             <span className={css.unsentText}>
               {t.rich("web.requestPages.focused.unsent", {
@@ -97,9 +103,15 @@ export function FocusedRequestRecovery({
             </span>
           )}
         </div>
-        <Button size={phone ? "touch" : "sm"} loading={busy} onClick={onRetry}>
-          {t("web.requestPages.focused.tryAgain")}
-        </Button>
+        {onRetry && (
+          <Button
+            size={phone ? "touch" : "sm"}
+            loading={busy}
+            onClick={onRetry}
+          >
+            {t("web.requestPages.focused.tryAgain")}
+          </Button>
+        )}
       </div>
     </Notice>
   );
@@ -243,6 +255,8 @@ export function FocusedRequestView({
   onDecision,
   isDecisionAllowed,
   actionsSuspended = false,
+  writesClosed,
+  answerSent,
   navigation,
   phone,
   offline = false,
@@ -284,6 +298,8 @@ export function FocusedRequestView({
       onDecision={onDecision}
       isDecisionAllowed={isDecisionAllowed}
       actionsSuspended={actionsSuspended}
+      writesClosed={writesClosed}
+      answerSent={answerSent}
       navigation={navigation}
       viewed={viewed}
       onView={(changes) => {

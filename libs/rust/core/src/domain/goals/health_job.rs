@@ -1,4 +1,5 @@
-use std::time::{Duration, Instant};
+use std::slice::from_ref;
+use std::time::Instant;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -7,19 +8,16 @@ use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use sea_orm::{IntoActiveModel, Set};
 use uuid::Uuid;
 
-use super::confirmation::waiting_goals;
 use super::health;
 use super::pursuit::latest_row;
 use crate::domain::space_state::open_job_space;
 use crate::domain::tenants::lock_live_job_tenant;
 use crate::entity::space_goal;
-use crate::repository::{GoalFindingRepository, GoalRepository, GoalTermsRepository};
+use crate::repository::GoalRepository;
 use crate::{LibraryState, Write, WriteOperation};
 
 /// Lease for the periodic goal-health job.
 pub const CHANGE_GOAL_HEALTH_LEASE: LeaseKey = LeaseKey::new(21);
-const TICK: Duration = Duration::from_secs(15);
-const STEP_BUDGET: Duration = Duration::from_secs(20);
 
 /// Re-derives time-dependent health for goals in open spaces.
 pub struct ChangeGoalHealthJob;
@@ -37,9 +35,18 @@ impl Job for ChangeGoalHealthJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
         let mut after = None;
-        Box::pin(every(context, TICK, async move || {
-            run_tick(&tick, &mut after).await
-        }))
+        Box::pin(async move {
+            let library = context
+                .parts()
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.goal_health,
+                async move || run_tick(&tick, &mut after).await,
+            )
+            .await
+        })
     }
 }
 
@@ -99,22 +106,10 @@ async fn refresh_health(
     row: space_goal::Model,
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    let terms = GoalTermsRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .at_version(row.id, row.terms_version)
-        .await?
-        .context("Missing goal terms")?;
     let latest = latest_row(write, row.id).await?;
-    let standings = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&[(row.id, row.terms_version)])
-        .await?;
-    let waiting = waiting_goals(write, &[row.id]).await?.contains(&row.id);
-    let pursuit = (latest.as_ref(), waiting);
+    let loaded = health::load_facts(write, from_ref(&row)).await?;
     let at = (now, write.task_settings().stalled_after);
-    let derived = health::for_goal(&row, &terms, pursuit, &standings, at);
+    let derived = loaded.derive(&row, latest.as_ref(), at)?;
     let visible = row.health != derived.health() || row.health_rules != derived.rules_json();
     if !visible && row.health_due_at == derived.due_at.map(|at| at.fixed_offset()) {
         write.finish_without_record();
@@ -150,7 +145,7 @@ async fn run_tick(
         .get::<LibraryState>()
         .context("Core state is missing")?;
     let started = Instant::now();
-    while !tick.is_stopping() && started.elapsed() < STEP_BUDGET {
+    while !tick.is_stopping() && started.elapsed() < state.settings().core.paces.run_budget {
         *after = tick
             .step(state.run_write(async |write| change_goal_health(write, *after).await))
             .await?;

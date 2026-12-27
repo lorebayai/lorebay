@@ -177,7 +177,8 @@ function addressAndBody(
 
   const queried =
     endpoint.method === "GET" ||
-    (endpoint.method === "DELETE" && endpoint.queryInput);
+    ((endpoint.method === "DELETE" || endpoint.method === "POST") &&
+      endpoint.queryInput);
   if (!queried)
     return { url, body: JSON.stringify(Object.fromEntries(remaining)) };
 
@@ -216,6 +217,7 @@ export function clientAddress(incoming: Pick<Headers, "get">): string | null {
 }
 
 type ProxyCall = { headers: Headers; device?: string };
+type StreamBody = { body: ReadableStream<Uint8Array>; contentType: string };
 
 async function send(
   endpoint: Endpoint<z.ZodType, z.ZodType>,
@@ -224,6 +226,7 @@ async function send(
   signal: AbortSignal,
   accept: string,
   proxy?: ProxyCall,
+  streamBody?: StreamBody,
 ): Promise<Response> {
   const parsed = endpoint.input.safeParse(input);
   if (!parsed.success) invalidInput();
@@ -255,7 +258,8 @@ async function send(
   if (options.timeZone)
     requestHeaders.set("Lorebay-Time-Zone", options.timeZone);
   if (options.range) requestHeaders.set("Range", options.range);
-  if (body !== undefined)
+  if (streamBody) requestHeaders.set("Content-Type", streamBody.contentType);
+  else if (body !== undefined)
     requestHeaders.set("Content-Type", "application/json");
   if (endpoint.method !== "GET") {
     const key = idempotencyKey.safeParse(options.idempotencyKey);
@@ -265,14 +269,16 @@ async function send(
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    const init: RequestInit = {
       method: endpoint.method,
-      body,
+      body: streamBody ? streamBody.body : body,
       headers: requestHeaders,
       redirect: "error",
       cache: "no-store",
       signal,
-    });
+    };
+    if (streamBody) (init as RequestInit & { duplex: "half" }).duplex = "half";
+    response = await fetch(url, init);
   } catch {
     throw new WebApiError(0, "server.unreachable", "unreachable");
   }
@@ -470,4 +476,32 @@ export function stream<In extends z.ZodType, Out extends z.ZodType>(
     endpoint.accept ??
       (endpoint.surface === "live" ? "text/event-stream" : "*/*"),
   );
+}
+
+/** Streams a raw byte body to a write endpoint, tied only to the caller's signal. */
+export async function upload<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: WriteEndpoint<In, Out>,
+  input: z.input<In>,
+  body: ReadableStream<Uint8Array>,
+  options: { idempotencyKey: string; signal?: AbortSignal },
+): Promise<{ status: number; answer: z.output<Out> }> {
+  const signal = options.signal ?? new AbortController().signal;
+  const response = await send(
+    endpoint,
+    input,
+    options,
+    signal,
+    "application/json",
+    undefined,
+    { body, contentType: "application/octet-stream" },
+  );
+  const parsed = endpoint.answer.safeParse(await readJson(response, signal));
+  if (!parsed.success) {
+    throw new WebApiError(
+      response.status,
+      "server.invalid_answer",
+      "invalid_answer",
+    );
+  }
+  return { status: response.status, answer: parsed.data };
 }

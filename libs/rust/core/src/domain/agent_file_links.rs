@@ -10,8 +10,8 @@ use url::Url;
 use uuid::Uuid;
 
 use super::agent_file_stores::unknown_file;
-use super::agent_files::{agent_file_refs, link_person_names, record_file_work};
-use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_files::{agent_file_refs, file_person_names, record_file_work};
+use super::agent_names::agent_names_for_caller;
 use super::key::{KeyKind, format_key};
 use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
@@ -20,7 +20,7 @@ use super::task_access::{TaskAction, check_task};
 use super::turned_down::TurnedDown;
 use super::{
     AGENT_FILE_NAME_MAX_BYTES, AgentFile, AgentFileError, AgentFileSummary, AgentFileTextError,
-    LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE, LinkRole, TaskTarget,
+    LINK_ADDRESS_MAX_BYTES, LinkRole, TaskTarget,
 };
 use crate::entity::{space, space_agent_file as agent_file, space_task};
 use crate::operation::OperationAccess;
@@ -175,7 +175,7 @@ impl TryFrom<String> for LinkText {
 }
 
 impl LinkAudience {
-    /// Builds a validated `people` audience with 1 to 50 non-empty names.
+    /// Builds a validated `people` audience of non-empty names; recording refuses more than `files.advanced.link_people`.
     pub fn people(people: Vec<String>) -> Result<Self, AgentFileTextError> {
         let audience = Self::People { people };
         audience.validate()?;
@@ -188,9 +188,6 @@ impl LinkAudience {
         };
         if people.is_empty() {
             return Err(AgentFileTextError::Empty);
-        }
-        if people.len() > LINK_AUDIENCE_MAX_PEOPLE {
-            return Err(AgentFileTextError::TooManyPeople(LINK_AUDIENCE_MAX_PEOPLE));
         }
         for person in people {
             super::reject_nul(person, || AgentFileTextError::NulByte)?;
@@ -279,7 +276,8 @@ async fn save_link(
     };
     let number =
         next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
-    let cleaned = clean_link_input(input, &format_key(KeyKind::File, number))?;
+    let most = write.state().settings().core.files.link_people;
+    let cleaned = clean_link_input(input, &format_key(KeyKind::File, number), most)?;
     let (row, created) = persist_link(
         &repo,
         existing,
@@ -406,9 +404,16 @@ struct LinkPersist {
 fn clean_link_input(
     input: NewAgentFileLink,
     key: &str,
+    most_people: usize,
 ) -> Result<CleanedLinkInput, AgentFileError> {
     if let Some(audience) = &input.audience {
-        audience.validate().map_err(|error| AgentFileError::Text {
+        let checked = match audience {
+            LinkAudience::People { people } if people.len() > most_people => {
+                Err(AgentFileTextError::TooManyPeople(most_people))
+            }
+            _ => audience.validate(),
+        };
+        checked.map_err(|error| AgentFileError::Text {
             field: "audience",
             error,
         })?;
@@ -576,11 +581,10 @@ async fn build_link_outcome(
     context: LinkOutcomeContext,
 ) -> Result<AgentFileLinkOutcome, AgentFileError> {
     let names = agent_names_for_caller(transaction, &[row.space_id], caller).await?;
-    let agent = agent_name(&names, super::agent_files::file_agent(row.agent_id)?)?;
-    let people = link_person_names(transaction, &caller.tenant_id, from_ref(&row)).await?;
+    let people = file_person_names(transaction, &caller.tenant_id, from_ref(&row), []).await?;
     let omitted = omitted_fields(&row);
     let version_prompt = row.link_version.is_none().then_some(VERSION_PROMPT);
-    let file = AgentFile::from_row(row, None, agent, &people, settings)?;
+    let file = AgentFile::from_row(row, None, &names, &people, settings)?;
     Ok(AgentFileLinkOutcome {
         file,
         task_title: context.task_title,

@@ -1,5 +1,8 @@
 use std::fmt::{self, Display, Formatter};
 use std::ops::{Bound, RangeBounds, RangeInclusive};
+use std::time::Duration;
+
+use crate::DurationText;
 
 use crate::SectionsError;
 
@@ -117,6 +120,31 @@ impl Display for Problem {
 }
 
 impl Group<'_> {
+    /// Checks written durations, keeping each slot's value when unset or refused.
+    pub fn durations<const N: usize>(
+        &mut self,
+        entries: [(
+            &str,
+            Option<&DurationText>,
+            &mut Duration,
+            RangeInclusive<Duration>,
+        ); N],
+    ) {
+        for (key, written, value, allowed) in entries {
+            *value = self.duration(key, written, *value, allowed).value;
+        }
+    }
+
+    /// Checks written counts, keeping each slot's value when unset or refused.
+    pub fn counts<T: Count + TryFrom<i64>, const N: usize>(
+        &mut self,
+        entries: [(&str, Option<i64>, &mut T, RangeInclusive<T>); N],
+    ) {
+        for (key, written, value, allowed) in entries {
+            *value = self.count(key, written, *value, allowed).value;
+        }
+    }
+
     /// Opens a child group under this group's path.
     pub fn group(&mut self, name: &str) -> Group<'_> {
         let path = self.child_path(name);
@@ -171,14 +199,21 @@ impl Group<'_> {
         }
     }
 
-    /// Reports `number` against other numbers; does nothing if any of them already failed.
+    /// Reports `number` against other numbers; a refused leader silences only its own relation.
     pub fn refuse_number<T>(
         &mut self,
         number: &Checked<T>,
         allowed: impl Display,
         because: &[&dyn CheckedValue],
     ) {
-        if number.failed || because.iter().any(|item| item.failed()) {
+        if number.failed
+            || because.iter().any(|item| item.failed())
+            || self
+                .checks
+                .problems
+                .iter()
+                .any(|problem| because.iter().any(|item| item.path() == problem.key))
+        {
             return;
         }
         self.checks.problems.push(Problem {

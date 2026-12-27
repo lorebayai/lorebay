@@ -918,11 +918,11 @@ async fn invalid_preview_setting_fails_startup_with_its_key() {
 async fn tab_renewal_not_shorter_than_a_grant_fails_startup() {
     let fixture = Fixture::new().await;
     let mut config = fixture.config.clone();
-    config.previews.tab_renewed_every = Some("60s".into());
+    config.files.advanced.preview_link.renewed_every = Some("60s".into());
 
     let error = Server::builder(config).build().await.unwrap_err();
 
-    let line = r#"previews.tab_renewed_every is "60s". Allowed: 1s to 59s."#;
+    let line = r#"files.advanced.preview_link.renewed_every is "60s". Allowed: less than 1m, because files.advanced.preview_link.lasts is 1m."#;
     assert!(error.to_string().contains(line), "{error}");
     fixture.close().await;
 }
@@ -974,6 +974,40 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
         assert!(prefixed.contains(line), "{prefixed}");
     }
     fixture.close().await;
+}
+
+#[test]
+fn load_refuses_wrong_paces_batches_and_tries_together() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("config.json");
+    fs::write(
+        &file,
+        json!({
+            "database_url": "sqlite::memory:",
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false},
+            "capacity": {"advanced": {
+                "batches": {"clean_up": 5000},
+                "tries": {"event": 20},
+                "paces": {"lease_round": "1h", "unknown": "1s"}
+            }}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for expected in [
+        "capacity.advanced.batches.clean_up is 5000. Allowed: 10 to 1000.",
+        "capacity.advanced.tries.event is 20. Allowed: 1 to 6.",
+        "capacity.advanced.paces.lease_round is \"1h\". Allowed: 1s to 1m.",
+        "capacity.advanced.paces.unknown isn't a setting.",
+    ] {
+        assert!(message.contains(expected), "{message}");
+    }
 }
 
 #[tokio::test]
@@ -1200,7 +1234,7 @@ async fn load_refuses_wrong_history_numbers() {
     for line in [
         "history.catch_up is \"100d\". Allowed: 90d or less, because history.changes is 90d.",
         "history.advanced.short_code_rest is \"60d\". Allowed: 90d or more, because history.changes is 90d.",
-        "live.advanced.reload.after is \"5s\". Allowed: more than 5500ms, because capacity.advanced.database.write_time is 5s.",
+        "live.advanced.reload.after is \"5s\". Allowed: more than 5500ms, because capacity.advanced.database.write_time is 5s and capacity.advanced.paces.event_poll is 500ms.",
         "timers.sign_in_retention isn't a setting.",
     ] {
         assert!(message.contains(line), "{message}");
@@ -1234,6 +1268,130 @@ async fn load_refuses_long_retry_wait_beside_old_digest_timer() {
         "timers.digest isn't a setting.",
     ] {
         assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_refuses_wrong_file_numbers() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "files": {
+                "largest_file": "10MB",
+                "largest_preview": "20MB",
+                "advanced": {"part_size": "4MiB"},
+            },
+            "core": {"upload_store_lifetime": "1h", "kept_slugs_max": 5},
+            "previews": {"tab_renewed_every": "10s"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "files.advanced.part_size is \"4MiB\". Allowed: 5MiB to 64MiB.",
+        "files.largest_preview is \"20MB\". Allowed: 10MB or less, because files.largest_file is 10MB.",
+        "core.upload_store_lifetime isn't a setting.",
+        "core.kept_slugs_max isn't a setting.",
+        "previews.tab_renewed_every isn't a setting.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_refuses_widget_limit_below_shipped_templates() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    for home_widgets in [5, 1, 4, 6] {
+        fs::write(
+            &file,
+            json!({
+                "database_url": database_url,
+                "identity": {"hash_key": TEST_HASH_KEY},
+                "spaces": {"advanced": {"home_widgets": home_widgets, "home_filter_values": 1}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let sources = SectionSources::builder()
+            .env_prefix("LOREBAY")
+            .json_file(Some(file.clone()))
+            .build();
+        let loaded = ServerConfig::load(&sources);
+        if home_widgets < 6 {
+            let Err(error) = loaded else {
+                panic!("home_widgets {home_widgets} was accepted");
+            };
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!(
+                    "spaces.advanced.home_widgets is {home_widgets}. Allowed: 6 to 200."
+                )),
+                "{message}"
+            );
+        } else {
+            assert_eq!(loaded.unwrap().spaces.advanced.home_widgets, Some(6));
+        }
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_judges_inline_upload_only_by_valid_file_limits() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    for (part_size, largest_file, inline_problems) in
+        [("6MB", "100MB", 0), ("6MB", "5MB", 1), ("5MiB", "5MB", 2)]
+    {
+        fs::write(
+            &file,
+            json!({
+                "database_url": database_url,
+                "identity": {"hash_key": TEST_HASH_KEY},
+                "files": {
+                    "largest_file": largest_file,
+                    "advanced": {"part_size": part_size, "inline_upload": "7MiB"},
+                },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let sources = SectionSources::builder()
+            .env_prefix("LOREBAY")
+            .json_file(Some(file.clone()))
+            .build();
+        let message = ServerConfig::load(&sources).unwrap_err().to_string();
+        if part_size == "6MB" {
+            assert!(
+                message.contains(
+                    "files.advanced.part_size is \"6MB\". Allowed: a whole number of 64KiB frames."
+                ),
+                "{message}"
+            );
+            assert!(
+                !message.contains("because files.advanced.part_size"),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            message.matches("files.advanced.inline_upload is").count(),
+            inline_problems,
+            "{message}"
+        );
     }
     fixture.close().await;
 }

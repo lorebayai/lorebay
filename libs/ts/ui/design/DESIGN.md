@@ -1213,6 +1213,12 @@ here.
 - **Cards.** A staged sheet: `surface-raised` with `shadow-sheet` and no
   border. When the whole card is a link, hover tints it `surface-hover`; the
   card never lifts.
+- **Phone rows.** A row on a phone has a title, one line under it and at
+  most one state, told in words or by a mark with a name. The whole row
+  opens the thing and holds no button; everything else is on the thing's
+  own page. A title may wrap, and the line may wrap at 320px or with large
+  text. A page's header puts its count under the title at full width, with
+  at most one visible action and a "…" menu.
 - **Tables and lists.** Framed table and list rows have an `outline-subtle`
   divider, tint on hover and take `primary-subtle` when selected. Table
   headers stay pinned while scrolling, with an `outline` divider below them.
@@ -1300,9 +1306,11 @@ here.
   Show up to three goals at S, five at M, and eight at L. On phones, show
   three in My goals and one in Goals. L adds eight weeks of health,
   aligned alongside the published goal rows from 860px of list width.
-  In Goals, M and L show the owner's avatar and first name. The empty
-  sheet reads “No goals” and adds the New goal action for people who
-  can create a goal.
+  In Goals, M and L show the owner's avatar and first name. On phones a
+  goal row is its title, what happened last and its health in a plain state
+  chip with a mark; the owner, checks passed and requests are on the goal's
+  page. The empty sheet reads “No goals” and adds the New goal action for
+  people who can create a goal.
 - **Agent spend.** Show the vendor spend that agents report. S pairs
   today's total and the report counts with word-size daily bars. M and L
   place the agents beside 14 daily bars, with an average line, dashed
@@ -1678,7 +1686,12 @@ here.
   shows what proof to look for and the latest finding in a sunken well,
   including any evidence link. The check action sits beside the state and
   opens the finding form independently of the disclosure. Viewers see why
-  they can only read checks.
+  they can only read checks. On a phone a check is a row with its CheckPip,
+  wording and one line saying what happened last. It opens the check as a
+  page with Back to the checks, holding the wording and line, what the
+  agent wrote, targets and readings, earlier findings, the proof to look
+  for, the check's number and, where the reader may record a finding, Check
+  this across the width.
 - **TargetReadings.** Draw a target check's readings on its current
   wording as a LineChart, placed by their dates. The target is a labeled
   line with its direction, such as "at most 120 ms", and the baseline a
@@ -1693,7 +1706,7 @@ here.
   readings, and the one that sets the state when it is older; when it is
   given a count of older ones left out, end with a muted line, such as
   "and 12 earlier readings". A visually hidden list carries the page's
-  text twin. On a phone, the figure runs across the row below its words.
+  text twin. On a phone, the figure runs the full width below the check's words.
 - **FindingForm.** Open the form below the check, in an editable dialog from
   a request, or in a phone sheet. Show the proof to look for and the latest
   finding above the two result choices. Require a pass or fail and a link or
@@ -1975,8 +1988,11 @@ here.
   for shortcuts and show a full name only when the visible name is cut off.
 - **Action placement.** Dialogs, popovers and sheets end with their actions,
   and so do FocusedPage cards that confirm the reader's own step. On desktop
-  the other action comes first and the submitting action last. Dialogs align
-  them to the right, and FocusedPage cards give them equal widths.
+  the other action comes first and the submitting action last. In dialogs and
+  FocusedPage cards two actions share the content's width equally, and a
+  lone action takes all of it. A dialog stacks them, main action first, when
+  a label is wider than its half, below `breakpoint-sm` and in its sheet
+  form. Three or more actions, or a tool beside them, keep their own row.
   Decision blocks and inline editors in a page align their actions to the
   content's start edge, main action first. They include a request in chat,
   in the Inbox, in a record pane or on step-up, and a settings row's field
@@ -1990,7 +2006,12 @@ here.
   border and `shadow-float`. Alert dialogs use `surface-raised`, with the
   description 6px below the title and the buttons 16px below it. Opening
   by keyboard focuses the first control; the dialog itself never shows a
-  focus ring.
+  focus ring. In a pair of actions the other choice is outlined. Stacked
+  actions are 48px tall below `breakpoint-sm` and in sheets. When the
+  title and one or two actions would take more than half the screen's
+  height, as long labels or large text can, nothing stays pinned and the
+  whole dialog scrolls; a resize then keeps the keyboard-focused action in
+  view. A goal decision keeps its own scrolling body.
   When a long form has a validation count needed to submit, keep it
   visible with the action as the form content scrolls. The divided 600px
   layout puts the close control on the title line, with rules below the
@@ -2290,6 +2311,7 @@ here.
 ```yaml
 components:
   home-page: {width: 81rem}
+  add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
   answer-options-inbox: {width: 400px}
   answer-options-row-phone: {height: 48px, padding: 10px}

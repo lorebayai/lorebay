@@ -17,7 +17,6 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { FileClient } from "./file-client";
 import { FilePanelFailure } from "./file-panel-error";
-import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { readSpacePage, noteMovedSpace, SpacePageFailure } from "./space-page";
@@ -101,8 +100,7 @@ export async function FileRoute({
     detail;
   const url = new URL(address, host.bases.web);
   if (detail.kind === "open") {
-    const duplicates = duplicateStoredFileNames(detail.siblings ?? []);
-    const canonicalPath = spaceFileTargetPath(detail.file, duplicates);
+    const canonicalPath = detail.file.id;
     if (filePath !== canonicalPath || resolved.space !== space.slug) {
       const target = webAddress(
         host.bases,
@@ -137,14 +135,14 @@ export async function FileRoute({
           space={{
             name: space.name,
             role: space.role,
-            archived: space.state === "archived",
-            held: space.held === true,
+            closed: result.value.closed,
           }}
           fileId={detail.kind === "open" ? detail.file.id : undefined}
           pin={detail.pin}
           path={url.pathname}
           filePath={filePath}
-          version={v}
+          version={detail.kind === "open" && detail.notKept ? undefined : v}
+          notKept={detail.kind === "open" ? detail.notKept : undefined}
           readAt={readAt}
           timeZone={timeZone}
           layout={layout}

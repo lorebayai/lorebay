@@ -65,6 +65,7 @@ export interface ReviewSheetBodyProps {
   checks?: ReviewChecks;
   stale?: ReviewStale;
   pending?: boolean;
+  readOnly?: boolean;
   error?: string;
   phone?: boolean;
   onSubmit: (
@@ -97,6 +98,7 @@ export function ReviewSheetBody({
   checks,
   stale,
   pending = false,
+  readOnly = false,
   error,
   phone = false,
   onSubmit,
@@ -104,9 +106,10 @@ export function ReviewSheetBody({
 }: ReviewSheetBodyProps) {
   const t = useTranslations();
   const [pickedState, setPicked] = useState<ResultVerdict | null>(chosen);
-  const picked =
-    (pickedState === "accepted" && !mayAccept) ||
-    (pickedState === "changes" && !mayRequestChanges)
+  const picked = readOnly
+    ? pickedState
+    : (pickedState === "accepted" && !mayAccept) ||
+        (pickedState === "changes" && !mayRequestChanges)
       ? null
       : pickedState;
   const [changeValue, setChangeValue] = useState<ReasonFieldValue>(blankReason);
@@ -115,6 +118,7 @@ export function ReviewSheetBody({
   const [duplicateKey, setDuplicateKey] = useState("");
   const [testedOpen, setTestedOpen] = useState(false);
   const duplicateId = useId();
+  const blockedId = useId();
   const formId = useId();
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
@@ -139,6 +143,7 @@ export function ReviewSheetBody({
     (!duplicate || (Boolean(duplicateTrimmed) && duplicateIsOther));
   const canSubmit =
     !pending &&
+    !readOnly &&
     !stale &&
     ((picked === "accepted" && mayAccept) ||
       (picked === "changes" && mayRequestChanges && Boolean(changeWords)) ||
@@ -151,6 +156,17 @@ export function ReviewSheetBody({
         : picked === "declined"
           ? t("web.tasks.taskReview.declineAction")
           : undefined;
+  const blockedReason = readOnly
+    ? t("web.tasks.taskReview.readOnly")
+    : pending
+      ? undefined
+      : picked === "changes" && !changeWords
+        ? t("web.tasks.taskReview.writeWhatShouldChange")
+        : picked === "declined" && !declineTag
+          ? t("web.tasks.taskReview.chooseWhyToDecline")
+          : picked === "declined" && duplicate && !duplicateTrimmed
+            ? t("web.tasks.taskReview.duplicateKeyInvalid")
+            : undefined;
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -237,29 +253,37 @@ export function ReviewSheetBody({
   const footer =
     !phone || picked ? (
       <div className={css.footer} data-phone={phone || undefined}>
-        {!phone && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="lg"
-            disabled={pending}
-            onClick={onCancel}
-          >
-            {t("web.tasks.taskPage.cancelAction")}
-          </Button>
-        )}
-        {picked && submitLabel && (
-          <Button
-            type="submit"
-            form={formId}
-            variant={picked === "declined" ? "danger" : "primary"}
-            size={phone ? "touch" : "lg"}
-            loading={pending}
-            disabled={!canSubmit}
-            className={css.submit}
-          >
-            {submitLabel}
-          </Button>
+        <div className={css.footerActions}>
+          {!phone && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              disabled={pending}
+              onClick={onCancel}
+            >
+              {t("web.tasks.taskPage.cancelAction")}
+            </Button>
+          )}
+          {picked && submitLabel && (
+            <Button
+              type="submit"
+              form={formId}
+              variant={picked === "declined" ? "danger" : "primary"}
+              size={phone ? "touch" : "lg"}
+              loading={pending}
+              disabled={!canSubmit}
+              aria-describedby={blockedReason ? blockedId : undefined}
+              className={css.submit}
+            >
+              {submitLabel}
+            </Button>
+          )}
+        </div>
+        {blockedReason && (
+          <p id={blockedId} className={css.blockedReason}>
+            {blockedReason}
+          </p>
         )}
       </div>
     ) : null;
@@ -290,7 +314,7 @@ export function ReviewSheetBody({
               <RadioOption
                 value="accepted"
                 icon={Check}
-                disabled={pending}
+                disabled={pending || readOnly}
                 label={acceptWords(t, version, true)}
                 description={
                   <>
@@ -310,11 +334,11 @@ export function ReviewSheetBody({
                 }
               />
             )}
-            {mayRequestChanges && (
+            {(mayRequestChanges || (readOnly && picked === "changes")) && (
               <RadioOption
                 value="changes"
                 icon={Pencil}
-                disabled={pending}
+                disabled={pending || readOnly}
                 label={t("web.tasks.taskReview.requestChanges")}
                 description={t(
                   hearsNextChat
@@ -331,7 +355,7 @@ export function ReviewSheetBody({
                       options={changeTags(t)}
                       placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                       maxLength={2_000}
-                      disabled={pending}
+                      disabled={pending || readOnly}
                       value={changeValue}
                       onValueChange={setChangeValue}
                     />
@@ -342,7 +366,7 @@ export function ReviewSheetBody({
             <RadioOption
               value="declined"
               icon={X}
-              disabled={pending}
+              disabled={pending || readOnly}
               label={t("web.tasks.taskReview.declineAction")}
               description={t("web.tasks.taskReview.closesWithReason")}
               detail={
@@ -354,7 +378,7 @@ export function ReviewSheetBody({
                       size={phone ? "phone" : "default"}
                       options={declineResult(t)}
                       written={false}
-                      disabled={pending}
+                      disabled={pending || readOnly}
                       value={declineValue}
                       onValueChange={setDeclineValue}
                     />
@@ -369,7 +393,7 @@ export function ReviewSheetBody({
                         <Input
                           id={duplicateId}
                           required
-                          disabled={pending}
+                          disabled={pending || readOnly}
                           placeholder={t(
                             "web.tasks.taskReview.duplicateKeyPlaceholder",
                           )}
@@ -498,7 +522,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       />
     ),
   };
-  const stale = reviewStale(t, view);
+  const stale = view.readOnly ? undefined : reviewStale(t, view);
   const body = (
     <ReviewSheetBody
       key={`${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`}
@@ -514,6 +538,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       checks={checks}
       stale={stale}
       pending={view.pendingVerdict}
+      readOnly={view.readOnly}
       error={view.decisionError}
       phone={view.phone}
       onSubmit={view.decide}

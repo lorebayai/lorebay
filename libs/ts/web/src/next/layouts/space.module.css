@@ -1,0 +1,16 @@
+.banner {
+  flex: none;
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+@container (inline-size < 480px) {
+  .banner div:has(> .restore) {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+
+  .restore {
+    inline-size: 100%;
+  }
+}

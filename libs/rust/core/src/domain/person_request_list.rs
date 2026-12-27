@@ -8,6 +8,7 @@ use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -22,6 +23,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
+use super::knowledge_diff::proposal_difference;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -32,6 +34,7 @@ use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::space_hold::EffectivePick;
+use super::space_state::HeldRequest;
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{
     TaskVerdict, VerdictRelayContext, readable_duplicates, verdict_from_row,
@@ -61,7 +64,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
-    LibraryState, OperationHandle, RequestAudience, VendorStrength,
+    LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -711,10 +714,11 @@ pub(super) enum RequestProjectionMode<'a> {
 }
 
 impl<'a> RequestProjectionMode<'a> {
+    /// Whose eyes the rows are read with.
     fn reader(self, caller: Option<&'a Caller>) -> Option<&'a Caller> {
         match self {
             Self::AgentSummary(agent) => Some(agent),
-            _ => caller,
+            Self::ActiveAgentSummary | Self::Full | Self::Inbox | Self::Summary => caller,
         }
     }
 }
@@ -748,19 +752,21 @@ pub(super) async fn project_requests_at(
     }
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
-    let rows = computed_requests(rows, &holds, &picks);
-    let rows = rows.as_slice();
+    let rows = &computed_requests(rows, &holds, &picks);
     let reader = mode.reader(caller);
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
+    let (children, versions, differences) =
+        compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
-    let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows, mode).await?;
+    let ((spaces, private), roles, tasks, attached) =
+        projection_context(handle, caller, rows, mode).await?;
     let goals = request_goals(handle, rows).await?;
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
@@ -778,12 +784,14 @@ pub(super) async fn project_requests_at(
         vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
+        differences: &differences,
         duplicates: &duplicates,
         linkable_entries: &linkable_entries,
         assignments: &assignments,
         names: &names,
         roles: &roles,
         spaces: &spaces,
+        private: &private,
         attached: &attached,
         tasks: &tasks,
         goals: &goals,
@@ -859,6 +867,40 @@ async fn project_parents(
             Ok(item)
         })
         .collect()
+}
+
+type ComparedProposals = (
+    Vec<(proposal::Model, Option<entry::Model>)>,
+    Vec<version::Model>,
+    HashMap<Uuid, Vec<String>>,
+);
+
+/// The proposals and versions given, with what each proposal changes in its entry.
+async fn compare_proposals(
+    (children, versions): (
+        Vec<(proposal::Model, Option<entry::Model>)>,
+        Vec<version::Model>,
+    ),
+    limits: SpaceLimits,
+) -> Result<ComparedProposals, PersonRequestError> {
+    if children.is_empty() {
+        return Ok((children, versions, HashMap::new()));
+    }
+    // Comparing long texts takes CPU for longer than an async worker may be held.
+    let compared = spawn_blocking(move || {
+        let differences = children
+            .iter()
+            .filter_map(|(child, entry)| {
+                let compared = (versions.as_slice(), limits);
+                let difference = proposal_difference(child, entry.as_ref()?, compared);
+                Some((child.id, difference))
+            })
+            .collect();
+        (children, versions, differences)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(compared)
 }
 
 type RelayedRequests = (
@@ -1114,6 +1156,8 @@ fn projection_people(
         .collect()
 }
 
+type ReasonFields = (Option<String>, Option<String>, Option<Value>);
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
@@ -1129,12 +1173,14 @@ struct RequestProjection<'a> {
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
+    differences: &'a HashMap<Uuid, Vec<String>>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
+    private: &'a HashSet<Uuid>,
     attached: &'a HashMap<Uuid, Vec<Uuid>>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
     goals: &'a HashMap<Uuid, space_goal::Model>,
@@ -1152,28 +1198,34 @@ impl RequestProjection<'_> {
     fn effective_reason(
         &self,
         row: &space_person_request::Model,
-    ) -> Result<Option<String>, PersonRequestError> {
-        if row.reason.is_some()
+    ) -> Result<ReasonFields, PersonRequestError> {
+        let reason = if row.reason.is_some()
             || row.reason_code.is_some()
             || row.take_option_id.is_none()
             || row.status != "withdrawn"
             || row.cause.as_deref() != Some("not_me")
         {
-            return Ok(StoredReason::request(row)
-                .map(|reason| reason.message(&self.settings.catalogs).english()));
-        }
-        let holder = row
-            .decided_by
-            .ok_or_else(|| anyhow::anyhow!("Offer withdrawal is missing its decider"))?;
-        let name = person_name(self.names, holder)?;
-        Ok(Some(
-            message!(
-                messages,
-                "core-offer-reason-not-me",
-                name = MessageValue::Text(name)
-            )
-            .english(),
-        ))
+            StoredReason::request(row)
+        } else {
+            let holder = row
+                .decided_by
+                .ok_or_else(|| anyhow::anyhow!("Offer withdrawal is missing its decider"))?;
+            let name = person_name(self.names, holder)?;
+            Some(StoredReason::coded(
+                "request_withdrawn.not_me",
+                message!(
+                    messages,
+                    "request-withdrawn-not-me",
+                    name = MessageValue::Text(name)
+                ),
+            ))
+        };
+        let (_, code, values) = reason
+            .as_ref()
+            .map(StoredReason::columns)
+            .unwrap_or_default();
+        let words = reason.map(|reason| reason.message(&self.settings.catalogs).english());
+        Ok((words, code, values))
     }
 
     fn parent(
@@ -1184,11 +1236,12 @@ impl RequestProjection<'_> {
         let history = self.history(row)?;
         let admission = self.join_admission(row);
         let may_decide = self.may_decide_join(admission.as_ref());
+        let (reason, reason_code, reason_values) = self.effective_reason(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
-            reason: self.effective_reason(row)?,
-            reason_code: row.reason_code.clone(),
-            reason_values: row.reason_values.clone(),
+            reason,
+            reason_code,
+            reason_values,
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,
@@ -1207,9 +1260,7 @@ impl RequestProjection<'_> {
             space: self.space_identity(row.space_id)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
-            due: row
-                .if_no_answer_at
-                .map(|at| ApiTime(at.with_timezone(&Utc))),
+            due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
             acknowledged: None,
             hand_offs: hand_offs(&history),
             held_space_detail: self.held_space_detail(row),
@@ -1286,9 +1337,14 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> impl Iterator<Item = (Uuid, &crate::SpaceHold)> {
+        let passing = row.space_id.filter(|id| {
+            HeldRequest::of_row(self.settings, row)
+                .is_some_and(|request| request.passes(self.private.contains(id)))
+        });
         row.space_id
             .into_iter()
             .chain(self.attached.get(&row.id).into_iter().flatten().copied())
+            .filter(move |id| Some(*id) != passing)
             .filter_map(|id| Some((id, self.spaces.get(&id)?.hold.as_ref()?)))
     }
 
@@ -2301,11 +2357,11 @@ impl RequestProjection<'_> {
                         key: format_key(KeyKind::Knowledge, entry.number),
                         short_link: self.entry_short_link(entry),
                     },
-                    difference: super::knowledge_diff::proposal_difference(
-                        child,
-                        entry,
-                        self.versions,
-                    ),
+                    difference: self
+                        .differences
+                        .get(&child.id)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Proposal difference is missing"))?,
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
@@ -2467,7 +2523,7 @@ fn request_cursor(
 }
 
 type ProjectionContext = (
-    HashMap<Uuid, SpaceIdentity>,
+    (HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>),
     HashMap<Uuid, Option<SpaceRole>>,
     HashMap<Uuid, space_task::Model>,
     HashMap<Uuid, Vec<Uuid>>,
@@ -2526,7 +2582,7 @@ async fn projection_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let spaces = load_projection_spaces(handle, caller, rows, &space_ids, mode).await?;
+    let (spaces, private) = load_projection_spaces(handle, caller, rows, &space_ids, mode).await?;
     let roles = match caller {
         Some(caller)
             if !caller.is_agent()
@@ -2539,7 +2595,7 @@ async fn projection_context(
         _ => space_ids.iter().map(|id| (*id, None)).collect(),
     };
     let tasks = request_tasks(handle, rows).await?;
-    Ok((spaces, roles, tasks, attached))
+    Ok(((spaces, private), roles, tasks, attached))
 }
 
 async fn load_projection_spaces(
@@ -2548,9 +2604,9 @@ async fn load_projection_spaces(
     rows: &[space_person_request::Model],
     space_ids: &[Uuid],
     mode: RequestProjectionMode<'_>,
-) -> Result<HashMap<Uuid, SpaceIdentity>, PersonRequestError> {
+) -> Result<(HashMap<Uuid, SpaceIdentity>, HashSet<Uuid>), PersonRequestError> {
     let Some(row) = rows.first() else {
-        return Ok(HashMap::new());
+        return Ok(Default::default());
     };
     let repo = SpaceRepository::builder()
         .connection(handle.transaction())
@@ -2558,7 +2614,7 @@ async fn load_projection_spaces(
     let tenant = row.tenant_id.to_string();
     if matches!(mode, RequestProjectionMode::ActiveAgentSummary) {
         let Some(agent) = caller.and_then(|c| c.agent.as_ref().map(|a| (c, a))) else {
-            return Ok(HashMap::new());
+            return Ok(Default::default());
         };
         let pair = (
             require_stored_id(agent.0.person_id())?,
@@ -2568,13 +2624,13 @@ async fn load_projection_spaces(
             .identities_for_active_agent(&tenant, space_ids, pair, handle.catalogs())
             .await?);
     }
-    let spaces = repo
-        .identities(&tenant, space_ids, handle.catalogs())
+    let (spaces, private) = repo
+        .identities_with_private(&tenant, space_ids, handle.catalogs())
         .await?;
     if spaces.len() != space_ids.len() {
         return Err(anyhow::anyhow!("Space has no current identity").into());
     }
-    Ok(spaces)
+    Ok((spaces, private))
 }
 
 async fn space_roles(

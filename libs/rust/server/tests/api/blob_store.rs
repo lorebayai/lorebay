@@ -151,7 +151,7 @@ async fn write_orphan_and_purged(
     config: &ServerConfig,
     blobs: &Path,
 ) -> (Arc<dyn BlobStore>, Location, Location) {
-    let store = default_blob_store(&config.storage, StorageSettings::default().storage_timeout)
+    let store = default_blob_store(&config.storage, &StorageSettings::default())
         .await
         .unwrap();
     let root = Root::new(&config.storage.root).unwrap();
@@ -198,12 +198,9 @@ async fn server_starts_and_refuses_store_calls_when_static_s3_key_is_incomplete(
             .await
             .unwrap();
         assert_eq!(errors.load(Ordering::SeqCst), 1);
-        let store = default_blob_store(
-            &fixture.config.storage,
-            StorageSettings::default().storage_timeout,
-        )
-        .await
-        .unwrap();
+        let store = default_blob_store(&fixture.config.storage, &StorageSettings::default())
+            .await
+            .unwrap();
         assert!(store.capabilities().erasure_journal.is_none());
         for call in [
             store.create("lorebay/refused", Bytes::from_static(b"x")),
@@ -430,12 +427,9 @@ async fn server_reapplies_erasure_journal_at_start() {
             .unwrap(),
     );
     let database = connect_fixture_database(&fixture).await;
-    let store = default_blob_store(
-        &fixture.config.storage,
-        StorageSettings::default().storage_timeout,
-    )
-    .await
-    .unwrap();
+    let store = default_blob_store(&fixture.config.storage, &StorageSettings::default())
+        .await
+        .unwrap();
     let scope = Scope::builder()
         .kind(ScopeKind::Tenant)
         .id(Uuid::now_v7())

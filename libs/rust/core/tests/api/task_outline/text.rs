@@ -51,6 +51,7 @@ async fn save_checkpoint(
     body: Option<&str>,
 ) {
     let checkpoint = NewCheckpoint {
+        spend: None,
         headline: CheckpointHeadline::try_from(headline.to_owned()).unwrap(),
         body: body.map(|b| CheckpointBody::try_from(b.to_owned()).unwrap()),
         steps: None,
@@ -1275,6 +1276,7 @@ async fn assert_checkpoint_result_resets_part1(fixture: &Fixture) {
     )
     .unwrap();
     let checkpoint = NewCheckpoint {
+        spend: None,
         headline: CheckpointHeadline::try_from("With result".to_owned()).unwrap(),
         body: None,
         steps: None,
