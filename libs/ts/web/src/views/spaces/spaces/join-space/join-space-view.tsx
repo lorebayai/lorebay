@@ -1,4 +1,6 @@
 import { Button } from "@lorebay/ui/button";
+import { FocusedPage } from "@lorebay/ui/focused-page";
+import { Logo } from "@lorebay/ui/logo";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   PeopleFacts,
@@ -14,6 +16,7 @@ export type JoinSpaceViewProps = {
   space: DirectorySpace;
   /** Reached by an address under the space, such as a task's. */
   linked?: boolean;
+  frame?: "shell" | "standalone";
   outcome?: WriteOutcome;
   phone?: boolean;
   onJoin: () => void;
@@ -22,11 +25,55 @@ export type JoinSpaceViewProps = {
 export function JoinSpaceView({
   space,
   linked = false,
+  frame = "shell",
   outcome,
   phone = false,
   onJoin,
 }: JoinSpaceViewProps) {
   const t = useTranslations();
+  const action = (
+    <Button
+      variant="primary"
+      size={phone ? "touch" : "lg"}
+      className={frame === "standalone" && phone ? css.buttonPhone : css.button}
+      loading={outcome?.kind === "pending"}
+      aria-label={t("web.spaces.joinSpace.joinLabel", {
+        name: `\u2068${space.name}\u2069`,
+      })}
+      onClick={onJoin}
+    >
+      {t("web.spaces.joinSpace.join")}
+    </Button>
+  );
+  if (frame === "standalone") {
+    return (
+      <FocusedPage
+        fullScreen
+        brand={<Logo />}
+        trust={<SpaceTile space={space} large />}
+        title={<h1 dir="auto">{space.name}</h1>}
+        description={
+          <div className={css.meta}>
+            {space.about && (
+              <p className={css.about} dir="auto">
+                {space.about}
+              </p>
+            )}
+            <PeopleFacts space={space} className={css.facts} />
+          </div>
+        }
+      >
+        <div className={css.standaloneBody}>
+          <FrameOfflineNotice />
+          {linked && (
+            <p className={css.offer}>{t("web.spaces.joinSpace.offer")}</p>
+          )}
+          {action}
+          <OutcomeLine className={css.outcome} outcome={outcome} />
+        </div>
+      </FocusedPage>
+    );
+  }
   return (
     <div className={css.join}>
       <SpaceTile space={space} large />
@@ -39,18 +86,7 @@ export function JoinSpaceView({
       )}
       <PeopleFacts space={space} className={css.facts} />
       {linked && <p className={css.offer}>{t("web.spaces.joinSpace.offer")}</p>}
-      <Button
-        variant="primary"
-        size={phone ? "touch" : "lg"}
-        className={css.button}
-        loading={outcome?.kind === "pending"}
-        aria-label={t("web.spaces.joinSpace.joinLabel", {
-          name: `\u2068${space.name}\u2069`,
-        })}
-        onClick={onJoin}
-      >
-        {t("web.spaces.joinSpace.join")}
-      </Button>
+      {action}
       <OutcomeLine className={css.outcome} outcome={outcome} />
     </div>
   );
