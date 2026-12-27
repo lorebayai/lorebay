@@ -191,7 +191,9 @@ function TwoTabs({
   const t = useTranslations();
   const sections = [
     ...(children ? (["result"] as const) : []),
-    ...(withFiles && view.files.length ? (["files"] as const) : []),
+    ...(withFiles && (view.files.length || view.adding !== undefined)
+      ? (["files"] as const)
+      : []),
     "details" as const,
   ];
   const [fallback = "details"] = sections;
@@ -698,6 +700,10 @@ export function NowView({
     <TwoTabs
       view={view}
       first={t("web.tasks.taskPage.nowTab")}
+      withFiles={
+        view.adding !== undefined ||
+        view.files.some(({ addedBy }) => addedBy !== undefined)
+      }
       details={
         <>
           {content.brief && (

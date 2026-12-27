@@ -102,12 +102,14 @@ import {
   servedScenes,
 } from "./task-served";
 import { useServedCancel, useServedOutline } from "./task-served-session";
+import type { TaskFileAdding } from "../views/spaces/tasks/task-page/add-file";
 import styles from "./task-story.module.css";
 
 interface TaskStoryProps {
   state: string;
   phone?: boolean;
   draftAddress?: string;
+  adding?: TaskFileAdding;
 }
 
 const responseDelay = 10_000;
@@ -317,11 +319,16 @@ function useViewportPhone() {
   );
 }
 
-export function TaskStory({ state, phone, draftAddress }: TaskStoryProps) {
+export function TaskStory({
+  state,
+  phone,
+  draftAddress,
+  adding,
+}: TaskStoryProps) {
   return (
     <TaskScenario
       key={`${state}-${String(phone)}`}
-      {...{ state, phone, draftAddress }}
+      {...{ state, phone, draftAddress, adding }}
     />
   );
 }
@@ -330,6 +337,7 @@ function TaskScenario({
   state,
   phone: forcedPhone,
   draftAddress,
+  adding,
 }: TaskStoryProps) {
   const viewportPhone = useViewportPhone();
   const phone = forcedPhone ?? viewportPhone;
@@ -366,7 +374,15 @@ function TaskScenario({
       <TaskState
         key={active}
         state={active}
-        {...{ phone, started, shortcuts, setShortcuts, navigate, draftAddress }}
+        {...{
+          phone,
+          started,
+          shortcuts,
+          setShortcuts,
+          navigate,
+          draftAddress,
+          adding,
+        }}
         onCloseFocus={() => {
           setFocusedOpen(false);
         }}
@@ -622,9 +638,11 @@ function TaskState({
   navigate,
   onCloseFocus,
   record,
+  adding,
 }: {
   state: string;
   draftAddress?: string;
+  adding?: TaskFileAdding;
   phone: boolean;
 
   started: readonly string[];
@@ -1173,6 +1191,7 @@ function TaskState({
     <TaskPageView
       {...sample}
       files={taskFiles}
+      adding={adding}
       taskId={scene.id}
       taskKey={scene.key}
       namespace={world.org.slug}

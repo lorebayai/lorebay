@@ -513,6 +513,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   folders: readonly (string | KnowledgeFolderOption)[];
   creating: boolean;
   canSetReviewDate: boolean;
+  canAttach?: boolean;
   canMarkRule?: boolean;
   namesFolder?: boolean;
   impact: ReturnType<typeof ruleImpact>;
@@ -545,6 +546,7 @@ export function EntryEditorPage({
   folders,
   creating,
   canSetReviewDate,
+  canAttach,
   canMarkRule = true,
   namesFolder,
   impact,
@@ -587,7 +589,7 @@ export function EntryEditorPage({
       availableFolders={folders}
       folderOf={folderOf}
       phone={phone}
-      canAttach={isReleased("web_uploads", navigation.released)}
+      canAttach={canAttach ?? isReleased("web_uploads", navigation.released)}
       impact={impact}
       blocked={blocked}
       creating={creating}

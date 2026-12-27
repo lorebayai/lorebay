@@ -49,6 +49,7 @@ import {
   canActInSpace,
   canCancelTask,
   canFileTask,
+  canWriteInSpace,
   projectTask,
   waitingHoldEntry,
   type InitialHold,
@@ -67,6 +68,7 @@ import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
+import { useTaskUploads } from "./use-task-uploads";
 import { usePhone } from "./use-phone";
 import { useReadOnReturn } from "./use-read-on-return";
 import { taskOfferFact } from "./task-offer";
@@ -121,6 +123,7 @@ function applyVerdictOverride(
 export function TaskClient({
   layout,
   namespaceId,
+  accountId,
   scene,
   webBase,
   reader,
@@ -138,6 +141,7 @@ export function TaskClient({
 }: {
   layout: "page" | "panel";
   namespaceId: string;
+  accountId?: string;
   scene: SceneNavigation;
   webBase: string;
   reader: string | undefined;
@@ -243,6 +247,7 @@ export function TaskClient({
   const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
   const {
     version,
+    isCurrentVersion,
     selectedChoice,
     resultChoices,
     selectedRow,
@@ -292,6 +297,29 @@ export function TaskClient({
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const canAdd =
+    Boolean(accountId) &&
+    onScreen &&
+    writable &&
+    canWriteInSpace(space) &&
+    isCurrentVersion &&
+    task.state !== "failed" &&
+    task.state !== "canceled" &&
+    isReleased("web", scene.navigation.released) &&
+    isReleased("web_uploads", scene.navigation.released) &&
+    isReleased("uploads", scene.navigation.released) &&
+    isReleased("space_pages", scene.navigation.released);
+  const uploads = useTaskUploads({
+    webBase,
+    namespaceId,
+    spaceId: scene.spaceId,
+    taskId: task.task_id,
+    accountId,
+    canAdd,
+    onScreen,
+    onRefresh: refresh,
+  });
   const offer = useTaskOffer(source, refresh);
   const allowCheck =
     writable &&
@@ -479,6 +507,42 @@ export function TaskClient({
     placedNotes: read?.placed,
     documents: read?.documents,
   });
+  const visibleFileIds = new Set(
+    projected.files
+      .filter(
+        ({ group, addedBy }) =>
+          group === "support" &&
+          (projected.scene.kind !== "delivered" &&
+          projected.scene.kind !== "result"
+            ? true
+            : addedBy !== undefined),
+      )
+      .slice(0, 5)
+      .map(({ id }) => id),
+  );
+  const uploadRows = uploads.rows.filter(
+    (row) =>
+      !(row.phase === "sent" && row.fileId && visibleFileIds.has(row.fileId)),
+  );
+  const adding =
+    canAdd || uploadRows.length > 0
+      ? {
+          onChoose: canAdd
+            ? () => {
+                fileInputRef.current?.click();
+              }
+            : undefined,
+          onDrop: canAdd
+            ? (files: File[]) => {
+                uploads.add(files);
+              }
+            : undefined,
+          rows: uploadRows,
+          onRetry: canAdd ? uploads.retry : undefined,
+          onDismiss: uploads.dismiss,
+          onRefresh: refresh,
+        }
+      : undefined;
   const review = useTaskReview(
     source,
     allowCheck,
@@ -728,9 +792,25 @@ export function TaskClient({
           )}
         </>
       )}
+      {canAdd && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            const picked = event.currentTarget.files
+              ? Array.from(event.currentTarget.files)
+              : [];
+            event.currentTarget.value = "";
+            if (picked.length) uploads.add(picked);
+          }}
+        />
+      )}
       <TaskPageView
         {...scene}
         {...projected}
+        adding={adding}
         navigation={navigation}
         webBase={webBase}
         taskId={task.task_id}

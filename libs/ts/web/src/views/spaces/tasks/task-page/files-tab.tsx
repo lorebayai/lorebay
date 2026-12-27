@@ -3,10 +3,23 @@
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { FileDrop } from "@lorebay/ui/file-upload";
 import { FileListRow } from "@lorebay/ui/file-list-row";
 import { formats } from "@lorebay/ui/format";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  AddFileDropArea,
+  AddFileHeaderRow,
+  UploadRows,
+  type TaskFileAdding,
+} from "./add-file";
 import { fileDownload } from "./file-download";
 import {
   fileMarkLabel,
@@ -209,6 +222,9 @@ export interface FilesTabProps {
   onNavigate?: (href: string) => void;
   phone: boolean;
   sceneStatus?: TaskStatus;
+  adding?: TaskFileAdding;
+  heading?: ReactNode;
+  emptyBox?: boolean;
 }
 
 export function FilesTab({
@@ -222,6 +238,9 @@ export function FilesTab({
   onNavigate,
   phone,
   sceneStatus,
+  adding,
+  heading,
+  emptyBox = true,
 }: FilesTabProps) {
   const t = useTranslations();
   const surface = useRef<HTMLDivElement>(null);
@@ -298,26 +317,47 @@ export function FilesTab({
         />
       )}
       <div hidden={Boolean(file)}>
-        {!files.length ? (
-          <p className={css.empty}>{t("web.tasks.taskPage.filesEmpty")}</p>
-        ) : (
-          <div className={css.list}>
-            {groupIds.map((groupId) => (
-              <Group
-                key={groupId}
-                groupId={groupId}
-                files={files.filter((candidate) => candidate.group === groupId)}
-                phone={phone}
-                sceneStatus={sceneStatus}
-                openable={openable}
-                onOpen={(next) => {
-                  origin.current = next.id;
-                  open(next);
-                }}
-              />
-            ))}
-          </div>
-        )}
+        <FileDrop
+          disabled={!adding?.onDrop}
+          onDrop={(dropped) => {
+            adding?.onDrop?.(dropped);
+          }}
+        >
+          <AddFileHeaderRow
+            heading={heading}
+            phone={phone}
+            onChoose={adding?.onChoose}
+          />
+          {adding && <UploadRows adding={adding} phone={phone} />}
+          {!files.length ? (
+            adding?.rows.length ? null : adding?.onChoose &&
+              !phone &&
+              emptyBox ? (
+              <AddFileDropArea onChoose={adding.onChoose} />
+            ) : adding?.onChoose ? null : (
+              <p className={css.empty}>{t("web.tasks.taskPage.filesEmpty")}</p>
+            )
+          ) : (
+            <div className={css.list}>
+              {groupIds.map((groupId) => (
+                <Group
+                  key={groupId}
+                  groupId={groupId}
+                  files={files.filter(
+                    (candidate) => candidate.group === groupId,
+                  )}
+                  phone={phone}
+                  sceneStatus={sceneStatus}
+                  openable={openable}
+                  onOpen={(next) => {
+                    origin.current = next.id;
+                    open(next);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </FileDrop>
       </div>
     </div>
   );

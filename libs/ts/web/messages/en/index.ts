@@ -29,6 +29,7 @@ import spaceOverview from "./space-overview.json";
 import spaces from "./spaces.json";
 import stepUp from "./step-up.json";
 import taskBoard from "./task-board.json";
+import taskFiles from "./task-files.json";
 import taskOffer from "./task-offer.json";
 import tasks from "./tasks.json";
 
@@ -64,6 +65,7 @@ export default {
   spaces,
   stepUp,
   taskBoard,
+  taskFiles,
   taskOffer,
   tasks,
 };

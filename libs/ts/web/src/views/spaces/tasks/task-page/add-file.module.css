@@ -1,0 +1,57 @@
+.headerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-sm);
+}
+
+.heading {
+  margin: 0;
+  font: var(--type-label-md);
+  color: var(--color-on-surface);
+}
+
+.rows {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  margin: 0 0 var(--space-md);
+  padding: 0;
+  list-style: none;
+}
+
+.emptyDrop {
+  display: grid;
+  min-inline-size: 0;
+  border: 1px dashed var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.emptyDropButton {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  min-block-size: 7rem;
+  padding: var(--space-lg);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .emptyDropButton:hover {
+    color: var(--color-on-surface);
+    background: var(--color-surface-hover);
+  }
+}
+
+.emptyDropButton:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
