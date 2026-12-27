@@ -44,8 +44,6 @@ type WaitingRequest = TaskDetail["waiting_requests"][number];
 export interface TaskSpaceAccess {
   closed?: WritesClosed;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
-  state?: string;
-  held?: boolean;
 }
 
 /** When the page was read, and the locale and zone it draws dates in. */
@@ -62,10 +60,6 @@ export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
 
 export function canActInSpace({ role, closed }: TaskSpaceAccess) {
   return !closed && Boolean(role) && role !== "viewer";
-}
-
-export function canWriteInSpace(space: TaskSpaceAccess) {
-  return canActInSpace(space) && space.state !== "archived" && !space.held;
 }
 
 function isAbandoned({ state, flags }: TaskDetail) {

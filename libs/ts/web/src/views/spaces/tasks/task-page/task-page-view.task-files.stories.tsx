@@ -200,12 +200,12 @@ export const AddFileWorkingTaskPhone: Story = {
 
 export const AddFileViewer: Story = {
   name: "Add a file · Viewer",
-  args: { state: "files-review" },
+  args: { state: "viewer-result" },
 };
 
 export const AddFileViewerPhone: Story = {
   name: "Add a file · Viewer on a phone",
-  args: { state: "files-review", phone: true },
+  args: { state: "viewer-result", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

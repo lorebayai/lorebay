@@ -345,7 +345,7 @@ export async function TaskRoute({
         }}
         webBase={host.bases.web}
         reader={namespace.person_id}
-        space={{ role: space.role, state: space.state, held: space.held, closed }}
+        space={{ role: space.role, closed }}
         first={{
           ...task,
           files: [],

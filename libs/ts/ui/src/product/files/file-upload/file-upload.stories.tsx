@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fileUploadExamples } from "../../story-data/file-upload-examples";
 import { FileDrop, FileUploadRow } from "./file-upload";
 
 const noop = () => {};
@@ -7,13 +8,7 @@ const meta = {
   title: "Product/Files/File upload",
   component: FileUploadRow,
   args: {
-    name: "launch-venue-floorplan.jpg",
-    size: 2_400_000,
-    phase: "sending",
-    received: 0,
-    indeterminate: true,
-    progressLabel: "Sending \u2068launch-venue-floorplan.jpg\u2069",
-    dismissLabel: "Dismiss",
+    ...fileUploadExamples.singlePart,
     onDismiss: noop,
   },
   render: (args) => (
@@ -28,55 +23,52 @@ type Story = StoryObj<typeof meta>;
 
 export const SendingSinglePart: Story = {
   name: "Sending (one part)",
+  tags: ["rtl"],
 };
 
 export const SendingMultiPart: Story = {
   name: "Sending (progress)",
   args: {
-    name: "signed-catering-quote.pdf",
-    size: 14_680_064,
-    received: 10_485_760,
-    indeterminate: false,
-    progressLabel: "Sending \u2068signed-catering-quote.pdf\u2069",
+    ...fileUploadExamples.multiPart,
+  },
+};
+
+export const Queued: Story = {
+  name: "Queued",
+  args: {
+    ...fileUploadExamples.queued,
   },
 };
 
 export const Refused: Story = {
   name: "Refused",
   args: {
-    name: "launch-config-notes.txt",
-    size: 4_820,
-    phase: "refused",
-    indeterminate: false,
-    message:
-      "staging-config-notes.txt holds a secret on line 14; remove it and store again.",
+    ...fileUploadExamples.refused,
   },
 };
 
 export const Failed: Story = {
   name: "Failed",
   args: {
-    name: "signed-catering-quote.pdf",
-    size: 14_680_064,
-    received: 5_242_880,
-    phase: "failed",
-    indeterminate: false,
-    message:
-      "Couldn’t send \u2068signed-catering-quote.pdf\u2069. Check your connection.",
+    ...fileUploadExamples.failed,
     onRetry: noop,
   },
+};
+
+export const FailedPhone: Story = {
+  name: "Failed on a phone",
+  args: {
+    ...fileUploadExamples.failed,
+    phone: true,
+    onRetry: noop,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const Sent: Story = {
   name: "Sent",
   args: {
-    name: "launch-venue-floorplan-2.jpg",
-    size: 2_400_000,
-    received: 2_400_000,
-    phase: "sent",
-    indeterminate: false,
-    statusLabel: "Added as \u2068launch-venue-floorplan-2.jpg\u2069.",
-    refreshLabel: "Refresh",
+    ...fileUploadExamples.sent,
     onRefresh: noop,
   },
 };
@@ -86,6 +78,15 @@ export const DropSurface: Story = {
   render: () => (
     <FileDrop onDrop={noop}>
       <div style={{ padding: 24 }}>Drop a file here</div>
+    </FileDrop>
+  ),
+};
+
+export const DropDisabled: Story = {
+  name: "Drop disabled",
+  render: () => (
+    <FileDrop disabled onDrop={noop}>
+      <div style={{ padding: 24 }}>Drop disabled</div>
     </FileDrop>
   ),
 };

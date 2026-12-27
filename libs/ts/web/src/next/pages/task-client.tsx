@@ -49,7 +49,6 @@ import {
   canActInSpace,
   canCancelTask,
   canFileTask,
-  canWriteInSpace,
   projectTask,
   waitingHoldEntry,
   type InitialHold,
@@ -302,8 +301,7 @@ export function TaskClient({
   const canAdd =
     layout === "page" &&
     Boolean(accountId) &&
-    writable &&
-    canWriteInSpace(space) &&
+    canAct &&
     isCurrentVersion &&
     task.state !== "failed" &&
     task.state !== "canceled" &&
@@ -515,15 +513,15 @@ export function TaskClient({
   const visibleFileIds = new Set(projected.files.map(({ id }) => id));
   const retireUploads = uploads.retire;
   useEffect(() => {
-    if (!isCurrentVersion || !fileData?.files.length) return;
+    if (!fileData?.files.length) return;
     retireUploads(new Set(fileData.files.map(({ id }) => id)));
-  }, [isCurrentVersion, fileData, retireUploads, uploads.rows]);
+  }, [fileData, retireUploads, uploads.rows]);
   const uploadRows = uploads.rows.filter(
     (row) =>
       !(row.phase === "sent" && row.fileId && visibleFileIds.has(row.fileId)),
   );
   const adding =
-    canAdd || uploadRows.length > 0
+    isCurrentVersion && (canAdd || uploadRows.length > 0)
       ? {
           onChoose: canAdd
             ? () => {

@@ -11,8 +11,8 @@
 .dropInner {
   min-inline-size: 0;
   border-radius: var(--radius-md);
-  outline: 2px dashed transparent;
-  outline-offset: -2px;
+  outline: var(--space-3xs) dashed transparent;
+  outline-offset: calc(-1 * var(--space-3xs));
   transition:
     outline-color var(--duration-button-hover) var(--easing-button-hover),
     background-color var(--duration-button-hover) var(--easing-button-hover);
