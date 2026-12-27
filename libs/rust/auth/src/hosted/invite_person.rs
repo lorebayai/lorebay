@@ -72,16 +72,22 @@ where
     }
     let outside = provision().await?;
     let result = async {
-        let key = address_key(&state.identity.hash_key, &invitation.email);
-        sign_up_discard::discard(state, Some(&key), None, None).await?;
         let result = invite_write(state, &invitation, Some(outside.clone())).await;
         if matches!(
             &result,
             Err(InviteOrgPersonError::Inbound(InboundError::Internal(error)))
                 if address_conflict(error)
         ) {
+            let key = address_key(&state.identity.hash_key, &invitation.email);
             sign_up_discard::discard(state, Some(&key), None, None).await?;
-            return invite_write(state, &invitation, Some(outside.clone())).await;
+            return match invite_write(state, &invitation, Some(outside.clone())).await {
+                Err(InviteOrgPersonError::Inbound(InboundError::Internal(error)))
+                    if address_conflict(&error) =>
+                {
+                    Err(InboundError::EmailUnavailable.into())
+                }
+                result => result,
+            };
         }
         result
     }

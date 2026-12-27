@@ -9,6 +9,7 @@ mod conformance;
 mod fresh_sign_in;
 mod helpers;
 mod host_reads;
+mod invite_person;
 mod named_agents;
 mod notification_reads;
 mod org_creation;
