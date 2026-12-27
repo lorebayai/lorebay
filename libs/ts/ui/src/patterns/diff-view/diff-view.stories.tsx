@@ -446,6 +446,43 @@ export const AddedFence: Story = {
   },
 };
 
+export const TableSpacing: Story = {
+  ...reviewBody(reviewTextExamples.table, reviewTextExamples.paddedTable),
+  play: async ({ canvas }) => {
+    const source = canvas.getByRole("region", { name: "Markdown source" });
+    await expect(source.querySelector("ins")).toBeVisible();
+    await expect(canvas.queryByRole("table")).toBeNull();
+  },
+};
+
+export const EscapedPipeTable: Story = {
+  ...reviewBody(
+    reviewTextExamples.escapedPipe,
+    reviewTextExamples.escapedPipe.replace("Combine", "Join"),
+  ),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("region", { name: "Markdown source" }),
+    ).toHaveTextContent("a \\| b");
+    await expect(canvas.queryByRole("table")).toBeNull();
+  },
+};
+
+export const HiddenJoiner: Story = {
+  ...reviewBody(
+    `${reviewTextExamples.joined}\n\npaypal`,
+    `${reviewTextExamples.joined}\n\n${reviewTextExamples.joiner}`,
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvasElement.querySelector("ins")).toHaveTextContent(
+      "pay[U+200C]pal",
+    );
+    await expect(canvas.getByText(/💻/u, { selector: "p" }).textContent).toBe(
+      reviewTextExamples.joined,
+    );
+  },
+};
+
 export const RightToLeftSource: Story = {
   ...reviewBody("", reviewTextExamples.reference),
   globals: { direction: "rtl" },
@@ -453,10 +490,14 @@ export const RightToLeftSource: Story = {
     const code = canvas.getByRole("region", {
       name: "Markdown source",
     }).firstElementChild;
-    await expect(code && getComputedStyle(code).unicodeBidi).toBe(
+    await expect(code && getComputedStyle(code).unicodeBidi).not.toBe(
       "isolate-override",
     );
-    await expect(code).toHaveTextContent(reviewAddresses.reference);
+    const address = code?.querySelector('ins bdi[dir="ltr"]');
+    await expect(address && getComputedStyle(address).unicodeBidi).toBe(
+      "isolate-override",
+    );
+    await expect(address).toHaveTextContent(reviewAddresses.reference);
   },
 };
 

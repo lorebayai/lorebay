@@ -112,6 +112,12 @@ export const reviewTextExamples = {
   codeBefore: "```python\nrefund = pending\n```",
   codeAfter: "```python\nrefund = posted\u200E\n``` keep backups",
   order: `#${"4821".repeat(20)}`,
+  table: "|Item|Window|\n|---|---|\n|Refund|30 days|",
+  paddedTable: "|Item|Window|\n|---|---|\n| Refund | 30 days |",
+  escapedPipe: "| Flags | Meaning |\n|---|---|\n| `a \\| b` | Combine flags |",
+  // An emoji joiner, a Persian non-joiner and a no-break space, all part of ordinary writing.
+  joined: "👩\u200D💻 می\u200Cشود 30\u00A0€",
+  joiner: "pay\u200Cpal",
 };
 
 const pendingTable = [
