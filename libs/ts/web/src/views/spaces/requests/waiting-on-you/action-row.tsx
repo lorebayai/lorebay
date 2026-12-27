@@ -22,10 +22,13 @@ export type SplitDecisionLayout = (parts: {
 
 interface ActionRowProps extends DialogPlacement {
   ref?: Ref<HTMLElement | null>;
+  /** A caller's own row, drawn in place of the shared one. */
   className?: string;
+  /** A short landscape bar, whose buttons share one row however narrow. */
+  compact?: boolean;
+  /** Holds the row at the foot of its scroll area. */
+  sticky?: boolean;
   children: ReactNode;
-  "data-stacked"?: true;
-  "data-fill"?: true;
 }
 
 export function ActionRow({
@@ -33,9 +36,10 @@ export function ActionRow({
   dialogShell,
   dialogCancel,
   ref,
-  className = css.actions,
+  className,
+  compact,
+  sticky,
   children,
-  ...layout
 }: ActionRowProps) {
   const box = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLSpanElement>(null);
@@ -66,9 +70,22 @@ export function ActionRow({
         {dialogCancel}
       </DialogFooter>
     );
+  if (className)
+    return (
+      <div className={className} ref={box}>
+        {children}
+      </div>
+    );
   return (
-    <div className={className} ref={box} {...layout}>
-      {children}
+    <div className={css.row} data-sticky={sticky || undefined}>
+      <DialogFooter
+        ref={box}
+        className={css.fill}
+        data-compact={compact || undefined}
+        data-ends-as-dialog=""
+      >
+        {children}
+      </DialogFooter>
     </div>
   );
 }

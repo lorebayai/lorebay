@@ -785,8 +785,8 @@ here.
   a narrow notice action with its text. Put danger buttons inside the
   dialog that confirms the action.
 - **Answer options.** Use inline buttons in compact request rows. In an answer
-  card, stack options in one block at least 400px wide on desktop and full
-  width on a phone. The Goal sheet uses 48px options in portrait and a
+  card, stack options and the written answer across the card's width, on
+  desktop and on a phone. The Goal sheet uses 48px options in portrait and a
   compact answer row in short landscape. Put the asker's recommended option
   first and fill it.
   End that row with the asker's tile and “Quill recommends,” wrapping the
@@ -804,14 +804,20 @@ here.
   the kind, wait, exact words, asker and target. Keep actions in the selected
   request's pane, with Undo on the row during a take-back.
 - **Inbox.** Place the list beside the selected request's pane and use a
-  full-screen view on a phone. Keep its header, exact words, evidence and
-  actions together. Show the outcome in place of the actions once resolved.
+  full-screen view on a phone. The pane's card is the sheet: it holds no
+  second card or tinted box, what changes is the colored band, facts are
+  sheet rows, and answers and actions take its width, as
+  [FocusedPage](#components) says. It has no Back or wordmark. Keep its
+  header, exact words, evidence and actions together, with the closing line
+  centered last. Show the outcome in place of the actions once resolved.
   Stack phone actions at full width with targets at least 48px tall.
   Verb counts use distinct ticks with labels in ink.
 - **Own-agent Approvals.** Own-agent Approvals show the agent's wanted act,
   the full recipient set once, the destination and role, and its cost line
-  in the same decision block on the card, in Inbox and on step-up. A phone
-  pins the actions in a full-width stack below the scrolling facts.
+  as sheet rows on the card, in Inbox and on step-up, with the two decisions
+  across the width below them. In Inbox a phone pins the actions in a
+  full-width stack below the scrolling facts. The step-up page is a
+  FocusedPage sheet and puts them at its foot.
 - **Inbox All.** Use the same list and pane. Put the actor and kind mark,
   subject, space, state and time in the same places on every row. Use a
   fixed gutter for the unread dot and keep Mark as read or unread in the
@@ -2024,16 +2030,16 @@ here.
   lone action takes all of it. A dialog stacks them, main action first, when
   a label is wider than its half, below `breakpoint-sm` and in its sheet
   form. Three or more actions, or a tool beside them, keep their own row.
-  Decision blocks and inline editors in a page align their actions to the
-  content's start edge, main action first. They include a request in chat,
-  in the Inbox or in a record pane, and a settings row's field editor. A
-  page opened to approve with a fresh sign-in ends like a dialog instead,
-  as [FocusedPage](#components) says; where its actions stack, the main one
-  comes first. A decision block under 480px wide, as in a page's side column,
-  may stack its actions at full width. Headers, toolbars, rows and banners
-  keep their actions at the trailing end. Every stack in a decision block
-  or on a phone puts the main action first. A decision shown inside a dialog
-  follows the dialog.
+  Decision blocks end like a dialog too. They include a request in chat, in
+  the Inbox or in a record pane, and a page opened to approve with a fresh
+  sign-in. One under 480px wide, as in a page's side column, stacks its
+  actions at full width, main action first. The bar of a phone held
+  sideways keeps them in one row. Inline editors in a page, such as a
+  settings row's field editor, align their actions to the content's start
+  edge, main action first. Headers, toolbars, rows and banners keep their
+  actions at the trailing end. Every stack in a decision block or on a phone
+  puts the main action first. A decision shown inside a dialog follows the
+  dialog.
 - **Dialogs.** A `headline-sm` title with its description 4px below it,
   20px padding, buttons 20px below the content, an `outline-subtle`
   border and `shadow-float`. Alert dialogs use `surface-raised`, with the
@@ -2352,7 +2358,6 @@ components:
   home-page: {width: 81rem}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
-  answer-options-inbox: {width: 400px}
   answer-options-row-phone: {height: 48px, padding: 10px}
   answer-options-recommender: {size: 1.25rem}
   request-group-count: {textColor: "{colors.on-surface-muted}"}
