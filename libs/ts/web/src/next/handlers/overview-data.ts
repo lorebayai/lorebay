@@ -63,6 +63,7 @@ export function GET(request: Request) {
           namespaceId: found.id,
           userId,
           personId: found.person_id ?? userId,
+          readerPersonId: found.person_id,
           space: { id: record.id, slug: record.slug, name: record.name },
           locale: language,
           webBase: host.bases.web,

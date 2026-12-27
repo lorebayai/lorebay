@@ -3,9 +3,8 @@ import { action } from "storybook/actions";
 import { expect } from "storybook/test";
 import {
   consentFixture,
+  consentNamespaces,
   consentTools,
-  waysInFixture,
-  waysInNamespaces,
 } from "../../../sample/ways-in";
 import {
   ConsentStory,
@@ -276,23 +275,37 @@ export const WorstCasePhone: Story = {
 export const ChooseTheOrg: Story = {
   ...story("choose-org"),
   name: "Choose the org",
+  tags: ["rtl"],
+};
+export const ChooseTheOrgPhone: Story = {
+  ...story("choose-org", true),
+  name: "Choose the org on a phone",
+  tags: ["rtl"],
 };
 
-const namespaces = waysInNamespaces(waysInFixture.demo);
+const chooseWithoutScriptHref =
+  "?id=agents-joining--choose-without-script&viewMode=story";
 
-function withoutScript(picked?: (typeof namespaces)[number]): Story["render"] {
+function withoutScript(
+  picked?: (typeof consentNamespaces)[number],
+): Story["render"] {
   return () => (
     <ConsentView
       state="prompt"
       tool={consentTools.ledger}
       org={picked && { ...picked, initial: picked.letter }}
       request={consentFixture.connect}
-      namespacePick={{
-        options: namespaces,
-        value: picked?.id ?? "",
-        onChange: action("Choose namespace"),
-        review: true,
-      }}
+      namespacePick={
+        picked
+          ? undefined
+          : {
+              options: consentNamespaces,
+              value: "",
+              onChange: action("Choose namespace"),
+              review: true,
+            }
+      }
+      changeNamespaceHref={picked ? chooseWithoutScriptHref : undefined}
       myAgents
       posting={{
         kind: "choose",
@@ -315,20 +328,32 @@ function withoutScript(picked?: (typeof namespaces)[number]): Story["render"] {
 export const ChooseWithoutScript: Story = {
   ...story("default"),
   name: "Choose the namespace without script",
+  tags: ["rtl"],
   render: withoutScript(),
 };
 export const ChooseWithoutScriptPhone: Story = {
   ...ChooseWithoutScript,
   name: "Choose the namespace without script on a phone",
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const ReviewWithoutScript: Story = {
   ...story("default"),
   name: "Review permissions without script",
-  render: withoutScript(namespaces[0]),
+  tags: ["rtl"],
+  render: withoutScript(consentNamespaces[0]),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas
+        .getAllByRole("link")
+        .find((link) => link.getAttribute("href") === chooseWithoutScriptHref),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("combobox")).toBeNull();
+  },
 };
 export const ReviewWithoutScriptPhone: Story = {
   ...ReviewWithoutScript,
   name: "Review permissions without script on a phone",
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };

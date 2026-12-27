@@ -15,6 +15,7 @@
       "namespace": "Which namespace should this tool work in?",
       "chooseNamespace": "Choose a namespace",
       "review": "Review permissions",
+      "changeNamespace": "Change organization",
       "verified": "{tool}, verified",
       "unverifiedName": "{tool} · unverified",
       "startedIt": "Only continue if you just started this yourself.",

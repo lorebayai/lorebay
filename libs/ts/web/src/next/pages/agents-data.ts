@@ -70,6 +70,10 @@ export type AgentsQuery = {
 
 export const agentPageFactsSchema = z.object({
   taskTitles: z.record(z.string(), z.string()),
+  failedTasks: z.record(
+    z.string(),
+    z.object({ title: z.string(), reason: z.string().optional() }),
+  ),
   waitingQuestions: z.record(z.string(), z.string()),
   waitingRequests: z.record(z.string(), requestDetail),
   actorNames: z.record(z.string(), z.string()),
@@ -84,6 +88,7 @@ export function taskTitleKey(spaceId: string, key: string): string {
 export function emptyAgentPageFacts(): AgentPageFacts {
   return {
     taskTitles: {},
+    failedTasks: {},
     waitingQuestions: {},
     waitingRequests: {},
     actorNames: {},
@@ -96,6 +101,7 @@ export function mergeAgentPageFacts(
 ): AgentPageFacts {
   return {
     taskTitles: { ...current.taskTitles, ...next.taskTitles },
+    failedTasks: { ...current.failedTasks, ...next.failedTasks },
     waitingQuestions: { ...current.waitingQuestions, ...next.waitingQuestions },
     waitingRequests: { ...current.waitingRequests, ...next.waitingRequests },
     actorNames: { ...current.actorNames, ...next.actorNames },
@@ -229,13 +235,7 @@ function statusDisplay(
     case "blocked":
       return {
         status: "Blocked by a task",
-        statusLabel: t
-          ? item.status_task
-            ? t("web.agents.myAgents.statusBlockedByKey", {
-                key: `\u2068${item.status_task.key}\u2069`,
-              })
-            : t("web.agents.myAgents.statusBlockedByTask")
-          : undefined,
+        statusLabel: t?.("web.agents.myAgents.statusBlockedByTask"),
       };
     case "working":
       return {
@@ -801,6 +801,25 @@ export function apiInput(
   } satisfies z.input<typeof listAgents.input>;
 }
 
+export function agentStatusTask(
+  item: ListedAgent,
+  namespace: string,
+  webBase: string,
+) {
+  const task = item.status_task;
+  if (!task || item.disconnected) return;
+  return {
+    id: task.task_id,
+    key: task.key,
+    spaceId: task.space.id,
+    href: basedRouteHref(webBase, "task", {
+      namespace,
+      space: task.space.slug,
+      key: task.key,
+    }),
+  };
+}
+
 export function agentRow(
   item: ListedAgent,
   options: {
@@ -832,6 +851,8 @@ export function agentRow(
   }));
 
   const pluginSignIn = item.sign_ins.find((signIn) => signIn.plugin_request);
+  const statusTask = agentStatusTask(item, namespaceSlug, webBase);
+  const failure = statusTask && facts?.failedTasks[statusTask.id];
   const record: AgentRecord = {
     id: item.id,
     name: item.name,
@@ -845,6 +866,11 @@ export function agentRow(
     connectionLabel: item.disconnected ? undefined : connectionLabel,
     status,
     statusLabel,
+    blockingTask: status === "Blocked by a task" ? statusTask : undefined,
+    failedTask:
+      status === "Failed" && statusTask
+        ? { ...statusTask, title: failure?.title, reason: failure?.reason }
+        : undefined,
     line: lineDisplay(item, nowMs, format, t, facts),
     task: item.current_task
       ? {

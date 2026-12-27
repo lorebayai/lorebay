@@ -2,6 +2,7 @@
 
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
@@ -270,7 +271,9 @@ export function TaskClient({
       ? projectReading({
           result: shownResult,
           texts: fileData.texts,
-          agent: maker?.agent_name ?? task.person,
+          agent: maker?.agent_name
+            ? agentName(t, maker.agent_name, maker.agent_sponsor, reader)
+            : task.person,
           harness: maker?.agent_vendor?.name,
         })
       : undefined;

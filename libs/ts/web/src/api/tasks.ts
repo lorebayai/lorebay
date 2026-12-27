@@ -107,6 +107,8 @@ const taskGoal = z.object({
   title: z.string(),
 });
 
+const sponsor = z.object({ id: z.string(), name: z.string() }).optional();
+
 const taskSummaryFields = {
   parent: parentTask.nullable().optional(),
   goal: taskGoal.nullable().optional(),
@@ -128,12 +130,13 @@ const taskSummaryFields = {
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
-  agent_sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
+  agent_sponsor: sponsor,
   holder: z.string().nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_id: z.string().nullable().optional(),
   planner_agent_name: z.string().nullable(),
   planner_agent_vendor: vendor.optional(),
+  planner_agent_sponsor: sponsor,
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
   claim: z.object({ lapses_at: z.string(), lapsed: z.boolean() }).nullish(),
@@ -200,6 +203,7 @@ export const taskCheckpoint = z.object({
   at: z.string(),
   agent: z.object({ id: z.string(), name: z.string() }),
   agent_vendor: vendor.optional(),
+  agent_sponsor: sponsor,
   headline: z.string(),
   body: z.string().nullable(),
   steps: z.object({ done: z.number().int(), of: z.number().int() }).nullable(),
@@ -266,6 +270,7 @@ export const verifiedOutcome = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
+    sponsor,
   }),
   evidence: z.string().nullable(),
   note: z.string().nullable(),
@@ -343,6 +348,7 @@ export const taskResultVersion = z.object({
   agent_id: z.string(),
   agent_name: z.string(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: sponsor,
   created_at: z.string(),
   review: z.enum(taskReviewStates),
   review_words: z.string(),
@@ -391,6 +397,7 @@ const taskLink = z.object({
   state: z.enum(taskStates),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: sponsor,
 });
 
 const taskDetail = z.object({
@@ -417,10 +424,14 @@ const taskDetail = z.object({
   state_changed_agent_id: z.string().nullable(),
   state_changed_agent_name: z.string().nullable(),
   state_changed_agent_vendor: vendor.optional(),
+  state_changed_agent_sponsor: sponsor,
   result: taskResult.nullable(),
   result_version: z.number().int(),
   verdicts: z.array(taskVerdict),
-  used_by: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  used_by: z
+    .object({ id: z.string(), name: z.string(), sponsor })
+    .nullable()
+    .optional(),
   hears_next_chat: z.literal(true).optional(),
   return_reason: z.string().nullable(),
   return_tag: z.enum(taskReturnTags).nullable(),
@@ -465,13 +476,16 @@ export const readTask = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-/** The task details for an authorized Inbox result review. */
-export const readInboxTask = {
+export const readTaskById = {
   ...readTask,
   path: "/v1/namespaces/{namespace}/tasks/{task}",
-  input: z.object({
-    namespace: z.string(),
-    task: taskId,
+  input: z.object({ namespace: z.string(), task: taskId }),
+} as const;
+
+/** The task details for an authorized Inbox result review. */
+export const readInboxTask = {
+  ...readTaskById,
+  input: readTaskById.input.extend({
     include_outline: z.literal(true),
     limit: z.number().int().min(1).max(100),
   }),
@@ -479,11 +493,8 @@ export const readInboxTask = {
 
 /** A read by ID alone that records the sponsor's opening of a failed task. */
 export const openTask = {
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/tasks/{task}",
-  input: z.object({
-    namespace: z.string(),
-    task: taskId,
+  ...readTaskById,
+  input: readTaskById.input.extend({
     opening: z.uuid(),
   }),
   answer: z.unknown(),

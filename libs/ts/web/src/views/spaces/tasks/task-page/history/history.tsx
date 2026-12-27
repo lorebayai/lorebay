@@ -120,6 +120,7 @@ function CheckpointByline({ chapter }: { chapter: HistoryChapter }) {
         author={{
           ...actor,
           name: chapter.author,
+          bareName: actor?.agent ? actor.initials : undefined,
           harness: chapter.harness,
           date: chapter.when,
           isoDate: chapter.dateTime,

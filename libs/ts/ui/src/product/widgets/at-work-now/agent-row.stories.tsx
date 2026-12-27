@@ -1,8 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn } from "storybook/test";
+import { Link } from "../../../primitives/link";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { scenarioAgents } from "../../story-data/scenario-cast";
 import { world } from "../../story-data/world";
-import { AgentRow } from "./agent-row";
+import { AgentRow, AgentStatus } from "./agent-row";
 import styles from "./agent-row-stories.module.css";
 
 const entry = world.agents.find(({ id }) => id === "lark");
@@ -63,6 +65,46 @@ export const Selected: Story = {
       requestOpen
     />
   ),
+};
+
+const blocker = world.tasks.find(({ key }) => key === "T-19");
+if (!blocker) throw new Error("The blocked agent row requires a sample task.");
+const openBlockedAgent = fn();
+
+export const LinkedStatus: Story = {
+  render: () => (
+    <>
+      <AgentRow
+        variant="roster"
+        agent={agent}
+        line={blocker.now}
+        status={{ label: "Blocked by a task" }}
+        linkedStatus={
+          <AgentStatus
+            label={
+              <span>
+                Blocked by{" "}
+                <Link variant="prose" href={`#${blocker.id}`}>
+                  <bdi>{blocker.key}</bdi>
+                </Link>
+              </span>
+            }
+          />
+        }
+        onOpen={openBlockedAgent}
+      />
+      <p id={blocker.id}>{blocker.title}</p>
+    </>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    const link = canvas.getByRole("link", { name: blocker.key });
+    const opener = canvas.getByRole("button", { name: agent.name });
+    await expect(link).toHaveAttribute("href", `#${blocker.id}`);
+    await expect(opener).toHaveAttribute("title", blocker.now);
+    opener.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(openBlockedAgent).toHaveBeenCalled();
+  },
 };
 
 export const WaitingOnPhone: Story = {

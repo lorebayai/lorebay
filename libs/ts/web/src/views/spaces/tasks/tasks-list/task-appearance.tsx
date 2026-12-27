@@ -168,7 +168,8 @@ export function taskFirstName(name: string) {
 
 export function spokenAgent(t: Translate, { agent, agentInfo }: Task) {
   const name = `\u2068${agent}\u2069`;
-  return agentInfo?.harness && !harnessNamedBy(agent, agentInfo.harness)
+  return agentInfo?.harness &&
+    !harnessNamedBy(agentInfo.bareName ?? agent, agentInfo.harness)
     ? t("web.tasks.appearance.agentHarness", {
         agent: name,
         harness: resolveHarness(agentInfo.harness).name,

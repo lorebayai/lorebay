@@ -2,6 +2,7 @@ import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { AuditIdentity } from "@lorebay/ui/audit-row";
 import type { DateRangeValue } from "@lorebay/ui/date-picker";
+import { agentName } from "../../../agent-name";
 import { initials, peopleText } from "../members/model";
 
 /** A removed person whose name was erased has an empty `name`. */
@@ -73,11 +74,12 @@ export function personName(t: Translate, { name, former }: AuditPerson) {
     : isolate(t, name);
 }
 
-function agentName(t: Translate, { name, sponsor }: AuditAgent) {
-  return t("web.audit.identity.agentFor", {
-    agent: isolate(t, name),
-    sponsor: personName(t, sponsor),
-  });
+function auditAgentName(t: Translate, agent: AuditAgent, reader?: string) {
+  const { sponsor } = agent;
+  const name = agentName(t, peopleText(t, agent.name), sponsor, reader);
+  return sponsor.former || !sponsor.name
+    ? t("web.audit.identity.formerSponsor", { name: isolate(t, name) })
+    : name;
 }
 
 function actorPerson(actor: AuditActorRecord) {
@@ -95,6 +97,7 @@ function actorPerson(actor: AuditActorRecord) {
 export function auditActor(
   t: Translate,
   actor: AuditActorRecord,
+  reader?: string,
 ): AuditIdentity {
   switch (actor.kind) {
     case "person":
@@ -105,7 +108,7 @@ export function auditActor(
       };
     case "agent":
       return {
-        name: peopleText(t, actor.agent.name),
+        name: auditAgentName(t, actor.agent, reader),
         initials: initials(actor.agent.name, 1),
         agent: true,
         harness: actor.agent.harness && peopleText(t, actor.agent.harness),
@@ -123,8 +126,6 @@ export function auditActor(
 
 export function auditActorText(t: Translate, actor: AuditActorRecord) {
   switch (actor.kind) {
-    case "agent":
-      return agentName(t, actor.agent);
     case "token":
       return t("web.audit.identity.tokenActor", {
         name: personName(t, actor.person),
@@ -135,12 +136,16 @@ export function auditActorText(t: Translate, actor: AuditActorRecord) {
   }
 }
 
-export function auditTarget(t: Translate, target: AuditTarget) {
+export function auditTarget(
+  t: Translate,
+  target: AuditTarget,
+  reader?: string,
+) {
   switch (target.kind) {
     case "person":
       return personName(t, target.person);
     case "agent":
-      return agentName(t, target.agent);
+      return auditAgentName(t, target.agent, reader);
     case "object":
       return isolate(t, target.label);
   }

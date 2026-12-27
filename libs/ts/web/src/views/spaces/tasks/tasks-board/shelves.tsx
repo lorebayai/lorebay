@@ -8,6 +8,7 @@ import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
 import type { Translate } from "@lorebay/ui/messages";
 import { StatusLabel, type StatusState } from "@lorebay/ui/status-label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
+import { taskActorKey } from "../tasks-list/tasks-list-model";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useState } from "react";
 import { money } from "../../goals/goal-page/goal-model";
@@ -292,9 +293,9 @@ export function Shelves({
       }),
     )
     .join(" / ");
-  const agents = [...new Set(atWork.map((task) => task.agent))].sort((a, b) =>
-    format.compare(a, b),
-  );
+  const agents = [
+    ...new Map(atWork.map((task) => [taskActorKey(task), task.agent])),
+  ].sort((a, b) => format.compare(a[1], b[1]));
   const idle = agentNames
     .filter(
       (name) =>
@@ -392,12 +393,15 @@ export function Shelves({
         className={css.racks}
         data-compact={agents.length > 8 || phone || undefined}
       >
-        {agents.map((agent) => {
-          const assigned = records.filter((task) => task.agent === agent);
+        {agents.map(([actorKey, agent]) => {
+          const assigned = records.filter(
+            (task) => taskActorKey(task) === actorKey,
+          );
           const [lead] = assigned;
           if (!lead) return null;
-          const agentTasks = allTasks.filter((task) => task.agent === agent);
-          // Agents of one name share a rack, so it shows a tool only if all run on it.
+          const agentTasks = allTasks.filter(
+            (task) => taskActorKey(task) === actorKey,
+          );
           const oneTool = agentTasks.every(
             (task) => task.agentInfo?.harness === lead.agentInfo?.harness,
           );
@@ -422,13 +426,13 @@ export function Shelves({
             );
           return (
             <Card
-              key={agent}
+              key={actorKey}
               size="tight"
               className={css.rack}
               onFocus={() => {
-                setHighlight(agent);
+                setHighlight(actorKey);
               }}
-              data-linked={highlight === agent || undefined}
+              data-linked={highlight === actorKey || undefined}
             >
               <ShelfFold
                 initiallyOpen={agents.length <= 8 && !phone}
@@ -556,9 +560,11 @@ export function Shelves({
                         " " +
                         String(shelves.waitingCard)
                       }
-                      data-linked={highlight === task.agent || undefined}
+                      data-linked={
+                        highlight === taskActorKey(task) || undefined
+                      }
                       {...taskButton(task, () => {
-                        setHighlight(task.agent);
+                        setHighlight(taskActorKey(task));
                       })}
                     >
                       <span

@@ -1,8 +1,10 @@
+import { agentName } from "../agent-name";
 import "server-only";
 
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
+import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import { getLink } from "../api/keys";
 import { targetWrites } from "../api/inbox-decisions";
@@ -73,12 +75,17 @@ function latestDecidedProposalId(
   return winner;
 }
 
-function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
+function askerOf(
+  t: Translate,
+  request: PersonRequestDetail,
+  reader?: string,
+): RuleStepUpAsker {
   const asker = request.asker;
   if (asker?.kind === "agent") {
     return {
       kind: "agent",
-      name: asker.name,
+      name: agentName(t, asker.name, asker.sponsor, reader),
+      bareName: asker.name,
       sponsorName: asker.sponsor.name,
       harness: asker.vendor?.name,
     };
@@ -282,7 +289,7 @@ export async function readRuleStepUp(
       }
       if (!preview) return undefined;
     }
-    const asker = askerOf(request);
+    const asker = askerOf(await getTranslations(), request, viewerPersonId);
     const fmt = formats(locale, timeZone);
     return {
       kind: "goal",
@@ -457,7 +464,7 @@ export async function readRuleStepUp(
     ? targetUrl.href
     : undefined;
 
-  const asker = askerOf(request);
+  const asker = askerOf(await getTranslations(), request, viewerPersonId);
   return {
     kind: "rule",
     token,

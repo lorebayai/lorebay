@@ -106,6 +106,7 @@ export function ConsentClient({
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const [chosenNamespace, setNamespace] = useState<string>();
+  const hasChoices = namespaces.length > 1;
   const initialNamespace =
     namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "";
   const [posting, setPosting] = useState<ConsentPostDestination>(
@@ -120,8 +121,8 @@ export function ConsentClient({
     ({ id: candidate }) => candidate === result?.draft?.namespace,
   )?.id;
   const reviewing =
-    namespaces.length > 1 &&
-    (!hydrated ||
+    hasChoices &&
+    ((!hydrated && !org) ||
       (chosenNamespace === undefined &&
         draftNamespace !== undefined &&
         draftNamespace !== namespace));
@@ -172,8 +173,11 @@ export function ConsentClient({
         state="prompt"
         tool={tool}
         request={request}
-        org={org}
-        namespacePick={namespaces.length > 1 ? choices : undefined}
+        org={reviewing ? undefined : org}
+        namespacePick={
+          hasChoices && (hydrated || reviewing) ? choices : undefined
+        }
+        changeNamespaceHref={hasChoices && !hydrated ? returnPath : undefined}
         readOnly={org?.readOnly}
         myAgents={myAgents}
         posting={
@@ -197,7 +201,7 @@ export function ConsentClient({
           fields: (
             <HiddenFields
               values={{
-                namespace: namespace || undefined,
+                namespace: reviewing ? undefined : org?.id,
                 posting: hydrated ? posting : undefined,
               }}
             />
