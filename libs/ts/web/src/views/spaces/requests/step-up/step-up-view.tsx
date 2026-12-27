@@ -55,6 +55,7 @@ import {
   Evidence,
   goalProofAccessKey,
   Provenance,
+  SheetDetails,
   TargetLink,
 } from "./evidence";
 import { SheetActions } from "./step-up-shell";
@@ -609,7 +610,6 @@ function DecisionScreen({
             )
           }
           details={
-            !receipt &&
             request.openedFrom && (
               <p>
                 {t("web.requestReview.shared.openedFrom", {
@@ -978,6 +978,15 @@ function RelayScreen({
           )}
         </SheetBand>
       )}
+      <SheetDetails>
+        {question.openedFrom && (
+          <p>
+            {t("web.requestReview.shared.openedFrom", {
+              from: question.openedFrom,
+            })}
+          </p>
+        )}
+      </SheetDetails>
       {canDecide && state === "relayed" && (
         <SheetActions>
           <Button

@@ -99,7 +99,7 @@ export function RuleStepUpView({
   const askerName = model.asker.name;
   const headingId = `${idBase}-heading`;
   const opener = useOpenerLine(model.opener);
-  const openerDetails = !allDecided && opener && <p>{opener}</p>;
+  const openerDetails = opener && <p>{opener}</p>;
   const single = model.changes.length === 1 ? model.changes[0] : undefined;
 
   /** One open change is named by what approving does to it. */
@@ -422,7 +422,7 @@ export function RuleStepUpView({
           </section>
         );
       })}
-      {!allDecided && !model.changes.some(({ kind }) => kind === "open") && (
+      {!model.changes.some(({ kind }) => kind === "open") && (
         <SheetDetails>{openerDetails}</SheetDetails>
       )}
     </StepUpShell>

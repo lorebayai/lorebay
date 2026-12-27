@@ -126,7 +126,7 @@ export function GoalStepUpView({
               </ul>
             </>
           )}
-          <SheetDetails>{pending && opener && <p>{opener}</p>}</SheetDetails>
+          <SheetDetails>{opener && <p>{opener}</p>}</SheetDetails>
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
           {!pending ? (
             resolution ? (
