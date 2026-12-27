@@ -77,11 +77,13 @@ impl KnowledgeErasure {
 
     pub(super) async fn remove(&self, tx: &DatabaseTransaction) -> Result<(), DbErr> {
         self.clear_references(tx).await?;
-        revision::Entity::delete_many()
-            .filter(revision::Column::TenantId.eq(self.tenant))
-            .filter(revision::Column::ProposalId.is_in(self.proposals.iter().copied()))
-            .exec(tx)
-            .await?;
+        if !self.proposals.is_empty() {
+            revision::Entity::delete_many()
+                .filter(revision::Column::TenantId.eq(self.tenant))
+                .filter(revision::Column::ProposalId.is_in(self.proposals.iter().copied()))
+                .exec(tx)
+                .await?;
+        }
         proposal::Entity::delete_many()
             .filter(proposal::Column::TenantId.eq(self.tenant))
             .filter(proposal::Column::KnowledgeId.eq(self.entry))
@@ -124,18 +126,23 @@ impl KnowledgeErasure {
             .filter(proposal::Column::DeclineDuplicateOf.eq(self.entry))
             .exec(tx)
             .await?;
-        step_up::Entity::delete_many()
-            .filter(step_up::Column::TenantId.eq(self.tenant))
-            .filter(step_up::Column::ProposalId.is_in(self.proposals.iter().copied()))
-            .exec(tx)
-            .await?;
+        if !self.proposals.is_empty() {
+            step_up::Entity::delete_many()
+                .filter(step_up::Column::TenantId.eq(self.tenant))
+                .filter(step_up::Column::ProposalId.is_in(self.proposals.iter().copied()))
+                .exec(tx)
+                .await?;
+        }
+        let relay_filter = if self.proposals.is_empty() {
+            relay::Column::KnowledgeId.eq(self.entry)
+        } else {
+            relay::Column::KnowledgeId
+                .eq(self.entry)
+                .or(relay::Column::ProposalId.is_in(self.proposals.iter().copied()))
+        };
         relay::Entity::delete_many()
             .filter(relay::Column::TenantId.eq(self.tenant))
-            .filter(
-                relay::Column::KnowledgeId
-                    .eq(self.entry)
-                    .or(relay::Column::ProposalId.is_in(self.proposals.iter().copied())),
-            )
+            .filter(relay_filter)
             .exec(tx)
             .await?;
         Ok(())
