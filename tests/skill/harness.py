@@ -203,6 +203,7 @@ class Harness:
     def _record_stream_hook_timing(timed_events):
         user_ts = None
         pre_turn_system_seconds = None
+        saw_turn_work = False
         last_step_done_ts = None
         result_ts = None
         for ts, event in timed_events:
@@ -214,11 +215,19 @@ class Harness:
                 if step_type == "user_input" and state == "DONE":
                     user_ts = ts
                     pre_turn_system_seconds = None
+                    saw_turn_work = False
                     last_step_done_ts = None
-                elif user_ts is not None and step_type == "system_message" and pre_turn_system_seconds is None:
+                elif (
+                    user_ts is not None
+                    and not saw_turn_work
+                    and step_type == "system_message"
+                    and pre_turn_system_seconds is None
+                ):
                     pre_turn_system_seconds = round(ts - user_ts, 3)
-                elif user_ts is not None and state == "DONE" and step_type in {"agent_response", "tool"}:
-                    last_step_done_ts = ts
+                elif user_ts is not None and step_type in {"agent_response", "tool"}:
+                    saw_turn_work = True
+                    if state == "DONE":
+                        last_step_done_ts = ts
             elif kind == "result" and user_ts is not None:
                 result_ts = ts
         record = {}
