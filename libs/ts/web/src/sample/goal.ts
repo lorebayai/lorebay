@@ -283,6 +283,7 @@ export function goalSample(state: string) {
       target,
       canCheck,
       decider,
+      mayDecide: decider === reader,
       evidence: judgment?.evidence.map(
         ({ by, ready, when }) =>
           `Evidence · ${ready ? "Pass" : "Fail"} · ${by} · ${when}`,

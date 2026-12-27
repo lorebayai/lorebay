@@ -144,11 +144,13 @@ function checkLine(t: Translate, formats: Formats, check: GoalCheck) {
       return t("web.goals.checksTab.clearedLine");
     case "unchecked":
     case "proposed":
-      if (check.decider && check.state === "unchecked")
+      if (check.decider && check.state === "unchecked") {
+        if (check.mayDecide) return t("web.goals.checksTab.youDecideLine");
         return t.rich("web.goals.checksTab.decidesLine", {
           decider: shortName(check.decider),
           v,
         });
+      }
       return (
         checkWords(t, check).summary || t("web.goals.checksTab.notCheckedYet")
       );

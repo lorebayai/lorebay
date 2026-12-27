@@ -77,7 +77,8 @@
     "clearedLine": "Cleared. Check again",
     "passedBare": "Passed",
     "failedBare": "Failed",
-    "decidesLine": "<v>{decider}</v> decides, not decided yet"
+    "decidesLine": "<v>{decider}</v> decides, not decided yet",
+    "youDecideLine": "You decide, not decided yet"
   },
   "setup": {
     "cadenceDaily": "Daily",

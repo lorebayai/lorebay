@@ -49,6 +49,7 @@ export interface GoalCheck {
   target?: ComponentProps<typeof TargetReadings>;
   canCheck?: boolean;
   decider?: string;
+  mayDecide?: boolean;
 }
 
 export function sameCheckReview(
