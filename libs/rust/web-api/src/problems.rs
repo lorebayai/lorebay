@@ -597,6 +597,7 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::Space(error) => error.into(),
             TaskAccessError::StateInvalid(_)
             | TaskAccessError::StateOperationInvalid { .. }
+            | TaskAccessError::StateRefused(_)
             | TaskAccessError::Waiting { .. } => Self::new(TASK_STATE_INVALID, detail),
             error => Self::internal(&error),
         }

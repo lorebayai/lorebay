@@ -526,7 +526,8 @@ pub(crate) struct ReadRequestResponse {
 pub(crate) struct WaitingApprovalResponse {
     outcome: WriteOutcome,
     waiting_on: String,
-    request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
     #[schema(required = true)]
     short_link: Option<String>,
     detail: String,
@@ -1733,7 +1734,8 @@ async fn finish_approve<S: WebApiState>(
         Err(ProposalApproveExit::Waiting(wait)) => {
             if caller.channel == Some(ActorChannel::Cli)
                 && wait.destination.is_some()
-                && let Ok(request_id) = Uuid::parse_str(&wait.request_id)
+                && let Some(reference) = &wait.request_id
+                && let Ok(request_id) = Uuid::parse_str(reference)
             {
                 record_step_up_opener(state.library(), caller, request_id, None).await?;
             }

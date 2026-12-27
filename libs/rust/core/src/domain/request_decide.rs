@@ -158,8 +158,29 @@ pub(super) enum ReaderWrite {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum HoldAction {
+    /// The request stops waiting: a pick is taken back, and a held Not me still counts.
+    End,
+    /// The holder can't write anymore: a pick is taken back, and a held Not me counts now.
+    Freeze,
     Keep,
     TakeBack,
+}
+
+impl HoldAction {
+    fn counts_now(
+        self,
+        row: &space_person_request::Model,
+        hold: &space_request_hold::Model,
+    ) -> bool {
+        // A withdrawn batch has no countdown to finish, so its Not me counts before it closes.
+        let ends = matches!(self, Self::End) && row.status == "pending";
+        hold.kind == "not_me" && (ends || matches!(self, Self::Freeze))
+    }
+
+    fn takes_back(self, hold: &space_request_hold::Model) -> bool {
+        let pick = matches!(self, Self::End | Self::Freeze) && hold.kind == "pick";
+        pick || matches!(self, Self::TakeBack)
+    }
 }
 
 impl RequestAnswer {
@@ -388,7 +409,7 @@ async fn non_web_join_approve(
         write.finish_without_record();
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
-            request_id: parent.id.to_string(),
+            request_id: Some(parent.id.to_string()),
             short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: message!(messages, "core-caller-browser-only-join-ok"),
             destination: None,
@@ -787,19 +808,21 @@ pub(super) async fn settle_or_take_back_hold(
     else {
         return Ok(hold);
     };
-    if let Some(deadline) = can_settle_hold_now(write, row, &pick).await? {
+    let due = can_settle_hold_now(write, row, &pick).await?;
+    let mut ends_at = pick.effective.deadline();
+    if let Some(deadline) = due.or_else(|| action.counts_now(row, &hold).then_some(now)) {
+        ends_at = deadline;
         if hold.kind == "pick" {
             settle_hold(write, row, &hold, deadline, now).await?;
         } else {
             settle_void(write, row, &hold, deadline).await?;
         }
         hold.state = "settled".into();
-    } else if pick.effective.expired_at().is_some() && !pick.scope_held
-        || matches!(action, HoldAction::TakeBack)
+    } else if pick.effective.expired_at().is_some() && !pick.scope_held || action.takes_back(&hold)
     {
         hold.state = "taken_back".into();
     }
-    hold.deadline_at = pick.effective.deadline().fixed_offset();
+    hold.deadline_at = ends_at.fixed_offset();
     if hold.state != "held" {
         hold.updated_at = now.fixed_offset();
         RequestHoldRepository::builder()
@@ -983,8 +1006,7 @@ async fn take_back_task_request_holds(
     for (row, hold) in holds_by_deadline(rows, &mut holds) {
         if let Some(now) = time_of(row) {
             let updated =
-                boxed(|| settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold))
-                    .await?;
+                boxed(|| settle_or_take_back_hold(write, row, now, HoldAction::End, hold)).await?;
             if updated.state == "settled" {
                 settled.insert(row.id, updated.id);
             }

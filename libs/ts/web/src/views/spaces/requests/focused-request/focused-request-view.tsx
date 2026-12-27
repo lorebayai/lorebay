@@ -51,6 +51,7 @@ export interface FocusedRequestViewProps {
   actionsSuspended?: boolean;
   writesClosed?: boolean;
   answerSent?: boolean;
+  answerMayHaveArrived?: boolean;
   navigation: RouteNavigation;
   phone: boolean;
   offline?: boolean;
@@ -257,6 +258,7 @@ export function FocusedRequestView({
   actionsSuspended = false,
   writesClosed,
   answerSent,
+  answerMayHaveArrived,
   navigation,
   phone,
   offline = false,
@@ -300,6 +302,7 @@ export function FocusedRequestView({
       actionsSuspended={actionsSuspended}
       writesClosed={writesClosed}
       answerSent={answerSent}
+      answerMayHaveArrived={answerMayHaveArrived}
       navigation={navigation}
       viewed={viewed}
       onView={(changes) => {

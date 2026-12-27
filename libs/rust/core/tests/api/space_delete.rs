@@ -1,3 +1,4 @@
+use std::iter::once;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -1436,6 +1437,18 @@ async fn seed_goal_and_knowledge(f: &Fixture) {
         .run_write(async |write| set_goal(write, &f.person, SPACE, goal_terms()).await)
         .await
         .unwrap();
+    // Seed the goal-bound row too: this fixture runs with Achievement requests released.
+    let now = Utc::now().fixed_offset();
+    let row = vec![
+        ("id", Uuid::now_v7().into()),
+        ("tenant_id", uid(&f.person.tenant_id).into()),
+        ("goal_id", goal.id.into()),
+        ("session_id", Uuid::now_v7().into()),
+        ("decision", "confirm".into()),
+        ("expires_at", now.into()),
+        ("created_at", now.into()),
+    ];
+    insert_rows(f, once(("space_step_up", row))).await;
     let tx = f.database.begin().await.unwrap();
     let scope = Scope {
         kind: ScopeKind::Record,

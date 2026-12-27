@@ -18,6 +18,7 @@ use super::goals::{current_plan_pursuers, end_departed_pursuits};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::request_arrivals::{NewArrival, queue_withdrawal};
+use super::request_decide::HoldAction;
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
@@ -820,13 +821,7 @@ async fn take_back_departure_holds(
         .await?;
     // Settling a due hold runs that request's decision and host effects.
     for (request, hold) in super::request_decide::holds_by_deadline(requests, &mut holds) {
-        // A decided batch that a due Not me reopens is withdrawn with the rest.
-        let action = if request.status == "resolved" && request.kind == "knowledge" {
-            super::request_decide::HoldAction::Keep
-        } else {
-            super::request_decide::HoldAction::TakeBack
-        };
-        super::request_decide::settle_or_take_back_hold(write, request, now, action, hold)
+        super::request_decide::settle_or_take_back_hold(write, request, now, HoldAction::End, hold)
             .await
             .map_err(anyhow::Error::from)?;
     }
@@ -1517,14 +1512,15 @@ impl SpaceDeparture {
             .collect();
         for row in &self.rows.requests {
             if let Some(pick) = picks.get(&row.id)
-                && super::request_decide::can_settle_hold_now(write, row, pick)
-                    .await?
-                    .is_some()
+                && (pick.hold.kind == "not_me"
+                    || super::request_decide::can_settle_hold_now(write, row, pick)
+                        .await?
+                        .is_some())
             {
-                // A due pick has answered its request; a due Not me reopens one (or closes an offer).
+                // A due pick has answered its request; every held Not me ends with it withdrawn.
                 match (pick.hold.kind.as_str(), row.status.as_str()) {
                     ("pick", "pending") => requests -= 1,
-                    ("not_me", "resolved") if row.take_option_id.is_none() => requests += 1,
+                    ("not_me", "resolved") => requests += 1,
                     _ => {}
                 }
             }
@@ -1559,7 +1555,7 @@ impl SpaceDeparture {
                 write,
                 row,
                 now,
-                super::request_decide::HoldAction::TakeBack,
+                HoldAction::Freeze,
                 hold,
             )
             .await?;

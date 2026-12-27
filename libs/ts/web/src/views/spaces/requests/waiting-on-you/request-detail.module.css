@@ -36,6 +36,15 @@
   margin-block-end: var(--space-sm);
 }
 
+.recovery {
+  display: contents;
+}
+
+/* The line sits outside any stack that would space it from what it speaks of. */
+.recovery > [data-outcome] {
+  margin-block-end: var(--space-xs);
+}
+
 /* Paints over the shadow under a proposal's held actions. */
 .chat {
   position: relative;
