@@ -4665,7 +4665,7 @@ async fn feed_round_spend(f: &Fixture, state: &LibraryState, goal: &str) -> Uuid
                         check: "C-1".into(),
                         finding: NewFinding {
                             verdict: Some(GoalVerdict::Fail),
-                            note: Some("The release is broken".into()),
+                            evidence: Some("https://example.com/broken".into()),
                             wording_version: Some(1),
                             ..Default::default()
                         },
