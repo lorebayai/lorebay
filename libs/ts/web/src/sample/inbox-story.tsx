@@ -568,7 +568,10 @@ export function InboxStory({
       );
       return;
     }
-    if (href === routePath("inbox") && status === "no-access") {
+    if (
+      href.replace(/\?namespace=[^&#]*$/u, "") === routePath("inbox") &&
+      status === "no-access"
+    ) {
       setSource(stateRequests("default", false, true));
       setStatus("ready");
     }

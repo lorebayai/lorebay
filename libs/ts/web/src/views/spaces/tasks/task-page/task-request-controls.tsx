@@ -18,6 +18,7 @@ import { useTaskActor } from "./frame";
 import type { Ask, RequestPager } from "./model";
 import css from "./task-request-controls.module.css";
 import { isAskForReader } from "./model";
+import { usePressHold } from "../../requests/use-press-hold";
 import type { TaskView } from "./use-task";
 
 export function TaskRequestPager({
@@ -336,6 +337,7 @@ export function TaskApprovalControls({
 }
 
 function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
+  const tooSoon = usePressHold(ask.id);
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
@@ -460,8 +462,8 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
             size={view.buttonSize}
             data-approval-approve=""
             disabled={!eligible || busy}
-            onClick={() => {
-              if (!eligible || busy) return;
+            onClick={(event) => {
+              if (!eligible || busy || tooSoon(event.detail > 0)) return;
               if (view.canApprovePayment) view.decidePayment("approve_request");
               else view.setStepUp(true);
             }}

@@ -6,6 +6,7 @@ import { secondStepFixture } from "./second-step-backend";
 
 const test = base.extend({ variant: "second-step" });
 const settings = "/settings/security";
+const arrived = `${settings}?namespace=sample-team`;
 
 function secondStepAddress(web: string): string {
   return `${web}/sign-in/second-step?next=${encodeURIComponent(settings)}`;
@@ -94,7 +95,7 @@ test("web/account/accounts: Finish a held session with a code and land on the pa
   ).toBeDefined();
   await fillCode(page, "Authenticator code", secondStepFixture.code);
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.waitForURL(web + settings);
+  await page.waitForURL(web + arrived);
   expect(
     (await page.context().cookies(web)).find(
       ({ name }) => name === "__Host-lorebay-fresh",
@@ -127,7 +128,7 @@ test("web/account/accounts: Finish a held session with a code and land on the pa
   // The store passes the session while the form is open, then sends it back to the step.
   hostRun.backend.set({ secondStep: "passed" });
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.waitForURL(discovery.bases.web + settings);
+  await page.waitForURL(discovery.bases.web + arrived);
   expect(
     (await page.context().cookies(web)).find(
       ({ name }) => name === "__Host-lorebay-language",
@@ -176,7 +177,7 @@ test("web/account/accounts: Set up a new authenticator after a backup code", asy
     ),
   ).toBeUndefined();
   await page.getByRole("link", { name: "I saved them" }).click();
-  await page.waitForURL(web + settings);
+  await page.waitForURL(web + arrived);
 });
 
 test("web/account/accounts: Return to an unfinished setup without another backup code", async ({

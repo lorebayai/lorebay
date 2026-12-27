@@ -518,14 +518,16 @@ function HomeScenario({
     ...linked?.frame,
   };
 
+  // The shell's links name the namespace, and the story has one.
+  const shown = href.replace(/\?namespace=[^&#]*$/u, "");
   const me = useSampleMe(frame, {
     routed: Boolean(linked),
     rawFrame: !linked,
     origin: { phone },
-    appearanceActive: href === routePath("home"),
+    appearanceActive: shown === routePath("home"),
   });
   if (me.page) return me.page;
-  if (href === routePath("inbox")) {
+  if (shown === routePath("inbox")) {
     const reader = frame.viewer.name;
     const canDecide = (request: Request) =>
       !data.viewer &&
@@ -612,7 +614,7 @@ function HomeScenario({
     );
   }
   if (
-    href !== routePath("home") &&
+    shown !== routePath("home") &&
     matchRoute(new URL(href, "https://lorebay.example.com").pathname)
   )
     return (
