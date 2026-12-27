@@ -162,6 +162,7 @@ export interface ReadingProps {
   }[];
   outgoing: readonly ReadingLink[];
   backlinks: readonly ReadingLink[];
+  brokenLinkCount?: number;
   previous?: ReadingLink;
   next?: ReadingLink;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -248,6 +249,7 @@ export function Reading({
   menu,
   outgoing,
   backlinks,
+  brokenLinkCount,
   previous,
   next,
   onEntry,
@@ -257,7 +259,13 @@ export function Reading({
   const formats = useFormats();
   const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
   const hasLinks = backlinks.length > 0 || outgoing.length > 0;
-  const brokenCount = outgoing.filter(({ entryId }) => !entryId).length;
+  const brokenCount =
+    brokenLinkCount ?? outgoing.filter(({ entryId }) => !entryId).length;
+  const linksTitle = brokenCount
+    ? t("ui.knowledge.reading.linksBroken", {
+        count: formats.number(brokenCount),
+      })
+    : t("ui.knowledge.reading.links");
   const menuInByline = Boolean(
     phone || byline.proposer || (byline.approver && !byline.activity),
   );
@@ -381,15 +389,7 @@ export function Reading({
       )}
       {hasLinks && (
         <div className={trailingMenu ? styles.withEntryTools : undefined}>
-          <ReadingFold
-            title={
-              brokenCount
-                ? t("ui.knowledge.reading.linksBroken", {
-                    count: formats.number(brokenCount),
-                  })
-                : t("ui.knowledge.reading.links")
-            }
-          >
+          <ReadingFold title={linksTitle}>
             <section aria-label={t("ui.knowledge.reading.connectedEntries")}>
               {!!backlinks.length && (
                 <RelatedEntries
@@ -411,6 +411,9 @@ export function Reading({
           </ReadingFold>
           {trailingMenu}
         </div>
+      )}
+      {!hasLinks && brokenCount > 0 && (
+        <p className={styles.note}>{linksTitle}</p>
       )}
       {(previous || next) && (
         <nav

@@ -48,6 +48,7 @@ use super::key::{KeyKind, format_key};
 use super::person_request_list::{
     approval_values, duplicate_entries, format_decline_reason, knowledge_decision_outcome,
 };
+use super::person_requests::{person_is_party, withhold_change_words};
 use super::request_decide::{database_now, live_database_now};
 use crate::StoredReason;
 use crate::entity::{
@@ -1123,7 +1124,8 @@ impl ExportWriter<'_> {
             let (batch, next) = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    read_batch(handle, self.state, id, contents, after).await
+                    let scope = (id, self.attempt.row.started_by);
+                    read_batch(handle, self.state, scope, contents, after).await
                 }))
                 .await?;
             let scopes = batch
@@ -1283,7 +1285,7 @@ impl ExportWriter<'_> {
 async fn read_batch(
     handle: OperationHandle<'_>,
     state: &LibraryState,
-    scope: Uuid,
+    (scope, starter): (Uuid, Uuid),
     contents: Contents,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1297,10 +1299,10 @@ async fn read_batch(
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests(handle, state, query, after).await
+            read_requests((handle, state), starter, query, after).await
         }
         Contents::NamespaceRequests => {
-            read_requests(handle, state, namespace_requests(scope), after).await
+            read_requests((handle, state), starter, namespace_requests(scope), after).await
         }
         Contents::Files => read_files(tx, scope, after).await,
     }
@@ -1313,8 +1315,8 @@ fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
 }
 
 async fn read_requests(
-    handle: OperationHandle<'_>,
-    state: &LibraryState,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    starter: Uuid,
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1339,7 +1341,10 @@ async fn read_requests(
     let decisions = knowledge_request_decisions(state, tx, &rows).await?;
     let entries = rows
         .into_iter()
-        .map(|row| {
+        .map(|mut row| {
+            // Only its starter can download an export.
+            let party = person_is_party(starter, &row);
+            withhold_change_words(&mut row, party);
             let proposals = decisions
                 .get(&row.id)
                 .map(Vec::as_slice)

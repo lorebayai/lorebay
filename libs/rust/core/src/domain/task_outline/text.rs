@@ -530,6 +530,7 @@ fn reopen_direct_requests(
             req.details.waits_on = Some(PersonRequestPerson {
                 id: person_id.to_string(),
                 name: name.clone(),
+                former: false,
             });
         }
         if req.details.kind == "proposal" {
