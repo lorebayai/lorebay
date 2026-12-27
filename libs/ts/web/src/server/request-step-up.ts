@@ -444,9 +444,9 @@ export async function readRuleStepUp(
       };
     }
 
-    const channel =
+    const resolution =
       requestResolved && latestDecidedId === item.id
-        ? request.resolution?.channel
+        ? request.resolution
         : undefined;
     return {
       kind: "decided",
@@ -459,7 +459,13 @@ export async function readRuleStepUp(
           : item.decided_by,
       decidedAt: item.decided_at,
       time: item.decided_at ? fmt.time(item.decided_at) : "",
-      ...(channel ? { channel } : {}),
+      ...(resolution
+        ? {
+            channel: resolution.channel,
+            channel_code: resolution.channel_code,
+            channel_values: resolution.channel_values,
+          }
+        : {}),
     };
   });
 

@@ -9,7 +9,6 @@ import {
   connectionMissingKey,
   isDroppedConnection,
   newIdempotencyKey,
-  refusalText,
   signInUnreachableKey,
   type ActionResult,
 } from "../../shell/action-result";
@@ -76,7 +75,6 @@ export function RequestStepUpClient({
   viewerId: string;
   normalHref?: string;
 }) {
-  const t = useTranslations();
   const phone = usePhone();
   const [model, setModel] = useState<RequestStepUpModel>(initial);
   const [passes, setPasses] = useState<ReadonlySet<string>>(new Set());
@@ -193,7 +191,7 @@ export function RequestStepUpClient({
               ? {
                   refusal: {
                     code: "changed",
-                    detail: t("web.requestStepUp.dialog.revisedNotice"),
+                    fallbackKey: "web.requestStepUp.dialog.revisedNotice",
                   },
                 }
               : {}),
@@ -220,15 +218,10 @@ export function RequestStepUpClient({
       mode,
       refusal: {
         code: "not_recorded",
-        detail: t(
+        fallbackKey:
           model.kind === "goal"
             ? "web.goalStepUp.approveUnavailable"
             : "web.requestStepUp.dialog.approveUnavailable",
-          {
-            brand: t("brand"),
-            kind: model.kind,
-          },
-        ),
       },
     }));
   }
@@ -258,7 +251,7 @@ export function RequestStepUpClient({
             pending: true,
             refusal: {
               code: "refresh_failed",
-              detail: t("web.stepUp.refreshUnavailable"),
+              fallbackKey: "web.stepUp.refreshUnavailable",
             },
           }));
           return;
@@ -391,34 +384,28 @@ export function RequestStepUpClient({
       if (resumed && unknownOutcome) {
         heldRetries.current.set(changeId, attempt);
       }
-      const fallback =
-        resumed && unknownOutcome
-          ? t("web.stepUp.approveUnknown", {
-              brand: t("brand"),
-              kind: model.kind,
-            })
-          : t(
-              model.kind === "goal"
-                ? "web.goalStepUp.approveUnavailable"
-                : "web.requestStepUp.dialog.approveUnavailable",
-              {
-                brand: t("brand"),
-                kind: model.kind,
-              },
-            );
+      const approveUnavailableKey =
+        model.kind === "goal"
+          ? "web.goalStepUp.approveUnavailable"
+          : "web.requestStepUp.dialog.approveUnavailable";
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
         password: "",
-        refusal: {
-          code: result.ok ? "unavailable" : result.code,
-          detail:
-            resumed && unknownOutcome
-              ? fallback
-              : result.ok
-                ? fallback
-                : (refusalText(t, result) ?? fallback),
-        },
+        refusal:
+          resumed && unknownOutcome
+            ? {
+                code: result.ok ? "unavailable" : result.code,
+                fallbackKey: "web.stepUp.approveUnknown",
+              }
+            : result.ok
+              ? { code: "unavailable", fallbackKey: approveUnavailableKey }
+              : {
+                  code: result.code,
+                  messageKey: result.messageKey,
+                  detail: result.detail,
+                  fallbackKey: approveUnavailableKey,
+                },
       }));
       return;
     }
@@ -477,17 +464,11 @@ export function RequestStepUpClient({
           pending: false,
           refusal: {
             code: outcome.code,
-            detail:
-              outcome.detail ??
-              t(
-                model.kind === "goal"
-                  ? "web.goalStepUp.approveUnavailable"
-                  : "web.requestStepUp.dialog.approveUnavailable",
-                {
-                  brand: t("brand"),
-                  kind: model.kind,
-                },
-              ),
+            detail: outcome.detail,
+            fallbackKey:
+              model.kind === "goal"
+                ? "web.goalStepUp.approveUnavailable"
+                : "web.requestStepUp.dialog.approveUnavailable",
             retryAtLabel: outcome.retryAtLabel,
           },
         }));
@@ -506,7 +487,8 @@ export function RequestStepUpClient({
           password: "",
           refusal: {
             code: "refresh_failed",
-            detail: outcome.detail ?? t("web.stepUp.refreshUnavailable"),
+            detail: outcome.detail,
+            fallbackKey: "web.stepUp.refreshUnavailable",
           },
         }));
         return;
@@ -568,17 +550,12 @@ export function RequestStepUpClient({
         pending: false,
         refusal: {
           code: result.code,
-          detail:
-            refusalText(t, result) ??
-            t(
-              model.kind === "goal"
-                ? "web.goalStepUp.declineUnavailable"
-                : "web.requestStepUp.dialog.declineUnavailable",
-              {
-                brand: t("brand"),
-                kind: model.kind,
-              },
-            ),
+          messageKey: result.messageKey,
+          detail: result.detail,
+          fallbackKey:
+            model.kind === "goal"
+              ? "web.goalStepUp.declineUnavailable"
+              : "web.requestStepUp.dialog.declineUnavailable",
         },
       }));
       return;
@@ -591,20 +568,14 @@ export function RequestStepUpClient({
           ...state,
           mode: "declining",
           pending: false,
-          declineError:
-            refusalText(t, {
-              detail: outcome.detail,
-              messageKey: outcome.messageKey,
-            }) ??
-            t(
+          declineError: {
+            detail: outcome.detail,
+            messageKey: outcome.messageKey,
+            fallbackKey:
               model.kind === "goal"
                 ? "web.goalStepUp.declineUnavailable"
                 : "web.requestStepUp.dialog.declineUnavailable",
-              {
-                brand: t("brand"),
-                kind: model.kind,
-              },
-            ),
+          },
         }));
         return;
       case "changed":
@@ -619,7 +590,8 @@ export function RequestStepUpClient({
           pending: true,
           refusal: {
             code: "refresh_failed",
-            detail: outcome.detail ?? t("web.stepUp.refreshUnavailable"),
+            detail: outcome.detail,
+            fallbackKey: "web.stepUp.refreshUnavailable",
           },
         }));
         return;

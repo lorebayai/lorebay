@@ -88,7 +88,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       : undefined;
   const verdictChannel = scene.verdictChannel;
   const verdict =
-    verdictChannel && statusName ? (
+    statusName && verdictChannel !== undefined ? (
       <>
         {scene.verdictState ? (
           <>
@@ -135,8 +135,12 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             )}
           </>
         )}
-        {" · "}
-        {scene.verdictChannel}
+        {verdictChannel && (
+          <>
+            {" · "}
+            {verdictChannel}
+          </>
+        )}
         {scene.verdictRelayAttribution && ` · ${scene.verdictRelayAttribution}`}
         {scene.verdictRelayQuote && relayBy && (
           <>

@@ -548,7 +548,7 @@
     "showEarlierVerdicts": "Show earlier verdicts",
     "spaceAcceptanceAuthority": "An owner or admin of this space may accept it.",
     "staleVersionMessage": "Nothing was recorded. {hasLatest, select, yes {The result is at version {latest, number}.} other {A newer result version is available.}} The answer was for version {from, number}.",
-    "takenBackMeta": "⁨{who}⁩, Version {version, number} · {when} · {channel}",
+    "takenBackMeta": "⁨{who}⁩, Version {version, number} · {when}{hasChannel, select, yes { · {channel}} other {}}",
     "testedLabel": "Tested",
     "testedMetaFallback": "{state, select, failed {failure reported by ⁨{first}⁩} passed {⁨{first}⁩ checked this} other {⁨{first}⁩ says it passes}}",
     "testedNoneStated": "Tested · None stated",

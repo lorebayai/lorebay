@@ -146,6 +146,9 @@ interface InboxContentProps {
   /** New for you's own pages; unset while its first page holds everything. */
   newWorkOlder?: OlderStatus;
   onLoadNewWork?: () => void;
+  /** You can also decide's own pages; unset while the first read holds everything. */
+  alsoDecideOlder?: OlderStatus;
+  onLoadAlsoDecide?: () => void;
   failedSpaceFilter?: boolean;
   firstRun?: boolean;
   offline?: boolean;

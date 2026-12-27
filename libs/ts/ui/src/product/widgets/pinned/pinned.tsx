@@ -14,7 +14,7 @@ import {
   Pin,
   Target,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../icon";
 import {
   WidgetFrame,
@@ -31,6 +31,7 @@ import { Tile, type TileProps } from "../../../primitives/tile";
 import { personInitials } from "../../shared/person-initials";
 import {
   createToaster,
+  LongToastDuration,
   Toast,
   ToastAction,
   ToastClose,
@@ -308,7 +309,10 @@ export function Pinned({
 }: PinnedProps) {
   const t = useTranslations();
   const feedback = usePinFeedback();
-  const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  const longToastDuration = useContext(LongToastDuration);
+  const [toaster] = useState(() =>
+    createToaster({ duration: longToastDuration }),
+  );
   const undoFocusRequested = useRef(false);
   const localRestoreFocus = useRef<string | undefined>(undefined);
   const restoreFocus = feedback?.restoredPin ?? localRestoreFocus;

@@ -37,7 +37,10 @@ import {
   type Request,
   type Target,
 } from "../../views/spaces/requests/request";
-import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
+import {
+  channelWords,
+  goalOutcome,
+} from "../../views/spaces/requests/goal-outcome";
 import type { InboxDetail, InboxFocus, InboxScope } from "../actions/inbox";
 import type {
   InboxFilters,
@@ -426,7 +429,7 @@ export function resolutionOutcome(
     verb,
     actor: resolution.by?.name,
     answer,
-    channel: resolution.channel,
+    channel: channelWords(t, resolution),
     message: resolution.by ? undefined : resolution.outcome,
   };
 }

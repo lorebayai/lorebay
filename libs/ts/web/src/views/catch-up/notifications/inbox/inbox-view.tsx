@@ -1503,6 +1503,23 @@ function InboxContent(projection: InboxViewProps) {
                         cues={cues}
                         selected={queueRecord?.id}
                         also={also}
+                        alsoEnd={
+                          view.alsoDecideOlder && (
+                            <LoadMore
+                              state={pagingStates[view.alsoDecideOlder]}
+                              label={t("web.catchUp.inbox.loadMoreRequests")}
+                              loadingLabel={t(
+                                "web.catchUp.inbox.loadingMoreRequests",
+                              )}
+                              failedLabel={t(
+                                "web.catchUp.inbox.moreRequestsFailed",
+                              )}
+                              onLoad={() => {
+                                view.onLoadAlsoDecide?.();
+                              }}
+                            />
+                          )
+                        }
                         end={older}
                         undo={undo}
                         undoTakeBack={(item) => takeBack(item, true)}

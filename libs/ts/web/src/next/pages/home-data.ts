@@ -20,6 +20,7 @@ import { listInbox } from "../../api/notifications";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { endSessionOnRefusal } from "../../server/session";
 import { routePath } from "../../routes";
 import type { PageNamespace } from "../../server/namespace";
@@ -555,7 +556,7 @@ export async function attempt<T>(
 export async function readPersonalUpdates(context: HomeContext) {
   const { items } = await call(listInbox, {
     namespace: context.namespace,
-    limit: 20,
+    limit: getConfig().lists.rows,
   });
   return items.map((update) => {
     const activity = listUpdateActivity(update, context.nowMs);

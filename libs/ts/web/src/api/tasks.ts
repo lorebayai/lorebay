@@ -186,7 +186,7 @@ export const listTasks = {
     own: z.boolean().optional(),
     keyword: z.string().optional(),
     without_prompt: z.boolean().optional(),
-    limit: z.literal(20),
+    limit: z.number().int().min(1).max(100),
     cursor: z.string().optional(),
   }),
   answer: z.object({

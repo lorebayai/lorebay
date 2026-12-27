@@ -5,6 +5,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedProps, UnavailablePin } from "@lorebay/ui/pinned";
 import {
   createToaster,
+  LongToastDuration,
   Toast,
   ToastAction,
   ToastRegion,
@@ -17,6 +18,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import css from "./pin-undo.module.css";
@@ -64,7 +66,7 @@ export type PinUndoFeedback = {
 
 const PinUndoContext = createContext<PinUndoFeedback | undefined>(undefined);
 
-function UndoTimer() {
+function UndoTimer({ durationMs }: { durationMs: number }) {
   const [pagePaused, setPagePaused] = useState(false);
 
   useEffect(() => {
@@ -96,6 +98,9 @@ function UndoTimer() {
   return (
     <span
       className={css.timer}
+      style={
+        { "--duration-pin-undo": `${String(durationMs)}ms` } as CSSProperties
+      }
       data-page-paused={pagePaused || undefined}
       aria-hidden="true"
     />
@@ -119,7 +124,10 @@ export function PinUndoScope({ children }: { children: ReactNode }) {
 
 export function AppPinUndoRegion({ children }: { children: ReactNode }) {
   const t = useTranslations();
-  const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  const longToastDuration = useContext(LongToastDuration);
+  const [toaster] = useState(() =>
+    createToaster({ duration: longToastDuration }),
+  );
   const [announcement, setAnnouncement] = useState<Announcement>({
     kind: "raw",
     text: "",
@@ -358,7 +366,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
             >
               {t("web.shell.pinUndo.undo")}
             </ToastAction>
-            <UndoTimer />
+            <UndoTimer durationMs={longToastDuration} />
           </Toast>
         )}
       </ToastRegion>
