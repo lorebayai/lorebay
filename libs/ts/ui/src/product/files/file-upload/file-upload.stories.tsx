@@ -16,13 +16,11 @@ const meta = {
     dismissLabel: "Dismiss",
     onDismiss: noop,
   },
-  decorators: [
-    (Story) => (
-      <ul style={{ listStyle: "none", margin: 0, padding: 0, maxWidth: 640 }}>
-        <Story />
-      </ul>
-    ),
-  ],
+  render: (args) => (
+    <ul style={{ listStyle: "none", margin: 0, padding: 0, maxWidth: 640 }}>
+      <FileUploadRow {...args} />
+    </ul>
+  ),
 } satisfies Meta<typeof FileUploadRow>;
 
 export default meta;

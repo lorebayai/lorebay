@@ -18,7 +18,7 @@ import css from "./details-drawer.module.css";
 
 function TaskFiles({ view }: { view: TaskView }) {
   const t = useTranslations();
-  if (!view.files.length) return null;
+  if (!view.files.length && view.adding === undefined) return null;
   return (
     <section
       className={css.files}

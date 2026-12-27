@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  AddFileButton,
   AddFileDropArea,
   AddFileHeaderRow,
   UploadRows,
@@ -86,6 +87,7 @@ function Group({
   sceneStatus,
   openable,
   onOpen,
+  onChoose,
 }: {
   groupId: FileGroupId;
   files: readonly FileRecord[];
@@ -93,6 +95,7 @@ function Group({
   sceneStatus?: TaskStatus;
   openable: (file: FileRecord) => boolean;
   onOpen: (file: FileRecord) => void;
+  onChoose?: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -114,17 +117,31 @@ function Group({
       : t("web.tasks.taskPage.fileGroup", { group: groupId });
   return (
     <section className={css.group} aria-label={label} data-group={groupId}>
-      <h2 className={css.heading}>
-        <span>{label}</span>
-        <span className={css.count}>
-          {formats(locale).number(files.length)}
-        </span>
-        {groupVersion !== undefined && (
-          <span className={css.headingVersion}>
-            {t("web.tasks.taskPage.versionLabel", { version: groupVersion })}
+      <div className={css.headingRow}>
+        <h2 className={css.heading}>
+          <span>{label}</span>
+          <span className={css.count}>
+            {formats(locale).number(files.length)}
           </span>
+          {groupVersion !== undefined && !onChoose && (
+            <span className={css.headingVersion}>
+              {t("web.tasks.taskPage.versionLabel", { version: groupVersion })}
+            </span>
+          )}
+        </h2>
+        {onChoose && (
+          <div className={css.headingActions}>
+            {groupVersion !== undefined && (
+              <span className={css.headingVersion}>
+                {t("web.tasks.taskPage.versionLabel", {
+                  version: groupVersion,
+                })}
+              </span>
+            )}
+            <AddFileButton phone={phone} onChoose={onChoose} />
+          </div>
         )}
-      </h2>
+      </div>
       <ul className={css.items} id={listId} data-size="small">
         {visible.map((file) => {
           const warning = fileWarning(t, file);
@@ -293,6 +310,12 @@ export function FilesTab({
     if (next) open(next);
   }
 
+  const firstNonEmptyGroup = groupIds.find((groupId) =>
+    files.some((candidate) => candidate.group === groupId),
+  );
+  const buttonInGroup =
+    Boolean(adding?.onChoose) && !heading && firstNonEmptyGroup !== undefined;
+
   return (
     <div
       className={css.filesTab}
@@ -323,11 +346,13 @@ export function FilesTab({
             adding?.onDrop?.(dropped);
           }}
         >
-          <AddFileHeaderRow
-            heading={heading}
-            phone={phone}
-            onChoose={adding?.onChoose}
-          />
+          {!buttonInGroup && (
+            <AddFileHeaderRow
+              heading={heading}
+              phone={phone}
+              onChoose={adding?.onChoose}
+            />
+          )}
           {adding && <UploadRows adding={adding} phone={phone} />}
           {!files.length ? (
             adding?.rows.length ? null : adding?.onChoose &&
@@ -349,6 +374,11 @@ export function FilesTab({
                   phone={phone}
                   sceneStatus={sceneStatus}
                   openable={openable}
+                  onChoose={
+                    buttonInGroup && groupId === firstNonEmptyGroup
+                      ? adding?.onChoose
+                      : undefined
+                  }
                   onOpen={(next) => {
                     origin.current = next.id;
                     open(next);
