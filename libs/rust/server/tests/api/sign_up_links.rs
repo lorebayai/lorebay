@@ -484,7 +484,7 @@ async fn unconfirmed_sign_up_cannot_join_an_org_by_username() {
 #[tokio::test]
 async fn open_sign_up_timeout_keeps_the_username_and_email_allowance() {
     let server = SignUpServer::start(|config| {
-        config.capacity.advanced.quick_request_timeout = Some("8s".into());
+        config.capacity.advanced.quick_request_timeout = Some("1800ms".into());
         config.capacity.advanced.database.write_time = Some("5s".into());
         config.sign_in.advanced.links.emails_per_address_per_day = Some(2);
         config.identity.sign_up = SignUpMode::Open;
