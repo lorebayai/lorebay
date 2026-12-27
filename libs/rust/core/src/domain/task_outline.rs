@@ -306,11 +306,7 @@ impl OutlineRead<'_> {
         let (mut header, mut records) = self.records(&chapters, scope.as_ref(), delta).await?;
         let counts = counts(&records);
         if let Some(delta) = delta {
-            // A new chapter can take any record whose timestamp follows its checkpoint.
-            records.retain(|key, content| {
-                first_new.is_some_and(|first| key.0 >= first) || delta.includes(key.3, content)
-            });
-            delta.check_visibility(&records)?;
+            delta.filter_records(&mut records, first_new)?;
             changed_chapters.extend(records.keys().map(|key| key.0));
         }
         if chapters.is_empty() {
