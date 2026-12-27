@@ -36,6 +36,7 @@ export interface Entry {
   dailyReads: readonly number[];
   readsInTasks?: number;
   linkedFrom?: readonly string[];
+  brokenLinkCount?: number;
   linksTo?: readonly { name: string; entryId?: string }[];
 }
 
@@ -64,6 +65,24 @@ export function listedEntries(folder: Folder, canSeeProposed: boolean) {
   return folder.entries.filter(
     (entry) => !entry.removed && (!entry.proposed || canSeeProposed),
   );
+}
+
+export function knowledgeBacklinks(
+  entry: Entry,
+  entries: readonly Entry[],
+  compare: (first: string, second: string) => number,
+) {
+  const linkedFrom = new Set(entry.linkedFrom);
+  return entries
+    .filter(
+      (item) =>
+        item.id !== entry.id &&
+        !item.removed &&
+        !item.proposed &&
+        (linkedFrom.has(item.id) ||
+          item.linksTo?.some(({ entryId }) => entryId === entry.id)),
+    )
+    .sort((a, b) => compareNames(a, b, compare));
 }
 
 export function entriesIn(folder: Folder): Entry[] {

@@ -273,6 +273,9 @@ pub(crate) struct KnowledgeEntryResponse {
     removed: Option<KnowledgeRemovalResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
+    linked_from: Option<Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     flags: Option<Vec<KnowledgeFlagResponse>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -466,6 +469,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
                     .map(KnowledgeRemovalResponse::try_from)
                     .transpose()?,
             )
+            .linked_from(entry.linked_from)
             .flags(
                 entry
                     .flags

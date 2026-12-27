@@ -248,6 +248,9 @@ export function projectEntry(
     rule: entry.rule,
     proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
+    linkedFrom: entry.linked_from,
+    brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
+      ?.count,
     ...entryCredit(t, locale, entry, timeZone),
     dailyReads: [],
   };
@@ -668,7 +671,12 @@ async function resolveEntryAddress(
         : undefined;
     const { root, entry } = mergeEntry(
       tree,
-      projectEntry(t, locale, requestedEntry, timeZone),
+      projectEntry(
+        t,
+        locale,
+        viewing === latest ? latestEntry : requestedEntry,
+        timeZone,
+      ),
     );
     return {
       mode: "entry",

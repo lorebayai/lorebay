@@ -77,6 +77,10 @@ const knowledgeEntry = z.object({
   content: z.string().nullable(),
   provenance: knowledgeProvenance.nullable(),
   removed: z.object({ by: named, at: time }).nullable().optional(),
+  linked_from: z.array(z.string()).optional(),
+  flags: z
+    .array(z.object({ flag: z.string(), count: z.number().int().optional() }))
+    .optional(),
 });
 
 const takenBackVersion = z.object({
