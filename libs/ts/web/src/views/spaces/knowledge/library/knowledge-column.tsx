@@ -117,6 +117,7 @@ export function KnowledgeColumn({
   onOpen,
   reading,
   limit,
+  facts,
   rowHref,
 }: {
   folder: Folder;
@@ -139,6 +140,8 @@ export function KnowledgeColumn({
   ) => void;
   reading?: ReactNode;
   limit?: ReactNode;
+  /** A phone folder's figures, under the path that names it. */
+  facts?: ReactNode;
   rowHref?: (
     folder: Folder,
     depth: number,
@@ -195,6 +198,7 @@ export function KnowledgeColumn({
               count={entryCount(folder)}
               onStep={onStep}
             />
+            {facts && <div className={styles.folderFacts}>{facts}</div>}
             {limit}
           </>
         ) : (

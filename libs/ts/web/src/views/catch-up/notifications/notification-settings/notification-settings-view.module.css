@@ -12,7 +12,7 @@
   min-inline-size: 0;
 }
 
-:is(.option, .schedule) {
+.option {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -21,21 +21,16 @@
   min-block-size: var(--space-control-md);
 }
 
-.option > div,
-.schedule > div {
+.option > div {
   min-inline-size: 0;
 }
 
-.option label,
-.schedule label,
-.schedule > span,
-.schedule > div > span {
+.option label {
   color: var(--color-on-surface);
   font: var(--type-label-md);
 }
 
-.option p,
-.schedule p {
+.option p {
   margin-block-start: var(--space-3xs);
 }
 
@@ -43,15 +38,10 @@
   flex: none;
 }
 
-.schedule {
-  flex-wrap: wrap;
-}
-
-.schedule .control {
+.control {
   --time-field-height: var(--space-control-lg);
   --select-width: min(100%, 10.75rem);
 
-  flex: 0 1 10.75rem;
   inline-size: min(100%, 10.75rem);
   min-block-size: var(--space-control-lg);
   max-inline-size: 100%;
@@ -283,7 +273,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.layout[data-compact] .schedule .control {
+.layout[data-compact] .control {
   --time-field-height: calc(var(--space-target-touch) + var(--space-2xs));
 
   min-block-size: var(--time-field-height);
@@ -311,14 +301,9 @@
     max-inline-size: 33rem;
   }
 
-  .schedule {
-    column-gap: var(--space-xs);
-  }
-
-  .schedule .control {
+  .control {
     --select-width: min(100%, 11.75rem);
 
-    flex-basis: 11.75rem;
     inline-size: min(100%, 11.75rem);
   }
 }

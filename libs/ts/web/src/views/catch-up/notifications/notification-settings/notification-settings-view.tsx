@@ -34,7 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { SettingsRow } from "@lorebay/ui/settings-row";
+import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
 import { Tile } from "@lorebay/ui/tile";
@@ -339,13 +339,15 @@ function Preferences({
         )}
         {email && digest && digest.enabled && (
           <>
-            <SettingsRow
-              empty
-              value={
-                <div className={styles.schedule}>
+            <SettingsRows>
+              <SettingsRow
+                variant="profile"
+                label={
                   <span id={frequencyId}>
                     {t("web.catchUp.notificationSettings.howOften")}
                   </span>
+                }
+                value={
                   <Select
                     value={digest.frequency}
                     disabled={disabled}
@@ -371,19 +373,16 @@ function Preferences({
                       </SelectList>
                     </SelectContent>
                   </Select>
-                </div>
-              }
-            />
-            <SettingsRow
-              empty
-              value={
-                <div className={styles.schedule}>
-                  <div>
-                    <span id={timeId}>
-                      {t("web.catchUp.notificationSettings.time")}
-                    </span>
-                    <p id={zoneId}>{digest.timeZone}</p>
-                  </div>
+                }
+              />
+              <SettingsRow
+                variant="profile"
+                label={
+                  <span id={timeId}>
+                    {t("web.catchUp.notificationSettings.time")}
+                  </span>
+                }
+                value={
                   <Select
                     value={String(digest.time)}
                     disabled={disabled}
@@ -411,9 +410,10 @@ function Preferences({
                       </SelectList>
                     </SelectContent>
                   </Select>
-                </div>
-              }
-            />
+                }
+                hint={<span id={zoneId}>{digest.timeZone}</span>}
+              />
+            </SettingsRows>
             <ToggleSetting
               label={t("web.catchUp.notificationSettings.skipQuietDays")}
               checked={digest.skipQuiet}

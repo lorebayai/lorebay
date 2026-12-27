@@ -64,6 +64,11 @@
   inline-size: 100%;
 }
 
+.exportRow[data-compact][data-stacked-actions]
+  .rowActions:has(> :nth-child(2)) {
+  align-items: flex-start;
+}
+
 .rows.rows {
   gap: 0;
   padding-block: 0;

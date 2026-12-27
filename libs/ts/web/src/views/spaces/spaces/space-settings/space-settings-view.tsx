@@ -38,7 +38,7 @@ import {
 } from "@lorebay/ui/select";
 import { SettingsLayout, SettingsPhoneRow } from "@lorebay/ui/settings-layout";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
-import { SettingsRow } from "@lorebay/ui/settings-row";
+import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VendorMark } from "@lorebay/ui/vendor-mark";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -771,91 +771,105 @@ function Section({
         />
       )}
       <Card size="tight" className={css.rows}>
-        {section.rows.map((row) => (
-          <Fragment key={row.id}>
-            {row.id === "export" ? (
-              <ExportRowFrame
-                row={{
-                  id: "export",
-                  label: typeof row.label === "string" ? row.label : "",
-                  value: row.value,
-                  hint: row.hint,
-                  action: row.action,
-                }}
-                compact={compact}
-                showAction={editable}
-              />
-            ) : (
-              <SettingsRow
-                ref={row.id === "visibility" ? visibilityRow : undefined}
-                tabIndex={row.id === "visibility" ? -1 : undefined}
-                variant="profile"
-                label={row.label}
-                value={row.value}
-                hint={
-                  edit === row.id && row.edit?.field.hint ? undefined : row.hint
-                }
-                saveState={row.saved ? "saved" : undefined}
-                action={
-                  editable &&
-                  (row.action || row.edit || (row.reset && !atDefault(row))) ? (
-                    <div className={css.rowActions}>
-                      {row.action}
-                      {!row.action && row.edit && edit !== row.id && (
-                        <Button
-                          variant="ghost"
-                          size="page-action"
-                          aria-label={row.edit.label}
-                          disabled={locked}
-                          onClick={() => {
-                            if (!locked) onEdit(row.id);
-                          }}
-                        >
-                          {t("web.spaceManage.spaceSettings.edit")}
-                        </Button>
-                      )}
-                      {!row.action &&
-                        row.edit &&
-                        edit === row.id &&
-                        (!row.reset || atDefault(row)) && (
-                          <span className={css.actionStrut} aria-hidden="true">
-                            {"\u00a0"}
-                          </span>
+        <SettingsRows>
+          {section.rows.map((row) => (
+            <Fragment key={row.id}>
+              {row.id === "export" ? (
+                <ExportRowFrame
+                  row={{
+                    id: "export",
+                    label: typeof row.label === "string" ? row.label : "",
+                    value: row.value,
+                    hint: row.hint,
+                    action: row.action,
+                  }}
+                  compact={compact}
+                  showAction={editable}
+                />
+              ) : (
+                <SettingsRow
+                  ref={row.id === "visibility" ? visibilityRow : undefined}
+                  tabIndex={row.id === "visibility" ? -1 : undefined}
+                  variant="profile"
+                  label={row.label}
+                  value={row.value}
+                  hint={
+                    edit === row.id && row.edit?.field.hint
+                      ? undefined
+                      : row.hint
+                  }
+                  saveState={row.saved ? "saved" : undefined}
+                  action={
+                    editable &&
+                    (row.action ||
+                      row.edit ||
+                      (row.reset && !atDefault(row))) ? (
+                      <div className={css.rowActions}>
+                        {row.action}
+                        {!row.action && row.edit && edit !== row.id && (
+                          <Button
+                            variant="ghost"
+                            size="page-action"
+                            aria-label={row.edit.label}
+                            disabled={locked}
+                            onClick={() => {
+                              if (!locked) onEdit(row.id);
+                            }}
+                          >
+                            {t("web.spaceManage.spaceSettings.edit")}
+                          </Button>
                         )}
-                      {!atDefault(row) && (
-                        <Reset
-                          onReset={row.reset}
-                          disabled={locked || edit === row.id}
-                          label={t("web.spaceManage.spaceSettings.resetLabel", {
-                            label:
-                              typeof row.label === "string"
-                                ? row.label
-                                : row.id,
-                          })}
-                        />
-                      )}
-                    </div>
-                  ) : undefined
-                }
-              />
-            )}
-            {row.edit && edit === row.id && (
-              <Editor
-                key={editorKey(row.id, row.edit)}
-                edit={row.edit}
-                saveRef={row.id === "visibility" ? visibilitySave : undefined}
-                cancel={() => {
-                  onEdit();
-                }}
-                locked={locked}
-                readOnly={!editable}
-                confirmNotice={
-                  row.id === "visibility" ? visibilityConfirmNotice : undefined
-                }
-              />
-            )}
-          </Fragment>
-        ))}
+                        {!row.action &&
+                          row.edit &&
+                          edit === row.id &&
+                          (!row.reset || atDefault(row)) && (
+                            <span
+                              className={css.actionStrut}
+                              aria-hidden="true"
+                            >
+                              {"\u00a0"}
+                            </span>
+                          )}
+                        {!atDefault(row) && (
+                          <Reset
+                            onReset={row.reset}
+                            disabled={locked || edit === row.id}
+                            label={t(
+                              "web.spaceManage.spaceSettings.resetLabel",
+                              {
+                                label:
+                                  typeof row.label === "string"
+                                    ? row.label
+                                    : row.id,
+                              },
+                            )}
+                          />
+                        )}
+                      </div>
+                    ) : undefined
+                  }
+                />
+              )}
+              {row.edit && edit === row.id && (
+                <Editor
+                  key={editorKey(row.id, row.edit)}
+                  edit={row.edit}
+                  saveRef={row.id === "visibility" ? visibilitySave : undefined}
+                  cancel={() => {
+                    onEdit();
+                  }}
+                  locked={locked}
+                  readOnly={!editable}
+                  confirmNotice={
+                    row.id === "visibility"
+                      ? visibilityConfirmNotice
+                      : undefined
+                  }
+                />
+              )}
+            </Fragment>
+          ))}
+        </SettingsRows>
       </Card>
     </Tray>
   );

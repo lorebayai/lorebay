@@ -212,6 +212,10 @@
   overflow-wrap: anywhere;
 }
 
+.folderFacts {
+  padding: var(--space-sm) var(--space-md);
+}
+
 .limit[data-phone] {
   padding: var(--space-sm) var(--space-md);
 }

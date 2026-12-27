@@ -1598,6 +1598,8 @@ export function SpaceSettingsClient({
                   action: mayArchive ? (
                     <Button
                       ref={archiveButton}
+                      variant={phone ? "ghost" : "secondary"}
+                      size={phone ? "touch" : "md"}
                       loading={pending?.kind === "archive-preview"}
                       onClick={() => {
                         void requestArchive();
@@ -1618,6 +1620,8 @@ export function SpaceSettingsClient({
             action: mayDelete ? (
               <Button
                 ref={deleteButton}
+                variant={phone ? "ghost" : "secondary"}
+                size={phone ? "touch" : "md"}
                 loading={pending?.kind === "delete-preview"}
                 onClick={() => {
                   requestDeletion();
