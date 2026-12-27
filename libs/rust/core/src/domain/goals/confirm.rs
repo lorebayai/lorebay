@@ -527,14 +527,18 @@ fn stale_request_error(
     label: &str,
     row: &space_person_request::Model,
 ) -> GoalError {
-    let reason = crate::StoredReason::request(row)
-        .map(|reason| reason.message(write.handle().catalogs()))
-        .unwrap_or_else(|| message!(messages, "core-request-already-stale"));
+    let Some(reason) = crate::StoredReason::request(row) else {
+        return GoalError::RequestStale(message!(
+            messages,
+            "request-already-stale-gone",
+            request = MessageValue::Text(label.into())
+        ));
+    };
     GoalError::RequestStale(message!(
         messages,
         "core-request-already-stale-reason",
         request = MessageValue::Text(label.into()),
-        reason = MessageValue::Message(reason)
+        reason = MessageValue::Message(reason.message(write.handle().catalogs()))
     ))
 }
 
