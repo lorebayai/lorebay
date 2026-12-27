@@ -272,6 +272,10 @@
       "label action"
       "value value";
   }
+
+  .row[data-variant="profile"]:where([data-stack-value]) .label {
+    align-self: center;
+  }
 }
 
 @container settings-row (width > 560px) {
