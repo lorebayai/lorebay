@@ -2,16 +2,13 @@ import { host } from "@host";
 import { unstable_rethrow } from "next/navigation";
 import { NextResponse } from "next/server";
 
-import { adoptSetupLanguage } from "../../server/auth";
 import { readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gate, withEndedNotice } from "../../server/gate";
 import { languageCookie } from "../../server/locale";
 import { cookieChange } from "../../server/session-cookie";
-import { signInLanguages } from "../../server/sign-in-languages";
 import { entryAddress } from "../auth/account-entry";
 import {
-  readCookies,
   returnPath,
   signedInAddress,
   signInAddress,
@@ -42,14 +39,8 @@ export async function GET(request: Request): Promise<Response> {
         : new URL(entryAddress("second_step", next));
     const response = NextResponse.redirect(target, { status: 303 });
     if (step === "next") {
-      const session = await host.session.read(await readCookies());
-      const keepLanguage = await adoptSetupLanguage(
-        session.kind === "signed_in" ? session.accessToken : undefined,
-        await signInLanguages(),
-      );
       response.cookies.set(clearFreshChallenge());
-      if (!keepLanguage)
-        response.cookies.set(cookieChange(languageCookie, "", 0));
+      response.cookies.set(cookieChange(languageCookie, "", 0));
     }
     response.headers.set("Location", target.href);
     response.headers.set("Cache-Control", privateHeaders["Cache-Control"]);

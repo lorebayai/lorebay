@@ -190,7 +190,7 @@ pub(crate) async fn change_appearance_keyed(
     .await;
     let changed = finish_write(&state.library, transaction, result, "appearance change").await?;
     if changed {
-        drain_display_hints(&state).await;
+        drain_display_hints(state).await;
     }
     Ok(())
 }
