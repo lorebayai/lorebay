@@ -16,7 +16,11 @@ use super::AgentFileError;
 use crate::text_safety::find_first_secret;
 use crate::{FileSettings, messages};
 
+mod legacy_cmap;
+
 pub(crate) const RUNS_LEN_BYTES: usize = 8;
+
+const TEXT_UNREADABLE: Verdict = Verdict::CannotScan(Reason::TextLayerUnreadable);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Gap {
@@ -522,11 +526,15 @@ fn pdf_pages(bytes: &[u8], files: &FileSettings) -> Result<Vec<PdfPage>, Verdict
     }
     let raw_pages = extract_raw_pages(&document, &pages, files.scanned_pdf_size)?;
     check_raw_secrets(&raw_pages)?;
-    Ok(mark_page_gaps(
-        &mut document,
-        raw_pages,
-        files.scanned_pdf_size,
-    ))
+    if raw_pages.iter().any(|page| page.decoded.is_some()) {
+        for page in &raw_pages {
+            if page.decoded.is_none() {
+                legacy_cmap::check_other_page_graphics(&document, page.id, files.scanned_pdf_size)
+                    .ok_or(TEXT_UNREADABLE)?;
+            }
+        }
+    }
+    mark_page_gaps(&mut document, raw_pages, files.scanned_pdf_size)
 }
 
 fn load_pdf(bytes: &[u8], text_limit: usize) -> Result<Document, Verdict> {
@@ -544,69 +552,104 @@ fn load_pdf(bytes: &[u8], text_limit: usize) -> Result<Document, Verdict> {
     Ok(document)
 }
 
+#[derive(Debug)]
+struct RawPage {
+    number: u32,
+    id: ObjectId,
+    text: String,
+    decoded: Option<PdfPage>,
+}
+
 fn extract_raw_pages(
     document: &Document,
     pages: &BTreeMap<u32, ObjectId>,
     text_limit: usize,
-) -> Result<Vec<(u32, ObjectId, String)>, Verdict> {
+) -> Result<Vec<RawPage>, Verdict> {
     let mut used = 0_usize;
     let mut result = Vec::with_capacity(pages.len());
     for (&page_num, &page_id) in pages {
         if !result.is_empty() {
             used = used.saturating_add(1);
         }
-        let Some(remaining) = text_limit.checked_sub(used) else {
-            return Err(Verdict::CannotScan(Reason::TextLayerUnreadable));
+        let remaining = text_limit.checked_sub(used).ok_or(TEXT_UNREADABLE)?;
+        let (text, decoded) = match legacy_cmap::read_page(document, page_id, remaining)? {
+            Some(reading) => (reading.raw, Some(reading.page)),
+            None => (
+                document
+                    .extract_text_with_limit(&[page_num], remaining)
+                    .map_err(|_| TEXT_UNREADABLE)?,
+                None,
+            ),
         };
-        let Ok(page_text) = document.extract_text_with_limit(&[page_num], remaining) else {
-            return Err(Verdict::CannotScan(Reason::TextLayerUnreadable));
-        };
-        if page_text.len() > remaining {
-            return Err(Verdict::CannotScan(Reason::TextLayerUnreadable));
+        if text.len() > remaining {
+            return Err(TEXT_UNREADABLE);
         }
-        used += page_text.len();
-        result.push((page_num, page_id, page_text));
+        used += text.len();
+        result.push(RawPage {
+            number: page_num,
+            id: page_id,
+            text,
+            decoded,
+        });
     }
     Ok(result)
 }
 
-fn check_raw_secrets(raw_pages: &[(u32, ObjectId, String)]) -> Result<(), Verdict> {
+fn check_raw_secrets(raw_pages: &[RawPage]) -> Result<(), Verdict> {
     let mut joined = String::new();
     let mut page_starts = Vec::with_capacity(raw_pages.len());
-    for (_, _, page_text) in raw_pages {
+    for page in raw_pages {
         if !page_starts.is_empty() {
             joined.push('\n');
         }
         page_starts.push(joined.len());
-        joined.push_str(page_text);
+        joined.push_str(&page.text);
     }
     if let Some(secret) = find_first_secret(&joined) {
-        let page = page_starts.partition_point(|start| *start <= secret.range.start);
-        return Err(Verdict::Secret(Place::Page(page)));
+        return Err(Verdict::Secret(Place::Page(page_for(
+            &page_starts,
+            secret.range.start,
+        ))));
+    }
+    for (index, raw) in raw_pages.iter().enumerate() {
+        if let Some(page) = &raw.decoded
+            && legacy_cmap::check_secrets(&raw.text, page)
+        {
+            return Err(Verdict::Secret(Place::Page(index + 1)));
+        }
     }
     Ok(())
 }
 
 fn mark_page_gaps(
     document: &mut Document,
-    raw_pages: Vec<(u32, ObjectId, String)>,
+    raw_pages: Vec<RawPage>,
     text_limit: usize,
-) -> Vec<PdfPage> {
+) -> Result<Vec<PdfPage>, Verdict> {
     // Finish one page at a time so cloned drawing operations never accumulate across pages;
     // reextract_page only swaps the page's Contents reference temporarily and never mutates streams.
-    raw_pages
-        .into_iter()
-        .map(|(page_num, page_id, raw_text)| {
-            let inspection = inspect_page(document, page_id, text_limit);
+    let mut remaining = text_limit;
+    let mut pages = Vec::with_capacity(raw_pages.len());
+    for raw in raw_pages {
+        if !pages.is_empty() {
+            remaining = remaining.checked_sub(1).ok_or(TEXT_UNREADABLE)?;
+        }
+        let page = raw.decoded.unwrap_or_else(|| {
+            let inspection = inspect_page(document, raw.id, text_limit);
             finish_page_gap(
                 document,
-                (page_num, page_id),
-                raw_text,
+                (raw.number, raw.id),
+                raw.text,
                 inspection,
-                text_limit,
+                remaining,
             )
-        })
-        .collect()
+        });
+        remaining = remaining
+            .checked_sub(page.text.len())
+            .ok_or(TEXT_UNREADABLE)?;
+        pages.push(page);
+    }
+    Ok(pages)
 }
 
 enum PageInspection {
@@ -922,10 +965,14 @@ fn apply_rendered_page(page: &mut PdfPage, candidate: &PageText) -> bool {
     let visible = stripped
         .as_ref()
         .map_or(candidate.text.as_str(), |(text, _)| text.as_str());
-    if non_ws_count(visible) <= non_ws_count(&page.text) {
+    let existing = strip_hidden(&page.text, &page.hidden_runs);
+    let existing = existing
+        .as_ref()
+        .map_or(page.text.as_str(), |(text, _)| text.as_str());
+    if non_ws_count(visible) <= non_ws_count(existing) {
         return false;
     }
-    if page.gap == Gap::Part && !preserves_tokens(&page.text, visible) {
+    if page.gap == Gap::Part && !preserves_tokens(existing, visible) {
         return false;
     }
     page.text.clone_from(&candidate.text);
@@ -998,7 +1045,7 @@ mod tests {
     use std::iter::repeat_n;
     use std::ops::Range;
 
-    use lopdf::{Document, Object, Stream, dictionary};
+    use lopdf::{Document, Object, ObjectId, Stream, dictionary};
     use lorebay_types::character_hidden_runs;
 
     use super::{
@@ -1058,6 +1105,208 @@ mod tests {
             assert!(!error.to_string().contains("secret12"));
         }
         assert_eq!(classify_file_kind("deploy/.env.production"), "code");
+    }
+
+    #[test]
+    fn scan_reads_legacy_cjk_encodings() {
+        for (cmap, shows, expected) in [
+            ("GBK-EUC-H", "<D6D0CEC4> Tj", "中文\n"),
+            ("GBK2K-H", "<82308130> Tj", "㒣\n"),
+            ("ETen-B5-H", "<A4A4A4E5> Tj", "中文\n"),
+            ("HKscs-B5-H", "<8740> Tj", "䏰\n"),
+            ("90ms-RKSJ-H", "<93FA967B> Tj", "日本\n"),
+            ("EUC-V", "<C6FCCBDC> Tj", "日本\n"),
+            ("KSCms-UHC-H", "<C7D1B1DB> Tj", "한글\n"),
+            ("GBK-EUC-H", "() Tj", "\n"),
+        ] {
+            let page = format!("BT /F1 12 Tf {shows} ET");
+            let pdf = legacy_pdf(cmap, &[&page]);
+            let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
+            assert!(
+                scan.verdict.refusal("file.pdf").is_none(),
+                "{cmap}: {:?}",
+                scan.verdict
+            );
+            assert_eq!(scan.extracted.unwrap().text, expected, "{cmap}");
+        }
+    }
+
+    #[test]
+    fn scan_attributes_legacy_secrets_across_text_shows() {
+        for shows in [
+            "<D6D0CEC4> Tj (password=secret12) Tj",
+            "<D6D0CEC4> Tj [(pass)] TJ /F2 12 Tf (word=secret12) Tj",
+            "<D6D0CEC4> Tj 3 Tr (password=secret12) Tj",
+            "<D6D0CEC4> Tj (pass) Tj 3 Tr (hidden) Tj 0 Tr (word=secret12) Tj",
+        ] {
+            let page = format!("BT /F1 12 Tf {shows} ET");
+            let pdf = legacy_pdf("GBK-EUC-H", &["BT /F2 12 Tf (Latin) Tj ET", &page]);
+            let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
+            let error = scan.verdict.refusal("file.pdf").unwrap();
+            assert_eq!(error.code(), "file.secret_found");
+            assert!(error.to_string().contains("page 2"), "{error}");
+            assert!(!error.to_string().contains("secret12"));
+        }
+    }
+
+    #[test]
+    fn scan_preserves_readable_text_and_marks_local_pdf_gaps() {
+        let pdf = legacy_pdf(
+            "GBK-EUC-H",
+            &[
+                "BT /F1 12 Tf <D6D0CEC4> Tj ET",
+                "BT /F2 12 Tf q /F1 12 Tf <D6D0CEC4> Tj Q ( Kept) Tj /F3 12 Tf <0001> Tj ET",
+            ],
+        );
+        let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
+        assert_eq!(
+            scan.extracted.unwrap().text,
+            "中文\n\n[Page 2: some of its text can't be read]\n中文 Kept\n"
+        );
+    }
+
+    #[test]
+    fn scan_hides_invisible_legacy_text() {
+        let pdf = legacy_pdf(
+            "GBK-EUC-H",
+            &["BT /F1 12 Tf q 3 Tr <D6D0CEC4> Tj Q <D6D0> Tj ET"],
+        );
+        let files = FileSettings::default();
+        let scan = scan_and_extract("file.pdf", &pdf, &files);
+        let extracted = scan.extracted.unwrap();
+        assert_eq!(extracted.text, "中文中\n");
+        let visible =
+            render_agent_text(&extracted.text, &extracted.hidden_runs, files.scanned_text);
+        assert_eq!(visible.unwrap().text, "中\n");
+    }
+
+    #[test]
+    fn scan_refuses_legacy_codes_that_cannot_be_read_safely() {
+        for (cmap, bytes) in [
+            ("GBK-EUC-H", "D6"),
+            ("GB-EUC-H", "90308130"),
+            ("GB-EUC-H", "8140"),
+            ("CNS-EUC-H", "A1A1"),
+        ] {
+            let page = format!("BT /F1 12 Tf <{bytes}> Tj ET");
+            let pdf = legacy_pdf(cmap, &["BT /F2 12 Tf (Latin) Tj ET", &page]);
+            let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
+            assert_eq!(
+                scan.verdict.refusal("file.pdf").unwrap().code(),
+                "file.scan_unfinished"
+            );
+        }
+    }
+
+    #[test]
+    fn scan_distinguishes_images_from_unscanned_forms_in_legacy_pdfs() {
+        for subtype in ["Image", "Form"] {
+            let pdf = legacy_pdf("GBK-EUC-H", &["BT /F1 12 Tf <D6D0CEC4> Tj ET", "q /X Do Q"]);
+            let mut doc = Document::load_mem(&pdf).unwrap();
+            let object = match subtype {
+                "Image" => Stream::new(
+                    dictionary! {
+                        "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                        "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+                    },
+                    vec![0],
+                ),
+                _ => Stream::new(
+                    dictionary! { "Type" => "XObject", "Subtype" => "Form" },
+                    b"BT /F2 12 Tf (Form text) Tj ET".to_vec(),
+                ),
+            };
+            let id = doc.add_object(object);
+            doc.get_dictionary_mut(doc.get_pages()[&2])
+                .unwrap()
+                .get_mut(b"Resources")
+                .unwrap()
+                .as_dict_mut()
+                .unwrap()
+                .set("XObject", dictionary! { "X" => id });
+            let mut pdf = Vec::new();
+            doc.save_to(&mut pdf).unwrap();
+            let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
+            let refusal = scan.verdict.refusal("file.pdf");
+            assert_eq!(
+                refusal.as_ref().map(|error| error.code()),
+                (subtype == "Form").then_some("file.scan_unfinished")
+            );
+        }
+    }
+
+    fn legacy_pdf(cmap: &str, pages: &[&str]) -> Vec<u8> {
+        let mut doc = Document::load_mem(&shared_content_pdf()).unwrap();
+        let page_ids = doc.get_pages();
+        for (&id, content) in page_ids.values().zip(pages) {
+            let mut resources = doc
+                .get_dictionary(id)
+                .unwrap()
+                .get(b"Resources")
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .clone();
+            let fonts = resources.get_mut(b"Font").unwrap().as_dict_mut().unwrap();
+            let identity = fonts.get(b"F1").unwrap().as_reference().unwrap();
+            fonts.set("F1", legacy_font(&mut doc, identity, cmap));
+            fonts.set("F3", identity);
+            let stream = doc.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+            let page = doc.get_dictionary_mut(id).unwrap();
+            page.set("Resources", resources);
+            page.set("Contents", stream);
+        }
+        let parent = doc
+            .get_dictionary(page_ids[&1])
+            .unwrap()
+            .get(b"Parent")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let root = doc.get_dictionary_mut(parent).unwrap();
+        root.set("Count", pages.len() as i64);
+        root.set(
+            "Kids",
+            page_ids
+                .values()
+                .take(pages.len())
+                .copied()
+                .map(Object::Reference)
+                .collect::<Vec<_>>(),
+        );
+        let mut pdf = Vec::new();
+        doc.save_to(&mut pdf).unwrap();
+        pdf
+    }
+
+    fn legacy_font(doc: &mut Document, identity: ObjectId, cmap: &str) -> ObjectId {
+        let mut font = doc.get_dictionary(identity).unwrap().clone();
+        font.set("Encoding", Object::Name(cmap.as_bytes().to_vec()));
+        let descendant_id = font.get(b"DescendantFonts").unwrap().as_array().unwrap()[0]
+            .as_reference()
+            .unwrap();
+        let mut descendant = doc.get_dictionary(descendant_id).unwrap().clone();
+        let ordering = match cmap {
+            name if name.starts_with("GB") => "GB1",
+            name if name.contains("-B5") || name.starts_with("B5") || name.starts_with("CNS") => {
+                "CNS1"
+            }
+            name if name.starts_with("KSC") => "Korea1",
+            _ => "Japan1",
+        };
+        descendant.set(
+            "CIDSystemInfo",
+            dictionary! {
+                "Registry" => Object::string_literal("Adobe"),
+                "Ordering" => Object::string_literal(ordering),
+                "Supplement" => 0,
+            },
+        );
+        font.set(
+            "DescendantFonts",
+            vec![Object::Reference(doc.add_object(descendant))],
+        );
+        doc.add_object(font)
     }
 
     #[test]
