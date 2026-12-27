@@ -212,6 +212,7 @@ type TakeBackSession = {
   confirmKey: string;
   effects: readonly string[];
   pending: boolean;
+  confirmDisabled?: boolean;
   outcome?: WriteOutcome;
 };
 
@@ -963,9 +964,13 @@ function KnowledgeWorkspace({
       ? `button[data-confirm="${kind}"]:not(:disabled)`
       : `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`;
     requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLButtonElement>(selector)
-        ?.focus({ preventScroll: true });
+      const trigger = document.querySelector<HTMLButtonElement>(selector);
+      const target =
+        trigger ??
+        (kind === "review-not-me"
+          ? document.querySelector<HTMLElement>("[data-review-heading]")
+          : null);
+      target?.focus({ preventScroll: true });
     });
   }
 
@@ -1157,7 +1162,12 @@ function KnowledgeWorkspace({
   }
 
   async function confirmNotMe() {
-    if (!takeBackDialog || takeBackRef.current) return;
+    if (
+      !takeBackDialog ||
+      takeBackDialog.confirmDisabled ||
+      takeBackRef.current
+    )
+      return;
     const current = takeBackDialog;
     takeBackRef.current = true;
     setTakeBackDialog((state) =>
@@ -1191,6 +1201,20 @@ function KnowledgeWorkspace({
           return;
         }
         attemptRef.current = undefined;
+        if (current.inReview) {
+          setTakeBackDialog((state) =>
+            state?.confirmKey === current.confirmKey
+              ? {
+                  ...state,
+                  pending: false,
+                  confirmDisabled: true,
+                  outcome: { kind: "refused", message },
+                }
+              : state,
+          );
+          router.refresh();
+          return;
+        }
         setTakeBackDialog(undefined);
         pendingReceipt = {
           target: currentReceiptTarget,
@@ -2108,6 +2132,7 @@ function KnowledgeWorkspace({
       effects={takeBackDialog.effects}
       phone={phone}
       pending={takeBackDialog.pending}
+      confirmDisabled={takeBackDialog.confirmDisabled}
       outcome={takeBackDialog.outcome}
       onConfirm={() => {
         void confirmNotMe();

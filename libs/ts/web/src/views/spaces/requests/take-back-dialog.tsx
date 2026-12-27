@@ -29,6 +29,7 @@ export function TakeBackDialog({
   effects,
   phone,
   pending = false,
+  confirmDisabled,
   outcome,
   onConfirm,
   onClose,
@@ -39,6 +40,7 @@ export function TakeBackDialog({
   effects: readonly string[];
   phone: boolean;
   pending?: boolean;
+  confirmDisabled?: boolean;
   outcome?: WriteOutcome;
   onConfirm: () => void;
   onClose: () => void;
@@ -73,6 +75,7 @@ export function TakeBackDialog({
             : t("web.requests.notMe.takeItBack")
       }
       cancelLabel={t("web.requests.notMe.cancel")}
+      confirmDisabled={confirmDisabled}
       confirmLoading={pending}
       onOpenChange={(next, details) => {
         if (next) return;
