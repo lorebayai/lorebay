@@ -50,7 +50,7 @@ use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, HeldRequest, Limit, LimitSubject,
     OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
     SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
     VendorStrength, WriteAsk, WriteOutcome, WriteSubject, lock_tenant_for_person_change,
@@ -1106,39 +1106,7 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<WriteOutcome<T>, E> {
-        let mut context = Write {
-            state: self,
-            transaction,
-            operations: 0,
-            created_spaces: HashSet::new(),
-            opened_spaces: Mutex::new(BTreeSet::new()),
-            created_tenants: HashSet::new(),
-            progress: WriteProgress::Empty,
-            caller: None,
-            caller_policy_asked: None,
-            setup_link_joiner: None,
-            person_removal_allowed: None,
-            tenant_deletion_allowed: None,
-            task_operation: None,
-            current_operation: None,
-            planned_space: None,
-            stale_plan: AtomicBool::new(false),
-            task_time: OnceLock::new(),
-            pick_clock: OnceCell::new(),
-            first_authorized_caller: None,
-            records: Vec::new(),
-            erasure_records: Vec::new(),
-            rate_limit_reservation: None,
-            rate_limit_savepoint: None,
-            deferred_agent_write_limit: None,
-            unchanged_person: None,
-            write_limit_charged: false,
-            join_new_agent: false,
-            setup_link_tenant: None,
-            archived_removal: None,
-            pending_arrival_moves: BTreeMap::new(),
-            pending_arrivals: Vec::new(),
-        };
+        let mut context = Write::new(self, transaction);
         // Domain callbacks must not inflate every enclosing transaction future.
         let value = match Box::pin(write(&mut context)).await {
             Ok(value) => value,
@@ -1600,6 +1568,8 @@ pub struct Write<'a> {
     current_operation: Option<WriteOperation>,
     planned_space: Option<Option<Uuid>>,
     stale_plan: AtomicBool,
+    /// The space a held request may pass in, with what it carries.
+    held_request: Option<(Uuid, HeldRequest)>,
     task_time: OnceLock<i64>,
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
@@ -1755,6 +1725,43 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
+    fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
+        Self {
+            state,
+            transaction,
+            operations: 0,
+            created_spaces: HashSet::new(),
+            opened_spaces: Mutex::new(BTreeSet::new()),
+            created_tenants: HashSet::new(),
+            progress: WriteProgress::Empty,
+            caller: None,
+            caller_policy_asked: None,
+            setup_link_joiner: None,
+            person_removal_allowed: None,
+            tenant_deletion_allowed: None,
+            task_operation: None,
+            current_operation: None,
+            planned_space: None,
+            stale_plan: AtomicBool::new(false),
+            held_request: None,
+            task_time: OnceLock::new(),
+            pick_clock: OnceCell::new(),
+            first_authorized_caller: None,
+            records: Vec::new(),
+            erasure_records: Vec::new(),
+            rate_limit_reservation: None,
+            rate_limit_savepoint: None,
+            deferred_agent_write_limit: None,
+            unchanged_person: None,
+            write_limit_charged: false,
+            join_new_agent: false,
+            setup_link_tenant: None,
+            archived_removal: None,
+            pending_arrival_moves: BTreeMap::new(),
+            pending_arrivals: Vec::new(),
+        }
+    }
+
     pub fn clock_time(&self) -> DateTime<Utc> {
         self.state.read_time()
     }
@@ -3223,6 +3230,16 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    pub(crate) fn carry_request(&mut self, space: Uuid, request: Option<HeldRequest>) {
+        self.held_request = request.map(|request| (space, request));
+    }
+
+    pub(crate) fn carried_request(&self, space: Uuid) -> Option<HeldRequest> {
+        self.held_request
+            .filter(|(carried, _)| *carried == space)
+            .map(|(_, request)| request)
+    }
+
     /// Records that running the whole write again can clear the stale plan it is about to return.
     pub(crate) fn mark_stale_plan(&self) {
         self.stale_plan.store(true, Ordering::Relaxed);
@@ -3300,6 +3317,7 @@ pub enum WriteOperation {
     AddRequestReminders,
     AddRound,
     AddRun,
+    AddSpendReport,
     AnswerRequest,
     ApprovePersonRequest,
     ApprovePersonalContextProposal,

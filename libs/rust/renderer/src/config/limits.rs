@@ -34,6 +34,8 @@ pub struct LimitsConfig {
     pub chunks_at_once: Option<i64>,
     /// How often the sandbox looks whether its converter has ended, `1ms` to `1s`; `20ms` by default.
     pub tool_poll: Option<DurationText>,
+    /// Time reserved before the conversion or request deadline to send PDF page images without optional text, `100ms` to `15s`; `2s` by default.
+    pub optional_text_margin: Option<DurationText>,
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -64,6 +66,8 @@ pub(crate) struct LimitSettings {
     pub(crate) chunks_at_once: usize,
     #[builder(default = Duration::from_millis(20))]
     pub(crate) tool_poll: Duration,
+    #[builder(default = Duration::from_secs(2))]
+    pub(crate) optional_text_margin: Duration,
 }
 
 impl Default for LimitSettings {
@@ -128,6 +132,12 @@ impl LimitsConfig {
                 &mut settings.tool_poll,
                 TOOL_POLL_RANGE,
             ),
+            (
+                "optional_text_margin",
+                &self.optional_text_margin,
+                &mut settings.optional_text_margin,
+                TEXT_MARGIN_RANGE,
+            ),
         ] {
             *time = group.duration(key, written.as_ref(), *time, allowed).value;
         }
@@ -188,6 +198,8 @@ const SOURCE_TIME_RANGE: RangeInclusive<Duration> =
 const BUSY_RETRY_AFTER_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(60);
 const TOOL_POLL_RANGE: RangeInclusive<Duration> = Duration::from_millis(1)..=Duration::from_secs(1);
+const TEXT_MARGIN_RANGE: RangeInclusive<Duration> =
+    Duration::from_millis(100)..=Duration::from_secs(15);
 const SOURCE_SIZE_RANGE: RangeInclusive<u64> = 1_000_000..=1_000_000_000;
 const OUTPUT_SIZE_RANGE: RangeInclusive<u64> = 10_000_000..=100_000_000;
 const REQUEST_BODY_RANGE: RangeInclusive<u64> = 64 << 10..=16 << 20;

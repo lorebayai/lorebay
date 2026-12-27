@@ -615,6 +615,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "agents.ok_given",
         "tokens.stopped",
         "requests.answered",
+        "decisions.recorded",
     ] {
         assert!(
             registry.get(key).is_some(),

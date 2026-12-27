@@ -13,7 +13,7 @@ import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { Pips } from "../../tasks/task-page/frame";
 import type { TaskPanelContext } from "./panel-context";
 import { FileRows } from "./files-panel";
-import { verdictPermissions } from "./model";
+import { evidenceFile, verdictPermissions } from "./model";
 import { PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import css from "./task-panel.module.css";
@@ -213,8 +213,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                       item.outcomeEvidence !== item.evidence)
                       ? item.outcomeEvidence
                       : undefined;
-                  const originalEvidence =
-                    item.evidence && item.evidence !== decidingEvidence
+                  const originalEvidence = item.evidenceTombstone
+                    ? item.evidenceFileKey
+                      ? `${item.evidenceFileKey} · ${item.evidenceTombstone}`
+                      : item.evidenceTombstone
+                    : item.evidence && item.evidence !== decidingEvidence
                       ? item.evidence
                       : undefined;
                   const labelOriginal = Boolean(
@@ -223,10 +226,9 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                       item.state !== "claimed" &&
                       item.state !== "unchecked"),
                   );
-                  const primaryEvidence = decidingEvidence ?? originalEvidence;
-                  const proof = primaryEvidence
-                    ? view.files.get(primaryEvidence)
-                    : undefined;
+                  const proof = decidingEvidence
+                    ? view.files.get(decidingEvidence)
+                    : evidenceFile(view.files, item, originalEvidence);
                   const record = view.latest.get(item.id)?.record;
                   return (
                     <RecordRow
@@ -269,7 +271,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                       onClick={
                         proof
                           ? () => {
-                              view.open({ kind: "file", id: proof.id });
+                              view.open({
+                                kind: "file",
+                                id: proof.id,
+                                version: proof.version,
+                              });
                             }
                           : record
                             ? () => {

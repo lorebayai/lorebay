@@ -14,7 +14,10 @@ pub enum HiddenTextKind {
 #[serde(rename_all = "snake_case")]
 pub enum TextHiddenKind {
     BidiControl,
+    HiddenStyle,
     HtmlComment,
+    OffPage,
+    TinyFont,
     ZeroWidth,
 }
 

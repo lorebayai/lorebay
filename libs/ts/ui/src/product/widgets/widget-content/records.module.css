@@ -167,35 +167,6 @@ button.changeRow:hover .changedSpace strong {
   }
 }
 
-.goalList[data-phone] .goalRow {
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
-  align-items: center;
-  gap: var(--space-3xs) var(--space-xs);
-  min-block-size: 48px;
-}
-
-.goalList[data-phone] .goalText {
-  display: contents;
-}
-
-.goalList[data-phone] .goalText > strong {
-  grid-column: 1 / -1;
-}
-
-.goalList[data-phone] .goalFacts,
-.goalList[data-phone] .checkFigure {
-  gap: var(--space-2xs);
-}
-
-.goalList[data-phone] .goalFacts .dotWord {
-  gap: var(--space-2xs);
-}
-
-.goalList[data-phone] .checkFigure > :first-child {
-  flex: none;
-  white-space: nowrap;
-}
-
 .goalList[data-variant="check-progress"] .goalRow {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
   align-items: center;
@@ -262,18 +233,6 @@ button.changeRow:hover .changedSpace strong {
   font: var(--type-body-sm);
 }
 
-.goalList[data-variant="check-progress"][data-phone] .goalRow {
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
-}
-
-.goalList[data-variant="check-progress"][data-phone] .goalText {
-  display: contents;
-}
-
-.goalList[data-variant="check-progress"][data-phone] .goalText > strong {
-  grid-column: 1 / -1;
-}
-
 @container (inline-size >= 28rem) {
   .goalList[data-variant="check-progress"] .goalFigures {
     display: grid;
@@ -294,19 +253,37 @@ button.changeRow:hover .changedSpace strong {
 
 @container (inline-size < 22rem) {
   .goalList[data-variant="check-progress"] .goalRow,
-  .goalList[data-variant="check-progress"][data-phone] .goalRow,
   .goalList[data-variant="check-progress"] .goalRow:not(:has(.goalOwner)) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .goalList[data-variant="check-progress"] .goalFigures,
-  .goalList[data-variant="check-progress"][data-phone] .goalFigures {
+  .goalList[data-variant="check-progress"] .goalFigures {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-2xs) var(--space-xs);
   }
+}
+
+.goalList[data-phone] .goalRow,
+.goalList[data-variant="check-progress"][data-phone] .goalRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-sm);
+  min-block-size: var(--space-target-touch);
+  padding-block: var(--space-sm);
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.goalList[data-phone] .goalText {
+  flex: 1 1 10rem;
+}
+
+.goalList[data-phone] .goalText > strong {
+  overflow-wrap: anywhere;
 }
 
 .agentRow {

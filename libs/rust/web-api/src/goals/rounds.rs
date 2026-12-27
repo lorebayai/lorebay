@@ -24,6 +24,9 @@ pub(super) const ROUNDS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/go
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoundRequest {
+    /// Optional cumulative spending on this goal.
+    #[builder(default = None)]
+    spend: Option<lorebay_core::SpendInput>,
     /// A short headline of at most 200 characters.
     headline: String,
     /// Decisions recorded in this round.
@@ -104,6 +107,7 @@ impl From<RoundRequest> for NewRound {
     fn from(value: RoundRequest) -> Self {
         Self {
             headline: value.headline,
+            spend: value.spend,
             decisions: value.decisions.into_iter().map(Into::into).collect(),
             found: value.found.into_iter().map(Into::into).collect(),
             findings: value.findings.into_iter().map(Into::into).collect(),

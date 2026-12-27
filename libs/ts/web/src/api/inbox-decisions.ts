@@ -55,7 +55,13 @@ const answer = z.union([
 const reversal = request.extend({ decision: id });
 const entry = space.extend({ entry: id });
 const selector = z.union([
-  entry.extend({ version, confirm: z.literal(true).optional() }).strict(),
+  entry
+    .extend({
+      version,
+      confirm: z.literal(true).optional(),
+      preview: z.array(z.string()).optional(),
+    })
+    .strict(),
   entry
     .extend({ mark: z.string(), confirm: z.literal(true).optional() })
     .strict(),

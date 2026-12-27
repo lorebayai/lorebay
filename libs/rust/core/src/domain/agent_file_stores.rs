@@ -23,7 +23,7 @@ use lorebay_types::{Clock, Secret, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -51,9 +51,9 @@ use super::upload_address::upload_key;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
-    SpaceRepository, TaskRepository, TaskResultDeliverableRepository, TenantRepository,
-    active_space_holds,
+    AgentFileRepository, AgentFileVersionRepository, DeliverableTombstone, RESULT_BATCH,
+    RenderJobRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
+    TenantRepository, active_space_holds,
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
@@ -1011,8 +1011,21 @@ pub(super) async fn resolve_file_version(
     let scopes = file_scopes(parent.tenant_id, parent);
     let tombstones = covering_tombstones(tx, &scopes).await?;
     if let Some(tombstone) = pick_tombstone(&scopes, &tombstones) {
+        let version = if parent.link_address.is_some() {
+            None
+        } else {
+            selected
+                .or(parent.latest_version)
+                .and_then(|n| u64::try_from(n).ok())
+                .filter(|n| *n > 0)
+        };
+        let tombstone_code = gone_code(tombstone.cause).to_owned();
+        let tombstone_values = erased_values(version, Some(tombstone.created_at));
+        let tombstone = gone_line(&tombstone_code, &tombstone_values);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(gone_code(tombstone.cause), &Map::new()),
+            tombstone,
+            tombstone_code: Some(tombstone_code),
+            tombstone_values: Some(tombstone_values),
         });
     }
     if parent.link_address.is_some() && selected.is_none() {
@@ -1043,7 +1056,7 @@ pub(super) async fn erased_version(
     Ok(version_erasure(tx, row)
         .await?
         .map(|(tombstone_code, erased_at)| {
-            let tombstone_values = erased_values(erased_at);
+            let tombstone_values = erased_values(Some(number), erased_at);
             ErasedFileVersion {
                 number,
                 tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
@@ -1702,10 +1715,14 @@ async fn purge_deliverable_references(
     if kind == ScopeKind::Tenant {
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
-        let values = erased_values(at);
-        let values = (!values.is_empty()).then_some(Value::Object(values));
+        let values = erased_values(None, at);
+        let tombstone = DeliverableTombstone {
+            code: gone_code(rule.cause),
+            values: (!values.is_empty()).then_some(Value::Object(values)),
+            deleted_name: None,
+        };
         deliverables
-            .tombstone_ids(&ids, gone_code(rule.cause), values)
+            .tombstone_ids(&ids, &tombstone)
             .await
             .map_err(storage_db)?;
     }
@@ -1895,9 +1912,17 @@ pub(super) async fn check_scopes<C: ConnectionTrait>(
     db: &C,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
-    if let Some((code, _)) = version_erasure(db, row).await? {
+    if let Some((code, erased_at)) = version_erasure(db, row).await? {
+        let version = row
+            .version_number
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| *n > 0);
+        let tombstone_values = erased_values(version, erased_at);
+        let tombstone = gone_line(&code, &tombstone_values);
         return Err(AgentFileError::VersionDeleted {
-            tombstone: gone_line(&code, &Map::new()),
+            tombstone,
+            tombstone_code: Some(code),
+            tombstone_values: Some(tombstone_values),
         });
     }
     Ok(())
@@ -2698,11 +2723,69 @@ async fn end_abandoned_store(
 }
 
 #[derive(Clone, Debug)]
-struct PreparedText {
-    location: Location,
+pub(super) struct PreparedText {
+    pub(super) location: Location,
+    pub(super) plain_size: u64,
+    pub(super) hidden_runs: u64,
+    pub(super) lines: Option<u64>,
+}
+
+pub(super) struct EncodedText {
+    runs_len_be: [u8; file_scan::RUNS_LEN_BYTES],
+    runs_json: Vec<u8>,
+    raw_bytes: Vec<u8>,
     plain_size: u64,
     hidden_runs: u64,
     lines: Option<u64>,
+}
+
+pub(super) fn encode_text(
+    extracted: file_scan::ExtractedText,
+    count_lines: bool,
+) -> Result<EncodedText, AgentFileError> {
+    let hidden_runs = extracted.hidden_runs.len() as u64;
+    let lines = count_lines.then(|| file_scan::text_line_count(&extracted.text));
+    let (runs_len_be, runs_json) = file_scan::encode_runs_header(&extracted.hidden_runs)?;
+    let raw_bytes = extracted.text.into_bytes();
+    let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
+        .checked_add(runs_json.len() as u64)
+        .and_then(|len| len.checked_add(raw_bytes.len() as u64))
+        .ok_or(AgentFileError::FileTooLarge)?;
+    Ok(EncodedText {
+        runs_len_be,
+        runs_json,
+        raw_bytes,
+        plain_size,
+        hidden_runs,
+        lines,
+    })
+}
+
+pub(super) async fn write_sealed_text(
+    streams: &FileStreams,
+    row: &version::Model,
+    location: Location,
+    encoded: EncodedText,
+) -> Result<PreparedText, AgentFileError> {
+    let key = streams.keys.for_write(&scope_chain(row)?).await?;
+    let plain = stream::iter([
+        Ok(encoded.runs_len_be.to_vec().into()),
+        Ok(encoded.runs_json.into()),
+        Ok(encoded.raw_bytes.into()),
+    ])
+    .boxed();
+    write_blob(
+        streams.blobs.clone(),
+        location.as_str(),
+        seal(&key, &location, plain),
+    )
+    .await?;
+    Ok(PreparedText {
+        location,
+        plain_size: encoded.plain_size,
+        hidden_runs: encoded.hidden_runs,
+        lines: encoded.lines,
+    })
 }
 
 pub(super) fn version_location(value: &str) -> Result<Option<Location>, AgentFileError> {
@@ -2854,15 +2937,8 @@ async fn write_texts_object(
     (row, name): (&version::Model, &str),
     extracted: file_scan::ExtractedText,
 ) -> Result<Option<PreparedText>, AgentFileError> {
-    let hidden_runs = extracted.hidden_runs.len() as u64;
-    let lines = file_scan::is_own_text(file_scan::classify_file_kind(name))
-        .then(|| file_scan::text_line_count(&extracted.text));
-    let (runs_len_be, runs_json) = file_scan::encode_runs_header(&extracted.hidden_runs)?;
-    let raw_bytes = extracted.text.into_bytes();
-    let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
-        .checked_add(runs_json.len() as u64)
-        .and_then(|len| len.checked_add(raw_bytes.len() as u64))
-        .ok_or(AgentFileError::FileTooLarge)?;
+    let count_lines = file_scan::is_own_text(file_scan::classify_file_kind(name));
+    let encoded = encode_text(extracted, count_lines)?;
     let location = Location::new(
         &streams.root,
         &Scope {
@@ -2878,25 +2954,9 @@ async fn write_texts_object(
     if !reserved {
         return Ok(None);
     }
-    let key = streams.keys.for_write(&scope_chain(row)?).await?;
-    let plain = stream::iter([
-        Ok(runs_len_be.to_vec().into()),
-        Ok(runs_json.into()),
-        Ok(raw_bytes.into()),
-    ])
-    .boxed();
-    write_blob(
-        streams.blobs.clone(),
-        location.as_str(),
-        seal(&key, &location, plain),
-    )
-    .await?;
-    Ok(Some(PreparedText {
-        location,
-        plain_size,
-        hidden_runs,
-        lines,
-    }))
+    Ok(Some(
+        write_sealed_text(streams, row, location, encoded).await?,
+    ))
 }
 
 async fn reserve_extracted_text(

@@ -283,6 +283,7 @@ export default withAreas(
     "ui.files",
     "goals",
     "web.requestReview",
+    "web.requestProjection",
     "requests",
     "spaces",
     "ui.widgets",

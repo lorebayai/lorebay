@@ -1158,6 +1158,39 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .collect())
     }
 
+    pub async fn latest_live_numbers_for_agents(
+        &self,
+        tenant: Uuid,
+        reader: Uuid,
+        agents: &[Uuid],
+    ) -> Result<HashMap<Uuid, i64>, DbErr> {
+        if agents.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = visible_task_query(tenant, reader)
+            .filter(
+                Condition::any()
+                    .add(Column::Holder.is_in(agents.iter().copied()))
+                    .add(Column::AgentId.is_in(agents.iter().copied())),
+            )
+            .filter(Column::State.is_in(["working", "waiting"]))
+            .order_by_desc(Column::LastActivityAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await?;
+        let mut latest = HashMap::new();
+        for (task, _) in rows {
+            for agent in [task.holder, task.agent_id]
+                .into_iter()
+                .flatten()
+                .filter(|id| agents.contains(id))
+            {
+                latest.entry(agent).or_insert(task.number);
+            }
+        }
+        Ok(latest)
+    }
+
     pub async fn latest_live_for_agent(
         &self,
         tenant: Uuid,

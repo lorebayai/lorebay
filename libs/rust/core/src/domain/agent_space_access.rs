@@ -377,7 +377,7 @@ async fn withdrawn_join_reason(
     transaction: &DatabaseTransaction,
     catalogs: &lorebay_messages::Catalogs,
     approval: &space_agent_approval::Model,
-) -> Result<Option<String>, DbErr> {
+) -> Result<Option<Message>, DbErr> {
     let request = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -390,7 +390,7 @@ async fn withdrawn_join_reason(
             (row.reason.is_some() || row.reason_code.is_some())
                 && row.decided_at == approval.decided_at
         })
-        .and_then(|row| withdrawal_reason(&row, catalogs, None)))
+        .and_then(|row| withdrawal_reason(&row, catalogs)))
 }
 
 async fn require_named_agent_space(

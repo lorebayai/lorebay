@@ -6,11 +6,11 @@
     "again": "Download again"
   },
   "linkChange": {
+    "versionNotKept": "v{asked} isn't kept. You're reading v{current}, the current version.",
     "removed": "Removed.",
     "removedBy": "It was removed by {name} · {date}. Its History stays at this address.",
     "newer": "v{version} is newer.",
-    "linkIsFor": "This link is for v{version}.",
-    "fileVersionDeleted": "File version deleted."
+    "linkIsFor": "This link is for v{version}."
   },
   "newPassword": {
     "confirm": "Confirm new password",

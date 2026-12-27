@@ -34,6 +34,10 @@ pub trait HostRequestKind: Send + Sync {
     fn changes_people(&self) -> bool {
         false
     }
+    /// A request of this kind may be asked and decided in a held space, to lift the hold.
+    fn lifts_hold(&self) -> bool {
+        false
+    }
     /// A kind that changes people locks its rows here on a person's Approve: after the tenant, before the request.
     fn lock<'a>(
         &'a self,

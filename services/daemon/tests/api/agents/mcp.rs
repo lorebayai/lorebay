@@ -741,6 +741,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("bind_goal", false),
     ("add_finding", false),
     ("add_round", false),
+    ("add_spend_report", false),
     ("revise_plan", false),
     ("confirm_goal", false),
     ("not_yet_goal", false),

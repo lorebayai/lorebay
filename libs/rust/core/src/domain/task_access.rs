@@ -175,6 +175,19 @@ pub(super) async fn check_file_task(
     Ok((task, goals))
 }
 
+pub(super) async fn check_task_spend(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+    spend: Option<&crate::SpendInput>,
+) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
+    if spend.is_some() {
+        check_task_with_goal(access, caller, check, &[]).await
+    } else {
+        Ok((check_task(access, caller, check).await?, None))
+    }
+}
+
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
 pub(super) async fn check_task_with_goal(
     access: OperationAccess<'_>,
@@ -339,7 +352,7 @@ async fn lock_task_with_goals(
             return Ok((task, GoalLocks::default(), descendants));
         }
         GoalLock::PlannedChild(also_lock) => {
-            let current = share_goal_by_id(connection, observed.goal_id).await?;
+            let current = lock_goal_by_id(connection, observed.goal_id).await?;
             (GoalLocks::builder().current(current).build(), also_lock)
         }
         GoalLock::Filing(target_ref) => (
@@ -355,18 +368,15 @@ async fn lock_task_with_goals(
     Ok((task, goals, descendants))
 }
 
-async fn share_goal_by_id(
+async fn lock_goal_by_id(
     connection: &DatabaseTransaction,
     goal_id: Option<Uuid>,
 ) -> Result<Option<space_goal::Model>, TaskAccessError> {
     let Some(goal_id) = goal_id else {
         return Ok(None);
     };
-    Ok(GoalRepository::builder()
-        .connection(connection)
-        .build()
-        .share_by_id(goal_id)
-        .await?)
+    let repository = GoalRepository::builder().connection(connection).build();
+    Ok(repository.lock_by_ids(&[goal_id]).await?.into_iter().next())
 }
 
 async fn share_filing_goals(

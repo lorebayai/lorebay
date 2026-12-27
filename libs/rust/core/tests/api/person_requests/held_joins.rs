@@ -17,7 +17,7 @@ use lorebay_core::{
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
-use lorebay_messages::message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{DeletionLate, ErasureRegistry, Root, Settings as StorageSettings};
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
@@ -95,6 +95,10 @@ impl HostRequestKind for TestHeldJoinKind {
         Box::pin(async move { Ok(routed.unwrap_or(ask.sponsor)) })
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn check<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
@@ -105,7 +109,7 @@ impl HostRequestKind for TestHeldJoinKind {
             Ok(refuses.then(|| Refusal {
                 kind: RefusalKind::Rule,
                 code: "test.host_blocked",
-                sentence: "Blocked by host check.".into(),
+                sentence: Message::verbatim("Blocked by host check."),
                 members: Default::default(),
             }))
         })
@@ -1521,7 +1525,11 @@ async fn server_approves(
         .run_retrying_write(async |write| {
             let reason = HostReason {
                 code: SERVER_CODE,
-                words: SERVER_WORDS.into(),
+                words: lorebay_messages::message!(
+                    messages,
+                    "plan-covers",
+                    words = MessageValue::Text(SERVER_WORDS.into())
+                ),
             };
             approve_host_request(write, tenant, request, reason).await
         })
@@ -1538,7 +1546,11 @@ async fn server_withdraws(
         .run_retrying_write(async |write| {
             let reason = HostReason {
                 code: "plan_ended",
-                words: words.into(),
+                words: lorebay_messages::message!(
+                    messages,
+                    "plan-ended",
+                    words = MessageValue::Text(words.into())
+                ),
             };
             withdraw_host_request(write, tenant, request, reason).await
         })
@@ -1804,6 +1816,35 @@ async fn server_ends_join(fixture: &Fixture) -> anyhow::Result<()> {
     let repeat = server_withdraws(&rig.state, tenant, held, "Another reason.").await?;
     assert_eq!(repeat.details.status, PersonRequestStatus::Withdrawn);
     assert_refused(&rig, &agent, "ops", "agent.declined", &told).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_approval_of_declined_sibling_join_keeps_server_cause() {
+    with_postgres(async |fixture| declined_sibling_receipt(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| declined_sibling_receipt(fixture).await.unwrap()).await;
+}
+
+async fn declined_sibling_receipt(fixture: &Fixture) -> anyhow::Result<()> {
+    let rig = bob_holds(fixture).await?;
+    let ops = ops_space(fixture, &rig).await?;
+    let (agent, lead) = join_echo(fixture, &rig, &ops).await?;
+    let held = held_request(&rig, &agent).await?;
+
+    rig.state
+        .run_write(async |write| {
+            decline_request_in_namespace(write, &fixture.person, &lead, RequestDecline::default())
+                .await
+        })
+        .await?;
+
+    let late = person_approves(&rig.state, &rig.host, held).await;
+    let message = late.unwrap_err().to_string();
+    assert!(
+        message.ends_with("was withdrawn: agent declined."),
+        "{message}"
+    );
+    assert!(!message.contains("Echo withdrew"), "{message}");
     Ok(())
 }
 

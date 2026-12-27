@@ -72,6 +72,7 @@ export type SpaceOverviewViewProps = {
   webBase?: string;
   /** The reader's role in this space. Without it, the organization's permission says who writes. */
   spaceRole?: SpaceMemberRole;
+  readOnly?: boolean;
   namespace: string;
   spaceId: string;
   spaceSlug: string;
@@ -264,6 +265,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     : navigation.spaces?.some(({ id, lead }) => id === spaceId && lead);
   const canWrite =
     !props.notice &&
+    !props.readOnly &&
     (props.spaceRole
       ? props.spaceRole !== "viewer"
       : navigation.permissions?.has("write_content"));

@@ -1,4 +1,6 @@
+import type { WritesClosed } from "../../api/space-settings";
 import { agentName } from "../../agent-name";
+import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
@@ -38,8 +40,9 @@ export { taskAgent } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
-/** The reader's role in the task's space. */
+/** The reader's access in the task's space. */
 export interface TaskSpaceAccess {
+  closed?: WritesClosed;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
 }
 
@@ -55,8 +58,8 @@ export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
   return reader !== undefined && task.person_id === reader;
 }
 
-export function canActInSpace({ role }: TaskSpaceAccess) {
-  return Boolean(role) && role !== "viewer";
+export function canActInSpace({ role, closed }: TaskSpaceAccess) {
+  return !closed && Boolean(role) && role !== "viewer";
 }
 
 function isAbandoned({ state, flags }: TaskDetail) {
@@ -397,6 +400,8 @@ export interface TaskFileOptions {
     version?: number;
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
+  t?: Translate;
+  clock?: TaskClock;
 }
 
 function isPersonFile(file: TaskFile) {
@@ -497,15 +502,14 @@ function latestCheckpoint(
   };
 }
 
+function plainLine(text: string): string {
+  return text.replace(/\r?\n/gu, " ");
+}
+
 function formatDeliverable(
   t: Translate,
-  item: TaskResult["deliverables"][number],
+  item: Exclude<TaskResult["deliverables"][number], { tombstone: string }>,
 ): string {
-  if ("tombstone" in item)
-    return t("web.tasks.taskPage.deliverableTombstone", {
-      key: item.key,
-      tombstone: item.tombstone,
-    });
   if (item.link)
     return t("web.tasks.taskPage.deliverableLink", {
       key: item.key,
@@ -542,13 +546,21 @@ function formatDecision(
 function formatVerified(
   t: Translate,
   item: TaskResult["verified"][number],
+  clock?: TaskClock,
 ): string {
-  return item.evidence
+  const evidence = item.evidence_tombstone
+    ? plainLine(
+        clock
+          ? fileTombstoneText(t, item.evidence_tombstone, clock)
+          : item.evidence_tombstone.tombstone,
+      )
+    : item.evidence;
+  return evidence
     ? t("web.tasks.taskPage.verifiedItemEvidence", {
         key: item.key,
         what: item.what,
         stateLine: item.state_line,
-        evidence: item.evidence,
+        evidence,
       })
     : t("web.tasks.taskPage.verifiedItem", {
         key: item.key,
@@ -573,12 +585,24 @@ function openNoteText(
 }
 
 /** The structured result rendered as Markdown, or its headline when only that is present. */
-function resultText(t: Translate, result: TaskResult | null) {
+function resultText(
+  t: Translate,
+  result: TaskResult | null,
+  clock?: TaskClock,
+) {
   if (!result) return undefined;
   const sections: string[] = [];
-  if (result.deliverables.length > 0) {
+  const deliverables = result.deliverables.filter(
+    (
+      item,
+    ): item is Exclude<
+      TaskResult["deliverables"][number],
+      { tombstone: string }
+    > => !("tombstone" in item),
+  );
+  if (deliverables.length > 0) {
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${result.deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
@@ -586,10 +610,11 @@ function resultText(t: Translate, result: TaskResult | null) {
       `## ${t("web.tasks.taskPage.sectionDecisions")}\n\n${result.decisions.map((item) => formatDecision(t, item)).join("\n")}`,
     );
   }
-  if (result.verified.length > 0) {
+  const verified = result.verified.filter((item) => !item.evidence_tombstone);
+  if (verified.length > 0) {
     const count = result.verified_count ? `${result.verified_count}\n\n` : "";
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${result.verified.map((item) => formatVerified(t, item)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${verified.map((item) => formatVerified(t, item, clock)).join("\n")}`,
     );
   }
   if (result.open.length > 0) {
@@ -612,24 +637,74 @@ function resultText(t: Translate, result: TaskResult | null) {
   return result.headline?.trim() || undefined;
 }
 
+function resultNotices(
+  t: Translate,
+  result: TaskResult | null,
+  clock?: TaskClock,
+): string[] {
+  if (!result) return [];
+  const deliverables = result.deliverables
+    .filter(
+      (item): item is Extract<typeof item, { tombstone: string }> =>
+        "tombstone" in item,
+    )
+    .map((item) =>
+      plainLine(
+        `${item.key} — ${clock ? fileTombstoneText(t, item, clock) : item.tombstone}`,
+      ),
+    );
+  const verified = result.verified
+    .filter((item) => Boolean(item.evidence_tombstone))
+    .map((item) => formatVerified(t, item, clock).replace(/^- /u, ""));
+  return [...deliverables, ...verified];
+}
+
 /** A finished result's words, without what its page shows elsewhere. */
 function deliveredText(
   t: Translate,
   result: TaskResult,
   tabs: ReadonlySet<string>,
   placedNotes?: ReadonlySet<number>,
+  clock?: TaskClock,
 ) {
-  return resultText(t, {
-    ...result,
-    headline: null,
-    confidence: null,
-    deliverables: result.deliverables.filter(
-      (item) =>
-        ("link" in item && Boolean(item.link)) ||
-        (item.role !== "requested" && !("id" in item && tabs.has(item.id))),
-    ),
-    open: result.open.filter((_, index) => !placedNotes?.has(index)),
-  });
+  return resultText(
+    t,
+    {
+      ...result,
+      headline: null,
+      confidence: null,
+      deliverables: result.deliverables.filter(
+        (item) =>
+          !("tombstone" in item) &&
+          (("link" in item && Boolean(item.link)) ||
+            (item.role !== "requested" &&
+              !("id" in item && tabs.has(item.id)))),
+      ),
+      verified: result.verified.filter((item) => !item.evidence_tombstone),
+      open: result.open.filter((_, index) => !placedNotes?.has(index)),
+    },
+    clock,
+  );
+}
+
+function deliveredNotices(
+  t: Translate,
+  result: TaskResult,
+  tabs: ReadonlySet<string>,
+  clock: TaskClock,
+): string[] {
+  const deliverables = result.deliverables
+    .filter(
+      (item): item is Extract<typeof item, { tombstone: string }> =>
+        "tombstone" in item && item.role !== "requested" && !tabs.has(item.key),
+    )
+    .map((item) =>
+      plainLine(`${item.key} — ${fileTombstoneText(t, item, clock)}`),
+    );
+  const verified = result.verified
+    .filter((item) => Boolean(item.evidence_tombstone))
+    .map((item) => formatVerified(t, item, clock).replace(/^- /u, ""));
+  return [...deliverables, ...verified];
 }
 
 /** Where a task's linked records live; a record with no address is drawn without one. */
@@ -776,17 +851,33 @@ function plannedContent(
   };
 }
 
+function sentenceStart(text: string): string {
+  const [first] = text;
+  return first ? first.toUpperCase() + text.slice(first.length) : text;
+}
+
 function taskContent(
   t: Translate,
   task: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
   {
     result,
+    notices,
     hrefs,
     reader,
-  }: { result?: string; hrefs?: TaskLinkHrefs; reader?: string },
+    files,
+    followUpPrompt,
+  }: {
+    result?: string;
+    notices?: readonly string[];
+    hrefs?: TaskLinkHrefs;
+    reader?: string;
+    files: readonly TaskFile[];
+    followUpPrompt?: string;
+  },
 ): TaskPageViewProps["content"] {
   const actor = stateActor(t, task, reader);
+  const plainNotices = notices?.length ? notices : undefined;
   switch (task.state) {
     case "planned":
       return { planned: plannedContent(t, task, hrefs, reader) };
@@ -796,7 +887,8 @@ function taskContent(
         now: {
           ...latestCheckpoint(t, reader, task, checkpoints),
           result,
-          drafts: task.files
+          notices: plainNotices,
+          drafts: files
             .filter((file) => !isPersonFile(file))
             .map((file) => {
               const record = taskFile(file, task);
@@ -808,29 +900,43 @@ function taskContent(
       };
     case "done":
       return { delivered: {} };
-    case "failed":
+    case "failed": {
+      const systemReason =
+        !task.failure?.reason && Boolean(task.state_reason_code);
+      const failure = task.failure?.reason ?? task.state_reason ?? undefined;
       return {
         failed: {
-          failure: task.failure?.reason ?? task.state_reason ?? undefined,
-          failureBy: task.failure?.source === "rule" ? null : actor.name,
-          failureByHarness: actor.harness,
+          failure: systemReason && failure ? sentenceStart(failure) : failure,
+          failureBy:
+            task.failure?.source === "rule" || systemReason ? null : actor.name,
+          failureByHarness: systemReason ? undefined : actor.harness,
           tried: task.failure?.tried ?? undefined,
           needs: task.failure?.needs ?? undefined,
           next: task.failure?.next ?? undefined,
           result,
+          notices: plainNotices,
         },
       };
-    case "canceled":
+    }
+    case "canceled": {
+      const agentWords = task.cancel_reason?.words.trim()
+        ? task.cancel_reason.words
+        : undefined;
+      const systemReason = !agentWords && Boolean(task.state_reason_code);
+      const why = agentWords ?? task.state_reason ?? undefined;
       return {
         canceled: {
-          actor: actor.name,
-          actorHarness: actor.harness,
+          actor: systemReason ? null : actor.name,
+          actorHarness: systemReason ? undefined : actor.harness,
           // An agent's cancel keeps its words apart; its state reason is the server's phrase.
-          why: task.cancel_reason?.words ?? task.state_reason ?? undefined,
+          why: systemReason && why ? sentenceStart(why) : why,
           sideEffect: task.side_effects ?? undefined,
+          followUpPrompt,
           result,
+          notices: plainNotices,
         },
       };
+    }
   }
 }
 
@@ -1205,7 +1311,11 @@ export function projectTask(
       comments: 0,
     };
     const resultFiles = completedResult
-      ? deliverableFiles(completedResult.deliverables, task, fileOptions)
+      ? deliverableFiles(completedResult.deliverables, task, {
+          ...fileOptions,
+          t,
+          clock,
+        })
       : [];
     const addedFiles = selectedRow
       ? []
@@ -1246,6 +1356,13 @@ export function projectTask(
                   completedResult,
                   new Set(documents.map(({ id }) => id)),
                   placedNotes,
+                  clock,
+                ),
+                notices: deliveredNotices(
+                  t,
+                  completedResult,
+                  new Set(documents.map(({ id }) => id)),
+                  clock,
                 ),
               }
             : {},
@@ -1333,6 +1450,16 @@ export function projectTask(
   };
   const actors = agentMarks(t, reader, task, checkpoints);
   const activeRework = task.state === "working" || task.state === "waiting";
+  const followUpPrompt =
+    task.state === "canceled" && writable && canActInSpace(space)
+      ? t("web.tasks.taskPage.retryPrompt", {
+          target: taskHref ? `${task.key}: ${taskHref}` : task.key,
+          hasNext: "no",
+          next: "",
+          hasNeeds: "no",
+          needs: "",
+        })
+      : undefined;
   return {
     scene,
     isSponsor,
@@ -1360,9 +1487,12 @@ export function projectTask(
         : undefined,
     content: {
       ...taskContent(t, task, checkpoints, {
-        result: resultText(t, result),
+        result: resultText(t, result, clock),
+        notices: resultNotices(t, result, clock),
         hrefs: linkHrefs,
         reader,
+        files,
+        followUpPrompt,
       }),
       subtasks: subtaskContent(t, task, linkHrefs, reader),
       history: checkpoints.map((checkpoint) =>
@@ -1456,6 +1586,10 @@ export function deliverableFiles(
   return deliverables.map((item) => {
     if ("tombstone" in item) {
       const link = item.role === "link";
+      const tombstone =
+        options.t && options.clock
+          ? fileTombstoneText(options.t, item, options.clock)
+          : item.tombstone;
       return {
         id: item.key,
         spaceId: task.space.id,
@@ -1469,9 +1603,9 @@ export function deliverableFiles(
             : item.role === "link"
               ? "links"
               : "support",
-        summary: item.tombstone,
+        summary: "",
         preview: "none",
-        tombstone: item.tombstone,
+        tombstone,
       };
     }
     if ("link" in item && item.link) {
@@ -1578,6 +1712,10 @@ export function projectTested(
       claimedBy: item.outcome === "not_run" ? undefined : fallbackAgent,
       claimHarness: fallbackHarness,
       evidence: item.evidence ?? undefined,
+      evidenceFileKey: item.evidence_file_key,
+      evidenceTombstone: item.evidence_tombstone
+        ? fileTombstoneText(t, item.evidence_tombstone, clock)
+        : undefined,
       who: outcome
         ? verifier(outcome.by)
         : item.state === "not_run"

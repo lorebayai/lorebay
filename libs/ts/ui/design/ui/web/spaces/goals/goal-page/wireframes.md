@@ -25,8 +25,9 @@ Stories in Storybook
 
 ## A goal's page, sections open
 
-G-1 with a check row open. Check this is available to readers who may
-record a finding. Updates shows the latest round and earlier updates.
+G-1 with a check row open; on a phone the checks are a list, and each
+opens as [its own page](#a-check-on-a-phone). Check this is available to
+readers who may record a finding. Updates shows the latest round and earlier updates.
 Work shows the agents and tasks, and opens the
 [full live view](../../live-views/goal-live-view/wireframes.md#live-section-on-a-goals-page). Details
 holds the terms, Ask before and the spend figures. Under Ask before, the
@@ -50,8 +51,9 @@ What's left shows target, judgment and pass/fail checks. A Target row
 opens with the reading that sets the state, the newer readings and their
 figure. A judgment row names its decider and gives other findings as
 evidence. A token finding says “release-bot (Sam's token) says it passes”
-and gives “Sam Ortiz via token release-bot” in its detail. The phone puts
-the target figure below the row's words.
+and gives “Sam Ortiz via token release-bot” in its detail. On a phone each
+check is a mark, its wording and one line, such as “Elena checked 117 ms,
+at most 120 ms”.
 
 Stories in Storybook
 
@@ -85,6 +87,19 @@ Stories in Storybook
 - Review the change
 - Pin a goal on a phone
 - Twelve comments on a phone
+
+## A check on a phone
+
+A check's row opens a page in place of the goal's, not a new address.
+“Checks” goes back to the list. The page gives the wording, the mark and
+line, who wrote what, the target's figure, earlier findings, the proof to
+look for and the check's number. Check this fills the width for readers who
+may record a finding.
+
+Stories in Storybook
+
+- A check on a phone
+- A target check on a phone
 
 ## A goal's page, proposed
 

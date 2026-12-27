@@ -64,6 +64,67 @@ const REPEATING_HOST: HostCatalogs = HostCatalogs {
 };
 
 #[tokio::test]
+async fn knowledge_moved_notice_follows_request_for_current_and_past_versions() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let knowledge = format!("{spaces}/team/knowledge");
+    json_call(
+        internal,
+        ("POST", &knowledge),
+        &alice,
+        json!({"path":"Guide", "summary":"Team guide", "content":"Welcome"}),
+        201,
+    )
+    .await;
+    json_call(
+        internal,
+        ("POST", &format!("{knowledge}/Guide/move")),
+        &alice,
+        json!({"version":1,"to":"docs/Guide"}),
+        200,
+    )
+    .await;
+    for (language, notice) in [
+        ("en", "This entry moved to docs/Guide."),
+        ("qaa", "[qaa] This entry moved to docs/Guide."),
+    ] {
+        for suffix in ["", "?r=1"] {
+            let path = format!("{knowledge}/Guide{suffix}");
+            let headers = format!("Accept-Language: {language}\r\n");
+            let target = (
+                "GET",
+                path.as_str(),
+                Some(alice.as_str()),
+                headers.as_str(),
+                "",
+            );
+            let response = mounted_request(internal, target).await;
+            assert_eq!(
+                mounted_body(&response, 200)["moved_notice"],
+                notice,
+                "{response}"
+            );
+        }
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn host_refusal_follows_request() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);

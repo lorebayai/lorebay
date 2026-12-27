@@ -67,19 +67,17 @@ cargo run -p lorebay-cli -- feed list --space acme/team --since 2026-11-18
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
-Sign in per server and namespace via device code; `login` alone uses the last
-server or asks. Commands act in the namespace last signed in to or set by
-`space use`, kept by ID; `--namespace <slug or ID>` picks another once. A
-fresh sign-in opens the browser; signing in again on a device ends the sign-in
-it replaces. In Claude Code and Codex shells, and in Antigravity's outside its
-sandbox, commands act as the agent (`--rationale` on
-`request create`/`change`/`delete`).
+Sign in per server and namespace with a device code; `login` uses the last
+server or asks. Commands use the namespace last signed in to or set by
+`space use`, kept by ID; `--namespace <slug or ID>` selects another once.
+Fresh sign-in opens the browser; signing in again ends that device's prior
+sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
+act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
-`member list` nests agents in its Agents column and JSON. `--space` takes a slug
-or `<namespace>/<space>`, with a namespace slug or ID. `request approve` takes
-Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits
-5), while an Approval is approved only in the browser (exit 5 with its link);
-`decline` declines any of them. `answer` uses `--proposal-id`.
+`member list` nests agents in Agents and JSON. `--space` takes a slug or
+`<namespace>/<space>` (namespace slug or ID). `request approve` takes Knowledge
+proposals and joins (browser; `--no-wait` exits 5); Approvals need the browser
+(exit 5 with link). `decline` takes all three. `answer` uses `--proposal-id`.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
 agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
 cover the namespace. Request IDs need no space; `open` checks requests first.
@@ -89,7 +87,9 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
-Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
+Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.
+Knowledge opens old paths with the current path in `moved_notice`; History shows
+path/title changes. `--name` sets the title; `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration
 | Environment variable | Default | Values |

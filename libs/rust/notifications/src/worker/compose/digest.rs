@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
-use lorebay_core::InboxTask;
+use lorebay_core::{InboxTask, ProposalFacts};
 use lorebay_database::Database;
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
 use url::Url;
@@ -18,11 +18,11 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::{short_date, time_in};
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields,
-    KNOWLEDGE_DECLINED, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
-    NotificationReader, NotificationSource, PROPOSAL_ID, RenderContext, RenderedText, SPACES_ADDED,
-    SPACES_REMOVED, TaskNames, added_to, addition, delivered_result, email_quote,
-    format_email_quote, is_erased, messages, open_label, readable_fields, with_moment_facts,
+    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
+    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
+    NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
+    added_to, addition, delivered_result, email_quote, format_email_quote, is_erased, messages,
+    open_label, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -222,12 +222,8 @@ impl DeliveryWorker {
         let space_paths = self.space_paths(&page, &candidates, &current).await?;
         let readable = readable(page, &candidates, &current)?;
         let readable = self.unmailed(gathering, readable).await?;
-        let events: Vec<_> = readable
-            .iter()
-            .map(|(update, _)| update.row.event_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let events = BTreeSet::from_iter(readable.iter().map(|(update, _)| update.row.event_id));
+        let events = Vec::from_iter(events);
         let kept = directory
             .moment_facts(gathering.scope, &events)
             .await
@@ -246,11 +242,13 @@ impl DeliveryWorker {
             if listed_as_waiting(&update, task) {
                 continue;
             }
+            let kept = kept.get(&update.row.event_id);
             let context = RenderContext {
                 comment: digest_comment(facts, limit),
                 decision: facts.decision.clone(),
                 space_paths: row_paths(&space_paths, &update, facts),
-                names: digest_names(&update, facts, kept.get(&update.row.event_id), limit),
+                names: with_moment_facts(&update.row.type_key, facts.names.clone(), kept),
+                proposal: digest_proposal(facts.proposal.as_ref(), limit),
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
                 agent_person: facts.agent_person(Some(gathering.person)),
                 ..gathering.context.clone()
@@ -839,24 +837,13 @@ fn digest_comment(facts: &NotificationFacts, limit: usize) -> Option<Box<Comment
 }
 
 /// A digest quotes why a proposal was declined on one line, cut like its other quotes.
-fn digest_names(
-    update: &StoredUpdate,
-    facts: &NotificationFacts,
-    kept: Option<&BTreeMap<Uuid, MessageValue>>,
-    limit: usize,
-) -> BTreeMap<Uuid, MessageValue> {
-    let mut names = with_moment_facts(&update.row.type_key, facts.names.clone(), kept);
-    let declined = update.row.type_key == KNOWLEDGE_DECLINED;
-    let why = declined
-        .then(|| update.row.fields.get(PROPOSAL_ID)?.as_str()?.parse().ok())
-        .flatten()
-        .and_then(|id: Uuid| Some((id, names.remove(&id)?)));
-    if let Some((id, MessageValue::Text(why))) = why
-        && let Some(quote) = email_quote(&why, limit)
-    {
-        names.insert(id, MessageValue::Text(quote));
+fn digest_proposal(proposal: Option<&ProposalFacts>, limit: usize) -> Option<ProposalFacts> {
+    match proposal? {
+        ProposalFacts::Declined { why } => {
+            email_quote(why, limit).map(|why| ProposalFacts::Declined { why })
+        }
+        approved @ ProposalFacts::Approved { .. } => Some(approved.clone()),
     }
-    names
 }
 
 fn contribution_row(text: &RenderedText) -> DigestRow {

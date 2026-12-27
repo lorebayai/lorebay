@@ -15,7 +15,8 @@ Story: Goals widget.
 
 Medium size on Crew launch's Overview: the count strip by health, each
 mark with its count and word, shown once the space has a goal, then the
-goals worst first with their owners. Opening a goal no agent works on offers
+goals worst first with their owners. On a phone each goal is its title,
+what happened last and its health. Opening a goal no agent works on offers
 its prompt as on the goal's page, so a reader with no agent gets
 "[ Connect your tool ]" and the teammate link only in an org's space.
 With no goals it is one line, "No goals · New goal ›", with no glyph or

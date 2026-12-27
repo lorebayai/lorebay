@@ -30,7 +30,7 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import { activityTime, verbForRequest } from "./inbox-projection";
+import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
 
 const minute = 60_000;
 
@@ -220,37 +220,97 @@ type Said = ReturnType<typeof decisionChannel> & {
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
-function buildStaleDecisionText(
+type StaleDecisionRequest = {
+  key: string | null;
+  kind: string;
+  resolution: {
+    by: { id: string; name: string } | null;
+    resolved_at: string;
+    channel: string;
+    channel_code?: string | null;
+    channel_values?: Record<string, unknown>;
+    decision: string;
+    outcome: string;
+    outcome_bare?: boolean;
+    result_decline_detail?: string;
+  } | null;
+};
+
+const verdictDecisions = new Set([
+  "accept_task",
+  "return_task",
+  "decline_task",
+]);
+
+function resolutionActor(
+  res: NonNullable<StaleDecisionRequest["resolution"]>,
+  reader?: string,
+) {
+  if (!res.by) return undefined;
+  return {
+    actor:
+      reader && res.by.id === reader
+        ? ("you" as const)
+        : res.by.name.trim()
+          ? ("named" as const)
+          : ("someone" as const),
+    name: res.by.name,
+  };
+}
+
+/** Says who decided a request, where, when, and with what, for a stale write refusal. */
+export function staleDecisionText(
   t: Translate,
-  req: PersonRequestDetail,
-  said: Said,
+  req: StaleDecisionRequest,
+  ctx: Times & { reader?: string },
 ): string | undefined {
   const res = req.resolution;
   if (!res) return undefined;
-  const values = {
-    ...said,
-    name: said.name ? isolate(said.name) : "",
+  const when = clockAt(res.resolved_at, ctx);
+  const where = res.by ? decisionChannel(res) : undefined;
+  const who = resolutionActor(res, ctx.reader);
+  const reason = verdictDecisions.has(res.decision)
+    ? res.result_decline_detail?.trim() || undefined
+    : res.outcome && !res.outcome_bare
+      ? res.outcome
+      : undefined;
+  const base = {
     keyed: req.key === null ? "no" : "yes",
     key: req.key ?? "",
-    timed: said.when ? "yes" : "no",
+    timed: when ? "yes" : "no",
+    when,
   };
-  if (req.kind === "question" && res.decision !== "decline_request") {
-    const answered = { ...values, outcome: isolate(res.outcome) };
-    return said.actor === "you"
-      ? t("web.requests.stale.answeredByYou", answered)
-      : t("web.requests.stale.answeredBy", answered);
+  if (who && where) {
+    const values = {
+      ...base,
+      ...where,
+      ...who,
+      name: who.name ? isolate(who.name) : "",
+    };
+    if (req.kind === "question" && res.decision !== "decline_request") {
+      const answered = { ...values, outcome: isolate(res.outcome) };
+      return who.actor === "you"
+        ? t("web.requestProjection.stale.answeredByYou", answered)
+        : t("web.requestProjection.stale.answeredBy", answered);
+    }
+    const verb = verbForRequest(req, res.decision) ?? "Resolved";
+    const decided = {
+      ...values,
+      decision: decisionCodes[verb],
+      reasoned: reason ? "yes" : "no",
+      reason: reason ? isolate(reason) : "",
+    };
+    return who.actor === "you"
+      ? t("web.requestProjection.stale.decidedByYou", decided)
+      : t("web.requestProjection.stale.decidedBy", decided);
   }
-  const hasReason = Boolean(res.outcome) && !res.outcome_bare;
   const verb = verbForRequest(req, res.decision) ?? "Resolved";
-  const decided = {
-    ...values,
+  return t("web.requestProjection.stale.decidedWithoutActor", {
+    ...base,
     decision: decisionCodes[verb],
-    reasoned: hasReason ? "yes" : "no",
-    reason: isolate(res.outcome),
-  };
-  return said.actor === "you"
-    ? t("web.requests.stale.decidedByYou", decided)
-    : t("web.requests.stale.decidedBy", decided);
+    reasoned: reason ? "yes" : "no",
+    reason: reason ? isolate(reason) : "",
+  });
 }
 
 function buildResolvedState(
@@ -277,14 +337,20 @@ function buildResolvedState(
     message: res.by ? undefined : res.outcome,
   };
   const when = clockAt(res.resolved_at, ctx);
+  const stale = staleDecisionText(t, req, ctx);
+  const who = resolutionActor(res, ctx.reader);
   // The server decided, so no person or channel can be named: its words are the receipt.
-  if (!res.by) return { outcome, receipt: { words: res.outcome, when } };
+  if (!who)
+    return {
+      outcome,
+      staleDecisionText: stale,
+      receipt: { words: res.outcome, when },
+    };
 
   const where = decisionChannel(res);
   const said: Said = {
     ...where,
-    actor: isReader ? "you" : res.by.name.trim() ? "named" : "someone",
-    name: res.by.name,
+    ...who,
     when,
   };
   const pickedUp = req.receipts?.picked_up_at
@@ -362,7 +428,7 @@ function buildResolvedState(
     outcome,
     notMe,
     notMeHold,
-    staleDecisionText: buildStaleDecisionText(t, req, said),
+    staleDecisionText: stale,
     receipt: {
       words,
       detail,
@@ -502,10 +568,17 @@ export function projectFocusedRequest(
   const why = words && "why" in words ? (words.why ?? undefined) : undefined;
   const ifNoAnswer =
     words && "if_no_answer" in words ? words.if_no_answer?.text : undefined;
-  const due =
-    words && "if_no_answer" in words && words.if_no_answer
-      ? (Date.parse(words.if_no_answer.by) - ctx.now) / minute
-      : undefined;
+  const ifNoAnswerAt =
+    words && "if_no_answer" in words ? words.if_no_answer?.by : undefined;
+  const due = ifNoAnswerAt
+    ? (Date.parse(ifNoAnswerAt) - ctx.now) / minute
+    : undefined;
+  const ifNoAnswerTime = ifNoAnswerBy(
+    ifNoAnswerAt,
+    ctx.locale,
+    ctx.now,
+    ctx.timeZone,
+  );
 
   const approval =
     kind === "Approval" && words && "values" in words
@@ -597,8 +670,8 @@ export function projectFocusedRequest(
       const beatenWhere = decisionChannel(req.hold.beaten_by);
       notice = {
         words: beatenByReader
-          ? t("web.requests.notice.answeredByYou")
-          : t("web.requests.notice.answeredBy", {
+          ? t("web.requestProjection.notice.answeredByYou")
+          : t("web.requestProjection.notice.answeredBy", {
               name: isolate(req.hold.beaten_by.by.name),
             }),
         detail:
@@ -610,23 +683,23 @@ export function projectFocusedRequest(
     }
   } else if (req.status === "withdrawn") {
     notice = {
-      words: t("web.requests.notice.withdrawn"),
+      words: t("web.requestProjection.notice.withdrawn"),
       detail:
         req.reason ??
         req.cause ??
         (req.decided_by === null && req.key
-          ? t("web.requests.notice.keyWithdrawn", { key: req.key })
-          : t("web.requests.notice.askerWithdrew")),
+          ? t("web.requestProjection.notice.keyWithdrawn", { key: req.key })
+          : t("web.requestProjection.notice.askerWithdrew")),
       when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
     };
   } else if (req.status === "stale") {
     notice = {
-      words: t("web.requests.notice.noLongerApplies"),
+      words: t("web.requestProjection.notice.noLongerApplies"),
       detail:
         req.reason ??
         (req.task
-          ? t("web.requests.notice.changed", { key: req.task.key })
-          : t("web.requests.notice.targetChanged")),
+          ? t("web.requestProjection.notice.changed", { key: req.task.key })
+          : t("web.requestProjection.notice.targetChanged")),
       when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
     };
   }
@@ -655,6 +728,7 @@ export function projectFocusedRequest(
     meanwhile: words?.meanwhile ?? undefined,
     alreadyHolds: req.already_holds ?? undefined,
     ifNoAnswer,
+    ifNoAnswerBy: ifNoAnswerTime,
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
     person: !req.requester_agent_id,
     approval,
@@ -670,8 +744,12 @@ export function projectFocusedRequest(
     req.waits_on &&
     (!ctx.reader || req.waits_on.id !== ctx.reader)
       ? req.kind === "question"
-        ? t("web.requests.onlyCanAnswer.answer", { name: req.waits_on.name })
-        : t("web.requests.onlyCanAnswer.decide", { name: req.waits_on.name })
+        ? t("web.requestProjection.onlyCanAnswer.answer", {
+            name: req.waits_on.name,
+          })
+        : t("web.requestProjection.onlyCanAnswer.decide", {
+            name: req.waits_on.name,
+          })
       : undefined;
 
   return {

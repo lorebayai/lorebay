@@ -252,6 +252,7 @@ export function ReasonForm({
   size,
   phone,
   disabled,
+  readOnly = false,
   send,
   cancel,
   stacked,
@@ -277,6 +278,7 @@ export function ReasonForm({
   size?: "compact";
   phone: boolean;
   disabled?: boolean;
+  readOnly?: boolean;
   send: (reason: string, value: ReasonFieldValue) => void;
   cancel: () => void;
   stacked?: boolean;
@@ -337,7 +339,7 @@ export function ReasonForm({
         : form.written || duplicate || form.options.length === 0
           ? !!text
           : filled);
-  const ready = !formDisabled && inputsValid;
+  const ready = !formDisabled && !readOnly && inputsValid;
   const focusOnOpen = draft?.focus ?? focused?.focusOnOpen ?? true;
   useEffect(() => {
     if (!focusOnOpen) return;
@@ -442,7 +444,7 @@ export function ReasonForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready) {
-          if (!formDisabled) setInvalidSubmit(true);
+          if (!formDisabled && !readOnly) setInvalidSubmit(true);
           return;
         }
         const words = duplicate
@@ -484,7 +486,12 @@ export function ReasonForm({
           outcome={{ kind: "refused", message: error ?? invalidMessage ?? "" }}
         />
       )}
-      {compactChanges ? (
+      {readOnly ? (
+        <Field>
+          <FieldLabel>{form.label}</FieldLabel>
+          <Textarea dir="auto" rows={3} value={value.text} readOnly />
+        </Field>
+      ) : compactChanges ? (
         <>
           <div
             className={css.taskChangeTags}

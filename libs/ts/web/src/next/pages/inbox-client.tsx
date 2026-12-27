@@ -112,6 +112,7 @@ import {
   type SettledProposals,
 } from "./inbox-projection";
 import { networkResult } from "./network-result";
+import { refreshErrorCodes } from "./request-decision";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -1130,10 +1131,11 @@ export function InboxClient({
           previous.filter((item) => item.accepted !== accepted),
         );
         if (
-          intent.kind === "decision" &&
-          (intent.operation === "approve_knowledge" ||
-            intent.operation === "decline_knowledge" ||
-            intent.operation === "dismiss_knowledge")
+          refreshErrorCodes.has(response.code) ||
+          (intent.kind === "decision" &&
+            (intent.operation === "approve_knowledge" ||
+              intent.operation === "decline_knowledge" ||
+              intent.operation === "dismiss_knowledge"))
         )
           void refresh(latest.current.filters);
         return false;
@@ -1721,6 +1723,7 @@ export function InboxClient({
       time,
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
       reader,
+      displayTimeZone,
     );
   const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>

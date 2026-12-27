@@ -274,7 +274,9 @@ export function ResultPage({ view }: { view: TaskView }) {
   const t = useTranslations();
   const delivered = view.scene.kind === "delivered";
   const body = delivered ? view.content.delivered : undefined;
-  const hasBody = Boolean(body?.markdown || body?.document);
+  const hasBody = Boolean(
+    body?.markdown || body?.document || body?.notices?.length,
+  );
   const found = resultItems(view);
   const attachments = view.files.filter(({ addedBy }) => addedBy !== undefined);
   const summaryTab = hasBody && found.length > 0;
@@ -434,9 +436,21 @@ export function ResultPage({ view }: { view: TaskView }) {
         </div>
       )}
       {bodyContent}
-      {!view.compareOpen && attachments.length > 0 && (
-        <TaskFilesTab view={view} files={attachments} active />
-      )}
+      {!view.compareOpen &&
+        (attachments.length > 0 || (!earlier && Boolean(view.adding))) && (
+          <TaskFilesTab
+            view={view}
+            files={attachments}
+            active
+            adding={earlier ? undefined : view.adding}
+            heading={
+              attachments.length === 0
+                ? t("web.tasks.taskPage.fileGroup", { group: "support" })
+                : undefined
+            }
+            emptyBox={false}
+          />
+        )}
       {!view.compareOpen && item && item.id === view.reading?.fileId && (
         <FileThread view={view} />
       )}
