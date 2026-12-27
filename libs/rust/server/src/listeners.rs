@@ -108,7 +108,7 @@ impl ServerListeners {
     ) -> Result<()> {
         let limits = ConnectionLimits::builder()
             .total(http.connections_at_once)
-            .health_only(http.connections_at_once / 16)
+            .health_only(http.connections_at_once / HEALTH_CONNECTION_SHARE)
             .head_timeout(http.limits.body_time)
             .health_head_timeout(http.readiness_timeout)
             .build();
@@ -157,6 +157,8 @@ impl BoundAddresses {
         );
     }
 }
+
+const HEALTH_CONNECTION_SHARE: usize = 16;
 
 async fn bind(address: SocketAddr, key: &str) -> Result<TcpListener> {
     TcpListener::bind(address)

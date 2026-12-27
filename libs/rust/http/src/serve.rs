@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::admission::capacity_warning;
-use crate::capacity::DEFAULT_CONNECTIONS_AT_ONCE;
+use crate::capacity::{DEFAULT_BODY_TIME, DEFAULT_CONNECTIONS_AT_ONCE, DEFAULT_READINESS_TIMEOUT};
 use anyhow::Result;
 use axum::middleware::AddExtension;
 use axum::{Extension, Router};
@@ -26,9 +26,9 @@ pub struct ConnectionLimits {
     /// Reserved connections answer one health probe or busy refusal, then close.
     #[builder(default = 0)]
     pub health_only: usize,
-    #[builder(default = Duration::from_secs(120))]
+    #[builder(default = DEFAULT_BODY_TIME)]
     pub head_timeout: Duration,
-    #[builder(default = Duration::from_secs(3))]
+    #[builder(default = DEFAULT_READINESS_TIMEOUT)]
     pub health_head_timeout: Duration,
 }
 

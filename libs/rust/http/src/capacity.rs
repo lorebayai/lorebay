@@ -271,13 +271,13 @@ pub const DEFAULT_QUICK_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(600);
-const DEFAULT_READINESS_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const DEFAULT_READINESS_TIMEOUT: Duration = Duration::from_secs(3);
 const READINESS_TIMEOUT_RANGE: RangeInclusive<Duration> =
     Duration::from_millis(500)..=Duration::from_secs(30);
 const DEFAULT_BODY_LIMIT: usize = 1 << 20;
 const BODY_LIMIT_RANGE: RangeInclusive<u64> = (64 << 10)..=(64 << 20);
 const DEFAULT_BODY_IDLE: Duration = Duration::from_secs(30);
-const DEFAULT_BODY_TIME: Duration = Duration::from_secs(120);
+pub(crate) const DEFAULT_BODY_TIME: Duration = Duration::from_secs(120);
 const BODY_TIME_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(10)..=Duration::from_secs(1_800);
 const DEFAULT_PROXY_BODY: usize = 2 << 20;
