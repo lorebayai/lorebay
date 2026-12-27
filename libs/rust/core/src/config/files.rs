@@ -52,6 +52,8 @@ pub struct ScannedPdfConfig {
     pub size: Option<SizeText>,
     /// The most pages of a PDF read for text, 1 to 10,000; 1,024 by default.
     pub pages: Option<i64>,
+    /// The smallest PDF font shown as legacy text, in whole points from 1 to 12; 3 by default.
+    pub min_visible_font_pt: Option<i64>,
 }
 
 /// The `files.advanced.preview_work` keys, as written.
@@ -97,6 +99,7 @@ pub struct FileSettings {
     pub scanned_text: usize,
     pub scanned_pdf_size: usize,
     pub scanned_pdf_pages: usize,
+    pub scanned_pdf_min_visible_font_pt: usize,
     pub preview_time: Duration,
     pub preview_memory: u64,
     pub preview_work: PreviewWork,
@@ -230,6 +233,14 @@ impl FilesConfig {
                 SCANNED_PDF_PAGES_RANGE,
             )
             .value;
+        files.scanned_pdf_min_visible_font_pt = pdf
+            .count(
+                "min_visible_font_pt",
+                self.scanned_pdf.min_visible_font_pt,
+                files.scanned_pdf_min_visible_font_pt,
+                SCANNED_PDF_MIN_VISIBLE_FONT_PT_RANGE,
+            )
+            .value;
     }
 
     fn check_previews(&self, advanced: &mut Group<'_>, files: &mut FileSettings) {
@@ -359,6 +370,7 @@ impl Default for FileSettings {
             scanned_text: 1_000_000,
             scanned_pdf_size: 16 << 20,
             scanned_pdf_pages: 1_024,
+            scanned_pdf_min_visible_font_pt: 3,
             preview_time: Duration::from_secs(50),
             preview_memory: 512_000_000,
             preview_work: PreviewWork::default(),
@@ -405,6 +417,7 @@ const UPLOAD_LIFETIME_RANGE: RangeInclusive<Duration> =
 const SCANNED_TEXT_RANGE: RangeInclusive<u64> = 64_000..=16_000_000;
 const SCANNED_PDF_SIZE_RANGE: RangeInclusive<u64> = 1 << 20..=100 << 20;
 const SCANNED_PDF_PAGES_RANGE: RangeInclusive<usize> = 1..=10_000;
+const SCANNED_PDF_MIN_VISIBLE_FONT_PT_RANGE: RangeInclusive<usize> = 1..=12;
 const LINK_PEOPLE_RANGE: RangeInclusive<usize> = 1..=500;
 // The renderer's own bound on one rendition is 50 seconds.
 const PREVIEW_TIME_RANGE: RangeInclusive<Duration> =

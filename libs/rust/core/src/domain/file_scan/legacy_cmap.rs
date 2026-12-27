@@ -1,15 +1,23 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ptr;
 use std::slice;
 
 use encoding_rs::{BIG5, EUC_JP, EUC_KR, Encoding as Charset, GB18030, SHIFT_JIS, UTF_16BE};
 use lopdf::content::{Content, Operation};
-use lopdf::{Dictionary, Document, Encoding, Object, ObjectId};
+use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream};
 use lorebay_types::{TextHiddenKind, TextHiddenRun, character_hidden_runs};
+use resvg::tiny_skia::Transform;
+use typed_builder::TypedBuilder;
 
-use super::{Gap, PdfPage, TEXT_UNREADABLE, Verdict, has_non_whitespace, strip_hidden};
+use super::pdf_layout::{Graphics, PageBounds, changes_line, matrix, numbers};
+use super::{
+    Gap, PdfPage, TEXT_UNREADABLE, Verdict, has_non_whitespace, has_text_bytes, strip_hidden,
+};
 use crate::text_safety::find_first_secret;
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct Reading {
     pub(super) raw: String,
     pub(super) page: PdfPage,
@@ -20,6 +28,7 @@ pub(super) fn read_page(
     document: &Document,
     page_id: ObjectId,
     limit: usize,
+    min_font_pt: usize,
 ) -> Result<Option<Reading>, Verdict> {
     let resources = page_resources(document, page_id).ok_or(TEXT_UNREADABLE)?;
     let Some(fonts) = resources
@@ -49,14 +58,11 @@ pub(super) fn read_page(
     if legacy.is_empty() {
         return Ok(None);
     }
-    let bytes = document
-        .get_page_content_with_limit(page_id, limit)
-        .map_err(|_| TEXT_UNREADABLE)?;
-    if !shows_legacy(&bytes, &legacy) {
+    let content = strict_content(document, page_id, limit).ok_or(TEXT_UNREADABLE)?;
+    if !shows_legacy(&content.operations, &legacy) {
         return Ok(None);
     }
-    let content = strict_content(document, page_id, limit).ok_or(TEXT_UNREADABLE)?;
-    check_graphics(document, resources, &content.operations).ok_or(TEXT_UNREADABLE)?;
+    check_graphics(document, resources, &content.operations, limit).ok_or(TEXT_UNREADABLE)?;
     let fonts = fonts
         .iter()
         .map(|(&name, dictionary)| {
@@ -71,7 +77,8 @@ pub(super) fn read_page(
         })
         .collect::<Option<BTreeMap<_, _>>>()
         .ok_or(TEXT_UNREADABLE)?;
-    read_operations(&content.operations, &fonts, limit)
+    let bounds = PageBounds::new(document, page_id, min_font_pt);
+    read_operations(&content.operations, &fonts, bounds, limit)
         .map(Some)
         .ok_or(TEXT_UNREADABLE)
 }
@@ -81,12 +88,12 @@ pub(super) fn check_other_page_graphics(
     page_id: ObjectId,
     limit: usize,
 ) -> Option<()> {
+    let resources = page_resources(document, page_id)?;
+    if !resources.is_some_and(|dict| dict.has(b"XObject") || dict.has(b"ExtGState")) {
+        return Some(());
+    }
     let content = strict_content(document, page_id, limit)?;
-    check_graphics(
-        document,
-        page_resources(document, page_id)?,
-        &content.operations,
-    )
+    check_graphics(document, resources, &content.operations, limit)
 }
 
 fn check_secrets(raw: &str, page: &PdfPage, array_spaces: &[(usize, usize)]) -> bool {
@@ -173,14 +180,14 @@ fn type0(dict: &Dictionary) -> bool {
     matches!(dict.get(b"Subtype").and_then(Object::as_name), Ok(b"Type0"))
 }
 
-fn shows_legacy(bytes: &[u8], legacy: &BTreeMap<&[u8], CMap<'_>>) -> bool {
+fn shows_legacy(ops: &[Operation], legacy: &BTreeMap<&[u8], CMap<'_>>) -> bool {
     let mut current = false;
     let mut stack = Vec::new();
-    Content::decode_iter(bytes).map_while(Result::ok).any(|op| {
+    ops.iter().any(|op| {
         match op.operator.as_str() {
             "q" => stack.push(current),
             "Q" => current = stack.pop().unwrap_or(false),
-            "Tf" => current = font_name(&op).is_some_and(|name| legacy.contains_key(name)),
+            "Tf" => current = font_name(op).is_some_and(|name| legacy.contains_key(name)),
             "Tj" | "TJ" | "'" | "\"" if current => return true,
             _ => {}
         }
@@ -247,22 +254,55 @@ fn check_graphics(
     document: &Document,
     resources: Option<&Dictionary>,
     ops: &[Operation],
+    limit: usize,
+) -> Option<()> {
+    let mut pending = Vec::new();
+    collect_forms(document, resources, ops, &mut pending)?;
+    let mut checked = BTreeSet::new();
+    let mut remaining = limit;
+    while let Some((form, inherited)) = pending.pop() {
+        let resources = match form.dict.get_deref(b"Resources", document) {
+            Ok(resources) => Some(resources.as_dict().ok()?),
+            Err(_) if !form.dict.has(b"Resources") => inherited,
+            Err(_) => return None,
+        };
+        if !checked.insert((ptr::from_ref(form), resources.map(ptr::from_ref))) {
+            continue;
+        }
+        let bytes = form.get_plain_content_with_limit(remaining).ok()?;
+        remaining = remaining.checked_sub(bytes.len())?;
+        let content = Content::decode_strict(&bytes).ok()?;
+        // Page extraction cannot see text painted by a form.
+        if content.operations.iter().any(has_text_bytes) {
+            return None;
+        }
+        collect_forms(document, resources, &content.operations, &mut pending)?;
+    }
+    Some(())
+}
+
+fn collect_forms<'a>(
+    document: &'a Document,
+    resources: Option<&'a Dictionary>,
+    ops: &[Operation],
+    forms: &mut Vec<(&'a Stream, Option<&'a Dictionary>)>,
 ) -> Option<()> {
     for op in ops {
         match op.operator.as_str() {
             "Do" => {
-                // Invoked forms can contain text the page's text operators never show.
                 let stream = graphics_resource(document, resources, b"XObject", op)?
                     .as_stream()
                     .ok()?;
-                if !matches!(
-                    stream
-                        .dict
-                        .get_deref(b"Subtype", document)
-                        .and_then(Object::as_name),
-                    Ok(b"Image")
-                ) {
-                    return None;
+                match stream
+                    .dict
+                    .get_deref(b"Subtype", document)
+                    .ok()?
+                    .as_name()
+                    .ok()?
+                {
+                    b"Image" => {}
+                    b"Form" => forms.push((stream, resources)),
+                    _ => return None,
                 }
             }
             "gs" => {
@@ -270,9 +310,13 @@ fn check_graphics(
                     .as_dict()
                     .ok()?;
                 if state.has(b"Font")
-                    || state
-                        .get(b"SMask")
-                        .is_ok_and(|mask| !matches!(mask.as_name(), Ok(b"None")))
+                    || (state.has(b"SMask")
+                        && !matches!(
+                            state
+                                .get_deref(b"SMask", document)
+                                .and_then(Object::as_name),
+                            Ok(b"None")
+                        ))
                 {
                     return None;
                 }
@@ -291,6 +335,7 @@ fn font_name(op: &Operation) -> Option<&[u8]> {
 struct CMap<'a> {
     stem: &'a [u8],
     charset: &'static Charset,
+    vertical: bool,
 }
 
 impl<'a> CMap<'a> {
@@ -310,7 +355,11 @@ impl<'a> CMap<'a> {
             b"KSC-EUC" | b"KSCms-UHC" | b"KSCms-UHC-HW" | b"KSCpc-EUC" => EUC_KR,
             _ => return None,
         };
-        Some(Self { stem, charset })
+        Some(Self {
+            stem,
+            charset,
+            vertical: name.ends_with(b"-V"),
+        })
     }
 
     fn check_collection(self, document: &Document, font: &Dictionary) -> Option<()> {
@@ -407,7 +456,10 @@ impl<'a> CMap<'a> {
                     && matches!(trail, 0x40..=0x7E | 0xA1..=0xFE)
                     && !matches!(code, 0xA156 | 0xA15A | 0xA1E3 | 0xA1FE)
             }
-            b"Ext-RKSJ" | b"Add-RKSJ" => matches!(code, 0x8140..=0x8160 | 0x824F..=0x8396),
+            b"Ext-RKSJ" | b"Add-RKSJ" => {
+                // These CMaps change glyph assignments within the ordinary Shift JIS kanji rows.
+                matches!(code, 0x8140..=0x8160 | 0x824F..=0x8396 | 0x93F5..=0x93FC | 0x966B..=0x9689)
+            }
             b"90ms-RKSJ" | b"90msp-RKSJ" | b"90pv-RKSJ" | b"83pv-RKSJ" => {
                 matches!(lead, 0x81..=0x84 | 0x88..=0x9F | 0xE0..=0xEA)
                     && !matches!(code, 0x8161 | 0x8165..=0x8168 | 0x81AC)
@@ -460,6 +512,25 @@ impl<'a> Font<'a> {
             }
             _ => Self::Pdf(encoding),
         })
+    }
+
+    fn decode(&self, mut bytes: &[u8], output: &mut String, limit: usize) -> Option<()> {
+        output.clear();
+        // A one-byte glyph expands to at most three UTF-8 bytes.
+        if let Self::Pdf(encoding @ Encoding::OneByteEncoding(_)) | Self::Unmapped(encoding) = self
+            && bytes.len() <= limit / 3
+        {
+            encoding.write_to_string(bytes, output).ok()?;
+            return (matches!(self, Self::Unmapped(_)) || output.chars().count() == bytes.len())
+                .then_some(());
+        }
+        let mut scratch = String::new();
+        while !bytes.is_empty() {
+            let length = self.code(bytes, &mut scratch, limit.checked_sub(output.len())?)?;
+            output.push_str(&scratch);
+            bytes = bytes.get(length..)?;
+        }
+        Some(())
     }
 
     fn code(&self, bytes: &[u8], scratch: &mut String, remaining: usize) -> Option<usize> {
@@ -523,50 +594,77 @@ fn bounded_unicode(
         let Some(units) = map.get(code, length as u8) else {
             continue;
         };
-        for scalar in char::decode_utf16(units) {
-            let ch = scalar.ok()?;
-            (ch.len_utf8() <= remaining.checked_sub(output.len())?).then_some(())?;
-            output.push(ch);
-        }
+        char::decode_utf16(units.iter().copied()).try_fold(remaining, |available, ch| {
+            available.checked_sub(ch.ok()?.len_utf8())
+        })?;
         // The library also validates the CMap's codespace when decoding.
-        let decoded = encoding.bytes_to_string(&bytes[..length]).ok()?;
-        return (!decoded.is_empty() && decoded == *output).then_some(length);
+        encoding.write_to_string(&bytes[..length], output).ok()?;
+        return (!output.is_empty() && output.encode_utf16().eq(units)).then_some(length);
     }
     None
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Graphics<'a> {
-    font: Option<&'a Font<'a>>,
-    invisible: bool,
 }
 
 fn read_operations(
     ops: &[Operation],
     fonts: &BTreeMap<&[u8], Font<'_>>,
+    bounds: PageBounds,
     limit: usize,
 ) -> Option<Reading> {
     let mut reader = Reader::new(limit);
-    let mut state = Graphics::default();
+    let mut graphics = Graphics::default();
+    let mut font: Option<&Font<'_>> = None;
+    let mut line = Transform::identity();
     let mut stack = Vec::new();
     for op in ops {
-        match (op.operator.as_str(), op.operands.as_slice()) {
-            ("q", _) => stack.push(state),
-            ("Q", _) => state = stack.pop()?,
-            ("Tf", _) => state.font = font_name(op).and_then(|name| fonts.get(name)),
-            ("Tr", [Object::Integer(mode @ 0..=7)]) => state.invisible = matches!(mode, 3 | 7),
-            ("Tj", [Object::String(bytes, _)]) => reader.show(bytes, state)?,
-            ("TJ", [Object::Array(items)]) => reader.show_array(items, state)?,
-            ("'", [Object::String(bytes, _)]) | ("\"", [_, _, Object::String(bytes, _)]) => {
-                reader.line_break(state.invisible)?;
-                reader.show(bytes, state)?;
+        let vertical = matches!(font, Some(Font::Legacy(cmap)) if cmap.vertical);
+        if let Some(next) = next_line(op, &mut graphics, line)? {
+            if !reader.raw.is_empty()
+                && (matches!(op.operator.as_str(), "T*" | "'" | "\"")
+                    || changes_line(line, next, vertical))
+            {
+                reader.line_break()?;
             }
-            ("T*" | "ET", _) => reader.line_break(false)?,
-            ("Tj" | "TJ" | "'" | "\"" | "Tr", _) => return None,
+            line = next;
+        }
+        let hidden = bounds.hidden_kind(graphics, line);
+        match (op.operator.as_str(), op.operands.as_slice()) {
+            ("q", _) => stack.push((graphics, font)),
+            ("Q", _) => (graphics, font) = stack.pop()?,
+            ("cm", args) => graphics.matrix = graphics.matrix.pre_concat(matrix(args)?),
+            ("BT", _) => line = Transform::identity(),
+            ("ET", _) => reader.line_break()?,
+            ("Tf", [Object::Name(name), size]) => {
+                graphics.font_size = numbers::<1>(slice::from_ref(size))?[0];
+                font = fonts.get(name.as_slice());
+            }
+            ("Tr", [Object::Integer(mode @ 0..=7)]) => graphics.invisible = matches!(mode, 3 | 7),
+            ("Ts", args) => graphics.rise = numbers::<1>(args)?[0],
+            ("TL", args) => graphics.leading = numbers::<1>(args)?[0],
+            ("Tj" | "'", [Object::String(bytes, _)]) | ("\"", [_, _, Object::String(bytes, _)]) => {
+                reader.show(bytes, font, hidden)?
+            }
+            ("TJ", [Object::Array(items)]) => reader.show_array(items, font, hidden)?,
+            ("Tj" | "TJ" | "'" | "\"" | "Tf" | "Tr", _) => return None,
             _ => {}
         }
     }
     Some(reader.finish())
+}
+
+fn next_line(op: &Operation, state: &mut Graphics, line: Transform) -> Option<Option<Transform>> {
+    let next = match op.operator.as_str() {
+        "Td" | "TD" => {
+            let [x, y] = numbers(&op.operands)?;
+            if op.operator == "TD" {
+                state.leading = -y;
+            }
+            line.pre_translate(x, y)
+        }
+        "Tm" => matrix(&op.operands)?,
+        "T*" | "'" | "\"" => line.pre_translate(0.0, -state.leading),
+        _ => return Some(None),
+    };
+    Some(Some(next))
 }
 
 #[derive(Debug)]
@@ -576,6 +674,7 @@ struct Reader {
     limit: usize,
     scratch: String,
     array_spaces: Vec<(usize, usize)>,
+    array_end: bool,
 }
 
 impl Reader {
@@ -590,84 +689,99 @@ impl Reader {
             limit,
             scratch: String::new(),
             array_spaces: Vec::new(),
+            array_end: false,
         }
     }
 
-    fn show(&mut self, mut bytes: &[u8], state: Graphics<'_>) -> Option<()> {
+    fn show(
+        &mut self,
+        bytes: &[u8],
+        font: Option<&Font<'_>>,
+        hidden: Option<TextHiddenKind>,
+    ) -> Option<()> {
         if bytes.is_empty() {
             return Some(());
         }
-        let font = state.font?;
-        let start = self.page.text.len();
-        while !bytes.is_empty() {
-            let length = font.code(
-                bytes,
-                &mut self.scratch,
-                self.limit.checked_sub(self.raw.len())?,
-            )?;
-            self.raw.push_str(&self.scratch);
-            if matches!(font, Font::Unmapped(_)) {
-                self.page.gap = Gap::Part;
-            } else if self.scratch.contains('\u{FFFD}') {
-                return None;
-            } else {
-                self.page.text.push_str(&self.scratch);
-            }
-            bytes = bytes.get(length..)?;
+        let font = font?;
+        if self.array_end {
+            self.array_spaces
+                .push((self.raw.len(), self.page.text.len()));
+            self.separator(' ', hidden)?;
+            self.array_end = false;
         }
-        self.hide_since(start, state.invisible);
+        let start = self.page.text.len();
+        font.decode(
+            bytes,
+            &mut self.scratch,
+            self.limit.checked_sub(self.raw.len())?,
+        )?;
+        self.raw.push_str(&self.scratch);
+        if matches!(font, Font::Unmapped(_)) {
+            self.page.gap = Gap::Part;
+        } else if self.scratch.contains('\u{FFFD}') {
+            return None;
+        } else {
+            self.page.text.push_str(&self.scratch);
+        }
+        self.hide_since(start, hidden);
         Some(())
     }
 
-    fn show_array(&mut self, items: &[Object], state: Graphics<'_>) -> Option<()> {
+    fn show_array(
+        &mut self,
+        items: &[Object],
+        font: Option<&Font<'_>>,
+        hidden: Option<TextHiddenKind>,
+    ) -> Option<()> {
         // lopdf treats this spacing adjustment as a word gap.
         const WORD_GAP: i64 = -100;
         for item in items {
             match item {
-                Object::String(bytes, _) => self.show(bytes, state)?,
+                Object::String(bytes, _) => self.show(bytes, font, hidden)?,
                 Object::Integer(spacing) if *spacing < WORD_GAP => {
-                    self.separator(' ', state.invisible)?;
+                    self.separator(' ', hidden)?;
                 }
                 Object::Integer(_) | Object::Real(_) => {}
                 _ => return None,
             }
         }
-        self.array_spaces
-            .push((self.raw.len(), self.page.text.len()));
-        self.separator(' ', state.invisible)?;
+        self.array_end = true;
         Some(())
     }
 
-    fn line_break(&mut self, invisible: bool) -> Option<()> {
+    fn line_break(&mut self) -> Option<()> {
+        self.array_end = false;
         if !self.raw.ends_with('\n') {
-            self.separator('\n', invisible)?;
+            self.separator('\n', None)?;
         }
         Some(())
     }
 
-    fn separator(&mut self, ch: char, invisible: bool) -> Option<()> {
+    fn separator(&mut self, ch: char, hidden: Option<TextHiddenKind>) -> Option<()> {
         (ch.len_utf8() <= self.limit.checked_sub(self.raw.len())?).then_some(())?;
         self.raw.push(ch);
         let start = self.page.text.len();
         self.page.text.push(ch);
-        self.hide_since(start, invisible);
+        self.hide_since(start, hidden);
         Some(())
     }
 
-    fn hide_since(&mut self, start: usize, invisible: bool) {
+    fn hide_since(&mut self, start: usize, hidden: Option<TextHiddenKind>) {
+        let Some(kind) = hidden else { return };
         let end = self.page.text.len();
-        if !invisible || start == end {
+        if start == end {
             return;
         }
         if let Some(last) = self.page.hidden_runs.last_mut()
             && last.end == start as u64
+            && last.kind == kind
         {
             last.end = end as u64;
         } else {
             self.page.hidden_runs.push(TextHiddenRun {
                 start: start as u64,
                 end: end as u64,
-                kind: TextHiddenKind::HiddenStyle,
+                kind,
             });
         }
     }
@@ -679,10 +793,10 @@ impl Reader {
             self.page.text.clear();
             self.page.hidden_runs.clear();
         }
-        Reading {
-            raw: self.raw,
-            page: self.page,
-            projection_has_secret,
-        }
+        Reading::builder()
+            .raw(self.raw)
+            .page(self.page)
+            .projection_has_secret(projection_has_secret)
+            .build()
     }
 }
