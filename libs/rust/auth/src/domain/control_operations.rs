@@ -7,13 +7,14 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ControlOperation,
     ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, ServerWordPlace, ServerWordsInput, TextSanitizer, Verdict, Write, WriteOperation,
-    agent_departure_approval_values, lock_agent_control_departure, qualified_agent_name,
+    ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer, Verdict, Write,
+    WriteOperation, agent_departure_approval_values, lock_agent_control_departure,
+    qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -533,7 +534,10 @@ fn stored(request: &ControlRequest) -> Result<StoredTarget, PersonRequestError> 
 fn gone() -> Verdict {
     Verdict::Gone {
         cause: "not_found.generic",
-        words: "The target no longer exists.".into(),
+        words: StoredReason::Coded {
+            code: "work_end.control_target_gone".into(),
+            values: Map::new(),
+        },
     }
 }
 fn not_found() -> PersonRequestError {

@@ -1246,7 +1246,15 @@ pub(crate) async fn archive<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
         let ask = (path.space.as_str(), key, ARCHIVE_ROUTE);
-        return ask_for_change(&state, &caller, ask, ("archive_space", json!({}))).await;
+        return ask_for_change(
+            state.library(),
+            &caller,
+            ("POST", Some(ask.0), ask.1, ask.2),
+            Vec::new(),
+            ("archive_space", json!({})),
+        )
+        .await
+        .map_err(ApiProblem::from);
     }
     write_space_state(state.library(), &caller, &path.space, key, Some(request))
         .await

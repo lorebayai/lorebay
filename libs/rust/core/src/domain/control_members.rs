@@ -1064,7 +1064,7 @@ async fn refer_removal(
     let tenant = &ask.approver.tenant_id;
     let person = find_person(write.transaction(), tenant, member).await?;
     if person.id.to_string() == ask.approver.person_id {
-        refuse_leaving_held(write, ask.space).await?;
+        refuse_leaving_held(write, ask.space()?).await?;
     }
     let stored = StoredMember {
         person: person.id,

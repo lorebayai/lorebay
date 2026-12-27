@@ -1,5 +1,6 @@
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,12 +15,13 @@ use super::space_access::{READ_ROLES, check_space_membership};
 use super::stored::stored_id;
 use super::tenants::TenantError;
 use crate::entity::member;
+use crate::messages;
 use crate::repository::MemberRepository;
 use crate::{
     AgentMemberTarget, AgentMembershipError, CallTarget, Caller, CallerError, ControlOperation,
     ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, ServerWordPlace, ServerWordsInput, SpaceRole, TextSanitizer, Verdict, Write,
-    WriteOperation, agent_departure_approval_values, find_agent_member,
+    ResolvedAsk, ServerWordPlace, ServerWordsInput, SpaceRole, StoredReason, TextSanitizer,
+    Verdict, Write, WriteOperation, agent_departure_approval_values, find_agent_member,
     lock_agent_control_departure, qualified_agent_name,
 };
 
@@ -277,7 +279,10 @@ impl ControlOperation for RemoveAgent {
                 Some(_) => Verdict::AlreadyHolds("The agent is already out of this space.".into()),
                 None => Verdict::Gone {
                     cause: "not_found.generic",
-                    words: "The agent no longer exists.".into(),
+                    words: StoredReason::coded(
+                        "work_end.agent_gone",
+                        message!(messages, "work-end-agent-gone"),
+                    ),
                 },
             })
         }
