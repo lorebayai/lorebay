@@ -206,6 +206,63 @@ async fn org_join_admits_before_the_first_space_and_remembers_admission() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn first_org_admission_of_an_agent_already_in_a_space_returns_created() {
+    use lorebay_core::{ServerWordPlace, ServerWords};
+
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let words = ServerWords::default().entry(ServerWordPlace::AccountJoinPrompt, |_| None);
+    let (serving, (public, internal, _)) =
+        serve(users_file_builder(fixture.config.clone()).server_words(words)).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Launch"}),
+        201,
+    )
+    .await;
+    let prompt = json_call(
+        internal,
+        ("GET", &format!("{spaces}/launch/join-prompt?tool=codex")),
+        &alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let token = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    join_space_agent(
+        public,
+        &token,
+        prompt["space"]["id"].as_str().unwrap(),
+        ("Harbor", prompt["join_code"].as_str().unwrap(), 200),
+    )
+    .await;
+    for status in [201, 200] {
+        let answer = json_call(
+            public,
+            ("POST", "/api/v1/namespaces/team/join"),
+            &token,
+            json!({"name":"Harbor"}),
+            status,
+        )
+        .await;
+        assert_eq!(answer["join"], "joined");
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
 async fn assert_org_admission_progress(
     (public, internal): (SocketAddr, SocketAddr),
     (token, alice): (&str, &str),

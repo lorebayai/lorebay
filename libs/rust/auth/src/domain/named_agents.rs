@@ -337,6 +337,9 @@ pub struct NamedJoin {
     #[builder(default = false)]
     #[serde(skip)]
     pub first_agent: bool,
+    #[builder(default = false)]
+    #[serde(skip)]
+    pub(crate) org_join_created: bool,
     /// Previous agent name when a rename changes it.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4205,6 +4208,7 @@ async fn admit_attached_agent(
 fn org_join_answer(named: &agent::Model, admission: lorebay_core::OrgAdmission) -> NamedJoin {
     let pending = admission.state == "pending";
     NamedJoin::builder()
+        .org_join_created(admission.created)
         .outcome(if pending { "waiting" } else { "done" })
         .join(Some(if pending { "pending" } else { "joined" }.into()))
         .agent(Some(identity(named)))

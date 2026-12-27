@@ -2583,7 +2583,7 @@ pub(crate) async fn join_org(
         .map_err(named_problem)?;
     let status = if answer.outcome == "waiting" {
         StatusCode::ACCEPTED
-    } else if answer.first_agent {
+    } else if answer.org_join_created {
         StatusCode::CREATED
     } else {
         StatusCode::OK

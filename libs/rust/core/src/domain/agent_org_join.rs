@@ -33,6 +33,9 @@ pub struct OrgAdmissionInput {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct OrgAdmission {
+    /// This call stored a new admission, including a held one.
+    #[builder(default = false)]
+    pub created: bool,
     pub state: String,
     pub status: Option<String>,
     pub request: Option<String>,
@@ -83,7 +86,10 @@ pub async fn admit_org_agent(
     let held = lock_held_request(write, agent, prepared).await?;
     let name = input.agent.name.clone();
     let row = save_org_join(write, caller, input, (existing, held)).await?;
-    org_admission(write.transaction(), write.state().settings(), &row, &name).await
+    let mut admission =
+        org_admission(write.transaction(), write.state().settings(), &row, &name).await?;
+    admission.created = true;
+    Ok(admission)
 }
 
 pub async fn read_org_admission(
@@ -315,6 +321,7 @@ async fn org_admission(
         None
     };
     Ok(OrgAdmission {
+        created: false,
         state: row.state.clone(),
         status,
         request: row.request_id.filter(|_| pending).map(|id| id.to_string()),
