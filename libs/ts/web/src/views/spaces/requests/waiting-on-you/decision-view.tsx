@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
+import { isTextRead, ReadFirstButton } from "@lorebay/ui/read-first";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import { FieldError } from "@lorebay/ui/field";
@@ -626,6 +627,7 @@ export function DecisionActions({
   editorKeys,
   declineDraft,
   keepDecline,
+  textKey,
   dialog,
   dialogShell,
   dialogCancel,
@@ -647,6 +649,7 @@ export function DecisionActions({
   editorKeys?: Readonly<Record<string, string>>;
   declineDraft?: ReasonDraft;
   keepDecline?: boolean;
+  textKey?: string;
   children?: SplitDecisionLayout;
 }) {
   const t = useTranslations();
@@ -794,6 +797,7 @@ export function DecisionActions({
           }
         }
         canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
+        textKey={textKey}
         handoff={handoff}
         acceptLabel={
           request.review?.kind === "result"
@@ -931,12 +935,14 @@ export function DecisionActions({
     >
       {handoff}
       {showPrimary && (
-        <Button
+        <ReadFirstButton
+          textKey={textKey}
           variant="primary"
           size={size}
           density={density}
           data-decision-verb={verb}
           onClick={(event) => {
+            if (!isTextRead(textKey)) return;
             const pointer = event.detail > 0;
             if (request.goalAction !== "confirm" || !onConfirmGoal)
               decide(verb, answer, pointer);
@@ -944,7 +950,7 @@ export function DecisionActions({
           }}
         >
           {yes}
-        </Button>
+        </ReadFirstButton>
       )}
       {others.map(
         (other, index) =>

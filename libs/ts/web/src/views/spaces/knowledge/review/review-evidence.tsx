@@ -2,6 +2,7 @@
 
 import { useFormats } from "@lorebay/ui/format";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { TextEnd } from "@lorebay/ui/read-first";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -121,6 +122,7 @@ export function ChangeEvidence({
   drafts,
   links,
   onViewed,
+  textKey,
   context,
   why,
   tools,
@@ -136,6 +138,7 @@ export function ChangeEvidence({
   drafts: ReviewDrafts;
   links: Readonly<Record<string, MarkdownEntryLink>>;
   onViewed: (id: string, revision: string) => void;
+  textKey?: string;
   why?: string;
   /** Controls that stand right above the text. */
   tools?: ReactNode;
@@ -292,6 +295,7 @@ export function ChangeEvidence({
         )}
         {/* In flow after the text, so it is seen only once the text's end was. */}
         <div ref={end} className={css.textEnd} aria-hidden="true" />
+        {textKey && <TextEnd textKey={textKey} />}
       </ChangeToDecide>
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { DiffCells } from "@lorebay/ui/diff-view";
+import { ReadFirstPressDelay } from "@lorebay/ui/read-first";
 import { LongToastDuration } from "@lorebay/ui/toast";
 import { createContext, useContext, type ReactNode } from "react";
 
@@ -19,7 +20,11 @@ export function WebSettingsProvider({
     <WebSettingsContext.Provider value={value}>
       <LongToastDuration.Provider value={value.forms.toastMs}>
         <DiffCells.Provider value={value.forms.diffCells}>
-          {children}
+          <ReadFirstPressDelay.Provider
+            value={value.forms.decisionPressDelayMs}
+          >
+            {children}
+          </ReadFirstPressDelay.Provider>
         </DiffCells.Provider>
       </LongToastDuration.Provider>
     </WebSettingsContext.Provider>
