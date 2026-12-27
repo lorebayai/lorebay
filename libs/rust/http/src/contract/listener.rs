@@ -370,8 +370,8 @@ pub struct ResponseDeadline {
 
 #[derive(Clone)]
 enum ResponseStart {
-    Started(Instant),
     AfterBody(watch::Receiver<Option<BodyEnd>>),
+    Started(Instant),
 }
 
 impl ResponseDeadline {

@@ -685,7 +685,10 @@ async fn unread(request: Request) -> Json<()> {
 )]
 async fn read_chunks(request: Request, consumed: Arc<Notify>) -> Json<usize> {
     let (parts, body) = request.into_parts();
-    let deadline = parts.extensions.get::<ResponseDeadline>().unwrap();
+    let deadline = parts
+        .extensions
+        .get::<ResponseDeadline>()
+        .expect("the route supplies a response deadline");
     assert!(deadline.remaining().is_none());
     let mut stream = body.into_data_stream();
     let mut length = 0;
@@ -696,7 +699,7 @@ async fn read_chunks(request: Request, consumed: Arc<Notify>) -> Json<usize> {
     assert!(
         deadline
             .remaining()
-            .is_some_and(|left| left <= ROUTE_BUDGET)
+            .is_some_and(|left| !left.is_zero() && left <= ROUTE_BUDGET)
     );
     Json(length)
 }
