@@ -272,14 +272,27 @@ export function TaskQuestionControls({
   );
 }
 
-export function ReadOnlyAnswerDrafts({ view }: { view: TaskView }) {
+export function ReadOnlyAnswerDrafts({
+  view,
+  hideQuestion = false,
+}: {
+  view: TaskView;
+  hideQuestion?: boolean;
+}) {
   const t = useTranslations();
   return view.readOnlyAnswerDrafts.map(({ id, title, text }) => (
     <Field key={id} className={css.form}>
-      <FieldLabel>
-        <q dir="auto">{title}</q>
-      </FieldLabel>
-      <Textarea value={text} rows={3} readOnly />
+      {!hideQuestion && (
+        <FieldLabel>
+          <q dir="auto">{title}</q>
+        </FieldLabel>
+      )}
+      <Textarea
+        aria-label={hideQuestion ? title : undefined}
+        value={text}
+        rows={3}
+        readOnly
+      />
       <div className={css.answerReceipt}>
         <Button variant="primary" size={view.buttonSize} disabled>
           {t("web.tasks.taskPage.sendAnswer")}

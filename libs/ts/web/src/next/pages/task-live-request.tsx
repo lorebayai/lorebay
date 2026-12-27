@@ -78,7 +78,7 @@ export function LiveRequest({
   const receipt = decisionReceipt(view);
   const draft =
     view.readOnlyAnswerDrafts.length > 0 ? (
-      <ReadOnlyAnswerDrafts view={view} />
+      <ReadOnlyAnswerDrafts view={view} hideQuestion />
     ) : null;
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
