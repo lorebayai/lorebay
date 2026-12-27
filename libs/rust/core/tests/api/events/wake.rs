@@ -6,10 +6,7 @@ use anyhow::{Result, anyhow};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
-use lorebay_core::{
-    EventWake, Hint, LiveBus, LiveBusCapabilities, LiveMessage, Presence, WAKE_INTERVAL,
-    WAKE_WINDOW,
-};
+use lorebay_core::{EventWake, Hint, LiveBus, LiveBusCapabilities, LiveMessage, Paces, Presence};
 use lorebay_database::Database;
 use sea_orm::DatabaseTransaction;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -63,9 +60,12 @@ async fn wake_local_delivers_received_wake_without_broadcasting_again() {
     while_running(&wake, async || {
         tokio::join!(wake.woken(), async { wake.wake_local() });
         assert!(
-            timeout(WAKE_WINDOW + WAKE_INTERVAL, messages.recv())
-                .await
-                .is_err(),
+            timeout(
+                Paces::default().event_wake_window + Paces::default().event_wake,
+                messages.recv()
+            )
+            .await
+            .is_err(),
             "a wake from another process must not echo onto the bus"
         );
     })

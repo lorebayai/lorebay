@@ -52,7 +52,7 @@ async fn s3_blob_store() -> Result<(Arc<dyn BlobStore>, TestObjectStore)> {
         .access_key_id(service.access_key_id().to_owned())
         .secret_access_key(service.secret_access_key().to_owned())
         .build();
-    let store = S3BlobStore::connect(&config, StorageSettings::default().storage_timeout).await?;
+    let store = S3BlobStore::connect(&config, &StorageSettings::default()).await?;
     Ok((Arc::new(store), service))
 }
 

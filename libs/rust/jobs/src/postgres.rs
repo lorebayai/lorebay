@@ -11,11 +11,21 @@ use crate::{JobLeases, JobLeasesCapabilities, LeaseKey, LeaseSession};
 #[derive(Clone, Debug)]
 pub struct PostgresLeases {
     url: Secret<String>,
+    session_time: Duration,
 }
 
 impl PostgresLeases {
+    /// Sets the session idle limit derived from the runner's lease paces.
+    pub fn with_session_time(mut self, session_time: Duration) -> Self {
+        self.session_time = session_time;
+        self
+    }
+
     pub fn new(url: Secret<String>) -> Self {
-        Self { url }
+        Self {
+            url,
+            session_time: crate::JobLimits::default().lease_session_time(),
+        }
     }
 }
 
@@ -28,14 +38,12 @@ impl JobLeases for PostgresLeases {
 
     fn open(&self) -> BoxFuture<'_, Result<Box<dyn LeaseSession>>> {
         Box::pin(async {
-            let connection = LeaseConnection::open(&self.url, IDLE_SESSION_TIMEOUT).await?;
+            let connection = LeaseConnection::open(&self.url, self.session_time).await?;
             let session: Box<dyn LeaseSession> = Box::new(PostgresSession { connection });
             Ok(session)
         })
     }
 }
-
-const IDLE_SESSION_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct PostgresSession {
     connection: LeaseConnection,
