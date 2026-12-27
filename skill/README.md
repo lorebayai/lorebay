@@ -78,7 +78,7 @@ local session transcript. Both tools keep the typed code in `history.jsonl`.
 | Organization | A chat keeps one organization (`/lorebay:use <slug>` sets that of new chats); with none, shell `lorebay` refuses. |
 | `SessionStart` | Every start and compaction loads the session's context and gives shell `lorebay` the agent's sign-in (in Codex from the first prompt). |
 | `UserPromptSubmit` | Adds arrivals (`Arrived`), others' work and `/lorebay:` answers. |
-| `PreToolUse` | Refuses other organizations' calls, and all if it fails once a second one was connected. It sets `session_id` and bound `agent_id`; in Codex and Claude's auto mode the agent passes them. |
+| `PreToolUse` | Refuses other organizations' calls, and all if it fails once a second one was connected. Claude Code outside auto mode sets `session_id` and bound `agent_id` through the hook. In Codex and Claude's auto mode the agent passes them. In Claude's auto mode the hook refuses reads and writes with a missing or wrong chat ID and gives the ID to retry with. Sign-in tools skip this ID check. |
 | `PostToolUse` | Runs after tool calls: saves choices, notes held tasks need checkpoints, renews claims every 5m non-blocking. |
 | `Stop` | Reads transcripts and holds working tasks without one (30m/task) unless unreachable (`/lorebay:stop-reminder [on|off]`, per repo/non-Git folder). |
 | `SessionStart` and Lorebay calls | Mint a renewal-only token beside `choices.json`, so claims outlive the 15-minute token. |

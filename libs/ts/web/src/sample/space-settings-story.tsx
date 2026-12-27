@@ -836,6 +836,8 @@ function SpaceSettingsScenario({
           value: "Keeps everything here read-only.",
           action: mayArchive ? (
             <Button
+              variant={phone ? "ghost" : "secondary"}
+              size={phone ? "touch" : "md"}
               onClick={() => {
                 setConfirmation("archive");
               }}
@@ -853,6 +855,8 @@ function SpaceSettingsScenario({
           action:
             mayManage && space.archived ? (
               <Button
+                variant={phone ? "ghost" : "secondary"}
+                size={phone ? "touch" : "md"}
                 onClick={() => {
                   setConfirmation("delete");
                 }}

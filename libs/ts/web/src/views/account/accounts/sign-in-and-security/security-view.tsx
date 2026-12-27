@@ -9,7 +9,7 @@ import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { ProviderMark } from "@lorebay/ui/provider-mark";
-import { SettingsRow } from "@lorebay/ui/settings-row";
+import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { KeyRound, Monitor, ShieldCheck, Smartphone } from "lucide-react";
 import { Activity, useCallback, useEffect, useRef } from "react";
@@ -215,7 +215,7 @@ export function SecurityView({
               icon={KeyRound}
               trayClassName={phone ? styles.flatTray : undefined}
             >
-              <div>
+              <SettingsRows>
                 {methods.map((entry) => (
                   <SignInMethodRow
                     key={entry.key ?? securityMethodKey(entry.method)}
@@ -224,7 +224,7 @@ export function SecurityView({
                     onOpen={openChange}
                   />
                 ))}
-              </div>
+              </SettingsRows>
             </SettingsTray>
           ) : null;
         const step = showSecondStep && (
@@ -249,7 +249,7 @@ export function SecurityView({
                   : undefined
               }
             >
-              <div>
+              <SettingsRows>
                 <SettingsRow
                   variant="sign-in"
                   label={t("web.account.security.twoStep.authenticatorApp")}
@@ -262,10 +262,10 @@ export function SecurityView({
                   }
                   action={
                     <Button
-                      size="page-action"
+                      size={phone ? "touch" : "page-action"}
                       loading={setupStarting}
                       variant={
-                        authenticator
+                        phone || authenticator
                           ? "ghost"
                           : activeDialog
                             ? "secondary"
@@ -293,7 +293,7 @@ export function SecurityView({
                     })}
                     action={
                       <Button
-                        size="page-action"
+                        size={phone ? "touch" : "page-action"}
                         variant="ghost"
                         onClick={() => {
                           openChange({ kind: "new" });
@@ -304,7 +304,7 @@ export function SecurityView({
                     }
                   />
                 )}
-              </div>
+              </SettingsRows>
             </SettingsTray>
           </div>
         );
@@ -323,7 +323,7 @@ export function SecurityView({
               icon={Monitor}
               trayClassName={phone ? styles.flatTray : undefined}
             >
-              <div
+              <SettingsRows
                 className={styles.browsers}
                 data-phone={phone || undefined}
                 data-scroll={scrollBrowsers || undefined}
@@ -338,8 +338,6 @@ export function SecurityView({
                 {orderedBrowsers.map((browser) => (
                   <SettingsRow
                     key={browser.id}
-                    className={styles.browserRow}
-                    data-has-action={!browser.current ? "" : undefined}
                     label={browser.name}
                     leading={
                       <Icon icon={browser.mobile ? Smartphone : Monitor} />
@@ -361,9 +359,8 @@ export function SecurityView({
                     action={
                       browser.current ? undefined : (
                         <Button
-                          className={phone ? styles.browserSignOut : undefined}
                           size={phone ? "touch" : "page-action"}
-                          variant="secondary"
+                          variant={phone ? "ghost" : "secondary"}
                           aria-label={t(
                             "web.account.security.sessions.signOutBrowserLabel",
                             { name: isolate(browser.name) },
@@ -381,7 +378,7 @@ export function SecurityView({
                     }
                   />
                 ))}
-              </div>
+              </SettingsRows>
               {otherLiveBrowsers.length > 0 && (
                 <div
                   className={styles.sessionsFoot}

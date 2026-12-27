@@ -9,7 +9,13 @@ import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { useRef, type MouseEvent } from "react";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
-import { normalizeConfirmationValue, type DeleteAccount } from "./model";
+import { basedRouteHref } from "../../../../shell/route-navigation";
+import { routePath } from "../../../../routes";
+import {
+  normalizeConfirmationValue,
+  type DeleteAccount,
+  type DeletionRefusalOrg,
+} from "./model";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
@@ -60,9 +66,55 @@ function deletionSections(
   includeWebhooks: boolean,
   exportHref: string | undefined,
   onFollow: (event: MouseEvent<HTMLAnchorElement>, href: string) => void,
+  webBase: string,
+  refusal?: string,
+  refusalOrgs?: readonly DeletionRefusalOrg[],
 ): readonly ConfirmDialogSection[] {
   const personal = deletion.personal;
   return [
+    ...(refusal
+      ? [
+          {
+            id: "refusal",
+            heading: "",
+            content: (
+              <Notice role="alert" tone="danger">
+                {refusal}
+              </Notice>
+            ),
+            ...(refusalOrgs && refusalOrgs.length > 0
+              ? {
+                  rows: refusalOrgs.map((org) => {
+                    const membersHref =
+                      basedRouteHref(webBase, "members", {
+                        namespace: org.slug,
+                      }) ?? routePath("members", { namespace: org.slug });
+                    return [
+                      <bdi key={org.id} dir="auto">
+                        {org.name}
+                      </bdi>,
+                      <Link
+                        href={membersHref}
+                        aria-label={t(
+                          "web.account.profile.delete.membersLabel",
+                          {
+                            name: isolate(org.name),
+                          },
+                        )}
+                        onClick={(event) => {
+                          onFollow(event, membersHref);
+                        }}
+                      >
+                        {t("web.account.profile.delete.members")}
+                      </Link>,
+                      org.id,
+                    ] as const;
+                  }),
+                }
+              : {}),
+          },
+        ]
+      : []),
     {
       id: "personal",
       heading: t("web.account.profile.delete.goesHeading"),
@@ -264,8 +316,10 @@ export function ProfileDeleteDialog({
   includeWebhooks,
   exportHref,
   onFollow,
+  webBase,
   compact,
   refusal,
+  refusalOrgs,
   error,
   deleting,
   onClose,
@@ -277,8 +331,10 @@ export function ProfileDeleteDialog({
   includeWebhooks: boolean;
   exportHref?: string;
   onFollow: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
+  webBase: string;
   compact: boolean;
   refusal?: string;
+  refusalOrgs?: readonly DeletionRefusalOrg[];
   error?: string;
   deleting?: boolean;
   onClose: () => void;
@@ -305,6 +361,9 @@ export function ProfileDeleteDialog({
         includeWebhooks,
         exportHref,
         onFollow,
+        webBase,
+        refusal,
+        refusalOrgs,
       )}
       confirmation={
         readOnly
@@ -357,11 +416,6 @@ export function ProfileDeleteDialog({
         if (!readOnly && !deleting) onDelete(deletion, typedRef.current);
       }}
     >
-      {refusal && (
-        <Notice role="alert" tone="danger">
-          {refusal}
-        </Notice>
-      )}
       {error && (
         <Notice role="alert" tone="danger">
           {error}

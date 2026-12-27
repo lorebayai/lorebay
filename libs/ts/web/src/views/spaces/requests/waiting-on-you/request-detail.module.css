@@ -20,7 +20,7 @@
 }
 
 .dismissAction {
-  align-self: flex-start;
+  align-self: stretch;
 }
 
 .group h2 span,
@@ -39,6 +39,8 @@
 /* Paints over the shadow under a proposal's held actions. */
 .chat {
   position: relative;
+  margin-block-start: var(--space-xs);
+  text-align: center;
 }
 
 .requestMeta {
@@ -114,53 +116,4 @@
 .answerTrail li > span {
   color: var(--color-on-surface-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.answerOptions {
-  inline-size: fit-content;
-  min-inline-size: min(100%, var(--answer-options-inbox-width));
-  max-inline-size: 100%;
-}
-
-[data-request-phone-pane] .answerOptions {
-  inline-size: 100%;
-}
-
-.approvalValues {
-  display: grid;
-  gap: var(--space-xs);
-  margin: 0;
-  padding: var(--space-md);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
-}
-
-.approvalValues > div {
-  display: grid;
-  grid-template-columns: minmax(0, 35%) minmax(0, 1fr);
-  gap: var(--space-xs);
-  align-items: baseline;
-  min-inline-size: 0;
-}
-
-.approvalValues dt {
-  min-inline-size: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
-  overflow-wrap: anywhere;
-}
-
-.approvalValues dd {
-  min-inline-size: 0;
-  margin: 0;
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
-  overflow-wrap: anywhere;
-}
-
-@media (width <= 640px) {
-  .approvalValues > div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3xs);
-  }
 }

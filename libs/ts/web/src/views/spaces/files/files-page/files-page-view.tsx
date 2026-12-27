@@ -619,7 +619,6 @@ function FilesPage(
           );
         }}
         stacked
-        fill
         actionSize="page-action"
       />
     ) : undefined;

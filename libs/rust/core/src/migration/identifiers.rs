@@ -788,6 +788,7 @@ pub(super) enum Member {
     RemovedActorName,
     RemovedAt,
     RemovedCause,
+    ReturnNeedsOk,
     Role,
     SessionStartDue,
     SpaceId,

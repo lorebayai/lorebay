@@ -158,6 +158,7 @@ use crate::{
     exports::content,
     figures::read,
     figures::read_returned,
+    figures::read_spend,
     files::latest,
     files::list,
     files::read,

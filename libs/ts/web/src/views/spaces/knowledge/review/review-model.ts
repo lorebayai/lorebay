@@ -162,8 +162,8 @@ export function reviewLeftToDecide(
 ) {
   const target = decideTarget(proposal, left);
   if ("count" in target)
-    return t("web.knowledge.focusedReview.reviewProposedChanges", target);
-  return t("web.knowledge.focusedReview.reviewChangeTo", {
+    return t("web.knowledgeReview.focusedReview.reviewProposedChanges", target);
+  return t("web.knowledgeReview.focusedReview.reviewChangeTo", {
     count: one,
     title: target.title,
   });

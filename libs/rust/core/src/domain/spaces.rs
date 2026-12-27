@@ -2119,21 +2119,20 @@ fn repeat_roles(
         CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
-        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
-        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
-        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
-        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
-        DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
-        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
-        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
-        PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
-        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
-        RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
-        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs,
+        DeleteExpiredSignIns, DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
+        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
+        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
+        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
+        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
+        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
+        RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
+        RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
+        RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
+        ReviewTask, RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode,
+        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
+        UpToDateKnowledge, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2269,7 +2268,7 @@ fn repeat_roles(
         | DeleteAgentFile
         | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
-        | DeleteExpiredConsentHandOffs
+        | DeleteExpiredHandOffs
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
         | DeleteReplacedRefreshTokens

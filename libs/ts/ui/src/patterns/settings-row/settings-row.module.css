@@ -3,6 +3,30 @@
   min-inline-size: 0;
 }
 
+/* A size container can't be a subgrid, so in a list the list is the container. */
+.rows {
+  container: settings-row / inline-size;
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
+  column-gap: var(--space-icon-md);
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.rows > * {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+:where(.rows) .row {
+  container-type: normal;
+}
+
+:where(.rows) [data-slot="settings-row-group"] > * {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
 .row + .row {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
@@ -219,11 +243,27 @@
 
 @container settings-row (width <= 440px) {
   .row[data-variant="profile"] .content {
-    grid-template-columns: minmax(4.5rem, 22%) minmax(0, 1fr) minmax(
-        0,
-        max-content
-      );
-    column-gap: var(--space-2xs);
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "label action"
+      "value action"
+      "reason reason";
+    align-items: start;
+    padding-block: var(--space-xs);
+  }
+
+  .row[data-variant="profile"] .value {
+    font: var(--type-body-sm);
+    line-height: 1.125rem;
+  }
+
+  .row[data-variant="profile"] .action {
+    align-self: center;
+  }
+
+  .row[data-variant="profile"]:not([data-value]) .label {
+    grid-row: 1 / 3;
+    align-self: center;
   }
 
   .row[data-variant="profile"]:where([data-stack-value]) .content {
@@ -231,7 +271,24 @@
     grid-template-areas:
       "label action"
       "value value";
-    padding-block-end: var(--space-xs);
+  }
+
+  .row[data-variant="profile"]:where([data-stack-value]) .label {
+    align-self: center;
+  }
+}
+
+/* A muted action under or beside a value reads as a second value. */
+@container settings-row (width <= 440px) {
+  .row:not([data-variant="membership"]) .action {
+    --button-ghost-text-color: var(--color-primary);
+  }
+}
+
+/* The value's row takes a tall button's spare height, so the value stays under its label. */
+@container settings-row (width > 280px) and (width > 17rem) and (width <= 440px) {
+  .row:is([data-variant="columns"], [data-variant="profile"]) .content {
+    grid-template-rows: auto 1fr;
   }
 }
 
@@ -291,6 +348,18 @@
     justify-content: flex-start;
     max-inline-size: 100%;
     margin-block-start: var(--space-xs);
+  }
+
+  /* A borderless button starts its words on the value's edge. */
+  .action > [data-variant="ghost"]:not(:has(> svg)),
+  .action > div > [data-variant="ghost"]:not(:has(> svg)):first-child {
+    justify-items: start;
+    margin-inline-start: calc(
+      -1 * (var(--button-padding) + var(--space-border))
+    );
+    /* A card clips what leaves it, so a button pulled to its edge draws the ring inside. */
+    outline-offset: calc(-1 * var(--space-focus-ring));
+    text-align: start;
   }
 
   .row[data-leading] .action {
@@ -415,5 +484,43 @@
   .row[data-variant="sign-in"] .value {
     overflow-x: auto;
     overflow-wrap: normal;
+  }
+}
+
+:where(.rows) .labelText {
+  overflow-wrap: anywhere;
+}
+
+/* A long hint wraps under its label instead of widening the label column. */
+:where(.rows) .labelCopy .hint {
+  contain: inline-size;
+}
+
+@container settings-row (width > 440px) and (width > 27rem) {
+  :where(.rows) [data-slot="settings-row-group"],
+  :where(.rows) .row:is([data-variant="profile"], [data-variant="sign-in"]),
+  :where(.rows)
+    .row:is([data-variant="profile"], [data-variant="sign-in"])
+    .content {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    column-gap: var(--space-icon-md);
+  }
+
+  :where(.rows) .row[data-variant="profile"] .content {
+    grid-template-areas:
+      "label value action"
+      ". reason reason";
+  }
+}
+
+@container settings-row (width > 560px) and (width > 27rem) {
+  :where(.rows) .row[data-variant="columns"],
+  :where(.rows) .row[data-variant="columns"] .content {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    column-gap: var(--space-icon-md);
   }
 }

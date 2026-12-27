@@ -391,6 +391,8 @@
 }
 
 .page[data-appearance="sheet"] .card {
+  /* `hidden` would make the card a scroll box, and pinned actions inside it couldn't stick. */
+  overflow: clip;
   padding: var(--space-lg) var(--sheet-pad) var(--space-sm);
   border-radius: var(--radius-xl);
   overflow-wrap: anywhere;

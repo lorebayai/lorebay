@@ -420,6 +420,9 @@ The `spacing` tokens hold a 4px-based scale from `3xs` to `3xl`, then the
 fixed sizes of controls, rows, icons and regions, then the breakpoints.
 
 - Items in a group are `xs` apart, groups `lg` apart, sections `2xl` apart.
+- A value starts next to its label or right under it, and a headline figure
+  beside or under its title. Only a button stays at the end of a row. Tables
+  with column heads keep their columns.
 - Cards are padded `md`, dialogs `lg`.
 - Controls are `control-md` tall. Dense toolbars use `control-sm`, and the
   main action on welcome screens uses `control-lg`. Nothing clickable is
@@ -785,8 +788,8 @@ here.
   a narrow notice action with its text. Put danger buttons inside the
   dialog that confirms the action.
 - **Answer options.** Use inline buttons in compact request rows. In an answer
-  card, stack options in one block at least 400px wide on desktop and full
-  width on a phone. The Goal sheet uses 48px options in portrait and a
+  card, stack options and the written answer across the card's width, on
+  desktop and on a phone. The Goal sheet uses 48px options in portrait and a
   compact answer row in short landscape. Put the asker's recommended option
   first and fill it.
   End that row with the asker's tile and “Quill recommends,” wrapping the
@@ -804,14 +807,20 @@ here.
   the kind, wait, exact words, asker and target. Keep actions in the selected
   request's pane, with Undo on the row during a take-back.
 - **Inbox.** Place the list beside the selected request's pane and use a
-  full-screen view on a phone. Keep its header, exact words, evidence and
-  actions together. Show the outcome in place of the actions once resolved.
+  full-screen view on a phone. The pane's card is the sheet: it holds no
+  second card or tinted box, what changes is the colored band, facts are
+  sheet rows, and answers and actions take its width, as
+  [FocusedPage](#components) says. It has no Back or wordmark. Keep its
+  header, exact words, evidence and actions together, with the closing line
+  centered last. Show the outcome in place of the actions once resolved.
   Stack phone actions at full width with targets at least 48px tall.
   Verb counts use distinct ticks with labels in ink.
 - **Own-agent Approvals.** Own-agent Approvals show the agent's wanted act,
   the full recipient set once, the destination and role, and its cost line
-  in the same decision block on the card, in Inbox and on step-up. A phone
-  pins the actions in a full-width stack below the scrolling facts.
+  as sheet rows on the card, in Inbox and on step-up, with the two decisions
+  across the width below them. In Inbox a phone pins the actions in a
+  full-width stack below the scrolling facts. The step-up page is a
+  FocusedPage sheet and puts them at its foot.
 - **Inbox All.** Use the same list and pane. Put the actor and kind mark,
   subject, space, state and time in the same places on every row. Use a
   fixed gutter for the unread dot and keep Mark as read or unread in the
@@ -1207,8 +1216,8 @@ here.
   folder palette. The `knowledge-cover-*` and `knowledge-chart-*` colors
   belong to Knowledge folders and the entries read within them. A cover
   gives Entries, New when above zero, and Agent reads with 14 daily bars.
-  The facts sit under the name when the pane narrows. The cover text has
-  4.5:1 contrast and the bars 3:1 in both themes.
+  The facts sit under the name at every width, and the bars take the rest of
+  it. The cover text has 4.5:1 contrast and the bars 3:1 in both themes.
 - **Knowledge entry rows.** Use one row form for folders and entries. The
   page or book icon comes first, followed by the name and a folder's
   entry total. The single mark has one dot and one ink word in a fixed
@@ -1222,7 +1231,7 @@ here.
 - **Knowledge Byline.** Under the summary, give the approver's face with
   a check, name and approval date on the left. Its action gives the
   entry's provenance in a popover, or a sheet on a phone. The reads and
-  daily bars sit on the right, with the reads and task counts available
+  daily bars follow the author, with the reads and task counts available
   together. Use the latest colored bar to pick out one day.
 - **Object references.** Link the title with an `outline-strong` underline
   and use `primary` on fine-pointer hover. Include the key in the link's
@@ -1277,7 +1286,9 @@ here.
   Their headers scroll with the data. Mark tips open on pointer or focus,
   with inverse colors, and keyboard changes are instant. Stale figures mute
   marks and show their update age in words.
-  On All spaces, set the health marks to 20px and the ledger bars to 14px.
+  On All spaces, the takeaway takes its own line, with the goal scope and
+  totals together on the next. Set the health marks to 20px and the ledger
+  bars to 14px.
   Align each space’s bar with the health column and place the exact named
   counts beneath it. On a phone, stack identity, health and people in that
   order within the row.
@@ -1965,8 +1976,8 @@ here.
   the tray's heading and a single header action beside the heading
   when present. In Profile, the 64px portrait and name lead the card,
   and one field editor at a time opens in its row. Profile rows use a
-  56px minimum height and align label, value and action. Long email
-  values can move beneath their label and action on a phone.
+  56px minimum height and align label, value and action. On a phone the
+  value sits under its label and the action stays at the end.
 - **Reading preferences.** Motion and text size segments keep the widths
   their labels need. On phones and touch screens the segments are at least
   44px high and can wrap onto another line.
@@ -1978,8 +1989,11 @@ here.
   with Back. A namespace's index adds Requests waiting on you; the Inbox
   row carries its count and chevron.
 - **Settings rows.** A row aligns its label, current value and action in three
-  columns. Side panels, sentence-length values and containers up to 560px wide
-  put the value under the label. Up to 280px, the action moves below the value.
+  columns. A card's rows share a label column as wide as its longest label,
+  and a label past 40% of the card wraps. Side panels, sentence-length values
+  and containers up to 560px wide put the value under the label, and profile
+  and sign-in rows do so up to 440px. On a phone every row action is a text
+  button in `primary`, at least 44px high. Up to 280px, the action moves below the value.
   An unavailable action gives a reason with a lock, and an empty collection
   gives a single row with an action to add. A wrapped profile value aligns
   its first line with the label and action. Save feedback appears beside
@@ -2024,16 +2038,16 @@ here.
   lone action takes all of it. A dialog stacks them, main action first, when
   a label is wider than its half, below `breakpoint-sm` and in its sheet
   form. Three or more actions, or a tool beside them, keep their own row.
-  Decision blocks and inline editors in a page align their actions to the
-  content's start edge, main action first. They include a request in chat,
-  in the Inbox or in a record pane, and a settings row's field editor. A
-  page opened to approve with a fresh sign-in ends like a dialog instead,
-  as [FocusedPage](#components) says; where its actions stack, the main one
-  comes first. A decision block under 480px wide, as in a page's side column,
-  may stack its actions at full width. Headers, toolbars, rows and banners
-  keep their actions at the trailing end. Every stack in a decision block
-  or on a phone puts the main action first. A decision shown inside a dialog
-  follows the dialog.
+  Decision blocks end like a dialog too. They include a request in chat, in
+  the Inbox or in a record pane, and a page opened to approve with a fresh
+  sign-in. One under 480px wide, as in a page's side column, stacks its
+  actions at full width, main action first. The bar of a phone held
+  sideways keeps them in one row. Inline editors in a page, such as a
+  settings row's field editor, align their actions to the content's start
+  edge, main action first. Headers, toolbars, rows and banners keep their
+  actions at the trailing end. Every stack in a decision block or on a phone
+  puts the main action first. A decision shown inside a dialog follows the
+  dialog.
 - **Dialogs.** A `headline-sm` title with its description 4px below it,
   20px padding, buttons 20px below the content, an `outline-subtle`
   border and `shadow-float`. Alert dialogs use `surface-raised`, with the
@@ -2352,7 +2366,6 @@ components:
   home-page: {width: 81rem}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
-  answer-options-inbox: {width: 400px}
   answer-options-row-phone: {height: 48px, padding: 10px}
   answer-options-recommender: {size: 1.25rem}
   request-group-count: {textColor: "{colors.on-surface-muted}"}

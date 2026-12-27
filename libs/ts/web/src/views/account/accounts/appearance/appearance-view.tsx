@@ -9,7 +9,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@lorebay/ui/segmented-control";
-import { SettingsRow } from "@lorebay/ui/settings-row";
+import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SwitchRow } from "@lorebay/ui/switch";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { Palette } from "lucide-react";
@@ -166,50 +166,52 @@ export function AppearanceView({
               heading={t("web.account.appearance.readingAndMotion")}
               icon={Palette}
             >
-              <SettingsRow
-                label={t("web.account.appearance.motion")}
-                value={
-                  <SegmentedControl
-                    aria-label={t("web.account.appearance.motion")}
-                    variant="preferences"
-                    size={touch ? "touch" : undefined}
-                    value={preferences.lessMotion ? "less" : "system"}
-                    onValueChange={(next) => {
-                      change({ lessMotion: next === "less" });
-                    }}
-                  >
-                    <SegmentedControlItem value="system">
-                      {themeLabels.system}
-                    </SegmentedControlItem>
-                    <SegmentedControlItem value="less">
-                      {t("web.account.appearance.lessMotion")}
-                    </SegmentedControlItem>
-                  </SegmentedControl>
-                }
-              />
-              <SettingsRow
-                label={t("web.account.appearance.textSize")}
-                value={
-                  <SegmentedControl
-                    aria-label={t("web.account.appearance.textSize")}
-                    variant="preferences"
-                    size={touch ? "touch" : undefined}
-                    value={preferences.largerText ? "larger" : "standard"}
-                    onValueChange={(next) => {
-                      change({ largerText: next === "larger" });
-                    }}
-                  >
-                    <SegmentedControlItem value="standard">
-                      {t("web.account.appearance.standard")}
-                    </SegmentedControlItem>
-                    <SegmentedControlItem value="larger">
-                      <span className={styles.larger}>
-                        {t("web.account.appearance.larger")}
-                      </span>
-                    </SegmentedControlItem>
-                  </SegmentedControl>
-                }
-              />
+              <SettingsRows>
+                <SettingsRow
+                  label={t("web.account.appearance.motion")}
+                  value={
+                    <SegmentedControl
+                      aria-label={t("web.account.appearance.motion")}
+                      variant="preferences"
+                      size={touch ? "touch" : undefined}
+                      value={preferences.lessMotion ? "less" : "system"}
+                      onValueChange={(next) => {
+                        change({ lessMotion: next === "less" });
+                      }}
+                    >
+                      <SegmentedControlItem value="system">
+                        {themeLabels.system}
+                      </SegmentedControlItem>
+                      <SegmentedControlItem value="less">
+                        {t("web.account.appearance.lessMotion")}
+                      </SegmentedControlItem>
+                    </SegmentedControl>
+                  }
+                />
+                <SettingsRow
+                  label={t("web.account.appearance.textSize")}
+                  value={
+                    <SegmentedControl
+                      aria-label={t("web.account.appearance.textSize")}
+                      variant="preferences"
+                      size={touch ? "touch" : undefined}
+                      value={preferences.largerText ? "larger" : "standard"}
+                      onValueChange={(next) => {
+                        change({ largerText: next === "larger" });
+                      }}
+                    >
+                      <SegmentedControlItem value="standard">
+                        {t("web.account.appearance.standard")}
+                      </SegmentedControlItem>
+                      <SegmentedControlItem value="larger">
+                        <span className={styles.larger}>
+                          {t("web.account.appearance.larger")}
+                        </span>
+                      </SegmentedControlItem>
+                    </SegmentedControl>
+                  }
+                />
+              </SettingsRows>
               <SwitchRow
                 label={t("web.account.appearance.alwaysUnderlineLinks")}
                 variant={compact ? "phone" : undefined}

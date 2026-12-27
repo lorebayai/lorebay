@@ -96,7 +96,6 @@
   "home": {
     "title": "Home",
     "loading": "Loading Home",
-    "loadFailed": "Home couldn’t load.",
     "tooMany": "Home holds at most {limit} widgets. Remove some, then save."
   },
   "stateView": {

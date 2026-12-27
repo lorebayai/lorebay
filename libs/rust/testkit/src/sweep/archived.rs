@@ -839,7 +839,7 @@ macro_rules! __archived_write_cases {
             DeleteComment => Refused(Case("archived_DeleteComment")),
             DeleteExpiredAccountLinks => Unscoped("operates outside a single space"),
             DeleteExpiredAuthorizationCodes => Unscoped("operates outside a single space"),
-            DeleteExpiredConsentHandOffs => Unscoped("operates outside a single space"),
+            DeleteExpiredHandOffs => Unscoped("operates outside a single space"),
             DeleteExpiredDeviceSignInRequests => Unscoped("operates outside a single space"),
             DeleteExpiredSignIns => Unscoped("operates outside a single space"),
             DeleteKnowledgeEntry => Refused(Case("archived_DeleteKnowledgeEntry")),

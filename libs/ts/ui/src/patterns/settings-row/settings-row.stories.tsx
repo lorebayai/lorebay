@@ -2,12 +2,17 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ChevronRight, Monitor, Smartphone, Tag } from "lucide-react";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
+import { Card } from "../../primitives/card";
 import { IconButton } from "../../primitives/icon-button";
 import { Tile } from "../../primitives/tile";
 import { Switch, SwitchThumb } from "../../primitives/switch";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import styles from "./settings-row-stories.module.css";
-import { SettingsRow, type SettingsRowProps } from "./settings-row";
+import {
+  SettingsRow,
+  SettingsRows,
+  type SettingsRowProps,
+} from "./settings-row";
 
 type Args = Required<Pick<SettingsRowProps, "variant">>;
 
@@ -178,6 +183,60 @@ export const Profile: Story = {
 
 export const ProfileOnPhone: Story = {
   ...Profile,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+function RowAction({ children }: { children: string }) {
+  return (
+    <Button variant="ghost" size="page-action">
+      {children}
+    </Button>
+  );
+}
+
+export const SharedLabelColumn: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <Card size="tight">
+      <SettingsRows>
+        <SettingsRow
+          variant="profile"
+          label="Username"
+          value="lorebay.example.com/elena"
+          action={<RowAction>Edit</RowAction>}
+        />
+        <SettingsRow
+          variant="profile"
+          label="Time zone"
+          value="Berlin, Europe"
+          action={<RowAction>Edit</RowAction>}
+        />
+        <SettingsRow
+          variant="profile"
+          label="Address for security notices"
+          value="elena.ortiz.operations.lead-release-coordination@rowanfield.example"
+          hint="A link goes to the new address to confirm."
+          action={<RowAction>Edit</RowAction>}
+        />
+        <SettingsRow
+          variant="profile"
+          label="Delete account"
+          value={null}
+          action={<RowAction>Delete my account…</RowAction>}
+        />
+        <SettingsRow
+          variant="sign-in"
+          label="Google"
+          value="elena@rowanfield.example"
+          reason="You can't unlink your only way to sign in."
+        />
+      </SettingsRows>
+    </Card>
+  ),
+};
+
+export const SharedLabelColumnOnPhone: Story = {
+  ...SharedLabelColumn,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
