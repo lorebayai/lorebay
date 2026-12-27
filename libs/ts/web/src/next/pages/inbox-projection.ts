@@ -190,6 +190,7 @@ export function withSettledProposals(
   if (!value && detail.row.state !== "open") return detail;
   const live = value?.proposals ?? [];
   const proposals = live.map((proposal) => {
+    if (proposal.state !== "open") return proposal;
     const done = settledRow[proposal.id];
     return done && done.change.hash === proposal.change.hash ? done : proposal;
   });
@@ -487,23 +488,46 @@ export function requestView(
   };
 }
 
-function mixedKnowledgeOutcome(
+function proposalDifference(
+  words: InboxRequest["words"],
+  proposalId: string,
+): readonly string[] | undefined {
+  if (!words || !("proposals" in words)) return undefined;
+  const item = words.proposals.find(({ id }) => id === proposalId);
+  if (!item) return undefined;
+  if ("difference" in item && Array.isArray(item.difference))
+    return item.difference;
+  if ("change" in item && Array.isArray(item.change.difference))
+    return item.change.difference;
+  return undefined;
+}
+
+export function knowledgeBatchOutcome(
   t: Translate,
-  row: InboxRequest,
+  row: {
+    kind: string;
+    target: { kind: string } | null;
+    proposals: readonly unknown[];
+    words: InboxRequest["words"];
+  },
   decision: string,
 ) {
   if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
   const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
   if (!proposals.success) return;
   const approved = proposals.data.filter(({ status }) => status === "approved");
-  const declined = proposals.data.filter(({ status }) => status === "rejected");
-  if (!approved.length || !declined.length) return;
+  const rejected = proposals.data.filter(({ status }) => status === "rejected");
+  const dismissed = proposals.data.filter(
+    ({ status }) => status === "dismissed",
+  );
   const closing =
     decision === "approve_knowledge"
       ? approved
       : decision === "decline_knowledge"
-        ? declined
-        : [];
+        ? rejected
+        : decision === "dismiss_knowledge"
+          ? dismissed
+          : [];
   const [last, previous] = closing.toSorted(
     (first, second) =>
       Date.parse(second.decided_at ?? "") - Date.parse(first.decided_at ?? ""),
@@ -515,7 +539,7 @@ function mixedKnowledgeOutcome(
   return {
     summary: knowledgeReceipt(t, {
       approved: approved.length,
-      declined: declined.length,
+      declined: rejected.length + dismissed.length,
       withdrawn: proposals.data.filter(({ status }) => status === "withdrawn")
         .length,
       stale: proposals.data.filter(({ status }) => status === "stale").length,
@@ -525,15 +549,19 @@ function mixedKnowledgeOutcome(
       named: title ? "yes" : "no",
       title: title ? `\u2068${title}\u2069` : "",
     }),
-    decisions: proposals.data.map((proposal) => ({
-      id: proposal.id,
-      words: t("web.catchUp.inbox.knowledgeChangeOutcome", {
-        title: `\u2068${proposal.proposed_title}\u2069`,
-        status: proposal.status,
-      }),
-      actor: proposal.decided_by,
-      reason: proposal.reject_reason,
-    })),
+    decisions: proposals.data.map((proposal) => {
+      const difference = proposalDifference(row.words, proposal.id);
+      return {
+        id: proposal.id,
+        words: t("web.catchUp.inbox.knowledgeChangeOutcome", {
+          title: `\u2068${proposal.proposed_title}\u2069`,
+          status: proposal.status,
+        }),
+        actor: proposal.decided_by,
+        reason: proposal.reject_reason,
+        ...(difference ? { difference } : {}),
+      };
+    }),
   };
 }
 
@@ -553,16 +581,16 @@ export function resolutionOutcome(
       reason: outcome,
       showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
-  const mixed = mixedKnowledgeOutcome(t, row, decision);
-  if (mixed)
+  const batch = knowledgeBatchOutcome(t, row, decision);
+  if (batch)
     return {
       verb: "Resolved",
       actor: by?.name,
-      answer: mixed.summary,
-      message: mixed.summary,
+      answer: batch.summary,
+      message: batch.summary,
       channel: channelWords(t, resolution),
-      knowledgeDecisions: mixed.decisions,
-      closingKnowledgeDecision: mixed.closing,
+      knowledgeDecisions: batch.decisions,
+      closingKnowledgeDecision: batch.closing,
     };
   const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
   const answer = resolution.outcome_bare

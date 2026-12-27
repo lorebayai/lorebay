@@ -24,6 +24,7 @@ import { Messages, withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
+import { withUnlisted } from "./knowledge-unlisted";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import {
@@ -192,6 +193,15 @@ async function readTaskPage(
           focusedRaw,
           page.namespace.person_id,
         )
+          .then((review) =>
+            withUnlisted(
+              page.namespace.slug,
+              page.space,
+              focusedRaw,
+              page.namespace.person_id,
+              review,
+            ),
+          )
           .then((review) =>
             withKnowledgeEntryLinks(
               page.namespace,

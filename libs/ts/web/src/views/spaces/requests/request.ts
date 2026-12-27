@@ -192,6 +192,7 @@ export type Outcome = {
     words: string;
     actor: string | null;
     reason: string | null;
+    difference?: readonly string[];
   }[];
 };
 

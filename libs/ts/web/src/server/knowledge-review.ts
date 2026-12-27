@@ -238,7 +238,10 @@ function mapDecision(
     item.status === "approved" || item.status === "resolved"
       ? "approved"
       : "declined";
-  const actor = item.decided_by ?? req.decided_by ?? undefined;
+  const actor =
+    item.decided_by ??
+    (req.proposals.length === 1 ? req.decided_by : undefined) ??
+    undefined;
   const at = item.decided_at ?? req.decided_at ?? undefined;
   return {
     kind,
