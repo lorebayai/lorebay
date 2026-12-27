@@ -297,12 +297,19 @@ pub async fn findable_space_names(
     (tenant, person): (&str, Uuid),
     ids: &[Uuid],
     sees_open: bool,
+    token_space: Option<Uuid>,
 ) -> Result<HashMap<Uuid, (String, String)>, DbErr> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut catalog =
-        load_space_catalog(transaction, tenant, (person, None), sees_open, None).await?;
+    let mut catalog = load_space_catalog(
+        transaction,
+        tenant,
+        (person, token_space),
+        sees_open,
+        None,
+    )
+    .await?;
     catalog
         .meta
         .retain(|id, _| ids.contains(id) && catalog.findable_ids.contains(id));
@@ -437,8 +444,14 @@ async fn load_space_catalog(
         .by_spaces_and_account(&ids, &reader_id.to_string())
         .await?;
     let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
-    let findable_ids =
-        load_findable_ids(tx, tenant, (reader_id, &reader_ids), open_ids, sees_open).await?;
+    let findable_ids = load_findable_ids(
+        tx,
+        tenant,
+        (reader_id, &reader_ids, token_space),
+        open_ids,
+        sees_open,
+    )
+    .await?;
     Ok(SpaceCatalog {
         ids,
         active_ids,
@@ -453,10 +466,13 @@ async fn load_space_catalog(
 async fn load_findable_ids(
     tx: &DatabaseTransaction,
     tenant: &str,
-    (reader_id, reader_ids): (Uuid, &HashSet<Uuid>),
+    (reader_id, reader_ids, token_space): (Uuid, &HashSet<Uuid>, Option<Uuid>),
     open_ids: HashSet<Uuid>,
     sees_open: bool,
 ) -> Result<HashSet<Uuid>, DbErr> {
+    if token_space.is_some() {
+        return Ok(reader_ids.clone());
+    }
     let reader = PersonRepository::builder()
         .connection(tx)
         .build()
@@ -971,6 +987,7 @@ async fn apply_request_facts(
         .connection(tx)
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
+        .token_space(caller.token_space())
         .now(now)
         .build()
         .waiting_for_agents(agent_ids)
@@ -1026,10 +1043,14 @@ async fn load_resolved_agent_requests(
         )
         .await?;
     let private_spaces = if after.is_none() {
-        Some(
-            repo.private_resolved_agent_spaces_count(tenant_id, &catalog.findable_ids)
-                .await?,
-        )
+        if caller.token_space().is_some() {
+            Some(0)
+        } else {
+            Some(
+                repo.private_resolved_agent_spaces_count(tenant_id, &catalog.findable_ids)
+                    .await?,
+            )
+        }
     } else {
         None
     };

@@ -1172,6 +1172,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         tenant: Uuid,
         sponsor: Uuid,
         agent: Uuid,
+        token_space: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<space::Model>, DbErr> {
         let spaces = space::Entity::find()
@@ -1186,7 +1187,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AgentId.eq(agent))
             .filter(Column::State.eq("active"))
             .filter(Column::SpaceId.in_subquery(spaces))
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(sponsor)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(sponsor, token_space)))
             .order_by(
                 Func::coalesce([
                     Expr::col((Entity, Column::AdmittedAt)),

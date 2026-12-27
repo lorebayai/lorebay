@@ -836,3 +836,54 @@ async fn assert_inbox_scope(server: &Server, person: &Value, token: &Value) {
         "{scoped}"
     );
 }
+
+#[tokio::test]
+async fn space_token_narrows_agent_waiting_resolved_prompts_and_run_spaces() {
+    let (server, person, token) = scoped_team().await;
+    let agent = helpers::authorize_for(&server, &person, "Worker").await;
+    helpers::join_agent_in_space(&server, &person, &agent, "sales", "Worker").await;
+    let task = tasks::create(&server, &agent, "sales", "Sales task").await;
+    let sales = list_page(&server, &person, &namespace_path("/spaces/sales"), &[]).await;
+    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
+    let to = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["username"] == "alice")
+        .unwrap()["id"];
+    let sales_id = &sales["id"];
+    for (q, resolve) in [("Still waiting?", false), ("Already answered?", true)] {
+        let asked = helpers::call(
+            &server,
+            &agent,
+            "ask_question",
+            json!({"space_id":sales_id,"task_id":task["task_id"],"to":to,"question":q}),
+        )
+        .await;
+        if resolve {
+            let p = namespace_path(&format!("/requests/{}/answer", asked["id"].as_str().unwrap()));
+            assert_eq!(
+                request(&server, &person, Method::POST, &p, json!({"text":"Yes"}))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+        }
+    }
+    let agents = list_page(&server, &token, &namespace_path("/agents"), &[("all", "true")]).await;
+    assert_eq!(agents["resolved_requests"]["private_spaces"], 0, "{agents}");
+    assert!(agents["resolved_requests"]["items"].as_array().unwrap().is_empty());
+    let id = agents["items"][0]["id"].as_str().unwrap();
+    let detail = list_page(&server, &token, &namespace_path(&format!("/agents/{id}")), &[]).await;
+    assert!(detail["waiting"].as_array().unwrap().is_empty(), "{detail}");
+    let stop = list_page(&server, &token, &namespace_path(&format!("/agents/{id}/prompt")), &[("kind", "stop")]).await;
+    assert!(!stop["prompt"].as_str().unwrap().contains("T-1"), "{stop}");
+    let follow = list_page(&server, &token, &namespace_path(&format!("/agents/{id}/prompt")), &[("kind", "follow_up")]).await;
+    assert!(!follow["prompt"].as_str().unwrap().contains("Sales"), "{follow}");
+    let rename = list_page(&server, &token, &namespace_path(&format!("/agents/{id}/prompt")), &[("kind", "rename"), ("name", "Worker2")]).await;
+    let ops_prompt = list_page(&server, &person, &namespace_path("/spaces/ops/join-prompt"), &[("tool", "other")]).await;
+    let sales_prompt = list_page(&server, &person, &namespace_path("/spaces/sales/join-prompt"), &[("tool", "other")]).await;
+    assert!(rename["prompt"].as_str().unwrap().contains(ops_prompt["join_code"].as_str().unwrap()), "{rename}");
+    assert!(!rename["prompt"].as_str().unwrap().contains(sales_prompt["join_code"].as_str().unwrap()), "{rename}");
+    server.stop().await;
+}

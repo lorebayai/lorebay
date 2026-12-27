@@ -188,7 +188,7 @@ where
         .unwrap_or_default();
     let waiting = load_agent_waiting_requests(
         tx,
-        (&caller.tenant_id, caller.person_id()),
+        (&caller.tenant_id, caller.person_id(), caller.token_space()),
         (agent_id, sponsor_id),
         (db_now, state.settings()),
     )
@@ -198,7 +198,7 @@ where
 
 async fn load_agent_waiting_requests(
     tx: &DatabaseTransaction,
-    (tenant_id, reader_person_id): (&str, &str),
+    (tenant_id, reader_person_id, token_space): (&str, &str, Option<Uuid>),
     (agent_id, sponsor_id): (Uuid, Uuid),
     (now, settings): (DateTime<Utc>, &LibrarySettings),
 ) -> Result<Vec<WaitingProposal>, AgentListError> {
@@ -206,6 +206,7 @@ async fn load_agent_waiting_requests(
     let reader = require_stored_id(reader_person_id)?;
     let rows = PersonRequestRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
         .waiting_for_agent((tenant, reader), (agent_id, sponsor_id), now)
         .await?;
@@ -230,22 +231,27 @@ async fn build_agent_prompt(
 ) -> Result<String, AgentPromptError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let reader = require_stored_id(caller.person_id())?;
+    let token_space = caller.token_space();
     match input.kind {
-        PromptKind::Stop => build_stop_prompt(tx, tenant, reader, input).await,
-        PromptKind::FollowUp => build_follow_up_prompt(tx, tenant, reader, input).await,
-        PromptKind::Retry => build_retry_prompt(tx, tenant, reader, catalogs, input).await,
-        PromptKind::Rename => build_rename_prompt(tx, tenant, reader, input).await,
+        PromptKind::Stop => build_stop_prompt(tx, (tenant, reader, token_space), input).await,
+        PromptKind::FollowUp => {
+            build_follow_up_prompt(tx, (tenant, reader, token_space), input).await
+        }
+        PromptKind::Retry => {
+            build_retry_prompt(tx, (tenant, reader, token_space), catalogs, input).await
+        }
+        PromptKind::Rename => build_rename_prompt(tx, (tenant, reader, token_space), input).await,
     }
 }
 
 async fn build_stop_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    reader: Uuid,
+    (tenant, reader, token_space): (Uuid, Uuid, Option<Uuid>),
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let latest = TaskRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
         .latest_live_for_agent(tenant, reader, input.agent_id)
         .await?;
@@ -258,12 +264,12 @@ async fn build_stop_prompt(
 
 async fn build_follow_up_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    reader: Uuid,
+    (tenant, reader, token_space): (Uuid, Uuid, Option<Uuid>),
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let latest = TaskRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
         .latest_for_follow_up(tenant, reader, input.agent_id)
         .await?;
@@ -289,13 +295,15 @@ async fn build_follow_up_prompt(
 
 async fn build_retry_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    reader: Uuid,
+    (tenant, reader, token_space): (Uuid, Uuid, Option<Uuid>),
     catalogs: &Catalogs,
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let raw_task = input.task.as_deref().unwrap_or_default();
-    let repo = TaskRepository::builder().connection(tx).build();
+    let repo = TaskRepository::builder()
+        .connection(tx)
+        .token_space(token_space)
+        .build();
     let (task, space) = match ItemRef::parse(KeyKind::Task, raw_task) {
         ItemRef::Id(id) => repo
             .visible_by_random_id(tenant, reader, id)
@@ -356,14 +364,13 @@ async fn build_retry_prompt(
 
 async fn build_rename_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    sponsor: Uuid,
+    (tenant, sponsor, token_space): (Uuid, Uuid, Option<Uuid>),
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let space = MemberRepository::builder()
         .connection(tx)
         .build()
-        .latest_agent_spaces(tenant, sponsor, input.agent_id, 1)
+        .latest_agent_spaces(tenant, sponsor, input.agent_id, token_space, 1)
         .await?
         .into_iter()
         .next();
