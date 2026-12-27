@@ -256,16 +256,7 @@ async fn lock_code(
     }
     let tenant = discovered.tenant_id.to_string();
     let lock_result = if discovered.exchanged_at.is_none() {
-        let metadata =
-            RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-        if coding_tool(metadata.software_id.as_deref(), &client.client_name) == "codex" {
-            // The earlier-connection check spans organizations, so serialize Codex sign-ins by account.
-            AccountRepository::builder()
-                .connection(transaction)
-                .build()
-                .lock_for_no_key_update(discovered.account_id)
-                .await?;
-        }
+        lock_codex_offer_account(transaction, discovered.account_id, &client).await?;
         lock_agent_graph(
             transaction,
             discovered.account_id,
@@ -300,6 +291,24 @@ async fn lock_code(
             .await?;
     }
     lock_checked_code(transaction, input, &hash, scope, clock).await
+}
+
+async fn lock_codex_offer_account(
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    client: &oauth_client::Model,
+) -> Result<(), TokenError> {
+    let metadata =
+        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
+    if coding_tool(metadata.software_id.as_deref(), &client.client_name) == "codex" {
+        // The earlier-connection check spans organizations, so serialize Codex sign-ins by account.
+        AccountRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_for_no_key_update(account)
+            .await?;
+    }
+    Ok(())
 }
 
 enum SavepointCode {
