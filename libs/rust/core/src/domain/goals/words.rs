@@ -148,11 +148,7 @@ pub(super) fn health(
         )
     };
     Ok(GoalHealth {
-        health: if row.state == "proposed" {
-            Some(GoalHealthValue::Proposed)
-        } else {
-            row.health.as_deref().map(enum_value).transpose()?
-        },
+        health: health_value(row)?,
         reason,
         stated: None,
         fired: rules
@@ -192,6 +188,13 @@ pub(super) fn finished(
         }
         _ => Ok(None),
     }
+}
+
+fn health_value(row: &goal::Model) -> Result<Option<GoalHealthValue>, GoalError> {
+    if row.state == "proposed" {
+        return Ok(Some(GoalHealthValue::Proposed));
+    }
+    row.health.as_deref().map(enum_value).transpose()
 }
 
 fn dropped(row: &goal::Model) -> String {

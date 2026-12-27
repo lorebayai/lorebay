@@ -341,14 +341,13 @@ async fn goal_work_counts(
 }
 
 pub(super) async fn render(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    context @ (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     row: space_goal::Model,
     space: &AuthorizedSpace,
     version: Option<i64>,
 ) -> Result<Goal, GoalError> {
     let terms = terms_at(tx, row.id, version.unwrap_or(row.terms_version)).await?;
-    let (checks, identities, board, mut names) =
-        goal_board((tx, state, caller), (&row, space, &terms)).await?;
+    let (checks, identities, board, mut names) = goal_board(context, (&row, space, &terms)).await?;
     let answers = confirmation::answers(tx, &caller.tenant_id, &[row.id], &mut names).await?;
     let reader = (&names, caller.person_id());
     let owner = words::person(&names, row.owner_person_id)?;
@@ -359,13 +358,7 @@ pub(super) async fn render(
     let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
-    let spend = super::spend_words::read(
-        (tx, state, caller),
-        &row,
-        &terms,
-        (&names, pursuer.as_ref()),
-    )
-    .await?;
+    let spend = super::spend_words::read(context, &row, &terms, (&names, pursuer.as_ref())).await?;
     let mut health =
         render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
     if let Some(proposed) = &proposed {
@@ -772,6 +765,7 @@ pub(in crate::domain) async fn summaries(
                 .get(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
             let pursuer = pursuers.remove(&row.id);
+            let goal_checks = checks.iter().filter(|check| check.goal_id == row.id);
             let spend = spends
                 .remove(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing goal spend"))?;
@@ -800,10 +794,7 @@ pub(in crate::domain) async fn summaries(
                 )?,
                 checks_passed: checks_passed(
                     passed.get(&row.id).copied().unwrap_or(0),
-                    checks
-                        .iter()
-                        .filter(|check| check.goal_id == row.id)
-                        .count(),
+                    goal_checks.count(),
                 ),
                 spend,
                 pursuer,
