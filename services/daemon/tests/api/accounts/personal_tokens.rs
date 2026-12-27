@@ -321,7 +321,7 @@ async fn tokens_pause_while_the_release_key_is_off() {
     let response = make(
         &server,
         &browser,
-        json!({"name":"paused"}),
+        json!({}),
         &Uuid::now_v7().to_string(),
     )
     .await;
@@ -547,6 +547,11 @@ async fn token_search_and_audit_exclude_other_spaces_and_csv_is_control() {
         .await
         .unwrap();
     assert_problem(response, StatusCode::FORBIDDEN, "token.control").await;
+    let after = list_page(&server, &person, &audit, &[("limit", "100")]).await;
+    assert!(
+        !after.to_string().contains("audit_log.exported"),
+        "{after}"
+    );
     read_refused(
         &server,
         &token,

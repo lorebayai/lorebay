@@ -51,12 +51,13 @@ async fn create(
     can: &str,
     expires: &str,
 ) -> Result<Outcome> {
+    let session = resolve_sign_in_for_surface(store, "token", "tokens")?;
     let (session, space) = match space {
         Some(space) => {
             let resolved = Space::resolve(store, space, "token").await?;
             (resolved.session, Some(resolved.slug))
         }
-        None => (resolve_sign_in_for_surface(store, "token", "tokens")?, None),
+        None => (session, None),
     };
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace, "tokens"])?;
     let input = json!({"name":name,"space":space,"can":can,"expires":expires});

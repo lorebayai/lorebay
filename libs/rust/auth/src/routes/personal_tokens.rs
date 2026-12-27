@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -28,7 +28,7 @@ use crate::domain::stored::stored_time;
 use crate::entity::personal_token::Model;
 use crate::messages;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, idempotency_problem, internal_problem};
+use crate::problem::{AuthProblem, field_problem, idempotency_problem, internal_problem, read_json};
 use crate::repository::personal_token::PersonalTokenRepository;
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -96,10 +96,11 @@ pub(crate) async fn create(
     caller: VerifiedCaller,
     Path(namespace): Path<String>,
     key: Option<IdempotencyKey>,
-    Json(input): Json<NewToken>,
+    request: Request,
 ) -> Result<Response, AuthProblem> {
     require_released(&state)?;
     resolve_caller_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let input: NewToken = read_json(request, &state).await?;
     let key =
         key.unwrap_or_else(|| IdempotencyKey::mint(state.library.settings().core.write_replay));
     let created = personal_tokens::create(&state, &caller, input, key)
