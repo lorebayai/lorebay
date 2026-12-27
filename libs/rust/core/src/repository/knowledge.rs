@@ -110,6 +110,60 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
+    pub async fn by_link_tokens_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        tokens: &[String],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in tokens.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(Column::LinkToken.is_in(chunk.iter().cloned()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn live_in_space(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::LatestVersion.is_not_null())
+            .filter(Column::DeletedAt.is_null())
+            .order_by_asc(Column::PathKey)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn live_in_spaces(
+        &self,
+        tenant_id: Uuid,
+        space_ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in super::unique_uuids(space_ids).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(Column::SpaceId.is_in(chunk.iter().copied()))
+                    .filter(Column::LatestVersion.is_not_null())
+                    .filter(Column::DeletedAt.is_null())
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn by_path_keys(&self, space: &str, keys: &[String]) -> Result<Vec<Model>, DbErr> {
         if keys.is_empty() {
             return Ok(Vec::new());

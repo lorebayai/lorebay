@@ -1,0 +1,522 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use chrono::{DateTime, Utc};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::DatabaseTransaction;
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use url::Url;
+use uuid::Uuid;
+
+use super::key::{KeyKind, format_key};
+use super::knowledge::{display_name_or_derived, readable_entries};
+use super::knowledge_flags::{FlagInputs, KnowledgeFlag, KnowledgeFlagCode, derive_flags};
+use super::knowledge_input::{derive_knowledge_display_name, validate_knowledge_path};
+use super::knowledge_links::{EntryLinkStats, LinkContext, analyze_space_links};
+use super::knowledge_proposals::{KnowledgeProposalWaits, build_waits};
+use super::knowledge_provenance::{ProvenanceSource, VersionParty, version_parties};
+use super::live::{ReadRecord, readable_records};
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::request_decide::live_database_now;
+use super::short_links::{LinkKind, short_link};
+use super::space_access::{READ_ROLES, SpaceRole, check_space};
+use super::stored::wire_time;
+use super::{KnowledgeError, Page, PageOptions};
+use crate::entity::{space_knowledge as entry, space_knowledge_version as version};
+use crate::operation::OperationAccess;
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
+};
+use crate::{CallTarget, Caller, LibraryState, TargetKind};
+
+/// Filters narrowing the flagged entries returned by Knowledge health.
+#[derive(Clone, Debug, Default)]
+pub struct KnowledgeHealthFilters {
+    flag: Option<KnowledgeFlagCode>,
+    folder: Option<String>,
+}
+
+impl KnowledgeHealthFilters {
+    pub fn new(flag: Option<String>, folder: Option<String>) -> Result<Self, KnowledgeError> {
+        let flag = flag
+            .map(|value| KnowledgeFlagCode::parse(&value).ok_or(KnowledgeError::InvalidHealthFlag))
+            .transpose()?;
+        let folder = folder
+            .map(|value| {
+                let trimmed = value.strip_suffix('/').unwrap_or(&value);
+                validate_knowledge_path(trimmed)
+                    .map_err(|_| KnowledgeError::InvalidHealthFolder)?;
+                Ok::<_, KnowledgeError>(trimmed.to_lowercase())
+            })
+            .transpose()?;
+        Ok(Self { flag, folder })
+    }
+}
+
+/// Counts of entries carrying each flag visible to the caller.
+#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeHealthCounts {
+    pub change_waiting: u64,
+    pub broken_link: u64,
+    pub review_date_passed: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed_since_marked_up_to_date: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orphaned: Option<u64>,
+}
+
+impl KnowledgeHealthCounts {
+    fn empty_for(role: SpaceRole) -> Self {
+        let drift = (role != SpaceRole::Viewer).then_some(0);
+        Self {
+            change_waiting: 0,
+            broken_link: 0,
+            review_date_passed: 0,
+            changed_since_marked_up_to_date: drift,
+            orphaned: drift,
+        }
+    }
+
+    fn record(&mut self, code: KnowledgeFlagCode) {
+        match code {
+            KnowledgeFlagCode::ChangeWaiting => self.change_waiting += 1,
+            KnowledgeFlagCode::BrokenLink => self.broken_link += 1,
+            KnowledgeFlagCode::ReviewDatePassed => self.review_date_passed += 1,
+            KnowledgeFlagCode::ChangedSinceMarkedUpToDate => {
+                if let Some(count) = self.changed_since_marked_up_to_date.as_mut() {
+                    *count += 1;
+                }
+            }
+            KnowledgeFlagCode::Orphaned => {
+                if let Some(count) = self.orphaned.as_mut() {
+                    *count += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Flag counts for one top-level folder that holds at least one flagged entry.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeHealthFolder {
+    pub path: String,
+    pub name: String,
+    pub entries: u64,
+    pub counts: KnowledgeHealthCounts,
+}
+
+/// One flagged Knowledge entry in the health listing.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeHealthItem {
+    pub id: String,
+    pub key: String,
+    pub path: String,
+    pub name: String,
+    pub short_link: Option<String>,
+    pub rule: bool,
+    pub version: i64,
+    pub changed_at: i64,
+    pub flags: Vec<KnowledgeFlag>,
+}
+
+/// The Knowledge health summary and one page of flagged entries.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeHealth {
+    pub space_id: String,
+    pub entries: u64,
+    pub flagged: u64,
+    pub counts: KnowledgeHealthCounts,
+    pub folders: Vec<KnowledgeHealthFolder>,
+    pub waits: KnowledgeProposalWaits,
+    pub page: Page<KnowledgeHealthItem>,
+}
+
+struct RankedItem {
+    id: Uuid,
+    sort_key: String,
+    item: KnowledgeHealthItem,
+}
+
+struct ComputedHealth {
+    flagged: u64,
+    counts: KnowledgeHealthCounts,
+    folders: Vec<KnowledgeHealthFolder>,
+    ranked: Vec<RankedItem>,
+}
+
+struct AssemblyData<'a> {
+    versions: HashMap<(Uuid, i64), &'a version::Model>,
+    parties: &'a [VersionParty],
+    link_stats: HashMap<Uuid, EntryLinkStats>,
+    proposal_counts: HashMap<Uuid, u64>,
+}
+
+struct FolderAccumulator {
+    path: String,
+    name: String,
+    entries: u64,
+    flagged: u64,
+    counts: KnowledgeHealthCounts,
+}
+
+pub async fn read_knowledge_health(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    filters: KnowledgeHealthFilters,
+    options: PageOptions,
+) -> Result<KnowledgeHealth, KnowledgeError> {
+    options.validate(state.settings().core.pages.largest)?;
+    state
+        .run_read(
+            caller,
+            "get_knowledge_health",
+            CallTarget::Space(space),
+            async |handle| {
+                let space_access =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                caller.person()?;
+                let space_id = space_access.space.id;
+                let tenant_id = space_access.space.tenant_id;
+                let role = space_access.role;
+                let binding = health_cursor_binding(caller, tenant_id, space_id, &filters);
+                let after = decode_health_cursor(&binding, options.cursor.as_deref())?;
+                let tx = handle.transaction();
+                let now = live_database_now(tx).await?;
+                let live = KnowledgeRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .live_in_space(tenant_id, space_id)
+                    .await?;
+                let readable = readable_entries(state, tx, Some(caller), live).await?;
+                let proposals = readable_proposals((state, tx, caller), space_id, now).await?;
+                let waits = build_waits(&proposals, now);
+                let computed = compute_health(
+                    (state, tx, caller),
+                    (tenant_id, space_id, role),
+                    &readable,
+                    &proposals,
+                )
+                .await?;
+                let page = paginate_items(computed.ranked, &filters, &options, &binding, after);
+                Ok(KnowledgeHealth {
+                    space_id: space_id.to_string(),
+                    entries: readable.len() as u64,
+                    flagged: computed.flagged,
+                    counts: computed.counts,
+                    folders: computed.folders,
+                    waits,
+                    page,
+                })
+            },
+        )
+        .await
+}
+
+async fn readable_proposals(
+    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    space_id: Uuid,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Vec<OpenProposalMeta>> {
+    let rows = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .open_meta_in_space((space_id, None), now)
+        .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tenant_id = Uuid::parse_str(&caller.tenant_id)?;
+    let records: Vec<ReadRecord> = rows
+        .iter()
+        .map(|row| ReadRecord {
+            tenant_id,
+            space_id,
+            id: row.knowledge_id,
+            target_id: row.knowledge_id.to_string(),
+        })
+        .collect();
+    let allowed: HashSet<Uuid> = readable_records(
+        state,
+        tx,
+        Some(caller),
+        ("get_knowledge", TargetKind::KnowledgeEntry),
+        records,
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| allowed.contains(&row.knowledge_id))
+        .collect())
+}
+
+async fn compute_health(
+    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    (tenant_id, space_id, role): (Uuid, Uuid, SpaceRole),
+    entries: &[entry::Model],
+    proposals: &[OpenProposalMeta],
+) -> anyhow::Result<ComputedHealth> {
+    if entries.is_empty() {
+        return Ok(ComputedHealth {
+            flagged: 0,
+            counts: KnowledgeHealthCounts::empty_for(role),
+            folders: Vec::new(),
+            ranked: Vec::new(),
+        });
+    }
+    let pairs: Vec<(Uuid, i64)> = entries
+        .iter()
+        .filter_map(|row| Some((row.id, row.latest_version?)))
+        .collect();
+    let version_rows = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_exact_pairs(tenant_id, &pairs)
+        .await?;
+    let versions: HashMap<(Uuid, i64), &version::Model> = version_rows
+        .iter()
+        .map(|row| ((row.knowledge_id, row.version), row))
+        .collect();
+    let bodies: HashMap<Uuid, &str> = entries
+        .iter()
+        .filter_map(|row| {
+            let version = versions.get(&(row.id, row.latest_version?))?;
+            Some((row.id, version.content.as_deref()?))
+        })
+        .collect();
+    let sources: Vec<ProvenanceSource> = entries
+        .iter()
+        .filter_map(|row| {
+            Some(ProvenanceSource::from(
+                *versions.get(&(row.id, row.latest_version?))?,
+            ))
+        })
+        .collect();
+    let parties = version_parties(tx, &sources).await?;
+    let link_context = LinkContext {
+        tenant_id,
+        space_id,
+        web_base: Url::parse(&state.settings().web_base).ok(),
+    };
+    let link_stats =
+        analyze_space_links((state, tx, caller), &link_context, entries, &bodies).await?;
+    let proposal_counts = count_proposals_by_entry(proposals);
+    let data = AssemblyData {
+        versions,
+        parties: &parties,
+        link_stats,
+        proposal_counts,
+    };
+    Ok(assemble_health(state, role, entries, &data))
+}
+
+fn count_proposals_by_entry(proposals: &[OpenProposalMeta]) -> HashMap<Uuid, u64> {
+    let mut counts = HashMap::new();
+    for row in proposals {
+        *counts.entry(row.knowledge_id).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn assemble_health(
+    state: &LibraryState,
+    role: SpaceRole,
+    entries: &[entry::Model],
+    data: &AssemblyData<'_>,
+) -> ComputedHealth {
+    let mut counts = KnowledgeHealthCounts::empty_for(role);
+    let mut folders: BTreeMap<String, FolderAccumulator> = BTreeMap::new();
+    let mut ranked = Vec::new();
+    let mut flagged = 0_u64;
+    let mut party_iter = data.parties.iter();
+    for row in entries {
+        let Some(version_number) = row.latest_version else {
+            continue;
+        };
+        let Some(version) = data.versions.get(&(row.id, version_number)) else {
+            continue;
+        };
+        let Some(party) = party_iter.next() else {
+            continue;
+        };
+        let stats = data.link_stats.get(&row.id).copied().unwrap_or_default();
+        let nested = row.path.contains('/');
+        let flags = derive_flags(
+            FlagInputs {
+                open_proposals: data.proposal_counts.get(&row.id).copied().unwrap_or(0),
+                broken_links: stats.broken,
+                second_party_reviewed: party.second_party,
+                nested,
+                inbound_links: stats.inbound,
+            },
+            role,
+        );
+        if nested {
+            record_folder(&mut folders, role, &row.path, &flags);
+        }
+        if flags.is_empty() {
+            continue;
+        }
+        flagged += 1;
+        for flag in &flags {
+            counts.record(flag.flag);
+        }
+        ranked.push(build_ranked_item(state, row, version, flags));
+    }
+    ranked.sort_by(|left, right| {
+        left.sort_key
+            .cmp(&right.sort_key)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    ComputedHealth {
+        flagged,
+        counts,
+        folders: finish_folders(folders),
+        ranked,
+    }
+}
+
+fn record_folder(
+    folders: &mut BTreeMap<String, FolderAccumulator>,
+    role: SpaceRole,
+    path: &str,
+    flags: &[KnowledgeFlag],
+) {
+    let folder_path = path.split('/').next().unwrap_or(path);
+    let folder = folders
+        .entry(folder_path.to_lowercase())
+        .or_insert_with(|| FolderAccumulator {
+            path: folder_path.to_owned(),
+            name: derive_knowledge_display_name(folder_path),
+            entries: 0,
+            flagged: 0,
+            counts: KnowledgeHealthCounts::empty_for(role),
+        });
+    folder.entries += 1;
+    if !flags.is_empty() {
+        folder.flagged += 1;
+        for flag in flags {
+            folder.counts.record(flag.flag);
+        }
+    }
+}
+
+fn finish_folders(folders: BTreeMap<String, FolderAccumulator>) -> Vec<KnowledgeHealthFolder> {
+    folders
+        .into_values()
+        .filter(|folder| folder.flagged > 0)
+        .map(|folder| KnowledgeHealthFolder {
+            path: folder.path,
+            name: folder.name,
+            entries: folder.entries,
+            counts: folder.counts,
+        })
+        .collect()
+}
+
+fn build_ranked_item(
+    state: &LibraryState,
+    row: &entry::Model,
+    version: &version::Model,
+    flags: Vec<KnowledgeFlag>,
+) -> RankedItem {
+    let path_key = row
+        .path_key
+        .clone()
+        .unwrap_or_else(|| row.path.to_lowercase());
+    let sort_key = format!("{}:{path_key}", flags[0].flag.rank());
+    RankedItem {
+        id: row.id,
+        sort_key,
+        item: KnowledgeHealthItem {
+            id: row.id.to_string(),
+            key: format_key(KeyKind::Knowledge, row.number),
+            path: row.path.clone(),
+            name: display_name_or_derived(
+                &row.path,
+                row.display_name.as_deref(),
+                row.derived_display_name.as_deref(),
+            ),
+            short_link: short_link(state.settings(), LinkKind::Knowledge, &row.link_token),
+            rule: row.rule,
+            version: version.version,
+            changed_at: wire_time(version.created_at),
+            flags,
+        },
+    }
+}
+
+fn paginate_items(
+    ranked: Vec<RankedItem>,
+    filters: &KnowledgeHealthFilters,
+    options: &PageOptions,
+    binding: &CursorBinding,
+    after: Option<(String, Uuid)>,
+) -> Page<KnowledgeHealthItem> {
+    let mut filtered: Vec<RankedItem> = ranked
+        .into_iter()
+        .filter(|entry| matches_filters(entry, filters))
+        .filter(|entry| match &after {
+            None => true,
+            Some((sort_key, id)) => (&entry.sort_key, entry.id) > (sort_key, *id),
+        })
+        .collect();
+    let has_more = filtered.len() > options.page_size as usize;
+    filtered.truncate(options.page_size as usize);
+    let next_cursor = filtered
+        .last()
+        .filter(|_| has_more)
+        .map(|entry| encode_keyset(binding, SortKey::Text(entry.sort_key.clone()), entry.id));
+    Page {
+        items: filtered.into_iter().map(|entry| entry.item).collect(),
+        next_cursor,
+    }
+}
+
+fn matches_filters(entry: &RankedItem, filters: &KnowledgeHealthFilters) -> bool {
+    if let Some(flag) = filters.flag
+        && !entry.item.flags.iter().any(|item| item.flag == flag)
+    {
+        return false;
+    }
+    if let Some(folder) = &filters.folder {
+        let lower = entry.item.path.to_lowercase();
+        let prefix = format!("{folder}/");
+        if !lower.starts_with(&prefix) {
+            return false;
+        }
+    }
+    true
+}
+
+fn health_cursor_binding(
+    caller: &Caller,
+    tenant_id: Uuid,
+    space_id: Uuid,
+    filters: &KnowledgeHealthFilters,
+) -> CursorBinding {
+    let flag = filters.flag.map_or("", KnowledgeFlagCode::as_str);
+    let folder = filters.folder.as_deref().unwrap_or("");
+    let scope = format!(
+        "knowledge-health:{tenant_id}:{space_id}:{}",
+        sha256_hex(&format!("{flag}\0{folder}"))
+    );
+    cursor_binding(scope, 1, caller)
+}
+
+fn decode_health_cursor(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<(String, Uuid)>, KnowledgeError> {
+    let Some(position) = decode_keyset(binding, cursor, KnowledgeError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    let SortKey::Text(sort_key) = position.sort_key else {
+        return Err(KnowledgeError::InvalidCursor);
+    };
+    Ok(Some((sort_key, position.id)))
+}

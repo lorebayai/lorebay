@@ -22,6 +22,10 @@ pub enum KnowledgeError {
     InvalidCursor,
     #[error("{}", self.message().english())]
     InvalidFilter,
+    #[error("{}", self.message().english())]
+    InvalidHealthFlag,
+    #[error("{}", self.message().english())]
+    InvalidHealthFolder,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error("{}", self.message().english())]
@@ -47,6 +51,12 @@ impl KnowledgeError {
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter => message!(messages, "request-invalid-query-knowledge-filter"),
+            Self::InvalidHealthFlag => {
+                message!(messages, "request-invalid-query-knowledge-health-flag")
+            }
+            Self::InvalidHealthFolder => {
+                message!(messages, "request-invalid-query-knowledge-health-folder")
+            }
             Self::InvalidPageSize(error) => error.message(),
             Self::NameTaken { deleted: true } => {
                 message!(messages, "knowledge-name-taken-deleted")
@@ -74,9 +84,11 @@ impl KnowledgeError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Input(_) => "request.invalid_body",
-            Self::InvalidCursor | Self::InvalidFilter | Self::InvalidPageSize(_) => {
-                "request.invalid_query"
-            }
+            Self::InvalidCursor
+            | Self::InvalidFilter
+            | Self::InvalidHealthFlag
+            | Self::InvalidHealthFolder
+            | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::NameTaken { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",

@@ -10,11 +10,14 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
+use super::knowledge_links::{LinkContext, count_entry_broken_links};
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
 use super::person_requests::submit_in_space;
+use super::request_decide::live_database_now;
 use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
@@ -36,6 +39,7 @@ use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
     Write, WriteOperation, fold_letters,
 };
+use url::Url;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -75,6 +79,10 @@ pub struct KnowledgeEntry {
     pub provenance: Option<KnowledgeProvenance>,
     /// None while the entry is in the tree.
     pub removed: Option<KnowledgeRemoval>,
+    /// Everyone-visible health flags, populated only when a person reads the version in force.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flags: Option<Vec<KnowledgeFlag>>,
 }
 
 #[derive(Clone, Debug)]
@@ -532,6 +540,7 @@ pub(super) async fn named_entry(
         content: version.content,
         provenance,
         removed,
+        flags: None,
     })
 }
 
@@ -573,16 +582,26 @@ async fn entry_state(
     if entry.latest_version != Some(version.version) {
         return Ok(KnowledgeEntryState::InForce);
     }
-    let waiting = KnowledgeProposalRepository::builder()
-        .connection(transaction)
-        .build()
-        .pending_parent_ids_for_entry(entry.id)
-        .await?;
-    Ok(if waiting.is_empty() {
+    let count = open_proposal_count(transaction, entry.space_id, entry.id).await?;
+    Ok(if count == 0 {
         KnowledgeEntryState::InForce
     } else {
         KnowledgeEntryState::ChangeWaiting
     })
+}
+
+async fn open_proposal_count(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+    entry_id: Uuid,
+) -> Result<u64, KnowledgeError> {
+    let now = live_database_now(transaction).await?;
+    let counts = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .open_entry_counts(space_id, Some(entry_id), now)
+        .await?;
+    Ok(counts.get(&entry_id).copied().unwrap_or(0))
 }
 
 pub(super) async fn ensure_path_available(
@@ -1165,10 +1184,37 @@ async fn entry_in_space(
             content: None,
             provenance: None,
             removed: None,
+            flags: None,
         });
     }
     let version = latest(handle.transaction(), &entry).await?;
-    named_entry((state, caller), handle, entry, version).await
+    let entry_id = entry.id;
+    let tenant_id = entry.tenant_id;
+    let space_id = entry.space_id;
+    let is_live = entry.deleted_at.is_none();
+    let body = version.content.clone().unwrap_or_default();
+    let mut named = named_entry((state, caller), handle, entry, version).await?;
+    if !caller.is_agent() && is_live {
+        let open_proposals = open_proposal_count(handle.transaction(), space_id, entry_id).await?;
+        let context = LinkContext {
+            tenant_id,
+            space_id,
+            web_base: Url::parse(&state.settings().web_base).ok(),
+        };
+        let broken_links = count_entry_broken_links(
+            (state, handle.transaction(), caller),
+            &context,
+            entry_id,
+            &body,
+        )
+        .await?;
+        named.flags = Some(derive_entry_flags(FlagInputs {
+            open_proposals,
+            broken_links,
+            ..FlagInputs::default()
+        }));
+    }
+    Ok(named)
 }
 
 pub(super) async fn find_entry_in_space(

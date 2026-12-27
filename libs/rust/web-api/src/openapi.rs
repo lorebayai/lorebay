@@ -108,6 +108,7 @@ use crate::{
     person_requests::decline,
     person_requests::dismiss,
     knowledge::list,
+    knowledge::health,
     knowledge::create,
     knowledge::not_me,
     knowledge::move_entry,

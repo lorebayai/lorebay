@@ -55,6 +55,32 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
         Entity::find().filter(condition).all(self.connection).await
     }
 
+    pub async fn by_exact_pairs(
+        &self,
+        tenant_id: Uuid,
+        pairs: &[(Uuid, i64)],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in pairs.chunks(super::RESULT_BATCH) {
+            let mut condition = Condition::any();
+            for (id, version) in chunk {
+                condition = condition.add(
+                    Condition::all()
+                        .add(Column::KnowledgeId.eq(*id))
+                        .add(Column::Version.eq(*version)),
+                );
+            }
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(condition)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn last_content(&self, entry: &str) -> Result<Model, DbErr> {
         Entity::find()
             .filter(Column::KnowledgeId.eq(stored_id(entry)))

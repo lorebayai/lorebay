@@ -1427,7 +1427,7 @@ async fn concurrent_batch(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Caller> {
+pub(crate) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Caller> {
     let id = Uuid::now_v7().to_string();
     fixture
         .state
@@ -1447,7 +1447,7 @@ pub(super) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Call
         ..fixture.person.clone()
     })
 }
-pub(super) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> anyhow::Result<()> {
+pub(crate) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> anyhow::Result<()> {
     member_as(fixture, &fixture.person, name, role).await
 }
 pub(super) fn new_entry(

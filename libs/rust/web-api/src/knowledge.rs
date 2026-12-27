@@ -39,7 +39,9 @@ use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
+mod health;
 mod not_me;
+pub(crate) use health::{__path_health, KnowledgeFlagResponse, health};
 pub(crate) use not_me::{__path_not_me, not_me};
 
 pub(crate) use proposals::{__path_list_proposals, list_proposals};
@@ -219,6 +221,9 @@ pub(crate) struct KnowledgeEntryResponse {
     provenance: Option<KnowledgeProvenanceResponse>,
     #[schema(required = true)]
     removed: Option<KnowledgeRemovalResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    flags: Option<Vec<KnowledgeFlagResponse>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -369,6 +374,11 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
                     .removed
                     .map(KnowledgeRemovalResponse::try_from)
                     .transpose()?,
+            )
+            .flags(
+                entry
+                    .flags
+                    .map(|flags| flags.into_iter().map(Into::into).collect()),
             )
             .build())
     }
@@ -947,6 +957,12 @@ pub(crate) async fn move_entry<S: WebApiState>(
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/health",
+            get(health::<S>).fallback(async |request: Request| {
+                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+            }),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
             get(list_proposals::<S>).fallback(async |request: Request| {

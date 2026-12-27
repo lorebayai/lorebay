@@ -708,6 +708,10 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
+            KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", error.message()),
+            KnowledgeError::InvalidHealthFolder => {
+                Self::invalid("folder", "invalid", error.message())
+            }
             KnowledgeError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
             KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),

@@ -652,7 +652,7 @@ fn recorded_task_id(events: &[lorebay_core::Event], task_id: &str) -> anyhow::Re
     clippy::unwrap_used,
     reason = "integration scenario assertions fail on missing public outcomes"
 )]
-mod writes;
+pub(super) mod writes;
 
 #[expect(
     clippy::expect_used,
@@ -1294,7 +1294,7 @@ mod held_not_me;
     clippy::unwrap_used,
     reason = "integration assertions require successful public outcomes"
 )]
-mod relays;
+pub(super) mod relays;
 
 #[expect(
     clippy::unwrap_used,

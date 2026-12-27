@@ -39,6 +39,7 @@ lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
 png.workspace = true
+percent-encoding.workspace = true
 pulldown-cmark.workspace = true
 regex = { workspace = true }
 resvg = { workspace = true, features = ["fontdb", "raster-images", "text"] }

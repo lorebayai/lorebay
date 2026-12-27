@@ -90,7 +90,7 @@ pub(super) fn get_knowledge() -> (ToolName, Tool) {
 pub(super) fn propose_knowledge() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ProposeKnowledge,
-        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary, content or rule. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
+        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary, content or rule. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. A link to another entry is [name](entry:<entry ID>). Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
         json!({
             "task_id":{"type":"string"},
             "action":{"type":"string", "enum":["change", "create", "delete"]},
