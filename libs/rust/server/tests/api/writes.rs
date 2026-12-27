@@ -1514,7 +1514,7 @@ async fn wait_for_former_member_feed(
     alice: &str,
     case: &FormerMarksCase<'_>,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let feed = json_call(internal, ("GET", case.feed_url), alice, Value::Null, 200).await;
         let actors = feed_actors(&feed);

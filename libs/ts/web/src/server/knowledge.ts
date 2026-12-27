@@ -323,6 +323,7 @@ function entryCredit(
       ? {
           change: put_back.change,
           name: put_back.by.name,
+          former: put_back.by.former,
           date: formats(locale, timeZone).date(put_back.at, Date.now()),
         }
       : undefined,

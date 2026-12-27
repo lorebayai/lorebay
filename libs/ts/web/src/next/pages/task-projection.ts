@@ -33,7 +33,7 @@ import {
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
-import { quietWords, taskAgent } from "./tasks-data";
+import { quietWords, taskAgent, taskOwnerSponsor } from "./tasks-data";
 
 export { taskAgent } from "./tasks-data";
 
@@ -232,11 +232,7 @@ function goalFacts(t: Translate, task: TaskDetail): Fact[] {
 
 function taskPageAgent(task: TaskDetail) {
   const agent = taskAgent(task);
-  const sponsor =
-    agent.sponsor && agent.sponsor.id === task.person_id && task.person_former
-      ? { ...agent.sponsor, former: true }
-      : agent.sponsor;
-  return { ...agent, sponsor };
+  return { ...agent, sponsor: taskOwnerSponsor(task, agent.sponsor) };
 }
 
 function taskFacts(
@@ -764,7 +760,10 @@ function agentMarks(
   const agent = taskPageAgent(task);
   const names = [
     selected
-      ? { name: selected.agent_name, sponsor: selected.agent_sponsor }
+      ? {
+          name: selected.agent_name,
+          sponsor: taskOwnerSponsor(task, selected.agent_sponsor),
+        }
       : agent,
     ...(!selected
       ? [

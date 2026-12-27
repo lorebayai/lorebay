@@ -252,7 +252,15 @@ function actorOptions(
         add(
           actor.id,
           kind === "agent"
-            ? agentName(t, actor.name, actor.sponsor, reader)
+            ? agentName(
+                t,
+                actor.name,
+                actor.sponsor && {
+                  id: actor.sponsor.id,
+                  name: actor.sponsor.name,
+                },
+                reader,
+              )
             : actor.name,
           kind === "person" ? actor.username : undefined,
         );
