@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import type { KnowledgeSearchHit } from "../../../../api/knowledge-search";
 import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -26,7 +27,7 @@ import { DailyBars } from "@lorebay/ui/cover-numbers";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
-import { TrailRow, useTrailMotion, type TrailItem } from "@lorebay/ui/column";
+import { useTrailMotion, type TrailItem } from "@lorebay/ui/column";
 import { Cover } from "@lorebay/ui/cover";
 import { readerPin, type RecordPinControls } from "@lorebay/ui/pin-button";
 import { EntryMenu } from "@lorebay/ui/reading";
@@ -55,15 +56,12 @@ import {
   type PersonalContextProps,
 } from "../personal-context/personal-context-panel";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import {
-  NoListMatches,
-  OfflineNotice,
-  PageListState,
-} from "../../../../shell/state-view";
+import { OfflineNotice, PageListState } from "../../../../shell/state-view";
 import { ReadMost, RulesLimit } from "./folder-pane";
-import { KnowledgeColumn, trailEntry } from "./knowledge-column";
+import { KnowledgeColumn } from "./knowledge-column";
 import { KnowledgeHeader } from "./knowledge-header";
 import { KnowledgeReading, type ChangeLink } from "./knowledge-reading";
+import { KnowledgeResults, type KnowledgeSearch } from "./knowledge-results";
 import { KnowledgeWaiting } from "./knowledge-waiting";
 import {
   countsFor,
@@ -73,7 +71,6 @@ import {
   folderNumbers,
   knowledgeHref,
   levelsAt,
-  searchKnowledge,
   syntheticRulesFolderId,
   type Entry,
   type Folder,
@@ -101,6 +98,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   root: Folder;
   location: Location;
   query: string;
+  /** What the typed query found; without it, typing leaves the page as it is. */
+  search?: KnowledgeSearch;
   phone: boolean;
   canReview: boolean;
   canEdit: boolean;
@@ -304,11 +303,9 @@ function KnowledgeLibrary(
   const canOpenComments = isReleased("comments", navigation.released);
   const pendingReview =
     !listBlocked && canReview && canWrite ? waiting : undefined;
-  const searching = Boolean(shownQuery.trim());
+  const search = shownQuery.trim() ? props.search : undefined;
+  const searching = Boolean(search);
   const reviewHref = `${baseHref}?view=review`;
-  const results = searching
-    ? searchKnowledge(at, levels, shownQuery, canSeeProposed, format.compare)
-    : undefined;
   const personalContext =
     isReleased("space_pages", navigation.released) &&
     !listBlocked &&
@@ -376,7 +373,9 @@ function KnowledgeLibrary(
   const copiedAddress = manualCopy && new URL(manualCopy);
   function copyLink() {
     if (!currentPath) return;
-    const href = new URL(currentPath, window.location.origin).href;
+    const address = new URL(currentPath, window.location.origin);
+    if (searching) address.searchParams.set("q", shownQuery);
+    const href = address.href;
     void copyText(href).then(
       () => {
         setManualCopy(undefined);
@@ -604,12 +603,26 @@ function KnowledgeLibrary(
           id,
         });
       }
-      if (query) onQuery("");
+      // Another address drops the search; this one keeps it in the entry's history.
+      if (query && id === location.entryId) onQuery("");
       const projected = at.entries.find(
         (item) => item.id === id,
       )?.canonicalPath;
       onLocation(projected ? { ...address, trail: path } : address);
     }
+  }
+
+  function openHit(hit: KnowledgeSearchHit, href: string, keyboard: boolean) {
+    if (entryAddress(root, hit.id)) {
+      onEntry(hit.id, keyboard);
+      return;
+    }
+    // Written since the page was read, so only its own address leads to it.
+    onLocation({
+      path: hit.path.split("/").slice(0, -1),
+      entryId: hit.id,
+      entryHref: href,
+    });
   }
 
   function step(depth: number, keyboard = false) {
@@ -979,7 +992,7 @@ function KnowledgeLibrary(
       spaceMenu={!listBlocked && phone ? phoneEntryMenu : undefined}
       blocked={listBlocked}
       canEdit={canEdit && canWrite && !props.entryEditor}
-      newEntryInPage={props.empty && !results && !props.onConnectTool}
+      newEntryInPage={props.empty && !searching && !props.onConnectTool}
       canReview={canReview && canWrite}
       root={path.length === 0}
       contextLauncherRef={contextLauncher}
@@ -1108,45 +1121,18 @@ function KnowledgeLibrary(
           phone={phone}
           showTitle={false}
         />
-      ) : results ? (
-        <section
-          className={styles.results}
-          aria-label={t("web.library.view.searchResults")}
-        >
-          {results.length ? (
-            <div className={styles.resultHead}>
-              <p role="status">
-                {t("web.library.view.foundCount", { count: results.length })}
-              </p>
-            </div>
-          ) : (
-            <NoListMatches
-              message={t("web.library.view.noMatch")}
-              onClear={() => {
-                onQuery("");
-              }}
-            />
-          )}
-          <ul
-            className={styles.resultRows}
-            data-phone={phone || undefined}
-            data-list-keys="li"
-            data-list-opener="[data-trail-row]"
-          >
-            {results.map(({ entry: item, place, snippet }) => (
-              <li key={item.id}>
-                <TrailRow
-                  item={trailEntry(item, columnOptions)}
-                  phone={phone}
-                  note={`${place || t("web.library.view.everything")}${snippet ? ` · ${isolate(snippet)}` : ""}`}
-                  onOpen={(keyboard) => {
-                    onEntry(item.id, keyboard);
-                  }}
-                />
-              </li>
-            ))}
-          </ul>
-        </section>
+      ) : search ? (
+        <KnowledgeResults
+          search={search}
+          root={root}
+          baseHref={baseHref}
+          phone={phone}
+          columnOptions={columnOptions}
+          onClear={() => {
+            onQuery("");
+          }}
+          onOpen={openHit}
+        />
       ) : props.empty ? (
         <PageListState
           title={t("web.library.view.emptyTitle")}

@@ -1,0 +1,210 @@
+"use client";
+
+import { useTranslations } from "#translator";
+import { TrailRow, useColumnPageLabels } from "@lorebay/ui/column";
+import { Delayed } from "@lorebay/ui/delayed";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import {
+  Pagination,
+  PaginationItem,
+  PaginationList,
+  PaginationNext,
+  PaginationPrevious,
+} from "@lorebay/ui/pagination";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { useLayoutEffect, useRef } from "react";
+
+import type { KnowledgeSearchHit } from "../../../../api/knowledge-search";
+import { NoListMatches } from "../../../../shell/state-view";
+import { trailEntry, type ColumnOptions } from "./knowledge-column";
+import { entriesIn, folderNames, type Folder } from "./model";
+import styles from "./knowledge-view.module.css";
+
+export type KnowledgeSearch =
+  | { state: "loading" }
+  | { state: "failed"; onRetry: () => void }
+  | {
+      state: "ready";
+      hits: readonly KnowledgeSearchHit[];
+      /** The hits shown are about to be replaced. */
+      busy?: boolean;
+      /** From 1. A search's total is unknown while more pages follow. */
+      page: number;
+      onPrevious?: () => void;
+      onNext?: () => void;
+    };
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
+export interface KnowledgeResultsProps {
+  search: KnowledgeSearch;
+  root: Folder;
+  baseHref: string;
+  phone: boolean;
+  columnOptions: ColumnOptions;
+  onClear: () => void;
+  onOpen: (hit: KnowledgeSearchHit, href: string, keyboard: boolean) => void;
+}
+
+export function KnowledgeResults(props: KnowledgeResultsProps) {
+  const t = useTranslations();
+  const { search } = props;
+  const found = search.state === "ready" ? search : undefined;
+  return (
+    <section
+      className={styles.results}
+      aria-label={t("web.library.view.searchResults")}
+      aria-busy={search.state === "loading" || Boolean(found?.busy)}
+    >
+      {search.state === "loading" ? (
+        <Delayed className={styles.resultsLoading}>
+          <Skeleton />
+          <Skeleton />
+          <Skeleton />
+        </Delayed>
+      ) : search.state === "failed" ? (
+        // A line rather than a picture, which would not load offline.
+        <div className={styles.resultHead}>
+          <OutcomeLine outcome={{ kind: "failed" }} onRetry={search.onRetry} />
+        </div>
+      ) : (
+        <Found {...props} found={search} />
+      )}
+    </section>
+  );
+}
+
+function Found({
+  found,
+  root,
+  baseHref,
+  phone,
+  columnOptions,
+  onClear,
+  onOpen,
+}: KnowledgeResultsProps & {
+  found: Extract<KnowledgeSearch, { state: "ready" }>;
+}) {
+  const t = useTranslations();
+  const { hits, page, onPrevious, onNext } = found;
+  const list = useRef<HTMLUListElement>(null);
+  const turned = useRef(false);
+  useLayoutEffect(() => {
+    if (!turned.current) return;
+    turned.current = false;
+    list.current?.scrollIntoView({ block: phone ? "start" : "nearest" });
+  }, [page, phone]);
+  const entries = new Map(entriesIn(root).map((entry) => [entry.id, entry]));
+  if (!hits.length && page === 1)
+    return (
+      <NoListMatches
+        message={t("web.library.view.noMatch")}
+        onClear={onClear}
+      />
+    );
+  const paged = page > 1 || onNext !== undefined;
+  return (
+    <>
+      {!paged && (
+        <div className={styles.resultHead}>
+          <p role="status">
+            {t("web.library.view.foundCount", { count: hits.length })}
+          </p>
+        </div>
+      )}
+      <ul
+        ref={list}
+        className={styles.resultRows}
+        data-phone={phone || undefined}
+        data-list-keys="li"
+        data-list-opener="[data-trail-row]"
+      >
+        {hits.map((hit) => {
+          const known = entries.get(hit.id);
+          const segments = hit.path.split("/");
+          const href = [baseHref, ...segments.map(encodeURIComponent)].join(
+            "/",
+          );
+          const place = folderNames(root, segments.slice(0, -1))
+            .map(isolate)
+            .join(" › ");
+          return (
+            <li key={hit.id}>
+              <TrailRow
+                item={{
+                  ...(known
+                    ? trailEntry(known, columnOptions)
+                    : {
+                        kind: "entry",
+                        id: hit.id,
+                        counts: { review: 0, fix: 0, new: 0 },
+                      }),
+                  name: hit.name,
+                }}
+                phone={phone}
+                href={href}
+                note={`${place || t("web.library.view.everything")}${hit.text ? ` · ${isolate(hit.text)}` : ""}`}
+                onOpen={(keyboard) => {
+                  onOpen(hit, href, keyboard);
+                }}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      {paged && (
+        <Pager
+          page={page}
+          onPrevious={onPrevious}
+          onNext={onNext}
+          onTurn={() => {
+            turned.current = true;
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function Pager({
+  page,
+  onPrevious,
+  onNext,
+  onTurn,
+}: {
+  page: number;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  onTurn: () => void;
+}) {
+  const t = useTranslations();
+  const labels = useColumnPageLabels();
+  return (
+    <Pagination
+      className={styles.resultPager}
+      aria-label={t("web.library.view.searchResults")}
+      labels={labels}
+      page={page}
+      pageCount={page + Number(onNext !== undefined)}
+      onPageChange={(next) => {
+        onTurn();
+        (next > page ? onNext : onPrevious)?.();
+      }}
+    >
+      {() => (
+        <PaginationList>
+          <PaginationItem>
+            <PaginationPrevious
+              label={labels.previous}
+              aria-label={labels.previousPage}
+            />
+          </PaginationItem>
+          <li aria-live="polite">{labels.page(String(page))}</li>
+          <PaginationItem>
+            <PaginationNext label={labels.next} aria-label={labels.nextPage} />
+          </PaginationItem>
+        </PaginationList>
+      )}
+    </Pagination>
+  );
+}
