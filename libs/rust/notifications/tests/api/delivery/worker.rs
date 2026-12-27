@@ -1067,9 +1067,12 @@ fn assert_record_mail(emails: &[RenderedEmail]) {
     assert_eq!(emails.len(), 2);
     for (index, mail) in emails.iter().enumerate() {
         let token = format!("authority-{}", index + 1);
+        let role = if index == 0 { "viewer" } else { "invited" };
         assert_eq!(mail.to, CONFIRM_ADDRESS);
+        assert_eq!(mail.subject, format!("Your access: {role}"));
         assert!(mail.text.contains(&token) && mail.html.contains(&token));
         assert!(mail.text.contains("Sam Ortiz requested access for you."));
+        assert!(mail.text.contains(&format!("Your role is {role}.")));
         let (_, footer) = mail.text.split_once(&token).unwrap_or_default();
         assert_eq!(footer.trim(), CONFIRM_REASON);
         assert!(!mail.text.contains("UTC") && !mail.text.contains("Berlin time"));
@@ -1090,16 +1093,23 @@ struct RecordAuthority {
 impl TypeHandler for RecordAuthority {
     fn fields(&self, event: &Event) -> Option<Fields> {
         let sender = event.actor.as_ref()?.person_id;
-        Some(Fields(BTreeMap::from([("sender".into(), json!(sender))])))
+        Some(Fields(BTreeMap::from([
+            ("sender".into(), json!(sender)),
+            ("role".into(), json!("invited")),
+        ])))
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let sender = fields.0.get("sender")?.as_str()?.parse().ok()?;
         let name = context.names.get(&sender)?.render(&Locale::ENGLISH)?;
+        let role = fields.0.get("role")?.as_str()?;
         Some(
             RenderedText::builder()
-                .subject("Your update")
-                .lines(vec![format!("{name} requested access for you.").into()])
+                .subject(format!("Your access: {role}"))
+                .lines(vec![
+                    format!("{name} requested access for you.").into(),
+                    format!("Your role is {role}.").into(),
+                ])
                 .build(),
         )
     }
@@ -1137,7 +1147,12 @@ impl AddressRead for RecordAuthority {
                 .context("missing web base")?
                 .join("confirm")?;
             url.set_query(Some(&format!("authority-{attempt}")));
+            let mut fields = Fields::default();
+            if attempt == 1 {
+                fields.0.insert("role".into(), json!("viewer"));
+            }
             Ok(AddressedSend::Owed {
+                fields,
                 names: BTreeMap::from([(self.sender, named("Sam Ortiz"))]),
                 language: AccountLanguage::default(),
                 action: Some(

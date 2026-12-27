@@ -93,7 +93,7 @@ pub trait AddressRead: Send + Sync {
     /// Errors carry safe diagnostics without the address.
     fn address<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, Result<Option<String>>>;
 
-    /// Reads the record's current send state and any transient action on each attempt.
+    /// Reads the record's current send state, action and transient wording fields on each attempt.
     /// Errors carry safe diagnostics without the action or its secrets.
     fn send<'a>(
         &'a self,
@@ -113,6 +113,8 @@ pub enum AddressedSend {
     Ended,
     Owed {
         action: Option<Action>,
+        /// Overrides stored fields for wording on this attempt only. Kept in memory and never used for policy.
+        fields: Fields,
         /// Display names the record read found for the IDs in its fields.
         names: BTreeMap<Uuid, MessageValue>,
         /// Of whoever the mail is for or on behalf of; the default picks the server's language.
