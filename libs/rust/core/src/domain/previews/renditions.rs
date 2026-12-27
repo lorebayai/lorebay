@@ -1,10 +1,12 @@
 //! The packs a rendition is stored from and the writes that record a preview attempt's outcome.
 
 use std::future::ready;
+use std::result::Result as StdResult;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow};
 use bytes::BufMut;
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_renderer::{Facts, Pack, PreviewText, write_pack};
@@ -12,12 +14,12 @@ use lorebay_storage::{
     ByteStream, Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish,
     record_bytes, take_bytes,
 };
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::super::agent_file_stores::{scope_chain, version_scopes};
+use super::super::agent_file_stores::{PreparedText, scope_chain, text_location, version_scopes};
 use super::super::agent_files::agent_file_refs;
 use super::super::request_decide::database_now;
 use super::super::tenants::lock_live_job_tenant;
@@ -130,13 +132,26 @@ pub(super) async fn reserve_rendition(
     Ok(stands)
 }
 
+/// Distinguishes a text-swap failure so the caller can retry recording the rendition without text.
+pub(super) enum RecordError {
+    Rendition(anyhow::Error),
+    Text(anyhow::Error),
+}
+
+impl From<anyhow::Error> for RecordError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Rendition(error)
+    }
+}
+
 /// Records the attempt's stored rendition, unless its version, key or claim went meanwhile.
 pub(super) async fn record_rendition(
     write: &mut Write<'_>,
     job: &render_job::Model,
     (attempt, location): (Uuid, &Location),
     (size, parts, facts): (u64, u32, &Facts),
-) -> Result<()> {
+    new_text: Option<&PreparedText>,
+) -> StdResult<(), RecordError> {
     let Some(locked) = lock_for_change(write, job).await? else {
         write.finish_without_record();
         return Ok(());
@@ -146,23 +161,65 @@ pub(super) async fn record_rendition(
     // A rendition without a part reserved no location to take.
     let lost = !is_current(&locked.job, attempt)
         || !live
-        || (parts > 0 && !take_bytes(tx, location).await?);
+        || (parts > 0
+            && !take_bytes(tx, location)
+                .await
+                .map_err(anyhow::Error::from)?);
     if lost {
         write.finish_without_record();
         return Ok(());
     }
-    let now = database_now(tx).await?.fixed_offset();
-    let facts = serde_json::to_value(facts)?;
+    let now = database_now(tx).await.map_err(anyhow::Error::from)?;
+    if let Some(prepared) = new_text {
+        let leftovers = write.state().settings().core.files.preview_work.leftovers;
+        swap_version_text(tx, &locked.version, prepared, now, leftovers)
+            .await
+            .map_err(RecordError::Text)?;
+    }
+    let facts = serde_json::to_value(facts).map_err(anyhow::Error::from)?;
     RenderJobRepository::builder()
         .connection(tx)
         .build()
         .record(
             job.id,
-            (i64::try_from(size)?, i32::try_from(parts)?, facts),
-            now,
+            (
+                i64::try_from(size).map_err(anyhow::Error::from)?,
+                i32::try_from(parts).map_err(anyhow::Error::from)?,
+                facts,
+            ),
+            now.fixed_offset(),
         )
-        .await?;
+        .await
+        .map_err(anyhow::Error::from)?;
     record_change(write, &locked, RenditionState::Recorded);
+    Ok(())
+}
+
+async fn swap_version_text(
+    tx: &DatabaseTransaction,
+    version: &version::Model,
+    prepared: &PreparedText,
+    now: DateTime<Utc>,
+    leftovers: Duration,
+) -> Result<()> {
+    if !take_bytes(tx, &prepared.location).await? {
+        return Ok(());
+    }
+    if let Some(old_key) = version.text_storage_key.as_deref()
+        && let Some(old_location) = text_location(old_key)?
+    {
+        let due = SystemTime::from(now) + leftovers;
+        record_bytes(tx, &old_location, PurgeClass::Hour, due).await?;
+    }
+    let mut active = version.clone().into_active_model();
+    active.text_storage_key = Set(Some(prepared.location.as_str().to_owned()));
+    active.text_size = Set(Some(i64::try_from(prepared.plain_size)?));
+    active.hidden_runs = Set(Some(i64::try_from(prepared.hidden_runs)?));
+    AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .update(active)
+        .await?;
     Ok(())
 }
 
@@ -221,7 +278,7 @@ pub(super) async fn hand_back(
     if let Some(row) = jobs.lock(job.id).await?
         && is_current(&row, attempt)
     {
-        let now = database_now(tx).await?;
+        let now = database_now(tx).await.map_err(anyhow::Error::from)?;
         let until = (now + wait).fixed_offset();
         jobs.hand_back(&row, (now.fixed_offset(), until)).await?;
     }
@@ -255,7 +312,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     let Some(version) = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .by_id(job.version_id, false)
+        .by_id(job.version_id, true)
         .await?
     else {
         return Ok(None);

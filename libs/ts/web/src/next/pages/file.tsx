@@ -144,7 +144,8 @@ export async function FileRoute({
           pin={detail.pin}
           path={url.pathname}
           filePath={filePath}
-          version={v}
+          version={detail.kind === "open" && detail.notKept ? undefined : v}
+          notKept={detail.kind === "open" ? detail.notKept : undefined}
           readAt={readAt}
           timeZone={timeZone}
           layout={layout}

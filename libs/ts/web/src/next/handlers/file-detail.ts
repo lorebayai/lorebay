@@ -8,7 +8,7 @@ import {
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { browserRead } from "./browser-read";
-import { deletedVersionFields, isDeletedVersion } from "./file-content";
+import { readFileVersion } from "./file-version";
 
 const query = z.object({
   namespace: liveSlug,
@@ -18,10 +18,10 @@ const query = z.object({
 });
 
 export async function readFileView(input: z.output<typeof query>) {
-  const file = await call(getSpaceFile, input).catch((error: unknown) => {
-    if (isDeletedVersion(error)) return deletedVersionFields(error);
-    throw error;
-  });
+  const { file, notKept } = await readFileVersion(
+    (v) => call(getSpaceFile, { ...input, v }),
+    input.v,
+  );
   if ("tombstone" in file) return { kind: "erased", ...file } as const;
   const siblings = file.task
     ? (
@@ -33,7 +33,7 @@ export async function readFileView(input: z.output<typeof query>) {
         })
       ).items[0]?.files
     : undefined;
-  return { kind: "open", file, siblings } as const;
+  return { kind: "open", file, siblings, notKept } as const;
 }
 
 export function GET(request: Request): Promise<Response> {

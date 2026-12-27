@@ -516,6 +516,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   canMarkRule?: boolean;
   namesFolder?: boolean;
   impact: ReturnType<typeof ruleImpact>;
+  blocked?: string;
   today: string;
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
@@ -547,6 +548,7 @@ export function EntryEditorPage({
   canMarkRule = true,
   namesFolder,
   impact,
+  blocked,
   today,
   removedSecrets,
   conflict,
@@ -569,10 +571,11 @@ export function EntryEditorPage({
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
   const { navigation, spaceId } = scope;
-  if (
-    !knowledgeAddress({ ...scope, webBase }) ||
-    !navigation.permissions?.has("write_content")
-  )
+  const allowed =
+    navigation.permissions?.has("write_content") === true ||
+    (blocked !== undefined &&
+      navigation.permissions?.has("read_content") === true);
+  if (!knowledgeAddress({ ...scope, webBase }) || !allowed)
     return <AddressStateView state="unknown" phone={phone} />;
   const editor = (
     <EntryEditor
@@ -586,6 +589,7 @@ export function EntryEditorPage({
       phone={phone}
       canAttach={isReleased("web_uploads", navigation.released)}
       impact={impact}
+      blocked={blocked}
       creating={creating}
       formId={formId}
       canSetReviewDate={canSetReviewDate}
@@ -632,7 +636,7 @@ export function EntryEditorPage({
           base={base}
           draft={draft}
           contributor={contributor}
-          restriction={impact.restriction}
+          restriction={blocked ?? impact.restriction}
         />
         {overlay}
       </FullScreenView>
@@ -733,6 +737,7 @@ export function EntryEditorActions({
       disabled={
         !dirty || Boolean(restriction) || Boolean(conflict) || Boolean(removed)
       }
+      focusableWhenDisabled
     >
       {contributor
         ? t("web.library.history.askForApproval")

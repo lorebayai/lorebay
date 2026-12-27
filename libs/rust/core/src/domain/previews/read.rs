@@ -359,10 +359,20 @@ struct Found {
 }
 
 /// Where a recorded rendition's pack, or a version's own bytes, lie and what opens them.
-struct RecordedRendition {
+pub(super) struct RecordedRendition {
     location: Location,
     size: u64,
     chain: ScopeChain,
+}
+
+impl RecordedRendition {
+    pub(super) fn new(location: Location, size: u64, chain: ScopeChain) -> Self {
+        Self {
+            location,
+            size,
+            chain,
+        }
+    }
 }
 
 enum RecordedLive {
@@ -664,7 +674,7 @@ async fn read_scriptless(
         .build())
 }
 
-async fn read_pack_part(
+pub(super) async fn read_pack_part(
     streams: &FileStreams,
     recorded: &RecordedRendition,
     name: &str,

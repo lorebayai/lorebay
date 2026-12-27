@@ -246,6 +246,7 @@ export const getFile = {
     erasedVersionSchema,
     file.extend({
       title: z.string().optional(),
+      version: z.number().int().positive().optional(),
       space: space.optional(),
       task: taskRef.nullish(),
       attached_to: attachment.nullish(),
