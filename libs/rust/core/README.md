@@ -42,7 +42,7 @@ slugs use the shared reserved list. A namespace keeps the slugs it has had, up t
 `HostMigrations::of::<M>()` on `ServerBuilder::migrations`, or call
 `lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
 
-A person's `JoinSpace` preflight asks `CallerPolicy` with the requested target before resolving the space.
+A person's `JoinSpace` preflight and write ask `CallerPolicy` with the requested target before resolving the space.
 Direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.
 Core asks `Entitlements::preview` about `RestoreSpace` only for a live archived space in the caller's organization.
 

@@ -3757,6 +3757,39 @@ async fn check_person_join_refusal(
 }
 
 #[tokio::test]
+async fn direct_person_joins_return_same_policy_refusal_for_open_and_unknown_spaces() {
+    with_postgres(async |fixture| check_direct_join_policy(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_direct_join_policy(fixture).await.unwrap()).await;
+}
+
+async fn check_direct_join_policy(fixture: &Fixture) -> anyhow::Result<()> {
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let open = create_space_as_owner(state, owner, NewSpace::new("Joinable".into(), None)?).await?;
+    let (person, _) = org_member(state, &Default::default(), owner, "joiner", &[]).await;
+    let refused = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(PersonWritePolicy {
+            armed: AtomicBool::new(true),
+            ..Default::default()
+        })),
+        ..Gates::default()
+    });
+    for id in [Uuid::parse_str(&open.id)?, Uuid::now_v7()] {
+        let reference = id.to_string();
+        let pinned = refused
+            .run_write(async |write| {
+                lorebay_core::join_space_at_in(write, &person, &reference, id).await
+            })
+            .await;
+        for result in [person_join(&refused, &person, &reference).await, pinned] {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), "test.policy_refused");
+            assert_eq!(error.to_string(), "Refused by test policy.");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn person_join_runs_again_when_its_slug_moves() {
     with_postgres(async |fixture| check_moved_join(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| check_moved_join(fixture).await.unwrap()).await;
@@ -4402,14 +4435,14 @@ impl lorebay_core::Entitlements for SpaceAllowance {
         }
         if matches!(self, Self::RestorePreview) && ask.operation == WriteOperation::RestoreSpace {
             return ready(Ok(Preview {
-                lines: Vec::new(),
                 refusal: Some(
                     Refusal::builder()
                         .kind(RefusalKind::Limit)
                         .code("space.limit_reached")
-                        .sentence("There is no room to restore the space.")
+                        .sentence(Message::default())
                         .build(),
                 ),
+                ..Preview::default()
             }))
             .boxed();
         }

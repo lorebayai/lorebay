@@ -28,13 +28,7 @@ pub async fn resolve_person_join_space(
     caller.person()?;
     state
         .run_server_read(async |handle| {
-            let call = CallContext::builder()
-                .caller(caller)
-                .operation(CallOperation::Write(WriteOperation::JoinSpace))
-                .target(CallTarget::Space(space))
-                .build();
-            state.allow_call(handle.transaction(), &call).await??;
-            Ok(person_join_target(handle, caller, space).await?)
+            checked_person_join_target(state, handle, caller, space).await
         })
         .await
 }
@@ -80,7 +74,7 @@ pub async fn join_space_in(
     space: &str,
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
-    let id = person_join_target(write.handle(), caller, space).await?;
+    let id = checked_person_join_target(write.state(), write.handle(), caller, space).await?;
     join_prepared_in(write, caller, space, id).await
 }
 
@@ -94,7 +88,8 @@ pub async fn join_space_at_in(
     id: Uuid,
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
-    let observed = person_join_target(write.handle(), caller, reference).await?;
+    let observed =
+        checked_person_join_target(write.state(), write.handle(), caller, reference).await?;
     check_join_id(observed, id)?;
     // By ID, so a slug that moves during the write still joins the space found.
     join_prepared_in(write, caller, &id.to_string(), id).await
@@ -188,6 +183,21 @@ pub(crate) async fn save_joining_person(
     )
     .await?;
     Ok(roles)
+}
+
+async fn checked_person_join_target(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<Uuid, SpaceMemberError> {
+    let call = CallContext::builder()
+        .caller(caller)
+        .operation(CallOperation::Write(WriteOperation::JoinSpace))
+        .target(CallTarget::Space(reference))
+        .build();
+    state.allow_call(handle.transaction(), &call).await??;
+    Ok(person_join_target(handle, caller, reference).await?)
 }
 
 fn check_join_id(observed: Uuid, pinned: Uuid) -> Result<(), SpaceAccessError> {

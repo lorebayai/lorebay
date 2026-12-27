@@ -47,9 +47,9 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED,
-    aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json, auth_request,
-    auth_request_with_headers, authorize_registered_client, change_space_member_role, cli_sign_in,
-    create_browser_session, hold_row, join_agent_setup, messages, past_org_id,
+    agent_sign_in, aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json,
+    auth_request, auth_request_with_headers, authorize_registered_client, change_space_member_role,
+    cli_sign_in, create_browser_session, hold_row, join_agent_setup, messages, past_org_id,
     read_sign_in_request, register_and_authorize, register_and_authorize_with, resolve_agent,
     response_json, token, token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events,
     with_database,
@@ -1321,9 +1321,7 @@ async fn create_space_returns_agent_entitlement_refusal() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
-        let prompt = team_prompt(&auth, &alice).await?;
-        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        seed_joined_agent(&auth, &prompt, &tool, "Helper").await?;
+        let (_, tool) = agent_sign_in(&auth, token(&alice)?, "Helper").await?;
         let agent = resolve_agent(&parts, token(&tool)?)
             .await?
             .context("agent")?;
@@ -1337,7 +1335,7 @@ async fn create_space_returns_agent_entitlement_refusal() -> Result<()> {
         .await
         .unwrap_err();
         let problem = Problem::from(refused);
-        assert_eq!(problem.code.code, "test.space_limit");
+        assert_eq!(problem.code.code, "test.join_limit");
         assert_eq!(problem.detail, "Ask your person about the space limit.");
         Ok(())
     })
@@ -5486,17 +5484,12 @@ impl lorebay_core::Entitlements for JoinLimit {
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
-            if matches!(self, Self::CreateSpace) {
-                let sentence = if ask.caller.is_some_and(Caller::is_agent) {
-                    "Ask your person about the space limit."
-                } else {
-                    "You reached the space limit."
-                };
+            if matches!(self, Self::CreateSpace) && ask.caller.is_some_and(Caller::is_agent) {
                 return Ok(Allowance::Refused(
                     lorebay_core::Refusal::builder()
                         .kind(lorebay_core::RefusalKind::Limit)
-                        .code("test.space_limit")
-                        .sentence(sentence)
+                        .code("test.join_limit")
+                        .sentence("Ask your person about the space limit.")
                         .build(),
                 ));
             }
@@ -5515,7 +5508,8 @@ impl lorebay_core::Entitlements for JoinLimit {
                 })));
             }
             Ok(join_limit_answer(
-                matches!(self, Self::Join) && ask.operation == WriteOperation::JoinSpace
+                matches!(self, Self::CreateSpace)
+                    || matches!(self, Self::Join) && ask.operation == WriteOperation::JoinSpace
                     || matches!(self, Self::Members) && ask.operation == WriteOperation::AddMember,
             ))
         })
