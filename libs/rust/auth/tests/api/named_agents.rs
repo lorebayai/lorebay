@@ -2701,7 +2701,7 @@ async fn session_start_and_claim_renewal_are_refused_when_held_join_was_withdraw
             .run_retrying_write(async |write| {
                 let reason = lorebay_core::HostReason {
                     code: "plan_ended",
-                    words: "Acme stopped asking for this OK.".into(),
+                    words: lorebay_messages::message!(messages, "plan-ended"),
                 };
                 lorebay_core::withdraw_host_request(write, &owner.tenant_id, request, reason).await
             })

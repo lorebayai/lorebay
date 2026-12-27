@@ -76,6 +76,7 @@ file-too-large = The file exceeds the store size limit
     .title = File refused
 file-version-deleted = The file version was deleted.
     .title = File refused
+file-version-not-kept = v{ $asked } isn't kept. You're reading v{ $current }, the current version.
 step-create-export = Confirm starting an export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-save-export = Confirm saving the export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 storage-keys-unavailable = Couldn't open this file. Try again in a moment.

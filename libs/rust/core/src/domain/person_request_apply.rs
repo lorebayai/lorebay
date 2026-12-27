@@ -176,6 +176,9 @@ fn record_approval(
             (vec![refs.clone()], metadata.clone()),
         );
     }
+    if relayed {
+        metadata.insert("recorded_for".into(), json!(caller.person_id()));
+    }
     if action == "change" {
         metadata.insert("before".into(), json!({"rule": before_rule}));
         metadata.insert("after".into(), json!({"rule": entry.rule}));
@@ -349,19 +352,19 @@ async fn finish_decision(
             decided.insert("reason".into(), json!(reason.as_str()));
         }
     }
+    let resolved_relay = relayed
+        && decline
+            .as_ref()
+            .is_some_and(|decline| resolved && decline.proposer.to_string() == caller.person_id());
+    if relayed && decline.is_some() && !resolved_relay {
+        decided.insert("recorded_for".into(), json!(caller.person_id()));
+    }
     if let Some(decline) = decline {
         let declined = (decided.clone(), decline);
         record_decline(write, caller, (operation, &parent), declined, resolved);
     }
     if resolved {
-        let mut metadata = request_event_metadata(&parent, REQUEST_RESOLVED, false);
-        metadata.extend(decided);
-        if relayed {
-            metadata.insert("recipients".into(), json!([caller.person_id()]));
-        }
-        let refs = object_refs("request", parent.id, Some(parent_space_id));
-        let kind = (vec![refs], metadata);
-        write.record_kind_metadata(operation, REQUEST_RESOLVED, &caller.tenant_id, kind);
+        record_resolved_decision(write, caller, &parent, decided, (operation, resolved_relay));
     }
     if let Some(agent_id) = parent.requester_agent_id {
         write.queue_arrival(
@@ -376,6 +379,29 @@ async fn finish_decision(
         );
     }
     Ok(result)
+}
+
+fn record_resolved_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    decided: BTreeMap<String, Value>,
+    (operation, relayed): (WriteOperation, bool),
+) {
+    let mut metadata = request_event_metadata(parent, REQUEST_RESOLVED, false);
+    metadata.extend(decided);
+    metadata.remove("recorded_for");
+    if relayed {
+        metadata.insert("recorded_for".into(), json!(caller.person_id()));
+    }
+    let mut refs = object_refs("request", parent.id, parent.space_id);
+    if let Some(record) = &mut refs.record {
+        record.key = parent
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
+    }
+    let kind = (vec![refs], metadata);
+    write.record_kind_metadata(operation, REQUEST_RESOLVED, &caller.tenant_id, kind);
 }
 
 /// The proposer hears of each decline, the one that closes the request too.

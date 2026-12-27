@@ -2707,6 +2707,10 @@ impl CallerPolicy for MarkPolicy {
         AllowAll.permissions(tx, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -2737,7 +2741,7 @@ impl CallerPolicy for MarkPolicy {
                 return Ok(Allowance::Refused(Refusal {
                     kind,
                     code: "test.mark_refused",
-                    sentence: "Mark refused.".into(),
+                    sentence: Message::verbatim("Mark refused."),
                     members: Default::default(),
                 }));
             }

@@ -292,6 +292,9 @@ async fn knowledge_history_gives_not_me_only_to_sam() {
     let history = versions(&server, &sam, key).await;
     assert_eq!(history[1]["not_me"]["state"], "voided");
     assert_eq!(history[1]["not_me"]["voided_by"]["name"], "alice");
+    assert!(history[1]["provenance"]["approved_by"].is_null());
+    assert_eq!(history[1]["taken_back"]["version"], 2);
+    assert_eq!(history[1]["taken_back"]["by"]["name"], "alice");
     assert_eq!(history[0]["taken_back"]["version"], 2);
     assert_eq!(history[0]["taken_back"]["by"]["name"], "alice");
 }
@@ -467,6 +470,56 @@ async fn not_me_knowledge_opens_reversing_proposal_when_later_version_followed()
     let original = read(&server, &sam, pending["id"].as_str().unwrap()).await;
     assert_eq!(original["state"], "resolved");
     assert_eq!(original["resolution"]["not_me"]["state"], "voided");
+}
+
+#[tokio::test]
+async fn not_me_knowledge_returns_preview_changed_when_later_version_arrives() {
+    let (server, sam, juno, _, pending) = setup_approval().await;
+    web_approval(&server, &juno, &pending).await;
+    let first = assert_problem(
+        take_back(&server, &sam, &pending, json!({"version":2})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    change_entry(
+        &server,
+        &sam,
+        pending["target"]["key"].as_str().unwrap(),
+        json!({"version":2,"summary":"A later summary"}),
+    )
+    .await;
+    let changed = assert_problem(
+        take_back(
+            &server,
+            &sam,
+            &pending,
+            json!({"version":2,"confirm":true,"preview":first["preview"]}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.preview_changed",
+    )
+    .await;
+    assert_eq!(
+        changed["preview"],
+        json!(["Keeps v3 of Harbor guide and opens a Proposal reversing v2's change"])
+    );
+    let original = read(&server, &sam, pending["id"].as_str().unwrap()).await;
+    assert_eq!(original["resolution"]["not_me"]["state"], "available");
+    let result = body(
+        take_back(
+            &server,
+            &sam,
+            &pending,
+            json!({"version":2,"confirm":true,"preview":changed["preview"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["entry"]["version"], 3);
+    assert_reversing_request(&result["request"]);
 }
 
 fn assert_reversing_request(request: &Value) {
@@ -709,6 +762,12 @@ async fn not_me_knowledge_restores_entry_removed_by_relayed_approval() {
             ["version"],
         2
     );
+    let key = removal["target"]["key"].as_str().unwrap();
+    let withdrawn = entry(&server, &sam, &format!("{key}?r=2")).await;
+    assert_eq!(withdrawn["kind"], "deletion");
+    assert!(withdrawn["provenance"]["approved_by"].is_null());
+    assert!(withdrawn["provenance"]["channel"].is_null());
+    assert_eq!(withdrawn["provenance"]["removed_by"]["name"], "alice");
 }
 
 /// Harbor's change, approved by Juno with Sam's words, with Harbor listening.

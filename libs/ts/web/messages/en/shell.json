@@ -1,4 +1,8 @@
 {
+  "agentPane": {
+    "back": "Back to My agents",
+    "close": "Close"
+  },
   "agent": {
     "forPerson": "\u2068{person}\u2069's \u2068{agent}\u2069"
   },

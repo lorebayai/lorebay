@@ -134,26 +134,13 @@ pub(super) fn request_name(request: &space_person_request::Model) -> Option<Stri
     Some(format!("\u{201c}{words}\u{201d}"))
 }
 
-/// Why a request was withdrawn, as a sentence's end; none where its asker withdrew it.
+/// Why a request was withdrawn; none where its asker withdrew it.
 pub(super) fn withdrawal_reason(
     request: &space_person_request::Model,
     catalogs: &lorebay_messages::Catalogs,
-    task_key: Option<&str>,
-) -> Option<String> {
-    let cause = request.cause.as_deref()?;
-    let reason = match StoredReason::request(request) {
-        Some(reason) => reason.message(catalogs).english(),
-        None if cause == "task_ended" => {
-            task_key.map_or_else(|| "task ended".to_owned(), |task| format!("{task} ended"))
-        }
-        None => cause.replace('_', " "),
-    };
-    let stop = if reason.ends_with(['.', '!', '?']) {
-        ""
-    } else {
-        "."
-    };
-    Some(format!("{reason}{stop}"))
+) -> Option<lorebay_messages::Message> {
+    request.cause.as_ref()?;
+    StoredReason::request(request).map(|reason| reason.message(catalogs))
 }
 
 pub(super) fn format_withdrawal(
@@ -175,9 +162,15 @@ pub(super) fn format_withdrawal(
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
-        let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
-        let reason = withdrawal_reason(request, &lookups.settings.catalogs, task_key.as_deref())?;
-        format!("{label} was withdrawn: {reason}")
+        let reason = withdrawal_reason(request, &lookups.settings.catalogs)
+            .map(|reason| reason.english())
+            .or_else(|| request.cause.as_ref().map(|cause| cause.replace('_', " ")))?;
+        let stop = if reason.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        format!("{label} was withdrawn: {reason}{stop}")
     };
     Some(
         ArrivalItem::builder()

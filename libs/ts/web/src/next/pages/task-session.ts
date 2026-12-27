@@ -719,6 +719,7 @@ const stateRefusals: ReadonlySet<string> = new Set([
 export function useTaskCancel(
   source: TaskSource,
   allowed: boolean,
+  readOnly: boolean,
   onAnswer: (canceled?: TaskDetail) => void,
 ) {
   const t = useTranslations();
@@ -737,11 +738,11 @@ export function useTaskCancel(
   );
   const pending = useRef(false);
   // An answer needs the dialog, even after the reader may no longer cancel.
-  const held = open && answer !== undefined;
+  const held = open && (answer !== undefined || readOnly);
   if (open && !allowed && !held) setOpen(false);
 
   async function onCancel(typed: string) {
-    if (pending.current) return;
+    if (readOnly || pending.current) return;
     pending.current = true;
     setAnswer({ pending: true });
     const reason = oneLine(typed);

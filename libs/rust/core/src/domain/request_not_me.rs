@@ -947,6 +947,18 @@ pub(super) async fn prepare_preview_not_me(
     })
 }
 
+pub(super) fn preview_matches(
+    offered: &[lorebay_messages::Locale],
+    lines: &[Message],
+    sent: &[String],
+) -> bool {
+    // A reader sends back the lines in the language they read them in.
+    offered.iter().any(|locale| {
+        let rendered: Option<Vec<_>> = lines.iter().map(|line| line.render(locale)).collect();
+        rendered.as_deref() == Some(sent)
+    })
+}
+
 pub(super) async fn finish_preview_not_me(
     write: &mut crate::Write<'_>,
     caller: &crate::Caller,
@@ -968,18 +980,19 @@ pub(super) async fn finish_preview_not_me(
         Some(alt)
     };
     let noun = decision_noun(&request.kind, Some(&relay.operation));
-    if input.confirm != Some(true) || input.preview.is_none() {
+    let Some(sent) = input
+        .preview
+        .as_deref()
+        .filter(|_| input.confirm == Some(true))
+    else {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
-    }
-    // A reader sends back the lines in the language they read them in.
-    let offered = write.handle().catalogs().offered();
-    let matches = |lines: &[Message]| {
-        offered.iter().any(|locale| {
-            let rendered: Option<Vec<_>> = lines.iter().map(|line| line.render(locale)).collect();
-            rendered == input.preview
-        })
     };
-    if !matches(&preview) && !with_id.as_deref().is_some_and(matches) {
+    let offered = write.handle().catalogs().offered();
+    if !preview_matches(offered, &preview, sent)
+        && !with_id
+            .as_deref()
+            .is_some_and(|alt| preview_matches(offered, alt, sent))
+    {
         return Err(PersonRequestError::PreviewChanged { noun, preview });
     }
     let words = relay_words(
@@ -1521,14 +1534,15 @@ pub(super) fn apply_offer_void_meta(
     {
         row.decided_at = Some(at.fixed_offset());
         if let Some(name) = holder_name {
-            row.reason = Some(
+            let reason = crate::StoredReason::coded(
+                "request_withdrawn.not_me",
                 message!(
                     messages,
-                    "core-offer-reason-not-me",
-                    name = Value::Text(name.to_owned())
-                )
-                .english(),
+                    "request-withdrawn-not-me",
+                    name = Value::Text(name.into())
+                ),
             );
+            crate::StoredReason::set_request(&reason, row);
         }
     }
 }
