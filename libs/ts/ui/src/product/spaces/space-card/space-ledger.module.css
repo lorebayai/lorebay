@@ -80,7 +80,7 @@
 }
 
 .loadingTakeaway {
-  inline-size: 70%;
+  inline-size: min(70%, 22rem);
   min-block-size: var(--space-lg);
 }
 
@@ -91,7 +91,7 @@
 }
 
 .loadingSummary {
-  inline-size: min(100%, 20rem);
+  inline-size: min(100%, 36rem);
 }
 
 .loadingControls,
