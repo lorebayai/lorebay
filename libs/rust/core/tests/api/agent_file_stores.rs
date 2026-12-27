@@ -1752,7 +1752,7 @@ async fn person_file_cannot_supply_a_result_passage() {
         let error = resolve_result_passages(
             (&fixture.state, &store.streams),
             &fixture.agent,
-            WriteOperation::AppendCheckpoint,
+            WriteOperation::AddCheckpoint,
             target(&task),
             &mut result,
         )
@@ -1794,7 +1794,7 @@ async fn person_report_refuses_a_name_taken_during_publication() {
         let added = report_as(store, &fixture.state, (&person, SPACE), &retry, 4)
             .await
             .unwrap();
-        assert_eq!(added.file.file_name.as_deref(), Some("notes-2.txt"));
+        assert_eq!(added.agent_file.file_name.as_deref(), Some("notes-2.txt"));
         let read = fixture.read(&task).await;
         assert!(read.files.iter().any(|file| {
             file.id == published.file_id && file.version == Some(1) && file.agent_id.is_some()
