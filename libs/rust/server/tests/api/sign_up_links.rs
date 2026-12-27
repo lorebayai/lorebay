@@ -539,3 +539,36 @@ async fn open_sign_up_timeout_keeps_the_username_and_email_allowance() {
     answer(server.confirm(&second), StatusCode::CREATED).await;
     server.close().await;
 }
+
+#[tokio::test]
+async fn replaces_works_after_daily_email_limit_is_reached() {
+    let server = SignUpServer::start(|config| {
+        config.sign_in.advanced.links.emails_per_address_per_day = Some(1);
+        config.identity.sign_up = SignUpMode::Open;
+    })
+    .await;
+    answer(
+        server.signup(EMAIL, "other-person", json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    server.mail(1).await;
+    let limited = answer(
+        server.signup(EMAIL, "alice", json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(server.mail.messages().len(), 1);
+    answer(
+        server.signup(
+            "corrected@example.com",
+            "alice",
+            json!({"replaces":limited["sign_up"]}),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let confirmation = code(&server.mail(2).await);
+    answer(server.confirm(&confirmation), StatusCode::CREATED).await;
+    server.close().await;
+}

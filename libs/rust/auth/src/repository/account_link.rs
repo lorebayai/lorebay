@@ -78,10 +78,13 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
     }
 
     pub async fn take(&self, model: &Model, now: DateTimeWithTimeZone) -> Result<bool, DbErr> {
+        let Some(code_hash) = model.code_hash.as_deref() else {
+            return Ok(false);
+        };
         Ok(Entity::delete_many()
             .filter(Column::AccountId.eq(model.account_id))
             .filter(Column::Purpose.eq(&model.purpose))
-            .filter(Column::CodeHash.eq(&model.code_hash))
+            .filter(Column::CodeHash.eq(code_hash))
             .filter(Column::ExpiresAt.gt(now))
             .exec(self.connection)
             .await?

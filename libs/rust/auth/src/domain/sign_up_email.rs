@@ -194,7 +194,17 @@ async fn open_in(
         .identity
         .hash_key
         .keyed_hash(sign_up_discard::RECEIPT_LABEL, input.receipt);
-    let email = issue(state, tx, &account, Some(hash), reservations).await?;
+    let email = issue(state, tx, &account, Some(hash.clone()), reservations).await?;
+    if email.is_none() {
+        account_link::save_receipt_in(
+            tx,
+            account.id,
+            hash,
+            now.to_utc() + state.settings.links.confirm,
+            now.to_utc(),
+        )
+        .await?;
+    }
     Ok(created.with_value(email))
 }
 

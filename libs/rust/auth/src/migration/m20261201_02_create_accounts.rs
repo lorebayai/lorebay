@@ -690,7 +690,7 @@ async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), Db
                 .table(AccountLink::Table)
                 .col(uuid(AccountLink::AccountId))
                 .col(text(AccountLink::Purpose))
-                .col(text_uniq(AccountLink::CodeHash))
+                .col(text_null(AccountLink::CodeHash))
                 .col(text_null(AccountLink::SignUpHash))
                 .col(timestamp_with_time_zone(AccountLink::ExpiresAt))
                 .col(timestamp_with_time_zone(AccountLink::CreatedAt))
@@ -711,6 +711,20 @@ async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), Db
                         .is_null()
                         .or(Expr::col(AccountLink::Purpose).eq("sign_up")),
                 ))
+                .check((
+                    "account_link_code_or_receipt_check",
+                    Expr::col(AccountLink::CodeHash).is_not_null().or(Expr::col(
+                        AccountLink::Purpose,
+                    )
+                    .eq("sign_up")
+                    .and(Expr::col(AccountLink::SignUpHash).is_not_null())),
+                ))
+                .index(
+                    Index::create()
+                        .name("account_link_code_hash_key")
+                        .col(AccountLink::CodeHash)
+                        .unique(),
+                )
                 .index(
                     Index::create()
                         .name("account_link_sign_up_hash_key")

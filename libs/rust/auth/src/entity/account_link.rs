@@ -9,8 +9,8 @@ pub struct Model {
     pub account_id: Uuid,
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub purpose: String,
-    #[sea_orm(column_type = "Text", unique)]
-    pub code_hash: String,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub code_hash: Option<String>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub sign_up_hash: Option<String>,
     pub expires_at: DateTimeWithTimeZone,

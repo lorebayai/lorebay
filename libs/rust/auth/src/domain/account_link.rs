@@ -67,9 +67,11 @@ pub(crate) async fn issue_in(
         .replace(account_link::Model {
             account_id: input.account.id,
             purpose: input.purpose.into(),
-            code_hash: input
-                .hash_key
-                .keyed_hash(label(input.purpose), code.expose()),
+            code_hash: Some(
+                input
+                    .hash_key
+                    .keyed_hash(label(input.purpose), code.expose()),
+            ),
             sign_up_hash: input.sign_up_hash,
             expires_at: input.expires_at.fixed_offset(),
             created_at: input.now.fixed_offset(),
@@ -117,6 +119,26 @@ pub(crate) async fn take_in(
         return Ok(None);
     }
     Ok(links.take(&link, now.fixed_offset()).await?.then_some(link))
+}
+
+pub(crate) async fn save_receipt_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    sign_up_hash: String,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    AccountLinkRepository { connection: tx }
+        .replace(account_link::Model {
+            account_id,
+            purpose: SIGN_UP.into(),
+            code_hash: None,
+            sign_up_hash: Some(sign_up_hash),
+            expires_at: expires_at.fixed_offset(),
+            created_at: now.fixed_offset(),
+            updated_at: now.fixed_offset(),
+        })
+        .await
 }
 
 pub(crate) async fn end_in(
