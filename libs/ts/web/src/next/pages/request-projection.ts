@@ -30,12 +30,8 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import {
-  activityTime,
-  ifNoAnswerBy,
-  knowledgeBatchOutcome,
-  verbForRequest,
-} from "./inbox-projection";
+import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
+import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
 
 const minute = 60_000;
 
@@ -507,6 +503,7 @@ export function projectFocusedRequest(
     reader?: string;
     task?: { key: string; title: string };
     knowledge?: DecisionReview | { detail: string };
+    knowledgeEntries?: Request["knowledgeEntries"];
   },
 ): FocusedRequestModel {
   const createdMs = Date.parse(req.created_at);
@@ -755,6 +752,7 @@ export function projectFocusedRequest(
     targetRequestId: key,
     review,
     reviewError,
+    ...(ctx.knowledgeEntries ? { knowledgeEntries: ctx.knowledgeEntries } : {}),
   };
 
   const readOnlyHint =

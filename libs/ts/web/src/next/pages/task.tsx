@@ -23,7 +23,12 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { Messages, withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
-import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
+import {
+  hasProposalEntryLink,
+  readKnowledgeBatch,
+  readKnowledgeEntryLinks,
+  withKnowledgeEntryLinks,
+} from "./knowledge-batch";
 import { withUnlisted } from "./knowledge-unlisted";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -230,6 +235,17 @@ async function readTaskPage(
   ) {
     notFound();
   }
+  const resolvedBatchHasLink =
+    focusedRaw != null &&
+    knowledgeProposal &&
+    focusedRaw.proposals.length >= 2 &&
+    (focusedRaw.status === "resolved" ||
+      focusedRaw.status === "approved" ||
+      focusedRaw.status === "rejected") &&
+    hasProposalEntryLink(focusedRaw.words);
+  const knowledgeEntries = resolvedBatchHasLink
+    ? await readKnowledgeEntryLinks(page.namespace, page.space, page.navigation)
+    : undefined;
   const now = Date.now();
   const focusedRequest =
     focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
@@ -243,6 +259,7 @@ async function readTaskPage(
           reader: page.namespace.person_id,
           task: { key: task.key, title: task.title },
           ...(knowledge !== undefined ? { knowledge } : {}),
+          ...(knowledgeEntries ? { knowledgeEntries } : {}),
         })
       : undefined;
   const verdictNotMe =

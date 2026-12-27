@@ -557,7 +557,7 @@ export function RequestDetail({
         <>
           {why}
           <strong>{outcome.message}</strong>
-          <ul className={css.knowledgeDecisions}>
+          <ul className={css.knowledgeDecisions} role="list">
             {outcome.knowledgeDecisions.map(
               ({ id, words, actor, reason, difference }) => {
                 const handled = request.removedKnowledge?.some(
@@ -568,14 +568,21 @@ export function RequestDetail({
                     ? textChange(difference)
                     : { spacing: [], body: undefined };
                 const notes =
-                  !handled && difference && !body && !spacing.length
-                    ? difference.filter((line) => !markedRevision(line).marked)
+                  !handled && difference
+                    ? difference
+                        .filter((line) => !markedRevision(line).marked)
+                        .map((line) => markedRevision(line).after)
                     : [];
                 return (
                   <li key={id} dir="auto">
                     <span>
                       <DotValues leads values={[words, actor, reason]} />
                     </span>
+                    {notes.map((line, index) => (
+                      <p key={index} className={css.subdued} dir="auto">
+                        {line}
+                      </p>
+                    ))}
                     {body && (
                       <DiffView
                         path=""
@@ -589,11 +596,6 @@ export function RequestDetail({
                       />
                     )}
                     {spacing.map((line, index) => (
-                      <p key={index} className={css.subdued} dir="auto">
-                        {line}
-                      </p>
-                    ))}
-                    {notes.map((line, index) => (
                       <p key={index} className={css.subdued} dir="auto">
                         {line}
                       </p>

@@ -14,6 +14,7 @@ import {
   type SpaceStanding,
 } from "../../server/knowledge-own-change";
 import { namesOf, whoseChange } from "../../server/knowledge-review";
+import { proposalDifference } from "../../views/spaces/requests/knowledge-batch-receipt";
 
 function reviewState(
   status: KnowledgeProposalItem["status"],
@@ -35,11 +36,7 @@ function reviewState(
   }
 }
 
-/**
- * Adds the changes that the open proposals list leaves out for this reader,
- * including Rule changes and changes already decided while the request is open.
- * The request still holds each one whole, and none comes with a decision.
- */
+/** Adds the changes the open proposals list leaves out for this reader: Rule changes and those already decided. The reader can decide none of them here. */
 export async function withUnlisted(
   namespace: string,
   space: SpaceStanding & { slug: string },
@@ -100,15 +97,7 @@ export async function withUnlisted(
             live,
           );
           const content = live?.content ?? "";
-          const words = asked.find(({ id }) => id === item.id);
-          const difference =
-            words && "difference" in words && Array.isArray(words.difference)
-              ? words.difference
-              : words &&
-                  "change" in words &&
-                  Array.isArray(words.change.difference)
-                ? words.change.difference
-                : [];
+          const difference = proposalDifference(row.words, item.id) ?? [];
           const forPerson = {
             id:
               request.asker.kind === "agent"
