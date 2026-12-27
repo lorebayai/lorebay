@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow, bail};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, FreshCaller, FreshClaim, FreshWrite, PersonAccount};
-use lorebay_core::FreshAction;
+use lorebay_core::{FreshAction, remove_person};
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyKey, ListenerKind, RecordedOutcome, RouteCall,
 };
@@ -15,10 +15,85 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, TestDatabase, auth_json, auth_request_inner, auth_request_on_listener,
     auth_request_with_headers, cli_sign_in, create_browser_session, past_org_id,
-    pending_device_code, response_json, token, with_database,
+    pending_device_code, person_id_in, response_json, token, with_database,
 };
 use super::profile_sessions::org_free_account;
 use super::tokens::run_cleanup;
+
+#[tokio::test]
+async fn device_requests_apply_same_code_checks() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "team").await?;
+        let (mut auth, _) = harness.apply_org(org, "team", &["alice", "bob"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        let caller = fresh_caller(&auth, token(&cli)?, true).await?;
+        auth.settings.cli_code_sign_in_within = Duration::from_secs(600);
+        let bob = create_browser_session(&auth, "bob").await?;
+        harness
+            .clock
+            .set(harness.clock.now() + Duration::from_secs(601));
+        let challenge = refused(&auth, &caller, &fresh_write()?).await?;
+        let step = start_step(&auth, token(&cli)?, &challenge, StatusCode::OK).await?;
+        let (_, device) = step_paths(&step)?;
+        let unknown = "/me/device-requests/AAAA-AAAA";
+        for path in [device.as_str(), unknown] {
+            let refusal = get_step(&auth, path, token(&bob)?, StatusCode::FORBIDDEN).await?;
+            assert_eq!(refusal["code"], "session.fresh_sign_in_required");
+            let refusal = auth_json(
+                &auth,
+                (Method::POST, path),
+                json!({"decision":"confirm"}),
+                Some(token(&bob)?),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await?;
+            assert_eq!(refusal["code"], "validation.failed");
+        }
+        let bob_person = person_id_in(&harness, org, "bob").await?.to_string();
+        auth.library
+            .run_write(async |write| remove_person(write, &org.to_string(), &bob_person).await)
+            .await?;
+        let bob = create_browser_session(&auth, "bob").await?;
+        check_code_misses(&auth, token(&bob)?, [&device, unknown]).await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn check_code_misses(auth: &AuthState, token: &str, paths: [&str; 2]) -> Result<()> {
+    for path in paths {
+        let refusal = get_step(auth, path, token, StatusCode::NOT_FOUND).await?;
+        assert_eq!(refusal["code"], "not_found.generic");
+        let refusal = auth_json(
+            auth,
+            (Method::POST, path),
+            json!({"decision":"confirm"}),
+            Some(token),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(refusal["code"], "not_found.generic");
+    }
+    for index in 4..10 {
+        get_step(auth, paths[index % 2], token, StatusCode::NOT_FOUND).await?;
+    }
+    for path in paths {
+        for method in [Method::GET, Method::POST] {
+            let refusal = auth_json(
+                auth,
+                (method, path),
+                json!({"decision":"confirm"}),
+                Some(token),
+                StatusCode::TOO_MANY_REQUESTS,
+            )
+            .await?;
+            assert_eq!(refusal["code"], "sign_in.locked");
+        }
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn claim_fresh_write_runs_refused_action_once_when_window_is_zero() -> Result<()> {
@@ -89,7 +164,6 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         let cli = cli_sign_in(&auth, "alice").await?;
         let other = cli_sign_in(&auth, "alice").await?;
         let alice = create_browser_session(&auth, "alice").await?;
-        let bob = create_browser_session(&auth, "bob").await?;
         let alice = token(&alice)?;
         let bearer = token(&cli)?;
         let caller = fresh_caller(&auth, bearer, true).await?;
@@ -107,8 +181,6 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
             .context("missing step lifetime")?;
         assert!(interval > 0 && interval < expires_in);
         let (poll, device) = step_paths(&step)?;
-        let denied = get_step(&auth, &device, token(&bob)?, StatusCode::NOT_FOUND).await?;
-        assert_eq!(denied["code"], "not_found.generic");
         let details = get_step(&auth, &device, alice, StatusCode::OK).await?;
         let code = details["user_code"].as_str().context("missing code")?;
         let question = format!(

@@ -211,7 +211,7 @@ export function useJoinControl({
       ) {
         const tool = req.tool;
         onReceipt((currentT) =>
-          currentT("web.agents.joinControl.notConnected", {
+          currentT("web.connectAi.control.notConnected", {
             tool: joinToolLabel(tool, currentT),
           }),
         );
@@ -267,11 +267,11 @@ export function useJoinControl({
     else panelReq.clear();
   }
 
-  const readError = t("web.agents.joinControl.readError", {
+  const readError = t("web.connectAi.control.readError", {
     brand: t("brand"),
   });
-  const gettingMessage = t("web.agents.connectStatus.gettingMessage");
-  const tryAgain = t("web.agents.connectStatus.tryAgain");
+  const gettingMessage = t("web.connectAi.status.gettingMessage");
+  const tryAgain = t("web.connectAi.status.tryAgain");
 
   const cardSpace = memberSpaces.find(({ id }) => id === cardSpaceId);
   const cardConnectedTool = liveToolsOf(cardReq.answer?.data)[0] ?? null;

@@ -1,5 +1,7 @@
+import type { DirectorySpace } from "@lorebay/ui/space-card";
 import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
+import { headers } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import {
@@ -33,7 +35,7 @@ import {
   routePath,
   type RouteId,
 } from "../../routes";
-import { requestAddress, webAddress } from "../../server/address";
+import { isPageRead, requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
@@ -72,8 +74,11 @@ import {
   noticeWayBack,
 } from "./notice-namespace";
 import { isDeletedVersion } from "../handlers/file-content";
+import { DocumentRedirect } from "./document-redirect";
 import { FileNoticeClient } from "./file-notice-client";
+import { JoinSpaceClient } from "./join-space-client";
 import { Messages } from "../messages";
+import { directorySpace } from "./namespace-projection";
 import {
   readRuleStepUp,
   normalRequestHref,
@@ -102,6 +107,8 @@ type Found = Omit<Notice, "back"> & {
   within?: { namespace: string; space?: { slug: string; name: string } };
   /** The space has moved from the address the open tab holds. */
   moved?: boolean;
+  join?: { namespace: string; space: DirectorySpace };
+  switchNamespace?: string;
 };
 
 function fileNotice(
@@ -331,19 +338,65 @@ const shortLinks = {
   suggestion_link: "suggestion",
 } as const;
 
+const shortLinkLetters: Partial<
+  Record<keyof typeof shortLinks, "r" | "g" | "t" | "k" | "f" | "s" | "c">
+> = {
+  request_link: "r",
+  goal_link: "g",
+  consent_link: "c",
+  task_link: "t",
+  space_link: "s",
+  knowledge_link: "k",
+  file_link: "f",
+};
+
+const joinOfferLinks = new Set<keyof typeof shortLinks>([
+  "request_link",
+  "task_link",
+  "knowledge_link",
+  "file_link",
+]);
+
 async function shortNotice(
   id: keyof typeof shortLinks,
   token: string,
   query: URLSearchParams,
+  frame: LinkNoticeViewProps["frame"],
 ): Promise<Found> {
-  const namespace = await pageNamespace();
+  const [namespace, released] = await Promise.all([
+    pageNamespace(),
+    readReleasedSurfaces(),
+  ]);
+  const canJoin =
+    joinOfferLinks.has(id) &&
+    (isReleased("namespace_page", released) ||
+      isReleased("space_pages", released));
   const link = await call(getLink, {
     namespace: namespace.id,
     token,
     v: id === "file_link" ? noticeFileVersion(query) : numberParam(query, "v"),
     r: numberParam(query, "r"),
     compare: query.get("compare") ?? undefined,
+    expect: shortLinkLetters[id],
+    offer_join: canJoin ? true : undefined,
   });
+  if (link.kind === "space" && link.join_offer && joinOfferLinks.has(id)) {
+    if (frame === "shell" && link.namespace.id !== namespace.id) {
+      return { switchNamespace: link.namespace.id };
+    }
+    const record = await readSpaceAddress(
+      link.namespace.id,
+      link.space.id,
+      true,
+    );
+    if (!("joinable" in record)) notFound();
+    return {
+      join: {
+        namespace: link.namespace.id,
+        space: directorySpace(record, 0, ""),
+      },
+    };
+  }
   if (link.kind !== shortLinks[id]) notFound();
   if (link.kind === "step_up_hand_off" || link.kind === "consent_hand_off")
     return {};
@@ -366,9 +419,11 @@ async function shortNotice(
     link.kind === "file" ||
     link.kind === "knowledge"
   ) {
-    return redirectWithPageQuery(host.bases.web, link.address, query);
+    return redirectWithPageQuery(host.bases.web, link.address, query, [
+      "namespace",
+    ]);
   }
-  if (link.kind === "space") {
+  if (link.kind === "space" && !link.join_offer) {
     const space = await readSpaceAddress(
       scope.namespace,
       link.space.id,
@@ -376,6 +431,7 @@ async function shortNotice(
     );
     return spaceNotice(addressScope.namespace, space);
   }
+  if (link.kind === "space") notFound();
   const space = await readSpace(scope.namespace, scope.space);
   const t = await getTranslations();
   const within = {
@@ -447,10 +503,16 @@ async function resolveNotice(
   query: URLSearchParams,
   leadRequired: boolean,
   current?: PageNamespace,
+  frame: LinkNoticeViewProps["frame"] = "shell",
 ): Promise<Found> {
   const { namespace, space, token } = match.params;
   if (token && Object.hasOwn(shortLinks, match.id))
-    return shortNotice(match.id as keyof typeof shortLinks, token, query);
+    return shortNotice(
+      match.id as keyof typeof shortLinks,
+      token,
+      query,
+      frame,
+    );
 
   if (!namespace || !space) return {};
 
@@ -676,17 +738,31 @@ export default async function LinkNoticePage() {
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
     const requestQuery =
       match.id === "namespace" ? parsed.searchParams.get("request") : null;
-    const { moved = false, ...found }: Found =
-      namespace && requestQuery
-        ? await requestNotice(namespace, undefined, requestQuery)
-        : namespace && (match.id === "namespace" || match.id === "home")
-          ? namespaceNotice(namespace)
-          : await resolveNotice(
-              match,
-              parsed.searchParams,
-              access.kind === "open" && audience === "space_lead",
-              namespace,
-            );
+    const {
+      moved = false,
+      join,
+      switchNamespace,
+      ...found
+    }: Found = namespace && requestQuery
+      ? await requestNotice(namespace, undefined, requestQuery)
+      : namespace && (match.id === "namespace" || match.id === "home")
+        ? namespaceNotice(namespace)
+        : await resolveNotice(
+            match,
+            parsed.searchParams,
+            access.kind === "open" && audience === "space_lead",
+            namespace,
+            frame,
+          );
+    if (switchNamespace) {
+      const target = new URL(parsed.pathname + parsed.search, host.bases.web);
+      target.searchParams.set("namespace", switchNamespace);
+      if (!isPageRead(await headers())) redirect(target.href);
+      return { kind: "switch_namespace" as const, href: target.href };
+    }
+    if (join) {
+      return { kind: "join" as const, viewerId: viewer.userId, join };
+    }
     const notice = await finishNotice(found, full.pathname);
     return {
       kind: "notice" as const,
@@ -757,6 +833,37 @@ export default async function LinkNoticePage() {
           />
         </Messages>
       </StandaloneNoticeClient>
+    );
+  }
+  if (page.value.kind === "switch_namespace") {
+    return <DocumentRedirect href={page.value.href} />;
+  }
+  if (page.value.kind === "join") {
+    const { viewerId, join } = page.value;
+    const offer = (
+      <Messages areas={["spaces", "ui.files"]}>
+        {frame === "shell" && (
+          <DrawnNamespace id={join.namespace} address={address} />
+        )}
+        <JoinSpaceClient
+          namespace={join.namespace}
+          space={join.space}
+          linked
+          frame={frame}
+          reload={frame === "shell"}
+        />
+      </Messages>
+    );
+    return frame === "standalone" ? (
+      <StandaloneNoticeClient
+        webBase={host.bases.web}
+        reader={viewerId}
+        returnPath={address}
+      >
+        {offer}
+      </StandaloneNoticeClient>
+    ) : (
+      offer
     );
   }
   const { viewerId, namespace, notice, moved } = page.value;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { SignInProvider } from "../../../blocks/auth/oauth-buttons";
 import { SettingsRow } from "../../../patterns/settings-row";
 import { Button } from "../../../primitives/button";
@@ -17,6 +17,7 @@ import {
 import { Spinner } from "../../../primitives/spinner";
 import {
   createToaster,
+  LongToastDuration,
   Toast,
   ToastRegion,
   ToastTitle,
@@ -159,7 +160,10 @@ export function SignInMethods({
   const t = useTranslations();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [changing, setChanging] = useState<SignInMethodChange | null>(null);
-  const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  const longToastDuration = useContext(LongToastDuration);
+  const [toaster] = useState(() =>
+    createToaster({ duration: longToastDuration }),
+  );
   const choices = { methods, providers };
   const latest = useRef({ ...choices, onReauthenticate, onChange });
   const operation = useRef<Operation | null>(null);

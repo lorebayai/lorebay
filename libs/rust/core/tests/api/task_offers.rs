@@ -7,8 +7,8 @@ use lorebay_core::{
     NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask, PersonRequestContent,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RelaySignIn, RelayVendor,
     RequestAnswer, RequestWords, SpaceRole, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskReason, TaskSettings, TaskState, add_checkpoint, add_space_member, answer_request,
-    ask_question, claim_task, delete_task, finish_task, not_me_request, offer_task,
+    TaskOffering, TaskReason, TaskSettings, TaskState, add_checkpoint, add_space_member,
+    answer_request, ask_question, claim_task, delete_task, finish_task, not_me_request, offer_task,
     read_person_request, read_task_by_id, remove_agent, submit_person_request, take_over_task,
 };
 use lorebay_types::Secret;
@@ -99,7 +99,7 @@ fn clock_state(fixture: &Fixture) -> (Arc<StepClock>, LibraryState) {
 
 #[tokio::test]
 async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
-    with_sqlite(async |fixture, _| {
+    let run = async |fixture: &Fixture| {
         fixture.space().await;
         let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
         let sam_agent = fixture.agent_named(&sam, "Sam worker").await;
@@ -115,6 +115,7 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
         assert_eq!(unread_task.details.target.unwrap().title, task.key);
         let after_offer = read_task(&fixture.state, &sam, &task).await;
         assert_eq!(after_offer.task.state, TaskState::Planned);
+        assert_eq!(after_offer.offering, Some(TaskOffering::ByHand));
         assert!(after_offer.task.holder.is_none());
         assert!(!after_offer.offer.as_ref().unwrap().expect_full().taken);
         assert_eq!(
@@ -157,18 +158,26 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
             .unwrap();
         assert_eq!(claimed.task.state, TaskState::Working);
         assert!(claimed.offer.is_none());
-    })
-    .await;
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
 }
 
 #[tokio::test]
 async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
-    with_sqlite(async |fixture, _| {
+    let run = async |fixture: &Fixture| {
         fixture.space().await;
         let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
         let (clock, state) = clock_state(fixture);
         let other_agent = fixture.agent_named(&fixture.person, "Second agent").await;
         let task = new_task(&state, &fixture.agent, "Draft").await;
+        let overdue = new_task(&state, &other_agent, "Overdue draft").await;
+
+        assert_eq!(
+            read_task(&state, &fixture.person, &task).await.offering,
+            Some(TaskOffering::ByAgent)
+        );
+        assert_eq!(read_task(&state, &sam, &task).await.offering, None);
 
         let by_other_agent = state
             .run_write(async |w| {
@@ -201,13 +210,40 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
         assert_eq!(before_lapse.code(), "task.not_holder");
 
         clock.advance(15);
+        assert_eq!(
+            read_task(&state, &fixture.person, &task).await.offering,
+            Some(TaskOffering::ByHand)
+        );
         offer_as(&state, &fixture.person, &task, &sam_id).await;
         assert_eq!(
             read_task(&state, &fixture.person, &task).await.task.state,
             TaskState::Planned
         );
-    })
-    .await;
+
+        clock.advance(86_400);
+        assert_offer_grace_ended(&state, &fixture.person, &overdue, &sam_id).await;
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
+}
+
+async fn assert_offer_grace_ended(
+    state: &LibraryState,
+    sponsor: &Caller,
+    task: &CreatedTask,
+    recipient: &str,
+) {
+    let read = read_task(state, sponsor, task).await;
+    assert_eq!(read.task.state, TaskState::Working);
+    assert!(read.task.claim.unwrap().lapsed);
+    assert_eq!(read.offering, None);
+    let after_grace = state
+        .run_write(async |w| {
+            offer_task(w, sponsor, SPACE, offer_input(task, recipient, None)).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(after_grace.code(), "task.state_invalid");
 }
 
 async fn answer_option(state: &LibraryState, caller: &Caller, request_id: &str, option: String) {

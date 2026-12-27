@@ -5,6 +5,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
+import { getConfig } from "../../server/config";
 import { coreRoles } from "../../server/core-roles";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability } from "../../server/frame-counts";
@@ -30,8 +31,6 @@ import {
 } from "../../server/people-data";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
-
-const membersPageSize = 20;
 
 export async function MembersPageView({
   routeId,
@@ -76,6 +75,7 @@ export async function MembersPageView({
     const canReadRegistry =
       canManageAgents && isReleased("agent_registry", released);
 
+    const membersPageSize = getConfig().lists.rows;
     const [roster, agentsBySponsor] = await Promise.all([
       listMembers
         ? readHostMembersPage(
