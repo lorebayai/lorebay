@@ -5,9 +5,9 @@ use lorebay_messages::english_clock;
 use uuid::Uuid;
 
 use super::super::{Chapter, OutlineRead, TaskOutlineChapterState, TaskOutlineContent as Content};
-use super::fit::{ChapterItem, Section, WaitingMeta, WholeChapter};
+use super::fit::{ChapterItem, OUTLINE_TEXT_MAX_CHARS, Section, WaitingMeta, WholeChapter};
 use super::marked::Marked;
-use super::{LoadedOutline, TextQuery};
+use super::{LoadedOutline, Records, TextQuery};
 use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::format_count;
 use crate::domain::person_request_list::RequestWords;
@@ -942,6 +942,41 @@ fn format_check_outcome(
     Marked::from(format!("- {key} (v{ver}) outcome: {verdict} by "))
         .then(by)
         .then(format!(" · {evidence}{note} · {}", format_utc_time(o.at)))
+}
+
+pub(super) fn pre_start_text(
+    task_line: Marked,
+    records: &Records,
+    agents: AgentForms<'_>,
+    newest: bool,
+) -> String {
+    let mut files: Vec<_> = records
+        .values()
+        .filter_map(|content| match content {
+            Content::File(file) if file.file.added_by.is_some() => Some(file.as_ref()),
+            _ => None,
+        })
+        .collect();
+    if files.is_empty() {
+        return task_line.written();
+    }
+    if newest {
+        files.reverse();
+    }
+    let heading = Marked::from("\nFiles and links:");
+    let omitted = Marked::from("More files are listed on the task.");
+    let mut used = task_line.chars() + heading.chars() + omitted.chars() + 2;
+    let mut lines = vec![task_line, heading];
+    for file in files {
+        let line = format_file_line(file, agents);
+        used += line.chars() + 1;
+        if used > OUTLINE_TEXT_MAX_CHARS {
+            lines.push(omitted);
+            break;
+        }
+        lines.push(line);
+    }
+    Marked::join(lines, "\n").written()
 }
 
 fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {

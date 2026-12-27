@@ -117,6 +117,7 @@ pub(super) enum TaskAction {
     Change,
     Claim,
     CompleteAgentFile,
+    CompletePersonFile,
     Decline,
     Delete,
     DeleteAgentFile,
@@ -314,7 +315,11 @@ async fn share_person_filing_role(
 }
 
 fn person_filing(caller: &Caller, action: TaskAction) -> bool {
-    !caller.is_agent() && matches!(action, TaskAction::AddFile | TaskAction::File)
+    !caller.is_agent()
+        && matches!(
+            action,
+            TaskAction::AddFile | TaskAction::CompletePersonFile | TaskAction::File
+        )
 }
 
 async fn lock_task_with_goals(
@@ -590,6 +595,7 @@ fn space_writer_can_act(action: TaskAction) -> bool {
         action,
         TaskAction::Accept
             | TaskAction::AddFile
+            | TaskAction::CompletePersonFile
             | TaskAction::Decline
             | TaskAction::Return
             | TaskAction::Verify
@@ -942,6 +948,7 @@ async fn lock_task(
     let lock = match action {
         TaskAction::AddFile
         | TaskAction::Change
+        | TaskAction::CompletePersonFile
         | TaskAction::File
         | TaskAction::PlanChild
         | TaskAction::Review => LockType::NoKeyUpdate,

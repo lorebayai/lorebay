@@ -313,6 +313,9 @@ impl OutlineRead<'_> {
             delta.check_visibility(&records)?;
             changed_chapters.extend(records.keys().map(|key| key.0));
         }
+        if chapters.is_empty() {
+            records.retain(|_, content| !matches!(content, TaskOutlineContent::File(_)));
+        }
         let mut headings = headings(
             chapters.into_iter().filter(|chapter| {
                 self.chapter

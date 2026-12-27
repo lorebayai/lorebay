@@ -115,8 +115,8 @@ async fn upload_file_refuses_viewer() {
 }
 
 #[tokio::test]
-async fn upload_file_keeps_person_file_out_of_task_result() {
-    let (server, owner, agent) = setup().await;
+async fn upload_file_replays_completed_person_store_after_task_failed() {
+    let (server, _, agent) = setup().await;
     let session = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
     let task = create(&server, &agent, SPACE, "Reference notes").await;
     let path = person_task_upload_path(&server, &task).await;
@@ -129,7 +129,7 @@ async fn upload_file_keeps_person_file_out_of_task_result() {
     .await;
     assert_eq!(upload.status(), StatusCode::CREATED);
     let file = upload.json::<Value>().await.unwrap();
-    let done = request(
+    let ended = request(
         &server,
         &agent,
         Method::POST,
@@ -138,13 +138,25 @@ async fn upload_file_keeps_person_file_out_of_task_result() {
             namespace_space_path(SPACE),
             task["key"].as_str().unwrap()
         ),
-        json!({"state":"done","result":{"headline":"Finished"}}),
+        json!({"state":"failed","reason":"Reference work paused"}),
     )
     .await;
-    assert_eq!(done.status(), StatusCode::OK);
-    let finished = read(&server, &owner, task["key"].as_str().unwrap()).await;
-    assert_eq!(finished["files"][0]["id"], file["id"]);
-    assert_eq!(finished["result"]["deliverables"], json!([]));
+    assert_eq!(ended.status(), StatusCode::OK);
+    let path = format!(
+        "/v1/namespaces/{}/spaces/{}/files/{}/upload?store={}&sent=4",
+        server.team_id().await,
+        server.space_id(),
+        file["id"].as_str().unwrap(),
+        file["store_id"].as_str().unwrap()
+    );
+    let replay = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert_eq!(replay.json::<Value>().await.unwrap(), file);
     server.stop().await;
 }
 

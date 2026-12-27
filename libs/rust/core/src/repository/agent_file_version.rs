@@ -274,6 +274,24 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn promote_person_task_drafts(
+        &self,
+        (tenant, space, task): (Uuid, Uuid, Uuid),
+    ) -> Result<(), DbErr> {
+        let drafts = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.eq(task))
+            .filter(Column::AgentId.is_null())
+            .filter(live_drafts())
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?;
+        self.promote_task_drafts_to_final(task, &drafts).await
+    }
+
     pub async fn latest_live_version(&self, file: Uuid) -> Result<Option<(Uuid, i64)>, DbErr> {
         live_file_versions(file)
             .select_only()

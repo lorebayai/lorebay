@@ -95,6 +95,8 @@ pub enum AgentFileError {
     StoreEnded,
     #[error("{}", self.message().english())]
     StoreIncomplete { received: u64 },
+    #[error("{}", self.message().english())]
+    StoreNameTaken,
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{error}")]
@@ -179,7 +181,8 @@ pub struct AgentFile {
     pub completed_at: i64,
 }
 
-#[derive(Clone, Debug, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Serialize, TypedBuilder, utoipa::ToSchema)]
+#[builder(field_defaults(setter(into)))]
 pub struct FileAdder {
     pub id: String,
     pub name: String,
@@ -388,6 +391,7 @@ impl AgentFileError {
             Self::Storage(_) => "server.internal",
             Self::StoreEnded => "file.store_ended",
             Self::StoreIncomplete { .. } => "file.store_incomplete",
+            Self::StoreNameTaken => "file.store_name_taken",
             Self::VersionDeleted { .. } => "file.version_deleted",
             Self::NotFound => "agent_file.not_found",
             Self::NotUploaded => "agent_file.not_uploaded",
@@ -427,6 +431,7 @@ impl AgentFileError {
             }
             Self::StoreEnded => message!(messages, "file-store-ended"),
             Self::StoreIncomplete { .. } => message!(messages, "file-store-incomplete"),
+            Self::StoreNameTaken => message!(messages, "file-store-name-taken"),
             Self::Tenant(error) => error.message(),
             Self::Text { error, .. } => error.message(),
             Self::VersionDeleted { tombstone } => tombstone.clone(),
@@ -633,6 +638,8 @@ pub(super) async fn record_file_work(
     Ok(title)
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct RegisteredFile {
     pub file: agent_file::Model,
     pub version: version::Model,
@@ -697,12 +704,12 @@ pub(super) async fn insert_registration(
         &caller.tenant_id,
         vec![agent_file_refs(&file)],
     );
-    Ok(RegisteredFile {
-        file,
-        version,
-        task: (encode_task_id(task.random_id), task.title),
-        removed: sanitizer.into_removals(),
-    })
+    Ok(RegisteredFile::builder()
+        .file(file)
+        .version(version)
+        .task((encode_task_id(task.random_id), task.title))
+        .removed(sanitizer.into_removals())
+        .build())
 }
 
 async fn registration_task(
@@ -898,7 +905,7 @@ pub(super) fn file_adder(
         .get(&id)
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing file author name".into()))?;
-    Ok(FileAdder { id, name })
+    Ok(FileAdder::builder().id(id).name(name).build())
 }
 
 pub(crate) fn file_display_name(model: &agent_file::Model) -> String {

@@ -569,7 +569,7 @@ pub async fn complete_agent_file(
         caller,
         report.at.as_ref(),
         report.store,
-        true,
+        StoreCheck::Complete,
     )
     .await?;
     report_ready(
@@ -590,7 +590,15 @@ pub async fn complete_agent_file(
         .await;
     }
     check_file_report((write.state(), write.handle()), &task, caller).await?;
+    check_report_name(&parent, &row)?;
     publish_prepared_file(write, caller, (task, parent, row), reported_at, content).await
+}
+
+fn check_report_name(parent: &file::Model, row: &version::Model) -> Result<(), AgentFileError> {
+    if row.agent_id.is_none() && parent.latest_version.is_some() {
+        return Err(AgentFileError::StoreNameTaken);
+    }
+    Ok(())
 }
 
 async fn publish_prepared_file(
@@ -611,8 +619,10 @@ async fn publish_prepared_file(
             reported_at.max(wire_time(task.last_activity_at)),
             FileVersionState::Draft,
         )
-    } else {
+    } else if task.state == "done" {
         (reported_at, FileVersionState::Final)
+    } else {
+        (reported_at, FileVersionState::Draft)
     };
     let id = row.id;
     let size = received(&row)?;
@@ -1915,11 +1925,12 @@ async fn read_report_store(
                     caller,
                     report.at.as_ref(),
                     report.store,
-                    false,
+                    StoreCheck::Report,
                 )
                 .await?;
                 if row.completed_at.is_none() && row.refused_at.is_none() {
                     check_file_report((state, handle), &task, caller).await?;
+                    check_report_name(&parent, &row)?;
                 }
                 Ok::<_, AgentFileError>((parent, row))
             },
@@ -1944,7 +1955,7 @@ async fn read_store(
                     caller,
                     at.as_ref(),
                     store,
-                    false,
+                    StoreCheck::Part,
                 )
                 .await
             },
@@ -1983,8 +1994,16 @@ async fn begin_part(
             store_target(Some(at), store),
         )
         .await??;
-    let (task, _, row) = checked_store(write.access(), caller, Some(at), store, false).await?;
+    let (task, _, row) =
+        checked_store(write.access(), caller, Some(at), store, StoreCheck::Part).await?;
     Ok((task, row))
+}
+
+#[derive(Clone, Copy)]
+enum StoreCheck {
+    Complete,
+    Part,
+    Report,
 }
 
 async fn checked_store(
@@ -1992,13 +2011,16 @@ async fn checked_store(
     caller: &Caller,
     at: Option<&FileAt<'_>>,
     store: &str,
-    completing: bool,
+    check: StoreCheck,
 ) -> Result<(space_task::Model, file::Model, version::Model), AgentFileError> {
     let action = if caller.is_agent() {
         caller.agent()?;
         TaskAction::CompleteAgentFile
     } else {
-        TaskAction::AddFile
+        match check {
+            StoreCheck::Part => TaskAction::AddFile,
+            StoreCheck::Complete | StoreCheck::Report => TaskAction::CompletePersonFile,
+        }
     };
     let handle = access.handle();
     let tx = handle.transaction();
@@ -2033,7 +2055,13 @@ async fn checked_store(
         None => unknown_file(error.into()),
     })?;
     check_store_owner(caller, &candidate)?;
-    let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
+    let (parent, row) = lock_store(
+        handle,
+        parent,
+        candidate,
+        matches!(check, StoreCheck::Complete),
+    )
+    .await?;
     check_scopes(tx, &row).await?;
     if let OperationAccess::Read(_) = access {
         preflight_store_hold(handle, &row).await?;
@@ -2443,7 +2471,7 @@ async fn end_scan_refusal(
                 caller,
                 report.at.as_ref(),
                 report.store,
-                false,
+                StoreCheck::Part,
             )
             .await?;
             if row.completed_at.is_some() || row.refused_at.is_some() {
@@ -2496,8 +2524,14 @@ async fn end_oversized(
                     store_target(Some(&part.at), part.store),
                 )
                 .await??;
-            let (_, _, row) =
-                checked_store(write.access(), caller, Some(&part.at), part.store, false).await?;
+            let (_, _, row) = checked_store(
+                write.access(),
+                caller,
+                Some(&part.at),
+                part.store,
+                StoreCheck::Part,
+            )
+            .await?;
             if row.completed_at.is_some() || row.refused_at.is_some() {
                 write.finish_without_record();
                 return Ok::<_, AgentFileError>(row);

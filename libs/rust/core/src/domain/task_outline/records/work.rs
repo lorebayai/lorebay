@@ -56,7 +56,11 @@ impl OutlineRead<'_> {
             self.file_records(records, header, files, versions).await?;
         }
 
-        self.result_records(records, header, extras, &allowed).await
+        if !records.chapters.is_empty() {
+            self.result_records(records, header, extras, &allowed)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn result_records(

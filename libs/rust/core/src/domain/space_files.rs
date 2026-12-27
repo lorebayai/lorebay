@@ -681,9 +681,8 @@ async fn list_file_page(
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
     let identity = authorized.identity(handle).await?;
     let space = authorized.space.id.to_string();
-    let repository = AgentFileRepository::builder()
-        .connection(handle.transaction())
-        .build();
+    let tx = handle.transaction();
+    let repository = AgentFileRepository::builder().connection(tx).build();
     let mut tasks = repository
         .space_file_tasks(SpaceFileListRequest {
             space: &space,
@@ -703,24 +702,17 @@ async fn list_file_page(
         .files_in_tasks(&space, read.filters, &ids)
         .await?;
     let task_rows: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
-        .connection(handle.transaction())
+        .connection(tx)
         .build()
         .by_ids(&ids)
         .await?
         .into_iter()
         .map(|task| (task.id, task))
         .collect();
-    let names =
-        agent_names_for_caller(handle.transaction(), &[authorized.space.id], caller).await?;
-    let versions = FileVisibility::load(handle.transaction(), &files).await?;
-    let people = file_person_names(
-        handle.transaction(),
-        &caller.tenant_id,
-        &files,
-        versions.rows(),
-    )
-    .await?;
-    let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
+    let names = agent_names_for_caller(tx, &[authorized.space.id], caller).await?;
+    let versions = FileVisibility::load(tx, &files).await?;
+    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
+    let turned_down = TurnedDown::load(tx, &files).await?;
     let mut items = Vec::with_capacity(tasks.len());
     for (id, _) in tasks {
         let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
