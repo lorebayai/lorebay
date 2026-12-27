@@ -4,6 +4,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type {
   ManagementMode,
@@ -158,6 +159,8 @@ interface InboxContentProps {
   receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
   notes?: Readonly<Record<string, string | undefined>>;
   takenBack?: string;
+  /** Why a row's answer, its Undo or its Undo of Not me is cut off. */
+  heldNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   alsoDecide?: readonly Request[];
   chatHints?: Readonly<Record<string, string | undefined>>;
   management?: Readonly<

@@ -201,6 +201,7 @@ export function RequestDetail({
     (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
   const approval = request.kind === "Approval" && !stepUp;
+  const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
@@ -282,7 +283,7 @@ export function RequestDetail({
         back={back}
         afterActions={
           <>
-            {recovery}
+            {recovered}
             {afterActions}
             {!resolved && chatHint && (
               <div className={css.chat}>
@@ -500,7 +501,7 @@ export function RequestDetail({
       footer={
         recovery ? (
           <>
-            {recovery}
+            {recovered}
             {footer}
           </>
         ) : (

@@ -369,6 +369,7 @@ export function TaskLiveClient({
     },
     clock.timeZone,
     reader,
+    snapshot?.status === "ready" ? snapshot : undefined,
   );
 
   const links = useMemo(() => {
@@ -566,7 +567,12 @@ export function TaskLiveClient({
         taskKey={detail.key}
         taskHref={links.task}
         device={phone ? "phone" : "desktop"}
-        availability={offline ? "read-only" : "ready"}
+        // A card that holds an answer or says why it can't keeps its Undo and words.
+        availability={
+          offline && !answerRecord && !decision.answerNote
+            ? "read-only"
+            : "ready"
+        }
         decisionOpen={sheet === request.id}
         onDecisionOpenChange={(next) => {
           setSheet(next ? request.id : undefined);
@@ -574,6 +580,7 @@ export function TaskLiveClient({
         navigate={navigate}
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
+        answerNote={decision.answerNote}
         requestPager={
           position >= 0 && own.length > 1
             ? {

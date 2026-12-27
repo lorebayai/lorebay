@@ -39,6 +39,7 @@ import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { OfferControls } from "./offer-dialog";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
@@ -339,6 +340,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   filing?: TaskFiling;
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
+  /** Why the answer or its Undo is cut off; "unknown" holds the options back. */
+  answerNote?: WriteOutcome;
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
@@ -1442,6 +1445,7 @@ export function useTask(
     ask,
     decisionAsk,
     answerRecord,
+    answerNote: props.answerNote,
     stepUp: stepUp && !!approvalStepUp && focusKey === focusIdentity,
     approvalStepUp,
     canAcceptFocusedPayment,

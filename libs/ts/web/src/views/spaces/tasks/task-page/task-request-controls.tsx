@@ -178,10 +178,11 @@ export function TaskQuestionControls({
             : undefined
         }
       />
+      <OutcomeLine outcome={view.answerNote} />
       <div className={css.questionOptions}>
         <div
           ref={options}
-          inert={Boolean(answer) || busy}
+          inert={Boolean(answer) || busy || view.answerNote?.kind === "unknown"}
           data-resolved={Boolean(answer) || undefined}
         >
           <AnswerOptions
@@ -235,7 +236,8 @@ export function TaskQuestionControls({
               verb={t("web.tasks.taskPage.answeredVerb")}
               detail={answer.words}
               until={answer.due}
-              paused={busy}
+              // The count runs on while a cut-off Undo waits for the network.
+              paused={busy && !view.answerNote}
               undoRef={undoRef}
               onUndo={() => {
                 if (busy) return;

@@ -5,6 +5,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { QueueRow } from "@lorebay/ui/queue-row";
+import { OutcomeLine as WriteLine } from "@lorebay/ui/outcome-line";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { useState, type ReactNode, type RefObject } from "react";
@@ -248,6 +249,7 @@ export function InboxRecord({
     );
 
   const error = detailId && view.errors?.[detailId];
+  const heldNote = detailId ? view.heldNotes?.[detailId] : undefined;
   if (!current)
     return (
       activity && (
@@ -261,13 +263,18 @@ export function InboxRecord({
           readAction={readAction}
           navigation={navigation}
           receipt={
-            (retry || receipt || error || Boolean(writeRetries?.length)) && (
+            (retry ||
+              receipt ||
+              error ||
+              heldNote ||
+              Boolean(writeRetries?.length)) && (
               <>
                 {error && (
                   <Notice tone="danger" role="alert">
                     {error}
                   </Notice>
                 )}
+                <WriteLine outcome={heldNote} />
                 {focusRetry}
                 <FailedWrites
                   retries={writeRetries}
@@ -551,8 +558,9 @@ export function InboxRecord({
         phone={phone}
         offline={view.offline}
         recovery={
-          (knowledgeRefusal || Boolean(writeRetries?.length)) && (
+          (heldNote || knowledgeRefusal || Boolean(writeRetries?.length)) && (
             <>
+              <WriteLine outcome={heldNote} />
               {knowledgeRefusal && (
                 <Notice tone="danger" role="alert">
                   {knowledgeRefusal}
@@ -627,7 +635,9 @@ export function InboxRecord({
         isDecisionAllowed={editorAllowed}
         editorKeys={editorKeys}
         actionsSuspended={
-          suspended || writeRetries?.some((retry) => retry.sending)
+          suspended ||
+          heldNote?.kind === "unknown" ||
+          writeRetries?.some((retry) => retry.sending)
         }
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={
