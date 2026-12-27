@@ -24,6 +24,7 @@ import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
+import { ProvenanceLine } from "@lorebay/ui/provenance-line";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -58,6 +59,7 @@ import {
   type RecordComments,
 } from "../../comments/comments-panel";
 import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
+import { useNotMeMessages } from "../../requests/take-back-dialog";
 import { knowledgeLinks } from "../library/model";
 import { knowledgeReceipt, knowledgeReceiptValues } from "./receipt";
 import css from "./focused-review.module.css";
@@ -91,6 +93,7 @@ import {
   type ReviewEntryIntent,
   type ReviewEdits,
   type ReviewOpening,
+  type StartReviewNotMe,
 } from "./review-model";
 import {
   RuleConfirmation,
@@ -100,6 +103,59 @@ import {
 } from "./rule-confirmation";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
+
+function ApprovalRelay({
+  relay,
+  phone,
+  startNotMe,
+}: {
+  relay: NonNullable<Proposal["approvalRelay"]>;
+  phone: boolean;
+  startNotMe?: StartReviewNotMe;
+}) {
+  const words = useNotMeMessages();
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const target = relay.notMe;
+  return (
+    <div className={css.outcomes}>
+      <ProvenanceLine
+        segments={[
+          { kind: "channel", text: relay.channel },
+          ...(relay.quote
+            ? [
+                {
+                  kind: "text" as const,
+                  text: words.said(relay.sponsor, relay.quote),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {target && startNotMe && (
+        <div className={css.outcome}>
+          <Button
+            data-confirm="review-not-me"
+            size={phone ? "touch" : "sm"}
+            variant="ghost"
+            aria-disabled={pending}
+            onClick={async () => {
+              if (pending) return;
+              setPending(true);
+              setFailure(await startNotMe(target));
+              setPending(false);
+            }}
+          >
+            {words.notMe}
+          </Button>
+          <OutcomeLine
+            outcome={failure ? { kind: "failed", message: failure } : undefined}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function ChangeRowLabel({
   change,
@@ -134,6 +190,7 @@ export function FocusedReview({
   onDecision,
   onApproveAll,
   onTakeBack,
+  onNotMe,
   onEntry,
   onBack,
   backHref,
@@ -158,6 +215,7 @@ export function FocusedReview({
   onDecision: (id: string, decision: Decision) => void;
   onApproveAll: (decisions: Decisions) => void;
   onTakeBack?: TakeBackChange;
+  onNotMe?: StartReviewNotMe;
   onEntry?: (id: string, intent?: ReviewEntryIntent) => void;
   onBack?: () => void;
   backHref?: string;
@@ -1270,6 +1328,17 @@ export function FocusedReview({
       <q>{proposal.rationale}</q>
     </p>
   ) : null;
+  const relay = proposal.approvalRelay && (
+    <ApprovalRelay
+      key={viewStateKey(
+        proposal.approvalRelay.notMe?.entryId,
+        proposal.approvalRelay.notMe?.version,
+      )}
+      relay={proposal.approvalRelay}
+      phone={phone}
+      startNotMe={onNotMe}
+    />
+  );
   const why = proposal.rationale || undefined;
   const header = (
     <header className={css.requestHead}>
@@ -1282,6 +1351,7 @@ export function FocusedReview({
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
       {secondLine(single ? first : undefined)}
+      {relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}
@@ -1530,6 +1600,7 @@ export function FocusedReview({
           </Heading>
           {reviewComplete && <p>{title}</p>}
           {secondLine(phoneChange)}
+          {relay}
           {notices}
           {outcome && <OutcomeLine outcome={outcome} />}
           {reviewComplete && commentsLauncher}

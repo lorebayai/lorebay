@@ -12,6 +12,12 @@ import css from "./take-back-dialog.module.css";
 export function useNotMeMessages() {
   const t = useTranslations();
   return {
+    notMe: t("web.requests.notMe.notMe"),
+    said: (name: string, quote: string) =>
+      t("web.requests.notMe.said", {
+        name: `\u2068${name}\u2069`,
+        quote: `\u2068${quote}\u2069`,
+      }),
     previewChanged: t("web.requests.notMe.previewChanged"),
     unavailable: t("web.requests.notMe.unavailable", { brand: t("brand") }),
   };

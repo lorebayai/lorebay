@@ -19,6 +19,7 @@ import {
   type SpaceRequestDetail,
 } from "../api/knowledge";
 import { initials } from "../views/people/members/model";
+import { channelWords } from "../views/spaces/requests/goal-outcome";
 import {
   deriveFolderName,
   folderPathLabel,
@@ -256,6 +257,26 @@ function mapDecision(
           },
         }
       : {}),
+  };
+}
+
+function approvalRelay(
+  t: Translate,
+  resolution: SpaceRequestDetail["resolution"],
+): ReviewProposal["approvalRelay"] {
+  if (resolution?.decision !== "approve_knowledge" || !resolution.relay)
+    return undefined;
+  const target = resolution.not_me;
+  return {
+    channel: channelWords(t, resolution),
+    sponsor: resolution.relay.sponsor.name,
+    quote: resolution.relay.quote,
+    notMe:
+      target?.state === "available" &&
+      target.operation === "not_me_knowledge" &&
+      target.version !== undefined
+        ? { entryId: target.entry.id, version: target.version }
+        : undefined,
   };
 }
 
@@ -851,6 +872,7 @@ export async function readKnowledgeReviewData({
         ? { adminDecides: true }
         : {}),
       changes,
+      approvalRelay: approvalRelay(t, req.resolution),
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
     };
