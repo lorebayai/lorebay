@@ -36,7 +36,14 @@ pub(super) async fn run(
         } => {
             let (space, file, linked) = locate(store, space.as_deref(), &file).await?;
             records::merge_version(linked, Some(version))?;
-            delete(&space, &file, (version, reason), (mode, yes)).await
+            delete(
+                &space,
+                &file,
+                (version, reason),
+                (mode, yes),
+                store.agent.is_some(),
+            )
+            .await
         }
         AgentFileCommand::Download {
             space,
@@ -619,15 +626,32 @@ async fn delete(
     file: &str,
     (version, reason): (i64, String),
     (mode, yes): (OutputMode, bool),
+    agent: bool,
 ) -> Result<Outcome> {
     let path = space.path(&[FILES, file, "versions", &version.to_string()])?;
     let http = Http::new()?;
+    if agent {
+        let body = http
+            .authorized(
+                &space.session,
+                Method::DELETE,
+                &path,
+                Some(&json!({"reason": reason})),
+            )
+            .await?;
+        return Ok(file_output(body));
+    }
     let body = json!({"reason": reason, "confirm": false});
     match http
         .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
         .await
     {
-        Ok(body) => return Ok(file_output(body)),
+        Ok(_) => {
+            return Err(Failure::local(
+                CLI_CONNECTION,
+                "The server did not return a confirmation preview.",
+            ));
+        }
         Err(Failure::Server { body, .. })
             if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
         {

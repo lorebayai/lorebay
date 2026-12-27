@@ -794,7 +794,24 @@ async fn file_delete_prints_preview_and_tombstone() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("pins"));
     assert_eq!(body(&output)["tombstone_code"], "file_gone.deleted");
     let key = task["files"][1]["key"].as_str().unwrap();
+    proxy.requests.lock().await.clear();
     assert_agent_delete_waits(server, &space, &agent, key).await;
+    let requests = proxy.requests.lock().await;
+    let deletes: Vec<_> = requests
+        .iter()
+        .filter(|request| {
+            request["path"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("DELETE ")
+        })
+        .collect();
+    assert_eq!(deletes.len(), 1);
+    assert!(!deletes[0]["key"].as_str().unwrap().is_empty());
+    assert_eq!(
+        serde_json::from_str::<Value>(deletes[0]["body"].as_str().unwrap()).unwrap(),
+        json!({"reason":"Outdated"})
+    );
 }
 
 async fn assert_agent_delete_waits(server: &Server, space: &str, agent: &Value, key: &str) {
@@ -895,4 +912,48 @@ async fn open_link_file_refuses_version() {
         let refused = server.run(&["open", &versioned, "--json"]).await;
         assert_json_error(&refused, 4, "not_found.generic");
     }
+}
+
+#[tokio::test]
+async fn file_delete_refuses_success_without_preview() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("Report writer").await;
+    let task =
+        task_with_agent_files(server, &space, &agent, "Release report", "Report ready").await;
+    let file = &task["files"][0];
+    proxy.fault.store(
+        crate::network::FILE_DELETE_WITHOUT_PREVIEW,
+        Ordering::SeqCst,
+    );
+    let output = server
+        .run(&[
+            "file",
+            "delete",
+            file["key"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--version",
+            "1",
+            "--reason",
+            "Outdated",
+            "--yes",
+            "--json",
+        ])
+        .await;
+    assert_json_error(&output, 8, "cli.connection");
+    let shown = server
+        .run(&[
+            "file",
+            "show",
+            file["key"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["version"], 1);
 }

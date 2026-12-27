@@ -203,6 +203,7 @@ async fn agent_delete_file_raises_approval() {
     let (server, owner, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Reviewed deletion").await;
     let file = store(&server, &agent, &task, "Report").await;
+    assert_agent_confirm_refused(&server, &agent, &file).await;
     let asked = delete(&server, &agent, &file, 1, json!({"reason":"Outdated"})).await;
     assert_eq!(asked.status(), StatusCode::ACCEPTED);
     let asked = asked.json::<Value>().await.unwrap();
@@ -437,4 +438,22 @@ async fn demoted_lead_cannot_replay_file_deletion() {
     assert_eq!(tombstone["tombstone_values"]["by"], "bob");
     assert_eq!(tombstone["tombstone_values"]["reason"], "Outdated");
     server.stop().await;
+}
+
+async fn assert_agent_confirm_refused(server: &Server, agent: &Value, file: &Value) {
+    for confirm in [false, true] {
+        assert_problem(
+            delete(
+                server,
+                agent,
+                file,
+                1,
+                json!({"reason":"Outdated", "confirm":confirm}),
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
 }

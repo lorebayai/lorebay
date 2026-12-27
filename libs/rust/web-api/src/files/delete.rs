@@ -40,7 +40,7 @@ pub(crate) struct DeleteVersionRequest {
     #[serde(default)]
     reason: String,
     #[serde(default)]
-    confirm: bool,
+    confirm: Option<bool>,
 }
 
 #[utoipa::path(delete, path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}", operation_id = "delete_file_version",
@@ -69,15 +69,16 @@ pub(crate) async fn delete<S: WebApiState>(
     )
     .await?;
     if caller.is_agent() {
+        let mut arguments = json!({"file": file, "version": path.version, "reason": body.reason});
+        if let Some(confirm) = body.confirm {
+            arguments["confirm"] = json!(confirm);
+        }
         return ask_for_member_change(
             &state,
             &caller,
             ("DELETE", &space, key, ROUTE),
             Vec::new(),
-            (
-                "delete_file",
-                json!({"file": file, "version": path.version, "reason": body.reason}),
-            ),
+            ("delete_file", arguments),
         )
         .await;
     }
@@ -128,7 +129,7 @@ async fn delete_as_person<S: WebApiState>(
             FileVersionDeletion {
                 version: path.version,
                 reason: body.reason.clone(),
-                confirm: body.confirm,
+                confirm: body.confirm.unwrap_or_default(),
             },
         )
         .await?;

@@ -540,6 +540,7 @@ pub(super) const HOLD_SIGN_IN_END: u8 = 76;
 pub(super) const LOSE_COMMENT_ADD: u8 = 77;
 pub(super) const SPACE_LESS_REQUEST: u8 = 78;
 pub(super) const REFUSE_NAMESPACE_READ: u8 = 79;
+pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -742,6 +743,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
         .or_else(|| write_outcome_response(&state, &headers))
         .or_else(|| request_fault_response(&state, &headers, refresh))
         .or_else(|| profile_email_response(&state, &headers, &body))
+        .or_else(|| file_delete_without_preview(&state, &headers))
     {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
@@ -2056,4 +2058,16 @@ async fn agent_list_omits_count_when_fallback_total_request_fails() {
     let stdout = String::from_utf8_lossy(&failed.stdout);
     assert!(stdout.contains("Beta") && !stdout.contains("shown."));
     assert!(String::from_utf8_lossy(&failed.stderr).starts_with("Next page: "));
+}
+
+fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !headers.starts_with("DELETE ")
+        || !headers.contains("/files/")
+        || !headers.contains("/versions/")
+        || !take_fault(&state.fault, FILE_DELETE_WITHOUT_PREVIEW)
+    {
+        return None;
+    }
+    let body = json!({"outcome":"done"}).to_string();
+    Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
