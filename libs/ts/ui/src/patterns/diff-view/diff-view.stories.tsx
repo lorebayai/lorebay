@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import { Tag } from "../../primitives/tag";
 import { Card } from "../../primitives/card";
 import {
@@ -10,7 +11,9 @@ import { PlainTextDiff } from "./plain-text-diff";
 import {
   capsEdits,
   discountsEdit,
+  longChanges,
   policyEdit,
+  reviewAddresses,
   worstAgent,
   worstEdit,
   worstName,
@@ -266,3 +269,98 @@ export const RightToLeftPhone = {
   tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 } satisfies Story;
+
+function reviewBody(before: string, after: string): Story {
+  return {
+    args: {
+      notice: undefined,
+      changes: [
+        { byline: meta.args.changes[0].byline, body: { before, after } },
+      ],
+    },
+  };
+}
+
+const handbook = (address: string) => `[Refund handbook](${address})`;
+
+export const AddressOnly: Story = {
+  ...reviewBody(handbook(reviewAddresses.old), handbook(reviewAddresses.next)),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getAllByText("Refund handbook")).toHaveLength(1);
+    await expect(
+      canvasElement.querySelector('del bdi[dir="ltr"]'),
+    ).toHaveTextContent(reviewAddresses.old);
+    await expect(
+      canvasElement.querySelector('ins bdi[dir="ltr"]'),
+    ).toHaveTextContent(reviewAddresses.next);
+  },
+};
+
+export const NewLink: Story = {
+  ...reviewBody(
+    "Ask a lead.",
+    `Ask a lead and check ${handbook(reviewAddresses.next)}.`,
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(reviewAddresses.next)).toBeVisible();
+    await expect(
+      canvas.queryByRole("link", { name: reviewAddresses.next }),
+    ).toBeNull();
+  },
+};
+
+export const ImageAddress: Story = {
+  ...reviewBody("", `![Refund approval flow](${reviewAddresses.image})`),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(reviewAddresses.image)).toBeVisible();
+  },
+};
+
+const source = "<!-- Finance reviews this at month end. -->";
+export const MarkdownSource: Story = {
+  ...reviewBody("", source),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(source, { exact: false })).toBeVisible();
+    await expect(canvas.queryByText("No changes")).toBeNull();
+  },
+};
+
+export const LongAddressPhone: Story = {
+  ...reviewBody(handbook(reviewAddresses.old), handbook(reviewAddresses.long)),
+  globals: Phone.globals,
+};
+
+export const RightToLeftAddress: Story = {
+  ...reviewBody(
+    `راجع ${handbook(reviewAddresses.old)}.`,
+    `راجع ${handbook(reviewAddresses.rtl)}.`,
+  ),
+  globals: { direction: "rtl" },
+  play: async ({ canvasElement }) => {
+    await expect(
+      canvasElement.querySelector('ins bdi[dir="ltr"]'),
+    ).toHaveTextContent("[U+202E]");
+  },
+};
+
+export const LongChanges: Story = {
+  ...reviewBody(longChanges.before, longChanges.after),
+  play: async ({ canvas, canvasElement }) => {
+    const code = canvas.getByRole("region", {
+      name: "Code block",
+    }).firstElementChild;
+    await expect(code && getComputedStyle(code).whiteSpace).toBe("pre-wrap");
+    await expect(canvas.getAllByRole("table").at(-1)).toBeVisible();
+    const card = canvasElement.querySelector("[data-prose]");
+    for (const node of card?.querySelectorAll("*") ?? []) {
+      await expect(node.getBoundingClientRect().width).toBeLessThanOrEqual(
+        (card?.getBoundingClientRect().width ?? 0) + 1,
+      );
+    }
+  },
+};
+
+export const LongChangesPhone: Story = {
+  ...LongChanges,
+  globals: Phone.globals,
+};

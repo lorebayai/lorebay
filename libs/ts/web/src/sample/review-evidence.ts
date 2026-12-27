@@ -253,6 +253,11 @@ function ordinaryChange(
   };
 }
 
+const oldRefundGuide =
+  "[Refund handbook](https://partners.rowanfield.example/handbook/returns)";
+const refundGuide =
+  "[Refund handbook](https://partners.rowanfield.example/handbook/refunds)";
+
 const severalChanges: Review<"knowledge"> = {
   kind: "knowledge",
   proposals: [
@@ -272,13 +277,13 @@ const severalChanges: Review<"knowledge"> = {
       },
       {
         difference: [
-          "(120 words unchanged)\n\nRefunds start [-when finance approves them-]{+on the day the customer cancels+}. (46 words unchanged)",
+          `Refunds start [-when finance approves them-]{+on the day the customer cancels+}.\n\nSee [-${oldRefundGuide}-]{+${refundGuide}+} for the steps.`,
         ],
         entry: {
           path: "pricing/refunds",
           name: "Refunds",
           summary: "When a refund starts and who approves it.",
-          body: "Refunds start on the day the customer cancels.",
+          body: `Refunds start on the day the customer cancels.\n\nSee ${refundGuide} for the steps.`,
           rule: false,
           files: [],
         },

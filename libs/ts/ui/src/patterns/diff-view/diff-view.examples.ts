@@ -56,3 +56,47 @@ export const worstEdit = {
   before: `## ${longHeading}\n\n${orders}\n\nPartner orders listed at ${longUrl} go to Dana first.`,
   after: `## ${longHeading}, and who signs each refund off\n\n${orders}\n\nPartner orders listed at ${longUrl}?sort=oldest go to Dana first, then to ${email}.`,
 };
+
+const handbook = "https://partners.rowanfield.example/handbook";
+export const reviewAddresses = {
+  old: `${handbook}/returns`,
+  next: `${handbook}/refunds`,
+  image: `${handbook}/refund-flow.png`,
+  long: `${longUrl}/${encodeURIComponent(longHeading)}?owner=${email}`,
+  rtl: `${handbook}/مراجعة\u202E.pdf`,
+};
+
+const columns = [
+  "Partner",
+  "Country",
+  "Carrier",
+  "Cutoff",
+  "Pending",
+  "Currency",
+  "Lead",
+  "Notes",
+];
+const refundRow = [
+  "Northwind Industries Holdings International",
+  "Poland",
+  "DHL Express",
+  "Dec 14",
+  "Yes",
+  "EUR",
+  worstName,
+  longHeading,
+];
+const tableRow = (values: readonly string[]) => `| ${values.join(" | ")} |`;
+const refundTable = [
+  tableRow(columns),
+  tableRow(columns.map(() => "---")),
+  tableRow(refundRow),
+].join("\n");
+const longLine =
+  `    refund-record --support-note="${longHeading} / ${longHeading} / ${longHeading}" --owner=${email}`
+    .slice(0, 299)
+    .padEnd(299, " ") + "1";
+export const longChanges = {
+  before: `\`\`\`\n${longLine}\n\`\`\`\n\n${refundTable}`,
+  after: `\`\`\`\n${longLine.slice(0, -1)}2\n\`\`\`\n\n${refundTable.replace("Dec 14", "Dec 18")}`,
+};
