@@ -798,7 +798,9 @@ function KnowledgeWorkspace({
           ? t("web.library.client.review")
           : t("web.library.client.seeYourChange"),
         href: changeHref,
-        open: () => leaveWithConfirm(changeHref),
+        open: () => {
+          leaveWithConfirm(changeHref);
+        },
       }
     : undefined;
 

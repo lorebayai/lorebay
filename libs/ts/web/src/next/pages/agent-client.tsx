@@ -144,7 +144,9 @@ export default function AgentClient({
   useLayoutEffect(() => {
     if (layout !== "panel") return;
     setPanelName(detail.name);
-    return () => setPanelName();
+    return () => {
+      setPanelName();
+    };
   }, [detail.name, layout, setPanelName]);
   const frameContext = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);
