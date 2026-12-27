@@ -13,8 +13,9 @@ use lorebay_core::{
     PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
     WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
     approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
-    control_wait, decline_request, decline_request_in_namespace, offer_task, read_person_request,
-    read_person_request_by_id, read_person_request_in_namespace, resent_approval_words, write_once,
+    check_archive_asker, control_wait, decline_request, decline_request_in_namespace, offer_task,
+    read_person_request, read_person_request_by_id, read_person_request_in_namespace,
+    resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_messages::{Message, message};
@@ -943,6 +944,12 @@ async fn prepare_action<S: WebApiState>(
     }
     let action = Action::parse(operation, body.clone())?;
     action.validate(caller)?;
+    // Before the space is resolved, whose refusal would not say that only an Owner archives.
+    if let (Action::AskControl(input), ActionTarget::Space { space, .. }) = (&action, &target)
+        && input.operation == "archive_space"
+    {
+        check_archive_asker(state.library(), caller, space).await?;
+    }
     let asking = matches!(
         operation,
         WriteOperation::AskQuestion | WriteOperation::AskApproval

@@ -18,6 +18,7 @@ async fn change_space_raises_approval_when_agent_calls_it() {
     let space = namespace_space_path("team");
     let rotate = format!("{space}/rotate-join-code");
     let leave = format!("{space}/leave");
+    let archive = format!("{space}/archive");
     let members = format!("{space}/members");
     let bob = format!("{members}/bob");
     set_role(&server, &owner, &bob, "owner").await;
@@ -49,6 +50,11 @@ async fn change_space_raises_approval_when_agent_calls_it() {
             json!({"member":"bob"}),
         ),
         ("leave_space", (Method::POST, &leave, json!({})), json!({})),
+        (
+            "archive_space",
+            (Method::POST, &archive, json!({"confirm":true})),
+            json!({}),
+        ),
     ] {
         let key = Uuid::now_v7().to_string();
         let call_as_agent = || send(&server, &agent, (method.clone(), path, &key), body.clone());
@@ -66,8 +72,15 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         }
     }
     assert_eq!(list_page(&server, &owner, &members, &[]).await, before);
+    assert_refuses_delete_ask(&server, &agent).await;
     assert_leave_goal_ask(&server, &owner, &agent, &space).await;
     server.stop().await;
+}
+
+async fn assert_refuses_delete_ask(server: &Server, agent: &Value) {
+    let delete = json!({"space_id":server.space_id(), "operation":"delete_space"});
+    let refused = call_error(server, agent, "ask_approval", delete).await;
+    assert_eq!(refused["code"], "caller.person_only", "{refused}");
 }
 
 async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, space: &str) {
