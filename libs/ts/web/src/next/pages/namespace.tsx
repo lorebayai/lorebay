@@ -167,6 +167,7 @@ async function PersonalUpdates({
             host.bases.web,
             undefined,
             t,
+            namespace.person_id,
           ),
     );
     return {

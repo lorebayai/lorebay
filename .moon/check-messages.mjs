@@ -39,6 +39,7 @@ const owners = [
   [/^product\/agents\/harness-logo\//, "shared"],
   [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
   [/^product\/agents\/spend-figure\//, "agentWidgets"],
+  [/^product\/goals\/check-pips\//, ["goals", "shared"]],
   [/^product\/goals\/live-view\//, "goalLive"],
   [/^product\/goals\/(check-row|target-readings)\//, "goalChecks"],
   [
@@ -63,6 +64,7 @@ const owners = [
   [/^product\/([a-z]+)\//],
   [/^views\/agents\/(agent-view|disconnect)\//, "agentPages"],
   [/^views\/agents\/joining\/connector-view\./, ["agents", "agentPages"]],
+  [/^views\/agents\/my-agents\/failed-recovery\./, ["agents", "agentPages"]],
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "accountAccess"],
   [/^views\/account\/accounts\/sign-in\/cli-sign-in-view\./, "accountAccess"],
   [/^views\/people\/audit-log\//, "audit"],

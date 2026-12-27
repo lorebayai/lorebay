@@ -407,6 +407,7 @@ function TaskPage({
           agent={scene.agent}
           harness={scene.harness}
           sponsor={scene.sponsor}
+          personIsAgentSponsor={scene.personIsAgentSponsor}
           sponsorIsViewer={view.isSponsor}
           pending={view.cancelPending}
           error={view.cancelError}

@@ -1,4 +1,7 @@
 {
+  "agent": {
+    "forPerson": "[qaa] \u2068{person}\u2069's \u2068{agent}\u2069"
+  },
   "addressState": {
     "loading": "[qaa] Loading the page…",
     "goBack": "[qaa] Go back",

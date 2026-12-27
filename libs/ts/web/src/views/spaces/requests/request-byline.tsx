@@ -6,10 +6,12 @@ import css from "./request-byline.module.css";
 /** The asker's name and tool, then `after`, with a dot between the two. */
 export function AskerLine({
   name,
+  bareName,
   harness,
   after,
 }: {
   name: string;
+  bareName?: string;
   harness?: string;
   after?: string;
 }) {
@@ -19,7 +21,11 @@ export function AskerLine({
       {name && harness && (
         <span className={css.fixed}>
           {" "}
-          <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
+          <HarnessLogo
+            harness={harness}
+            namedBy={bareName ?? name}
+            presentation="nested"
+          />
         </span>
       )}
       {name && after && <span className={css.fixed}> · </span>}
@@ -48,6 +54,7 @@ export function RequestByline({
   return (
     <AskerLine
       name={who ?? askerLabel ?? asker}
+      bareName={asker}
       harness={who ? undefined : askerHarness}
       after={after}
     />

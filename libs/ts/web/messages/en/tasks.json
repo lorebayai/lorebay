@@ -51,8 +51,7 @@
   "listFilters": {
     "mine": "Mine",
     "workingOrWaiting": "Working or waiting",
-    "unknownPerson": "Unknown person",
-    "agentFor": "⁨{agent}⁩ for ⁨{sponsor}⁩"
+    "unknownPerson": "Unknown person"
   },
   "list": {
     "view": "Task view",

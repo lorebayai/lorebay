@@ -164,6 +164,10 @@ pub struct FeedLine {
     pub kind: &'static str,
     pub actor: Option<FeedActor>,
     pub text: String,
+    /// Set in web answers when the sentence already names its agent actor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub text_names_actor: Option<bool>,
     #[schema(format = DateTime)]
     pub at: String,
     pub records: Vec<FeedRecord>,

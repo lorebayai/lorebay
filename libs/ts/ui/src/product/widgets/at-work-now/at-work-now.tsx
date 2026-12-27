@@ -57,6 +57,7 @@ type Age = { minutes: number; label: string };
 export interface AtWorkNowAgent {
   id: string;
   name: string;
+  bareName?: string;
   harness?: string;
   tone?: Exclude<TileProps["tone"], "inverse">;
   sponsor?: Person;
@@ -223,7 +224,7 @@ function WorkRow({
     <>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.name)[0] ?? ""}
+        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
         tone={agent.tone}
         size="sm"
       />
@@ -234,25 +235,27 @@ function WorkRow({
             {agent.harness && (
               <HarnessLogo
                 harness={agent.harness}
-                namedBy={agent.name}
+                namedBy={agent.bareName ?? agent.name}
                 presentation={onOpen ? "nested" : undefined}
               />
             )}
-            {!compact && agent.sponsor && (
-              <Avatar
-                size="xs"
-                className={styles.sponsor}
-                role="img"
-                aria-label={t("ui.widgets.atWorkNow.sponsoredBy", {
-                  name: isolate(agent.sponsor.name),
-                })}
-                title={agent.sponsor.name}
-              >
-                <AvatarFallback>
-                  {personInitials(agent.sponsor.name, 1)}
-                </AvatarFallback>
-              </Avatar>
-            )}
+            {!compact &&
+              agent.sponsor &&
+              (!agent.bareName || agent.name === agent.bareName) && (
+                <Avatar
+                  size="xs"
+                  className={styles.sponsor}
+                  role="img"
+                  aria-label={t("ui.widgets.atWorkNow.sponsoredBy", {
+                    name: isolate(agent.sponsor.name),
+                  })}
+                  title={agent.sponsor.name}
+                >
+                  <AvatarFallback>
+                    {personInitials(agent.sponsor.name, 1)}
+                  </AvatarFallback>
+                </Avatar>
+              )}
           </span>
           {!compact && namesGoal && (
             <span className={styles.goal}>{goalOf(record, t)}</span>
@@ -300,12 +303,15 @@ function JoinedRow({
 }) {
   const t = useTranslations();
   const { agent } = entry;
-  const sponsor = sponsorOf(agent, t, viewer);
+  const sponsor =
+    agent.bareName && agent.name !== agent.bareName
+      ? null
+      : sponsorOf(agent, t, viewer);
   return (
     <li className={styles.row} data-compact>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.name)[0] ?? ""}
+        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
         tone={agent.tone}
         size="sm"
       />
@@ -319,7 +325,10 @@ function JoinedRow({
         {(agent.harness || sponsor) && (
           <div className={styles.byline}>
             {agent.harness && (
-              <HarnessLogo harness={agent.harness} namedBy={agent.name} />
+              <HarnessLogo
+                harness={agent.harness}
+                namedBy={agent.bareName ?? agent.name}
+              />
             )}
             {sponsor && (
               <span className={styles.goal}>

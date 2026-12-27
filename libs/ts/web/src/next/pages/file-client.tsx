@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
@@ -72,6 +73,7 @@ function siblingFileRecord(
   href: string,
   timeZone: string,
   readAt: number,
+  reader: string,
 ): FileViewRecord {
   return {
     id: sibling.id,
@@ -102,6 +104,7 @@ function siblingFileRecord(
             : "",
         author: {
           ...spaceActor(sibling.agent_name),
+          name: agentName(t, sibling.agent_name, sibling.agent_sponsor, reader),
           harness: sibling.agent_vendor?.name,
         },
       },
@@ -110,6 +113,8 @@ function siblingFileRecord(
 }
 
 function versionCopy(
+  t: Translate,
+  reader: string,
   locale: string,
   version: FileVersion,
   href: string,
@@ -135,7 +140,11 @@ function versionCopy(
     basis: 1,
     date: formats(locale, timeZone).date(version.created_at, readAt),
     size: formats(locale).size(version.size),
-    author: { ...spaceActor(author.name), harness: author.vendor?.name },
+    author: {
+      ...spaceActor(author.name),
+      name: agentName(t, author.name, author.for, reader),
+      harness: author.vendor?.name,
+    },
     state: version.state,
     scanned: version.scanned,
     href: address,
@@ -313,6 +322,7 @@ function FileDetailView({
   const created = formats(locale, timeZone).date(file.created_at, readAt);
   const actor = {
     ...spaceActor(file.agent_name),
+    name: agentName(t, file.agent_name, file.agent_sponsor, reader),
     harness: file.agent_vendor?.name,
   };
   const selected = file.versions.find(({ number }) => number === file.version);
@@ -373,7 +383,7 @@ function FileDetailView({
           },
         ]
       : file.versions.map((version) =>
-          versionCopy(locale, version, recordHref, timeZone, readAt),
+          versionCopy(t, reader, locale, version, recordHref, timeZone, readAt),
         ),
   };
 
@@ -397,6 +407,7 @@ function FileDetailView({
           hrefById.get(item.id) ?? "",
           timeZone,
           readAt,
+          reader,
         ),
   );
 

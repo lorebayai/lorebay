@@ -147,6 +147,7 @@ async function FeedPage({
         webBase={host.bases.web}
         timeZone={timeZone}
         viewerId={viewerId}
+        reader={namespace.person_id}
         spaceBanner={
           space && (
             <>

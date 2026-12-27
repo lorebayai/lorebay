@@ -337,6 +337,7 @@ export function RequestManagementForm({
       </Button>
     </>
   );
+  const asker = request.askerLabel ?? request.asker;
   const fields = (
     <form
       id={id}
@@ -396,12 +397,12 @@ export function RequestManagementForm({
                 ? t.rich("web.requestPages.handOff.reassignConsequence", {
                     assignedTo: reassign.assignedTo,
                     to: recipient.displayName,
-                    asker: request.asker,
+                    asker,
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
                   })
                 : t.rich("web.requestPages.handOff.handOffConsequence", {
                     to: recipient.displayName,
-                    asker: request.asker,
+                    asker,
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
                   })}
             </p>
@@ -419,7 +420,7 @@ export function RequestManagementForm({
           <p className={css.consequence}>
             {t.rich("web.requestPages.handOff.laterConsequence", {
               day: dayLabel,
-              asker: request.asker,
+              asker,
               bdi: (chunks) => <bdi>{chunks}</bdi>,
             })}
           </p>
@@ -437,7 +438,7 @@ export function RequestManagementForm({
     <ActionDialog
       backLabel={t("web.requestPages.handOff.cancel")}
       title={t("web.requestPages.handOff.reassignTitle", {
-        asker: `\u2068${request.asker}\u2069`,
+        asker: `\u2068${asker}\u2069`,
         kind: requestKindKey(request.kind),
       })}
       phone={phone}

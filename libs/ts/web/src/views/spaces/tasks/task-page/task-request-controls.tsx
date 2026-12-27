@@ -189,9 +189,11 @@ export function TaskQuestionControls({
                 viewStateKey(id, label),
               ) ?? []),
             )}
-            asker={
-              view.embedded ? { name: ask.who, tint: actor?.tint } : ask.who
-            }
+            asker={{
+              name: ask.who,
+              bareName: ask.bareName ?? actor?.initials,
+              tint: view.embedded ? actor?.tint : undefined,
+            }}
             variant="stacked"
             className={css.options}
             data-phone={view.phone || undefined}

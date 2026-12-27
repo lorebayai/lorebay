@@ -286,6 +286,7 @@ const knowledgeProposal = z.object({
   revision: z.number().int(),
   hash: z.string(),
   requested_by: z.string(),
+  requester_agent_id: nullableStr.optional(),
   requester_agent_name: nullableStr,
   revised_at: time.nullable().optional(),
   outdated: z.boolean().nullable().optional(),

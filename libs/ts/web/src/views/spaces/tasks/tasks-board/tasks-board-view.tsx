@@ -1,5 +1,6 @@
 "use client";
 
+import { taskActorKey } from "../tasks-list/tasks-list-model";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -61,7 +62,7 @@ function columns(
   const shown = tasks.filter(({ group }) => group !== "canceled");
   if (grouped !== "status") {
     const key = (task: Task) =>
-      grouped === "agent" ? task.agent : (task.goal ?? "unfiled");
+      grouped === "agent" ? taskActorKey(task) : (task.goal ?? "unfiled");
     const names = new Map(
       shown.map((task) => [
         key(task),

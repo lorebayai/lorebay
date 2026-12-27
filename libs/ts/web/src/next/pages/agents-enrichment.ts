@@ -12,7 +12,7 @@ import {
   getPersonRequest,
   type PersonRequestDetail,
 } from "../../api/requests";
-import { readTask, type TaskDetail } from "../../api/tasks";
+import { readTask, readTaskById, type TaskDetail } from "../../api/tasks";
 import { call } from "../../server/caller";
 import {
   emptyAgentPageFacts,
@@ -148,9 +148,9 @@ function requestLine(
 
 async function runBounded<T, R>(
   items: readonly T[],
-  limit: number,
   worker: (item: T) => Promise<R>,
 ): Promise<R[]> {
+  const parallelReads = 6;
   const results = new Array<R>(items.length);
   let nextIndex = 0;
   async function runNext() {
@@ -161,7 +161,9 @@ async function runBounded<T, R>(
     }
   }
   await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, () => runNext()),
+    Array.from({ length: Math.min(parallelReads, items.length) }, () =>
+      runNext(),
+    ),
   );
   return results;
 }
@@ -198,7 +200,6 @@ export async function readAgentTasks(
   if (!uniqueTasks.size) return { taskTitles, taskHeadlines, taskDetails };
   const resolved = await runBounded(
     [...uniqueTasks.values()],
-    6,
     async (entry) => {
       try {
         const detail = await call(readTask, {
@@ -271,8 +272,9 @@ export async function readAgentPageFacts(
     missingActors.delete(id);
   }
 
-  const [{ taskTitles, taskDetails }] = await Promise.all([
+  const [{ taskTitles, taskDetails }, failedTasks] = await Promise.all([
     readAgentTasks(namespaceSlug, items),
+    requests ? readFailedTasks(namespaceSlug, items) : {},
     (async () => {
       if (!waitingAgentIds.size) return;
       try {
@@ -330,7 +332,6 @@ export async function readAgentPageFacts(
   if (requests && waitingRows.size) {
     const fetched = await runBounded(
       [...waitingRows.entries()],
-      6,
       async ([agentId, row]) => {
         try {
           const detail = await readRequestDetail(
@@ -376,7 +377,7 @@ export async function readAgentPageFacts(
   }
 
   if (fallbackRequests.length) {
-    const fetched = await runBounded(fallbackRequests, 6, async (target) => {
+    const fetched = await runBounded(fallbackRequests, async (target) => {
       try {
         const detail = await readRequestDetail(
           namespaceSlug,
@@ -408,10 +409,37 @@ export async function readAgentPageFacts(
 
   return {
     taskTitles,
+    failedTasks,
     waitingQuestions,
     waitingRequests,
     actorNames,
   };
+}
+
+async function readFailedTasks(
+  namespace: string,
+  items: readonly ListedAgent[],
+): Promise<AgentPageFacts["failedTasks"]> {
+  const tasks = items.flatMap((item) =>
+    !item.disconnected && item.status === "failed" && item.status_task
+      ? [item.status_task]
+      : [],
+  );
+  const details = await runBounded(tasks, async (task) => {
+    try {
+      const detail = await call(readTaskById, {
+        namespace,
+        task: task.task_id,
+      });
+      return [
+        task.task_id,
+        { title: detail.title, reason: detail.failure?.reason ?? undefined },
+      ] as const;
+    } catch {
+      return undefined;
+    }
+  });
+  return Object.fromEntries(details.filter((detail) => detail !== undefined));
 }
 
 /** Counts agents disconnected in the last 30 days, reusing the unfiltered first page when complete. */

@@ -3,6 +3,7 @@ import type { ActorIdentity } from "../../shared/actor-mark";
 type Person = Extract<ActorIdentity, { kind: "person" }> & { id: string };
 type Agent = Extract<ActorIdentity, { kind: "agent" }> & {
   id: string;
+  bareName?: string;
   harness?: string;
   sponsor?: Pick<Person, "id" | "name">;
 };
