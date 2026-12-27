@@ -48,8 +48,8 @@ use uuid::Uuid;
 
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
-    change_space_member_role, new_task, new_task_in_space, page, target, test_comment_count,
-    wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres,
+    change_space_member_role, delete, new_task, new_task_in_space, page, target,
+    test_comment_count, wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres,
     with_postgres_blob_store, with_sqlite,
 };
 use super::task_claims::StepClock;
@@ -356,6 +356,42 @@ async fn uploaded_named(
     input: &[u8],
 ) -> AgentFileStore {
     uploaded_as(store, (&store.fixture.agent, SPACE), task, name, input).await
+}
+
+#[tokio::test]
+async fn read_file_by_id_returns_not_found_after_name_is_reused() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Publish report").await;
+        let read = |file| {
+            read_space_file(
+                &fixture.state,
+                &store.streams,
+                &fixture.person,
+                FileAt { space: SPACE, file },
+                Some(1),
+            )
+        };
+
+        let name = "report.md";
+        let first = uploaded_named(store, &task, name, b"original report").await;
+        let original = read(&first.file_id).await.unwrap();
+        assert_eq!(live(original.detail).file.file.id, first.file_id);
+        delete(&fixture.state, &fixture.person, target(&task), &first.key)
+            .await
+            .unwrap();
+        let replacement = uploaded_named(store, &task, name, b"new report").await;
+
+        let path = format!("{}/{name}", task.key);
+        let by_name = read(&path).await.unwrap();
+        assert_eq!(live(by_name.detail).file.file.id, replacement.file_id);
+        assert!(matches!(
+            read(&first.file_id).await,
+            Err(AgentFileError::NotFound)
+        ));
+    })
+    .await;
 }
 
 pub(super) async fn uploaded_as(
