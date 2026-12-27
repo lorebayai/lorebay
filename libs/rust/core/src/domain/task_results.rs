@@ -279,10 +279,14 @@ pub(super) async fn promote_draft_to_done(
             .id
     };
     let versions = snapshot_deliverables(transaction, task, result_id, created_at).await?;
-    crate::repository::AgentFileVersionRepository::builder()
+    let files = crate::repository::AgentFileVersionRepository::builder()
         .connection(transaction)
-        .build()
+        .build();
+    files
         .promote_task_drafts_to_final(task.id, &versions)
+        .await?;
+    files
+        .promote_person_task_drafts((task.tenant_id, task.space_id, task.id))
         .await?;
     Ok(result_id)
 }

@@ -54,7 +54,10 @@ import type {
   InboxSubject,
   InboxWriteReceipt,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
+import {
+  InboxView,
+  inboxEmptyTitle,
+} from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
 import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
@@ -2302,6 +2305,7 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
+            emptyTitle={inboxEmptyTitle(t, frame.namespace.name)}
             line={inboxEmpty}
             secondary={hasOpenBanner}
           />

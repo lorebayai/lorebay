@@ -37,6 +37,24 @@ export const AllFilesDirectPhone: Story = {
   ...story("all-files-direct", true),
   name: "All files at its address on a phone",
 };
+export const AllFilesPersonAdded: Story = {
+  ...story("all-files-person-added"),
+  name: "A person’s file in All files",
+  args: {
+    state: "all-files-person-added",
+    selection: { query: "Partner briefing notes" },
+  },
+  tags: ["rtl"],
+};
+export const AllFilesPersonAddedPhone: Story = {
+  ...story("all-files-person-added", true),
+  name: "A person’s file in All files on a phone",
+  args: {
+    state: "all-files-person-added",
+    phone: true,
+    selection: { query: "Partner briefing notes" },
+  },
+};
 export const Filtered: Story = { ...story("filtered"), name: "Filtered" };
 export const FilteredPhone: Story = {
   ...story("filtered", true),

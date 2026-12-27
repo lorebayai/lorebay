@@ -24,6 +24,7 @@ pub struct Model {
     pub tombstone_code: Option<String>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
+    pub person_sign_in_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub summary: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

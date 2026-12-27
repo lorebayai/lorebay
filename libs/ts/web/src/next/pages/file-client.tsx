@@ -66,6 +66,16 @@ const refusedAction = (t: Translate): FileActionResult => ({
   message: t("web.files.fileClient.unavailableAction"),
 });
 
+function fileActor(t: Translate, file: SpaceFileSummary, reader: string) {
+  if (file.added_by) return { ...spaceActor(file.added_by.name), agent: false };
+  const name = file.agent_name ?? "";
+  return {
+    ...spaceActor(name),
+    name: agentName(t, name, file.agent_sponsor, reader),
+    harness: file.agent_vendor?.name,
+  };
+}
+
 function siblingFileRecord(
   t: Translate,
   locale: string,
@@ -102,11 +112,7 @@ function siblingFileRecord(
           : sibling.size !== undefined
             ? formats(locale).size(sibling.size)
             : "",
-        author: {
-          ...spaceActor(sibling.agent_name),
-          name: agentName(t, sibling.agent_name, sibling.agent_sponsor, reader),
-          harness: sibling.agent_vendor?.name,
-        },
+        author: fileActor(t, sibling, reader),
       },
     ],
   };
@@ -140,11 +146,14 @@ function versionCopy(
     basis: 1,
     date: formats(locale, timeZone).date(version.created_at, readAt),
     size: formats(locale).size(version.size),
-    author: {
-      ...spaceActor(author.name),
-      name: agentName(t, author.name, author.for, reader),
-      harness: author.vendor?.name,
-    },
+    author:
+      author.kind === "person"
+        ? { ...spaceActor(author.name), agent: false }
+        : {
+            ...spaceActor(author.name),
+            name: agentName(t, author.name, author.for, reader),
+            harness: author.vendor?.name,
+          },
     state: version.state,
     scanned: version.scanned,
     href: address,
@@ -320,14 +329,12 @@ function FileDetailView({
     ? sceneRouteHref(webBase, scene, "task", file.task.key)
     : undefined;
   const created = formats(locale, timeZone).date(file.created_at, readAt);
-  const actor = {
-    ...spaceActor(file.agent_name),
-    name: agentName(t, file.agent_name, file.agent_sponsor, reader),
-    harness: file.agent_vendor?.name,
-  };
+  const actor = fileActor(t, file, reader);
   const selected = file.versions.find(({ number }) => number === file.version);
   const sponsor =
-    selected && "author" in selected ? selected.author.for.name : undefined;
+    selected && "author" in selected && selected.author.kind === "agent"
+      ? selected.author.for.name
+      : undefined;
 
   const record: FileViewRecord = {
     id: file.id,

@@ -183,6 +183,7 @@ impl DeliveryWorker {
             space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
+            decision: facts.decision,
             task_names: TaskNames::Keys,
             agent_person: None,
             quote: self.settings.emails.quote,

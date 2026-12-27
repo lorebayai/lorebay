@@ -35,9 +35,10 @@ use crate::types::{
     PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, delivered_result, is_erased, readable_fields,
 };
 use crate::{
-    CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
-    NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
-    NotificationsState, RenderContext, RenderedText, UpdateKind, parse_update_code,
+    CommentNoticeFacts, CurrentNotification, DecisionFacts, Fields, KindGroup,
+    NotificationCandidate, NotificationReadKind, NotificationReader, NotificationRefs,
+    NotificationSource, NotificationsState, RenderContext, RenderedText, UpdateKind,
+    parse_update_code,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -494,6 +495,7 @@ struct Resolved {
     agent_person: Option<String>,
     agent_sponsor: Option<(Uuid, String)>,
     comment: Option<Box<CommentNoticeFacts>>,
+    decision: Option<Box<DecisionFacts>>,
     fields: Fields,
     kind: UpdateKind,
     names: BTreeMap<Uuid, MessageValue>,
@@ -844,6 +846,7 @@ impl<'a> InboxReader<'a> {
                     agent_person: r.agent_person,
                     comment: r.comment,
                     current: r.names,
+                    decision: r.decision,
                     fields: &r.fields,
                     kept: &kept,
                     proposal: r.proposal,
@@ -940,6 +943,7 @@ impl<'a> InboxReader<'a> {
                 agent_person: resolved.agent_person,
                 comment: resolved.comment.clone(),
                 current: resolved.names,
+                decision: resolved.decision,
                 fields: &resolved.fields,
                 kept: &kept,
                 proposal: resolved.proposal,
@@ -986,6 +990,7 @@ impl<'a> InboxReader<'a> {
                     agent_person: f.agent_person(Some(self.scope.person_id)),
                     agent_sponsor: f.agent_sponsor.clone(),
                     comment: f.comment.clone(),
+                    decision: f.decision.clone(),
                     fields: readable_fields(
                         (&update.row.type_key, update.row.record_id),
                         fields,

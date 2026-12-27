@@ -222,12 +222,8 @@ impl DeliveryWorker {
         let space_paths = self.space_paths(&page, &candidates, &current).await?;
         let readable = readable(page, &candidates, &current)?;
         let readable = self.unmailed(gathering, readable).await?;
-        let events: Vec<_> = readable
-            .iter()
-            .map(|(update, _)| update.row.event_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let events = BTreeSet::from_iter(readable.iter().map(|(update, _)| update.row.event_id));
+        let events = Vec::from_iter(events);
         let kept = directory
             .moment_facts(gathering.scope, &events)
             .await
@@ -249,6 +245,7 @@ impl DeliveryWorker {
             let kept = kept.get(&update.row.event_id);
             let context = RenderContext {
                 comment: digest_comment(facts, limit),
+                decision: facts.decision.clone(),
                 space_paths: row_paths(&space_paths, &update, facts),
                 names: with_moment_facts(&update.row.type_key, facts.names.clone(), kept),
                 proposal: digest_proposal(facts.proposal.as_ref(), limit),
