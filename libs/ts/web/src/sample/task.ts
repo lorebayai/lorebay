@@ -1174,14 +1174,14 @@ function baseTaskSample(
           ? "reviewers"
           : "ask",
     tab:
-      state === "file-open" || fileState
+      state === "file-open" || (!delivered && fileState)
         ? "files"
         : empty || state === "delivered-details" || state === "details-record"
           ? "details"
           : "result",
     initialDetails:
       state === "file-open" ||
-      Boolean(fileState) ||
+      (!delivered && Boolean(fileState)) ||
       state === "delivered-details" ||
       state === "details-record",
     initialTested:
