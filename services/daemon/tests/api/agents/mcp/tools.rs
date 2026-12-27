@@ -3220,6 +3220,48 @@ async fn join_space_renames_self_without_code_and_reports_both_names() {
 }
 
 #[tokio::test]
+async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
+    let server = Server::executable_configured(None, |config| {
+        config["texts"]["title"] = json!(400);
+        config["texts"]["note"] = json!(30000);
+        config["texts"]["advanced"]["reason"] = json!(3000);
+        config["texts"]["advanced"]["unit"] = json!(40);
+    })
+    .await;
+    let (server, _, agent) = tasks::setup_on(server).await;
+    let response = mcp_call(
+        &server,
+        "tools/list",
+        NEWEST_VERSION,
+        agent["access_token"].as_str().unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: Value = response.json().await.unwrap();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let schema = |name| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"];
+    let proposal = schema("propose_goal");
+    let target = &proposal["checks"]["items"]["properties"]["target"]["properties"];
+    let parts = &proposal["outcome"]["properties"]["parts"]["items"];
+    for (field, limit) in [
+        (&proposal["title"], 400),
+        (&target["name"], 400),
+        (&target["unit"], 40),
+        (&proposal["budget"]["properties"]["unit"], 40),
+        (&parts["properties"]["quoted"], 3000),
+        (&parts["properties"]["inferred"], 3000),
+        (&parts["oneOf"][0]["properties"]["quoted"], 3000),
+        (&parts["oneOf"][1]["properties"]["inferred"], 3000),
+        (&schema("approve_goal")["quote"], 30000),
+        (&schema("decline_goal")["quote"], 30000),
+        (&schema("decline_goal")["reason"], 3000),
+    ] {
+        assert_eq!(field["maxLength"], limit, "{field}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn start_task_and_schema_use_configured_title_length() {
     let server = Server::executable_configured(None, |config| {
         config["texts"]["title"] = json!(400);
