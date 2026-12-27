@@ -1726,7 +1726,12 @@ function KnowledgeWorkspace({
               creating: submitted.creating,
               destination: closesEditor
                 ? submitted.creating
-                  ? { href: folderHref }
+                  ? {
+                      href: entryRouteHref(
+                        result.value.entry?.path ?? writePath,
+                      ),
+                      entryId: result.value.entry?.id,
+                    }
                   : submitted.base.path
                     ? { href: backHref, entryId: submitted.recordId }
                     : undefined
