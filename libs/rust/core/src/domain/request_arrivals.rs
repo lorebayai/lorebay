@@ -1723,7 +1723,7 @@ fn space_reaches_non_request(
     row: &agent_arrival::Model,
     space: Uuid,
 ) -> bool {
-    if context.allowed_agent_spaces.contains(&space) {
+    if lookups.space_slugs.contains_key(&space) {
         return true;
     }
     if row.agent_id != Some(context.agent_id) {
