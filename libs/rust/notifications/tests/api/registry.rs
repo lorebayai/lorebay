@@ -598,6 +598,8 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
     for key in [
         "spaces.added",
         "spaces.removed",
+        "spaces.goals_received",
+        "goals.changed",
         "tasks.finished",
         "tasks.canceled",
         "tasks.taken_over",

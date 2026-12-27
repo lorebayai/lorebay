@@ -107,7 +107,7 @@ export function useSessionWatch({
     if (!enabled) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: AbortController | undefined;
-    let delay = firstRetryMs;
+    let delay = firstRetryMs();
     let disposed = false;
 
     const isStopped = () => disposed || stoppedEvent();
@@ -155,7 +155,7 @@ export function useSessionWatch({
     }
 
     const handleLook = () => {
-      delay = firstRetryMs;
+      delay = firstRetryMs();
       void probe(shouldRetry);
     };
     retryRef.current = handleLook;
@@ -251,7 +251,9 @@ export function useSignOutRedirect(
           setSignedOut(true);
         });
         window.location.replace(
-          navigationTarget(base, returnPath, base)?.href ?? signInHref,
+          response.headers.get("X-Lorebay-Account-Deleted") === "1"
+            ? `${base}${routePath("account_deleted")}`
+            : (navigationTarget(base, returnPath, base)?.href ?? signInHref),
         );
         return false;
       }

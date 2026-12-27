@@ -30,6 +30,8 @@ export const getLink = {
     v: z.union([z.number().int().positive(), fileVersionSelector]).optional(),
     r: z.number().int().positive().optional(),
     compare: z.string().optional(),
+    expect: z.enum(["r", "g", "t", "k", "f", "s", "c"]).optional(),
+    offer_join: z.boolean().optional(),
   }),
   answer: z.discriminatedUnion("kind", [
     object.omit({ id: true }).extend({
@@ -43,6 +45,7 @@ export const getLink = {
       space: linkedSpace,
       key: z.string().optional(),
       path: z.string().optional(),
+      join_offer: z.literal(true).optional(),
     }),
     object.extend({ kind: z.literal("request"), key: z.string().nullable() }),
     object

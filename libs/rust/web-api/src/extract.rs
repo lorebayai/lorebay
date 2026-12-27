@@ -5,8 +5,8 @@ use axum::http::Method;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    Caller, OPENED_SIGNAL_SURFACE, WriteOperation, check_comment_namespace, check_pin_call,
-    require_space_layouts, resolve_caller_namespace as read_namespace,
+    Caller, ConsumedDeparture, OPENED_SIGNAL_SURFACE, WriteOperation, check_comment_namespace,
+    check_pin_call, require_space_layouts, resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::malformed;
 pub(crate) use lorebay_http::{ApiJson, ApiQuery};
@@ -19,6 +19,10 @@ use crate::{ApiCaller, WebApiState};
 /// The caller, once `{namespace}` resolves to its own tenant; anything else is 404 `not_found.generic`.
 #[derive(Clone, Debug)]
 pub(crate) struct NamespaceCaller(pub Caller);
+
+/// A namespace caller on an operation that can run with a departure notice.
+#[derive(Clone, Debug)]
+pub(crate) struct RecoveryCaller(pub Caller, pub Option<ConsumedDeparture>);
 
 /// A verified person in the named namespace.
 #[derive(Clone, Debug)]
@@ -40,11 +44,22 @@ impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let RecoveryCaller(caller, notice) =
+            RecoveryCaller::from_request_parts(parts, state).await?;
+        refuse_departure(notice)?;
+        Ok(Self(caller))
+    }
+}
+
+impl<S: WebApiState> FromRequestParts<S> for RecoveryCaller {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         let ApiCaller(caller) = ApiCaller::from_request_parts(parts, state)
             .await
             .map_err(IntoResponse::into_response)?;
-        require_namespace(parts, state, &caller).await?;
-        Ok(Self(caller))
+        let notice = namespace_departure(parts, state, &caller).await?;
+        Ok(Self(caller, notice))
     }
 }
 
@@ -57,7 +72,7 @@ impl<S: WebApiState> FromRequestParts<S> for LayoutCaller {
             .map_err(IntoResponse::into_response)?;
         require_space_layouts(state.library(), &caller)
             .map_err(|error| ApiProblem::from(error).into_response())?;
-        require_namespace(parts, state, &caller).await?;
+        refuse_departure(namespace_departure(parts, state, &caller).await?)?;
         Ok(Self(caller))
     }
 }
@@ -140,12 +155,11 @@ pub(crate) fn opening_id<S: WebApiState>(
     }
 }
 
-/// Refuses a caller outside the path's namespace, then one still owed a departure notice.
-async fn require_namespace<S: WebApiState>(
+async fn namespace_departure<S: WebApiState>(
     parts: &mut Parts,
     state: &S,
     caller: &Caller,
-) -> Result<(), Response> {
+) -> Result<Option<ConsumedDeparture>, Response> {
     let Ok(Path(params)) = Path::<HashMap<String, String>>::from_request_parts(parts, state).await
     else {
         return Err(ApiProblem::not_found().into_response());
@@ -156,11 +170,14 @@ async fn require_namespace<S: WebApiState>(
     read_namespace(state.library(), caller, slug)
         .await
         .map_err(|error| ApiProblem::from(error).into_response())?;
-    if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), caller)
+    lorebay_core::read_departure_notice(state.library(), caller)
         .await
-        .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
-    {
-        return Err(ApiProblem::from(notice.into_refusal()).into_response());
+        .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())
+}
+
+fn refuse_departure(notice: Option<ConsumedDeparture>) -> Result<(), Response> {
+    match notice {
+        Some(notice) => Err(ApiProblem::from(notice.into_refusal()).into_response()),
+        None => Ok(()),
     }
-    Ok(())
 }

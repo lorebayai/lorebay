@@ -68,8 +68,12 @@ export async function startLorebaydWith(
     await rm(folder, { recursive: true, force: true });
   };
   try {
-    // Another run on these ports would receive this run's credentials; an own-org server takes block 1.
-    for (const port of [...at.ports, ...addresses(1).ports]) {
+    // Another run on these ports would receive this run's credentials; own-org and db-accounts servers take blocks 1 and 2.
+    for (const port of [
+      ...at.ports,
+      ...addresses(1).ports,
+      ...addresses(2).ports,
+    ]) {
       await requireFreePort(port);
     }
     const users = await writeUsers(folder, lorebayd);

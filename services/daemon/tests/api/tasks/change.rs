@@ -57,11 +57,11 @@ async fn change_task_sets_end_time_and_persists_done() {
     )
     .await;
     assert_eq!(
-        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        super::helpers::without_reader_hints(read(&server, &person, &task_key(1)).await),
         done
     );
     assert_eq!(
-        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(2)).await),
+        super::helpers::without_reader_hints(read(&server, &person, &task_key(2)).await),
         failed
     );
     server.stop().await;
@@ -206,7 +206,7 @@ async fn add_checkpoint_refuses_when_task_is_done() {
     );
     assert_eq!(outline(&server, &person, &task_key(1)).await, checkpoints);
     assert_eq!(
-        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        super::helpers::without_reader_hints(read(&server, &person, &task_key(1)).await),
         ended
     );
     server.stop().await;

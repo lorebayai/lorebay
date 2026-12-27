@@ -264,7 +264,7 @@ function pickerRoles(
   };
 }
 
-function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
+export function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
   const cap = item.space_role_cap?.role;
   if (
     cap &&

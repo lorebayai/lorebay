@@ -1111,6 +1111,7 @@ fn unreadable_required_cases() -> &'static [(
     &[
         ("spaces.added", &["space_id"], &[]),
         ("spaces.removed", &["space_id"], &[]),
+        ("goals.changed", &["space_id", "goal_id"], &["goal_key"]),
         (
             "tasks.finished",
             &["space_id", "agent_id"],
@@ -1191,6 +1192,14 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
             .is_none(),
         "tasks.finished renders nothing for an unexpected state"
     );
+    let mut unknown_health = valid_fields("goals.changed");
+    unknown_health.insert("to".into(), json!("unknown"));
+    assert!(
+        registry
+            .render("goals.changed", &Fields(unknown_health), context)
+            .is_none(),
+        "goals.changed renders nothing for an unexpected health value"
+    );
     assert_missing_facts_render_nothing(registry, context);
 }
 
@@ -1245,6 +1254,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     };
     let mut fields = match key {
         "spaces.added" | "spaces.removed" => ids(&["space_id"]),
+        "goals.changed" => ids(&["space_id", "goal_id"]),
         "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
@@ -1259,6 +1269,8 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         _ => ids(&["token_id", "tenant_id"]),
     };
     for (name, value) in [
+        ("goal_key", json!("G-1")),
+        ("to", json!("off_track")),
         ("task_key", json!("T-38")),
         ("state", json!("failed")),
         ("entry_key", json!("launch-notes")),
@@ -1271,10 +1283,12 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     ] {
         if matches!(
             (key, name),
-            (
-                "tasks.finished" | "tasks.canceled" | "tasks.taken_over",
-                "task_key"
-            ) | ("tasks.finished", "state")
+            ("goals.changed", "goal_key" | "to")
+                | (
+                    "tasks.finished" | "tasks.canceled" | "tasks.taken_over",
+                    "task_key"
+                )
+                | ("tasks.finished", "state")
                 | ("knowledge.out_of_date", "entry_key")
                 | ("agents.new_sign_in", "at" | "verified")
                 | ("agents.sign_in_unused", "disconnects_at" | "agents")
@@ -1392,11 +1406,17 @@ fn catalog() -> Vec<CatalogRow> {
     rows
 }
 
-fn activity_catalog() -> [CatalogRow; 13] {
+fn activity_catalog() -> [CatalogRow; 15] {
     let activity = NotificationClass::Activity { category: None };
     [
         ("member.added", "spaces.added", UpdateKind::Space),
         ("member.removed", "spaces.removed", UpdateKind::Space),
+        (
+            "goal.owner_changed",
+            "spaces.goals_received",
+            UpdateKind::Space,
+        ),
+        ("goal.health_changed", "goals.changed", UpdateKind::Goal),
         ("task.finished", "tasks.finished", UpdateKind::Task),
         ("task.canceled", "tasks.canceled", UpdateKind::Task),
         ("task.claimed", "tasks.taken_over", UpdateKind::Task),
@@ -1784,4 +1804,109 @@ pub(super) fn comment_moment(kind: &str, key: &str, person: Uuid) -> Result<Even
     event.actor = Some(person_actor(SAM));
     event.recipients = vec![person];
     Ok(event)
+}
+
+#[test]
+fn goals_changed_renders_health_words_and_goal_link() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .types_for("goal.health_changed", 1)
+        .context("no goal health type")?;
+    let goal = Uuid::from_u128(908);
+    let mut names = directory_names();
+    names.insert(goal, named("Launch plan"));
+    let mut ctx = context(&names)?;
+    ctx.space_paths.insert(SPACE, "acme/annual-plans".into());
+
+    let mut at_risk = moment(
+        "goal.health_changed",
+        "ChangeGoalHealth",
+        metadata(json!({"to": "at_risk"}))?,
+    )?;
+    at_risk.refs.space_id = Some(SPACE);
+    at_risk.refs.record = Some(record("goal", goal, Some("G-1")));
+    let fields = notice.handler.fields(&at_risk).context("at_risk fields")?;
+    let text = registry
+        .render(&notice.key, &fields, &ctx)
+        .context("at_risk text")?;
+    assert_eq!(text.lines, ["G-1 Launch plan is At risk · Annual plans"]);
+    assert_eq!(sentence(&text), Some("Open G-1 in Lorebay.".into()));
+    assert_eq!(
+        link(&text).as_deref(),
+        Some("https://lorebay.example.com/team/acme/annual-plans/goals/G-1")
+    );
+
+    let mut cleared = moment(
+        "goal.health_changed",
+        "ChangeGoalHealth",
+        metadata(json!({"from": "off_track"}))?,
+    )?;
+    cleared.refs.space_id = Some(SPACE);
+    cleared.refs.record = Some(record("goal", goal, Some("G-1")));
+    ctx.names.remove(&goal);
+    let fields = notice.handler.fields(&cleared).context("cleared fields")?;
+    let text = registry
+        .render(&notice.key, &fields, &ctx)
+        .context("cleared text")?;
+    assert_eq!(text.lines, ["G-1 is no longer Off track · Annual plans"]);
+    assert_eq!(
+        link(&text).as_deref(),
+        Some("https://lorebay.example.com/team/acme/annual-plans/goals/G-1")
+    );
+    Ok(())
+}
+
+#[test]
+fn spaces_goals_received_words_policies_and_links_each_cause() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .types_for("goal.owner_changed", 1)
+        .context("no goals_received type")?;
+    let mut ctx = context(&directory_names())?;
+    ctx.space_paths.insert(SPACE, "acme/annual-plans".into());
+    for (cause, expected_kind, expected_words) in [
+        (
+            "role_changed",
+            None,
+            "Sam became a Viewer of Annual plans: G-1 passed to you",
+        ),
+        (
+            "member_left",
+            None,
+            "Sam left Annual plans: G-1 passed to you",
+        ),
+        (
+            "person_left",
+            Some(UpdateKind::Org),
+            "Sam left Acme: G-1 in Annual plans passed to you",
+        ),
+        (
+            "person_removed",
+            Some(UpdateKind::Org),
+            "Sam was removed from Acme: G-1 in Annual plans passed to you",
+        ),
+    ] {
+        let mut event = moment(
+            "goal.owner_changed",
+            "RemovePerson",
+            metadata(json!({"cause": cause, "from": SAM, "key": "G-1"}))?,
+        )?;
+        event.tenant_id = Some(TENANT);
+        event.refs.space_id = Some(SPACE);
+        let fields = notice.handler.fields(&event).context("received fields")?;
+        assert_eq!(
+            notice.handler.policy(&fields).map(|p| p.update_kind),
+            expected_kind.map(Some),
+            "policy update_kind for {cause}"
+        );
+        let text = registry
+            .render(&notice.key, &fields, &ctx)
+            .context("received text")?;
+        assert_eq!(text.lines, [expected_words]);
+        assert_eq!(
+            link(&text).as_deref(),
+            Some("https://lorebay.example.com/team/acme/annual-plans/goals/G-1")
+        );
+    }
+    Ok(())
 }

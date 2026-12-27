@@ -212,10 +212,12 @@ function buildTarget(
 }
 
 type Said = ReturnType<typeof decisionChannel> & {
-  actor: "you" | "named";
+  actor: "you" | "named" | "someone";
   name: string;
   when: string;
 };
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function buildStaleDecisionText(
   t: Translate,
@@ -226,12 +228,13 @@ function buildStaleDecisionText(
   if (!res) return undefined;
   const values = {
     ...said,
+    name: said.name ? isolate(said.name) : "",
     keyed: req.key === null ? "no" : "yes",
     key: req.key ?? "",
     timed: said.when ? "yes" : "no",
   };
   if (req.kind === "question" && res.decision !== "decline_request") {
-    const answered = { ...values, outcome: res.outcome };
+    const answered = { ...values, outcome: isolate(res.outcome) };
     return said.actor === "you"
       ? t("web.requests.stale.answeredByYou", answered)
       : t("web.requests.stale.answeredBy", answered);
@@ -242,7 +245,7 @@ function buildStaleDecisionText(
     ...values,
     decision: decisionCodes[verb],
     reasoned: hasReason ? "yes" : "no",
-    reason: res.outcome,
+    reason: isolate(res.outcome),
   };
   return said.actor === "you"
     ? t("web.requests.stale.decidedByYou", decided)
@@ -279,7 +282,7 @@ function buildResolvedState(
   const where = decisionChannel(res);
   const said: Said = {
     ...where,
-    actor: isReader ? "you" : "named",
+    actor: isReader ? "you" : res.by.name.trim() ? "named" : "someone",
     name: res.by.name,
     when,
   };
@@ -287,7 +290,11 @@ function buildResolvedState(
     ? clockAt(req.receipts.picked_up_at, ctx)
     : undefined;
 
-  const values = { ...said, outcome: res.outcome };
+  const values = {
+    ...said,
+    name: said.name ? isolate(said.name) : "",
+    outcome: isolate(res.outcome),
+  };
   let words: string;
   if (req.kind === "question" && res.decision !== "decline_request") {
     words = t("web.requests.resolved.answered", values);
@@ -308,22 +315,24 @@ function buildResolvedState(
   }
 
   const target = res.not_me;
-  const detail = [
-    t("web.requests.channel.words", where),
-    target?.state === "voided" &&
-      !res.outcome_names_take_back &&
-      t("web.requests.notMe.takenBackBy", {
-        name: `\u2068${target.voided_by.name}\u2069`,
-      }),
-    res.relay?.attribution,
-    res.relay?.quote &&
-      t("web.requests.notMe.said", {
-        name: `\u2068${res.relay.sponsor.name}\u2069`,
-        quote: `\u2068${res.relay.quote}\u2069`,
-      }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const detail =
+    formats(ctx.locale).list(
+      [
+        where.channel !== "none" && t("web.requests.channel.words", where),
+        target?.state === "voided" &&
+          !res.outcome_names_take_back &&
+          t("web.requests.notMe.takenBackBy", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          }),
+        res.relay?.attribution,
+        res.relay?.quote &&
+          t("web.requests.notMe.said", {
+            name: `\u2068${res.relay.sponsor.name}\u2069`,
+            quote: `\u2068${res.relay.quote}\u2069`,
+          }),
+      ].filter((part): part is string => Boolean(part)),
+      "dot",
+    ) || undefined;
 
   const notMe =
     req.space !== null &&
@@ -582,16 +591,17 @@ export function projectFocusedRequest(
       const beatenByReader = Boolean(
         ctx.reader && req.hold.beaten_by.by.id === ctx.reader,
       );
+      const beatenWhere = decisionChannel(req.hold.beaten_by);
       notice = {
         words: beatenByReader
           ? t("web.requests.notice.answeredByYou")
           : t("web.requests.notice.answeredBy", {
-              name: req.hold.beaten_by.by.name,
+              name: isolate(req.hold.beaten_by.by.name),
             }),
-        detail: t(
-          "web.requests.channel.words",
-          decisionChannel(req.hold.beaten_by),
-        ),
+        detail:
+          beatenWhere.channel === "none"
+            ? undefined
+            : t("web.requests.channel.words", beatenWhere),
         when: clockAt(req.hold.beaten_by.at, ctx),
       };
     }

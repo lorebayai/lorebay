@@ -28,7 +28,7 @@ export function ConnectorView(props: ConnectorViewProps) {
   if (props.state === "loading")
     return (
       <FocusedPageLoading
-        label={t("web.agents.connector.loading")}
+        label={t("web.agentPages.connector.loading")}
         shape="connector"
       />
     );
@@ -44,7 +44,7 @@ export function ConnectorView(props: ConnectorViewProps) {
       <dl className={styles.values}>
         <dt>{diagrams.nameLabel}</dt>
         <dd>
-          <CopyValue value={name} label={t("web.agents.join.copyName")} />
+          <CopyValue value={name} label={t("web.connectAi.join.copyName")} />
         </dd>
         {address !== undefined && (
           <>
@@ -52,7 +52,7 @@ export function ConnectorView(props: ConnectorViewProps) {
             <dd>
               <CopyValue
                 value={address}
-                label={t("web.agents.join.copyAddress")}
+                label={t("web.connectAi.join.copyAddress")}
                 defaultState={addressCopied ? "copied" : "idle"}
               />
             </dd>
@@ -61,7 +61,7 @@ export function ConnectorView(props: ConnectorViewProps) {
       </dl>
       {address !== undefined && (
         <p>
-          {t.rich("web.agents.connector.addAddressAt", {
+          {t.rich("web.agentPages.connector.addAddressAt", {
             settings,
             link: (chunks) => (
               <Link

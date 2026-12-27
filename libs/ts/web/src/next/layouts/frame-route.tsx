@@ -54,6 +54,7 @@ import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import { latestNavigation } from "../../live/navigation-start";
 import { liveStreamAddress } from "../../live/scope";
+import { useWebSettings } from "../../shell/web-settings";
 import {
   useLiveOutline,
   type LiveOutlinePage,
@@ -752,10 +753,13 @@ export default function FrameRoute({
       },
     );
   };
+  const webSettings = useWebSettings();
   const liveOutline = useLiveOutline(livePage, {
     base,
     live,
     presence: isReleased("presence", frame.released),
+    recheckMs: webSettings.live.recheckMs,
+    rows: webSettings.lists.rows,
     onRefused: onLiveRefused,
   });
 

@@ -301,7 +301,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             return Ok(None);
         };
         Ok(self
-            .read_identities(None, &[id], catalogs)
+            .read_identities(None, &[id], None, catalogs)
             .await?
             .remove(&id))
     }
@@ -315,13 +315,30 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         let Some(tenant) = stored_id(tenant) else {
             return Ok(HashMap::new());
         };
-        self.read_identities(Some(tenant), ids, catalogs).await
+        self.read_identities(Some(tenant), ids, None, catalogs)
+            .await
+    }
+
+    /// Current identities of `ids` where `(tenant, sponsor, agent)` still holds an active membership.
+    pub async fn identities_for_active_agent(
+        &self,
+        tenant: &str,
+        ids: &[Uuid],
+        active_agent: (Uuid, Uuid),
+        catalogs: &Catalogs,
+    ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
+        let Some(tenant) = stored_id(tenant) else {
+            return Ok(HashMap::new());
+        };
+        self.read_identities(Some(tenant), ids, Some(active_agent), catalogs)
+            .await
     }
 
     async fn read_identities(
         &self,
         tenant: Option<Uuid>,
         ids: &[Uuid],
+        active_agent: Option<(Uuid, Uuid)>,
         catalogs: &Catalogs,
     ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
         if ids.is_empty() {
@@ -334,6 +351,10 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .filter(Column::Id.is_in(ids.iter().copied()));
         if let Some(tenant) = tenant {
             query = query.filter(Column::TenantId.eq(tenant));
+        }
+        if let (Some(tenant), Some((sponsor, agent))) = (tenant, active_agent) {
+            query = query
+                .filter(Column::Id.in_subquery(super::agent_active_spaces(tenant, sponsor, agent)));
         }
         let rows = query
             .into_tuple::<(

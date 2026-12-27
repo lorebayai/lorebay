@@ -547,6 +547,8 @@ export function currentAction(
           <br />
           {chatHint}
         </>
+      ) : ask.note ? (
+        <span dir="auto">{ask.note}</span>
       ) : (
         (meanwhile ?? chatHint)
       ),

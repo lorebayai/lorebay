@@ -1,7 +1,8 @@
 import "server-only";
+import { getHostConfig } from "@lorebay/web/server";
 import { z } from "zod";
 
-const environment = z.object({
+export const environment = z.object({
   WEB__FIXTURE__VARIANT: z
     .enum([
       "rail",
@@ -17,7 +18,6 @@ const environment = z.object({
     ])
     .default("rail"),
 });
-let config: Readonly<z.output<typeof environment>> | undefined;
 export function getConfig() {
-  return (config ??= Object.freeze(environment.parse(process.env)));
+  return getHostConfig(environment);
 }

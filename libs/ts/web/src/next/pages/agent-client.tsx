@@ -81,26 +81,26 @@ type PromptModalState =
 function promptTitle(t: Translate, kind: AgentPromptKind): string {
   switch (kind) {
     case "stop":
-      return t("web.agents.agent.copyStopPrompt");
+      return t("web.agentPages.agent.copyStopPrompt");
     case "follow_up":
-      return t("web.agents.agent.copyFollowUpPrompt");
+      return t("web.agentPages.agent.copyFollowUpPrompt");
     case "retry":
-      return t("web.agents.agent.copyRetryPrompt");
+      return t("web.agentPages.agent.copyRetryPrompt");
     case "rename":
-      return t("web.agents.agent.copyRenamePrompt");
+      return t("web.agentPages.agent.copyRenamePrompt");
   }
 }
 
 function promptCopiedReceipt(t: Translate, kind: AgentPromptKind): string {
   switch (kind) {
     case "stop":
-      return t("web.agents.agent.stopPromptCopied");
+      return t("web.agentPages.agent.stopPromptCopied");
     case "follow_up":
-      return t("web.agents.agent.followUpPromptCopied");
+      return t("web.agentPages.agent.followUpPromptCopied");
     case "retry":
-      return t("web.agents.agent.retryPromptCopied");
+      return t("web.agentPages.agent.retryPromptCopied");
     case "rename":
-      return t("web.agents.agent.renamePromptCopied");
+      return t("web.agentPages.agent.renamePromptCopied");
   }
 }
 
@@ -220,7 +220,7 @@ export default function AgentClient({
           if (parsed.success) return { ok: true, prompt: parsed.data.prompt };
           return {
             ok: false,
-            message: t("web.agents.agent.promptLoadFailed"),
+            message: t("web.agentPages.agent.promptLoadFailed"),
           };
         }
         const err = promptErrorSchema.safeParse(raw);
@@ -236,7 +236,7 @@ export default function AgentClient({
             message:
               fieldDetail ??
               err.data.detail ??
-              t("web.agents.agent.checkInputAndRetry"),
+              t("web.agentPages.agent.checkInputAndRetry"),
           };
         }
         if (response.status === 404) {
@@ -244,11 +244,11 @@ export default function AgentClient({
             ok: false,
             message:
               kind === "retry"
-                ? t.rich("web.agents.agent.noFailedTask", {
+                ? t.rich("web.agentPages.agent.noFailedTask", {
                     name: detail.name,
                     v: (chunks) => <bdi>{chunks}</bdi>,
                   })
-                : t("web.agents.agent.agentNotFound"),
+                : t("web.agentPages.agent.agentNotFound"),
           };
         }
         if (response.status === 401) {
@@ -256,14 +256,14 @@ export default function AgentClient({
         }
         return {
           ok: false,
-          message: t("web.agents.agent.promptLoadFailed"),
+          message: t("web.agentPages.agent.promptLoadFailed"),
         };
       } catch {
         setOffline(true);
         refresh();
         return {
           ok: false,
-          message: t("web.agents.agent.offlineError"),
+          message: t("web.agentPages.agent.offlineError"),
         };
       }
     },
@@ -327,8 +327,8 @@ export default function AgentClient({
           ...promptModal,
           error:
             promptModal.kind === "retry"
-              ? t("web.agents.agent.enterFailedTask")
-              : t("web.agents.agent.enterNewName"),
+              ? t("web.agentPages.agent.enterFailedTask")
+              : t("web.agentPages.agent.enterNewName"),
         });
         return;
       }
@@ -426,25 +426,25 @@ export default function AgentClient({
     prompts: canAct
       ? [
           {
-            label: t("web.agents.agent.copyFollowUpPrompt"),
+            label: t("web.agentPages.agent.copyFollowUpPrompt"),
             onOpen: () => {
               openPrompt("follow_up");
             },
           },
           {
-            label: t("web.agents.agent.copyRetryPrompt"),
+            label: t("web.agentPages.agent.copyRetryPrompt"),
             onOpen: () => {
               openPrompt("retry");
             },
           },
           {
-            label: t("web.agents.agent.copyRenamePrompt"),
+            label: t("web.agentPages.agent.copyRenamePrompt"),
             onOpen: () => {
               openPrompt("rename");
             },
           },
           {
-            label: t("web.agents.agent.copyStopPrompt"),
+            label: t("web.agentPages.agent.copyStopPrompt"),
             onOpen: () => {
               openPrompt("stop");
             },
@@ -454,7 +454,7 @@ export default function AgentClient({
     options: canAct
       ? [
           {
-            label: t("web.agents.agent.disconnectActionPlain", {
+            label: t("web.agentPages.agent.disconnectActionPlain", {
               name: `\u2068${detail.name}\u2069`,
             }),
             onOpen: () => {
@@ -514,7 +514,7 @@ export default function AgentClient({
         ...(mapped.record.signIns.length >= 2
           ? {
               onOpen: triggerDisconnect,
-              openLabel: t("web.agents.agent.disconnectTool"),
+              openLabel: t("web.agentPages.agent.disconnectTool"),
             }
           : {}),
       };
@@ -545,15 +545,15 @@ export default function AgentClient({
             <Field invalid={Boolean(formModal.error)}>
               <FieldLabel htmlFor={inputId}>
                 {isRetry
-                  ? t("web.agents.agent.taskKeyOrId")
-                  : t("web.agents.agent.newName")}
+                  ? t("web.agentPages.agent.taskKeyOrId")
+                  : t("web.agentPages.agent.newName")}
               </FieldLabel>
               <Input
                 id={inputId}
                 value={formModal.value}
                 placeholder={
                   isRetry
-                    ? t("web.agents.agent.taskKeyPlaceholder")
+                    ? t("web.agentPages.agent.taskKeyPlaceholder")
                     : detail.name
                 }
                 aria-required="true"
@@ -577,7 +577,7 @@ export default function AgentClient({
               {formModal.error && <FieldError>{formModal.error}</FieldError>}
               {isRetry && (
                 <FieldDescription>
-                  {t.rich("web.agents.agent.retryDescription", {
+                  {t.rich("web.agentPages.agent.retryDescription", {
                     name: detail.name,
                     v: (chunks) => <bdi>{chunks}</bdi>,
                   })}
@@ -588,7 +588,7 @@ export default function AgentClient({
               <>
                 <p style={{ whiteSpace: "pre-line" }}>{formModal.prompt}</p>
                 <p>
-                  {t.rich("web.agents.agent.pastePromptIntoChat", {
+                  {t.rich("web.agentPages.agent.pastePromptIntoChat", {
                     name: detail.name,
                     v: (chunks) => <bdi>{chunks}</bdi>,
                   })}
@@ -613,8 +613,8 @@ export default function AgentClient({
             loading={formModal.loading}
           >
             {isRetry
-              ? t("web.agents.agent.copyRetryButton")
-              : t("web.agents.agent.copyRenameButton")}
+              ? t("web.agentPages.agent.copyRetryButton")
+              : t("web.agentPages.agent.copyRenameButton")}
           </Button>
         ),
         onClose: () => {
@@ -633,7 +633,7 @@ export default function AgentClient({
           <p style={{ whiteSpace: "pre-line" }}>{promptModal.prompt}</p>
           {promptModal.kind !== "stop" && (
             <p>
-              {t.rich("web.agents.agent.pastePromptIntoChat", {
+              {t.rich("web.agentPages.agent.pastePromptIntoChat", {
                 name: detail.name,
                 v: (chunks) => <bdi>{chunks}</bdi>,
               })}
@@ -656,7 +656,7 @@ export default function AgentClient({
             setPromptModal(undefined);
           }}
         >
-          {t("web.agents.agent.close")}
+          {t("web.agentPages.agent.close")}
         </Button>
       ),
       onClose: () => {
@@ -679,7 +679,7 @@ export default function AgentClient({
       readOnlyNote={
         mapped.isSponsor
           ? undefined
-          : t("web.agents.agent.readOnlyNote", {
+          : t("web.agentPages.agent.readOnlyNote", {
               name: `\u2068${detail.name}\u2069`,
             })
       }

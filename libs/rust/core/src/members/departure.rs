@@ -20,7 +20,7 @@ use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
-    PersonRequestRepository, SpaceRepository,
+    PersonRequestRepository, SpaceRepository, TenantRepository,
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
@@ -50,8 +50,59 @@ pub async fn check_person_goal_departure(
     let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
     members.lock_spaces(&spaces).await?;
     let departing = (Some(departing.id), None);
-    goal_departure_roster(state, transaction, tenant, &spaces, departing).await?;
+    goal_departure_roster_inner(
+        state,
+        transaction,
+        (tenant, &spaces),
+        departing,
+        LockMode::ForWrite,
+    )
+    .await?;
     Ok(())
+}
+
+/// Checks goal succession from a read-only snapshot without taking any row locks.
+pub async fn check_person_goal_departure_read(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: &str,
+) -> Result<(), SpaceAccessError> {
+    if TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(tenant)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let people = PersonRepository::builder().connection(transaction).build();
+    let Some(departing) = people.by_id(tenant, person).await? else {
+        return Ok(());
+    };
+    if departing.removed_at.is_some() {
+        return Ok(());
+    }
+    let members = MemberRepository::builder().connection(transaction).build();
+    let memberships = members.memberships(person).await?;
+    let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
+    let departing = (Some(departing.id), None);
+    goal_departure_roster_inner(
+        state,
+        transaction,
+        (tenant, &spaces),
+        departing,
+        LockMode::ReadOnly,
+    )
+    .await?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum LockMode {
+    ForWrite,
+    ReadOnly,
 }
 
 pub(crate) async fn goal_departure_roster(
@@ -60,6 +111,23 @@ pub(crate) async fn goal_departure_roster(
     tenant: &str,
     spaces: &[Uuid],
     (departing, planned): (Option<Uuid>, Option<(Uuid, PlannedRoster<'_>)>),
+) -> Result<Vec<member::Model>, SpaceAccessError> {
+    goal_departure_roster_inner(
+        state,
+        transaction,
+        (tenant, spaces),
+        (departing, planned),
+        LockMode::ForWrite,
+    )
+    .await
+}
+
+async fn goal_departure_roster_inner(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (tenant, spaces): (&str, &[Uuid]),
+    (departing, planned): (Option<Uuid>, Option<(Uuid, PlannedRoster<'_>)>),
+    mode: LockMode,
 ) -> Result<Vec<member::Model>, SpaceAccessError> {
     let mut roster = MemberRepository::builder()
         .connection(transaction)
@@ -92,11 +160,11 @@ pub(crate) async fn goal_departure_roster(
             promoted.push((space, person));
         }
     }
-    let goals = GoalRepository::builder()
-        .connection(transaction)
-        .build()
-        .owned_in_spaces(spaces, &excluded)
-        .await?;
+    let goals_repo = GoalRepository::builder().connection(transaction).build();
+    let goals = match mode {
+        LockMode::ForWrite => goals_repo.owned_in_spaces(spaces, &excluded).await?,
+        LockMode::ReadOnly => goals_repo.owned_in_spaces_read(spaces, &excluded).await?,
+    };
     for goal in goals {
         let promoted = promoted
             .iter()

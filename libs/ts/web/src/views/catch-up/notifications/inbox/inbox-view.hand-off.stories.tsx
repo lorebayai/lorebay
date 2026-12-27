@@ -210,7 +210,7 @@ export const HandOffRecipientIdentity: Story = {
     await chooseOperations();
     await userEvent.click(
       canvas.getByRole("button", {
-        name: /Hand to Maya Chen.*maya-operations/,
+        name: /Hand to \u2068?Maya Chen\u2069?.*maya-operations/u,
       }),
     );
     await expect(canvas.getByLabelText("Handed off request")).toHaveTextContent(

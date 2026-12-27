@@ -600,13 +600,13 @@ pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {
         .build()
 }
 
-// TODO(#447): register the goal moments' types.
 /// Core's declarations in registration order.
 pub fn core_types() -> Vec<NotificationType> {
     let mut types = account::types();
     types.extend(exports::types());
     types.extend(tenancy::types());
     types.extend(spaces::types());
+    types.extend(goals::types());
     types.extend(tasks::types());
     types.extend(knowledge::types());
     types.extend(comments::types());
@@ -637,6 +637,7 @@ mod account;
 mod agents;
 mod comments;
 mod exports;
+mod goals;
 pub(crate) use comments::COMMENT_MENTIONED;
 mod kind;
 mod knowledge;

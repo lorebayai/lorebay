@@ -74,6 +74,29 @@ export function toolWrite(
   return agent.call(tool, { ...args, idempotency_key: randomUUID() });
 }
 
+/** Starts a task and plans a child under it with the same agent. */
+export async function planChildTask(
+  agent: Agent,
+  space: Space,
+  parentTitle: string,
+  childTitle: string,
+) {
+  const parent = toolRecord<TaskRecord & { short_link: string | null }>(
+    await toolWrite(agent, "start_task", {
+      space_id: space.id,
+      title: parentTitle,
+    }),
+  );
+  const child = toolRecord<{ task_id: string; key: string }>(
+    await toolWrite(agent, "create_task", {
+      space_id: space.id,
+      title: childTitle,
+      parent: parent.task_id,
+    }),
+  );
+  return { parent, child };
+}
+
 /** Expects the agent's outline read to show these headlines, newest first, and none left out. */
 export async function expectAgentOutline(
   agent: Agent,

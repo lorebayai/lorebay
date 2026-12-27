@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, PageOptions, PersonDetails,
-    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
-    RemovalConfirmation, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceMemberFilters,
-    SpaceRole, WaitingRequestFilters, WriteOperation, add_space_member, ask_question,
-    change_agent_member_role, change_person, change_space, get_goal, list_arrivals,
-    list_person_requests, list_space_members, list_waiting_requests, read_person_request,
-    read_person_request_by_id, read_space, read_space_agent_member, read_space_member,
-    remove_agent, remove_space_member, resolve_tenant_person_id, set_goal, withdraw_person_request,
+    AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, InboxPlace, InboxRequestFilters,
+    NewSpace, PageOptions, PersonDetails, PersonRequestFilters, PersonRequestListItem,
+    PersonRequestStatus, PersonRequestTarget, RemovalConfirmation, SpaceChanges, SpaceHoldScope,
+    SpaceMemberError, SpaceMemberFilters, SpaceRole, WaitingRequestFilters, WriteOperation,
+    add_space_member, ask_question, change_agent_member_role, change_person, change_space,
+    create_space_as_owner, get_goal, list_arrivals, list_inbox_requests, list_person_requests,
+    list_space_members, list_waiting_requests, read_person_request, read_person_request_by_id,
+    read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
+    resolve_tenant_person_id, set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -772,7 +773,7 @@ async fn leave_guards(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     let dave = person(fixture, "dave").await?;
     member(fixture, "dave", SpaceRole::Contributor).await?;
-    let spoof = PersonDetails::new("Dave".into(), carol.person_id().to_owned())?;
+    let spoof = PersonDetails::new(carol.person_id().to_owned(), "Dave".into())?;
     fixture
         .state
         .run_write(async |w| change_person(w, TENANT_ID, &dave.person_id, spoof).await)
@@ -847,6 +848,83 @@ async fn names_agents(fixture: &Fixture) -> anyhow::Result<()> {
         assert!(say.contains(named), "{say}");
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn inbox_names_asking_agent_from_request_space() {
+    with_postgres(async |f| assert_inbox_agent_space_name(f).await.unwrap()).await;
+    with_sqlite(async |f, _| assert_inbox_agent_space_name(f).await.unwrap()).await;
+}
+
+async fn assert_inbox_agent_space_name(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let second = NewSpace::new("Second".to_owned(), Some("second".to_owned()))?;
+    create_space_as_owner(&fixture.state, &fixture.person, second).await?;
+    let alice = fixture.person.clone();
+    let agent_one = fixture.agent_named(&alice, "SpaceOneName").await;
+    let mut agent_two = agent_one.clone();
+    agent_two.agent = agent_two.agent.map(|mut id| {
+        id.name = "OldRemovedName".to_owned();
+        id
+    });
+    fixture.join_agent(&agent_two, "second").await;
+    let mut peer_in_two = fixture.agent_named(&alice, "PeerInTwo").await;
+    peer_in_two.agent = peer_in_two.agent.map(|mut id| {
+        id.name = "PeerInTwo".to_owned();
+        id
+    });
+    fixture.join_agent(&peer_in_two, "second").await;
+    let agent_id = agent_one.agent.as_ref().unwrap().id.clone();
+    remove_agent(&fixture.state, &alice, "second", &agent_id, true).await?;
+    let asked_one = ask_question_in(fixture, &agent_one, SPACE, &alice.person_id, "First?").await?;
+    let asked_two =
+        ask_question_in(fixture, &peer_in_two, "second", &alice.person_id, "Second?").await?;
+    let inbox = list_inbox_requests(
+        &fixture.state,
+        &browser(&alice),
+        PageOptions::new(None, None, PageSizes::default())?,
+        InboxRequestFilters::default(),
+        InboxPlace::default(),
+    )
+    .await?;
+    let one = inbox
+        .items
+        .iter()
+        .find(|item| item.request.id == asked_one)
+        .expect("first space request in inbox");
+    let two = inbox
+        .items
+        .iter()
+        .find(|item| item.request.id == asked_two)
+        .expect("second space request in inbox");
+    assert_eq!(
+        one.request.requester_agent_name.as_deref(),
+        Some("SpaceOneName")
+    );
+    assert_eq!(
+        two.request.requester_agent_name.as_deref(),
+        Some("PeerInTwo")
+    );
+    Ok(())
+}
+
+async fn ask_question_in(
+    fixture: &Fixture,
+    agent: &Caller,
+    space: &str,
+    to: &str,
+    question: &str,
+) -> anyhow::Result<String> {
+    let input = AskQuestion::builder()
+        .to(to)
+        .question(question.to_owned())
+        .options(Vec::new())
+        .build();
+    let asked = fixture
+        .state
+        .run_write(async |w| ask_question(w, agent, space, input).await)
+        .await?;
+    Ok(asked.request.details.id)
 }
 
 async fn ask(fixture: &Fixture, operation: &str, arguments: Value) -> anyhow::Result<String> {

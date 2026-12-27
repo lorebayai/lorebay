@@ -1,14 +1,37 @@
 use reqwest::Method;
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::addressing::resolve_sign_in;
 use crate::args::Page;
 use crate::commands::pages::{Listing, api_path, read_page};
-use crate::constants::{CLI_USAGE, NAMESPACES, NOT_FOUND_GENERIC, OUTCOME};
+use crate::constants::{
+    CLI_USAGE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES, NOT_FOUND_GENERIC, OUTCOME,
+};
 use crate::credentials::{Session, Store};
+use crate::device::current_device_name;
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{self, Http, invalid_response};
+use crate::links::authority;
 use crate::output::Outcome;
+
+pub(super) async fn current_device(store: &Store) -> Result<Outcome> {
+    let Some(signed_out) = http::logout(store).await? else {
+        return Ok(Outcome::completion("Signed out."));
+    };
+    let host = Url::parse(&signed_out.bases.web)
+        .ok()
+        .filter(Url::has_host)
+        .map_or_else(|| "the server".to_owned(), |url| authority(&url));
+    let device = signed_out.device.or_else(current_device_name);
+    let device = device.as_deref().unwrap_or(DEFAULT_DEVICE_NAME);
+    let mut detail = format!("Signed out of {host}. CLI sign-in {device} ended.");
+    if let Some(slug) = signed_out.current {
+        detail.push(' ');
+        detail.push_str(&http::now_current(&slug));
+    }
+    Ok(Outcome::sentence(json!({(DETAIL): detail}), detail))
+}
 
 /// Ends every other CLI sign-in with this device name, leaving this device's saved state alone.
 pub(crate) async fn other_device(store: &Store, device: &str) -> Result<Outcome> {
