@@ -219,3 +219,82 @@ Story: Someone else decided.
 If a newer result version arrived while reading an older version, the reading notice names the latest version and offers a way back, and attempting to decide preserves the server’s version sentence and offers `Review version N` (`Review latest version`) without silently replaying the verdict onto the newer result. Opening the review sheet returns to the latest version.
 
 Story: A newer result arrived.
+
+## Give to someone
+
+A person with contributor access opens Give to someone from a Planned task’s
+More menu. The dialog has a searchable teammate picker and an optional note.
+Send offer becomes available once a teammate is selected.
+
+## Phone, Give to someone
+
+The task menu and the offer form open as sheets. The form keeps the selected
+teammate and note visible if sending is refused.
+
+## Give a task whose claim lapsed
+
+The sponsor opens the same offer form from their Working task after its
+claim lapses. Details show when the claim lapsed.
+
+## Phone, Give a task whose claim lapsed
+
+The Working task stays behind the offer sheet.
+
+## Nobody else can take it
+
+The offer dialog explains that nobody else in the space can take the task.
+Send offer is disabled.
+
+## Phone, Nobody else can take it
+
+The sheet shows the same empty state and disabled action.
+
+## Ask your agent to hand it over
+
+While the sponsor’s agent holds a live claim, the dialog names the agent and
+keeps the teammate picker. Selecting a teammate shows a prompt with their
+username and ID, and the task’s address. The sponsor can copy it.
+
+## Phone, Ask your agent to hand it over
+
+The teammate picker and copy action are in the handover sheet. The prompt
+wraps within the sheet.
+
+## Planned, offered
+
+The task facts show Offered to and the teammate’s current name. The fact
+links to the offer question.
+
+## Phone, Planned, offered
+
+The task facts above the plan keep the recipient and offer question link.
+
+## Offer question
+
+The recipient sees the offer with Take it and No thanks. The sender’s note
+appears when present.
+
+## Phone, Offer question
+
+The decision dock opens the offer question sheet with the note and both
+choices.
+
+## Offer taken
+
+The task facts show Taken by. The recipient sees a card with a claim prompt
+for an agent connected in this space.
+
+## Phone, Offer taken
+
+The recipient can copy the claim prompt from the dock. If another decision
+has the dock, the claim prompt appears in a card beside the facts.
+
+## Offer taken, Connect your AI
+
+The recipient has no connected agent that can claim the task in this space.
+The task’s side column gives them the Connect your AI card.
+
+## Phone, Offer taken, Connect your AI
+
+The connection card sits below the task facts, with the task’s address to
+open on a computer.
