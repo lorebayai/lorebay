@@ -2190,9 +2190,9 @@ function KnowledgeWorkspace({
       editOnApprove={false}
       approveAll={false}
       outcome={phone ? focusOutcome : undefined}
-      backHref={entryHref}
+      backHref={currentUrlPath}
       onBack={() => {
-        if (entryHref) navigate(entryHref);
+        navigate(currentUrlPath);
       }}
       onEntry={(id) => {
         const href = entryUrlById.get(id);
@@ -2514,7 +2514,7 @@ function KnowledgeWorkspace({
             side="end"
             open
             onOpenChange={(open) => {
-              if (!open && entryHref) navigate(entryHref);
+              if (!open) navigate(currentUrlPath);
             }}
           >
             <DrawerBackdrop />
@@ -2528,7 +2528,7 @@ function KnowledgeWorkspace({
                   icon={X}
                   label={t("web.library.client.close")}
                   onClick={() => {
-                    if (entryHref) navigate(entryHref);
+                    navigate(currentUrlPath);
                   }}
                 />
               </header>

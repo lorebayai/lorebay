@@ -133,14 +133,14 @@ function ApprovalRelay({
         ]}
       />
       {target && startNotMe && (
-        <div className={css.outcome}>
+        <div className={phone ? css.phoneStack : css.outcome}>
           <Button
             data-confirm="review-not-me"
             size={phone ? "touch" : "sm"}
             variant="ghost"
-            aria-disabled={pending}
+            loading={pending}
             onClick={async () => {
-              if (pending) return;
+              setFailure(undefined);
               setPending(true);
               setFailure(await startNotMe(target));
               setPending(false);
@@ -148,10 +148,10 @@ function ApprovalRelay({
           >
             {words.notMe}
           </Button>
-          <OutcomeLine
-            outcome={failure ? { kind: "failed", message: failure } : undefined}
-          />
         </div>
+      )}
+      {failure && (
+        <OutcomeLine outcome={{ kind: "failed", message: failure }} />
       )}
     </div>
   );
@@ -1078,6 +1078,14 @@ export function FocusedReview({
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
+    if (single && relay) {
+      return (
+        <div className={css.outcomes}>
+          <ReviewChangeActions change={change} {...actions} />
+          {relay}
+        </div>
+      );
+    }
     return viewer &&
       !decisions[change.id] &&
       !change.stale &&
@@ -1331,8 +1339,9 @@ export function FocusedReview({
   const relay = proposal.approvalRelay && (
     <ApprovalRelay
       key={viewStateKey(
-        proposal.approvalRelay.notMe?.entryId,
-        proposal.approvalRelay.notMe?.version,
+        proposal.approvalRelay.channel,
+        proposal.approvalRelay.sponsor,
+        proposal.approvalRelay.quote,
       )}
       relay={proposal.approvalRelay}
       phone={phone}
@@ -1351,7 +1360,7 @@ export function FocusedReview({
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
       {secondLine(single ? first : undefined)}
-      {relay}
+      {!single && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}
@@ -1600,7 +1609,7 @@ export function FocusedReview({
           </Heading>
           {reviewComplete && <p>{title}</p>}
           {secondLine(phoneChange)}
-          {relay}
+          {!single && relay}
           {notices}
           {outcome && <OutcomeLine outcome={outcome} />}
           {reviewComplete && commentsLauncher}
