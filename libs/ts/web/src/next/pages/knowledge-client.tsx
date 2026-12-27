@@ -2257,6 +2257,8 @@ function KnowledgeWorkspace({
                 creating={editor.creating}
                 contributor={contributor}
                 blocked={blocked}
+                // TODO(#706): the write actions don't send the file.
+                canAttach={false}
                 canSetReviewDate={false}
                 canMarkRule={false}
                 impact={impact}

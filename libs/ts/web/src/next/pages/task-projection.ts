@@ -40,7 +40,7 @@ export { taskAgent } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
-/** The reader's role in the task's space. */
+/** The reader's access in the task's space. */
 export interface TaskSpaceAccess {
   closed?: WritesClosed;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;

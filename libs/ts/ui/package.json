@@ -231,6 +231,7 @@
     "./review-drag": "./src/product/tasks/review-drag/review-drag.ts",
     "./result-reader": "./src/product/tasks/result-reader/index.ts",
     "./file-list-row": "./src/product/files/file-list-row/index.ts",
+    "./file-upload": "./src/product/files/file-upload/index.ts",
     "./file-thumbnail": "./src/product/files/file-thumbnail/index.ts",
     "./file-shelf": "./src/product/files/file-shelf/index.ts",
     "./file-tile": "./src/product/files/file-tile/index.ts",
