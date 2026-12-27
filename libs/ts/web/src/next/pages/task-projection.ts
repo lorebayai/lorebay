@@ -1,3 +1,4 @@
+import type { WritesClosed } from "../../api/space-settings";
 import { agentName } from "../../agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
@@ -40,6 +41,7 @@ type WaitingRequest = TaskDetail["waiting_requests"][number];
 
 /** The reader's role in the task's space. */
 export interface TaskSpaceAccess {
+  closed?: WritesClosed;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
 }
 
@@ -55,8 +57,8 @@ export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
   return reader !== undefined && task.person_id === reader;
 }
 
-export function canActInSpace({ role }: TaskSpaceAccess) {
-  return Boolean(role) && role !== "viewer";
+export function canActInSpace({ role, closed }: TaskSpaceAccess) {
+  return !closed && Boolean(role) && role !== "viewer";
 }
 
 function isAbandoned({ state, flags }: TaskDetail) {

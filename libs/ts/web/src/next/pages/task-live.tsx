@@ -165,6 +165,7 @@ async function TaskLivePage({
   const {
     namespace,
     space,
+    closed,
     navigation,
     detail,
     index,
@@ -191,8 +192,7 @@ async function TaskLivePage({
           space={{
             role: space.role,
             name: space.name,
-            archived: space.state === "archived",
-            held: space.held === true,
+            closed,
           }}
           pin={pin}
           choice={choice}

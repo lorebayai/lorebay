@@ -100,8 +100,6 @@ export interface TaskLiveClientProps {
   reader: string;
   space: TaskSpaceAccess & {
     name?: string;
-    archived?: boolean;
-    held?: boolean;
   };
   pin?: RecordPinState;
   choice?: LiveViewChoice;
@@ -301,8 +299,7 @@ export function TaskLiveClient({
     space: {
       name: space.name,
       role: space.role,
-      archived: Boolean(space.archived),
-      held: Boolean(space.held),
+      closed: space.closed,
     },
     record: { id: detail.task_id, objectName: detail.key, kind: "live-view" },
     pin,

@@ -1,5 +1,6 @@
 "use client";
 
+import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -141,8 +142,7 @@ export interface KnowledgeClientProps {
   webBase: string;
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
-  /** The space is archived or held. */
-  readOnly?: boolean;
+  closed?: WritesClosed;
   pin?: RecordPinState;
   personalContext?: {
     sessionKey: string;
@@ -362,7 +362,7 @@ function KnowledgeWorkspace({
   webBase,
   spaceName,
   role,
-  readOnly,
+  closed,
   pin,
   personalContext,
   viewer,
@@ -573,7 +573,7 @@ function KnowledgeWorkspace({
     latestEditorRef.current = editor;
   }, [editor]);
   const canWrite =
-    !readOnly &&
+    !closed &&
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
@@ -592,8 +592,7 @@ function KnowledgeWorkspace({
     space: {
       name: spaceName,
       role,
-      archived: Boolean(readOnly),
-      held: false,
+      closed,
     },
     record: canShowEntryPin
       ? { id: resolved.entry.id, objectName: resolved.entry.name }
@@ -1875,7 +1874,7 @@ function KnowledgeWorkspace({
         webBase={webBase}
         spaceName={spaceName}
         root={resolved.root}
-        edge={readOnly ? "readonly" : undefined}
+        edge={closed ? "readonly" : undefined}
         focusStore={focusStore}
         personalContext={
           personalContext && contextSource

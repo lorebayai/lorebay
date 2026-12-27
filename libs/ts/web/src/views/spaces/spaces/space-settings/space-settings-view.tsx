@@ -207,7 +207,7 @@ export type SpaceSettingsViewProps = {
   confirmation?: SpaceSettingsConfirmation;
   onCloseConfirmation: () => void;
   notice?: SpaceNoticeData;
-  archive?: { byline: ReactNode; detail?: ReactNode; restore?: () => void };
+  archive?: { byline?: ReactNode; detail?: ReactNode; restore?: () => void };
   receipt?: string;
   refusal?: string;
   spaceBanner?: ReactNode;
@@ -835,7 +835,7 @@ function Section({
                 }
               />
             )}
-            {editable && row.edit && edit === row.id && (
+            {row.edit && edit === row.id && (
               <Editor
                 key={editorKey(row.id, row.edit)}
                 edit={row.edit}
@@ -843,7 +843,7 @@ function Section({
                 cancel={() => {
                   onEdit();
                 }}
-                locked={locked}
+                locked={locked || !editable}
                 confirmNotice={
                   row.id === "visibility" ? visibilityConfirmNotice : undefined
                 }
@@ -1128,7 +1128,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         {props.spaceBanner}
         {!props.notice && <FrameOfflineNotice />}
         <SpaceNotice notice={props.notice} />
-        {props.archive && (
+        {props.archive?.byline && (
           <Banner
             tone="neutral"
             title={props.archive.byline}

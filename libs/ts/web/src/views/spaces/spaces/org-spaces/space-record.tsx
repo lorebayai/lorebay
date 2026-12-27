@@ -87,15 +87,20 @@ export function SpaceRecord({
   );
   const footer =
     space.archived && canRestore && !offline ? (
-      <Button
-        size={size}
-        variant="secondary"
-        onClick={() => {
-          onRestore(space);
-        }}
-      >
-        {t("web.spaces.spaceRecord.restore")}
-      </Button>
+      <>
+        {open}
+        <Button
+          size={size}
+          variant="secondary"
+          loading={outcome?.kind === "pending"}
+          focusableWhenDisabled
+          onClick={() => {
+            onRestore(space);
+          }}
+        >
+          {t("web.spaces.spaceRecord.restore")}
+        </Button>
+      </>
     ) : (
       open || join
     );
@@ -114,6 +119,9 @@ export function SpaceRecord({
         </>
       }
       footer={footer}
+      equalActions={Boolean(
+        space.archived && canRestore && !offline && openHref,
+      )}
     >
       {openHref && space.archived && (
         <>

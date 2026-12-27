@@ -226,6 +226,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   canDecideResult?: boolean;
   canRequestReview?: boolean;
   canAct?: boolean;
+  readOnly?: boolean;
   canCancelTask?: boolean;
   offer?: OfferControls;
   claimOffer?: WaitingAction;
@@ -1071,7 +1072,7 @@ export function useTask(
       !canDecideResult ||
       (verdictDialog === "accepted" && !canAccept) ||
       (verdictDialog === "changes" && !canRequestChanges);
-    if (verdictDialog !== null && dialogBlocked) {
+    if (!props.readOnly && verdictDialog !== null && dialogBlocked) {
       onDialogChange(null);
     }
     const modeBlocked =
@@ -1090,6 +1091,7 @@ export function useTask(
     verdictDialog,
     reviewOpen,
     props.mode,
+    props.readOnly,
     onClearDecisionError,
     onDialogChange,
     onModeChange,
@@ -1499,7 +1501,9 @@ export function useTask(
     setTab,
     detailsOpen,
     setDetailsOpen,
-    reviewOpen: reviewRequested && (canDecideResult || reviewChanged),
+    reviewOpen:
+      reviewRequested && (canDecideResult || reviewChanged || props.readOnly),
+    readOnly: props.readOnly,
     reviewKey,
     reviewVersion: reviewBinding?.version ?? version,
     reviewRevision: reviewBinding?.revision,

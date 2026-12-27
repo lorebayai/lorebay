@@ -1,5 +1,6 @@
 "use client";
 
+import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import { Opening } from "../../shell/opening";
 import { useRouter } from "next/navigation";
@@ -84,7 +85,7 @@ export function SpaceMembersClient({
     id: string;
     slug: string;
     name: string;
-    held?: boolean;
+    closed?: WritesClosed;
     holdSentence?: string;
     visibility?: "Open" | "Private";
   };
@@ -128,7 +129,7 @@ export function SpaceMembersClient({
   const showPhoneAddDock = Boolean(
     compact &&
     phone &&
-    !space.held &&
+    !space.closed &&
     namespace.kind !== "personal" &&
     add &&
     navigation.permissions?.has("write_content") &&
@@ -746,6 +747,7 @@ export function SpaceMembersClient({
       : undefined;
 
   const leaveId =
+    space.closed !== "archived" &&
     namespace.kind !== "personal" &&
     reader &&
     rows.some((entry) => !entry.left && entry.id === reader)
@@ -761,9 +763,10 @@ export function SpaceMembersClient({
       spaceId={space.id}
       spaceSlug={space.slug}
       space={space.name}
-      spaceHeld={space.held}
+      spaceHeld={space.closed === "held"}
+      spaceArchived={space.closed === "archived"}
       unavailableReason={
-        space.held
+        space.closed === "held"
           ? (space.holdSentence ?? t("web.spaceManage.membersClient.spaceHeld"))
           : undefined
       }

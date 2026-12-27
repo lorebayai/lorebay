@@ -69,6 +69,7 @@ export function RequestDetail({
   onDecision,
   isDecisionAllowed,
   actionsSuspended,
+  writesClosed,
   editorKeys,
   navigation,
   changesDecisions,
@@ -111,6 +112,7 @@ export function RequestDetail({
   onDecision: (...details: Parameters<Decide>) => void;
   isDecisionAllowed: (verb: string) => boolean;
   actionsSuspended?: boolean;
+  writesClosed?: boolean;
   editorKeys?: Readonly<Record<string, string>>;
   navigation: RouteNavigation;
   changesDecisions?: RequestReviewDecisions;
@@ -170,7 +172,10 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   // A recorded answer ends the draft; a held pick can still be undone.
-  if (draft && outcome && !held) setDraft("");
+  if (draft && outcome && !held && !writesClosed) setDraft("");
+  const keptAnswer = Boolean(
+    writesClosed && draft && request.kind === "Question",
+  );
   const holdMove = useContext(HoldMove);
   const hasDraft =
     draft !== "" &&
@@ -178,7 +183,10 @@ export function RequestDetail({
     request.kind === "Question" &&
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
-  useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
+  useEffect(
+    () => (hasDraft || keptAnswer ? holdMove() : undefined),
+    [hasDraft, keptAnswer, holdMove],
+  );
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
@@ -285,11 +293,13 @@ export function RequestDetail({
 
   const actions =
     actionOverride ??
-    resolved ??
+    (keptAnswer ? undefined : resolved) ??
     (!stepUp && request.kind === "Question" ? (
-      (isDecisionAllowed("Answered") || isDecisionAllowed("Dismissed")) && (
+      (keptAnswer ||
+        isDecisionAllowed("Answered") ||
+        isDecisionAllowed("Dismissed")) && (
         <div className={css.questionActions}>
-          {isDecisionAllowed("Answered") && (
+          {(keptAnswer || isDecisionAllowed("Answered")) && (
             <AnswerOptions
               key={editorKeys?.Answered ?? request.id}
               options={
@@ -305,7 +315,9 @@ export function RequestDetail({
               className={css.answerOptions}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
-              canSendWrittenAnswer={!request.optionOnly && !offline}
+              canSendWrittenAnswer={
+                !writesClosed && !request.optionOnly && !offline
+              }
               scopeRef={answerScope}
               variant="stacked"
               layout={phone ? "phone" : undefined}

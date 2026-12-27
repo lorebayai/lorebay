@@ -10,6 +10,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useContext, useOptimistic, useState, useTransition } from "react";
 
+import type { WritesClosed } from "../../api/space-settings";
 import type { RecordPinState } from "../../server/record-pin-read";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { refreshPage } from "../../shell/navigation";
@@ -20,8 +21,7 @@ import { networkResult } from "./network-result";
 export type RecordPinSpace = {
   name?: string | null;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
-  archived: boolean;
-  held: boolean;
+  closed?: WritesClosed;
 };
 
 export type RecordPinTarget = {
@@ -57,9 +57,7 @@ export function useRecordPin({
   const activePin =
     record && optimisticPin?.recordId === record.id ? optimisticPin : undefined;
   const canPin =
-    (space.role === "owner" || space.role === "admin") &&
-    !space.archived &&
-    !space.held;
+    (space.role === "owner" || space.role === "admin") && !space.closed;
   const displayedPin: RecordPinState | undefined = activePin
     ? activePin.pinned && activePin.version === record?.version
       ? activePin
@@ -72,6 +70,7 @@ export function useRecordPin({
     intent?: "undo",
     restore?: { place?: number; version?: number; by?: string },
   ) => {
+    if (!canPin) return;
     const place =
       next && intent === "undo"
         ? restore?.place

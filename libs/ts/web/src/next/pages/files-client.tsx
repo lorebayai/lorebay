@@ -207,7 +207,7 @@ export function FilesClient({
   };
   webBase: string;
   reader: string;
-  space: { name: string; role: TaskSpaceAccess["role"] };
+  space: TaskSpaceAccess & { name: string };
   query: FilesQuery;
   readAt: number;
   timeZone: string;

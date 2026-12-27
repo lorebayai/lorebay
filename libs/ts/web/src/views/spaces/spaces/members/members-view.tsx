@@ -129,6 +129,7 @@ export interface MembersViewProps {
   addPeopleOutside?: AddPeopleFill;
   recordUnavailableReason?: string;
   spaceHeld?: boolean;
+  spaceArchived?: boolean;
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
   address: MembersAddress;
@@ -420,6 +421,7 @@ function Roster({
   state = "ready",
   unavailableReason,
   spaceHeld,
+  spaceArchived,
   spaceBanner,
   personalSpaceLineEnd,
   spaceMembersEnd,
@@ -500,10 +502,10 @@ function Roster({
     : unavailableReason;
   const waitingRestriction = offline ? held : (recordUnavailableReason ?? held);
   const canRemove = Boolean(
-    !offline && navigation.permissions?.has("write_content"),
+    !offline && !spaceArchived && navigation.permissions?.has("write_content"),
   );
   const canWrite = Boolean(
-    !held && navigation.permissions?.has("write_content"),
+    !held && !spaceArchived && navigation.permissions?.has("write_content"),
   );
   const size = phone ? "touch" : "lg";
   const rows = personal

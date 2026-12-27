@@ -20,6 +20,7 @@ export function DirectoryDialog({
   title,
   children,
   footer,
+  equalActions,
   origin,
 }: {
   lifecycle?: OverlayLifecycle;
@@ -29,6 +30,7 @@ export function DirectoryDialog({
   title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  equalActions?: boolean;
   origin?: RefObject<HTMLElement | null>;
 }) {
   return (
@@ -53,7 +55,14 @@ export function DirectoryDialog({
           <DialogClose className={css.close} />
         </div>
         <div className={css.body}>{children}</div>
-        {footer && <DialogFooter className={css.foot}>{footer}</DialogFooter>}
+        {footer && (
+          <DialogFooter
+            className={css.foot}
+            data-equal={equalActions || undefined}
+          >
+            {footer}
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );
