@@ -836,6 +836,8 @@ function SpaceSettingsScenario({
           value: "Keeps everything here read-only.",
           action: mayArchive ? (
             <Button
+              variant={phone ? "ghost" : "secondary"}
+              size={phone ? "touch" : "md"}
               onClick={() => {
                 setConfirmation("archive");
               }}
@@ -853,6 +855,8 @@ function SpaceSettingsScenario({
           action:
             mayManage && space.archived ? (
               <Button
+                variant={phone ? "ghost" : "secondary"}
+                size={phone ? "touch" : "md"}
                 onClick={() => {
                   setConfirmation("delete");
                 }}
@@ -1107,7 +1111,13 @@ function SpaceSettingsScenario({
         kind: "action",
         title: "Make a new join code?",
         label: "Make a new join code",
-        description: `Prompts for ${space.name} that carry ${code} will stop working. Agents already joined can keep working.`,
+        description: englishTranslator.rich(
+          "web.spaceManage.settingsClient.newJoinCodeDescription",
+          {
+            space: space.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          },
+        ),
         onConfirm: () => {
           setSpace((current) => ({ ...current, code: current.code + 1 }));
           setReceipt(

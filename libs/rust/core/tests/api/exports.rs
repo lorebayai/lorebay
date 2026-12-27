@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::io::{Cursor, Read};
 use std::iter::repeat_with;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -9,11 +10,14 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, AllowAll, Caller, CallerPolicy, CallerResolver, EXPORT_READY, Event, Export,
-    ExportError, ExportRead, ExportScope, ExportState, FileStreams, FreshAsk,
-    KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, OrgRole, SpaceRole, create_export_in,
-    create_knowledge_entry, export_location_owners, export_purge_functions, get_export,
-    read_export_content, savable_exports_in,
+    ActorChannel, AllowAll, Caller, CallerPolicy, CallerResolver, DeclineReason, EXPORT_READY,
+    Event, Export, ExportError, ExportRead, ExportScope, ExportState, FileStreams, FreshAsk,
+    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
+    OrgRole, PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
+    SpaceRole, VersionedKnowledgeTarget, approve_person_request, create_export_in,
+    create_knowledge_entry, delete_knowledge_entry, export_location_owners, export_purge_functions,
+    get_export, read_export_content, reject_person_request, savable_exports_in,
+    submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -33,15 +37,17 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
 };
+use serde_json::Value;
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
+use zip::ZipArchive;
 
-use super::agent_file_stores::support::{LostPart, StoreFixture, listing};
+use super::agent_file_stores::support::{LostPart, StoreFixture, bytes, listing};
 use super::agent_file_stores::{run_jobs, run_jobs_with, uploaded_as};
 use super::helpers::{
     Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, TestCallerResolver, browser,
     change_space_member_role, org_member, space_uuid, uid, wait_for_events, with_blob_stores,
-    with_postgres_blob_store,
+    with_local_blob_stores, with_postgres_blob_store,
 };
 use super::isolation::other_tenant;
 
@@ -63,6 +69,129 @@ impl CallerResolver for FreshResolver {
         _ask: FreshAsk<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn space_export_includes_knowledge_request_decisions() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let duplicate = create_knowledge(&state, &owner).await;
+        let duplicate = KnowledgeTarget::from_reference(duplicate.to_string()).unwrap();
+        let note = "The guide already has a worked example.";
+        let request = propose_knowledge_batch(&state, &store.fixture.agent)
+            .await
+            .details;
+        let [declined, approved] = request.proposals.as_slice() else {
+            panic!("expected two proposals in one request");
+        };
+        let rejection = PersonRequestRejection::new(
+            declined.hash.clone(),
+            Some(DeclineReason::Duplicate),
+            Some(duplicate.clone()),
+            Some(note.into()),
+        )
+        .unwrap();
+        state
+            .run_write(async |write| {
+                reject_person_request(write, &owner, SPACE, &declined.id, rejection).await
+            })
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| {
+                approve_person_request(
+                    write,
+                    &owner,
+                    SPACE,
+                    &approved.id,
+                    (approved.hash.clone(), None),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let duplicate = VersionedKnowledgeTarget::new(duplicate, 1).unwrap();
+        state
+            .run_write(async |write| delete_knowledge_entry(write, &owner, SPACE, duplicate).await)
+            .await
+            .unwrap();
+
+        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        assert_knowledge_decisions(
+            &mut zip,
+            &request.id,
+            [declined, approved],
+            (&owner.person_id, note),
+        );
+    })
+    .await;
+}
+
+async fn propose_knowledge_batch(state: &LibraryState, agent: &Caller) -> PersonRequest {
+    let contents = ["First guide", "Second guide"].map(|path| PersonRequestContent::Create {
+        entry: NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Body".into()).unwrap(),
+        rationale: Some("Improve the guide".into()),
+    });
+    state
+        .run_write(async |write| {
+            let source = PersonRequestSource::Space(SPACE);
+            submit_person_requests(write, agent, source, contents.into()).await
+        })
+        .await
+        .unwrap()
+        .remove(0)
+        .person_request
+}
+
+fn assert_knowledge_decisions(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    id: &str,
+    proposals: [&KnowledgeProposal; 2],
+    (owner, note): (&str, &str),
+) {
+    let data: Value =
+        serde_json::from_reader(zip.by_name(&format!("requests/{id}.json")).unwrap()).unwrap();
+    let decisions = data["proposals"].as_array().unwrap();
+    assert_eq!(decisions.len(), proposals.len());
+    assert_eq!(data["decision"], "approve_knowledge");
+    assert_eq!(data["resolution_text"], Value::Null);
+    let mut markdown = String::new();
+    zip.by_name(&format!("requests/{id}.md"))
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    let duplicate = format!("Duplicate of Release: {note}");
+    for (proposal, (code, outcome, reason)) in proposals.into_iter().zip([
+        ("decline_knowledge", "Declined", Some(duplicate.as_str())),
+        ("approve_knowledge", "Approved", None),
+    ]) {
+        let decision = decisions
+            .iter()
+            .find(|item| item["id"] == proposal.id)
+            .unwrap();
+        assert_eq!(decision["decision"], code);
+        assert_eq!(decision["reason"].as_str(), reason);
+        assert_eq!(decision["entry_id"], proposal.target.id);
+        let key = proposal.target.key.as_deref().unwrap();
+        assert_eq!(decision["entry_key"], key);
+        assert_eq!(decision["decided_by"], owner);
+        assert!(DateTime::parse_from_rfc3339(decision["decided_at"].as_str().unwrap()).is_ok());
+        let line = markdown
+            .lines()
+            .find(|line| line.starts_with(&format!("- {key}: {outcome}")))
+            .unwrap();
+        assert!(line.contains(owner));
+        if let Some(reason) = reason {
+            assert!(line.contains(reason));
+        }
     }
 }
 
@@ -812,7 +941,7 @@ async fn savable(store: &StoreFixture, caller: &Caller, id: Uuid) -> bool {
     found.contains_key(&id)
 }
 
-fn fresh_state(store: &StoreFixture, gates: Gates) -> LibraryState {
+pub(crate) fn fresh_state(store: &StoreFixture, gates: Gates) -> LibraryState {
     store.fixture.state_with(Gates {
         caller: Some(Arc::new(FreshResolver)),
         ..gates
@@ -866,7 +995,7 @@ async fn wait_ready(state: &LibraryState, caller: &Caller, id: Uuid) -> Export {
     .unwrap()
 }
 
-async fn build_export(
+pub(crate) async fn build_export(
     store: &StoreFixture,
     state: &LibraryState,
     caller: &Caller,

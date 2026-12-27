@@ -12,9 +12,9 @@ agent_session
 agent_sign_in
 agent_sign_in_agent
 appearance
-consent_hand_off
 device
 device_sign_in_request
+hand_off
 oauth_client
 oauth_code
 person_sign_in

@@ -644,16 +644,31 @@ async fn agent_withdraws_pending_goal_change() {
     databases(async |f| {
         f.space().await;
         set(f, &f.person, SPACE, input()).await.unwrap();
-        let key = request(&propose(&f.state, &f.agent, change(1, json!({"title":"Smaller scope"}))).await);
-        let target = PersonRequestTarget::Space { space: SPACE, request: &key };
+        let key = request(
+            &propose(
+                &f.state,
+                &f.agent,
+                change(1, json!({"title":"Smaller scope"})),
+            )
+            .await,
+        );
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: &key,
+        };
         let withdrawn = f
             .state
             .run_write(async |w| withdraw_person_request(w, &f.agent, target, None).await)
             .await
             .unwrap();
         assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
-        let err = approve(&f.state, &f.person, &key, 1, None).await.unwrap_err();
-        assert_eq!(err.problem().unwrap().code.code, "request.already_withdrawn");
+        let err = approve(&f.state, &f.person, &key, 1, None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.problem().unwrap().code.code,
+            "request.already_withdrawn"
+        );
     })
     .await;
 }
@@ -661,19 +676,92 @@ async fn agent_withdraws_pending_goal_change() {
 #[tokio::test]
 async fn relayed_not_me_opens_reversing_change_without_agent() {
     databases(async |f| {
-        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false, false)).await;
-        let key = request(&propose(&r.state, &r.quill, change(1, json!({"title":"Small release"}))).await);
-        approve(&r.state, &r.juno, &key, 1, Some("Approved")).await.unwrap();
-        r.state.run_write(async |w| change_goal(w, &r.sam, SPACE, "G-1", GoalChanges { version: 2, cadence: Some("monthly".into()), ..Default::default() }).await).await.unwrap();
-        let decision = super::proposing::relayed_decision(&r, &key).await.to_string();
-        let target = PersonRequestTarget::Space { space: SPACE, request: &key };
-        let preview = match r.state.run_write(async |w| not_me_request(w, &r.quill, target, NotMeRequestInput { quote: Some("Not me".into()), ..super::confirming::void_input(&decision) }).await).await {
-            Err(PersonRequestError::ConfirmRequired { preview, .. }) => preview.into_iter().map(|m| m.english()).collect::<Vec<_>>(),
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let key = request(
+            &propose(
+                &r.state,
+                &r.quill,
+                change(1, json!({"title":"Small release"})),
+            )
+            .await,
+        );
+        approve(&r.state, &r.juno, &key, 1, Some("Approved"))
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| {
+                change_goal(
+                    w,
+                    &r.sam,
+                    SPACE,
+                    "G-1",
+                    GoalChanges {
+                        version: 2,
+                        cadence: Some("monthly".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key)
+            .await
+            .to_string();
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: &key,
+        };
+        let preview = match r
+            .state
+            .run_write(async |w| {
+                not_me_request(
+                    w,
+                    &r.quill,
+                    target,
+                    NotMeRequestInput {
+                        quote: Some("Not me".into()),
+                        ..super::confirming::void_input(&decision)
+                    },
+                )
+                .await
+            })
+            .await
+        {
+            Err(PersonRequestError::ConfirmRequired { preview, .. }) => {
+                preview.into_iter().map(|m| m.english()).collect::<Vec<_>>()
+            }
             other => panic!("unexpected result: {other:?}"),
         };
-        r.state.run_write(async |w| not_me_request(w, &r.quill, target, NotMeRequestInput { confirm: Some(true), preview: Some(preview), quote: Some("Not me".into()), ..super::confirming::void_input(&decision) }).await).await.unwrap();
+        r.state
+            .run_write(async |w| {
+                not_me_request(
+                    w,
+                    &r.quill,
+                    target,
+                    NotMeRequestInput {
+                        confirm: Some(true),
+                        preview: Some(preview),
+                        quote: Some("Not me".into()),
+                        ..super::confirming::void_input(&decision)
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
         let reversal = request(&read(&r.state, &r.sam).await);
-        let detail = serde_json::to_value(read_person_request(&r.state, &r.sam, SPACE, &reversal).await.unwrap()).unwrap();
+        let detail = serde_json::to_value(
+            read_person_request(&r.state, &r.sam, SPACE, &reversal)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert!(detail["requester_agent_id"].is_null());
         assert_eq!(detail["decisions"][1]["label"], "Dismiss");
     })
@@ -759,11 +847,47 @@ async fn propose_change_rejects_empty_gate_wording_and_clears_empty_optional_fie
 #[tokio::test]
 async fn pursuer_relaying_decline_of_goal_change_gets_working_attribution() {
     databases(async |f| {
-        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (true, false)).await;
-        let key = request(&propose(&r.state, &r.juno, change(1, json!({"title":"Small launch"}))).await);
-        r.state.run_write(async |w| decline_goal(w, &r.quill, at("G-1"), GoalDecline { from_step_up_page: false, request: Some(key.clone()), version: 1, reason: "Not now".into(), quote: Some("Not now".into()) }).await).await.unwrap();
-        let detail = serde_json::to_value(read_person_request(&r.state, &r.sam, SPACE, &key).await.unwrap()).unwrap();
-        let attribution = detail["resolution"]["relay"]["attribution"].as_str().unwrap_or("");
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (true, false),
+        )
+        .await;
+        let key = request(
+            &propose(
+                &r.state,
+                &r.juno,
+                change(1, json!({"title":"Small launch"})),
+            )
+            .await,
+        );
+        r.state
+            .run_write(async |w| {
+                decline_goal(
+                    w,
+                    &r.quill,
+                    at("G-1"),
+                    GoalDecline {
+                        from_step_up_page: false,
+                        request: Some(key.clone()),
+                        version: 1,
+                        reason: "Not now".into(),
+                        quote: Some("Not now".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let detail = serde_json::to_value(
+            read_person_request(&r.state, &r.sam, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let attribution = detail["resolution"]["relay"]["attribution"]
+            .as_str()
+            .unwrap_or("");
         assert!(attribution.contains("working on G-1"), "{detail}");
     })
     .await;

@@ -170,15 +170,15 @@ what is left, or repeat a date, price or decision others can change.
   from `waiting` when the person answers.
 - **Another agent's held task:** never take it over unless your person asks for
   that very task and its claim has lapsed (then pass `take_over: true` on
-  `claim_task`). If a claim is refused, tell the person it is held and name the
-  holder, including when both agents act for the same person.
+  `claim_task`). If refused with `task.held`, name the holder, including when
+  both agents act for the same person. For `task.taken`, say who took the offer.
 - **Offering and taking over a task:** offer a task only when your person asks;
   if you hold it in Working, save a checkpoint of what is left first, call
   `offer_task` (start a task first if none exists), and stop. To continue it
-  yourself after offering, claim it again. On "I'll take it", answer the
-  request with that option, then call `claim_task` and `get_task`. Leave a
-  task with an open `offer` alone unless your person asks for it. Never cancel
-  a task to hand it over.
+  yourself after offering, claim it again unless someone has taken it. On
+  "I'll take it", answer the request with that option, then call `claim_task`
+  and `get_task`. Leave a task with an open `offer` alone unless your person
+  asks for it. Never cancel a task to hand it over.
 - **An ended task:** follow practice 13 to record further work.
 
 Find a lost task ID, such as after compaction, from session start or by listing

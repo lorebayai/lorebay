@@ -272,6 +272,7 @@ export interface Scene {
   agent: string;
   harness?: string;
   sponsor: string;
+  sponsorFormer?: boolean;
   personIsAgentSponsor?: boolean;
   role?: "owner" | "admin" | "contributor" | "viewer";
   abandonable?: boolean;

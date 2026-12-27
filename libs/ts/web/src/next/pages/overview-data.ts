@@ -376,13 +376,13 @@ async function readSeen({
 }
 
 const recordKindKeys: Readonly<Record<string, Parameters<Translate>[0]>> = {
-  goal: "web.spaceOverview.client.recordGoal",
-  task: "web.spaceOverview.client.recordTask",
-  knowledge: "web.spaceOverview.client.recordKnowledge",
-  request: "web.spaceOverview.client.recordRequest",
-  space: "web.spaceOverview.client.recordSpace",
-  person: "web.spaceOverview.client.recordPerson",
-  agent: "web.spaceOverview.client.recordAgent",
+  goal: "web.pageServer.overview.recordGoal",
+  task: "web.pageServer.overview.recordTask",
+  knowledge: "web.pageServer.overview.recordKnowledge",
+  request: "web.pageServer.overview.recordRequest",
+  space: "web.pageServer.overview.recordSpace",
+  person: "web.pageServer.overview.recordPerson",
+  agent: "web.pageServer.overview.recordAgent",
 };
 
 async function readActivity(context: OverviewContext) {
@@ -413,7 +413,10 @@ async function readActivity(context: OverviewContext) {
                   name: agentName(
                     context.t,
                     name,
-                    actor.sponsor,
+                    actor.sponsor && {
+                      id: actor.sponsor.id,
+                      name: actor.sponsor.name,
+                    },
                     context.readerPersonId,
                   ),
                   harness: actor.vendor?.name,
@@ -602,7 +605,7 @@ async function readReturned({ namespaceId, space, t }: OverviewContext) {
       previousKinds: previous,
       currentKinds: current,
       reasons: reasons.map(({ code, count }) =>
-        t("web.spaceOverview.client.returnedReason", { code, count }),
+        t("web.pageServer.overview.returnedReason", { code, count }),
       ),
     };
   });

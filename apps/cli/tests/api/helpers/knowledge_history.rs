@@ -157,18 +157,6 @@ pub async fn assert_history_errors(server: &Server, space: &str) {
                     "--space",
                     space,
                     "--version",
-                    "99",
-                ],
-                "not_found.generic",
-            ),
-            (
-                vec![
-                    "knowledge",
-                    "show",
-                    &knowledge_key(1),
-                    "--space",
-                    space,
-                    "--version",
                     "-1",
                 ],
                 "not_found.generic",

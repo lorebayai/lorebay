@@ -181,6 +181,9 @@ export function CancelTaskDialog({
       confirmLoading={refused ? false : pending || undefined}
       confirmLoadingLabel={confirmLabel}
     >
+      {readOnly && !pending && (
+        <Notice role="status">{t("web.tasks.taskReview.readOnly")}</Notice>
+      )}
       {error && !pending && (
         <Notice role="alert" tone="danger" variant="tinted">
           {error}

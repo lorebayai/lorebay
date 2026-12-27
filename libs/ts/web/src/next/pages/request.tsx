@@ -84,6 +84,8 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
   const unpublished =
     only?.action === "create" &&
     (only.status === "rejected" || only.status === "withdrawn");
+  const approvedDeletion =
+    only?.action === "delete" && only.status === "approved";
   if (
     focused &&
     (req.target?.kind === "entry" || req.target?.kind === "knowledge") &&
@@ -93,9 +95,13 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
   ) {
     target = webAddress(
       host.bases,
-      routePath("knowledge", { ...scope, path: req.target.path }),
+      routePath("knowledge", {
+        ...scope,
+        path: approvedDeletion ? `${req.target.path}/history` : req.target.path,
+      }),
     );
-    target.searchParams.set("request", requestKey);
+    if (!approvedDeletion || req.resolution?.relay)
+      target.searchParams.set("request", requestKey);
   } else if (
     focused &&
     (isKnowledgeProposal(req) || req.proposals.length > 0)
@@ -172,7 +178,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         navigation={page.navigation}
         back={{
           href: backHref,
-          label: t("web.requestPages.focused.backToSpace", {
+          label: t("web.focusedRequest.focused.backToSpace", {
             name: `\u2068${page.space.name}\u2069`,
           }),
         }}
@@ -187,7 +193,7 @@ export default withAreas(
     "ui.files",
     "goals",
     "web.knowledge",
-    "web.requestPages",
+    "web.focusedRequest",
     "web.requestReview",
     "requests",
     "spaces",

@@ -89,6 +89,12 @@ pub(crate) struct WaitingSelection<'a> {
     pub reach: Option<SpaceReach<'a>>,
 }
 
+fn oldest_first(query: Select<Entity>) -> Select<Entity> {
+    query
+        .order_by_asc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+}
+
 impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     fn approval(&self, pending: bool) -> SimpleExpr {
         let mut query = Query::select()
@@ -463,10 +469,14 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             }
             _ => query,
         };
-        query
-            .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::Id)
-            .limit(limit)
+        oldest_first(query).limit(limit).all(self.connection).await
+    }
+
+    pub async fn waiting_for_agents(&self, agents: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let query = self
+            .selected(&WaitingSelection::default())
+            .filter(Column::RequesterAgentId.is_in(agents.iter().copied()));
+        oldest_first(self.effectively_waiting(query).await?)
             .all(self.connection)
             .await
     }

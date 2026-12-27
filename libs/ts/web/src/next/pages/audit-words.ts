@@ -46,6 +46,7 @@ const eventKeys = new Map<string, Parameters<Translate>[0]>([
   ["knowledge.approved", "web.audit.event.knowledgeApproved"],
   ["knowledge.declined", "web.audit.event.knowledgeDeclined"],
   ["knowledge.out_of_date", "web.audit.event.knowledgeOutOfDate"],
+  ["knowledge.proposal_ended", "web.audit.event.knowledgeProposalEnded"],
   ["knowledge.removed", "web.audit.event.knowledgeRemoved"],
   ["knowledge.restored", "web.audit.event.knowledgeRestored"],
   ["knowledge.rule_changed", "web.audit.event.knowledgeRuleChanged"],

@@ -23,6 +23,7 @@ use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
 };
 use super::space::addressable_space;
+use super::task_snapshot::SnapshotTimes;
 use super::{
     DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
     TaskKnowledgeRepository,
@@ -93,6 +94,7 @@ pub(crate) struct TaskSnapshot {
     pub db_now: DateTime<Utc>,
     pub lease: Duration,
     picks: PickDeadlines,
+    times: SnapshotTimes,
 }
 
 impl TaskSnapshot {
@@ -152,7 +154,14 @@ impl TaskSnapshot {
             db_now,
             lease,
             picks,
+            times: SnapshotTimes::Resume,
         })
+    }
+
+    // Writers record a reopened wait's time when they settle the hold.
+    pub fn with_wait_start(mut self) -> Self {
+        self.times = SnapshotTimes::WaitAndResume;
+        self
     }
 }
 
@@ -174,6 +183,8 @@ pub(crate) struct TaskListFilter<'a> {
     pub keyword: Option<&'a str>,
     #[builder(default = None)]
     pub goal: Option<GoalFilter>,
+    #[builder(default = None)]
+    pub excluded: Option<&'a SelectStatement>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -237,6 +248,9 @@ impl TaskListFilter<'_> {
                 GoalFilter::None => Expr::val(false),
             });
         }
+        if let Some(excluded) = self.excluded {
+            condition = condition.add(Column::Id.not_in_subquery(excluded.clone()));
+        }
         condition
     }
 }
@@ -251,6 +265,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     snapshot.lease,
                     self.connection.get_database_backend(),
                     &snapshot.picks,
+                    snapshot.times,
                 ),
                 Entity,
             );
@@ -1777,6 +1792,7 @@ mod tests {
             own_agent_id: None,
             keyword: Some("needle"),
             goal: None,
+            excluded: None,
         };
         for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
             let statement = Entity::find()

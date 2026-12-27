@@ -381,11 +381,7 @@ fn goal_and_space_batch(id: Uuid, step: usize, limit: u64) -> Result<DeleteState
             limit,
         ),
         40 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
-        41 => delete_batch(
-            spend_report::Entity,
-            spend_report::Column::GoalId.in_subquery(goal_ids(id)),
-            limit,
-        ),
+        41 => delete_batch(spend_report::Entity, spend_reports_in_space(id), limit),
         42 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
         43 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
         44 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
@@ -622,6 +618,17 @@ async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Res
 
 fn goal_ids(id: Uuid) -> SelectStatement {
     ids(goal::Entity, goal::Column::Id, goal::Column::SpaceId.eq(id))
+}
+
+fn spend_reports_in_space(id: Uuid) -> Condition {
+    let tenant = ids(
+        space::Entity,
+        space::Column::TenantId,
+        space::Column::Id.eq(id),
+    );
+    Condition::all()
+        .add(spend_report::Column::TenantId.in_subquery(tenant))
+        .add(spend_report::Column::GoalId.in_subquery(goal_ids(id)))
 }
 
 fn plan_ids(id: Uuid) -> SelectStatement {

@@ -7,6 +7,7 @@ import {
   compareNames,
   displayDate,
   entryFlag,
+  knowledgeBacklinks,
   knowledgeLinks,
   listedEntries,
   provenanceFor,
@@ -100,15 +101,9 @@ export function KnowledgeReading({
       entry.id,
     ]),
   );
-  const linkedFrom = new Set(entry.linkedFrom);
-  const backlinks = entries
-    .filter(
-      (item) =>
-        linkedFrom.has(item.id) ||
-        item.linksTo?.some(({ entryId }) => entryId === entry.id),
-    )
-    .sort((a, b) => compareNames(a, b, format.compare))
-    .map(({ id, name }) => ({ entryId: id, name }));
+  const backlinks = knowledgeBacklinks(entry, entries, format.compare).map(
+    ({ id, name }) => ({ entryId: id, name }),
+  );
   const outgoing = (entry.linksTo ?? []).map(({ name, entryId }) => ({
     name,
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
@@ -216,6 +211,7 @@ export function KnowledgeReading({
       fix={fix}
       outgoing={outgoing}
       backlinks={backlinks}
+      brokenLinkCount={entry.brokenLinkCount}
       previous={index > 0 ? neighbor(siblings[index - 1]) : undefined}
       next={index >= 0 ? neighbor(siblings[index + 1]) : undefined}
       onEntry={onEntry}

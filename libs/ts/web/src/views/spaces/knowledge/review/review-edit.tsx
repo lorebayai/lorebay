@@ -91,10 +91,10 @@ export function ReviewEdit({
     >
       <label htmlFor={labelId}>
         {move
-          ? t("web.knowledge.reviewEdit.destination")
+          ? t("web.knowledgeReview.reviewEdit.destination")
           : rename
-            ? t("web.knowledge.reviewEdit.name")
-            : t("web.knowledge.reviewEdit.proposedWording")}
+            ? t("web.knowledgeReview.reviewEdit.name")
+            : t("web.knowledgeReview.reviewEdit.proposedWording")}
       </label>
       {move ? (
         <Select
@@ -106,7 +106,9 @@ export function ReviewEdit({
           <SelectTrigger id={labelId}>
             <SelectValue>{destination?.label}</SelectValue>
           </SelectTrigger>
-          <SelectContent sheetTitle={t("web.knowledge.reviewEdit.destination")}>
+          <SelectContent
+            sheetTitle={t("web.knowledgeReview.reviewEdit.destination")}
+          >
             <SelectList>
               {folders.map((folder) => {
                 const value = `/${folder.path.join("/")}`;
@@ -147,8 +149,8 @@ export function ReviewEdit({
           disabled={!ready}
         >
           {rule
-            ? t("web.knowledge.reviewEdit.submitRule")
-            : t("web.knowledge.reviewEdit.submit")}
+            ? t("web.knowledgeReview.reviewEdit.submitRule")
+            : t("web.knowledgeReview.reviewEdit.submit")}
         </Button>
         <Button
           type="button"
@@ -156,7 +158,7 @@ export function ReviewEdit({
           variant="ghost"
           onClick={onCancel}
         >
-          {t("web.knowledge.reviewEdit.cancel")}
+          {t("web.knowledgeReview.reviewEdit.cancel")}
         </Button>
       </div>
     </form>

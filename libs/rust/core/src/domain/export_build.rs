@@ -22,6 +22,7 @@ use lorebay_storage::{
     lock_scope_for_publish, matching_tombstone_up_to, non_removal_tombstones, queue_erased_bytes,
     record_bytes, seal_part, sealed_len, take_bytes,
 };
+use lorebay_types::shown_characters;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
@@ -32,6 +33,7 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::select;
 use tokio::time::{MissedTickBehavior, interval};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
@@ -44,22 +46,26 @@ use super::export_storage::{lapse_exports, location};
 use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{KEPT_PAST_EXPIRY, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
-use super::person_request_list::approval_values;
+use super::person_request_list::{
+    approval_values, duplicate_entries, format_decline_reason, knowledge_decision_outcome,
+};
+use super::person_requests::{person_is_party, withhold_change_words};
 use super::request_decide::{database_now, live_database_now};
 use crate::StoredReason;
 use crate::entity::{
     event, export, space, space_agent_file as file, space_agent_file_version as version,
-    space_knowledge as knowledge, space_person_request as request, space_task as task,
+    space_goal, space_knowledge as knowledge, space_knowledge_proposal as proposal,
+    space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, ExportContent, ExportRepository,
-    GoalRepository, KnowledgeVersionRepository, TaskRepository, TenantRepository, contents_match,
-    current_identity_query, grouped_space_counts, live_versions,
+    GoalRepository, KnowledgeProposalRepository, KnowledgeVersionRepository, TaskRepository,
+    TenantRepository, contents_match, current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
     Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind,
-    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
+    DeclineReason, EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
     ResultDeliverable, Task, TaskResultVersion, TenantError, Write, WriteOperation,
     display_name_or_derived, lock_tenant_for_write, require_live_tenant,
 };
@@ -1119,7 +1125,8 @@ impl ExportWriter<'_> {
             let (batch, next) = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    read_batch(handle, self.state, id, contents, after).await
+                    let scope = (id, self.attempt.row.started_by);
+                    read_batch(handle, self.state, scope, contents, after).await
                 }))
                 .await?;
             let scopes = batch
@@ -1214,10 +1221,15 @@ impl ExportWriter<'_> {
         else {
             return Ok(None);
         };
+        let record_id = file
+            .version
+            .task_id
+            .or(file.version.goal_id)
+            .context("Missing export file parent record")?;
         self.index(
             archive.context,
             &[
-                (ScopeKind::Record, file.version.task_id).into(),
+                (ScopeKind::Record, record_id).into(),
                 (ScopeKind::File, file.parent.id).into(),
                 (ScopeKind::Version, file.version.id).into(),
             ],
@@ -1236,7 +1248,12 @@ impl ExportWriter<'_> {
         let mut item = manifest_item(
             file.parent.id,
             format_key(KeyKind::File, file.parent.number),
-            file.parent.file_name.clone().unwrap_or(name),
+            file.parent
+                .file_name
+                .as_deref()
+                .map(|raw| shown_characters(raw.chars()))
+                .filter(|clean| !matches!(clean.trim(), "" | "." | ".."))
+                .unwrap_or_else(|| name.clone()),
         );
         item.path = path;
         Ok(Some(item))
@@ -1274,7 +1291,7 @@ impl ExportWriter<'_> {
 async fn read_batch(
     handle: OperationHandle<'_>,
     state: &LibraryState,
-    scope: Uuid,
+    (scope, starter): (Uuid, Uuid),
     contents: Contents,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1288,10 +1305,10 @@ async fn read_batch(
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests((tx, handle.catalogs()), query, after).await
+            read_requests((handle, state), starter, query, after).await
         }
         Contents::NamespaceRequests => {
-            read_requests((tx, handle.catalogs()), namespace_requests(scope), after).await
+            read_requests((handle, state), starter, namespace_requests(scope), after).await
         }
         Contents::Files => read_files(tx, scope, after).await,
     }
@@ -1304,10 +1321,12 @@ fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
 }
 
 async fn read_requests(
-    (tx, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    starter: Uuid,
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
+    let tx = handle.transaction();
     let rows = page(
         query.filter(exportable(
             ScopeKind::Record,
@@ -1325,9 +1344,19 @@ async fn read_requests(
         .map(|(id, task)| (id, format_key(KeyKind::Task, task.number)))
         .collect();
     let goals = goal_names(tx, &rows).await?;
+    let decisions = knowledge_request_decisions(state, tx, &rows).await?;
     let entries = rows
         .into_iter()
-        .map(|row| request_entry(row, &task_keys, &goals, catalogs))
+        .map(|mut row| {
+            // Only its starter can download an export.
+            let party = person_is_party(starter, &row);
+            withhold_change_words(&mut row, party);
+            let proposals = decisions
+                .get(&row.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            request_entry(row, &task_keys, &goals, handle.catalogs(), proposals)
+        })
         .collect::<Result<_>>()?;
     Ok((entries, next))
 }
@@ -1427,7 +1456,8 @@ async fn read_files(
     let query = live_versions().filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
-    let tasks = live_tasks(tx, rows.iter().map(|row| row.task_id)).await?;
+    let tasks = live_tasks(tx, rows.iter().filter_map(|row| row.task_id)).await?;
+    let goals = live_goals(tx, rows.iter().filter_map(|row| row.goal_id)).await?;
     let mut ids: Vec<_> = rows.iter().map(|row| row.file_id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -1442,7 +1472,11 @@ async fn read_files(
     let entries = rows
         .into_iter()
         .filter_map(|version| {
-            let task_token = tasks.get(&version.task_id)?.link_token.clone();
+            let task_token = match (version.task_id, version.goal_id) {
+                (Some(task_id), None) => tasks.get(&task_id)?.link_token.clone(),
+                (None, Some(goal_id)) => goals.get(&goal_id)?.link_token.clone(),
+                _ => return None,
+            };
             let parent = parents.get(&version.file_id)?.clone();
             Some(Entry::File {
                 file: Box::new(ExportFile { parent, version }),
@@ -1469,6 +1503,25 @@ async fn goal_names(
             let key = format_key(KeyKind::Goal, goal.number);
             (goal.id, format!("{key} {}", goal.title))
         })
+        .collect())
+}
+
+async fn live_goals(
+    tx: &DatabaseTransaction,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, space_goal::Model>> {
+    let mut ids = ids.collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    let erased = erased_export_ids(tx, ScopeKind::Record, ids.iter().copied()).await?;
+    Ok(GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|goal| !erased.contains(&goal.id))
+        .map(|goal| (goal.id, goal))
         .collect())
 }
 
@@ -1677,6 +1730,7 @@ fn request_entry(
     task_keys: &HashMap<Uuid, String>,
     goals: &HashMap<Uuid, String>,
     catalogs: &lorebay_messages::Catalogs,
+    proposals: &[KnowledgeRequestDecision],
 ) -> Result<Entry> {
     let values = (row.kind == "approval")
         .then(|| approval_values(row.values.as_ref()))
@@ -1689,6 +1743,51 @@ fn request_entry(
         .from_task_id
         .and_then(|task| task_keys.get(&task))
         .map(String::as_str);
+    let markdown = request_markdown(&row, &title, values.as_deref(), task_key, proposals)?;
+    let mut data = request_data(&row, (&key, &title), values.as_deref(), task_key, catalogs);
+    if !proposals.is_empty() {
+        data["proposals"] = json!(proposals);
+    }
+    if row.status == "resolved"
+        && let Some(closing) = proposals
+            .iter()
+            .find(|proposal| Some(proposal.decision_id) == row.decision_id)
+    {
+        data["decision"] = json!(closing.decision);
+        data["reason"] = json!(closing.reason);
+        data["resolution_text"] = json!(closing.text);
+    }
+    let parts = vec!["requests".to_owned(), row.id.to_string()];
+    Ok(Entry::Text(Box::new(TextEntry {
+        scopes: once((ScopeKind::Record, row.id))
+            .chain(
+                row.from_task_id
+                    .filter(|id| task_keys.contains_key(id))
+                    .map(|id| (ScopeKind::Record, id)),
+            )
+            .chain(
+                proposals
+                    .iter()
+                    .flat_map(KnowledgeRequestDecision::sources)
+                    .map(|id| (ScopeKind::Record, id)),
+            )
+            .map(ExportContent::from)
+            .collect(),
+        parts,
+        item: manifest_item(row.id, key, title),
+        data: serde_json::to_vec_pretty(&data)?,
+        markdown: Some(markdown),
+        comment_target: None,
+    })))
+}
+
+fn request_markdown(
+    row: &request::Model,
+    title: &str,
+    values: Option<&[ApprovalValue]>,
+    task_key: Option<&str>,
+    proposals: &[KnowledgeRequestDecision],
+) -> Result<String> {
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
     if let Some(task_key) = task_key {
         if row.kind == "result" {
@@ -1701,9 +1800,7 @@ fn request_entry(
             writeln!(markdown, "From task: {task_key}\n")?;
         }
     }
-    if let Some(values) = &values
-        && !values.is_empty()
-    {
+    if let Some(values) = values.filter(|values| !values.is_empty()) {
         for value in values {
             writeln!(markdown, "- {}: {}", value.name, value.value)?;
         }
@@ -1712,29 +1809,155 @@ fn request_entry(
     if let Some(text) = &row.resolution_text {
         writeln!(markdown, "{text}\n")?;
     }
+    for proposal in proposals {
+        proposal.write_markdown(&mut markdown)?;
+    }
+    if !proposals.is_empty() {
+        writeln!(markdown)?;
+    }
     if let Some(at) = row.decided_at {
         let by = row
             .decided_by
             .map_or_else(|| "the server".to_owned(), |id| id.to_string());
         writeln!(markdown, "Decided by {by} at {at}.")?;
     }
-    let data = request_data(&row, (&key, &title), values.as_deref(), task_key, catalogs);
-    let parts = vec!["requests".to_owned(), row.id.to_string()];
-    Ok(Entry::Text(Box::new(TextEntry {
-        scopes: once((ScopeKind::Record, row.id))
-            .chain(
-                row.from_task_id
-                    .filter(|id| task_keys.contains_key(id))
-                    .map(|id| (ScopeKind::Record, id)),
+    Ok(markdown)
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct KnowledgeRequestDecision {
+    id: Uuid,
+    entry_id: Uuid,
+    entry_key: String,
+    decision: &'static str,
+    reason: Option<String>,
+    decided_by: Uuid,
+    decided_at: DateTimeWithTimeZone,
+    #[serde(skip)]
+    decision_id: Uuid,
+    #[serde(skip)]
+    label: String,
+    #[serde(skip)]
+    text: Option<String>,
+    #[serde(skip)]
+    duplicate_id: Option<Uuid>,
+}
+
+impl KnowledgeRequestDecision {
+    fn from_proposal(
+        proposal: proposal::Model,
+        entry: &knowledge::Model,
+        duplicate: Option<&knowledge::Model>,
+    ) -> Option<Self> {
+        let (decision, label) = knowledge_decision_outcome(&proposal.status, None);
+        let reason = proposal
+            .decline_reason
+            .as_deref()
+            .and_then(|code| DeclineReason::try_from(code).ok());
+        let reason = format_decline_reason(
+            reason,
+            duplicate.map(|entry| entry.path.as_str()),
+            proposal.reject_reason.as_deref(),
+        );
+        Some(
+            Self::builder()
+                .id(proposal.id)
+                .entry_id(entry.id)
+                .entry_key(format_key(KeyKind::Knowledge, entry.number))
+                .decision(decision)
+                .reason(reason)
+                .decided_by(proposal.decided_by?)
+                .decided_at(proposal.decided_at?)
+                .decision_id(proposal.decision_id?)
+                .label(label)
+                .text(proposal.reject_reason)
+                .duplicate_id(duplicate.map(|entry| entry.id))
+                .build(),
+        )
+    }
+
+    fn sources(&self) -> impl Iterator<Item = Uuid> {
+        [self.id, self.entry_id]
+            .into_iter()
+            .chain(self.duplicate_id)
+    }
+
+    fn write_markdown(&self, markdown: &mut String) -> Result<()> {
+        write!(
+            markdown,
+            "- {}: {} (by {} at {})",
+            self.entry_key, self.label, self.decided_by, self.decided_at
+        )?;
+        if let Some(reason) = &self.reason {
+            write!(markdown, " — {reason}")?;
+        }
+        writeln!(markdown)?;
+        Ok(())
+    }
+}
+
+async fn knowledge_request_decisions(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    rows: &[request::Model],
+) -> Result<HashMap<Uuid, Vec<KnowledgeRequestDecision>>> {
+    let requests: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "knowledge")
+        .map(|row| row.id)
+        .collect();
+    if requests.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .children(&requests)
+        .await?
+        .into_iter()
+        .filter(|(proposal, _)| {
+            matches!(
+                proposal.status.as_str(),
+                "approved" | "rejected" | "dismissed"
             )
-            .map(ExportContent::from)
-            .collect(),
-        parts,
-        item: manifest_item(row.id, key, title),
-        data: serde_json::to_vec_pretty(&data)?,
-        markdown: Some(markdown),
-        comment_target: None,
-    })))
+        })
+        .collect::<Vec<_>>();
+    let erased = erased_export_ids(
+        tx,
+        ScopeKind::Record,
+        proposals
+            .iter()
+            .flat_map(|(proposal, _)| [proposal.id, proposal.knowledge_id]),
+    )
+    .await?;
+    let duplicates: BTreeSet<_> = proposals
+        .iter()
+        .filter_map(|(proposal, _)| proposal.decline_duplicate_of)
+        .collect();
+    let duplicates =
+        duplicate_entries(state, tx, None, &duplicates.into_iter().collect::<Vec<_>>())
+            .await?
+            .into_iter()
+            .map(|entry| (entry.id, entry))
+            .collect::<HashMap<_, _>>();
+    let mut decisions = HashMap::<_, Vec<_>>::new();
+    for (proposal, entry) in proposals {
+        let Some(entry) =
+            entry.filter(|entry| !erased.contains(&proposal.id) && !erased.contains(&entry.id))
+        else {
+            continue;
+        };
+        let request = proposal.request_id;
+        let duplicate = proposal
+            .decline_duplicate_of
+            .and_then(|id| duplicates.get(&id));
+        if let Some(decision) = KnowledgeRequestDecision::from_proposal(proposal, &entry, duplicate)
+        {
+            decisions.entry(request).or_default().push(decision);
+        }
+    }
+    Ok(decisions)
 }
 
 fn request_data(
@@ -1913,8 +2136,11 @@ impl Paths {
             } else {
                 format!(" ({number})")
             };
-            let extension = truncate_segment(extension, 199 - suffix.len());
-            let stem = truncate_segment(stem, 200 - suffix.len() - extension.len());
+            let extension =
+                shown_characters(truncate_segment(extension, 199 - suffix.len()).chars());
+            let stem = shown_characters(
+                truncate_segment(stem, 200 - suffix.len() - extension.len()).chars(),
+            );
             let path = format!("{prefix}{stem}{suffix}{extension}");
             if self.used.insert(path.to_lowercase()) {
                 return path;
@@ -1925,24 +2151,39 @@ impl Paths {
 }
 
 fn safe_segment(segment: &str) -> String {
-    let segment = segment.trim_start_matches('.');
-    let segment: String = segment
-        .chars()
-        .map(|ch| {
-            if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
-                '-'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let segment = truncate_segment(&segment, 200);
+    let segment = shown_characters(segment.chars().map(|ch| {
+        if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
+            '-'
+        } else {
+            ch
+        }
+    }));
+    let segment = truncate_segment(
+        segment.trim_start_matches(['.', '\u{FE0E}', '\u{FE0F}']),
+        200,
+    );
+    let segment = shown_characters(segment.chars());
     if segment.is_empty() {
         return "_".to_owned();
     }
-    segment.to_owned()
+    segment
 }
 
 fn truncate_segment(segment: &str, bytes: usize) -> &str {
     &segment[..segment.floor_char_boundary(bytes)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_segment;
+
+    #[test]
+    fn safe_segment_removes_hidden_characters_before_trimming_dots() {
+        assert_eq!(safe_segment("a\u{202e}\u{200b}fdp.txt"), "afdp.txt");
+        assert_eq!(safe_segment("\u{202e}..foo"), "foo");
+        assert_eq!(safe_segment(".\u{fe0f}.bashrc"), "bashrc");
+        for raw in ["\u{202e}..", ".\u{fe0f}.."] {
+            assert_eq!(safe_segment(raw), "_", "{raw:?}");
+        }
+    }
 }

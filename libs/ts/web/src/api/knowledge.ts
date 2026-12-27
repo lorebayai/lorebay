@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker, notMe } from "./requests";
+import { asker, notMe, requestDetailResolution } from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -34,7 +34,11 @@ const listItem = z.object({
 
 const versionKind = z.enum(["content", "deletion"]);
 
-const named = z.object({ id: z.string(), name: z.string() });
+const named = z.object({
+  id: z.string(),
+  name: z.string(),
+  former: z.boolean().optional(),
+});
 
 const knowledgePutBack = z.object({
   change: z.enum(["restored", "taken_back"]),
@@ -65,6 +69,7 @@ export const knowledgeProvenance = z.object({
 const knowledgeEntry = z.object({
   rule: z.boolean(),
   rule_notice: z.string().optional(),
+  not_kept_notice: z.string().optional(),
   id: z.string(),
   key: z.string(),
   path: z.string(),
@@ -76,6 +81,10 @@ const knowledgeEntry = z.object({
   content: z.string().nullable(),
   provenance: knowledgeProvenance.nullable(),
   removed: z.object({ by: named, at: time }).nullable().optional(),
+  linked_from: z.array(z.string()).optional(),
+  flags: z
+    .array(z.object({ flag: z.string(), count: z.number().int().optional() }))
+    .optional(),
 });
 
 const takenBackVersion = z.object({
@@ -359,6 +368,7 @@ const spaceRequestDetail = spaceRequest.extend({
   from_task_key: nullableStr.optional(),
   decided_by: nullableStr,
   decided_at: time.nullable(),
+  resolution: requestDetailResolution.nullish(),
 });
 
 export const listKnowledgeRequests = {

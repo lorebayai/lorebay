@@ -233,6 +233,7 @@ export default withAreas(
     "ui.files",
     "ui.goals",
     "web.knowledge",
+    "web.knowledgeReview",
     "web.requestPages",
     "web.requestReview",
     "requests",

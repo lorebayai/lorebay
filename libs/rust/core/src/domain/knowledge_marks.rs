@@ -155,6 +155,7 @@ pub(super) fn latest_mark_summary(
         by: PersonRequestPerson {
             id: by_id,
             name: by_name,
+            former: false,
         },
         at: wire_time(latest.created_at),
         own_party_mark,

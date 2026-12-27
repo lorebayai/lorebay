@@ -8,10 +8,10 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_goal_check_tenant_id_id_key"
+        unique_key = "space_goal_check_tenant_id_goal_id_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_goal_check_tenant_id_id_key")]
+    #[sea_orm(unique_key = "space_goal_check_tenant_id_goal_id_id_key")]
     pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_goal_check_goal_id_number_key")]
     pub goal_id: Uuid,
@@ -22,6 +22,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::space_agent_file::Entity")]
+    SpaceAgentFile,
     #[sea_orm(
         belongs_to = "super::space_goal::Entity",
         from = "(Column::TenantId, Column::GoalId)",
@@ -38,6 +40,12 @@ pub enum Relation {
     SpaceGoalPlanMilestoneCheck,
     #[sea_orm(has_many = "super::space_goal_term_check::Entity")]
     SpaceGoalTermCheck,
+}
+
+impl Related<super::space_agent_file::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFile.def()
+    }
 }
 
 impl Related<super::space_goal::Entity> for Entity {

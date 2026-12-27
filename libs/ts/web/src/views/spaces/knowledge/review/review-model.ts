@@ -79,6 +79,15 @@ export interface ReviewChange {
   mayTakeBack?: boolean;
 }
 
+export type ReviewNotMeTarget = {
+  entryId: string;
+  version: number;
+};
+
+export type StartReviewNotMe = (
+  target: ReviewNotMeTarget,
+) => Promise<string | undefined>;
+
 export interface ReviewProposal {
   id: string;
   title: string;
@@ -100,6 +109,14 @@ export interface ReviewProposal {
   /** Someone else's Rule change, opened by a reader who can't decide it. */
   adminDecides?: boolean;
   changes: readonly ReviewChange[];
+  approvalRelay?: {
+    channel: string;
+    sponsor: string;
+    quote: string | null;
+    changeId?: string;
+    takenBackBy?: string;
+    notMe?: ReviewNotMeTarget;
+  };
   condition?: "revised" | "own-party" | "decided" | "reversing" | "viewer";
   settlement?: {
     name: string;
@@ -162,8 +179,8 @@ export function reviewLeftToDecide(
 ) {
   const target = decideTarget(proposal, left);
   if ("count" in target)
-    return t("web.knowledge.focusedReview.reviewProposedChanges", target);
-  return t("web.knowledge.focusedReview.reviewChangeTo", {
+    return t("web.knowledgeReview.focusedReview.reviewProposedChanges", target);
+  return t("web.knowledgeReview.focusedReview.reviewChangeTo", {
     count: one,
     title: target.title,
   });

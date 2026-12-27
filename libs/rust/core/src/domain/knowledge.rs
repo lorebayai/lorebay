@@ -13,7 +13,7 @@ use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
-use super::knowledge_links::{LinkContext, count_entry_broken_links};
+use super::knowledge_links::{LinkContext, count_entry_broken_links, read_entry_backlinks};
 use super::knowledge_marks::{can_mark_entry, load_mark_summaries, overdue_review_date};
 use super::knowledge_provenance::{
     ProvenanceSource, read_audience, read_provenance, version_parties,
@@ -72,7 +72,11 @@ pub struct KnowledgeEntry {
     pub rule_notice: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(serialize_with = "serialize_moved_notice")]
+    #[serde(serialize_with = "serialize_notice")]
+    pub not_kept_notice: Option<Message>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_notice")]
     pub moved_notice: Option<Message>,
     pub id: String,
     pub key: String,
@@ -88,6 +92,10 @@ pub struct KnowledgeEntry {
     pub provenance: Option<KnowledgeProvenance>,
     /// None while the entry is in the tree.
     pub removed: Option<KnowledgeRemoval>,
+    /// IDs of other readable entries in this space linking to the version in force.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_from: Option<Vec<Uuid>>,
     /// Everyone-visible health flags, populated only when a person reads the version in force.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -696,6 +704,7 @@ fn assemble_named_entry(
         space: Some(space.clone()),
         rule: version.rule,
         rule_notice,
+        not_kept_notice: None,
         moved_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
@@ -719,6 +728,7 @@ fn assemble_named_entry(
         content: version.content,
         provenance,
         removed,
+        linked_from: None,
         flags: None,
         review_date: None,
         can_mark: None,
@@ -758,6 +768,7 @@ pub(super) async fn named_entry(
         space: Some(space),
         rule: version.rule,
         rule_notice,
+        not_kept_notice: None,
         moved_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
@@ -781,6 +792,7 @@ pub(super) async fn named_entry(
         content: version.content,
         provenance,
         removed,
+        linked_from: None,
         flags: None,
         review_date: None,
         can_mark: None,
@@ -1136,7 +1148,7 @@ async fn delete_direct_entry(
         write,
         caller,
         WriteOperation::DeleteKnowledgeEntry,
-        entry.id,
+        &entry,
         None,
     )
     .await?;
@@ -1500,6 +1512,7 @@ async fn proposed_entry(
         space: Some(space.identity(handle).await?),
         rule: false,
         rule_notice: None,
+        not_kept_notice: None,
         moved_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
@@ -1517,6 +1530,7 @@ async fn proposed_entry(
         content: None,
         provenance: None,
         removed: None,
+        linked_from: None,
         flags: None,
         review_date: None,
         can_mark: None,
@@ -1563,6 +1577,8 @@ async fn enrich_live_entry(
             web_base: Url::parse(&state.settings().web_base).ok(),
         };
         let body = version.content.as_deref().unwrap_or_default();
+        named.linked_from =
+            Some(read_entry_backlinks((state, tx, caller), &context, entry.id).await?);
         let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
         let review_date_passed = overdue_review_date(entry, version, &marks, now.date_naive());
         named.flags = Some(derive_entry_flags(FlagInputs {
@@ -1594,7 +1610,7 @@ pub(super) fn with_moved_notice(
     entry
 }
 
-fn serialize_moved_notice<S: Serializer>(
+fn serialize_notice<S: Serializer>(
     notice: &Option<Message>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {

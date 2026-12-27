@@ -1,7 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{authorize_only, find_agent_item, finish_task_state, task_ref};
+use super::{authorize_only, find_agent_item, finish_task_state, person_id_by_username, task_ref};
 use crate::helpers::{
     Server, agents_path, create_space, join_agent_in_space, list_page, namespace_space_path,
     request, two_people,
@@ -23,6 +23,54 @@ async fn worker_in_team() -> (Server, Value, Value, Value) {
 async fn worker_row(server: &Server, reader: &Value, query: &[(&str, &str)]) -> Value {
     let page = list_page(server, reader, &agents_path(), query).await;
     find_agent_item(&page, WORKER).clone()
+}
+
+#[tokio::test]
+async fn waiting_agent_names_its_longest_waiting_task() {
+    let (server, alice, team, worker) = worker_in_team().await;
+    let bob = person_id_by_username(&server, &alice, "bob").await;
+    let members = format!("{}/members", namespace_space_path("team"));
+    let added = request(
+        &server,
+        &alice,
+        Method::POST,
+        &members,
+        json!({"person": bob, "role": "contributor"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let oldest = tasks::create(&server, &worker, "team", "Review the ledger").await;
+    let path = format!("{}/requests/ask", namespace_space_path("team"));
+    let mut task = oldest.clone();
+    for title in ["Review the report", "Prepare the handoff"] {
+        let body = json!({"task_id": task["task_id"], "wait": true, "to": bob, "question": "Ready for review?"});
+        let asked = request(&server, &worker, Method::POST, &path, body).await;
+        assert_eq!(asked.status(), StatusCode::CREATED);
+        task = tasks::create(&server, &worker, "team", title).await;
+    }
+
+    let row = worker_row(&server, &alice, &[]).await;
+    assert_eq!(row["status"], "waiting_on");
+    assert_eq!(row["waiting_on"], bob);
+    assert_eq!(row["current_task"], task_ref(&team, &oldest));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn waiting_on_you_names_the_request_task() {
+    let (server, alice, team, worker) = worker_in_team().await;
+    let task = tasks::create(&server, &worker, "team", "Review the ledger").await;
+    let reader = person_id_by_username(&server, &alice, "alice").await;
+    let path = format!("{}/requests/ask", namespace_space_path("team"));
+    let body = json!({"task_id": task["task_id"], "wait": true, "to": reader, "question": "Ready for review?"});
+    let asked = request(&server, &worker, Method::POST, &path, body).await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+    tasks::create(&server, &worker, "team", "Prepare the handoff").await;
+
+    let row = worker_row(&server, &alice, &[]).await;
+    assert_eq!(row["status"], "waiting_on_you");
+    assert_eq!(row["current_task"], task_ref(&team, &task));
+    server.stop().await;
 }
 
 #[tokio::test]

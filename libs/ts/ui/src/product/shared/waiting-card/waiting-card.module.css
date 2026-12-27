@@ -150,7 +150,10 @@
   font: var(--type-body-sm);
 }
 
-:global([data-presentation="dialog"]:not([data-phone])) .hint {
+:global(
+    [data-presentation="dialog"]:not([data-phone], [data-request-phone-pane])
+  )
+  .hint {
   text-align: end;
 }
 

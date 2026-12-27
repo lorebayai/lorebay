@@ -47,6 +47,7 @@ export interface ResolvedKnowledgeEntry {
   key: string;
   version: number | undefined;
   olderVersion?: { viewing: number; latest: number; removal?: string };
+  notKeptVersion?: { requested: number; current: number };
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -247,6 +248,9 @@ export function projectEntry(
     rule: entry.rule,
     proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
+    linkedFrom: entry.linked_from,
+    brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
+      ?.count,
     ...entryCredit(t, locale, entry, timeZone),
     dailyReads: [],
   };
@@ -265,12 +269,12 @@ function writerFact(
   { person, agent }: NonNullable<KnowledgeProvenance["written_by"]>,
   date: string,
 ): ProvenanceFact {
-  if (!agent) return { name: person.name, date };
+  if (!agent) return { name: person.name, former: person.former, date };
   return {
     name: agent.name,
     agent: true,
     harness: agent.vendor?.code ?? agent.vendor?.name,
-    forWhom: { name: person.name },
+    forWhom: { name: person.name, former: person.former },
     date,
   };
 }
@@ -312,12 +316,18 @@ function entryCredit(
   return {
     writtenBy: written_by ? writerFact(written_by, date) : undefined,
     approver: approved_by
-      ? { name: approved_by.name, date, note: approvalNote(t, provenance) }
+      ? {
+          name: approved_by.name,
+          former: approved_by.former,
+          date,
+          note: approvalNote(t, provenance),
+        }
       : undefined,
     putBack: put_back
       ? {
           change: put_back.change,
           name: put_back.by.name,
+          former: put_back.by.former,
           date: formats(locale, timeZone).date(put_back.at, Date.now()),
         }
       : undefined,
@@ -379,7 +389,9 @@ async function readVersionSafely(
       entry: entryPath,
       r: version,
     });
-    return { status: "ok", value };
+    return value.not_kept_notice !== undefined
+      ? { status: "erased" }
+      : { status: "ok", value };
   } catch (error) {
     if (error instanceof WebApiError && error.code === "not_found.generic") {
       return { status: "erased" };
@@ -652,13 +664,25 @@ async function resolveEntryAddress(
             timeZone,
           ).detail
         : undefined;
+    const notKeptVersion =
+      requestedEntry.not_kept_notice !== undefined && viewing !== undefined
+        ? { requested: requestedVersion, current: viewing }
+        : undefined;
     const olderVersion =
-      viewing !== undefined && latest !== undefined && viewing !== latest
+      !notKeptVersion &&
+      viewing !== undefined &&
+      latest !== undefined &&
+      viewing !== latest
         ? { viewing, latest, removal }
         : undefined;
     const { root, entry } = mergeEntry(
       tree,
-      projectEntry(t, locale, requestedEntry, timeZone),
+      projectEntry(
+        t,
+        locale,
+        viewing === latest ? latestEntry : requestedEntry,
+        timeZone,
+      ),
     );
     return {
       mode: "entry",
@@ -666,8 +690,9 @@ async function resolveEntryAddress(
       path: entry.canonicalPath ?? [],
       entry,
       key: latestEntry.key,
-      version: latest,
+      version: notKeptVersion?.current ?? latest,
       olderVersion,
+      notKeptVersion,
     };
   }
 

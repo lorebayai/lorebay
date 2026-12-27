@@ -309,7 +309,7 @@
     "deleteInstruction": "Type {name} exactly to confirm.",
     "deleting": "Deleting…",
     "newJoinCodeTitle": "Make a new join code?",
-    "newJoinCodeDescription": "Prompts for <bdi>{space}</bdi> that carry {code} will stop working. Agents already joined can keep working.",
+    "newJoinCodeDescription": "Older join prompts for <bdi>{space}</bdi> will stop working.",
     "newJoinCodeConfirm": "Make a new join code",
     "connectTitle": "Connect {label}",
     "done": "Done",

@@ -31,7 +31,7 @@ pub(crate) use accept::{Acceptance, SetupLinkJoined as Joined, accept_setup_link
 pub use accept::{SetupLinkAccepted, SetupLinkJoined, preview_add_person};
 pub(crate) use confirm::{CONFIRM_LINK_ROUTE, ConfirmLinkError, create_confirm_link};
 pub use confirm::{ConfirmLinkSend, confirm_link_email_in, confirm_link_send_in};
-pub use host::accept_setup_link_in_transaction;
+pub use host::{accept_setup_link_in_transaction, end_setup_links_in};
 pub(crate) use issue::give_account_link;
 pub use issue::{
     create_setup_link, create_setup_link_in_transaction, give_setup_link, setup_link_address,

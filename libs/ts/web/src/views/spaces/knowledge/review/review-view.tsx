@@ -47,6 +47,7 @@ import {
   type ReviewEntryIntent,
   type ReviewOpening,
   type ReviewProposal,
+  type StartReviewNotMe,
 } from "./review-model";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
@@ -72,6 +73,7 @@ export interface ReviewViewProps extends SceneNavigation {
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onTakeBack?: TakeBackChange;
+  onNotMe?: StartReviewNotMe;
   completedAction?: ReactNode;
   spaceBanner?: ReactNode;
   /** Rendered while `proposal` is the one on screen. */
@@ -167,6 +169,7 @@ function KnowledgeReview({
   onBack,
   onSettle,
   onTakeBack,
+  onNotMe,
   completedAction,
   spaceBanner,
   signal,
@@ -316,7 +319,7 @@ function KnowledgeReview({
   ];
   const groupControl = queue.length > 0 && (
     <SegmentedControl
-      aria-label={t("web.knowledge.reviewView.groupChanges")}
+      aria-label={t("web.knowledgeReview.reviewView.groupChanges")}
       value={grouping}
       onValueChange={(value) => {
         if (value !== "batch" && value !== "folder") return;
@@ -325,10 +328,10 @@ function KnowledgeReview({
       }}
     >
       <SegmentedControlItem className={css.groupOption} value="batch">
-        {t("web.knowledge.reviewView.byBatch")}
+        {t("web.knowledgeReview.reviewView.byBatch")}
       </SegmentedControlItem>
       <SegmentedControlItem className={css.groupOption} value="folder">
-        {t("web.knowledge.reviewView.byFolder")}
+        {t("web.knowledgeReview.reviewView.byFolder")}
       </SegmentedControlItem>
     </SegmentedControl>
   );
@@ -474,12 +477,12 @@ function KnowledgeReview({
           leadingIcon={ArrowLeft}
           onClick={onBack}
         >
-          {t("web.knowledge.reviewView.backToKnowledge")}
+          {t("web.knowledgeReview.reviewView.backToKnowledge")}
         </Button>
       )}
       <header className={css.title}>
         <h1 ref={pageHeading} tabIndex={-1}>
-          {t("web.knowledge.reviewView.title")}
+          {t("web.knowledgeReview.reviewView.title")}
         </h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
@@ -495,13 +498,15 @@ function KnowledgeReview({
         <div className={css.queue}>
           {!queue.length && !current && (
             <PageListState
-              title={t("web.knowledge.reviewView.emptyTitle")}
-              line={t("web.knowledge.reviewView.emptyLine")}
+              title={t("web.knowledgeReview.reviewView.emptyTitle")}
+              line={t("web.knowledgeReview.reviewView.emptyLine")}
               action={
                 phone
                   ? undefined
                   : {
-                      label: t("web.knowledge.reviewView.backToKnowledge"),
+                      label: t(
+                        "web.knowledgeReview.reviewView.backToKnowledge",
+                      ),
                       onClick: onBack,
                     }
               }
@@ -519,7 +524,7 @@ function KnowledgeReview({
               <section className={css.group} key={groupId}>
                 <header className={css.groupHeader}>
                   <h2>
-                    {t("web.knowledge.reviewView.group", { id: groupId })}
+                    {t("web.knowledgeReview.reviewView.group", { id: groupId })}
                   </h2>
                   {(groupId === "you" ||
                     (!hasWaiting && groupId === queue[0]?.proposal.group)) &&
@@ -545,14 +550,14 @@ function KnowledgeReview({
           })}
           {!!otherWaits.length && (
             <p>
-              {t("web.knowledge.reviewView.otherWaits", {
+              {t("web.knowledgeReview.reviewView.otherWaits", {
                 count: otherWaits.length,
               })}
             </p>
           )}
           {!!hiddenRules && (
             <p>
-              {t("web.knowledge.reviewView.hiddenRules", {
+              {t("web.knowledgeReview.reviewView.hiddenRules", {
                 count: hiddenRules,
               })}
             </p>
@@ -605,6 +610,7 @@ function KnowledgeReview({
               settle(current, { [id]: decision });
             }}
             onTakeBack={onTakeBack && takeBack}
+            onNotMe={onNotMe}
             // The phone's pane covers the page's line.
             outcome={phone ? refusal : undefined}
             onApproveAll={(results) => {

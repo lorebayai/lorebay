@@ -267,7 +267,11 @@ async fn store_version(
             drop_reason: Set(input.drop.clone()),
             rationale: Set(input.rationale.clone()),
             author_person_id: Set(require_stored_id(caller.person_id())?),
-            author_agent_id: Set(row.reverses_decision.is_none().then(|| caller.agent_id()).flatten()),
+            author_agent_id: Set(row
+                .reverses_decision
+                .is_none()
+                .then(|| caller.agent_id())
+                .flatten()),
             written_at: Set(stored_time(write.now_millis()?)?),
         })
         .await?;

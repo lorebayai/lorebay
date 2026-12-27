@@ -248,6 +248,9 @@ pub(crate) struct KnowledgeEntryResponse {
     rule_notice: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
+    not_kept_notice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     moved_notice: Option<String>,
     id: String,
     key: String,
@@ -268,6 +271,9 @@ pub(crate) struct KnowledgeEntryResponse {
     provenance: Option<KnowledgeProvenanceResponse>,
     #[schema(required = true)]
     removed: Option<KnowledgeRemovalResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Vec<String>>, nullable = false)]
+    linked_from: Option<Vec<Uuid>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     flags: Option<Vec<KnowledgeFlagResponse>>,
@@ -434,6 +440,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .space(entry.space.map(Into::into))
             .rule(entry.rule)
             .rule_notice(entry.rule_notice)
+            .not_kept_notice(entry.not_kept_notice.map(|notice| notice.english()))
             .moved_notice(entry.moved_notice.map(|notice| notice.english()))
             .id(entry.id)
             .key(entry.key)
@@ -462,6 +469,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
                     .map(KnowledgeRemovalResponse::try_from)
                     .transpose()?,
             )
+            .linked_from(entry.linked_from)
             .flags(
                 entry
                     .flags
@@ -645,7 +653,7 @@ pub(crate) async fn create<S: WebApiState>(
         ReadQuery,
     ),
     responses(
-        (status = 200, body = KnowledgeEntryResponse),
+        (status = 200, description = "The requested version, or the current entry with not_kept_notice when the version is not kept", body = KnowledgeEntryResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -673,13 +681,17 @@ pub(crate) async fn read<S: WebApiState>(
         }
         None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
     };
-    let notice = entry.moved_notice.take();
+    let moved_notice = entry.moved_notice.take();
+    let not_kept_notice = entry.not_kept_notice.take();
     let mut response = KnowledgeEntryResponse::try_from(entry)?;
-    response.moved_notice = notice
+    response.moved_notice = moved_notice
+        .as_ref()
+        .and_then(|notice| notice.render(&language.locale()));
+    response.not_kept_notice = not_kept_notice
         .as_ref()
         .and_then(|notice| notice.render(&language.locale()));
     let mut headers = HeaderMap::new();
-    if notice.is_some() {
+    if moved_notice.is_some() || not_kept_notice.is_some() {
         language.apply(&mut headers);
     }
     Ok((headers, Json(response)))

@@ -808,7 +808,7 @@ async fn superseded_revisions(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-// A revision over changed words, then a refresh onto the entry's newer version.
+// A revision over changed words, then a revision with content onto the entry's newer version.
 async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
     let (key, submitted) = proposed_content_change(fixture).await?;
     let id = submitted.person_request.details.id.clone();
@@ -834,8 +834,212 @@ async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
             change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
         })
         .await?;
-    revise(None).await?;
+    revise(Some(content_and_summary("Second", Some("Revised"))?)).await?;
     Ok((id, proposal))
+}
+
+#[tokio::test]
+async fn revise_outdated_change_refuses_no_fields() {
+    with_sqlite(async |fixture, _| assert_outdated_refused(fixture, None).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn revise_outdated_change_refuses_summary_only() {
+    let summary = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some("New".into()),
+        None,
+        None,
+    )
+    .unwrap();
+    with_sqlite(async |fixture, _| {
+        assert_outdated_refused(fixture, Some(summary))
+            .await
+            .unwrap()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn revise_outdated_change_with_content_compares_with_latest() {
+    with_postgres(async |fixture| outdated_content_revision(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| outdated_content_revision(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn revise_outdated_delete_refreshes_without_content() {
+    with_sqlite(async |fixture, _| outdated_delete_refresh(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn revise_fresh_change_allows_summary_only() {
+    with_sqlite(async |fixture, _| fresh_summary_revision(fixture).await.unwrap()).await;
+}
+
+async fn outdated_change(fixture: &Fixture) -> anyhow::Result<(String, SubmittedPersonRequest)> {
+    fixture.space().await;
+    let (key, submitted) = proposed_content_change(fixture).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            let target = versioned_target(&key, 1)?;
+            change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                target,
+                content_and_summary("Landed", None)?,
+            )
+            .await
+        })
+        .await?;
+    Ok((key, submitted))
+}
+
+async fn call_revise(
+    fixture: &Fixture,
+    submitted: &SubmittedPersonRequest,
+    changes: Option<KnowledgeChanges>,
+) -> Result<RevisedPersonRequest, PersonRequestError> {
+    let id = &submitted.person_request.details.id;
+    let revision = PersonRequestRevision {
+        proposal_id: submitted.proposal_ids[0].clone(),
+        changes,
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(write, &fixture.agent, SPACE, id, revision).await
+        })
+        .await
+}
+
+async fn assert_outdated_refused(
+    fixture: &Fixture,
+    changes: Option<KnowledgeChanges>,
+) -> anyhow::Result<()> {
+    let (_, submitted) = outdated_change(fixture).await?;
+    let error = call_revise(fixture, &submitted, changes).await.unwrap_err();
+    assert_eq!(error.code(), "knowledge.proposal_out_of_date");
+    assert!(
+        error.message().english().contains("version 2"),
+        "{}",
+        error.message().english()
+    );
+    let current = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &submitted.person_request.details.id,
+    )
+    .await?;
+    assert_eq!(current.details.proposals[0].outdated, Some(true));
+    assert_eq!(current.details.proposals[0].base_version, Some(1));
+    Ok(())
+}
+
+async fn outdated_content_revision(fixture: &Fixture) -> anyhow::Result<()> {
+    let (_, submitted) = outdated_change(fixture).await?;
+    let first_hash = submitted.person_request.details.proposals[0].hash.clone();
+    let revised = call_revise(
+        fixture,
+        &submitted,
+        Some(content_and_summary("First", None)?),
+    )
+    .await?;
+    assert!(revised.was_outdated);
+    let proposal = &revised.person_request.details.proposals[0];
+    assert_eq!(proposal.outdated, Some(false));
+    assert_eq!(proposal.base_version, Some(2));
+    assert!(proposal.revised_at.is_some());
+    assert_ne!(proposal.hash, first_hash);
+    let diff = serde_json::to_string(&revised.person_request.details.words)?;
+    assert!(diff.contains("Landed") && diff.contains("First"), "{diff}");
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            approve_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &submitted.proposal_ids[0],
+                (first_hash, None),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "knowledge.proposal_changed");
+    Ok(())
+}
+
+async fn outdated_delete_refresh(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let created = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Remove")?).await
+        })
+        .await?;
+    let key = direct_entry(created)?.entry.key;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            let content = PersonRequestContent::Delete {
+                target: versioned_target(&key, 1)?,
+                rationale: Some("Drop it".into()),
+            };
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                content,
+            )
+            .await
+        })
+        .await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                versioned_target(&key, 1)?,
+                content_and_summary("Edited", None)?,
+            )
+            .await
+        })
+        .await?;
+    let revised = call_revise(fixture, &submitted, None).await?;
+    assert!(revised.was_outdated);
+    assert_eq!(
+        revised.person_request.details.proposals[0].outdated,
+        Some(false)
+    );
+    Ok(())
+}
+
+async fn fresh_summary_revision(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (_, submitted) = proposed_content_change(fixture).await?;
+    let summary = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some("Summary".into()),
+        None,
+        None,
+    )?;
+    let revised = call_revise(fixture, &submitted, Some(summary)).await?;
+    assert!(!revised.was_outdated);
+    assert_eq!(
+        revised.person_request.details.proposals[0]
+            .new_summary
+            .as_deref(),
+        Some("Summary")
+    );
+    Ok(())
 }
 
 async fn proposed_content_change(
@@ -3178,6 +3382,7 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
         obj.remove("flags");
         obj.remove("review_date");
         obj.remove("can_mark");
+        obj.remove("linked_from");
     }
     assert_eq!(current_json, waiting);
     let current_deleted = read_knowledge_entry(

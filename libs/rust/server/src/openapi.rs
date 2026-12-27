@@ -380,7 +380,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/since-you-looked"
         | "/v1/namespaces/{namespace}/mark-seen"
         | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
-        "/v1/namespaces/{namespace}/figures/{figure}" => &["web_api", "figures"],
+        "/v1/namespaces/{namespace}/figures/{figure}"
+        | "/v1/namespaces/{namespace}/figures/agent-spend" => &["web_api", "figures"],
         "/v1/namespaces/{namespace}/figures/returned-failed" => {
             &["web_api", "figures", "returned_failed"]
         }
@@ -398,6 +399,7 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
         "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
+        "/v1/me/email-changes/confirm" => &["profile"],
         "/v1/me/account" => {
             if method == "delete" {
                 &["account_deletion"]

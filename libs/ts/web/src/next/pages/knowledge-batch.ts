@@ -94,7 +94,32 @@ export async function readKnowledgeBatch(
   return { kind: "knowledge", proposals };
 }
 
-const entryLinkPattern = /\]\(entry:/u;
+export const entryLinkPattern = /\]\(entry:/u;
+
+/** True when any proposal's difference in `words` holds an `entry:` link. */
+export function hasProposalEntryLink(
+  words:
+    | { readonly proposals: readonly { readonly difference?: unknown }[] }
+    | { readonly [key: string]: unknown }
+    | null,
+): boolean {
+  return Boolean(
+    words &&
+    "proposals" in words &&
+    Array.isArray(words.proposals) &&
+    words.proposals.some(
+      (item: unknown) =>
+        item &&
+        typeof item === "object" &&
+        "difference" in item &&
+        Array.isArray(item.difference) &&
+        item.difference.some(
+          (line: unknown) =>
+            typeof line === "string" && entryLinkPattern.test(line),
+        ),
+    ),
+  );
+}
 
 function hasEntryLinks(
   review: Extract<DecisionReview, { kind: "knowledge" }>,
@@ -112,19 +137,16 @@ function hasEntryLinks(
   });
 }
 
-/** Resolves Knowledge entry links referenced in a review when the caller can open Knowledge pages. */
-export async function withKnowledgeEntryLinks(
+/** Reads Markdown entry links for a space when the caller can open Knowledge pages. */
+export async function readKnowledgeEntryLinks(
   namespace: { id: string; slug: string },
   space: { id: string; slug: string },
   navigation: RouteNavigation,
-  review: DecisionReview | undefined,
-): Promise<DecisionReview | undefined> {
-  if (
-    review?.kind !== "knowledge" ||
-    !hasEntryLinks(review) ||
-    !routeIsVisible(navigation, "knowledge")
-  )
-    return review;
+): Promise<
+  | Readonly<Record<string, { readonly href: string; readonly title: string }>>
+  | undefined
+> {
+  if (!routeIsVisible(navigation, "knowledge")) return undefined;
   const baseHref =
     basedRouteHref(host.bases.web, "knowledge", {
       namespace: namespace.slug,
@@ -139,21 +161,30 @@ export async function withKnowledgeEntryLinks(
       namespace: namespace.id,
       space: space.id,
     });
-    return {
-      ...review,
-      entries: knowledgeLinks(root, baseHref, undefined, {
-        base: host.bases.web,
-        navigation,
-      }).markdown,
-    };
+    return knowledgeLinks(root, baseHref, undefined, {
+      base: host.bases.web,
+      navigation,
+    }).markdown;
   } catch (error) {
     if (
       error instanceof WebApiError &&
       error.status !== 401 &&
       !sessionRefusalAddress(host.bases, error, "/")
     ) {
-      return review;
+      return undefined;
     }
     throw error;
   }
+}
+
+/** Resolves Knowledge entry links referenced in a review when the caller can open Knowledge pages. */
+export async function withKnowledgeEntryLinks(
+  namespace: { id: string; slug: string },
+  space: { id: string; slug: string },
+  navigation: RouteNavigation,
+  review: DecisionReview | undefined,
+): Promise<DecisionReview | undefined> {
+  if (review?.kind !== "knowledge" || !hasEntryLinks(review)) return review;
+  const entries = await readKnowledgeEntryLinks(namespace, space, navigation);
+  return entries ? { ...review, entries } : review;
 }

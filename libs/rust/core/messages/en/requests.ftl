@@ -78,6 +78,7 @@ core-validation-failed-pick-held = This Question already has a held pick.
 core-validation-failed-pick-option = A held pick requires an option.
 core-validation-failed-preview-only = A { $kind ->
     [goal] goal confirmation
+    [offer] task offer
    *[verdict] verdict
 } cannot be held or undone; confirm its preview to take it back.
 core-validation-failed-proposal-grouping = Expected 'batch' or 'folder'.
@@ -102,6 +103,7 @@ core-validation-failed-withdraw-result = Result requests cannot be withdrawn.
 knowledge-proposal-out-of-date = Needs redoing · the entry changed since.
     .title = Proposal out of date
 knowledge-proposal-out-of-date-version = Needs redoing · the entry changed since (written for version { $version }).
+knowledge-proposal-revise-needs-content = Read version { $version } of the entry first, then revise this proposal with content.
 knowledge-proposal-stale = Entry was removed.
     .title = Proposal stale
 person-request-not-found = Request not found
@@ -191,6 +193,7 @@ request-take-back-activates-goal = Makes { $goal } active again with its checks 
 request-take-back-and-removes = { $preview }; the Proposal removes the entry
 request-take-back-decision-id = Decision { $id }
 request-take-back-keeps-attempt = Keeps the next attempt on { $task } ({ $state })
+request-take-back-keeps-claim = Keeps the claim on { $task } ({ $state })
 request-take-back-keeps-goal = Keeps { $goal } { $state ->
     [proposed] proposed
     [active] active
@@ -209,6 +212,7 @@ request-take-back-removed = { $name } was removed since; takes back v{ $version 
 request-take-back-removes = Removes { $name } and reopens { $asker }'s change
 request-take-back-reopens = Reopens { $request } waiting on { $person }
 request-take-back-reopens-owner = Reopens { $request } waiting on its owner
+request-take-back-releases-offer = Releases { $task }, so others can claim it
 request-take-back-restores = Restores v{ $version } of { $name } and reopens { $asker }'s change
 request-take-back-returns-agent = Returns { $agent } to { $goal }
 request-take-back-returns-pursuer = Returns the pursuing agent to { $goal }
@@ -217,6 +221,7 @@ request-take-back-reverses-withdrawn = Keeps v{ $latest } of { $name } and opens
 request-take-back-stale-state = Marks { $request } stale, since { $task } is { $state }
 request-take-back-stale-version = Marks { $request } stale, since { $task } is at v{ $version }
 request-take-back-unreviews = Makes { $task }'s v{ $version } unreviewed again
+request-take-back-withdraws-offer = Withdraws { $request } instead of reopening it; the offer can no longer be taken or declined
 # What names a request that has no key, inside another sentence.
 request-unnamed = { $place ->
     [this] this request

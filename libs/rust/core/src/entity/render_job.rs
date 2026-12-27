@@ -14,7 +14,7 @@ pub struct Model {
     #[sea_orm(unique_key = "render_job_tenant_id_id_key")]
     pub tenant_id: Uuid,
     pub space_id: Uuid,
-    pub task_id: Uuid,
+    pub record_id: Uuid,
     pub file_id: Uuid,
     #[sea_orm(unique_key = "render_job_version_id_rendition_kind_key")]
     pub version_id: Uuid,

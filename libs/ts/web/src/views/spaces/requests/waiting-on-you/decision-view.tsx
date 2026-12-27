@@ -9,6 +9,7 @@ import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import { isolateValues, LtrValue, DotValues } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
@@ -110,84 +111,106 @@ export function PaymentEvidence({
 export function DecisionEvidence({
   request,
   navigation,
+  sheet,
 }: {
   request: Request;
   navigation: RouteNavigation;
+  /** Bands what is decided on the request's sheet, with its why after the band. */
+  sheet?: { why?: ReactNode };
 }) {
   const t = useTranslations();
   const { number } = useFormats();
   const base = useContext(FrameWebBase);
   const { amount, result, target, askBefore, goalFact } = request;
+  const banded = (content: ReactNode) =>
+    sheet ? (
+      <>
+        <SheetBand className={css.banded}>{content}</SheetBand>
+        {sheet.why}
+      </>
+    ) : (
+      content
+    );
   if (request.achievementChecks?.length)
     return (
-      <ul
-        className={css.checks}
-        data-single
-        aria-label={t("web.requests.decisionView.checksLabel")}
-      >
-        {request.achievementChecks.map(({ key, wording, evidence, source }) => (
-          <li key={key}>
-            <div className={css.checkWords}>
-              <span>
-                {key} · <TermWords value={wording} />
-              </span>
-              <span dir="auto">{source}</span>
-              {evidence.length > 0 && (
-                <ul aria-label={t("web.requests.decisionView.evidenceLabel")}>
-                  {evidence.map((line, index) => (
-                    <li key={index} dir="auto">
-                      {line}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
+      <>
+        {sheet?.why}
+        <ul
+          className={css.checks}
+          data-single
+          aria-label={t("web.requests.decisionView.checksLabel")}
+        >
+          {request.achievementChecks.map(
+            ({ key, wording, evidence, source }) => (
+              <li key={key}>
+                <div className={css.checkWords}>
+                  <span>
+                    {key} · <TermWords value={wording} />
+                  </span>
+                  <span dir="auto">{source}</span>
+                  {evidence.length > 0 && (
+                    <ul
+                      aria-label={t("web.requests.decisionView.evidenceLabel")}
+                    >
+                      {evidence.map((line, index) => (
+                        <li key={index} dir="auto">
+                          {line}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+      </>
     );
   if (amount)
-    return (
+    return banded(
       <PaymentEvidence
         amount={amount}
         payee={request.payee}
         period={request.approvalPeriod}
         gate={askBefore}
-      />
+      />,
     );
-  if (goalFact)
+  if (goalFact) {
+    const terms = (
+      <div className={css.approvalTerms}>
+        <strong>
+          {goalFact.passed === goalFact.total
+            ? t("web.requests.decisionView.allChecksPass", {
+                total: number(goalFact.total, { useGrouping: false }),
+                totalNumber: goalFact.total,
+              })
+            : t("web.requests.decisionView.someChecksPass", {
+                passed: number(goalFact.passed, { useGrouping: false }),
+                total: number(goalFact.total, { useGrouping: false }),
+                totalNumber: goalFact.total,
+              })}
+        </strong>
+        {!request.achievement && (
+          <CheckPipsTrack
+            states={Array.from({ length: goalFact.total }, (_, index) =>
+              index < goalFact.passed ? "passed" : "unchecked",
+            )}
+          />
+        )}
+        <span>
+          <DotValues
+            values={[
+              target.title,
+              goalFact.owner,
+              t("web.requests.decisionView.dueDate", { date: goalFact.due }),
+            ]}
+          />
+        </span>
+      </div>
+    );
     return (
       <div className={css.approval}>
-        <div className={css.approvalTerms}>
-          <strong>
-            {goalFact.passed === goalFact.total
-              ? t("web.requests.decisionView.allChecksPass", {
-                  total: number(goalFact.total, { useGrouping: false }),
-                  totalNumber: goalFact.total,
-                })
-              : t("web.requests.decisionView.someChecksPass", {
-                  passed: number(goalFact.passed, { useGrouping: false }),
-                  total: number(goalFact.total, { useGrouping: false }),
-                  totalNumber: goalFact.total,
-                })}
-          </strong>
-          {!request.achievement && (
-            <CheckPipsTrack
-              states={Array.from({ length: goalFact.total }, (_, index) =>
-                index < goalFact.passed ? "passed" : "unchecked",
-              )}
-            />
-          )}
-          <span>
-            <DotValues
-              values={[
-                target.title,
-                goalFact.owner,
-                t("web.requests.decisionView.dueDate", { date: goalFact.due }),
-              ]}
-            />
-          </span>
-        </div>
+        {banded(terms)}
         {request.achievement && (
           <>
             <ul
@@ -245,9 +268,10 @@ export function DecisionEvidence({
         )}
       </div>
     );
+  }
   if (result) {
     const href = requestTargetHref(base, navigation, target);
-    return (
+    return banded(
       <ResultCard
         {...result}
         href={
@@ -257,10 +281,10 @@ export function DecisionEvidence({
             : requestHref({ ...request, target: { ...target, href } }))
         }
         onNavigate={navigation.onNavigate}
-      />
+      />,
     );
   }
-  return null;
+  return sheet?.why;
 }
 
 export type ConfirmationWords = {
@@ -428,7 +452,6 @@ function ProvideAnswer({
   request,
   words,
   decide,
-  stacked,
   size,
   density,
   dialog,
@@ -439,7 +462,6 @@ function ProvideAnswer({
   request: Request;
   words?: ProvideWords;
   decide: (...details: Parameters<Decide>) => void;
-  stacked?: boolean;
   size: NonNullable<ButtonProps["size"]>;
   density?: ButtonProps["density"];
   children?: SplitDecisionLayout;
@@ -454,7 +476,6 @@ function ProvideAnswer({
       dialog={dialog}
       dialogShell={dialogShell}
       dialogCancel={dialogCancel}
-      data-stacked={stacked || undefined}
     >
       <Button
         variant="primary"
@@ -686,14 +707,19 @@ export function DecisionActions({
     );
   if (takenOver(request, href) && !scope)
     return finish(
-      handoff && presentation ? (
-        <span className={css.recordHandoff}>{handoff}</span>
-      ) : (
-        handoff
+      handoff && (
+        <ActionRow compact={stickyFooter}>
+          {presentation ? (
+            <span className={css.recordHandoff}>{handoff}</span>
+          ) : (
+            handoff
+          )}
+        </ActionRow>
       ),
     );
   if (request.goalAction === "provide") {
-    if (handoff) return finish(handoff);
+    if (handoff)
+      return finish(<ActionRow compact={stickyFooter}>{handoff}</ActionRow>);
     if (!isDecisionAllowed("Provided")) return finish(null);
     return (
       <ProvideAnswer
@@ -701,7 +727,6 @@ export function DecisionActions({
         request={request}
         words={provideWords}
         decide={decide}
-        stacked={presentation ? phone : stacked}
         size={size}
         density={density}
         dialog={dialog}
@@ -792,6 +817,7 @@ export function DecisionActions({
         actionSize={presentation ? size : undefined}
         actionDensity={presentation && !phone ? "compact" : undefined}
         stickyFooter={stickyFooter}
+        compact={stickyFooter}
         dialog={dialog}
         dialogShell={dialogShell}
         dialogCancel={dialogCancel}
@@ -858,6 +884,7 @@ export function DecisionActions({
         actionSize={presentation ? size : undefined}
         actionDensity={density}
         stickyFooter={stickyFooter}
+        compact={stickyFooter}
         dialog={dialog}
         dialogShell={dialogShell}
         send={(reason) => {
@@ -900,7 +927,7 @@ export function DecisionActions({
       dialog={dialog}
       dialogShell={dialogShell}
       dialogCancel={dialogCancel}
-      data-stacked={stacked || undefined}
+      compact={stickyFooter}
     >
       {handoff}
       {showPrimary && (

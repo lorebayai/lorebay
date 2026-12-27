@@ -69,7 +69,11 @@ const feedLine = z.object({
     .pick({ id: true, name: true })
     .extend({
       kind: z.enum(["person", "agent"]),
-      sponsor: identity.pick({ id: true, name: true }).nullable(),
+      former: z.boolean().optional(),
+      sponsor: identity
+        .pick({ id: true, name: true })
+        .extend({ former: z.boolean().optional() })
+        .nullable(),
       vendor: vendor.optional(),
     })
     .nullable(),

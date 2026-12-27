@@ -623,7 +623,11 @@ pub async fn join_agent_in_namespace(
         .await;
     if joined.status() == StatusCode::ACCEPTED {
         let waiting: Value = joined.json().await.unwrap();
-        confirm_agent_join(server, person, &waiting).await;
+        if waiting["join"] == "pending" {
+            approve_pending_join(server, person, namespace, &waiting).await;
+        } else {
+            confirm_agent_join(server, person, &waiting).await;
+        }
     } else {
         assert_eq!(
             joined.status(),
@@ -632,6 +636,28 @@ pub async fn join_agent_in_namespace(
             joined.text().await.unwrap()
         );
     }
+}
+
+async fn approve_pending_join(server: &Server, person: &Value, namespace: &str, waiting: &Value) {
+    let session_token = browser_token(server, person["access_token"].as_str().unwrap()).await;
+    let id = waiting["request_id"].as_str().unwrap();
+    let response = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{namespace}/requests/{id}/approve"),
+            "127.0.0.1",
+        )
+        .bearer_auth(&session_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        response.text().await.unwrap()
+    );
 }
 
 pub async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value) {
