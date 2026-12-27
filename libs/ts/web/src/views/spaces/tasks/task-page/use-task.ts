@@ -1637,6 +1637,7 @@ export function useTask(
       reviewRequested &&
       (canDecideResult || reviewChanged || props.readOnly || reviewKept),
     reviewReadOnly,
+    reviewConflict,
     readOnly: props.readOnly,
     reviewKey,
     reviewVersion: reviewBinding?.version ?? version,

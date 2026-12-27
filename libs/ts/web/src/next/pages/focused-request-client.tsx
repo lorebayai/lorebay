@@ -259,6 +259,7 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold !== undefined ||
+    (refusedDecline !== undefined && refusedDecline.requestId === model?.id) ||
     (failedWrite !== undefined &&
       (model?.status === "pending" || Boolean(closed && failedDecline)));
   useEffect(

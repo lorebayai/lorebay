@@ -594,7 +594,11 @@ export function ReviewSheet({ view }: { view: TaskView }) {
           ),
         }
       : undefined;
-  const stale = view.reviewReadOnly ? undefined : reviewStale(t, view);
+  const stale =
+    view.readOnly ||
+    (view.reviewReadOnly && !(view.reviewConflict && view.canDecideResult))
+      ? undefined
+      : reviewStale(t, view);
   const boundDrafts =
     !checks || view.version !== view.latestVersion || Boolean(stale)
       ? Object.entries(view.checkDrafts).flatMap(([key, entry]) =>
