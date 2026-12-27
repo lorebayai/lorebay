@@ -8,7 +8,7 @@ use lorebay_storage::{
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction};
 use serde_json::Value;
 
-use crate::entity::consent_hand_off::{Column, Entity};
+use crate::entity::hand_off::{Column, Entity};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
 /// Registers the removal of consent hand-offs, session deliveries and runs' bindings for deleted spaces.

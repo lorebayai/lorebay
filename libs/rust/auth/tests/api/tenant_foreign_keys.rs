@@ -101,7 +101,7 @@ enum AgentSignInAgent {
 }
 
 #[derive(DeriveIden)]
-enum ConsentHandOff {
+enum HandOff {
     AccountId,
     AgentId,
     AgentSignInId,
@@ -213,7 +213,7 @@ async fn auth_composite_foreign_keys_refuse_cross_tenant_links() -> Result<()> {
         verify_agent_sign_in_agent(database, &ctx).await?;
         verify_agent_session(database, &ctx).await?;
         verify_space_agent_delivery(database, &ctx).await?;
-        verify_consent_hand_off(database, &ctx).await?;
+        verify_hand_off(database, &ctx).await?;
         verify_oauth_code(database, &ctx).await?;
         verify_setup_link(database, &ctx).await?;
         Ok(())
@@ -808,10 +808,10 @@ async fn verify_space_agent_delivery_updates(
     Ok(())
 }
 
-async fn verify_consent_hand_off(db: &Database, ctx: &Fixtures) -> Result<()> {
+async fn verify_hand_off(db: &Database, ctx: &Fixtures) -> Result<()> {
     assert_fk_error(
         insert_hand_off(db, (ctx.org_a, ctx.sign_in_b, None, ctx.space_a), ctx).await,
-        "consent_hand_off cross-tenant sign_in insert",
+        "hand_off cross-tenant sign_in insert",
     );
     assert_fk_error(
         insert_hand_off(
@@ -820,20 +820,20 @@ async fn verify_consent_hand_off(db: &Database, ctx: &Fixtures) -> Result<()> {
             ctx,
         )
         .await,
-        "consent_hand_off cross-tenant agent insert",
+        "hand_off cross-tenant agent insert",
     );
     assert_fk_error(
         insert_hand_off(db, (ctx.org_a, ctx.sign_in_a, None, ctx.space_b), ctx).await,
-        "consent_hand_off cross-tenant space_id insert",
+        "hand_off cross-tenant space_id insert",
     );
     for (label, space_id, join_code) in [
         (
-            "consent_hand_off space_id without join_code",
+            "hand_off space_id without join_code",
             Some(ctx.space_a),
             None,
         ),
         (
-            "consent_hand_off join_code without space_id",
+            "hand_off join_code without space_id",
             None,
             Some("sample-join-code"),
         ),
@@ -857,56 +857,52 @@ async fn verify_consent_hand_off(db: &Database, ctx: &Fixtures) -> Result<()> {
         ctx,
     )
     .await?;
-    verify_consent_hand_off_updates(db, valid_id, ctx).await
+    verify_hand_off_updates(db, valid_id, ctx).await
 }
 
-async fn verify_consent_hand_off_updates(
-    db: &Database,
-    valid_id: Uuid,
-    ctx: &Fixtures,
-) -> Result<()> {
+async fn verify_hand_off_updates(db: &Database, valid_id: Uuid, ctx: &Fixtures) -> Result<()> {
     assert_fk_error(
         exec_write(
             db,
             &Query::update()
-                .table(ConsentHandOff::Table)
-                .value(ConsentHandOff::SpaceId, ctx.space_b)
-                .and_where(Expr::col(ConsentHandOff::Id).eq(valid_id))
+                .table(HandOff::Table)
+                .value(HandOff::SpaceId, ctx.space_b)
+                .and_where(Expr::col(HandOff::Id).eq(valid_id))
                 .to_owned(),
         )
         .await,
-        "consent_hand_off cross-tenant space_id update",
+        "hand_off cross-tenant space_id update",
     );
     assert_fk_error(
         exec_write(
             db,
             &Query::update()
-                .table(ConsentHandOff::Table)
-                .value(ConsentHandOff::AgentId, ctx.agent_b)
-                .and_where(Expr::col(ConsentHandOff::Id).eq(valid_id))
+                .table(HandOff::Table)
+                .value(HandOff::AgentId, ctx.agent_b)
+                .and_where(Expr::col(HandOff::Id).eq(valid_id))
                 .to_owned(),
         )
         .await,
-        "consent_hand_off cross-tenant agent_id update",
+        "hand_off cross-tenant agent_id update",
     );
     assert_fk_error(
         exec_write(
             db,
             &Query::update()
-                .table(ConsentHandOff::Table)
-                .value(ConsentHandOff::AgentSignInId, ctx.sign_in_b)
-                .and_where(Expr::col(ConsentHandOff::Id).eq(valid_id))
+                .table(HandOff::Table)
+                .value(HandOff::AgentSignInId, ctx.sign_in_b)
+                .and_where(Expr::col(HandOff::Id).eq(valid_id))
                 .to_owned(),
         )
         .await,
-        "consent_hand_off cross-tenant sign_in update",
+        "hand_off cross-tenant sign_in update",
     );
     exec_write(
         db,
         &Query::update()
-            .table(ConsentHandOff::Table)
-            .value(ConsentHandOff::AgentId, ctx.agent_a)
-            .and_where(Expr::col(ConsentHandOff::Id).eq(valid_id))
+            .table(HandOff::Table)
+            .value(HandOff::AgentId, ctx.agent_a)
+            .and_where(Expr::col(HandOff::Id).eq(valid_id))
             .to_owned(),
     )
     .await?;
@@ -1358,23 +1354,23 @@ async fn insert_hand_off_with_id(
     exec_write(
         db,
         &Query::insert()
-            .into_table(ConsentHandOff::Table)
+            .into_table(HandOff::Table)
             .columns([
-                ConsentHandOff::Id,
-                ConsentHandOff::Token,
-                ConsentHandOff::TenantId,
-                ConsentHandOff::AccountId,
-                ConsentHandOff::AgentSignInId,
-                ConsentHandOff::AgentId,
-                ConsentHandOff::SpaceId,
-                ConsentHandOff::JoinCode,
-                ConsentHandOff::Name,
-                ConsentHandOff::Kind,
-                ConsentHandOff::Decision,
-                ConsentHandOff::CreatedAt,
-                ConsentHandOff::ExpiresAt,
-                ConsentHandOff::TakenAt,
-                ConsentHandOff::UpdatedAt,
+                HandOff::Id,
+                HandOff::Token,
+                HandOff::TenantId,
+                HandOff::AccountId,
+                HandOff::AgentSignInId,
+                HandOff::AgentId,
+                HandOff::SpaceId,
+                HandOff::JoinCode,
+                HandOff::Name,
+                HandOff::Kind,
+                HandOff::Decision,
+                HandOff::CreatedAt,
+                HandOff::ExpiresAt,
+                HandOff::TakenAt,
+                HandOff::UpdatedAt,
             ])
             .values_panic([
                 id.into(),
