@@ -188,7 +188,7 @@ async fn proposal(f: &Fixture, key: &str, version: i64) -> Result<SubmittedPerso
                 PersonRequestContent::Change {
                     target: target(key, version)?,
                     changes,
-                    rationale: None,
+                    rationale: Some("Expand rule.".to_owned()),
                 },
             )
             .await
