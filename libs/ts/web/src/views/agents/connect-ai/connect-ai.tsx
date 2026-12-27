@@ -68,19 +68,19 @@ export function ConnectAiCard({
         aria-labelledby={heading}
       >
         <h2 className={styles.title} id={heading}>
-          {t.rich("web.agents.connectAi.title", {
+          {t.rich("web.connectAi.card.title", {
             hasOrg: organization !== undefined ? "yes" : "no",
             organization: organization ?? "",
             v: (chunks) => <bdi>{chunks}</bdi>,
           })}
         </h2>
-        <p>{t("web.agents.connectAi.body")}</p>
+        <p>{t("web.connectAi.card.body")}</p>
         {phone && (
           <>
-            <p className={styles.hint}>{t("web.agents.connectAi.phoneHint")}</p>
+            <p className={styles.hint}>{t("web.connectAi.card.phoneHint")}</p>
             <CopyValue
               value={address}
-              label={t("web.agents.join.copyAddress")}
+              label={t("web.connectAi.join.copyAddress")}
               phone
             />
           </>
@@ -133,10 +133,10 @@ export function ConnectedNextStep({
   const size = phone ? "touch" : "lg";
   const words =
     tool === "claude-code" || tool === "antigravity"
-      ? t("web.agents.connectAi.connectedReturn", { label })
+      ? t("web.connectAi.card.connectedReturn", { label })
       : tool === "codex"
-        ? t("web.agents.join.codexConnected")
-        : t("web.agents.connectAi.connectedPaste", {
+        ? t("web.connectAi.join.codexConnected")
+        : t("web.connectAi.card.connectedPaste", {
             isOther: tool === "other" ? "yes" : "no",
             label,
           });
@@ -177,8 +177,8 @@ export function ConnectedNextStep({
             }}
             label={
               tool === "codex"
-                ? t("web.agents.join.copyMessageAgain")
-                : t("web.agents.connectAi.copy")
+                ? t("web.connectAi.join.copyMessageAgain")
+                : t("web.connectAi.card.copy")
             }
             variant={secondary ? "secondary" : "primary"}
             size={size}
@@ -187,7 +187,7 @@ export function ConnectedNextStep({
           {tool === "codex" && refused && (
             <ManualCopy
               value={text}
-              label={t("web.agents.connectAi.messageToCopyByHand")}
+              label={t("web.connectAi.card.messageToCopyByHand")}
             />
           )}
         </>
@@ -197,7 +197,7 @@ export function ConnectedNextStep({
           <CopyButton
             className={styles.again}
             text={again}
-            label={t("web.agents.join.copyMessageAgain")}
+            label={t("web.connectAi.join.copyMessageAgain")}
             variant="ghost"
             persistFailure
             failureAnnouncement=""
@@ -208,13 +208,13 @@ export function ConnectedNextStep({
           />
         )}
         <DisclosureTrigger variant="inline" className={styles.another}>
-          {t("web.agents.join.connectAnotherTool")}
+          {t("web.connectAi.join.connectAnotherTool")}
         </DisclosureTrigger>
         {again !== undefined && refused && (
           <div className={styles.below}>
             <ManualCopy
               value={again}
-              label={t("web.agents.connectAi.messageToCopyByHand")}
+              label={t("web.connectAi.card.messageToCopyByHand")}
             />
           </div>
         )}
@@ -271,10 +271,10 @@ export function ConnectAiSteps({
       <DialogContent layout="divided" initialFocus="content">
         <DialogHeader>
           <DialogTitle>
-            {t("web.agents.connectAi.stepsTitle", { label })}
+            {t("web.connectAi.card.stepsTitle", { label })}
           </DialogTitle>
           <IconButton
-            label={t("web.agents.connectAi.close")}
+            label={t("web.connectAi.card.close")}
             icon={X}
             onClick={onClose}
           />
@@ -297,10 +297,10 @@ export function ConnectAiFailed({
   return (
     <div className={styles.next}>
       <p role="alert">
-        {t("web.agents.joinControl.readError", { brand: t("brand") })}
+        {t("web.connectAi.control.readError", { brand: t("brand") })}
       </p>
       <Button size={phone ? "touch" : "lg"} onClick={onRetry}>
-        {t("web.agents.connectStatus.tryAgain")}
+        {t("web.connectAi.status.tryAgain")}
       </Button>
     </div>
   );
@@ -333,25 +333,25 @@ export function AgentsAtWork({
   const one = agent !== undefined && space !== undefined;
   return (
     <PageListState
-      title={t("web.agents.connectAi.nothingWaiting")}
+      title={t("web.connectAi.card.nothingWaiting")}
       line={
         one
-          ? t.rich("web.agents.connectAi.agentWorksIn", {
+          ? t.rich("web.connectAi.card.agentWorksIn", {
               agent,
               space,
               aName: (chunks) => <bdi>{chunks}</bdi>,
               sName: (chunks) => <bdi>{chunks}</bdi>,
             })
-          : t("web.agents.connectAi.agentsQuestions")
+          : t("web.connectAi.card.agentsQuestions")
       }
       action={
         href
           ? {
               label: one
-                ? t("web.agents.connectAi.openSpace", {
+                ? t("web.connectAi.card.openSpace", {
                     space: `\u2068${space}\u2069`,
                   })
-                : t("web.agents.connectAi.myAgents"),
+                : t("web.connectAi.card.myAgents"),
               href,
             }
           : undefined

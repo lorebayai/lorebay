@@ -307,7 +307,7 @@ impl TaskResults {
             .map(|row| row.version);
         let id = row.random_id;
         let link_token = row.link_token.clone();
-        let mut task = named_task(
+        let (mut task, _) = named_task(
             row.clone(),
             &context.names,
             (
