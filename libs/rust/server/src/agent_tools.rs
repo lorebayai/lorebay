@@ -225,6 +225,7 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
         lorebay_auth::plugin_suggestion_due(state, &caller)
             .await
             .map_err(|error| create_failure(state, error))?
+            .filter(|tool| *tool != "codex")
     } else {
         None
     };

@@ -19,6 +19,7 @@ use lorebay_core::{
     read_person_request, read_person_request_by_proposal_id, read_person_request_in_namespace,
     read_space, revise_person_request, submit_person_request,
 };
+use lorebay_core::{SpaceRole::Contributor, reject_person_request};
 use lorebay_http::PageSizes;
 use tokio::sync::{Barrier, mpsc};
 
@@ -76,7 +77,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
         );
         assert_eq!(
             concurrent.await.unwrap().unwrap_err().code(),
-            "person_request.decided"
+            "request.already_decided"
         );
         let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())
             .await
@@ -118,6 +119,34 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
         repeated_deletion(fixture).await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn reject_person_request_names_first_reviewer_when_already_approved() {
+    with_sqlite(async |fixture, _| late_proposal_decline(fixture).await.unwrap()).await;
+    with_postgres(async |fixture| late_proposal_decline(fixture).await.unwrap()).await;
+}
+
+async fn late_proposal_decline(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let Fixture { person, state, .. } = fixture;
+    let bob = writes::person(fixture, "bob").await?;
+    writes::member(fixture, "bob", Contributor).await?;
+    let submitted = submit(state, &fixture.agent, "Guide").await?;
+    let proposal = &submitted.person_request.details.proposals[0];
+    let rejection = writes::rejection(proposal.hash.clone(), "Keep the existing guide")?;
+    writes::decide(fixture, person, &proposal.id).await?;
+    let error = state
+        .run_write(async |write| {
+            reject_person_request(write, &bob, SPACE, &proposal.id, rejection).await
+        })
+        .await
+        .err()
+        .context("The late decline should be refused")?;
+    let detail = error.message().english();
+    assert!(detail.contains("Nothing new was recorded."), "{detail}");
+    assert!(detail.contains("already approved by alice"), "{detail}");
+    Ok(())
 }
 
 #[tokio::test]

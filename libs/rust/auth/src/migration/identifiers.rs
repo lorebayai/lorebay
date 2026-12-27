@@ -26,6 +26,7 @@ pub(super) enum AgentSignIn {
     Kind,
     LastUsedAt,
     OauthClientId,
+    PluginOfferPending,
     Posts,
     PostsSource,
     RedirectUri,
