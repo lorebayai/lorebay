@@ -512,6 +512,7 @@ fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry 
 
 fn not_me_mode(kind: &str, operation: &str) -> &'static str {
     if kind == "goal_proposal"
+        || (kind == "goal_change" && operation == "approve_goal")
         || matches!(
             operation,
             "accept_task" | "return_task" | "decline_task" | "confirm_goal"
@@ -596,18 +597,7 @@ pub async fn not_me_request(
         .begin_operation(caller, WriteOperation::NotMeRequest, call)
         .await??;
     let step = not_me_step(caller, &input)?;
-    let decision = input
-        .decision
-        .as_deref()
-        .map(|value| {
-            Uuid::parse_str(value).map_err(|_| {
-                super::request_ask::invalid(
-                    "decision",
-                    message!(messages, "core-validation-failed-decision-id"),
-                )
-            })
-        })
-        .transpose()?;
+    let decision = void_decision(input.decision.as_deref())?;
     let observed = not_me_parent(write, caller, target).await?;
     let relay = match decision {
         Some(decision) => relay_for_void(write, caller, &observed, decision).await?,
@@ -618,6 +608,14 @@ pub async fn not_me_request(
         && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
     {
         return Box::pin(super::goals::not_me_goal_proposal(
+            write,
+            caller,
+            (&observed, &relay, step, input),
+        ))
+        .await;
+    }
+    if observed.kind == "goal_change" && relay.operation == "approve_goal" {
+        return Box::pin(super::goals::not_me_goal_change(
             write,
             caller,
             (&observed, &relay, step, input),
@@ -845,7 +843,10 @@ async fn taken_back_receipt(
         "request-already-decided-taken-back",
         person = Value::Text(person.name),
         request = named_request(row, "the"),
-        noun = Value::Message(decision_noun(&row.kind, Some(&relay.operation))),
+        noun = Value::Message(decision_noun(
+            (&row.kind, row.reverses_decision),
+            Some(&relay.operation)
+        )),
         time = Value::Time {
             at: hold.deadline_at.to_utc(),
             zone: None,
@@ -897,7 +898,14 @@ async fn not_me_decision(
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
-    let parent = if row.kind == "achievement" {
+    let parent = if row.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            row,
+            relay.person_id,
+        ))
+        .await?
+    } else if row.kind == "achievement" {
         Box::pin(super::goals::reopen_achievement(
             write,
             row,
@@ -909,6 +917,7 @@ async fn not_me_decision(
     };
     super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
+    super::goals::record_reopened_stale(write, &parent, require_stored_id(caller.person_id())?)?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
@@ -1000,7 +1009,10 @@ pub(super) async fn finish_preview_not_me(
         alt.push(id_line);
         Some(alt)
     };
-    let noun = decision_noun(&request.kind, Some(&relay.operation));
+    let noun = decision_noun(
+        (&request.kind, request.reverses_decision),
+        Some(&relay.operation),
+    );
     let Some(sent) = input
         .preview
         .as_deref()
@@ -1104,6 +1116,13 @@ pub(super) async fn settle_void(
             at,
         )
         .await?
+    } else if before.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            before.clone(),
+            holder,
+        ))
+        .await?
     } else if before.kind == "achievement" {
         Box::pin(super::goals::reopen_achievement(
             write,
@@ -1125,6 +1144,7 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
+    super::goals::record_reopened_stale(write, &parent, holder)?;
     queue_taken_back(write, &parent, decision, holder, deadline.fixed_offset());
     queue_offer_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
@@ -1198,9 +1218,13 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> Message {
+pub(super) fn decision_noun(
+    (kind, reverses): (&str, Option<Uuid>),
+    operation: Option<&str>,
+) -> Message {
     let operation = match operation {
         Some("decline_request") if kind == "question" => "dismiss_question",
+        Some("decline_goal") if reverses.is_some() => "dismiss_goal",
         other => other.unwrap_or_default(),
     };
     message!(
@@ -1302,7 +1326,10 @@ async fn own_decision_refusal(
                 matches_id && child.decided_by == person
             });
     Ok(own.then(|| {
-        let noun = decision_noun(&observed.kind, observed.resolution_decision.as_deref());
+        let noun = decision_noun(
+            (&observed.kind, observed.reverses_decision),
+            observed.resolution_decision.as_deref(),
+        );
         super::request_ask::invalid(
             "decision",
             message!(
@@ -1661,4 +1688,17 @@ fn knowledge_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, i64)> {
         .collect::<HashSet<_>>()
         .into_iter()
         .collect()
+}
+
+fn void_decision(decision: Option<&str>) -> Result<Option<Uuid>, PersonRequestError> {
+    decision
+        .map(|value| {
+            Uuid::parse_str(value).map_err(|_| {
+                super::request_ask::invalid(
+                    "decision",
+                    message!(messages, "core-validation-failed-decision-id"),
+                )
+            })
+        })
+        .transpose()
 }

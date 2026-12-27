@@ -210,7 +210,11 @@ pub(super) fn format_taken_back(
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
-        let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
+        let noun = decision_noun(
+            (&request.kind, request.reverses_decision),
+            Some(&relay.operation),
+        )
+        .english();
         let actor = person_name(lookups.names, row.actor_person_id);
         format!("{label}'s {noun} was taken back by {actor} (Not me).")
     };
@@ -273,7 +277,12 @@ pub(super) fn format_answer(
         .map(|number| format_key(KeyKind::Request, number));
     let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let words = if shared {
+    let words = if shared && request.status == "stale" {
+        address.as_deref().map_or_else(
+            || "A request has ended".to_owned(),
+            |address| generic_request_notice(address, crate::PersonRequestStatus::Stale),
+        )
+    } else if shared {
         address.as_deref().map_or_else(
             || "A request was decided".to_owned(),
             |address| format!("A request was decided · open in Lorebay: {address}"),
@@ -838,6 +847,7 @@ fn answer_words(
     let label = name.as_deref().unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
+        "goal_change" => goal_change_answer_words(row, request, label, lookups),
         "goal_proposal" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let goal = request
@@ -1106,4 +1116,55 @@ fn decided_clock(
     fallback: DateTimeWithTimeZone,
 ) -> String {
     english_clock(decided_at.unwrap_or(fallback).with_timezone(&Utc))
+}
+
+fn goal_change_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> String {
+    if let Some(words) = voided_relay_words(row, request, label, lookups) {
+        return words;
+    }
+    let goal = request.goal_id.and_then(|id| lookups.goals.get(&id));
+    if request.status == "stale" {
+        let reason = StoredReason::request(request)
+            .map(|r| r.message(&lookups.settings.catalogs).english())
+            .unwrap_or_default();
+        let again = goal
+            .filter(|g| g.state == "active")
+            .map_or(String::new(), |g| {
+                format!(
+                    " Read {} and propose the change again.",
+                    format_key(KeyKind::Goal, g.number)
+                )
+            });
+        return format!("{label} went stale: {reason}.{again}");
+    }
+    let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+    let channel = channel_words(request, lookups);
+    let at = decided_clock(request.decided_at, row.created_at);
+    if request.resolution_decision.as_deref() == Some("approve_goal") {
+        let key = goal
+            .map(|g| format_key(KeyKind::Goal, g.number))
+            .unwrap_or_default();
+        let result = if request
+            .values
+            .as_ref()
+            .is_some_and(|v| v["drop_reason"].is_string())
+        {
+            format!("{key} is dropped.")
+        } else {
+            format!("{key} is at terms v{}.", row.version.unwrap_or_default())
+        };
+        format!("{label} approved by {who} {channel} at {at}. {result}")
+    } else {
+        let reason = request
+            .resolution_text
+            .as_deref()
+            .filter(|r| !r.is_empty())
+            .map_or(String::new(), |r| format!(": '{r}'"));
+        format!("{label} declined by {who} {channel} at {at}{reason}")
+    }
 }

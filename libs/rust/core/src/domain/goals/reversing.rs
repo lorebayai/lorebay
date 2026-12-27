@@ -1,0 +1,80 @@
+use super::change::Draft;
+
+pub(super) fn reverse(current: &mut Draft, before: &Draft, approved: &Draft) {
+    macro_rules! fields {
+        ($($field:ident),* $(,)?) => { $(if before.terms.$field != approved.terms.$field {
+            current.terms.$field.clone_from(&before.terms.$field);
+        })* };
+    }
+    fields!(
+        title,
+        outcome,
+        constraints,
+        deadline,
+        cadence,
+        budget_amount,
+        budget_unit,
+        budget_words
+    );
+    reverse_checks(current, before, approved);
+    if let Some(gates) = current.terms.gates.as_array_mut()
+        && let Some(added) = approved.terms.gates.as_array()
+    {
+        gates.retain(|g| {
+            !added.iter().any(|a| {
+                a["id"] == g["id"]
+                    && before
+                        .terms
+                        .gates
+                        .as_array()
+                        .is_none_or(|old| !old.iter().any(|b| b["id"] == a["id"]))
+            })
+        });
+    }
+}
+
+fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
+    for after in &approved.checks {
+        let old = before.checks.iter().find(|c| c.check_id == after.check_id);
+        let Some(old) = old else {
+            current.checks.retain(|c| c.check_id != after.check_id);
+            continue;
+        };
+        if let Some(check) = current
+            .checks
+            .iter_mut()
+            .find(|c| c.check_id == after.check_id)
+        {
+            macro_rules! check_fields {
+                ($($field:ident),* $(,)?) => { $(if old.$field != after.$field {
+                    check.$field.clone_from(&old.$field);
+                })* };
+            }
+            check_fields!(
+                wording,
+                evidence_needed,
+                kind,
+                target_name,
+                target_unit,
+                target_direction,
+                target_baseline,
+                target_value,
+                decider_person_id
+            );
+            if check.wording != after.wording {
+                check.wording_version = 0;
+            }
+        } else if old != after {
+            current.checks.push(old.clone());
+        }
+    }
+    for old in before
+        .checks
+        .iter()
+        .filter(|old| !approved.checks.iter().any(|c| c.check_id == old.check_id))
+    {
+        if !current.checks.iter().any(|c| c.check_id == old.check_id) {
+            current.checks.push(old.clone());
+        }
+    }
+}

@@ -1175,3 +1175,91 @@ async fn not_yet_names_the_step_up_page_only_with_an_opener() {
     }
     team.server.stop().await;
 }
+
+async fn reworded_change(team: &RuleTeam) -> Value {
+    let path = format!("{}/goals", namespace_space_path("team"));
+    let goal = body(request(&team.server, &team.sam, Method::POST, &path, json!({"title":"Launch plan","outcome":"Ship the release","due":"2099-12-31","checks":[{"wording":"The export opens"}]})).await, StatusCode::CREATED).await;
+    propose_reworded_change(team, &goal["id"]).await
+}
+
+async fn propose_reworded_change(team: &RuleTeam, goal_id: &Value) -> Value {
+    let proposed = call(&team.server, &team.juno, "propose_goal_change", json!({"goal_id":goal_id,"version":1,"rationale":"Clarify the evidence","checks":[{"check":"C-1","wording":{"parts":[{"quoted":"Partners can open the export"}]}}]})).await;
+    let key = proposed["waiting"][0]["request"]["key"].as_str().unwrap();
+    read(&team.server, &team.sam, key).await
+}
+
+#[tokio::test]
+async fn goal_change_wait_keeps_its_key_for_the_stepped_up_approval() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = reworded_change(&team).await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    let path = format!(
+        "{}/goals/{}/approve",
+        namespace_space_path("team"),
+        req["target"]["id"].as_str().unwrap()
+    );
+    let key = Uuid::now_v7().to_string();
+    let input = json!({"request":req["id"],"version":1});
+    let wait = web_post_with(
+        &team.server,
+        &web,
+        &path,
+        ("127.0.0.1", Some(&key), None),
+        input.clone(),
+    )
+    .await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    let wait: Value = wait.json().await.unwrap();
+    assert_eq!(wait["outcome"], "waiting");
+    // A wait cannot bind this key to the first proposal the owner selected.
+    let req = propose_reworded_change(&team, &req["target"]["id"]).await;
+    let input = json!({"request":req["id"],"version":1});
+    let step =
+        json!({"request":req["id"],"decision":"approve","version":1,"password":TEST_PASSWORD});
+    refuse_goal_step_up_shapes(&team.server, &web, &step).await;
+    body(
+        post_step_up(&team.server, &web, "127.0.0.1", None, step).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    for _ in 0..2 {
+        let approved = body(
+            web_post_with(
+                &team.server,
+                &web,
+                &path,
+                ("127.0.0.1", Some(&key), Some("step-up")),
+                input.clone(),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(approved["terms"]["version"], 2);
+    }
+    team.server.stop().await;
+}
+
+async fn refuse_goal_step_up_shapes(server: &Server, web: &Value, step: &Value) {
+    for (field, value) in [
+        ("hash", json!("abc")),
+        ("proposal", json!(Uuid::now_v7().to_string())),
+    ] {
+        let mut mixed = step.clone();
+        mixed[field] = value;
+        assert_problem(
+            post_step_up(server, web, "127.0.0.1", None, mixed).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    let mut stale = step.clone();
+    stale["version"] = json!(2);
+    assert_problem(
+        post_step_up(server, web, "127.0.0.1", None, stale).await,
+        StatusCode::CONFLICT,
+        "goal.version_changed",
+    )
+    .await;
+}

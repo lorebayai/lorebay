@@ -168,6 +168,13 @@ pub(super) fn validate_terms(changes: &mut GoalChanges, today: NaiveDate) -> Res
             message!(messages, "core-validation-failed-goal-change-required"),
         ));
     }
+    validate_term_fields(changes, today)
+}
+
+pub(super) fn validate_term_fields(
+    changes: &mut GoalChanges,
+    today: NaiveDate,
+) -> Result<(), GoalError> {
     if let Some(title) = &mut changes.title {
         clean(title, "title", TITLE_MAX_CHARACTERS)?;
     }

@@ -2015,3 +2015,52 @@ async fn task_finish_ignores_null_spend_and_refuses_non_object_spend() {
     assert_success(&output);
     assert_eq!(body(&output)["state"], "done");
 }
+
+#[tokio::test]
+async fn goal_change_proposal_waits_for_request_approval() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Launch proposals").await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "change-proposal",
+    )
+    .await;
+    let proposed = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "G-1",
+            "--space",
+            &space,
+            "--outcome",
+            "Ship a smaller release",
+            "--inferred",
+            "outcome",
+            "--rationale",
+            "Keep the release focused",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&proposed);
+    let goal = body(&proposed);
+    assert_eq!(goal["terms"]["version"], 1);
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let approved = server
+        .run(&["request", "approve", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&approved);
+    let saved = body(&approved);
+    assert_eq!(saved["terms"]["version"], 2);
+    assert_eq!(
+        saved["terms"]["outcome"]["parts"][0]["inferred"],
+        "Ship a smaller release"
+    );
+}

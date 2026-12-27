@@ -404,7 +404,7 @@ async fn finish_person_request_withdrawal(
 
 fn check_withdrawable(parent: &request::Model) -> Result<(), PersonRequestError> {
     let detail = match parent.kind.as_str() {
-        "achievement" | "goal_proposal" => {
+        "achievement" | "goal_proposal" | "goal_change" => {
             message!(messages, "core-validation-failed-withdraw-achievement")
         }
         "result" => message!(messages, "core-validation-failed-withdraw-result"),

@@ -18,3 +18,6 @@ core-request-already-stale-reason = [qaa] Nothing was recorded. { $request } wen
 request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
+
+request-stale-goal-ended = { $goal } was { $state }
+request-stale-goal-terms-changed = { $goal } is at terms v{ $version }

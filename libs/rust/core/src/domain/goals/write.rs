@@ -211,6 +211,7 @@ pub(super) async fn insert_terms(
             reopened_from_achieved: Set(false),
             made_by_person_id: Set(require_stored_id(caller.person_id())?),
             decision_id: Set(None),
+            takes_back_decision_id: Set(None),
             made_channel: Set(channel(caller).into()),
             made_at: Set(now),
             created_at: Set(now),

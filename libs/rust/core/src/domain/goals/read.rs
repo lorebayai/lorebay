@@ -1,3 +1,5 @@
+use crate::domain::id::encode_task_id;
+use crate::repository::CheckStanding;
 use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
@@ -29,6 +31,7 @@ use crate::domain::stored::require_stored_id;
 use crate::domain::task_list;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
+    space_request_relay,
 };
 use crate::messages;
 use crate::repository::{
@@ -366,9 +369,7 @@ pub(super) async fn render(
     }
     let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
-    let relayed = terms_relayer((tx, state, caller), &row, &terms).await?;
-    let mut terms = words::terms(&terms, checks, &names)?;
-    terms.made.relayed = relayed;
+    let terms = rendered_terms(context, (&row, &terms), (checks, &names)).await?;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
     Ok(Goal {
         id: row.id,
@@ -394,7 +395,7 @@ pub(super) async fn render(
         next_update_due: None,
         waiting,
         proposed,
-        changes_waiting: None,
+        changes_waiting: changes_waiting(tx, row.id).await?,
         confirmation,
         finished,
         passed_on: words::passed_on(&row, &names)?,
@@ -1039,4 +1040,236 @@ async fn proposal_view(
 
 fn goal_link(state: &LibraryState, goal: &space_goal::Model) -> String {
     short_link_address(&state.settings().web_base, LinkKind::Goal, &goal.link_token)
+}
+
+pub(super) async fn render_draft(
+    context @ (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: &space_goal::Model,
+    (space, draft): (&AuthorizedSpace, &super::change::Draft),
+) -> Result<Goal, GoalError> {
+    let mut draft = draft.clone();
+    let mut identities = crate::repository::GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(row.id)
+        .await?;
+    draft
+        .identities
+        .retain(|id| !identities.iter().any(|old| old.id == id.id));
+    identities.extend(draft.identities);
+    draft.identities = identities;
+    let mut goal = Box::pin(render(context, row.clone(), space, None)).await?;
+    let board = Board::load(
+        (tx, state, Some(caller)),
+        row,
+        &space.space.name,
+        (&draft.checks, row.terms_version),
+        &[],
+    )
+    .await?;
+    let names = words::names(
+        tx,
+        &caller.tenant_id,
+        (from_ref(row), board.findings()),
+        from_ref(&draft.terms),
+        &draft.checks,
+    )
+    .await?;
+    let checks = words::checks(&draft.identities, &draft.checks, &names, &board)?;
+    goal.health = draft_health(context, row, (&draft, &goal)).await?;
+    goal.title = draft.terms.title.clone();
+    goal.terms = words::terms(&draft.terms, checks, &names)?;
+    Ok(goal)
+}
+
+async fn taken_back(
+    (tx, _state): (&DatabaseTransaction, &LibraryState),
+    row: &space_goal::Model,
+    terms: &space_goal_terms::Model,
+) -> Result<Option<super::GoalTakenBack>, GoalError> {
+    let Some(decision) = terms.takes_back_decision_id else {
+        return Ok(None);
+    };
+    let Some(relay) = crate::repository::RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&[decision])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    let names = crate::people_names(
+        tx,
+        &row.tenant_id.to_string(),
+        &relay
+            .voided_by
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .await?;
+    let who = relay
+        .voided_by
+        .and_then(|id| names.get(&id.to_string()))
+        .cloned()
+        .unwrap_or_default();
+    let canceled_tasks = canceled_tasks(tx, row.id, &relay).await?;
+    let words = lorebay_messages::message!(
+        messages,
+        "goal-terms-taken-back",
+        version = lorebay_messages::Value::Count(terms.version),
+        person = lorebay_messages::Value::Text(who)
+    )
+    .english();
+    Ok(Some(super::GoalTakenBack {
+        words,
+        canceled_tasks,
+    }))
+}
+
+async fn rendered_terms(
+    context @ (tx, state, _caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    (goal, terms): (&space_goal::Model, &space_goal_terms::Model),
+    (checks, names): (Vec<super::GoalCheck>, &words::Names),
+) -> Result<super::GoalTerms, GoalError> {
+    let relayed = terms_relayer(context, goal, terms).await?;
+    let taken_back = taken_back((tx, state), goal, terms).await?;
+    let mut rendered = words::terms(terms, checks, names)?;
+    rendered.made.relayed = relayed;
+    rendered.made.taken_back = taken_back;
+    Ok(rendered)
+}
+
+async fn changes_waiting(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+) -> Result<Option<String>, GoalError> {
+    let count = proposal::requests(tx, &[goal])
+        .await?
+        .iter()
+        .filter(|r| r.kind == "goal_change" && r.status == "pending")
+        .count();
+    Ok((count > 0).then(|| {
+        lorebay_messages::message!(
+            messages,
+            "goal-changes-waiting",
+            count = lorebay_messages::Value::Count(i64::try_from(count).unwrap_or(i64::MAX))
+        )
+        .english()
+    }))
+}
+
+async fn draft_health(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: &space_goal::Model,
+    (draft, goal): (&super::change::Draft, &Goal),
+) -> Result<super::GoalHealth, GoalError> {
+    let standings = draft_standings(tx, row, draft).await?;
+    let latest = latest_pursuit((tx, state), caller, row.id).await?;
+    let spend = draft
+        .terms
+        .budget_amount
+        .zip(draft.terms.budget_unit.as_deref())
+        .map(|(budget, unit)| {
+            (
+                goal.spend
+                    .figures
+                    .iter()
+                    .filter(|f| f.unit.eq_ignore_ascii_case(unit))
+                    .map(|f| f.amount)
+                    .sum(),
+                budget,
+            )
+        });
+    let derived = super::health::for_goal(
+        row,
+        &draft.terms,
+        (
+            latest.as_ref().map(|p| &p.row),
+            goal.waiting.iter().any(|w| w.kind == "achievement")
+                && !draft.checks.is_empty()
+                && draft.checks.iter().all(|check| check.wording_version != 0),
+        ),
+        (&standings, spend),
+        (state.read_time(), state.settings().core.tasks.stalled_after),
+    );
+    let mut facts = row.clone();
+    facts.health = derived.health();
+    facts.health_rules = derived.rules_json();
+    words::health(
+        &facts,
+        &draft.terms,
+        (state.read_time().date_naive(), goal.pursuer.is_some()),
+        None,
+        &goal.spend.figures,
+    )
+}
+async fn draft_standings(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    draft: &super::change::Draft,
+) -> Result<Vec<CheckStanding>, GoalError> {
+    let standings = crate::repository::GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .states_at(&[(row.id, row.terms_version)])
+        .await?;
+    let standings = standings
+        .into_iter()
+        .filter(|standing| {
+            draft
+                .identities
+                .iter()
+                .find(|id| id.number == standing.number)
+                .is_some_and(|id| {
+                    draft
+                        .checks
+                        .iter()
+                        .any(|c| c.check_id == id.id && c.wording_version != 0)
+                })
+        })
+        .collect::<Vec<_>>();
+    Ok(standings)
+}
+
+async fn canceled_tasks(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+    relay: &space_request_relay::Model,
+) -> Result<Vec<super::GoalCanceledTask>, GoalError> {
+    let undone = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(relay.request_id.as_slice())
+        .await?;
+    if !undone.first().is_some_and(|request| {
+        request
+            .values
+            .as_ref()
+            .is_some_and(|v| v["drop_reason"].is_string())
+    }) {
+        return Ok(Vec::new());
+    }
+    let at = relay.created_at;
+    let repo = TaskRepository::builder().connection(tx).build();
+    let mut tasks = repo.canceled_for_ending((Some(goal), &[]), at).await?;
+    let mut frontier = tasks.iter().map(|t| t.id).collect::<Vec<_>>();
+    while !frontier.is_empty() {
+        let children = repo.canceled_for_ending((None, &frontier), at).await?;
+        frontier = children
+            .iter()
+            .filter(|child| !tasks.iter().any(|t| t.id == child.id))
+            .map(|t| t.id)
+            .collect();
+        tasks.extend(children.into_iter().filter(|t| frontier.contains(&t.id)));
+    }
+    Ok(tasks
+        .into_iter()
+        .map(|task| super::GoalCanceledTask {
+            id: encode_task_id(task.random_id),
+            key: format_key(KeyKind::Task, task.number),
+        })
+        .collect())
 }

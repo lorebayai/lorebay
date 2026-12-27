@@ -115,6 +115,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceGoal,
+    #[sea_orm(has_many = "super::space_goal_proposal_version::Entity")]
+    SpaceGoalProposalVersion,
     #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
     SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
@@ -205,6 +207,12 @@ impl Related<super::space_goal::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_proposal_version::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalProposalVersion.def()
+    }
+}
+
 impl Related<super::space_knowledge_proposal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeProposal.def()
@@ -250,6 +258,19 @@ impl Related<super::space_request_relay::Entity> for Entity {
 impl Related<super::space_step_up::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceStepUp.def()
+    }
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_proposal_version::Relation::SpacePerson.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_goal_proposal_version::Relation::SpacePersonRequest
+                .def()
+                .rev(),
+        )
     }
 }
 

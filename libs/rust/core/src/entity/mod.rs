@@ -44,6 +44,7 @@ pub mod space_goal_plan_item;
 pub mod space_goal_plan_item_check;
 pub mod space_goal_plan_milestone;
 pub mod space_goal_plan_milestone_check;
+pub mod space_goal_proposal_version;
 pub mod space_goal_pursuit;
 pub mod space_goal_round;
 pub mod space_goal_round_decision;

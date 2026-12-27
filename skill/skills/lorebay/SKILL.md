@@ -346,6 +346,9 @@ Call `propose_goal` only when your person asks for a goal: quote their words,
 mark what you inferred, and add no budget they didn't state. When it is
 approved, ask them whether to work on it.
 
+Never change a goal's terms yourself: propose it with `propose_goal_change`.
+When a change goes stale, read the goal and propose again.
+
 ## When stopping and ending
 
 ### 10. Write the result

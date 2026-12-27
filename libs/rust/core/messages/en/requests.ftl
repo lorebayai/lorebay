@@ -142,6 +142,7 @@ request-decision-noun = { $operation ->
     [confirm_goal] confirmation
     [not_yet_goal] Not yet
     [return_task] request for changes
+    [dismiss_goal] dismissal
     [dismiss_question] dismissal
    *[decline] decline
 }
@@ -255,3 +256,6 @@ request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
 core-request-already-stale-reason = Nothing was recorded. { $request } went stale: { $reason }.
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
+
+request-stale-goal-ended = { $goal } was { $state }
+request-stale-goal-terms-changed = { $goal } is at terms v{ $version }

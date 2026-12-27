@@ -1952,3 +1952,46 @@ async fn released_pursuit_returns_catalog_reason_after_sponsor_becomes_viewer() 
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_change_answers_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let proposed = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-1/changes"),
+        json!({"version":1,"title":"Small launch","rationale":"Keep the release focused"}),
+    )
+    .await;
+    let status = proposed.status();
+    let words = proposed.text().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{words}");
+    let proposed: Value = serde_json::from_str(&words).unwrap();
+    assert_eq!(proposed["terms"]["version"], 1);
+    let web = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(web, mcp);
+    let key = web["waiting"][0]["request"]["key"].as_str().unwrap();
+    let approved = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"request":key,"version":1}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    let saved: Value = approved.json().await.unwrap();
+    assert_eq!(saved["terms"]["version"], 2);
+    let pending = call(&server, &agent, "propose_goal_change", json!({"goal_id":goal["id"],"version":2,"title":"Partner launch","rationale":"Name its audience"})).await;
+    assert_eq!(pending["outcome"], "done", "{pending}");
+    assert_eq!(pending["terms"]["version"], 2);
+    assert_eq!(pending["changes_waiting"], "1 change waiting");
+    server.stop().await;
+}

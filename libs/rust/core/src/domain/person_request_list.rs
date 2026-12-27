@@ -106,6 +106,14 @@ pub struct ProposalWordItem {
     pub difference: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<Box<super::Goal>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<String>>,
+    #[schema(required = true)]
+    pub preview: Option<Box<super::GoalHealth>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1427,7 +1435,7 @@ impl RequestProjection<'_> {
     ) -> Vec<RequestDecision> {
         if row.status != "pending" || self.held_spaces(row).next().is_some() {
             Vec::new()
-        } else if row.kind == "goal_proposal" {
+        } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             self.goal_proposal_decisions(row)
         } else if row.kind == "achievement" {
             self.achievement_decisions(row)
@@ -1503,15 +1511,25 @@ impl RequestProjection<'_> {
             return Vec::new();
         }
         [
-            result_decision(
-                "approve_goal",
-                "Approve",
-                Vec::new(),
-                goal_version_bound(row),
-            ),
+            RequestDecision {
+                requires_step_up: row
+                    .values
+                    .as_ref()
+                    .is_some_and(|v| v["requires_step_up"] == true),
+                ..result_decision(
+                    "approve_goal",
+                    "Approve",
+                    Vec::new(),
+                    goal_version_bound(row),
+                )
+            },
             result_decision(
                 "decline_goal",
-                "Decline",
+                if row.reverses_decision.is_some() {
+                    "Dismiss"
+                } else {
+                    "Decline"
+                },
                 vec![DecisionRequiredParts::Name("reason".into())],
                 goal_version_bound(row),
             ),
@@ -1788,7 +1806,7 @@ impl RequestProjection<'_> {
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
         if row.kind == "agent_join" {
             agent_bound(row)
-        } else if row.kind == "goal_proposal" {
+        } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             goal_version_bound(row)
         } else if row.kind == "achievement" {
             achievement_bound(row, row.resolution_decision.as_deref().unwrap_or_default())
@@ -1873,7 +1891,9 @@ impl RequestProjection<'_> {
         relay: &relay::Model,
         bare: &str,
     ) -> Option<String> {
-        if row.kind == "goal_proposal" && row.requester_agent_id == Some(relay.agent_id) {
+        if matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
+            && row.requester_agent_id == Some(relay.agent_id)
+        {
             return Some(format!("relayed by {bare}, which proposed it"));
         }
         if row.kind == "achievement"
@@ -2297,12 +2317,16 @@ impl RequestProjection<'_> {
     ) -> Result<Option<RequestWords>, PersonRequestError> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
-            "goal_proposal" => {
+            "goal_proposal" | "goal_change" => {
                 let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
                 RequestWords::Proposal(ProposalWords {
                     proposals: vec![ProposalWordItem {
                         id: goal.id.to_string(),
                         goal: None,
+                        effects: None,
+                        preview: None,
+                        rationale: None,
+                        base_version: None,
                         target: ProposalWordTarget {
                             kind: "goal".into(),
                             id: goal.id.to_string(),
@@ -2421,6 +2445,10 @@ impl RequestProjection<'_> {
                 Ok(ProposalWordItem {
                     id: child.id.to_string(),
                     goal: None,
+                    effects: None,
+                    preview: None,
+                    rationale: None,
+                    base_version: None,
                     target: ProposalWordTarget {
                         kind: "entry".to_owned(),
                         id: entry.id.to_string(),
@@ -2763,7 +2791,8 @@ async fn request_goal_pursuits(
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| {
-            row.kind == "achievement" && row.decision_id.is_some_and(|id| relays.contains_key(&id))
+            matches!(row.kind.as_str(), "achievement" | "goal_change")
+                && row.decision_id.is_some_and(|id| relays.contains_key(&id))
         })
         .filter_map(|row| row.goal_id)
         .collect::<BTreeSet<_>>()
@@ -3164,7 +3193,10 @@ pub(super) fn request_targets_task(kind: &str) -> bool {
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
     if matches!(row.kind.as_str(), "agent_join" | "approval") {
         "approval"
-    } else if matches!(row.kind.as_str(), "knowledge" | "goal_proposal") {
+    } else if matches!(
+        row.kind.as_str(),
+        "knowledge" | "goal_proposal" | "goal_change"
+    ) {
         "proposal"
     } else {
         &row.kind
@@ -3174,7 +3206,7 @@ pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
 fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
-        "achievement" | "goal_proposal" => "decide",
+        "achievement" | "goal_proposal" | "goal_change" => "decide",
         "question" => "answer",
         "knowledge" | "result" => "review",
         _ => "review",

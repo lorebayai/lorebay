@@ -180,6 +180,7 @@ fn terms() -> TableCreateStatement {
         .col(boolean(ReopenedFromAchieved).default(false))
         .col(uuid(MadeByPersonId))
         .col(uuid_null(DecisionId))
+        .col(uuid_null(TakesBackDecisionId))
         .col(text(MadeChannel))
         .col(timestamp_with_time_zone(MadeAt))
         .col(timestamp_with_time_zone(CreatedAt))

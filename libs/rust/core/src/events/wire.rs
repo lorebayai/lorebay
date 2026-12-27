@@ -127,6 +127,16 @@ pub const GOAL_SET: EventKind = EventKind {
     name: "goal.set",
     version: 1,
 };
+/// An agent proposed a change to a goal.
+pub const GOAL_CHANGE_PROPOSED: EventKind = EventKind {
+    name: "goal_change.proposed",
+    version: 1,
+};
+/// The owner declined or dismissed a proposed change.
+pub const GOAL_CHANGE_DECLINED: EventKind = EventKind {
+    name: "goal_change.declined",
+    version: 1,
+};
 /// An agent proposed a new goal for its owner.
 pub const GOAL_PROPOSED: EventKind = EventKind {
     name: "goal.proposed",
@@ -544,6 +554,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
     GOAL_PROPOSED,
+    GOAL_CHANGE_PROPOSED,
+    GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
     GOAL_OWNER_CHANGED,
@@ -664,6 +676,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ApproveGoal => "ApproveGoal",
         WriteOperation::DeclineGoal => "DeclineGoal",
         WriteOperation::ProposeGoal => "ProposeGoal",
+        WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -821,6 +834,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
+        WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
@@ -1077,6 +1091,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ProposeGoal
+        | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding

@@ -22,6 +22,7 @@ pub const TOOLS: &[&str] = &[
     "approve_goal",
     "decline_goal",
     "propose_goal",
+    "propose_goal_change",
     "confirm_goal",
     "propose_knowledge",
     "create_space",
@@ -263,6 +264,9 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
             json!({"goal_id":target.goal["id"],"version":1,"reason":"Not needed","quote":"Not needed"})
         }
         "propose_goal" => proposal_arguments(target),
+        "propose_goal_change" => {
+            json!({"goal_id":target.goal["id"],"version":1,"title":"Updated launch","rationale":"The scope changed"})
+        }
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],

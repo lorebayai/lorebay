@@ -36,6 +36,8 @@ const IGNORED: &[&str] = &[
     "goal.owner_changed",
     "goal.set",
     "goal.proposed",
+    "goal_change.proposed",
+    "goal_change.declined",
     "goal.approved",
     "goal.declined",
     "knowledge.declined",

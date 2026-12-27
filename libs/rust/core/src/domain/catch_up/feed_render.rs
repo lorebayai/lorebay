@@ -1362,7 +1362,7 @@ impl Records {
                 (Some(goal), None) => format!("Asked to approve {goal}{suffix}"),
                 (None, None) => format!("Asked for approval{suffix}"),
             },
-            "goal_proposal" => format!(
+            "goal_proposal" | "goal_change" => format!(
                 "Proposed {}{suffix}",
                 goal_title.or(prompt).unwrap_or("a goal")
             ),
@@ -1560,7 +1560,12 @@ fn voided_decisions(
             stored_decision(row).filter(|id| {
                 matches!(
                     request.kind.as_str(),
-                    "achievement" | "goal_proposal" | "approval" | "question" | "result"
+                    "achievement"
+                        | "goal_proposal"
+                        | "goal_change"
+                        | "approval"
+                        | "question"
+                        | "result"
                 ) && request.decision_id != Some(*id)
             })
         })
@@ -1581,6 +1586,7 @@ fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
         "not_yet_goal" => "Not yet".into(),
         "return_task" => "Returned".into(),
+        "decline_goal" if request.reverses_decision.is_some() => "Dismissed".into(),
         "decline_request" if request.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
     }

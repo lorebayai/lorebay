@@ -7,6 +7,7 @@ use super::{ToolName, paged, tool};
 pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
     vec![
         propose_goal(),
+        propose_goal_change(),
         approve_goal(),
         decline_goal(),
         get_goal(),
@@ -274,6 +275,30 @@ fn add_spend_report() -> (ToolName, Tool) {
         "Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units.",
         properties,
         &["goal_id"],
+        false,
+    )
+}
+
+fn propose_goal_change() -> (ToolName, Tool) {
+    let mut schema = propose_goal().1.input_schema.as_ref().clone();
+    schema.remove("required");
+    let mut properties = serde_json::Value::Object(schema)["properties"].clone();
+    properties["goal_id"] = json!({"type":"string"});
+    properties["version"] = json!({"type":"integer","minimum":1});
+    properties["rationale"] = json!({"type":"string"});
+    properties["drop"] = json!({"type":"string"});
+    properties["remove"] = json!({"type":"array","items":{"type":"string"}});
+    properties["checks"]["items"]["properties"]["check"] = json!({"type":"string"});
+    properties["gate"] = properties["gates"]["items"].clone();
+    if let Some(properties) = properties.as_object_mut() {
+        properties.remove("gates");
+        properties.remove("space_id");
+    }
+    tool(
+        ToolName::ProposeGoalChange,
+        "Propose changes to a goal you pursue or whose owner is your person, including a drop with its reason. Preserve quoted and inferred words. Never edit or remove ask-first gates. Read a stale goal and propose again.",
+        properties,
+        &["goal_id", "version", "rationale"],
         false,
     )
 }

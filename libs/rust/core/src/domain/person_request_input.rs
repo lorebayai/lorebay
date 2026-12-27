@@ -263,6 +263,8 @@ pub enum PersonRequestError {
     Decided,
     #[error("{}", self.message().english())]
     EmptyBatch,
+    #[error("The goal proposal changed to version {current}.")]
+    GoalVersionChanged { current: i64 },
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
@@ -384,6 +386,7 @@ impl PersonRequestError {
             Self::NotFound => "person_request.not_found",
             Self::Outdated { .. } => "knowledge.proposal_out_of_date",
             Self::ProposalChanged { .. } => "knowledge.proposal_changed",
+            Self::GoalVersionChanged { .. } => "goal.version_changed",
             Self::ProposalStale => "knowledge.proposal_stale",
             Self::Space(error) => error.code(),
             Self::StalePlan => "server.timeout",
@@ -472,6 +475,11 @@ impl PersonRequestError {
                 noun = Value::Message(noun.clone())
             ),
             Self::ProposalChanged { .. } => message!(messages, "knowledge-proposal-changed"),
+            Self::GoalVersionChanged { current } => message!(
+                messages,
+                "goal-change-version-changed",
+                version = Value::Count(*current)
+            ),
             Self::ProposalStale => message!(messages, "knowledge-proposal-stale"),
             Self::Space(error) => error.message(),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),

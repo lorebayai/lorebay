@@ -77,7 +77,7 @@ pub(super) struct Pursuit {
     pub(super) row: space_goal_pursuit::Model,
     pub(super) agent: GoalAgent,
     bare_name: String,
-    addressed_name: String,
+    pub(super) addressed_name: String,
     sponsor: String,
 }
 
@@ -815,7 +815,8 @@ pub(in crate::domain) async fn refresh_if_reopened(
     before_status: &str,
     row: &space_person_request::Model,
 ) -> Result<(), PersonRequestError> {
-    if before_status == "resolved"
+    if row.kind == "achievement"
+        && before_status == "resolved"
         && row.status == "pending"
         && let Some(goal_id) = row.goal_id
     {

@@ -1,0 +1,632 @@
+use lorebay_core::{
+    ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
+    GoalChanges, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoalChange, SpaceRole,
+    StepUpTarget, approve_goal, change_goal, create_step_up, decline_goal,
+    deliver_ordinary_arrivals, get_goal, propose_goal_change, read_person_request,
+};
+use lorebay_types::Secret;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
+
+use super::pursuit::at;
+use super::{databases, input, member, set};
+use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, target};
+
+fn change(version: i64, fields: Value) -> ProposedGoalChange {
+    let mut value = json!({"version":version,"rationale":"The release needs a clearer scope"});
+    value
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    serde_json::from_value(value).unwrap()
+}
+
+async fn propose(state: &LibraryState, agent: &Caller, input: ProposedGoalChange) -> Goal {
+    deliver_ordinary_arrivals(state, agent).await.unwrap();
+    state
+        .run_write(async |w| propose_goal_change(w, agent, at("G-1"), input).await)
+        .await
+        .unwrap()
+}
+
+async fn approve(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &str,
+    version: i64,
+    quote: Option<&str>,
+) -> Result<ConfirmGoalOutcome, GoalError> {
+    let input = GoalApproval {
+        from_step_up_page: false,
+        request: Some(request.into()),
+        version,
+        quote: quote.map(str::to_owned),
+    };
+    state
+        .run_write(async |w| approve_goal(w, caller, at("G-1"), input).await)
+        .await
+}
+
+fn request(goal: &Goal) -> String {
+    goal.waiting
+        .iter()
+        .find(|r| r.kind == "proposal")
+        .unwrap()
+        .request
+        .key
+        .clone()
+}
+
+async fn read(state: &LibraryState, caller: &Caller) -> Goal {
+    get_goal(state, caller, SPACE, "G-1", None)
+        .await
+        .unwrap()
+        .goal
+}
+
+#[tokio::test]
+async fn approved_change_becomes_next_terms_version() {
+    databases(async |f| {
+        f.space().await; set(f, &f.person, SPACE, input()).await.unwrap();
+        let proposed = propose(&f.state, &f.agent, change(1, json!({"due":"2099-12-30","outcome":{"parts":[{"inferred":"Ship a smaller release"}]}}))).await;
+        assert_eq!(proposed.terms.version, 1);
+        assert_eq!(proposed.changes_waiting.as_deref(), Some("1 change waiting"));
+        let key = request(&proposed);
+        let detail = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &key).await.unwrap()).unwrap();
+        let words = &detail["words"]["proposals"][0];
+        assert!(words["difference"].as_array().unwrap().iter().any(|line| line.as_str().unwrap().contains("makes it harder")));
+        assert_eq!(words["goal"]["terms"]["outcome"]["parts"][0]["inferred"], "Ship a smaller release");
+        assert!(words["preview"].is_object());
+        let ConfirmGoalOutcome::Done(saved) = approve(&f.state, &f.person, &key, 1, None).await.unwrap() else { panic!("unexpected wait") };
+        assert_eq!(saved.terms.version, 2);
+        assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
+        assert!(saved.changes_waiting.is_none());
+    }).await;
+}
+
+#[tokio::test]
+async fn landed_version_makes_other_changes_stale() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let first = request(
+            &propose(
+                &f.state,
+                &f.agent,
+                change(1, json!({"title":"Small launch"})),
+            )
+            .await,
+        );
+        let other = propose(
+            &f.state,
+            &f.agent,
+            change(1, json!({"title":"Partner launch"})),
+        )
+        .await;
+        let second = other
+            .waiting
+            .iter()
+            .find(|r| r.request.key != first)
+            .unwrap()
+            .request
+            .key
+            .clone();
+        approve(&f.state, &f.person, &first, 1, None).await.unwrap();
+        assert_eq!(
+            approve(&f.state, &f.person, &second, 1, None)
+                .await
+                .unwrap_err()
+                .problem()
+                .unwrap()
+                .code
+                .code,
+            "request.already_stale"
+        );
+        let stale = f
+            .state
+            .run_write(async |w| {
+                propose_goal_change(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    change(1, json!({"title":"Old scope"})),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(stale.problem().unwrap().code.code, "goal.change_stale");
+        assert_stale_notice(&f.state, &f.agent).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_may_add_a_gate_but_not_edit_one() {
+    databases(async |f| {
+        f.space().await; set(f, &f.person, SPACE, input()).await.unwrap();
+        let proposed = propose(&f.state, &f.agent, change(1, json!({"gate":{"wording":{"parts":[{"quoted":"Before publishing"}]},"person":f.person.person_id()}}))).await;
+        assert!(proposed.terms.gates.is_empty());
+        approve(&f.state, &f.person, &request(&proposed), 1, None).await.unwrap();
+        assert_eq!(read(&f.state, &f.person).await.terms.gates.len(), 1);
+        let refused = f.state.run_write(async |w| propose_goal_change(w, &f.agent, at("G-1"), change(2, json!({"edit_gate":"1"}))).await).await.unwrap_err();
+        assert_eq!(refused.problem().unwrap().code.code, "goal.gates_owner_only");
+        let outsider = member(f, "other", SpaceRole::Contributor).await;
+        let agent = f.agent_named(&outsider, "Reader").await;
+        let refused = f.state.run_write(async |w| propose_goal_change(w, &agent, at("G-1"), change(2, json!({"title":"Other scope"}))).await).await.unwrap_err();
+        assert_eq!(refused.problem().unwrap().code.code, "access.role_not_allowed");
+    }).await;
+}
+
+#[tokio::test]
+async fn reworded_check_needs_a_step_up() {
+    databases(async |f| {
+        f.space().await;
+        let resolver = Arc::new(TestCallerResolver::default());
+        let relay = super::confirming::sign_in(&resolver, f.agent_named(&f.person, "Reviewer").await, false);
+        let state = f.state_with(Gates { caller: Some(resolver), decision_pages: DecisionPages { step_up: true, ..Default::default() }, ..Default::default() });
+        state.run_write(async |w| lorebay_core::set_goal(w, &f.person, SPACE, input()).await).await.unwrap();
+        let proposed = propose(&state, &f.agent, change(1, json!({"checks":[{"check":"C-1","wording":{"parts":[{"quoted":"Partners can use the release"}]}}]}))).await;
+        let key = request(&proposed);
+        assert!(matches!(approve(&state, &f.person, &key, 1, None).await.unwrap(), ConfirmGoalOutcome::Waiting(_)));
+        assert_eq!(approve(&state, &relay, &key, 1, Some("Approved")).await.unwrap_err().problem().unwrap().code.code, "request.relay_not_allowed");
+        let browser = Caller { channel: Some(ActorChannel::Web), person_sign_in_id: Some(Uuid::now_v7().to_string()), ..f.person.clone() };
+        let id = proposed.waiting[0].request.id;
+        let stale = state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput { request_id:id, target: StepUpTarget::GoalChange { version:2 } }).await).await.unwrap_err();
+        assert_eq!(stale.problem().unwrap().code.code, "goal.version_changed");
+        state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput { request_id:id, target: StepUpTarget::GoalChange { version:1 } }).await).await.unwrap();
+        let approval = GoalApproval { from_step_up_page:true, request:Some(key), version:1, quote:None };
+        let saved = state.run_write(async |w| approve_goal(w, &browser, at("G-1"), approval).await).await.unwrap();
+        assert!(matches!(saved, ConfirmGoalOutcome::Done(_)));
+        assert_eq!(read(&state, &f.person).await.terms.version, 2);
+    }).await;
+}
+
+#[tokio::test]
+async fn not_me_restores_terms_while_version_is_current() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false,false)).await;
+        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Smaller scope","checks":[{"wording":{"parts":[{"inferred":"Partners can sign in"}]}}]}))).await;
+        let key = request(&proposed);
+        approve(&r.state, &r.juno, &key, 1, Some("Approved")).await.unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let restored = read(&r.state, &r.sam).await;
+        assert_eq!(restored.terms.version, 3);
+        assert_eq!(restored.title, "Launch plan");
+        assert_eq!(restored.terms.checks.len(), 1);
+        assert!(restored.terms.made.taken_back.is_some());
+        approve(&r.state, &r.sam, &key, 2, None).await.unwrap();
+        assert_eq!(read(&r.state, &r.sam).await.terms.checks.len(), 2);
+    }).await;
+}
+
+#[tokio::test]
+async fn not_me_opens_reversing_change_after_later_version() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let proposed = propose(
+            &r.state,
+            &r.quill,
+            change(1, json!({"title":"Small release"})),
+        )
+        .await;
+        let key = request(&proposed);
+        approve(&r.state, &r.juno, &key, 1, Some("Approved"))
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| {
+                change_goal(
+                    w,
+                    &r.sam,
+                    SPACE,
+                    "G-1",
+                    GoalChanges {
+                        version: 2,
+                        cadence: Some("monthly".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let current = read(&r.state, &r.sam).await;
+        assert_eq!(current.title, "Small release");
+        assert_eq!(current.terms.cadence, "monthly");
+        let reversal = request(&current);
+        let detail = serde_json::to_value(
+            read_person_request(&r.state, &r.sam, SPACE, &reversal)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(detail["decisions"][1]["label"], "Dismiss");
+        dismiss(&r.state, &r.sam, reversal).await;
+        assert_eq!(read(&r.state, &r.sam).await.state, GoalState::Active);
+    })
+    .await;
+}
+
+async fn planned_tree(
+    f: &Fixture,
+    state: &LibraryState,
+    agent: &Caller,
+) -> (lorebay_core::CreatedTask, lorebay_core::CreatedTask) {
+    let root = super::tasks::start(state, agent, SPACE, "Prepare release", None).await;
+    let planned = super::tasks::try_plan(
+        state,
+        (agent, SPACE),
+        root.task_id.expose(),
+        "Ship release",
+        None,
+    )
+    .await
+    .unwrap();
+    state
+        .run_write(async |w| lorebay_core::claim_task(w, agent, target(&planned)).await)
+        .await
+        .unwrap();
+    let child = super::tasks::try_plan(
+        state,
+        (agent, SPACE),
+        planned.task_id.expose(),
+        "Publish notes",
+        None,
+    )
+    .await
+    .unwrap();
+    file_and_offer(f, state, agent, &planned).await;
+    assert!(
+        lorebay_core::read_task(state, agent, SPACE, &child.key, None)
+            .await
+            .unwrap()
+            .task
+            .goal
+            .is_none()
+    );
+    (planned, child)
+}
+
+async fn file_and_offer(
+    f: &Fixture,
+    state: &LibraryState,
+    agent: &Caller,
+    planned: &lorebay_core::CreatedTask,
+) {
+    state
+        .run_write(async |w| {
+            lorebay_core::change_task(
+                w,
+                agent,
+                target(planned),
+                lorebay_core::TaskChanges::builder()
+                    .goal(lorebay_core::TaskGoalChange::Under("G-1".into()))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let recipient = member(f, "planner", SpaceRole::Contributor).await;
+    state
+        .run_write(async |w| {
+            lorebay_core::offer_task(
+                w,
+                agent,
+                SPACE,
+                lorebay_core::OfferTask::builder()
+                    .task_id(Secret::from(planned.task_id.expose().to_owned()))
+                    .to(recipient.person_id().to_owned())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn proposed_drop_says_what_approving_does() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        f.state
+            .run_write(async |w| lorebay_core::pursue_goal(w, &f.agent, at("G-1")).await)
+            .await
+            .unwrap();
+        let (planned, child) = planned_tree(f, &f.state, &f.agent).await;
+        let proposed = propose(
+            &f.state,
+            &f.agent,
+            change(1, json!({"drop":"The release is no longer needed"})),
+        )
+        .await;
+        let key = request(&proposed);
+        let detail = serde_json::to_value(
+            read_person_request(&f.state, &f.person, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            detail["words"]["proposals"][0]["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e.as_str().unwrap().contains("cancels"))
+        );
+        approve(&f.state, &f.person, &key, 1, None).await.unwrap();
+        let dropped = read(&f.state, &f.person).await;
+        assert_eq!(dropped.state, GoalState::Dropped);
+        assert!(dropped.pursuer.is_none());
+        for task in [planned, child] {
+            assert_eq!(
+                lorebay_core::read_task(&f.state, &f.person, SPACE, &task.key, None)
+                    .await
+                    .unwrap()
+                    .task
+                    .state,
+                lorebay_core::TaskState::Canceled
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_on_a_drop_reopens_goal_and_lists_canceled_tasks() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let (planned, child) = planned_tree(f, &r.state, &r.quill).await;
+        let proposed = propose(
+            &r.state,
+            &r.quill,
+            change(1, json!({"drop":"No launch is needed"})),
+        )
+        .await;
+        let key = request(&proposed);
+        approve(&r.state, &r.juno, &key, 1, Some("Drop it"))
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let goal = read(&r.state, &r.sam).await;
+        assert_eq!(goal.state, GoalState::Active);
+        let tasks = goal.terms.made.taken_back.unwrap().canceled_tasks;
+        assert!(tasks.iter().any(|task| task.key == planned.key));
+        assert!(tasks.iter().any(|task| task.key == child.key));
+        for task in [planned, child] {
+            assert_eq!(
+                lorebay_core::read_task(&r.state, &r.sam, SPACE, &task.key, None)
+                    .await
+                    .unwrap()
+                    .task
+                    .state,
+                lorebay_core::TaskState::Canceled
+            );
+        }
+    })
+    .await;
+}
+
+async fn declined(r: &super::confirming::RelayTeam) -> (String, String) {
+    let proposed = propose(
+        &r.state,
+        &r.quill,
+        change(1, json!({"title":"Small launch"})),
+    )
+    .await;
+    let key = request(&proposed);
+    let id = proposed.waiting[0].request.id.to_string();
+    r.state
+        .run_write(async |w| {
+            decline_goal(
+                w,
+                &r.juno,
+                at("G-1"),
+                GoalDecline {
+                    from_step_up_page: false,
+                    request: Some(key.clone()),
+                    version: 1,
+                    reason: "Later".into(),
+                    quote: Some("Later".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    (key, id)
+}
+
+#[tokio::test]
+async fn declined_change_waits_again_when_taken_back() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let (key, id) = declined(&r).await;
+        let detail = serde_json::to_value(
+            read_person_request(&r.state, &r.sam, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(detail["resolution"]["not_me"]["mode"], "hold");
+        super::confirming::hold_and_settle_not_me(f, &r, &key, &id).await;
+        let pending = serde_json::to_value(
+            read_person_request(&r.state, &r.sam, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pending["status"], "pending");
+        assert_eq!(pending["waits_on"]["id"], r.sam.person_id());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn declined_change_goes_stale_when_taken_back_after_new_terms() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let (key, _) = declined(&r).await;
+        r.state
+            .run_write(async |w| {
+                change_goal(
+                    w,
+                    &r.sam,
+                    SPACE,
+                    "G-1",
+                    GoalChanges {
+                        version: 1,
+                        title: Some("Owner's launch".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        let input = super::confirming::void_input(&decision.to_string());
+        r.state
+            .run_write(async |w| {
+                lorebay_core::not_me_request(
+                    w,
+                    &r.sam,
+                    lorebay_core::PersonRequestTarget::Space {
+                        space: SPACE,
+                        request: &key,
+                    },
+                    input,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            approve(&r.state, &r.sam, &key, 1, None)
+                .await
+                .unwrap_err()
+                .problem()
+                .unwrap()
+                .code
+                .code,
+            "request.already_stale"
+        );
+        let arrivals = deliver_ordinary_arrivals(&r.state, &r.quill).await.unwrap();
+        assert!(arrivals.items.iter().any(|a| {
+            a.words
+                .as_deref()
+                .is_some_and(|s| s.contains("propose the change again"))
+        }));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn owner_terms_edit_makes_changes_stale() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let pending = request(
+            &propose(
+                &f.state,
+                &f.agent,
+                change(1, json!({"title":"Another launch"})),
+            )
+            .await,
+        );
+        f.state
+            .run_write(async |w| {
+                change_goal(
+                    w,
+                    &f.person,
+                    SPACE,
+                    "G-1",
+                    GoalChanges {
+                        version: 1,
+                        title: Some("Owner's launch".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            approve(&f.state, &f.person, &pending, 1, None)
+                .await
+                .unwrap_err()
+                .problem()
+                .unwrap()
+                .code
+                .code,
+            "request.already_stale"
+        );
+        let arrivals = deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
+        assert!(arrivals.items.iter().any(|a| {
+            a.words
+                .as_deref()
+                .is_some_and(|s| s.contains("propose the change again"))
+        }));
+    })
+    .await;
+}
+
+async fn assert_stale_notice(state: &LibraryState, agent: &Caller) {
+    let arrivals = deliver_ordinary_arrivals(state, agent).await.unwrap();
+    assert!(
+        arrivals.items.iter().any(|a| {
+            a.words
+                .as_deref()
+                .is_some_and(|s| s.contains("propose the change again"))
+        }),
+        "{arrivals:?}"
+    );
+}
+
+async fn dismiss(state: &LibraryState, caller: &Caller, reversal: String) {
+    state
+        .run_write(async |w| {
+            decline_goal(
+                w,
+                caller,
+                at("G-1"),
+                GoalDecline {
+                    from_step_up_page: false,
+                    request: Some(reversal),
+                    version: 1,
+                    reason: "Keep the later terms".into(),
+                    quote: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}

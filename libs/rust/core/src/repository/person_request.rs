@@ -209,10 +209,20 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn goal_changes_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Kind.eq("goal_change"))
+            .filter(held_void_scope())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn goal_proposals(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::GoalId.is_in(goals.iter().copied()))
-            .filter(Column::Kind.eq("goal_proposal"))
+            .filter(Column::Kind.is_in(["goal_proposal", "goal_change"]))
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)
             .all(self.connection)
@@ -1258,7 +1268,7 @@ fn folded_request_text(model: &ActiveModel) -> String {
             fields.extend(model.prompt.try_as_ref().and_then(Option::as_ref).cloned());
         }
         Some("achievement") => fields.extend(achievement_text(values)),
-        Some("goal_proposal") => fields.extend(goal_proposal_text(values)),
+        Some("goal_proposal" | "goal_change") => fields.extend(goal_proposal_text(values)),
         _ => {}
     }
     folded_text(fields.iter().map(|field| Some(field.as_str())))

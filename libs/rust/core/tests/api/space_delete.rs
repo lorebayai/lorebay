@@ -819,6 +819,7 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .run_write(async |write| join_goal(write, &verifier, at).await)
         .await
         .unwrap();
+    seed_goal_change(f, at).await;
     let changes = GoalChanges {
         version: 1,
         title: Some("Updated launch".into()),
@@ -1632,4 +1633,17 @@ impl ChangeConsumer for Settlement {
             Ok(())
         })
     }
+}
+
+async fn seed_goal_change(f: &Fixture, at: PursuitTarget<'_>) {
+    let proposal = serde_json::from_value(
+        json!({"version":1,"title":"Proposed launch","rationale":"Clarify the scope"}),
+    )
+    .unwrap();
+    f.state
+        .run_write(async |write| {
+            lorebay_core::propose_goal_change(write, &f.agent, at, proposal).await
+        })
+        .await
+        .unwrap();
 }

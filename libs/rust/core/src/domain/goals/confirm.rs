@@ -154,6 +154,9 @@ pub async fn confirm_goal(
     } else {
         Vec::new()
     };
+    if input.confirm {
+        super::change_proposal::lock_requests(write, row.id, None).await?;
+    }
     let answer = Answer::Confirm(input.revision.filter(|_| input.confirm));
     let (request, reopened, repeated) = resolve_goal_request(
         write,
@@ -586,7 +589,9 @@ pub(super) async fn lock_decided_goal(
         .lock_in_space(authorized.space.id, target.goal_id)
         .await?
         .ok_or(GoalError::NotFound)?;
-    require_decider(write.handle(), caller, operation, &authorized, &row).await?;
+    if operation != WriteOperation::ProposeGoalChange {
+        require_decider(write.handle(), caller, operation, &authorized, &row).await?;
+    }
     authorized.space = open_space(
         write,
         authorized.space.id,
@@ -746,6 +751,7 @@ pub(super) async fn decided(
     let answer = MessageValue::Text(
         match row.resolution_decision.as_deref() {
             Some("approve_goal") => "approved",
+            Some("decline_goal") if row.reverses_decision.is_some() => "dismissed",
             Some("decline_goal") => "declined",
             Some(CONFIRMED) => "confirmed",
             _ => "not_yet",

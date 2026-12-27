@@ -491,7 +491,13 @@ pub(super) async fn approve(
         state,
         caller,
         (args, WriteOperation::ApproveGoal),
-        async |write, target| lorebay_core::approve_goal(write, caller, target, input).await,
+        async |write, target| match lorebay_core::approve_goal(write, caller, target, input).await?
+        {
+            ConfirmGoalOutcome::Done(goal) => Ok(*goal),
+            ConfirmGoalOutcome::Waiting(_) => Err(GoalError::Internal(anyhow::anyhow!(
+                "Agent approval cannot return waiting"
+            ))),
+        },
     )
     .await
 }
@@ -615,4 +621,25 @@ struct SpendArguments {
     unit: Option<String>,
     basis: Option<String>,
     as_of: Option<String>,
+}
+
+pub(super) async fn propose_change(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::ProposedGoalChange>()?;
+    for check in &mut input.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    if let Some(gate) = &mut input.gate {
+        gate.person = id_only(take(&mut gate.person));
+    }
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::ProposeGoalChange),
+        async |write, target| lorebay_core::propose_goal_change(write, caller, target, input).await,
+    )
+    .await
 }

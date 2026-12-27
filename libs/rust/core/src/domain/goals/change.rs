@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::slice::from_ref;
 
+use super::draft_serde;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -36,11 +38,15 @@ use crate::{
     TargetKind, Write, WriteOperation, messages, open_space,
 };
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Draft {
+    #[serde(with = "draft_serde::Terms")]
     pub terms: space_goal_terms::Model,
+    #[serde(with = "draft_serde::checks")]
     pub checks: Vec<space_goal_term_check::Model>,
+    #[serde(with = "draft_serde::identities")]
+    pub identities: Vec<space_goal_check::Model>,
     pub next_number: i64,
 }
 
@@ -301,10 +307,19 @@ pub(super) async fn draft(write: &Write<'_>, row: &space_goal::Model) -> Result<
         terms,
         checks,
         next_number: row.next_check_number,
+        identities: GoalCheckRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .for_goal(row.id)
+            .await?,
     })
 }
 
-fn change_terms(terms: &mut space_goal_terms::Model, caller: &Caller, changes: &GoalChanges) {
+pub(super) fn change_terms(
+    terms: &mut space_goal_terms::Model,
+    caller: &Caller,
+    changes: &GoalChanges,
+) {
     if let Some(title) = &changes.title {
         terms.title.clone_from(title);
     }
@@ -330,18 +345,14 @@ fn change_terms(terms: &mut space_goal_terms::Model, caller: &Caller, changes: &
     }
 }
 
-async fn change_checks(
+pub(super) async fn change_checks(
     write: &Write<'_>,
     (caller, space): (&Caller, &AuthorizedSpace),
     row: &space_goal::Model,
     draft: &mut Draft,
     changes: GoalChanges,
 ) -> Result<(), GoalError> {
-    let identities = GoalCheckRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .for_goal(row.id)
-        .await?;
+    let identities = draft.identities.clone();
     let CheckEdits { edits, remove } = resolve_checks(row, draft, &identities, changes)?;
     let mut added = Vec::new();
     for (index, change) in edits {
@@ -364,11 +375,11 @@ async fn change_checks(
             draft.checks.push(check);
         }
     }
-    GoalCheckRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert_many(added)
-        .await?;
+    for identity in added {
+        draft
+            .identities
+            .push(sea_orm::TryIntoModel::try_into_model(identity)?);
+    }
     draft.checks = draft
         .checks
         .iter()
@@ -692,12 +703,31 @@ pub(super) async fn next_version(
     row: &space_goal::Model,
     draft: &mut Draft,
 ) -> Result<(), GoalError> {
+    let existing = GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(row.id)
+        .await?;
+    let added = draft
+        .identities
+        .iter()
+        .filter(|id| !existing.iter().any(|old| old.id == id.id))
+        .cloned()
+        .map(IntoActiveModel::into_active_model)
+        .collect();
+    GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(added)
+        .await?;
+    draft.next_number = draft.next_number.max(row.next_check_number);
     let version = row.terms_version + 1;
     let now = health::now(write)?.fixed_offset();
     draft.terms.id = primary_key();
     draft.terms.version = version;
     draft.terms.made_by_person_id = require_stored_id(caller.person_id())?;
     draft.terms.decision_id = None;
+    draft.terms.takes_back_decision_id = None;
     draft.terms.made_channel = channel(caller).into();
     draft.terms.made_at = now;
     draft.terms.created_at = now;
@@ -728,7 +758,7 @@ pub(super) async fn next_version(
     Ok(())
 }
 
-async fn save_version(
+pub(super) async fn save_version(
     write: &mut Write<'_>,
     (caller, space): (&Caller, &AuthorizedSpace),
     row: space_goal::Model,
@@ -742,6 +772,7 @@ async fn save_version(
         .build()
         .lock_open_under_goal(row.id)
         .await?;
+    super::change_proposal::lock_requests(write, row.id, None).await?;
     sync_confirmation(write, (caller, space), (&row, &draft)).await?;
     let mut facts = row.clone();
     facts.terms_version = draft.terms.version;
@@ -771,15 +802,19 @@ async fn save_version(
         let version = Some(updated.terms_version);
         queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
     }
-    write.record_metadata(
+    super::change_proposal::stale_changes(write, caller, &updated, None).await?;
+    write.record_kind_metadata(
         operation,
+        crate::GOAL_TERMS_CHANGED,
         &caller.tenant_id,
-        vec![object_refs("goal", row.id, Some(row.space_id))],
-        [
-            ("from_version".into(), json!(row.terms_version)),
-            ("to_version".into(), json!(updated.terms_version)),
-        ]
-        .into(),
+        (
+            vec![object_refs("goal", row.id, Some(row.space_id))],
+            [
+                ("from_version".into(), json!(row.terms_version)),
+                ("to_version".into(), json!(updated.terms_version)),
+            ]
+            .into(),
+        ),
     );
     render(
         (write.transaction(), write.state(), caller),

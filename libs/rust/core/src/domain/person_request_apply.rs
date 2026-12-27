@@ -374,7 +374,7 @@ async fn finish_decision(
                 (parent.id, parent.from_task_id),
                 Some(decision),
                 stored_id(caller.person_id()),
-                decision_at,
+                (decision_at, None),
             ),
         );
     }
