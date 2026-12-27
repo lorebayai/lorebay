@@ -248,7 +248,9 @@ export const ServedRelayedAnswer: Story = {
       ),
     ).not.toHaveLength(0);
     await expect(
-      canvas.getAllByText(/relayed by Lark, which raised R-58/),
+      canvas.getAllByText(
+        /in chat, relayed by Lark \(Claude\), which raised R-58/,
+      ),
     ).not.toHaveLength(0);
     await expect(canvas.queryByText(/you said/i)).toBeNull();
   },
@@ -283,6 +285,11 @@ export const ServedTakenBackVerdict: Story = {
         new RegExp(
           `\u2068${world.me.name}\u2069 said “\u2068The tone is right, ship it`,
         ),
+      ),
+    ).toBeVisible();
+    await expect(
+      within(pane).getByText(
+        /in chat, relayed by Lark \(Claude\), which made T-65/,
       ),
     ).toBeVisible();
   },

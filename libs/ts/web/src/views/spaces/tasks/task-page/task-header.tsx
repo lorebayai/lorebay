@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { relayProvenance } from "../../../../relay-provenance";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
@@ -136,8 +137,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           </>
         )}
         {" · "}
-        {scene.verdictChannel}
-        {scene.verdictRelayAttribution && ` · ${scene.verdictRelayAttribution}`}
+        {relayProvenance(verdictChannel, scene.verdictRelayAttribution)}
         {scene.verdictRelayQuote && relayBy && (
           <>
             {" · "}
