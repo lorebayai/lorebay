@@ -38,7 +38,6 @@ interface ResultVerdictProps extends DialogPlacement {
   canAccept?: boolean;
   /** Key of the text marker that must be shown before Accept unlocks. */
   textKey?: string;
-  onShowRest?: () => void;
   /** Takes Accept’s place when accepting needs a fresh sign-in. */
   handoff?: ReactNode;
   acceptLabel?: string;
@@ -79,7 +78,6 @@ export function ResultVerdictActions({
   focused,
   canAccept = true,
   textKey,
-  onShowRest,
   handoff,
   acceptLabel,
   canRequestChanges = true,
@@ -261,7 +259,6 @@ export function ResultVerdictActions({
       {canAccept && (
         <ReadFirstButton
           textKey={textKey}
-          onShowRest={onShowRest}
           variant={alternate ? "secondary" : "primary"}
           size={size}
           density={actionDensity}

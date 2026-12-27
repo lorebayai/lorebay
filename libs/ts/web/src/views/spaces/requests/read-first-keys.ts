@@ -2,8 +2,6 @@ import { readFirstKey } from "@lorebay/ui/read-first";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 import type { Request } from "./request";
 
-const WHOLE_DIFF_WORDS = 200;
-
 export function requestReadKey(request: Request): string {
   const id = request.recordId ?? request.id;
   const content =
@@ -83,27 +81,19 @@ export function resultReadKey(
   return readFirstKey("result", spaceId, taskId, version);
 }
 
+export function resultPartReadKey(
+  spaceId: string,
+  taskId: string,
+  version: number,
+  partId: string,
+): string {
+  return readFirstKey("result-part", spaceId, taskId, version, partId);
+}
+
 export function personalProposalReadKey(
   revision: string,
   proposalId: string,
   text: string,
 ): string {
   return readFirstKey("personal-context", revision, proposalId, text);
-}
-
-function wordCount(text: string): number {
-  const trimmed = text.trim();
-  return trimmed ? trimmed.split(/\s+/u).length : 0;
-}
-
-/** Rules and large edits (over 200 words) open with full context. */
-export function opensWhole(
-  before: string,
-  after: string,
-  rule?: boolean,
-): boolean {
-  if (rule) return true;
-  if (before === after) return false;
-  const delta = Math.abs(wordCount(after) - wordCount(before));
-  return delta > WHOLE_DIFF_WORDS || wordCount(after) > WHOLE_DIFF_WORDS;
 }

@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button, type ButtonProps } from "../../../primitives/button";
+import { cx } from "../../../styles/cx";
 import css from "./read-first.module.css";
 
 const DEFAULT_PRESS_DELAY_MS = 600;
@@ -16,6 +17,8 @@ const SCROLL_STEP_RATIO = 0.7;
 const MIN_SCROLL_STEP_PX = 48;
 const VISIBLE_OPACITY_FLOOR = 0.99;
 const RAPID_SCROLL_WINDOW_MS = 500;
+const HIDDEN_SELECTOR =
+  "[inert], [hidden], [aria-hidden='true'], [data-starting-style], [data-ending-style], [data-closed]";
 
 export const ReadFirstPressDelay = createContext(DEFAULT_PRESS_DELAY_MS);
 
@@ -23,7 +26,6 @@ const readState = new Map<string, boolean>();
 const mounted = new Map<string, Set<HTMLElement>>();
 const listeners = new Set<() => void>();
 let lastShowRestAt = 0;
-let currentScope = "";
 let version = 0;
 
 function emit() {
@@ -45,13 +47,6 @@ function setState(key: string, value: boolean) {
   emit();
 }
 
-export function setReadFirstScope(scope: string) {
-  if (currentScope === scope) return;
-  currentScope = scope;
-  readState.clear();
-  emit();
-}
-
 export function readFirstKey(
   ...parts: readonly (string | number | boolean | null | undefined)[]
 ): string {
@@ -60,14 +55,6 @@ export function readFirstKey(
 
 export function isTextRead(textKey?: string): boolean {
   return !textKey || readState.get(textKey) === true;
-}
-
-export function markTextRead(textKey: string) {
-  setState(textKey, true);
-}
-
-export function markTextUnread(textKey: string) {
-  setState(textKey, false);
 }
 
 export function useReadFirstVersion(): number {
@@ -86,6 +73,11 @@ export function useTextRead(textKey?: string): boolean | undefined {
   );
 }
 
+export function useShowRestLabel(): string {
+  const t = useTranslations();
+  return t("ui.shared.readFirst.showRest");
+}
+
 function isScrollableY(el: HTMLElement): boolean {
   const overflow = getComputedStyle(el).overflowY;
   return overflow === "auto" || overflow === "scroll" || overflow === "overlay";
@@ -97,20 +89,19 @@ function isAnimating(el: HTMLElement): boolean {
   return doc.getAnimations().some((anim) => {
     if (anim.playState !== "running") return false;
     const effect = anim.effect;
-    if (!(effect instanceof KeyframeEffect) || !effect.target) return false;
-    return effect.target === el || effect.target.contains(el);
+    return (
+      effect instanceof KeyframeEffect &&
+      effect.target !== null &&
+      (effect.target === el || effect.target.contains(el))
+    );
   });
 }
 
-function isHiddenOrClipped(el: HTMLElement): boolean {
-  if (
-    el.closest(
-      "[inert], [hidden], [aria-hidden='true'], [data-starting-style], [data-ending-style], [data-closed]",
-    )
-  )
-    return true;
+function visibilityState(el: HTMLElement): "visible" | "clipped" | "hidden" {
   const rect = el.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return true;
+  if (rect.width <= 0 || rect.height <= 0) return "hidden";
+  let clipped = false;
+  let hidden = el.closest(HIDDEN_SELECTOR) !== null;
   let node: HTMLElement | null = el;
   while (node && node !== el.ownerDocument.body) {
     const style = getComputedStyle(node);
@@ -120,41 +111,24 @@ function isHiddenOrClipped(el: HTMLElement): boolean {
       style.visibility === "collapse" ||
       Number(style.opacity) < VISIBLE_OPACITY_FLOOR
     )
-      return true;
+      hidden = true;
     if (node !== el && style.overflowY !== "visible") {
       const box = node.getBoundingClientRect();
-      if (rect.bottom <= box.top + 1 || rect.top >= box.bottom - 1) return true;
-    }
-    node = node.parentElement;
-  }
-  return false;
-}
-
-function insideScrollAncestors(el: HTMLElement): boolean {
-  const rect = el.getBoundingClientRect();
-  let node = el.parentElement;
-  while (node && node !== el.ownerDocument.body) {
-    if (getComputedStyle(node).overflowY !== "visible") {
-      const box = node.getBoundingClientRect();
       if (rect.bottom <= box.top + 1 || rect.top >= box.bottom - 1)
-        return false;
+        clipped = true;
     }
     node = node.parentElement;
   }
-  return true;
+  return clipped ? "clipped" : hidden ? "hidden" : "visible";
 }
 
 /** Returns true when visibly uncovered, false when unread, undefined while settling. */
 function evaluateMarker(el: HTMLElement): boolean | undefined {
   if (!el.isConnected) return false;
-  if (
-    el.closest(
-      "[inert], [hidden], [aria-hidden='true'], [data-starting-style], [data-ending-style], [data-closed]",
-    )
-  )
-    return isAnimating(el) ? undefined : false;
-  if (isAnimating(el)) return insideScrollAncestors(el) ? undefined : false;
-  if (isHiddenOrClipped(el)) return false;
+  const state = visibilityState(el);
+  if (state === "clipped") return false;
+  if (isAnimating(el)) return undefined;
+  if (state === "hidden") return false;
   const rect = el.getBoundingClientRect();
   const win = el.ownerDocument.defaultView;
   if (!win) return false;
@@ -172,30 +146,22 @@ function pickMarker(textKey: string): HTMLElement | undefined {
   const nodes = mounted.get(textKey);
   if (!nodes) return undefined;
   for (const el of nodes) {
-    if (
-      el.isConnected &&
-      !el.closest("[inert], [hidden], [aria-hidden='true'], [data-closed]")
-    )
-      return el;
+    if (el.isConnected && !el.closest(HIDDEN_SELECTOR)) return el;
   }
   return undefined;
 }
 
-function canScrollDown(el: Element): boolean {
-  return (
-    el.scrollHeight > el.clientHeight + 1 &&
-    el.scrollTop + el.clientHeight < el.scrollHeight - 1
-  );
-}
-
 function scrollTargetFor(el: HTMLElement): Element | null {
+  const canScroll = (node: Element) =>
+    node.scrollHeight > node.clientHeight + 1 &&
+    node.scrollTop + node.clientHeight < node.scrollHeight - 1;
   let node = el.parentElement;
   while (node && node !== el.ownerDocument.body) {
-    if (isScrollableY(node) && canScrollDown(node)) return node;
+    if (isScrollableY(node) && canScroll(node)) return node;
     node = node.parentElement;
   }
   const doc = el.ownerDocument.scrollingElement;
-  return doc && canScrollDown(doc) ? doc : null;
+  return doc && canScroll(doc) ? doc : null;
 }
 
 export function showRest(textKey: string): boolean {
@@ -206,11 +172,12 @@ export function showRest(textKey: string): boolean {
     (win?.matchMedia("(prefers-reduced-motion: reduce)").matches ?? false) ||
     el.ownerDocument.documentElement.dataset.motion === "reduce";
   const now = performance.now();
-  const rapid = now - lastShowRestAt < RAPID_SCROLL_WINDOW_MS;
+  const behavior: ScrollBehavior =
+    reduced || now - lastShowRestAt < RAPID_SCROLL_WINDOW_MS
+      ? "auto"
+      : "smooth";
   lastShowRestAt = now;
-  const behavior: ScrollBehavior = reduced || rapid ? "auto" : "smooth";
-  const rect = el.getBoundingClientRect();
-  if (rect.top < 0) {
+  if (el.getBoundingClientRect().top < 0) {
     el.scrollIntoView({ block: "center", behavior });
     return true;
   }
@@ -224,23 +191,13 @@ export function showRest(textKey: string): boolean {
     return true;
   }
   el.scrollIntoView({ block: "center", behavior });
-  el.focus({ preventScroll: true });
+  if (evaluateMarker(el) === true) el.focus({ preventScroll: true });
   return true;
 }
 
-export function TextEnd({
-  textKey,
-  onRead,
-}: {
-  textKey: string;
-  onRead?: () => void;
-}) {
+export function TextEnd({ textKey }: { textKey: string }) {
   const t = useTranslations();
   const ref = useRef<HTMLDivElement>(null);
-  const onReadRef = useRef(onRead);
-  useLayoutEffect(() => {
-    onReadRef.current = onRead;
-  });
   const read = useTextRead(textKey) === true;
 
   useLayoutEffect(() => {
@@ -252,9 +209,7 @@ export function TextEnd({
       mounted.set(textKey, set);
     }
     set.add(el);
-
     if (read) {
-      onReadRef.current?.();
       return () => {
         set.delete(el);
         if (set.size === 0) mounted.delete(textKey);
@@ -265,67 +220,48 @@ export function TextEnd({
     let intersecting = false;
     let stopped = false;
 
-    const tick = () => {
+    const check = (schedule: boolean) => {
       if (stopped || isTextRead(textKey)) return;
       const result = evaluateMarker(el);
       if (result === true) {
         setState(textKey, true);
-        onReadRef.current?.();
         stopped = true;
         return;
       }
       if (result === false) setState(textKey, false);
-      if (intersecting || result === undefined) {
-        frame = requestAnimationFrame(tick);
+      if (schedule && (intersecting || result === undefined)) {
+        frame = requestAnimationFrame(() => {
+          check(true);
+        });
       }
     };
 
-    const run = () => {
-      if (stopped || isTextRead(textKey)) return;
-      const result = evaluateMarker(el);
-      if (result === true) {
-        setState(textKey, true);
-        onReadRef.current?.();
-        stopped = true;
-        return;
-      }
-      if (result === false) setState(textKey, false);
-      if ((intersecting || result === undefined) && !frame) {
-        frame = requestAnimationFrame(tick);
-      }
-    };
-
-    run();
-    const observer =
-      typeof IntersectionObserver === "function"
-        ? new IntersectionObserver((entries) => {
-            intersecting = entries.some((entry) => entry.isIntersecting);
-            frame = 0;
-            run();
-          })
-        : null;
-    observer?.observe(el);
-    const doc = el.ownerDocument;
-    const onScrollOrResize = () => {
+    const restart = () => {
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
       }
-      run();
+      check(true);
     };
-    doc.addEventListener("scroll", onScrollOrResize, {
-      capture: true,
-      passive: true,
-    });
-    doc.defaultView?.addEventListener("resize", onScrollOrResize, {
-      passive: true,
-    });
+
+    check(true);
+    const observer =
+      typeof IntersectionObserver === "function"
+        ? new IntersectionObserver((entries) => {
+            intersecting = entries.some((entry) => entry.isIntersecting);
+            restart();
+          })
+        : null;
+    observer?.observe(el);
+    const doc = el.ownerDocument;
+    doc.addEventListener("scroll", restart, { capture: true, passive: true });
+    doc.defaultView?.addEventListener("resize", restart, { passive: true });
     return () => {
       stopped = true;
       if (frame) cancelAnimationFrame(frame);
       observer?.disconnect();
-      doc.removeEventListener("scroll", onScrollOrResize, true);
-      doc.defaultView?.removeEventListener("resize", onScrollOrResize);
+      doc.removeEventListener("scroll", restart, true);
+      doc.defaultView?.removeEventListener("resize", restart);
       set.delete(el);
       if (set.size === 0) mounted.delete(textKey);
     };
@@ -340,9 +276,8 @@ export function TextEnd({
       data-text-end=""
       onFocus={() => {
         const el = ref.current;
-        if (!el || el.closest("[inert], [hidden], [data-closed]")) return;
+        if (!el || el.closest(HIDDEN_SELECTOR)) return;
         setState(textKey, true);
-        onReadRef.current?.();
       }}
     >
       <span className={css.label}>{t("ui.shared.readFirst.endOfText")}</span>
@@ -352,41 +287,41 @@ export function TextEnd({
 
 export type ReadFirstButtonProps = ButtonProps & {
   textKey?: string;
+  needsRest?: boolean;
   onShowRest?: () => void;
 };
 
-export function useShowRestLabel(): string {
-  const t = useTranslations();
-  return t("ui.shared.readFirst.showRest");
-}
-
 export function ReadFirstButton({
   textKey,
+  needsRest = false,
   onShowRest,
   onClick,
   onKeyDown,
   disabled,
   type,
+  className,
   children,
   "aria-label": ariaLabel,
   ...props
 }: ReadFirstButtonProps) {
-  const t = useTranslations();
+  const showRestLabel = useShowRestLabel();
   const delayMs = useContext(ReadFirstPressDelay);
   const read = useTextRead(textKey);
-  const readToken =
-    read === true ? "read" : read === false ? "unread" : "pending";
-  const holdKey = textKey === undefined ? "" : `${textKey}:${readToken}`;
+  const unread = needsRest || read === false;
+  const readToken = unread ? "unread" : read === true ? "read" : "pending";
+  const holdKey =
+    textKey === undefined && !needsRest ? "" : `${textKey ?? ""}:${readToken}`;
   const shownAt = useRef(0);
 
   useLayoutEffect(() => {
     shownAt.current = performance.now();
   }, [holdKey]);
 
-  if (textKey === undefined) {
+  if (textKey === undefined && !needsRest) {
     return (
       <Button
         {...props}
+        className={className}
         type={type}
         disabled={disabled}
         aria-label={ariaLabel}
@@ -399,14 +334,14 @@ export function ReadFirstButton({
   }
 
   const handleClick: NonNullable<ButtonProps["onClick"]> = (event, details) => {
-    if (read === undefined) {
-      event.preventDefault();
-      return;
-    }
-    if (!read) {
+    if (unread) {
       event.preventDefault();
       if (onShowRest) onShowRest();
-      else showRest(textKey);
+      else if (textKey) showRest(textKey);
+      return;
+    }
+    if (read === undefined) {
+      event.preventDefault();
       return;
     }
     if (event.detail > 0 && performance.now() - shownAt.current < delayMs) {
@@ -424,17 +359,17 @@ export function ReadFirstButton({
     onKeyDown?.(event);
   };
 
-  const unread = read === false;
   return (
     <Button
       {...props}
+      className={cx(className, !unread && read === undefined && css.pending)}
       type={unread ? "button" : type}
       disabled={unread ? false : disabled}
       aria-label={unread ? undefined : ariaLabel}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >
-      {unread ? t("ui.shared.readFirst.showRest") : children}
+      {unread ? showRestLabel : children}
     </Button>
   );
 }

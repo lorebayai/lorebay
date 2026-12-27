@@ -2,14 +2,12 @@
 
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
-import { TextEnd } from "@lorebay/ui/read-first";
 import { viewStateKey } from "../../../../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
 import { Pip, RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { StatusLabel, type StatusLabelValue } from "@lorebay/ui/status-label";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ResultVerdictActions } from "../../requests/waiting-on-you/result-verdict";
-import { resultReadKey } from "../../requests/read-first-keys";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { Pips } from "../../tasks/task-page/frame";
@@ -84,10 +82,6 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
     if (scene.verdict) receipt.current?.focus({ preventScroll: true });
   }, [scene.verdict]);
 
-  const readKey =
-    version !== undefined
-      ? resultReadKey(view.spaceId, scene.id, version)
-      : undefined;
   const renderFrame = (actions: React.ReactNode, fields?: React.ReactNode) => (
     <PanelFrame
       view={view}
@@ -171,7 +165,6 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               phone={view.phone}
               navigation={view.navigation}
               spaceId={view.spaceId}
-              textKey={readKey}
               renderCheckpoint={(id) =>
                 scene.chapters.some((chapter) => chapter.id === id) ? (
                   <Button
@@ -314,7 +307,6 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               })}
             </p>
           )}
-          {!fields && !full && readKey && <TextEnd textKey={readKey} />}
         </>
       )}
     </PanelFrame>
@@ -340,7 +332,6 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
     return (
       <ResultVerdictActions
         asker={scene.agent}
-        textKey={readKey}
         phone={view.phone}
         stacked
         stickyFooter={view.phone}

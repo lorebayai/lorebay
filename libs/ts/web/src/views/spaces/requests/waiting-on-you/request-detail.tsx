@@ -840,7 +840,21 @@ export function RequestDetail({
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
-      {!changes && <TextEnd textKey={readKey} />}
+      {!changes &&
+        waiting &&
+        canAct &&
+        !stepUp &&
+        request.kind !== "Question" &&
+        !request.reviewError &&
+        (request.kind !== "Review" || Boolean(request.review)) &&
+        hasDecisionActions({
+          t,
+          request,
+          navigation,
+          isDecisionAllowed,
+          presentation: proposal ? "proposal" : undefined,
+          base,
+        }) && <TextEnd textKey={readKey} />}
       {!footer && !declining && chat}
     </RequestPane>
   );

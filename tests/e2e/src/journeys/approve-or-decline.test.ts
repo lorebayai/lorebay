@@ -20,7 +20,7 @@ import {
   type TaskRecord,
 } from "../flows";
 
-import { InboxPage } from "../pages/inbox";
+import { InboxPage, revealAndClick } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
 import { KnowledgePage } from "../pages/knowledge";
 import { FocusedRequestPage } from "../pages/request";
@@ -225,26 +225,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       await test.step("a lead approves from Review and declines from the request address", async () => {
         await knowledge.openReview(org.slug, space.slug);
         await knowledge.openReviewRow("1 change to \u2068Checklist.md\u2069");
-        const showRest = session.page.getByRole("button", {
-          name: "Show the rest",
-          exact: true,
-        });
-        const approve = session.page.getByRole("button", {
-          name: "Approve",
-          exact: true,
-        });
-        await expect(showRest).toBeVisible();
-        for (let step = 0; step < 20; step += 1) {
-          if (await approve.isVisible()) break;
-          try {
-            await showRest.click({ timeout: 1000 });
-          } catch {
-            if (await approve.isVisible()) break;
-            throw new Error("Neither Show the rest nor Approve stayed visible");
-          }
-        }
-        await expect(approve).toBeVisible();
-        await approve.click();
+        await revealAndClick(session.page, "Approve");
         await expect(session.page.getByText(/Approved by/i)).toBeVisible();
         await expect
           .poll(

@@ -641,7 +641,6 @@ function DecisionScreen({
             )
           }
         />
-        <TextEnd textKey={readKey} />
       </section>
       {receipt ? (
         <Receipt receipt={receipt} />
@@ -660,6 +659,7 @@ function DecisionScreen({
               {consequence}
             </p>
           )}
+          <TextEnd textKey={readKey} />
           {subject.kind === "result" ? (
             <ResultVerdictActions
               asker={request.asker.name}

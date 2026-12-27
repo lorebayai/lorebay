@@ -14,7 +14,6 @@ import {
   ReadFirstButton,
   showRest,
   TextEnd,
-  useShowRestLabel,
   useTextRead,
 } from "@lorebay/ui/read-first";
 import { DiffView } from "@lorebay/ui/diff-view";
@@ -283,7 +282,6 @@ export function ChangeActions({
   onShowRest?: () => void;
 }) {
   const t = useTranslations();
-  const showRestLabel = useShowRestLabel();
   const { number } = useFormats();
   const progressId = useId();
   const keyboardReview = useRef(false);
@@ -341,18 +339,23 @@ export function ChangeActions({
     >
       {dialog && progress}
       {(ready || needsRead || !viewedAll || canReviewMore) && (
-        <Button
+        <ReadFirstButton
           ref={actionRef}
+          textKey={showRestOpen || ready ? openKey : undefined}
+          needsRest={showRestOpen || needsRead}
           variant="primary"
           size={actionSize}
           aria-describedby={progressId}
-          onClick={(event) => {
-            const pointer = event.detail > 0;
+          onShowRest={() => {
             if (showRestOpen) {
               if (onShowRest) onShowRest();
               else if (openKey) showRest(openKey);
               return;
             }
+            nextChange();
+          }}
+          onClick={(event) => {
+            const pointer = event.detail > 0;
             if (!ready) {
               keyboardReview.current = !pointer;
               nextChange();
@@ -374,10 +377,8 @@ export function ChangeActions({
                       countNumber: open.length,
                     })
                   : t("web.requests.knowledgeReview.approveLastOne")))
-            : showRestOpen || needsRead
-              ? showRestLabel
-              : t("web.requests.knowledgeReview.nextChange")}
-        </Button>
+            : t("web.requests.knowledgeReview.nextChange")}
+        </ReadFirstButton>
       )}
       {!dialog && !above && progress}
     </ActionRow>

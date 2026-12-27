@@ -12,7 +12,6 @@ import {
 } from "@lorebay/ui/app-shell";
 import { Breadcrumb } from "@lorebay/ui/breadcrumb";
 import { Button } from "@lorebay/ui/button";
-import { setReadFirstScope } from "@lorebay/ui/read-first";
 import {
   CommandPalette,
   type CommandPaletteGroup,
@@ -538,9 +537,6 @@ export function AppFrame({
 }: AppFrameProps): ReactNode {
   const currentSpace = useContext(FrameSpaceScope);
   const webBase = useContext(FrameWebBase);
-  useLayoutEffect(() => {
-    setReadFirstScope(viewer.email || viewer.username || viewer.name);
-  }, [viewer.email, viewer.username, viewer.name]);
   const frameHref = (id: RouteId) =>
     namespacedHref(
       webBase,

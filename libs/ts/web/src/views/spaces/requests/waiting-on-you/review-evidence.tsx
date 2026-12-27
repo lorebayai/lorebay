@@ -72,7 +72,7 @@ import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
 import { markedRevision, textChange } from "./marked-difference";
-import { opensWhole, proposalReadKey } from "../read-first-keys";
+import { proposalReadKey } from "../read-first-keys";
 import { usePressHold } from "../use-press-hold";
 import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
@@ -1132,11 +1132,7 @@ export function KnowledgeProposal({
             entries={entries}
             changes={[{ byline: null, body }]}
             surface="embedded"
-            context={
-              opensWhole(body.before, body.after, proposal.rule_change)
-                ? "full"
-                : "folded"
-            }
+            context={proposal.rule_change ? "full" : "folded"}
             header="legend"
             headingLevel={sub === 2 ? 1 : sub === 3 ? 2 : 3}
           />

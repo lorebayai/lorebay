@@ -29,7 +29,6 @@ import {
   type ReviewChange as Change,
   type ReviewProposal as Proposal,
 } from "./review-model";
-import { opensWhole } from "../../requests/read-first-keys";
 import { ChangeToDecide, type ChangeFacts } from "./change-to-decide";
 import css from "./focused-review.module.css";
 
@@ -287,9 +286,7 @@ export function ChangeEvidence({
               ]}
               entries={links}
               surface="embedded"
-              context={
-                opensWhole(change.before, after, rule) ? "full" : "folded"
-              }
+              context={rule ? "full" : "folded"}
               header="legend"
               headingLevel={titleLevel}
               layout={layout}

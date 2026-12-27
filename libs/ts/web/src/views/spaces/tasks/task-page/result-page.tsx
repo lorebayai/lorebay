@@ -23,7 +23,7 @@ import {
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
 import type { ReactNode } from "react";
-import { resultReadKey } from "../../requests/read-first-keys";
+import { resultPartReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { CommentsPanel } from "../../comments/comments-panel";
 import { CompareView } from "./compare-view";
@@ -49,6 +49,23 @@ interface ResultItem {
 
 // Result ids are UUIDs or slugs; the colon keeps the summary tab from naming a file.
 const SUMMARY = ":summary";
+
+export function resultReadPartIds(view: TaskView): string[] {
+  const delivered = view.scene.kind === "delivered";
+  const body = delivered ? view.content.delivered : undefined;
+  const hasBody = Boolean(
+    body?.markdown || body?.document || body?.notices?.length,
+  );
+  const found = resultItems(view);
+  if (hasBody && found.length > 0) return [SUMMARY, ...found.map((i) => i.id)];
+  if (found.length > 0) return found.map((i) => i.id);
+  if (hasBody) return [SUMMARY];
+  return [""];
+}
+
+export function isResultSummaryPart(partId: string): boolean {
+  return partId === SUMMARY;
+}
 
 function resultItems(view: TaskView): ResultItem[] {
   const requested = view.reading?.fileId;
@@ -462,13 +479,17 @@ export function ResultPage({ view }: { view: TaskView }) {
           phone={view.phone}
           navigation={view.navigation}
           spaceId={view.spaceId}
-          textKey={resultReadKey(view.spaceId, view.scene.id, view.version)}
           renderCheckpoint={renderTaskCheckpoint(view)}
         />
       )}
-      {!view.compareOpen && barShown && (
+      {!view.compareOpen && view.canDecideResult && (
         <TextEnd
-          textKey={resultReadKey(view.spaceId, view.scene.id, view.version)}
+          textKey={resultPartReadKey(
+            view.spaceId,
+            view.scene.id,
+            view.version,
+            selected ?? "",
+          )}
         />
       )}
       {!view.compareOpen && view.resultComments && (

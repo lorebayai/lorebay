@@ -19,7 +19,6 @@ import {
   readFirstKey,
   showRest,
   TextEnd,
-  useShowRestLabel,
   useTextRead,
 } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -263,7 +262,6 @@ export function FocusedReview({
   onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
-  const showRestLabel = useShowRestLabel();
   const format = useFormats();
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
@@ -1679,20 +1677,21 @@ export function FocusedReview({
               approveAll &&
               pending.length > 0 && (
                 <div className={css.phoneStack}>
-                  <Button
+                  <ReadFirstButton
+                    textKey={
+                      firstUnread ? changeKeys[firstUnread.id] : undefined
+                    }
+                    needsRest={Boolean(firstUnread)}
                     variant="primary"
                     size="touch"
                     disabled={!firstUnread && !batchReady}
-                    onClick={() => {
-                      if (firstUnread) {
-                        revealChange(firstUnread.id);
-                        return;
-                      }
-                      submitBatch();
+                    onShowRest={() => {
+                      if (firstUnread) revealChange(firstUnread.id);
                     }}
+                    onClick={submitBatch}
                   >
-                    {firstUnread ? showRestLabel : approvalLabel}
-                  </Button>
+                    {approvalLabel}
+                  </ReadFirstButton>
                   {!batchReady && (
                     <p className={css.outcome}>
                       {t("web.knowledgeReview.focusedReview.viewEveryChange")}

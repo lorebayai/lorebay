@@ -2,15 +2,6 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import {
-  isTextRead,
-  markTextRead,
-  markTextUnread,
-  ReadFirstButton,
-  readFirstKey,
-  TextEnd,
-  useTextRead,
-} from "@lorebay/ui/read-first";
 import { Input } from "@lorebay/ui/input";
 import {
   Select,
@@ -62,36 +53,12 @@ export function ReviewEdit({
   const t = useTranslations();
   const labelId = useId();
   const form = useRef<HTMLFormElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const move = change.kind === "move";
   const rename = change.kind === "rename";
   const destination = folders.find(
     (folder) => `/${folder.path.join("/")}` === path,
   );
   const ready = move ? Boolean(destination) : Boolean(words.trim());
-  const editKey = readFirstKey(
-    "review-edit",
-    change.id,
-    change.kind,
-    move ? (path ?? "") : words.trim(),
-  );
-  const editRead = useTextRead(editKey);
-  const syncTextareaRead = () => {
-    const el = textareaRef.current;
-    if (!el) return;
-    if (
-      el.scrollHeight <= el.clientHeight + 1 ||
-      el.scrollTop + el.clientHeight >= el.scrollHeight - 2
-    ) {
-      markTextRead(editKey);
-    } else {
-      markTextUnread(editKey);
-    }
-  };
-
-  useEffect(() => {
-    if (!move && !rename) syncTextareaRead();
-  });
 
   useEffect(() => {
     if (!focusOnOpen) return;
@@ -109,7 +76,7 @@ export function ReviewEdit({
       className={css.form}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!ready || !isTextRead(editKey)) return;
+        if (!ready) return;
         if (move && destination)
           onSubmit({ destinationPath: destination.path });
         else if (rename) onSubmit({ name: words.trim() });
@@ -165,43 +132,26 @@ export function ReviewEdit({
         />
       ) : (
         <Textarea
-          ref={textareaRef}
           id={labelId}
           rows={3}
           required
           value={words}
-          onScroll={syncTextareaRead}
           onChange={(event) => {
             onValueChange({ words: event.target.value, path });
           }}
         />
       )}
-      {(move || rename) && <TextEnd textKey={editKey} />}
       <div className={css.actions}>
-        <ReadFirstButton
-          textKey={editKey}
-          onShowRest={
-            !move && !rename
-              ? () => {
-                  const el = textareaRef.current;
-                  if (!el) return;
-                  el.scrollBy({
-                    top: Math.max(48, Math.round(el.clientHeight * 0.7)),
-                    behavior: "auto",
-                  });
-                  syncTextareaRead();
-                }
-              : undefined
-          }
+        <Button
           type="submit"
           size={phone ? "touch" : "lg"}
           variant="primary"
-          disabled={!ready && editRead !== false}
+          disabled={!ready}
         >
           {rule
             ? t("web.knowledgeReview.reviewEdit.submitRule")
             : t("web.knowledgeReview.reviewEdit.submit")}
-        </ReadFirstButton>
+        </Button>
         <Button
           type="button"
           size={phone ? "touch" : "lg"}

@@ -12,7 +12,6 @@ import {
   receiptTime,
 } from "./receipt-text";
 import { useFormats } from "@lorebay/ui/format";
-import { TextEnd } from "@lorebay/ui/read-first";
 import { outlineWords } from "../outline-words";
 import { isolateText } from "../task-live-view/model";
 import { useTranslations } from "#translator";
@@ -32,7 +31,6 @@ import {
   followRouteLink,
 } from "../../../../shell/route-navigation";
 import { RequestTarget } from "../../requests/request-target";
-import { requestReadKey, resultReadKey } from "../../requests/read-first-keys";
 import { needsStepUp } from "../../requests/request";
 import { ProofCheck } from "../../requests/step-up/evidence";
 import { usePressHold } from "../../requests/use-press-hold";
@@ -529,14 +527,6 @@ export function RequestPanel({
   );
   const attempted = useRef<string | undefined>(undefined);
   const [refusal, setRefusal] = useState<string>();
-  const readKey = requestReadKey(request);
-  const resultKey = full
-    ? resultReadKey(
-        view.scene.spaceId,
-        request.target.objectId ?? request.recordId ?? request.id,
-        full.task.result.version,
-      )
-    : readKey;
   const confirmPayment =
     request.kind === "Approval" && Boolean(request.askBefore);
   const title = confirmation
@@ -601,7 +591,6 @@ export function RequestPanel({
             phone={view.phone}
             navigation={view.navigation}
             spaceId={view.scene.spaceId}
-            textKey={resultKey}
           />
         ) : (
           <ResultTarget ask={ask} result={result} />
@@ -633,7 +622,6 @@ export function RequestPanel({
           }
         />
       )}
-      {!full && <TextEnd textKey={readKey} />}
     </>
   );
 
@@ -643,7 +631,6 @@ export function RequestPanel({
     <DecisionActions
       key={decisionKey}
       request={request}
-      textKey={readKey}
       navigation={view.navigation}
       phone={view.phone}
       presentation={compactFoot ? "compact-record" : "record"}
@@ -759,7 +746,6 @@ export function RequestPanel({
       )}
       <ResultVerdictActions
         asker={ask.who}
-        textKey={resultKey}
         currentTaskKey={
           request.target.section === "tasks"
             ? request.target.objectKey

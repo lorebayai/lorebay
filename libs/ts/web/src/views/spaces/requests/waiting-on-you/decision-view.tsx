@@ -628,7 +628,6 @@ export function DecisionActions({
   declineDraft,
   keepDecline,
   textKey,
-  onShowRest,
   dialog,
   dialogShell,
   dialogCancel,
@@ -651,7 +650,6 @@ export function DecisionActions({
   declineDraft?: ReasonDraft;
   keepDecline?: boolean;
   textKey?: string;
-  onShowRest?: () => void;
   children?: SplitDecisionLayout;
 }) {
   const t = useTranslations();
@@ -800,7 +798,6 @@ export function DecisionActions({
         }
         canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
         textKey={textKey}
-        onShowRest={onShowRest}
         handoff={handoff}
         acceptLabel={
           request.review?.kind === "result"
@@ -940,7 +937,6 @@ export function DecisionActions({
       {showPrimary && (
         <ReadFirstButton
           textKey={textKey}
-          onShowRest={onShowRest}
           variant="primary"
           size={size}
           density={density}

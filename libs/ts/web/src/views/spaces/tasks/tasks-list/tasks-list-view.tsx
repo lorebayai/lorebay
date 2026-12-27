@@ -33,12 +33,6 @@ import { isReleased } from "../../../../capabilities";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Link } from "@lorebay/ui/link";
 import { Button } from "@lorebay/ui/button";
-import {
-  isTextRead,
-  useReadFirstVersion,
-  useShowRestLabel,
-} from "@lorebay/ui/read-first";
-import { resultReadKey } from "../../requests/read-first-keys";
 import { taskActorKey } from "./tasks-list-model";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -778,8 +772,6 @@ function ScopedTasksList(props: TasksListViewProps) {
     onBack,
   } = props;
   const t = useTranslations();
-  const showRestLabel = useShowRestLabel();
-  useReadFirstVersion();
   const format = useFormats();
   const pageRows = useWebSettings().lists.rows;
   const sidePanel = props.presentation === "side-panel";
@@ -1230,14 +1222,6 @@ function ScopedTasksList(props: TasksListViewProps) {
       ? [{ ...seen }]
       : [];
   });
-  const foldedReadKey = (task: Task) =>
-    task.id && task.version !== undefined
-      ? resultReadKey(task.spaceId, task.id, task.version)
-      : undefined;
-  const firstUnreadFold = folded.find((task) => {
-    const key = foldedReadKey(task);
-    return !viewedResult(task) || !key || !isTextRead(key);
-  });
   const batchKey = viewStateKey(
     ...batch
       .map(({ spaceId, taskId, taskKey, version }) =>
@@ -1247,7 +1231,6 @@ function ScopedTasksList(props: TasksListViewProps) {
   );
   const canAcceptBatch =
     !unavailable &&
-    !firstUnreadFold &&
     batch.length === folded.length &&
     new Set(batch.map(({ taskId }) => taskId)).size === batch.length &&
     submittedBatch !== batchKey;
@@ -1311,12 +1294,8 @@ function ScopedTasksList(props: TasksListViewProps) {
           <Button
             size={size}
             variant={selected ? "secondary" : "primary"}
-            disabled={!firstUnreadFold && !canAcceptBatch}
+            disabled={!canAcceptBatch}
             onClick={() => {
-              if (firstUnreadFold) {
-                open(firstUnreadFold.key);
-                return;
-              }
               if (!canAcceptBatch || acceptedBatches.current.has(batchKey))
                 return;
               acceptedBatches.current.add(batchKey);
@@ -1324,7 +1303,7 @@ function ScopedTasksList(props: TasksListViewProps) {
               onAcceptBatch(batch);
             }}
           >
-            {firstUnreadFold ? showRestLabel : t("web.tasks.list.acceptAll")}
+            {t("web.tasks.list.acceptAll")}
           </Button>
         </div>
       )}
