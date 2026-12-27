@@ -678,6 +678,11 @@ function KnowledgeLibrary(
           onSend: canWrite ? props.entryComments.record.onSend : undefined,
           onEdit: canWrite ? props.entryComments.record.onEdit : undefined,
           onDelete: canWrite ? props.entryComments.record.onDelete : undefined,
+          readOnlyReason:
+            !canWrite && edge !== "offline"
+              ? (props.entryComments.record.readOnlyReason ??
+                (edge === "readonly" ? t("web.library.view.readOnly") : ""))
+              : props.entryComments.record.readOnlyReason,
           onRemoveText:
             edge !== "offline"
               ? props.entryComments.record.onRemoveText
@@ -1045,7 +1050,7 @@ function KnowledgeLibrary(
         header
       )}
       {!loadError && !busy && props.spaceBanner}
-      {edge === "readonly" && !props.readOnlyNotice && (
+      {edge === "readonly" && !props.readOnlyNotice && !props.entryEditor && (
         <p className={styles.notice} role="status">
           {t("web.library.view.readOnly")}
         </p>

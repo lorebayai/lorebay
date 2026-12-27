@@ -32,6 +32,22 @@ export function isDeletedVersion(error: unknown): error is WebApiError {
   );
 }
 
+export function deletedVersionFields(error: WebApiError): {
+  tombstone: string | undefined;
+  tombstone_code?: string;
+  tombstone_values?: Record<string, unknown>;
+} {
+  const code = error.members?.tombstone_code;
+  const values = error.members?.tombstone_values;
+  return {
+    tombstone: error.detail,
+    ...(typeof code === "string" ? { tombstone_code: code } : {}),
+    ...(values && typeof values === "object" && !Array.isArray(values)
+      ? { tombstone_values: values as Record<string, unknown> }
+      : {}),
+  };
+}
+
 export async function streamFileContent(
   query: z.output<typeof querySchema>,
   request: Request,

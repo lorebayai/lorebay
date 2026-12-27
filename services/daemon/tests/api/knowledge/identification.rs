@@ -2,8 +2,11 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::helpers::*;
-use crate::helpers::join_agent_in_namespace;
-use crate::helpers::{Server, assert_problem, list_page, namespace_space_path, request};
+use crate::helpers::{
+    Server, assert_problem, create_space, join_agent_in_namespace, list_page, login,
+    namespace_path, namespace_space_path, request, two_people,
+};
+use crate::tasks::helpers::space_member;
 
 #[tokio::test]
 async fn knowledge_paths_keep_identity_and_display_overrides_when_moved() {
@@ -174,8 +177,49 @@ async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() 
         .await,
         entries[1]
     );
+    assert_foreign_left_path(&server, &alice, &browser).await;
     assert_foreign_file(&server, &alice, &browser).await;
     server.stop().await;
+}
+
+async fn assert_foreign_left_path(server: &Server, alice: &Value, browser: &Value) {
+    let foreign_only = internal_record(
+        server,
+        browser,
+        Method::POST,
+        "/v1/namespaces/alice/spaces/boundary/knowledge",
+        json!({"path":"alice-only/guide.md","summary":"Alice","content":"Alice"}),
+    )
+    .await;
+    let moved_foreign = server
+        .internal(
+            Method::POST,
+            "/v1/namespaces/alice/spaces/boundary/knowledge/alice-only/guide.md/move",
+            "127.0.0.1",
+        )
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .json(&json!({"version":foreign_only["version"],"to":"alice-only/moved.md"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(moved_foreign.status(), StatusCode::OK);
+    for suffix in ["", "/history"] {
+        assert_problem(
+            request(
+                server,
+                alice,
+                Method::GET,
+                &format!(
+                    "/v1/namespaces/team/spaces/boundary/knowledge/alice-only/guide.md{suffix}"
+                ),
+                Value::Null,
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
 }
 
 async fn internal_record(
@@ -227,13 +271,10 @@ async fn move_with_display_override(server: &Server, alice: &Value, first: &Valu
     assert_eq!(moved["key"], first["key"]);
     assert_eq!(moved["path"], "pricing/new-rates");
     assert_eq!(moved["name"], "Partner rates");
-    assert_eq!(moved["version"], 2);
-    assert_problem(
-        request(server, alice, Method::GET, &entry, Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
+    assert_eq!(moved["version"], 3);
+    let mut expected_moved = moved.clone();
+    expected_moved["moved_notice"] = json!("This entry moved to pricing/new-rates.");
+    assert_eq!(read(server, alice, &entry).await, expected_moved);
     let entry = format!("{root}/pricing/new-rates");
     let kept = change(server, alice, &entry, json!({"summary":"Updated"})).await;
     assert_eq!(kept["name"], "Partner rates");
@@ -274,7 +315,7 @@ async fn assert_operation_suffixes(server: &Server, alice: &Value, moved: &Value
         &[],
     )
     .await;
-    assert_eq!(history["items"].as_array().unwrap().len(), 4);
+    assert_eq!(history["items"].as_array().unwrap().len(), 6);
     let restored = body(
         request(
             server,
@@ -665,4 +706,272 @@ async fn revise_tree_target(server: &Server, alice: &Value, revisions: &str, pro
         StatusCode::CREATED,
     )
     .await;
+}
+
+#[tokio::test]
+async fn left_path_opens_entry_history_and_versions_until_moved_back() {
+    let (server, alice) = setup().await;
+    let root = knowledge_path();
+    let first = seed(&server, &alice, "orders/discounts").await;
+    let moved = change(
+        &server,
+        &alice,
+        &format!("{root}/orders/discounts"),
+        json!({"path":"pricing/discounts"}),
+    )
+    .await;
+    assert!(moved.get("moved_notice").is_none());
+    let mut expected_moved = moved.clone();
+    expected_moved["moved_notice"] = json!("This entry moved to pricing/discounts.");
+    assert_eq!(
+        read(&server, &alice, &format!("{root}/orders/discounts")).await,
+        expected_moved
+    );
+    let mut expected_r1 = first;
+    expected_r1["path"] = json!("pricing/discounts");
+    expected_r1["moved_notice"] = json!("This entry moved to pricing/discounts.");
+    assert_eq!(
+        read(&server, &alice, &format!("{root}/orders/discounts?r=1")).await,
+        expected_r1
+    );
+    let history = list_page(
+        &server,
+        &alice,
+        &format!("{root}/orders/discounts/history"),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        history,
+        list_page(
+            &server,
+            &alice,
+            &format!("{root}/pricing/discounts/history"),
+            &[]
+        )
+        .await
+    );
+    assert_eq!(history["items"][0]["previous_path"], "orders/discounts");
+    assert_moved_back_clears_notice(&server, &alice, &root).await;
+    server.stop().await;
+}
+
+async fn assert_moved_back_clears_notice(server: &Server, alice: &Value, root: &str) {
+    assert!(
+        read(server, alice, &format!("{root}/pricing/discounts"))
+            .await
+            .get("moved_notice")
+            .is_none()
+    );
+    change(
+        server,
+        alice,
+        &format!("{root}/pricing/discounts"),
+        json!({"path":"orders/discounts"}),
+    )
+    .await;
+    assert!(
+        read(server, alice, &format!("{root}/orders/discounts"))
+            .await
+            .get("moved_notice")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn new_entry_at_left_path_opens_itself_without_notice() {
+    let (server, alice) = setup().await;
+    let root = knowledge_path();
+    seed(&server, &alice, "orders/discounts").await;
+    change(
+        &server,
+        &alice,
+        &format!("{root}/orders/discounts"),
+        json!({"path":"pricing/discounts"}),
+    )
+    .await;
+    let replacement = seed(&server, &alice, "orders/discounts").await;
+    let got = read(&server, &alice, &format!("{root}/orders/discounts")).await;
+    assert_eq!(got, replacement);
+    assert!(got.get("moved_notice").is_none());
+    assert_eq!(
+        list_page(
+            &server,
+            &alice,
+            &format!("{root}/orders/discounts/history"),
+            &[]
+        )
+        .await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn left_path_with_operation_suffix_does_not_hide_live_parent_operation() {
+    let (server, alice) = setup().await;
+    let root = knowledge_path();
+    seed(&server, &alice, "pricing/history").await;
+    change(
+        &server,
+        &alice,
+        &format!("{root}/pricing/history"),
+        json!({"path":"archive/pricing-history"}),
+    )
+    .await;
+    let parent = seed(&server, &alice, "pricing").await;
+    let history = list_page(&server, &alice, &format!("{root}/pricing/history"), &[]).await;
+    assert_eq!(history["items"].as_array().unwrap().len(), 1);
+    assert_eq!(history["items"][0]["version"], parent["version"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn left_path_stays_scoped_to_its_space() {
+    let server = two_people().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    space_member(&server, &owner, Method::POST, "viewer").await;
+    let bob = login(&server, "bob").await;
+    body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &namespace_path("/spaces"),
+            json!({"name":"Secret","visibility":"private"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let secret_root = namespace_path("/spaces/secret/knowledge");
+    body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &secret_root,
+            json!({"path":"private-doc","summary":"S","content":"C"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &format!("{secret_root}/private-doc/move"),
+            json!({"version":1,"to":"moved-doc"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    for suffix in ["", "/history"] {
+        assert_problem(
+            request(
+                &server,
+                &bob,
+                Method::GET,
+                &format!("{}/private-doc{suffix}", knowledge_path()),
+                Value::Null,
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn writes_at_left_path_follow_moved_entry_and_respect_live_owner() {
+    let (server, alice) = setup().await;
+    let root = knowledge_path();
+    let old = format!("{root}/old-note");
+    seed(&server, &alice, "old-note").await;
+    let moved = change(&server, &alice, &old, json!({"path":"new-note"})).await;
+    assert_problem(
+        request(
+            &server,
+            &alice,
+            Method::PATCH,
+            &old,
+            json!({"version":1,"summary":"Stale"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.version_changed",
+    )
+    .await;
+    let edited = body(
+        request(
+            &server,
+            &alice,
+            Method::PATCH,
+            &old,
+            json!({"version":moved["version"],"summary":"Edited via old"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(edited["id"], moved["id"]);
+    assert_eq!(edited["path"], "new-note");
+    assert_eq!(edited["version"], 3);
+    assert!(edited.get("moved_notice").is_none());
+    let removed = body(
+        request(
+            &server,
+            &alice,
+            Method::DELETE,
+            &format!("{old}?version=3"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(removed["id"], moved["id"]);
+    assert_eq!(removed["state"], "removed");
+    assert_live_owner_writes(&server, &alice, &old).await;
+    server.stop().await;
+}
+
+async fn assert_live_owner_writes(server: &Server, alice: &Value, old: &str) {
+    let live_owner = seed(server, alice, "old-note").await;
+    let owner_edited = body(
+        request(
+            server,
+            alice,
+            Method::PATCH,
+            old,
+            json!({"version":1,"summary":"Live owner"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(owner_edited["id"], live_owner["id"]);
+    assert_eq!(owner_edited["version"], 2);
+    let owner_removed = body(
+        request(
+            server,
+            alice,
+            Method::DELETE,
+            &format!("{old}?version=2"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(owner_removed["id"], live_owner["id"]);
 }

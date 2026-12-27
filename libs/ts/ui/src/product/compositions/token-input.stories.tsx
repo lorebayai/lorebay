@@ -158,34 +158,36 @@ function RefundComments({
           </>
         )
       }
-      renderComposer={({ onSend, focusRef, onCancelReply, replyTo }) => (
-        <MentionComposer
-          people={members}
-          exclusions={exclusions}
-          space={space}
-          phone={phone}
-          defaultValue={defaultValue}
-          avatar={
-            phone ? undefined : (
-              <Avatar size="sm" aria-hidden="true">
-                <AvatarFallback>{world.me.initial}</AvatarFallback>
-              </Avatar>
-            )
-          }
-          reply={
-            replyTo && (
-              <div className={styles.reply}>
-                Replying to {replyTo.author.name}
-                <Button variant="ghost" size="sm" onClick={onCancelReply}>
-                  Cancel reply
-                </Button>
-              </div>
-            )
-          }
-          focusRef={focusRef}
-          onSend={onSend}
-        />
-      )}
+      renderComposer={({ onSend, focusRef, onCancelReply, replyTo }) =>
+        onSend ? (
+          <MentionComposer
+            people={members}
+            exclusions={exclusions}
+            space={space}
+            phone={phone}
+            defaultValue={defaultValue}
+            avatar={
+              phone ? undefined : (
+                <Avatar size="sm" aria-hidden="true">
+                  <AvatarFallback>{world.me.initial}</AvatarFallback>
+                </Avatar>
+              )
+            }
+            reply={
+              replyTo && (
+                <div className={styles.reply}>
+                  Replying to {replyTo.author.name}
+                  <Button variant="ghost" size="sm" onClick={onCancelReply}>
+                    Cancel reply
+                  </Button>
+                </div>
+              )
+            }
+            focusRef={focusRef}
+            onSend={onSend}
+          />
+        ) : null
+      }
     />
   );
 

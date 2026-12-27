@@ -126,27 +126,47 @@ impl Pack {
     pub(crate) fn byte_count(&self) -> usize {
         self.parts.iter().map(|(_, _, bytes)| bytes.len()).sum()
     }
+
+    /// Removes the last part added, if any.
+    #[cfg(feature = "sidecar")]
+    pub(crate) fn pop_part(&mut self) {
+        self.parts.pop();
+    }
+
+    /// The exact serialized pack size, including header and JSON index.
+    #[cfg(feature = "sidecar")]
+    pub(crate) fn encoded_len(&self) -> Result<usize, PackError> {
+        let (index, offset) = encode_index(&self.parts)?;
+        (MAGIC.len() + LENGTH_BYTES)
+            .checked_add(index.len())
+            .and_then(|length| length.checked_add(offset))
+            .ok_or(PackError::TooLarge)
+    }
 }
 
-pub fn write_pack(pack: Pack) -> Result<Vec<u8>, PackError> {
-    let size_error = || PackError::TooLarge;
+fn encode_index(parts: &[(String, &'static str, Vec<u8>)]) -> Result<(Vec<u8>, usize), PackError> {
     let mut offset = 0_usize;
-    let mut entries = Vec::with_capacity(pack.parts.len());
-    let mut payloads = Vec::with_capacity(pack.parts.len());
-    for (name, media_type, bytes) in pack.parts {
+    let mut entries = Vec::with_capacity(parts.len());
+    for (name, media_type, bytes) in parts {
         let length = bytes.len();
         entries.push(
             IndexEntry::builder()
-                .name(name)
-                .media_type(media_type)
+                .name(name.clone())
+                .media_type(*media_type)
                 .offset(offset)
                 .length(length)
                 .build(),
         );
-        offset = offset.checked_add(length).ok_or_else(size_error)?;
-        payloads.push(bytes);
+        offset = offset.checked_add(length).ok_or(PackError::TooLarge)?;
     }
     let index = serde_json::to_vec(&Index::builder().parts(entries).build())?;
+    u32::try_from(index.len()).map_err(|_| PackError::TooLarge)?;
+    Ok((index, offset))
+}
+
+pub fn write_pack(pack: Pack) -> Result<Vec<u8>, PackError> {
+    let size_error = || PackError::TooLarge;
+    let (index, offset) = encode_index(&pack.parts)?;
     let index_length = u32::try_from(index.len()).map_err(|_| size_error())?;
     let capacity = (MAGIC.len() + LENGTH_BYTES)
         .checked_add(index.len())
@@ -159,7 +179,7 @@ pub fn write_pack(pack: Pack) -> Result<Vec<u8>, PackError> {
     packed.extend_from_slice(MAGIC);
     packed.extend_from_slice(&index_length.to_be_bytes());
     packed.extend_from_slice(&index);
-    for bytes in payloads {
+    for (_, _, bytes) in pack.parts {
         packed.extend_from_slice(&bytes);
     }
     Ok(packed)
