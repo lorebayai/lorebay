@@ -46,10 +46,32 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   await owner.page.reload();
   await expect(select("Archived visibility")).toBeVisible();
   await owner.page.getByRole("searchbox", { name: "Search spaces" }).fill(name);
-  await owner.page.getByRole("link", { name: new RegExp(name) }).click();
+  const row = () =>
+    owner.page.getByRole(
+      test.needs("surface.space_pages") ? "link" : "button",
+      { name: new RegExp(name) },
+    );
+  await row().click();
 
   const record = owner.page.getByRole("dialog", { name });
   await expect(record.getByText("Archived by")).toBeVisible();
+  const openSpace = record.getByRole("link", { name: "Open space" });
+  if (test.needs("surface.space_pages")) {
+    const directory = owner.page.url();
+    await openSpace.click();
+    await expect(
+      owner.page.getByRole("link", { name: "Overview", exact: true }).first(),
+    ).toBeVisible();
+    if (test.needs("surface.space_settings")) {
+      await expect(
+        owner.page.getByRole("link", { name: "Settings", exact: true }).first(),
+      ).toBeVisible();
+    }
+    await owner.page.goto(directory);
+    await row().click();
+  } else {
+    await expect(openSpace).toHaveCount(0);
+  }
   if (!test.needs("surface.space_settings")) {
     await expect(record.getByRole("button", { name: "Restore" })).toHaveCount(
       0,
@@ -62,9 +84,7 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   await owner.page
     .getByRole("option", { name: "All visibility", exact: true })
     .click();
-  await expect(
-    owner.page.getByRole("link", { name: new RegExp(name) }),
-  ).toBeVisible();
+  await expect(row()).toBeVisible();
 });
 
 test("web/spaces/spaces: Read Members and restore the space from its archive banner", async ({
@@ -89,9 +109,18 @@ test("web/spaces/spaces: Read Members and restore the space from its archive ban
   ]);
   cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
   const web = org.web ?? discovery.bases.web;
-  await owner.page.goto(at(web, `${org.slug}/${space.slug}/members`).href);
+  const spacePath = `${org.slug}/${space.slug}`;
+  await owner.page.goto(at(web, `${spacePath}/members`).href);
   if (!test.needs("surface.space_pages")) {
     await expectLinkNotice(owner.page);
+    if (test.needs("surface.space_settings")) {
+      await owner.page.goto(at(web, `${spacePath}/settings`).href);
+      await expect(owner.page.getByText(/^Archived by /u)).toBeVisible();
+      await owner.page
+        .getByRole("button", { name: "Restore", exact: true })
+        .click();
+      await expect(owner.page.getByText(/^Archived by /u)).toHaveCount(0);
+    }
     return;
   }
 

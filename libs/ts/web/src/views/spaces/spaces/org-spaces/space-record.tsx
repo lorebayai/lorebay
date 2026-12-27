@@ -55,7 +55,7 @@ export function SpaceRecord({
   origin: RefObject<HTMLElement | null>;
 }) {
   const t = useTranslations();
-  const privateTeaser = !openHref && space.visibility === "Private";
+  const privateTeaser = !space.joined && space.visibility === "Private";
   const size = phone ? "touch" : "lg";
   const open = openHref && (
     <Button
@@ -123,7 +123,7 @@ export function SpaceRecord({
         space.archived && canRestore && !offline && openHref,
       )}
     >
-      {openHref && space.archived && (
+      {space.joined && space.archived && (
         <>
           <ArchiveCredit space={space} />
           <p>{t("web.spaces.spaceRecord.readOnly")}</p>

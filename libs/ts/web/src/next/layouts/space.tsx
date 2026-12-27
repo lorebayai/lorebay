@@ -7,8 +7,8 @@ import { writesClosed } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
-import { matchRoute, relativeWebPath } from "../../routes";
-import { requestAddress } from "../../server/address";
+import { matchRoute, relativeWebPath, routePath } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { readPageRoutes } from "../../server/page-routes";
@@ -23,7 +23,7 @@ import { JoinSpaceClient } from "../pages/join-space-client";
 import { directorySpace } from "../pages/namespace-projection";
 import { redirectToCurrentSpace } from "../pages/space-page";
 import { withAreas } from "../messages";
-import { DrawnNamespace } from "./current-namespace";
+import { DrawnNamespace, DrawnSpace } from "./current-namespace";
 import { MovedAddress } from "./moved-address";
 import { SpaceMoved } from "./space-moved";
 import { SpacePanel } from "./space-panel";
@@ -65,22 +65,42 @@ async function SpaceLayout({
   const address = await requestAddress();
   const base = new URL(host.bases.web);
   const parsed = new URL(address, base);
+  const match = matchRoute(
+    relativeWebPath(host.bases.web, parsed.pathname),
+    readPageRoutes(),
+  );
+  const settings = match?.id === "space_settings";
   const result = await guardedRead(address, async () => {
-    const access = await gate("space");
+    const access = await gate(settings ? "space_settings" : "space");
     if (access.kind === "open") {
       const { namespace, space } = await params;
-      const match = matchRoute(
-        relativeWebPath(host.bases.web, parsed.pathname),
-        readPageRoutes(),
-      );
-      const record = await readSpaceAddress(namespace, space, true);
-      const tenant = "joinable" in record ? await pageNamespace() : undefined;
+      const record = await readSpaceAddress(namespace, space, !settings);
+      const member = "caller_person" in record;
+      const lead =
+        member && (record.role === "owner" || record.role === "admin");
+      if (settings && !lead) return undefined;
+      const tenant = await pageNamespace();
       const linked = !isBareSpaceRoute(match?.id, parsed.searchParams);
       const archive =
-        "caller_person" in record && writesClosed(record) === "archived"
+        member && writesClosed(record) === "archived"
           ? await archiveCredit(record)
           : undefined;
-      return { record, match, tenant, space, linked, archive };
+      const frameSpace = member
+        ? {
+            id: record.id,
+            name: record.name,
+            icon: "layers",
+            tint: 1 as const,
+            href: webAddress(
+              host.bases,
+              routePath("space", { namespace: tenant.slug, space }),
+            ).href,
+            waiting: 0,
+            changed: false,
+            lead,
+          }
+        : undefined;
+      return { record, tenant, space, linked, archive, frameSpace };
     }
     return undefined;
   });
@@ -95,11 +115,11 @@ async function SpaceLayout({
   }
   const read = result.value;
   // Outside every loading boundary, so Next answers an HTTP redirect and the document loads once.
-  if (read?.match && read.match.params.space === read.space)
+  if (match && read && match.params.space === read.space)
     redirectToCurrentSpace(
       address,
-      read.match.id,
-      { ...read.match.params, space: read.space },
+      match.id,
+      { ...match.params, space: read.space },
       read.record,
     );
   return (
@@ -116,6 +136,9 @@ async function SpaceLayout({
         </>
       ) : (
         <>
+          {read?.frameSpace && (
+            <DrawnSpace namespace={read.tenant.id} space={read.frameSpace} />
+          )}
           {read?.archive && (
             <div className={css.banner}>
               <SpaceArchiveBannerClient
@@ -129,8 +152,9 @@ async function SpaceLayout({
       )}
       <MovedAddress
         moved={Boolean(
-          read?.match &&
-          read.match.params.space === read.space &&
+          match &&
+          read &&
+          match.params.space === read.space &&
           "moved" in read.record,
         )}
       />

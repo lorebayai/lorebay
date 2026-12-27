@@ -452,7 +452,6 @@ export function OrgSpacesView({
             canRestore={
               restorable?.has(shown.space.id) === true &&
               Boolean(shown.space.archived) &&
-              Boolean(href) &&
               state === "ready"
             }
             onClose={close}
@@ -584,7 +583,7 @@ export function OrgSpacesView({
                 </button>
               )}
             </h3>
-            {href && space.archived ? (
+            {space.joined && space.archived ? (
               <ArchiveCredit space={space} />
             ) : privateSpace ? (
               <p className={css.visibility}>

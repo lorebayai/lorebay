@@ -108,7 +108,11 @@ import {
   useSessionWatch,
   useSignOutListener,
 } from "../../shell/sign-out-signal";
-import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
+import {
+  CurrentLiveView,
+  CurrentNamespace,
+  CurrentSpace,
+} from "./current-namespace";
 
 const railAreas = {
   home: "home",
@@ -328,12 +332,30 @@ export default function FrameRoute({
   const listed = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
     : undefined;
+  const [drawnSpace, setDrawnSpace] = useState<{
+    namespace: string;
+    space: FrameData["spaces"][number];
+  }>();
+  const drawSpace = useCallback(
+    (namespace: string, space: FrameData["spaces"][number]) => {
+      const page = { namespace, space };
+      setDrawnSpace(page);
+      return () => {
+        setDrawnSpace((current) => (current === page ? undefined : current));
+      };
+    },
+    [],
+  );
   // A tab can outlast its space's address; losing the space remounts the page and drops typed text.
   const [kept, setKept] = useState<{ href: string; id: string }>();
   if (listed && (kept?.href !== listed.href || kept.id !== listed.id))
     setKept({ href: listed.href, id: listed.id });
   const currentSpace =
     listed ??
+    (drawnSpace?.namespace === namespace.id &&
+    drawnSpace.space.href === spaceAddress
+      ? drawnSpace.space
+      : undefined) ??
     (kept?.href === spaceAddress
       ? frame.spaces.find(({ id }) => id === kept?.id)
       : undefined);
@@ -1249,9 +1271,7 @@ export default function FrameRoute({
           outline: liveOutline,
         }}
       >
-        <FrameSpaceScope.Provider value={currentSpace}>
-          {children}
-        </FrameSpaceScope.Provider>
+        {children}
       </CurrentLiveView.Provider>
       <noscript>
         <SignOutForm action={signOut} />
@@ -1260,34 +1280,38 @@ export default function FrameRoute({
   );
   const shell = (
     <CurrentNamespace.Provider value={draw}>
-      <FrameWebBase.Provider value={base}>
-        <FrameContext
-          value={{
-            frame: frameProps,
-            pageBanner: scope ? pageBanner : undefined,
-            path: routedPath,
-            scope,
-            lastSpace,
-            navigate: follow,
-            leave,
-          }}
-        >
-          <CountOfflineNotice value={countNotice}>
-            <FrameOfflineRetry value={offline ? refresh : null}>
-              <AgentPanel panel={panel}>
-                {scope ? (
-                  content
-                ) : (
-                  <AppFrame {...frameProps}>
-                    {pageBanner}
-                    {content}
-                  </AppFrame>
-                )}
-              </AgentPanel>
-            </FrameOfflineRetry>
-          </CountOfflineNotice>
-        </FrameContext>
-      </FrameWebBase.Provider>
+      <CurrentSpace.Provider value={drawSpace}>
+        <FrameSpaceScope.Provider value={currentSpace}>
+          <FrameWebBase.Provider value={base}>
+            <FrameContext
+              value={{
+                frame: frameProps,
+                pageBanner: scope ? pageBanner : undefined,
+                path: routedPath,
+                scope,
+                lastSpace,
+                navigate: follow,
+                leave,
+              }}
+            >
+              <CountOfflineNotice value={countNotice}>
+                <FrameOfflineRetry value={offline ? refresh : null}>
+                  <AgentPanel panel={panel}>
+                    {scope ? (
+                      content
+                    ) : (
+                      <AppFrame {...frameProps}>
+                        {pageBanner}
+                        {content}
+                      </AppFrame>
+                    )}
+                  </AgentPanel>
+                </FrameOfflineRetry>
+              </CountOfflineNotice>
+            </FrameContext>
+          </FrameWebBase.Provider>
+        </FrameSpaceScope.Provider>
+      </CurrentSpace.Provider>
     </CurrentNamespace.Provider>
   );
   if (endingSession) return null;
