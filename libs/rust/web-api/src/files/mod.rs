@@ -57,11 +57,16 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
             .media_types(vec!["application/octet-stream"])
             .build(),
     );
-    let link = apply_limits(
-        Router::new().route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
-            post(link::link::<S>),
-        ),
+    let changes = apply_limits(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
+                post(link::link::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+                delete(delete::delete::<S>),
+            ),
         RouteLimits::builder().build(),
     );
     let download = apply_limits(
@@ -85,17 +90,9 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
             ),
         RouteLimits::builder().build(),
     );
-    let deletion = apply_limits(
-        Router::new().route(
-            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
-            delete(delete::delete::<S>),
-        ),
-        RouteLimits::builder().build(),
-    );
     start
-        .merge(deletion)
         .merge(upload)
-        .merge(link)
+        .merge(changes)
         .layer(idempotency_layer())
         .merge(download)
         .layer(map_response(secure_response))
