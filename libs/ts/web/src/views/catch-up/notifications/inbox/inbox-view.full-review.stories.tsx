@@ -140,7 +140,7 @@ async function assertNoOverlap(canvasElement: HTMLElement) {
   await expect(end).toBeInstanceOf(HTMLElement);
   if (!(end instanceof HTMLElement)) return;
   const endRect = end.getBoundingClientRect();
-  const showRest = within(proposal).getByRole("button", {
+  const showRest = await within(proposal).findByRole("button", {
     name: "Show the rest",
   });
   await expect(showRest.getBoundingClientRect().top).toBeGreaterThanOrEqual(
