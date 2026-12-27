@@ -235,6 +235,7 @@ function taskFacts(
   clock: TaskClock,
   requestHref?: (key: string) => string | undefined,
   primaryRequestId?: string,
+  offerFact?: Fact,
 ): Fact[] {
   const { name, harness, sponsor } = taskAgent(task);
   const agent = name && agentName(t, name, sponsor, reader);
@@ -252,9 +253,12 @@ function taskFacts(
           },
         ]
       : []),
-    ...extraWaits.map((request) =>
-      waitFact(t, request, reader, clock, requestHref?.(request.key)),
-    ),
+    ...(offerFact ? [offerFact] : []),
+    ...extraWaits
+      .filter(({ id }) => !offerFact || id !== task.offer?.request_id)
+      .map((request) =>
+        waitFact(t, request, reader, clock, requestHref?.(request.key)),
+      ),
   ];
 }
 
@@ -916,6 +920,8 @@ function waitingAsk(
       short: words.question,
       act: t("web.tasks.taskPage.answerAct"),
       options: words.options,
+      optionOnly: Boolean(words.take_option_id),
+      note: words.take_option_id ? (words.why ?? undefined) : undefined,
       answerer,
       meanwhile: words.meanwhile,
       fallback: words.if_no_answer?.text,
@@ -1071,6 +1077,7 @@ export function projectTask(
     fileHref,
     fileThumbnail,
     waitingRequest,
+    offerFact,
     taskHref,
     requestHref,
     linkHrefs,
@@ -1092,6 +1099,7 @@ export function projectTask(
     selectedRow?: TaskResultVersion;
     historyRows?: readonly TaskResultVersion[];
     waitingRequest?: TaskRequestDetail;
+    offerFact?: Fact;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
     linkHrefs?: TaskLinkHrefs;
@@ -1291,7 +1299,15 @@ export function projectTask(
     status: task.state,
     ...taskStatus(t, task, reader, clock, waitingRequest?.id),
     facts: [
-      ...taskFacts(t, task, reader, clock, requestHref, waitingRequest?.id),
+      ...taskFacts(
+        t,
+        task,
+        reader,
+        clock,
+        requestHref,
+        waitingRequest?.id,
+        offerFact,
+      ),
       ...parentFacts(t, task, linkHrefs),
     ],
     headline: result?.headline ?? undefined,

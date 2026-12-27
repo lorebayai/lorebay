@@ -1,10 +1,12 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPip } from "@lorebay/ui/check-pips";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -55,9 +57,10 @@ export function TargetLink({
   showKey?: boolean;
   navigation: RouteNavigation;
 }) {
+  const format = useFormats();
   const words =
     showKey && target.objectKey
-      ? `${target.objectKey} · ${target.title}`
+      ? format.list([target.objectKey, target.title], "dot")
       : target.title;
   const href = target.href;
   return href ? (
@@ -75,9 +78,6 @@ export function TargetLink({
 }
 
 export function Provenance({
-  words = {
-    openedFrom: (from: string) => `Opened from ${from}`,
-  },
   request,
   showOpening,
   openingLine,
@@ -89,15 +89,13 @@ export function Provenance({
     StepUpRequest | StepUpQuestion,
     "asker" | "age" | "openedFrom" | "requestKey" | "target"
   >;
-  words?: {
-    openedFrom: (from: string) => string;
-  };
   showOpening?: boolean;
   openingLine?: string;
   showRequestKey?: boolean;
   showTargetKey?: boolean;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   const { asker, age, openedFrom, requestKey, target } = request;
 
   return (
@@ -129,7 +127,8 @@ export function Provenance({
         {showOpening &&
           (openingLine
             ? `${openingLine} · `
-            : openedFrom && `${words.openedFrom(openedFrom)} · `)}
+            : openedFrom &&
+              `${t("web.requestReview.shared.openedFrom", { from: openedFrom })} · `)}
         {target.space && target.space !== target.title && `${target.space} · `}
         <TargetLink
           target={target}
@@ -203,12 +202,7 @@ export function ProofCheck({
   mayCheck,
   disabled,
   onCheck,
-  words = {
-    passed: ". Passed",
-    claimed: ". Claimed pass",
-    missing: "no evidence linked",
-    pass: "Pass this check",
-  },
+  words,
   base,
   navigation,
   spaceId,
@@ -223,6 +217,13 @@ export function ProofCheck({
   onCheck: (checked: boolean) => void;
   words?: { passed: string; claimed: string; missing: string; pass: string };
 }) {
+  const t = useTranslations();
+  const labels = words ?? {
+    passed: t("web.requestReview.shared.passed"),
+    claimed: t("web.requestReview.shared.claimed"),
+    missing: t("web.requestReview.shared.missingEvidence"),
+    pass: t("web.requestReview.shared.pass"),
+  };
   const label = useId();
   const evidence = check.evidence.map((item) =>
     proofEvidence(base, navigation, spaceId, item),
@@ -239,7 +240,7 @@ export function ProofCheck({
         <strong>
           {check.key} · <TermWords value={check.wording} />
           <VisuallyHidden>
-            {passed ? words.passed : words.claimed}
+            {passed ? labels.passed : labels.claimed}
           </VisuallyHidden>
         </strong>
         <div className={css.checkDetails}>
@@ -251,7 +252,7 @@ export function ProofCheck({
           {"corroboration" in check && check.corroboration && (
             <p dir="auto">{check.corroboration}</p>
           )}
-          {!evidence.length && <div>{words.missing}</div>}
+          {!evidence.length && <div>{labels.missing}</div>}
           {evidence.map(({ label, link, attached }, index) => {
             return (
               <div key={index}>
@@ -298,7 +299,7 @@ export function ProofCheck({
             >
               <CheckboxIndicator />
             </Checkbox>
-            <span>{words.pass}</span>
+            <span>{labels.pass}</span>
           </label>
         )}
       </div>
@@ -344,6 +345,8 @@ export function Evidence({
   disabled: boolean;
   onCheck: (id: string, checked: boolean) => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { subject, target } = request;
   const { spaceId, section } = target;
   switch (subject.kind) {
@@ -351,7 +354,11 @@ export function Evidence({
       if (!spaceId) return null;
       return (
         <>
-          <ul className={css.checks} aria-label="Goal checks" role="list">
+          <ul
+            className={css.checks}
+            aria-label={t("web.requestPages.stepUpView.goalChecks")}
+            role="list"
+          >
             {subject.preview.checks.map((check) => (
               <ProofCheck
                 key={check.key}
@@ -372,7 +379,9 @@ export function Evidence({
             <p key={index}>{effect}</p>
           ))}
           {!!subject.preview.spend.length && (
-            <section aria-label="Reported spend">
+            <section
+              aria-label={t("web.requestPages.stepUpView.reportedSpend")}
+            >
               {subject.preview.spend.map((line, index) => (
                 <p key={index} className={css.policy}>
                   {line}
@@ -400,21 +409,24 @@ export function Evidence({
       return (
         <>
           <div>
-            <h2>Access and work</h2>
+            <h2>{t("web.requestPages.stepUpView.accessAndWork")}</h2>
             {subject.access.map((line) => (
               <p key={line}>{line}</p>
             ))}
           </div>
           <div>
-            <h2>What ends</h2>
+            <h2>{t("web.requestPages.stepUpView.whatEnds")}</h2>
             <Facts rows={subject.ends} twoColumns />
           </div>
           <div>
-            <h2>Who takes over</h2>
+            <h2>{t("web.requestPages.stepUpView.whoTakesOver")}</h2>
             <p className={css.successor}>
               <PersonMark person={subject.successor} />
               <span>
-                {subject.successor.name} · {subject.succession}
+                {format.list(
+                  [subject.successor.name, subject.succession],
+                  "dot",
+                )}
               </span>
             </p>
             <Facts rows={subject.takesOver} twoColumns />
@@ -460,13 +472,17 @@ export function Evidence({
         <>
           <Facts
             rows={[
-              { id: "placement", label: "Placement", value: subject.placement },
+              {
+                id: "placement",
+                label: t("web.requestPages.stepUpView.placement"),
+                value: subject.placement,
+              },
               ...(subject.similar?.length
                 ? [
                     {
                       id: "similar",
-                      label: "Similar entries",
-                      value: subject.similar.join(" · "),
+                      label: t("web.requestPages.stepUpView.similarEntries"),
+                      value: format.list(subject.similar, "dot"),
                     },
                   ]
                 : []),
@@ -479,7 +495,10 @@ export function Evidence({
               after={subject.change.after}
             />
           </div>
-          <ul className={css.effects} aria-label="Effects">
+          <ul
+            className={css.effects}
+            aria-label={t("web.requestPages.stepUpView.effects")}
+          >
             {subject.effects.map((effect) => (
               <li key={effect}>{effect}</li>
             ))}

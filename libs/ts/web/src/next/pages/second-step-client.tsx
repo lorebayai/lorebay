@@ -12,6 +12,7 @@ import {
 import { refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
+import { LanguageSlotContext } from "../../views/account/accounts/language-slot";
 import { AuthenticatorSetupView } from "../../views/account/accounts/sign-in-and-security/security-dialogs";
 import {
   SaveBackupCodesView,
@@ -121,11 +122,13 @@ export function SecondStepClient({
   function view() {
     if (codes)
       return (
-        <SaveBackupCodesView
-          codes={codes}
-          copyable={hydrated}
-          nextHref={nextHref}
-        />
+        <LanguageSlotContext.Provider value={null}>
+          <SaveBackupCodesView
+            codes={codes}
+            copyable={hydrated}
+            nextHref={nextHref}
+          />
+        </LanguageSlotContext.Provider>
       );
 
     if (setup) {

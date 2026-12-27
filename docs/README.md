@@ -7,8 +7,9 @@ written.
 - [Antigravity](antigravity.md): connect, sign in and add the plugin.
 - Concepts in user terms: not written yet. <!-- TODO(#358) -->
 - Install: native and Docker Compose: not written yet. <!-- TODO(#358) -->
-- Configuration reference: adapters, storage, database, telemetry, email,
-  bases and TLS: not written yet. <!-- TODO(#358) -->
+- [Configuration reference](configuration.md): web list sizes, waits and
+  delays (server adapters, storage, database, telemetry, email, bases and TLS
+  not written yet). <!-- TODO(#358) -->
 - People and sign-in administration: usernames, setup links, sign-up policy,
   bot check, OIDC providers, passkeys: not written yet. <!-- TODO(#358) -->
 - Upgrades: not written yet. <!-- TODO(#358) -->

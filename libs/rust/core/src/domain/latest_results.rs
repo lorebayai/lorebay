@@ -24,13 +24,13 @@ use crate::entity::{
     space_task_result as result, space_task_result_deliverable as line,
 };
 use crate::repository::{
-    PersonRequestRepository, SpaceRepository, TaskRepository, listed_file_condition,
+    PersonRequestRepository, RESULT_BATCH, SpaceRepository, TaskRepository, listed_file_condition,
     live_version_condition,
 };
 use crate::{
     AgentFileError, AgentFileRole, AgentMark, Allowance, CallContext, CallOperation, CallTarget,
     Caller, FileTaskIdentity, LibraryState, OperationHandle, Page, PageOptions, ResultDeliverable,
-    SpaceIdentity, TaskReviewState,
+    SpaceIdentity, TargetKind, TaskReviewState,
 };
 
 /// A task's latest finished result, with the requested files it finished with.
@@ -303,9 +303,75 @@ async fn items(
             })
         })
         .collect::<Result<_, AgentFileError>>()?;
+    filter_latest_files(state, handle, caller, &mut items).await?;
     let slots = latest_slots(&mut items);
     add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
     Ok(items)
+}
+
+async fn filter_latest_files(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    items: &mut [LatestResult],
+) -> Result<(), AgentFileError> {
+    let (spaces, files): (HashSet<_>, HashSet<_>) = items
+        .iter()
+        .flat_map(|item| {
+            item.files.iter().filter_map(|file| match file {
+                ResultDeliverable::File(file) => {
+                    Some((item.space.id.clone(), file.file.id.clone()))
+                }
+                ResultDeliverable::Tombstone(_) => None,
+            })
+        })
+        .unzip();
+    let spaces: Vec<_> = spaces.into_iter().collect();
+    let files: Vec<_> = files.into_iter().collect();
+    let calls: Vec<_> = spaces
+        .iter()
+        .map(|id| CallTarget::Space(id))
+        .chain(
+            files
+                .iter()
+                .map(|id| CallTarget::Object(TargetKind::File, id)),
+        )
+        .map(|target| {
+            CallContext::builder()
+                .caller(caller)
+                .operation(CallOperation::Read("get_file"))
+                .target(target)
+                .build()
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for batch in calls.chunks(RESULT_BATCH) {
+        answers.extend(
+            state
+                .allow_caller_policy_batch(handle.transaction(), batch)
+                .await?,
+        );
+    }
+    let space_count = spaces.len();
+    let allowed_spaces: HashSet<_> = spaces
+        .into_iter()
+        .zip(&answers)
+        .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
+        .collect();
+    let allowed_files: HashSet<_> = files
+        .into_iter()
+        .zip(answers.iter().skip(space_count))
+        .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
+        .collect();
+    for item in items {
+        item.files.retain(|file| match file {
+            ResultDeliverable::File(file) => {
+                allowed_spaces.contains(&item.space.id) && allowed_files.contains(&file.file.id)
+            }
+            ResultDeliverable::Tombstone(_) => true,
+        });
+    }
+    Ok(())
 }
 
 /// The tasks a review is asked for, and those of them where it waits on the caller.

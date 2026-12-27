@@ -365,6 +365,7 @@ async function NamespacePage({
             "ui.goals",
             "web.knowledge",
             "web.requestPages",
+            "web.requestReview",
             "requests",
           ]}
         >
@@ -392,6 +393,7 @@ async function NamespacePage({
           "web.home",
           "web.knowledge",
           "web.requestPages",
+          "web.requestReview",
           "requests",
           "ui.spaces",
         ]}

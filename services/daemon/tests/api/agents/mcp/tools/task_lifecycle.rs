@@ -346,7 +346,7 @@ async fn assert_final_readback(
         }
     }
     assert_eq!(
-        without_marks(tasks::without_next_chat_hint(
+        without_marks(tasks::without_reader_hints(
             tasks::read(server, person, changed["key"].as_str().unwrap()).await
         )),
         web_expected

@@ -21,7 +21,8 @@ use crate::domain::id::encode_task_id;
 use crate::domain::require_live_tenant;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
-    member, space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
+    member, space, space_agent_file, space_goal, space_knowledge, space_person, space_task,
+    space_tenant,
 };
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
@@ -1238,6 +1239,7 @@ async fn complete(
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
+        | GOAL_HEALTH_CHANGED
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
         | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
@@ -1260,22 +1262,12 @@ async fn complete(
             role_moment(roles, event, record.operation);
             Ok(())
         }
-        REQUEST_PASSED_ON => {
-            if let Some(person) = event
-                .metadata
-                .get("after")
-                .and_then(|after| after.get("waits_on"))
-                .and_then(Value::as_str)
-            {
-                event.recipients = vec![Uuid::parse_str(person)?];
-            }
-            Ok(())
-        }
+        REQUEST_PASSED_ON => take_passed_on_request(event),
         // A role change or departure passes on goals nobody chose to hand over.
         GOAL_OWNER_CHANGED
             if matches!(
                 event.metadata.get("cause").and_then(Value::as_str),
-                Some("role_changed" | "member_left")
+                Some("role_changed" | "member_left" | "person_left" | "person_removed")
             ) =>
         {
             take_owner(event)
@@ -1292,6 +1284,18 @@ async fn complete(
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+fn take_passed_on_request(event: &mut Event) -> Result<()> {
+    if let Some(person) = event
+        .metadata
+        .get("after")
+        .and_then(|after| after.get("waits_on"))
+        .and_then(Value::as_str)
+    {
+        event.recipients = vec![Uuid::parse_str(person)?];
+    }
+    Ok(())
 }
 
 fn agent_removal_moment(
@@ -1655,7 +1659,9 @@ fn take_recipients(event: &mut Event) -> Result<()> {
 fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if !matches!(
         kind,
-        REQUEST_CREATED
+        GOAL_DROPPED
+            | GOAL_REOPENED
+            | REQUEST_CREATED
             | REQUEST_DECISION_VOIDED
             | REQUEST_REMINDER_DUE
             | REQUEST_RESOLVED
@@ -1729,13 +1735,8 @@ async fn load_tasks(transaction: &DatabaseTransaction, events: &[Event]) -> Resu
     Ok(rows.into_iter().map(|row| (row.0, row)).collect())
 }
 
-/// The names of everything the events point at, by reference kind.
-async fn load_names(
-    transaction: &DatabaseTransaction,
-    events: &[Event],
-    tasks: &Tasks,
-) -> Result<Names> {
-    let mut ids = BTreeMap::<&str, BTreeSet<Uuid>>::new();
+fn collect_name_ids(events: &[Event]) -> BTreeMap<&'static str, BTreeSet<Uuid>> {
+    let mut ids = BTreeMap::<&'static str, BTreeSet<Uuid>>::new();
     for event in events {
         let actor = event.actor.as_ref().map(|actor| actor.person_id);
         let scopes = [
@@ -1743,13 +1744,35 @@ async fn load_names(
             ("space", event.refs.space_id),
             ("person", actor),
         ];
-        let targets = [&event.refs.outermost, &event.refs.record];
-        let targets = targets.into_iter().flatten();
-        let targets = targets.map(|target| (target.kind.as_str(), Some(target.id)));
-        for (kind, id) in scopes.into_iter().chain(targets) {
+        for (kind, id) in scopes {
             ids.entry(kind).or_default().extend(id);
         }
+        for target in [&event.refs.outermost, &event.refs.record]
+            .into_iter()
+            .flatten()
+        {
+            let kind = match target.kind.as_str() {
+                "file" => "file",
+                "goal" => "goal",
+                "knowledge" => "knowledge",
+                "person" => "person",
+                "space" => "space",
+                "tenant" => "tenant",
+                _ => continue,
+            };
+            ids.entry(kind).or_default().insert(target.id);
+        }
     }
+    ids
+}
+
+/// The names of everything the events point at, by reference kind.
+async fn load_names(
+    transaction: &DatabaseTransaction,
+    events: &[Event],
+    tasks: &Tasks,
+) -> Result<Names> {
+    let ids = collect_name_ids(events);
     let tenants: Vec<(Uuid, String)> = find_rows::<space_tenant::Entity, _, 2>(
         transaction,
         ids.get("tenant"),
@@ -1772,6 +1795,13 @@ async fn load_names(
     let columns = [File::Id, File::FileName, File::LinkTitle, File::LinkAddress];
     let files: Vec<FileRow> =
         find_rows::<space_agent_file::Entity, _, 4>(transaction, ids.get("file"), columns).await?;
+    use space_goal::Column as Goal;
+    let goals: Vec<(Uuid, String)> = find_rows::<space_goal::Entity, _, 2>(
+        transaction,
+        ids.get("goal"),
+        [Goal::Id, Goal::Title],
+    )
+    .await?;
     let files = files
         .into_iter()
         .filter_map(|(id, file_name, title, address)| Some((id, file_name.or(title).or(address)?)));
@@ -1779,6 +1809,7 @@ async fn load_names(
     let tasks = tasks.values().map(|task| (task.0, task.5.clone()));
     Ok(BTreeMap::from([
         ("file", files.collect()),
+        ("goal", goals.into_iter().collect()),
         ("knowledge", entries),
         ("person", people.into_iter().collect()),
         ("space", spaces.into_iter().collect()),

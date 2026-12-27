@@ -8,7 +8,9 @@ import { z } from "zod";
 import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
+import { languageCookie } from "../../server/locale";
 import { requireViewer } from "../../server/session";
+import { cookieChange } from "../../server/session-cookie";
 import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import { entryAddress } from "../auth/account-entry";
 import {
@@ -118,8 +120,10 @@ export async function secondStepAction(
         ok: true,
         value: { kind: "set_up", secret: answer.secret, uri: answer.uri },
       };
-    case "done":
-      (await cookies()).set(clearFreshChallenge());
+    case "done": {
+      const store = await cookies();
+      store.set(clearFreshChallenge());
+      store.set(cookieChange(languageCookie, "", 0));
       if (answer.backupCodes?.length) {
         codeAnswers.add(await headers());
         return {
@@ -128,5 +132,6 @@ export async function secondStepAction(
         };
       }
       redirect((await signedInAddress(next)).href, RedirectType.replace);
+    }
   }
 }

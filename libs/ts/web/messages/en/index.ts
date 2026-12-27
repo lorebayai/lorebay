@@ -19,6 +19,7 @@ import library from "./library.json";
 import outlines from "./outlines.json";
 import people from "./people.json";
 import requestPages from "./request-pages.json";
+import requestReview from "./request-review.json";
 import requestStepUp from "./request-step-up.json";
 import requests from "./requests.json";
 import shell from "./shell.json";
@@ -27,6 +28,7 @@ import spaceOverview from "./space-overview.json";
 import spaces from "./spaces.json";
 import stepUp from "./step-up.json";
 import taskBoard from "./task-board.json";
+import taskOffer from "./task-offer.json";
 import tasks from "./tasks.json";
 
 export default {
@@ -51,6 +53,7 @@ export default {
   outlines,
   people,
   requestPages,
+  requestReview,
   requestStepUp,
   requests,
   shell,
@@ -59,5 +62,6 @@ export default {
   spaces,
   stepUp,
   taskBoard,
+  taskOffer,
   tasks,
 };

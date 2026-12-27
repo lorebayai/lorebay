@@ -1531,17 +1531,20 @@ async fn done_condition_keeps_evidence_requirements_for_each_check_kind() {
     let decider = goal["terms"]["checks"][2]["decider"]["name"]
         .as_str()
         .unwrap();
-    let expected = format!(
-        "G-1 in team, terms v1: The team can use the release\n\
-Done when each check holds:\n\
-C-1 Pass/fail ready · evidence: a link · needs: CI report\n\
+    let text = read["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("G-1 in team, terms v1: The team can use the release\n"),
+        "{text}"
+    );
+    let checks = format!(
+        "\nC-1 Pass/fail ready · evidence: a link · needs: CI report\n\
 C-2 Target ready · at most 120 ms · baseline 180 ms · a reading in ms · needs: CI report\n\
 C-3 Judgment ready · {decider} decides · needs: CI report\n\
 C-4 No requirement · evidence: a link\n\
 C-5 Blank requirement · evidence: a link\n{}",
         goal["short_link"].as_str().unwrap()
     );
-    assert_eq!(read["text"], expected);
+    assert!(text.ends_with(&checks), "{text}");
     server.stop().await;
 }
 

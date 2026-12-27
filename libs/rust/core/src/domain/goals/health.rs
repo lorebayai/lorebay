@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -15,11 +15,10 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::stored::stored_time;
 use crate::entity::{space_goal, space_goal_pursuit, space_goal_terms};
-use crate::operation::object_refs;
 use crate::repository::{
     CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermsRepository,
 };
-use crate::{GOAL_HEALTH_CHANGED, Write, WriteOperation};
+use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -206,18 +205,34 @@ pub(super) fn record_change(
     before: &space_goal::Model,
     derived: &Derived,
 ) {
+    let refs = Refs::builder()
+        .space_id(Some(before.space_id))
+        .record(Some(
+            RecordRef::builder()
+                .kind("goal")
+                .id(before.id)
+                .key(format_key(KeyKind::Goal, before.number))
+                .build(),
+        ))
+        .build();
+    let mut metadata = BTreeMap::from([
+        ("from".into(), json!(before.health)),
+        ("to".into(), json!(derived.health())),
+    ]);
+    // Only active goals notify health changes; ending or activating/reactivating one does not.
+    if before.state == "active"
+        && !matches!(
+            operation,
+            WriteOperation::ConfirmGoal | WriteOperation::DropGoal
+        )
+    {
+        metadata.insert("recipients".into(), json!([before.owner_person_id]));
+    }
     write.record_kind_metadata(
         operation,
         GOAL_HEALTH_CHANGED,
         &before.tenant_id.to_string(),
-        (
-            vec![object_refs("goal", before.id, Some(before.space_id))],
-            [
-                ("from".into(), json!(before.health)),
-                ("to".into(), json!(derived.health())),
-            ]
-            .into(),
-        ),
+        (vec![refs], metadata),
     );
 }
 

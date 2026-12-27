@@ -153,8 +153,19 @@ export type ResolvedRuleStepUpLink = {
 export async function resolveRuleStepUpLink(
   token: string,
 ): Promise<ResolvedRuleStepUpLink | undefined> {
-  const namespace = await pageNamespace();
-  const link = await call(getLink, { namespace: namespace.id, token });
+  const [namespace, released] = await Promise.all([
+    pageNamespace(),
+    readReleasedSurfaces(),
+  ]);
+  const canJoin =
+    isReleased("namespace_page", released) ||
+    isReleased("space_pages", released);
+  const link = await call(getLink, {
+    namespace: namespace.id,
+    token,
+    expect: "r",
+    offer_join: canJoin ? true : undefined,
+  });
   if (link.kind !== "request" || !link.space) return undefined;
   return {
     namespaceId: link.namespace.id,
@@ -433,9 +444,9 @@ export async function readRuleStepUp(
       };
     }
 
-    const channel =
+    const resolution =
       requestResolved && latestDecidedId === item.id
-        ? request.resolution?.channel
+        ? request.resolution
         : undefined;
     return {
       kind: "decided",
@@ -448,7 +459,13 @@ export async function readRuleStepUp(
           : item.decided_by,
       decidedAt: item.decided_at,
       time: item.decided_at ? fmt.time(item.decided_at) : "",
-      ...(channel ? { channel } : {}),
+      ...(resolution
+        ? {
+            channel: resolution.channel,
+            channel_code: resolution.channel_code,
+            channel_values: resolution.channel_values,
+          }
+        : {}),
     };
   });
 
@@ -540,7 +557,11 @@ export async function normalRequestHref(
   query: URLSearchParams,
 ): Promise<string | undefined> {
   const namespace = await pageNamespace();
-  const link = await call(getLink, { namespace: namespace.slug, token });
+  const link = await call(getLink, {
+    namespace: namespace.slug,
+    token,
+    expect: "r",
+  });
   if (link.kind !== "request") return undefined;
   return requestLinkDestination(link, query);
 }

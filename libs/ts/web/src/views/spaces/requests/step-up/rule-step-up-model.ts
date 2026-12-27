@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { KnowledgeReview } from "../../../../api/decision-review";
 import type {
@@ -53,6 +54,8 @@ export type RuleStepUpDecidedChange = {
   decidedAt: string | null;
   time: string;
   channel?: string;
+  channel_code?: string | null;
+  channel_values?: Record<string, unknown>;
 };
 
 export type RuleStepUpChange =
@@ -110,9 +113,14 @@ export type RequestStepUpModel = RuleStepUpModel | GoalStepUpModel;
 
 export type RuleStepUpRefusal = {
   code: string;
-  detail: string;
+  detail?: string;
+  messageKey?: Parameters<Translate>[0];
+  fallbackKey?: Parameters<Translate>[0];
   retryAtLabel?: string;
 };
+
+export type RuleStepUpDeclineError =
+  string | Pick<RuleStepUpRefusal, "detail" | "messageKey" | "fallbackKey">;
 
 /** Why a sign-in made for an approval could not finish or confirm the decision. */
 export type RuleStepUpSignInNotice =
@@ -131,7 +139,7 @@ export type RuleStepUpCardState = {
   password: string;
   pending: boolean;
   refusal?: RuleStepUpRefusal;
-  declineError?: string;
+  declineError?: RuleStepUpDeclineError;
 };
 
 export const initialCardState: RuleStepUpCardState = {

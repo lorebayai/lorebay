@@ -383,7 +383,7 @@ pub(crate) struct GoalRound {
     pub spend: SpendOptions,
     #[command(flatten)]
     pub target: GoalReference,
-    #[arg(long, help = "One-line summary of what this round did")]
+    #[arg(long, help = "One-line summary of what you do now")]
     pub headline: String,
     #[arg(
         long,

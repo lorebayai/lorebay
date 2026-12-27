@@ -12,6 +12,7 @@ import {
   authPageMetadata,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { NewPasswordClient } from "./new-password-client";
 
@@ -27,15 +28,17 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
       ? (await getTranslations())(validation.passwordRule)
       : host.passwordRule?.(await getLocale()).sentence;
   return (
-    <NewPasswordClient
-      action={newPasswordAction}
-      passwordRule={passwordRule}
-      recovery={{
-        forgotPasswordHref: entryAddress("forgot_password"),
-        newerEmail: mode === "hosted",
-        webBase: host.bases.web,
-      }}
-    />
+    <SignedOutLanguage show={!access.viewer}>
+      <NewPasswordClient
+        action={newPasswordAction}
+        passwordRule={passwordRule}
+        recovery={{
+          forgotPasswordHref: entryAddress("forgot_password"),
+          newerEmail: mode === "hosted",
+          webBase: host.bases.web,
+        }}
+      />
+    </SignedOutLanguage>
   );
 });
 

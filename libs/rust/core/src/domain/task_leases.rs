@@ -460,13 +460,7 @@ pub(super) async fn require_live_claim(
     now: i64,
 ) -> Result<(), super::TaskAccessError> {
     let claim = current_claim(write, row, now).await?;
-    if row.state == "working"
-        && claim.is_some_and(|claim| {
-            claim
-                .grace_ends_at
-                .is_some_and(|end| now >= end.timestamp_millis())
-        })
-    {
+    if row.state == "working" && claim.is_some_and(|claim| claim.grace_ended(now)) {
         return Err(if row.planner_person_id.is_some() && caller.is_agent() {
             super::TaskAccessError::ClaimLapsed(message!(
                 messages,

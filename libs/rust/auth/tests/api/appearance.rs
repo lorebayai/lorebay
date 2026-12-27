@@ -11,12 +11,13 @@ use lorebay_core::{
     Refusal, RefusalKind, StorageOrigin, StoreAsk, WriteAsk, WriteOperation, WriteSubject,
 };
 use lorebay_messages::Locale;
-use sea_orm::{DatabaseExecutor, DatabaseTransaction};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{auth_json, auth_request_with_headers, response_json, with_database};
-use super::profile_sessions::{hosted_token, org_free_account, register_browser};
+use super::helpers::{auth_json, auth_request_with_headers, response_json, token, with_database};
+use super::profile_sessions::{hosted_token, org_free_account, profile_account, register_browser};
 
 type RecordedAsk = (WriteOperation, Option<Uuid>, Option<String>);
 
@@ -269,6 +270,115 @@ async fn automatic_language_clears_the_choice_and_records_browser_language() -> 
             (None, Some(Locale::ENGLISH))
         );
         account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_stores_language_when_account_has_none() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_account(db).await?;
+        let alice = harness.account_id_from_records(&harness.personal_tenant("alice").await?.id)?;
+        let created = auth_json(
+            &auth,
+            (Method::POST, "/me/sessions"),
+            json!({
+                "method": "password",
+                "login": "alice",
+                "password": "test-password",
+                "language": "en",
+                "language_detected": "en"
+            }),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+        let appearance = auth_json(
+            &auth,
+            (Method::GET, "/me/appearance"),
+            Value::Null,
+            Some(token(&created)?),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(appearance["language"], "en");
+        assert_eq!(appearance["revision"], 1);
+        let stored = account_language_in(auth.database.connection(), alice).await?;
+        assert_eq!(
+            (stored.language, stored.language_detected),
+            (Some(Locale::ENGLISH), Some(Locale::ENGLISH))
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_keeps_language_when_account_has_choice() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_account(db).await?;
+        let alice = harness.account_id_from_records(&harness.personal_tenant("alice").await?.id)?;
+        let tx = auth.database.begin_write().await?;
+        let seed = Query::update()
+            .table(Alias::new("account"))
+            .value(Alias::new("language"), "zz")
+            .and_where(Expr::col(Alias::new("id")).eq(alice))
+            .to_owned();
+        tx.execute(&seed).await?;
+        auth.database.commit_write(tx).await?;
+
+        let created = auth_json(
+            &auth,
+            (Method::POST, "/me/sessions"),
+            json!({
+                "method": "password",
+                "login": "alice",
+                "password": "test-password",
+                "language": "en"
+            }),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+        let appearance = auth_json(
+            &auth,
+            (Method::GET, "/me/appearance"),
+            Value::Null,
+            Some(token(&created)?),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(appearance["language"], Value::Null);
+        assert_eq!(appearance["revision"], 0);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_signs_nobody_in_when_language_is_not_offered() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_account(db).await?;
+        let alice = harness.account_id_from_records(&harness.personal_tenant("alice").await?.id)?;
+        for bad in [json!("zz"), json!(""), Value::Null, json!(42)] {
+            let problem = auth_json(
+                &auth,
+                (Method::POST, "/me/sessions"),
+                json!({
+                    "method": "password",
+                    "login": "alice",
+                    "password": "test-password",
+                    "language": bad
+                }),
+                None,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await?;
+            assert_eq!(problem["code"], "validation.failed");
+        }
+        let stored = account_language_in(auth.database.connection(), alice).await?;
+        assert_eq!((stored.language, stored.language_detected), (None, None));
+        Ok(())
     })
     .await
 }

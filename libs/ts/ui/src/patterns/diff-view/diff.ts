@@ -274,8 +274,12 @@ function textLines(text: string) {
 }
 
 /** Compares plain text line by line, reading no Markdown. */
-export function diffLines(previous: string, next: string) {
-  const budget = { remaining: maxAlignmentCells };
+export function diffLines(
+  previous: string,
+  next: string,
+  cells = maxAlignmentCells,
+) {
+  const budget = { remaining: cells };
   const before = textLines(previous);
   const after = textLines(next);
   const matches = matchingItems(before, after, budget);
@@ -305,8 +309,12 @@ export type DiffRow =
   | { kind: "changed"; before: Block; after: Block; spans: Span[] }
   | { kind: "added" | "removed"; block: Block };
 
-export function diffMarkdown(previous: string, next: string) {
-  const budget = { remaining: maxAlignmentCells };
+export function diffMarkdown(
+  previous: string,
+  next: string,
+  cells = maxAlignmentCells,
+) {
+  const budget = { remaining: cells };
   const before = blocks(previous);
   const after = blocks(next);
   const matches = matchingItems(

@@ -12,10 +12,10 @@
       "add": "Add",
       "adding": "Adding…",
       "cancel": "Cancel",
-      "namespace": "Which namespace should this tool work in?",
-      "chooseNamespace": "Choose a namespace",
+      "namespace": "Where should this tool work?",
+      "chooseNamespace": "Choose where it works",
       "review": "Review permissions",
-      "changeNamespace": "Change organization",
+      "changeNamespace": "Change",
       "verified": "{tool}, verified",
       "unverifiedName": "{tool} · unverified",
       "startedIt": "Only continue if you just started this yourself.",
@@ -106,7 +106,7 @@
     "closeTab": "You can close this tab.",
     "decisionFailed": "We couldn’t make that decision.",
     "tryAgain": "Try again.",
-    "chooseNamespace": "Choose a namespace."
+    "chooseNamespace": "Choose where it works."
   },
   "cliCode": {
     "refusal": "That code doesn't match a waiting sign-in, or it lapsed.",
@@ -141,6 +141,6 @@
     "closeThis": "You can close this.",
     "decisionFailed": "We couldn’t make that decision.",
     "tryAgain": "Try again.",
-    "chooseNamespace": "Choose a namespace."
+    "chooseNamespace": "Choose where it works."
   }
 }

@@ -4,6 +4,10 @@ export type { Capabilities } from "../api/discovery";
 export type { Bases, Slots } from "../host";
 export type * from "./auth";
 export { ossAuth } from "./auth";
+export {
+  languageVendorCodes,
+  type LanguageVendorCodes,
+} from "../language-options";
 export { check, type ConformanceCase } from "./conformance/cases";
 export { webAuthCases, type WebAuthHarness } from "./conformance/web-auth";
 export {
@@ -20,7 +24,7 @@ export {
   newIdempotencyKey,
   WebApiError,
 } from "./caller";
-export { getConfig, type Config } from "./config";
+export { checkConfig, getConfig, getHostConfig, type Config } from "./config";
 export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";
 export { announceDeleted, type DeletedNotice } from "./deleted-notice";

@@ -281,6 +281,13 @@ pub(crate) struct EffectiveClaim {
     pub grace_ends_at: Option<DateTime<Utc>>,
 }
 
+impl EffectiveClaim {
+    pub(super) fn grace_ended(self, now: i64) -> bool {
+        self.grace_ends_at
+            .is_some_and(|end| now >= end.timestamp_millis())
+    }
+}
+
 impl HoldEpisodes {
     pub fn new(intervals: Vec<Episode>) -> Self {
         Self::with_restarts(

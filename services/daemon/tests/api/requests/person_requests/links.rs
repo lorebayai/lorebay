@@ -4,6 +4,7 @@ use reqwest::header::HeaderMap;
 use reqwest::{Method, Response, StatusCode, header};
 use serde_json::{Value, json};
 
+use crate::accounts::database_accounts::{restart_on_database_accounts_with, sign_up_outsider};
 use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, authorize_for, call, create_password_session_for, create_password_session_ok,
@@ -11,7 +12,7 @@ use crate::helpers::{
     namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::space_members::helpers::pending_member_join;
-use crate::spaces::create_with_visibility;
+use crate::spaces::{create_with_visibility, seed_cross_ns_items};
 use crate::tasks::helpers::tasks_path;
 
 use super::helpers::*;
@@ -100,8 +101,138 @@ async fn get_link_hides_unreadable_request() {
     for caller in [&bob, &scout] {
         assert_answers_as_unknown(&server, caller, link).await;
     }
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let unknown = browser_link_answer(
+        &server,
+        &bob_browser,
+        "zzzzzzzz",
+        "?expect=r&offer_join=true",
+    )
+    .await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        browser_link_answer(&server, &bob_browser, link, "?expect=r&offer_join=true").await,
+        unknown
+    );
     let opened = list_page(&server, &alice, &link_path(link), &[]).await;
     assert_eq!(opened["id"], hidden["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_link_offers_join_for_each_record_link_into_open_space() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let (task, file, entry) = seed_cross_ns_items(&server, &alice).await;
+    let space = list_page(&server, &alice, &namespace_space_path("team"), &[]).await;
+    let req = submit_in(&server, &alice, "team", creation("Open request")).await;
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let unknown = browser_link_answer(&server, &bob, "zzzzzzzz", "").await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+
+    let web = req["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit_once("/r/")
+        .unwrap()
+        .0;
+    for (letter, record) in [("r", &req), ("t", &task), ("f", &file), ("k", &entry)] {
+        let tok = token(&record["short_link"]);
+        assert_eq!(
+            browser_link_answer(&server, &bob, tok, "").await,
+            unknown,
+            "{letter}"
+        );
+        assert_open_join_offer(&server, &bob, &space, web, (letter, tok)).await;
+    }
+    for (tok, query) in [
+        (token(&task["short_link"]), "?expect=r&offer_join=true"),
+        (token(&space["short_link"]), "?expect=t&offer_join=true"),
+        (token(&req["short_link"]), "?expect=s"),
+    ] {
+        assert_eq!(
+            browser_link_answer(&server, &bob, tok, query).await,
+            unknown,
+            "{query}"
+        );
+    }
+    server.stop().await;
+}
+
+async fn assert_open_join_offer(
+    server: &Server,
+    bob: &Value,
+    space: &Value,
+    web: &str,
+    (letter, tok): (&str, &str),
+) {
+    let query = format!("?expect={letter}&offer_join=true");
+    let path = format!("{}{query}", link_path(tok));
+    let offered = browser_request(server, bob, Method::GET, &path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(offered.status(), StatusCode::OK, "{letter}");
+    let body: Value = offered.json().await.unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "kind": "space",
+            "id": space["id"],
+            "short_link": format!("{web}/{letter}/{tok}"),
+            "address": format!("{web}/team/team"),
+            "namespace": space["namespace"],
+            "space": {
+                "id": space["id"],
+                "slug": "team",
+                "name": "Team",
+                "visibility": "open",
+            },
+            "join_offer": true,
+            "notice": null,
+        }),
+        "{letter}"
+    );
+}
+
+#[tokio::test]
+async fn get_link_hides_open_space_offer_from_agent_cli_and_removed_person() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let req = submit_in(&server, &alice, "team", creation("Open request")).await;
+    let tok = token(&req["short_link"]);
+    let bob_login = login(&server, "bob").await;
+    let bob_agent = authorize_for(&server, &bob_login, "Bob agent").await;
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let query = "?expect=r&offer_join=true";
+    assert_eq!(
+        link_answer_query(&server, &bob_agent, tok, query).await,
+        link_answer_query(&server, &bob_agent, "zzzzzzzz", query).await
+    );
+    assert_eq!(
+        link_answer_query(&server, &bob_login, tok, query).await,
+        link_answer_query(&server, &bob_login, "zzzzzzzz", query).await
+    );
+    let join = format!("{}/join", namespace_space_path("team"));
+    let joined = request(&server, &bob_login, Method::POST, &join, json!({})).await;
+    assert_eq!(joined.status(), StatusCode::OK);
+    let remove = format!("{}/members/bob", namespace_space_path("team"));
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &remove,
+        json!({"confirm": true}),
+    )
+    .await;
+    let status = removed.status();
+    let text = removed.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(
+        browser_link_answer(&server, &bob_browser, tok, query).await,
+        browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
+    );
     server.stop().await;
 }
 
@@ -131,29 +262,118 @@ async fn get_link_hides_request_of_archived_space_from_its_agent() {
     server.stop().await;
 }
 
+async fn setup_agent_join_lead(server: &Server, alice: &Value) -> (String, String) {
+    create_space(server, alice, "Team").await;
+    let gate = request(
+        server,
+        alice,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"agent_ok":true}),
+    )
+    .await;
+    assert_eq!(gate.status(), StatusCode::OK);
+    let add_bob = format!("{}/members", namespace_space_path("team"));
+    let added = request(
+        server,
+        alice,
+        Method::POST,
+        &add_bob,
+        json!({"person":"bob","role":"admin"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    pending_member_join(server, alice, "Newcomer").await;
+    let rows = list(server, alice, &requests_path()).await;
+    let join = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["agent_join"].is_object())
+        .unwrap();
+    (
+        join["id"].as_str().unwrap().to_owned(),
+        token(&join["short_link"]).to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn get_link_hides_approved_agent_join_from_removed_lead() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let (req_id, tok) = setup_agent_join_lead(&server, &alice).await;
+    let bob_login = login(&server, "bob").await;
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let approve = format!("{}/requests/{req_id}/approve", namespace_space_path("team"));
+    let approved = browser_request(&server, &bob_browser, Method::POST, &approve)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status(), StatusCode::OK);
+    let remove = format!("{}/members/bob", namespace_space_path("team"));
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &remove,
+        json!({"confirm":true}),
+    )
+    .await;
+    let status = removed.status();
+    let text = removed.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let renamed = request(
+        &server,
+        &alice,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"name":"Renamed","slug":"renamed"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_answers_as_unknown(&server, &bob_login, &tok).await;
+    let query = "?expect=r&offer_join=true";
+    assert_eq!(
+        browser_link_answer(&server, &bob_browser, &tok, query).await,
+        browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
+    );
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn get_link_hides_request_of_another_org() {
     let server = two_people_with_personal_spaces().await;
     let alice = create_password_session_ok(&server, DEVICE_A).await;
-    let spaces = "/v1/namespaces/alice/spaces";
+    let directory = server.stop_gracefully().await;
+    let server = restart_on_database_accounts_with(directory, &["alice"], |config| {
+        config["release"]["personal_spaces"] = json!(true);
+    })
+    .await;
+    let spaces = "/v1/namespaces/team/spaces";
     let created =
-        browser_request(&server, &alice, Method::POST, spaces).json(&json!({"name":"Own"}));
+        browser_request(&server, &alice, Method::POST, spaces).json(&json!({"name":"OpenOrg"}));
     body(created.send().await.unwrap(), StatusCode::CREATED).await;
-    let propose = format!("{spaces}/own/knowledge/propose");
+    let propose = format!("{spaces}/openorg/knowledge/propose");
     let proposed =
         browser_request(&server, &alice, Method::POST, &propose).json(&batch(creation("Hidden")));
     let hidden = body(proposed.send().await.unwrap(), StatusCode::CREATED).await;
     let link = token(&hidden["short_link"]);
-    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
-    let own = "/v1/namespaces/bob";
-    let namespace = browser_request(&server, &bob, Method::GET, own).send();
+    let ren = sign_up_outsider(&server).await;
+    let own = "/v1/namespaces/ren";
+    let namespace = browser_request(&server, &ren, Method::GET, own).send();
     assert_eq!(namespace.await.unwrap().status(), StatusCode::OK);
-    let unknown = format!("{own}/links/zzzzzzzz");
-    let unknown = browser_request(&server, &bob, Method::GET, &unknown).send();
-    let unknown = answer(unknown.await.unwrap()).await;
+    let unknown = format!("{own}/links/zzzzzzzz?expect=r&offer_join=true");
+    let unknown = answer(
+        browser_request(&server, &ren, Method::GET, &unknown)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(unknown.0, StatusCode::NOT_FOUND);
-    let foreign = format!("{own}/links/{link}");
-    let foreign = browser_request(&server, &bob, Method::GET, &foreign).send();
+    let foreign = format!("{own}/links/{link}?expect=r&offer_join=true");
+    let foreign = browser_request(&server, &ren, Method::GET, &foreign).send();
     assert_eq!(answer(foreign.await.unwrap()).await, unknown);
     let opened = browser_request(&server, &alice, Method::GET, &link_path(link)).send();
     let opened = opened.await.unwrap();
@@ -175,7 +395,33 @@ async fn link_answer(
     caller: &Value,
     token: &str,
 ) -> (StatusCode, HeaderMap, String) {
-    answer(request(server, caller, Method::GET, &link_path(token), Value::Null).await).await
+    link_answer_query(server, caller, token, "").await
+}
+
+async fn link_answer_query(
+    server: &Server,
+    caller: &Value,
+    token: &str,
+    query: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let path = format!("{}{query}", link_path(token));
+    answer(request(server, caller, Method::GET, &path, Value::Null).await).await
+}
+
+async fn browser_link_answer(
+    server: &Server,
+    session: &Value,
+    token: &str,
+    query: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let path = format!("{}{query}", link_path(token));
+    answer(
+        browser_request(server, session, Method::GET, &path)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await
 }
 
 /// The status, the headers but `date`, and the body of a response.

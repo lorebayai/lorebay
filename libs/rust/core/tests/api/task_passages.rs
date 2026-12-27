@@ -7,9 +7,10 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, FileStreams, HistoryPageInput,
     LibraryState, NewAgentFile, NewAgentFileStore, NewCheckpoint, NotePassageInput, OpenNoteInput,
-    ResultSection, StoreReport, TaskEnding, TaskFinishInput, TaskInclude, TaskResultDraft,
-    TaskResultInput, WriteOperation, add_checkpoint, finish_task, read_task, read_task_history,
-    read_task_results, report_agent_file, resolve_result_passages, start_agent_file_store,
+    ResultSection, StoreReport, TaskChanges, TaskEnding, TaskFinishInput, TaskInclude, TaskRead,
+    TaskResultDraft, TaskResultInput, WriteOperation, add_checkpoint, change_task, claim_task,
+    finish_task, read_checkpoint, read_task, read_task_history, read_task_results,
+    renew_task_claim, report_agent_file, resolve_result_passages, start_agent_file_store,
 };
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, StorageError, Upload,
@@ -336,6 +337,124 @@ async fn upload_content(fixture: &Fixture, task: &CreatedTask, content: &[u8]) -
     .await
     .unwrap();
     file
+}
+
+#[tokio::test]
+async fn task_writes_apply_read_filter() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        for space_filter in [false, true] {
+            let task = f.task("Filtered responses").await;
+            let file = upload_markdown(f, &task).await;
+            let denied = filtered_state(f, &file, space_filter).await;
+            let result = quote_result(&file.key, &["b".into()], Some(2));
+            let changes = TaskChanges::builder().result(Some(result.clone())).build();
+            let changed = denied
+                .run_write(async |w| change_task(w, &f.agent, target(&task), changes).await)
+                .await
+                .unwrap();
+            assert_filtered_read(&changed.read);
+            let claimed = denied
+                .run_write(async |w| claim_task(w, &f.agent, target(&task)).await)
+                .await
+                .unwrap();
+            assert_filtered_read(&claimed);
+            let renewed = denied
+                .run_write(async |w| renew_task_claim(w, &f.agent, target(&task)).await)
+                .await
+                .unwrap();
+            assert_filtered_read(&renewed.task);
+            let finish = TaskFinishInput::builder()
+                .result(result)
+                .ending(TaskEnding::Done)
+                .build();
+            let finished = denied
+                .run_write(async |w| finish_task(w, &f.agent, target(&task), finish).await)
+                .await
+                .unwrap();
+            assert_filtered_read(&finished.read);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoints_apply_read_filter() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let task = f.task("Filtered checkpoints").await;
+        let file = upload_markdown(f, &task).await;
+        let denied = filtered_state(f, &file, false).await;
+        let result = quote_result(&file.key, &["b".into()], Some(2));
+        let mut ids = Vec::new();
+        for result in [None, Some(result)] {
+            let checkpoint = NewCheckpoint {
+                spend: None,
+                headline: "Evidence".to_owned().try_into().unwrap(),
+                body: None,
+                steps: None,
+                result,
+            };
+            let added = denied
+                .run_write(async |w| add_checkpoint(w, &f.agent, target(&task), checkpoint).await)
+                .await
+                .unwrap();
+            assert!(
+                added
+                    .lacks
+                    .iter()
+                    .any(|lack| lack.section == ResultSection::Deliverables)
+            );
+            if let Some(snapshot) = &added.checkpoint.result {
+                assert!(snapshot.result.deliverables.is_empty());
+                assert!(snapshot.result.open[0].passage.is_none());
+            }
+            ids.push(added.checkpoint.id);
+        }
+        for id in ids {
+            let replay = read_checkpoint(&denied, &f.agent, task.task_id.expose(), &id)
+                .await
+                .unwrap();
+            assert!(
+                replay
+                    .lacks
+                    .iter()
+                    .any(|lack| lack.section == ResultSection::Deliverables)
+            );
+            if let Some(snapshot) = replay.checkpoint.result {
+                assert!(snapshot.result.deliverables.is_empty());
+                assert!(snapshot.result.open[0].passage.is_none());
+            }
+        }
+    })
+    .await;
+}
+
+async fn filtered_state(f: &Fixture, file: &AgentFileStore, space_filter: bool) -> LibraryState {
+    let target = if space_filter {
+        helpers::space_uuid(&f.state, &f.person, SPACE)
+            .await
+            .to_string()
+    } else {
+        file.file_id.clone()
+    };
+    f.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_file",
+            target,
+            agent_only: false,
+        })),
+        ..Gates::default()
+    })
+}
+
+#[expect(clippy::unwrap_used, reason = "write replies carry their saved result")]
+fn assert_filtered_read(read: &TaskRead) {
+    assert!(read.files.is_empty());
+    let result = read.task.result.as_ref().unwrap();
+    assert!(result.deliverables.is_empty());
+    assert!(result.empty_sections.contains(&ResultSection::Deliverables));
+    assert!(result.open[0].passage.is_none());
 }
 
 #[tokio::test]

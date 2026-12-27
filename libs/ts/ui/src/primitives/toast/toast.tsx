@@ -55,6 +55,8 @@ function getServerPhoneWidth() {
   return false;
 }
 
+export const LongToastDuration = createContext(10_000);
+
 export function createToaster<Content = ReactNode>(
   options?: Parameters<typeof createUiToaster>[0],
 ) {

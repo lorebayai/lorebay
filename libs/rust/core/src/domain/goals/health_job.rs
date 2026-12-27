@@ -6,7 +6,6 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use sea_orm::{IntoActiveModel, Set};
-use serde_json::json;
 use uuid::Uuid;
 
 use super::health;
@@ -14,7 +13,6 @@ use super::pursuit::latest_row;
 use crate::domain::space_state::open_job_space;
 use crate::domain::tenants::lock_live_job_tenant;
 use crate::entity::space_goal;
-use crate::operation::object_refs;
 use crate::repository::GoalRepository;
 use crate::{LibraryState, Write, WriteOperation};
 
@@ -124,16 +122,7 @@ async fn refresh_health(
         .update(active)
         .await?;
     if row.health != derived.health() {
-        write.record_metadata(
-            WriteOperation::ChangeGoalHealth,
-            &row.tenant_id.to_string(),
-            vec![object_refs("goal", row.id, Some(row.space_id))],
-            [
-                ("from".into(), json!(row.health)),
-                ("to".into(), json!(derived.health())),
-            ]
-            .into(),
-        );
+        health::record_change(write, WriteOperation::ChangeGoalHealth, &row, &derived);
     } else {
         write.finish_without_record();
     }
