@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
-use lorebay_http::{OutcomeResponse, feature_unsupported};
+use lorebay_http::{OutcomeResponse, check_idempotency_headers, feature_unsupported};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Secret, Surface};
 use serde::Deserialize;
@@ -23,6 +23,9 @@ pub(crate) struct ConfirmEmailChangeRequest {
 
 #[utoipa::path(
     post, path = "/v1/me/email-changes/confirm", operation_id = "confirm_email_change", security(()),
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "UUIDv7 checked for format without recording an outcome"),
+    ),
     request_body = ConfirmEmailChangeRequest,
     responses(
         (status = 200, body = OutcomeResponse),
@@ -30,6 +33,7 @@ pub(crate) struct ConfirmEmailChangeRequest {
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
@@ -49,6 +53,10 @@ pub(crate) async fn confirm(
     {
         return Err(feature_unsupported("email_change").into());
     }
+    check_idempotency_headers(
+        request.headers(),
+        state.library.settings().core.write_replay,
+    )?;
     let input: ConfirmEmailChangeRequest = read_json(request, &state).await?;
     email_change_confirm::confirm(&state, &input.code).await?;
     Ok((no_store_headers(), Json(OutcomeResponse::done())).into_response())
