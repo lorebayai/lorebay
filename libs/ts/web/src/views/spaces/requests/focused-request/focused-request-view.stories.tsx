@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState, type ComponentProps } from "react";
+import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 import {
   focusedCrewSpace,
@@ -524,67 +524,4 @@ export const SpacelessDrawerPhone: Story = {
     phone: true,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
-};
-
-function WithdrawnTypedAnswerStory(
-  args: ComponentProps<typeof InteractiveFocusedRequest>,
-) {
-  const [withdrawn, setWithdrawn] = useState(false);
-  return (
-    <>
-      {!withdrawn && (
-        <button
-          type="button"
-          onClick={() => {
-            setWithdrawn(true);
-          }}
-        >
-          Withdraw request
-        </button>
-      )}
-      <InteractiveFocusedRequest
-        {...args}
-        notice={withdrawn ? focusedWithdrawnNotice : undefined}
-        allowedVerbs={withdrawn ? [] : ["Answered"]}
-      />
-    </>
-  );
-}
-
-export const WithdrawnWithTypedAnswer: Story = {
-  name: "Standalone request page · withdrawn with typed answer",
-  render: (args) => <WithdrawnTypedAnswerStory {...args} />,
-  args: {
-    variant: "page",
-    phone: false,
-    request: focusedStandaloneQuestion,
-    actor: focusedHarbor.actor,
-    space: focusedCrewSpace,
-    provenance: focusedHarbor.provenance,
-    back: { href: focusedCrewSpace.href, label: "Back to Crew launch" },
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(
-      await canvas.findByRole("button", { name: /Write my own answer/i }),
-    );
-    await userEvent.type(
-      await canvas.findByRole("textbox"),
-      focusedRecoverySample.unsentText,
-    );
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Withdraw request" }),
-    );
-    await expect(await canvas.findByText("Request withdrawn")).toBeVisible();
-    await expect(
-      await canvas.findByText("Not sent from this page"),
-    ).toBeVisible();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
-    await expect(
-      canvas.queryByRole("button", { name: "Send answer" }),
-    ).toBeNull();
-  },
 };

@@ -27,7 +27,6 @@ import { requestTargetHref } from "../request-target";
 import type { RequestReviewDecisions } from "./request-review";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
-import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -91,8 +90,6 @@ export function RequestDetail({
   initialWriteAnswer,
   written,
   onWrite,
-  answerSent,
-  sentAnswerText,
   notice,
   management,
   actionOverride,
@@ -137,10 +134,6 @@ export function RequestDetail({
   /** A half-written answer to start the box with. */
   written?: string;
   onWrite?: (text: string) => void;
-  /** True once this view's own answer write or option pick was accepted. */
-  answerSent?: boolean;
-  /** The trimmed text accepted by this view; keeps newer edits if set. */
-  sentAnswerText?: string;
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
@@ -180,13 +173,8 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const [declineDraft, setDeclineDraft] = useState(emptyReason);
-  const trimmedDraft = draft.trim();
-  const sent = Boolean(
-    answerSent &&
-    (sentAnswerText === undefined || sentAnswerText === trimmedDraft),
-  );
-  // Clear only once this page's own answer landed; a held pick can still be undone.
-  if (draft && !held && !writesClosed && sent) setDraft("");
+  // A recorded answer ends the draft; a held pick can still be undone.
+  if (draft && outcome && !held && !writesClosed) setDraft("");
   if (declineDraft.text && outcome && !writesClosed)
     setDeclineDraft(emptyReason);
   const keptAnswer = Boolean(
@@ -196,23 +184,6 @@ export function RequestDetail({
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
-  const boxShown =
-    waiting &&
-    !actionOverride &&
-    !stepUp &&
-    request.kind === "Question" &&
-    !request.optionOnly &&
-    isDecisionAllowed("Answered");
-  const boxHiddenByOverride = waiting && Boolean(actionOverride);
-  const unsent =
-    !boxShown &&
-    !boxHiddenByOverride &&
-    !keptAnswer &&
-    !held &&
-    !sent &&
-    trimmedDraft
-      ? draft
-      : "";
   const holdMove = useContext(HoldMove);
   const hasDraft =
     draft !== "" &&
@@ -221,10 +192,7 @@ export function RequestDetail({
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
   const keepingDraft =
-    hasDraft ||
-    keptAnswer ||
-    (approval && Boolean(declineDraft.text)) ||
-    unsent !== "";
+    hasDraft || keptAnswer || (approval && Boolean(declineDraft.text));
   useEffect(
     () => (keepingDraft ? holdMove() : undefined),
     [keepingDraft, holdMove],
@@ -550,7 +518,6 @@ export function RequestDetail({
           {isolateValues(request.why)}
         </p>
       )}
-      {unsent && <UnsentWords words={unsent} phone={phone} />}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
       {request.approval && (
         <>

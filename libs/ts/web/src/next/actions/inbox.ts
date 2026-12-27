@@ -51,7 +51,6 @@ import {
   inboxCursor,
   inboxFilters,
   readAuthorizedSpace,
-  readFocusedInboxRequest,
   readFocusedRequest,
   readInbox,
   readInboxTarget,
@@ -307,17 +306,15 @@ async function targetNavigation(
     space && permissions.has("read_content")
       ? await readAuthorizedSpace(scope.namespaceId, space)
       : null;
-  const spaceSlug = readable?.slug ?? space?.slug;
-  const scopedMode =
-    space && spaceSlug
-      ? host.restrictedTo?.({
-          namespace: { ...namespace, permissions },
-          capabilities: (await readDiscovery()).capabilities,
-          surfaces: released,
-          space: { id: space.id, slug: spaceSlug },
-          locale: await getLocale(),
-        })
-      : undefined;
+  const scopedMode = space
+    ? host.restrictedTo?.({
+        namespace: { ...namespace, permissions },
+        capabilities: (await readDiscovery()).capabilities,
+        surfaces: released,
+        space,
+        locale: await getLocale(),
+      })
+    : undefined;
   const entries = (mode: ReturnType<NavMode> | undefined) =>
     visibleModeEntries(mode, readPageRoutes());
   const namespaceEntries = entries(access.mode);
@@ -451,14 +448,11 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const canRead =
       !input.request.space ||
       access.namespace.permissions.includes("read_content");
-    const focused = await readFocusedInboxRequest(
+    const row = await readFocusedRequest(
       scope.namespaceId,
       input.request,
       canRead,
     );
-    if (focused.kind === "closed")
-      return { kind: "closed_request" as const, row: focused.row };
-    const { row } = focused;
     const navigation = canRead
       ? await targetNavigation(scope, access, row.space)
       : undefined;

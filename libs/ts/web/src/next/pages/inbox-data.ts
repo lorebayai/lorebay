@@ -12,8 +12,6 @@ import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge } from "../../api/objects";
 import {
-  getInboxFocusNamespaceRequest,
-  getInboxFocusRequest,
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
   getInboxRequest,
@@ -354,7 +352,7 @@ export async function readOlderInbox(
 
 export const requestAddress = z.object({
   id: z.uuidv7(),
-  space: z.object({ id: z.uuidv7(), slug: filter.optional() }).nullable(),
+  space: z.object({ id: z.uuidv7(), slug: filter }).nullable(),
 });
 export type InboxRequestAddress = z.output<typeof requestAddress>;
 
@@ -381,65 +379,24 @@ export async function readLinkedRequest(
   });
 }
 
-async function fetchInboxRequest<
-  T extends { id: string; space: { id: string } | null },
->(
-  subject: InboxRequestAddress,
-  run: (input: {
-    namespace: string;
-    space?: string;
-    request: string;
-    inbox?: true;
-  }) => Promise<T>,
-  namespace: string,
-  includeTitle: boolean,
-) {
-  const { id: request, space } = subject;
-  const inbox = includeTitle ? true : undefined;
-  const row = await run({
-    namespace,
-    ...(space ? { space: space.id } : {}),
-    request,
-    inbox,
-  });
-  if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
-    invalidProjection();
-  return row;
-}
-
 export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
   includeTitle = true,
 ) {
-  return fetchInboxRequest(
-    subject,
-    ({ space, ...rest }) =>
-      space
-        ? call(getInboxRequest, { ...rest, space })
-        : call(getInboxNamespaceRequest, rest),
-    namespace,
-    includeTitle,
-  );
-}
-
-export async function readFocusedInboxRequest(
-  namespace: string,
-  subject: InboxRequestAddress,
-  includeTitle = true,
-) {
-  const row = await fetchInboxRequest(
-    subject,
-    ({ space, ...rest }) =>
-      space
-        ? call(getInboxFocusRequest, { ...rest, space })
-        : call(getInboxFocusNamespaceRequest, rest),
-    namespace,
-    includeTitle,
-  );
-  if (row.state === "withdrawn" || row.state === "stale")
-    return { kind: "closed" as const, row };
-  return { kind: "detail" as const, row: getInboxRequest.answer.parse(row) };
+  const { id: request, space } = subject;
+  const inbox = includeTitle ? true : undefined;
+  const row = space
+    ? await call(getInboxRequest, {
+        namespace,
+        space: space.id,
+        request,
+        inbox,
+      })
+    : await call(getInboxNamespaceRequest, { namespace, request, inbox });
+  if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
+    invalidProjection();
+  return row;
 }
 
 export async function readAuthorizedSpace(

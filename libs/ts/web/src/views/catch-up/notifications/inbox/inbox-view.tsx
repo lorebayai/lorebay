@@ -370,9 +370,7 @@ function InboxContent(projection: InboxViewProps) {
     Readonly<Record<string, readonly string[]>>
   >({});
   // Half-written answers outlive the record, which Back closes.
-  const [written, setWritten] = useState<Readonly<Record<string, string>>>(
-    () => projection.initialWritten ?? {},
-  );
+  const [written, setWritten] = useState<Readonly<Record<string, string>>>({});
   const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
   const queueList = useRef<HTMLDivElement>(null);
   const allList = useRef<HTMLDivElement>(null);
@@ -448,37 +446,16 @@ function InboxContent(projection: InboxViewProps) {
       window.removeEventListener("beforeunload", ask);
     };
   }, [holdDraft]);
-  const [seenCleared, setSeenCleared] = useState<
-    Readonly<Record<string, number>>
-  >({});
-  // Clear a draft only once this page's own answer landed; a held pick can still be undone.
-  const spent = Object.keys(written).filter((id) => {
-    const draft = written[id];
-    if (!draft || heldPicks[id]) return false;
-    const sent = projection.answerSent?.[id];
-    return Boolean(
-      sent && (sent.text === undefined || sent.text === draft.trim()),
-    );
-  });
-  const clearedEntries = projection.clearedDrafts
-    ? Object.entries(projection.clearedDrafts).filter(
-        ([id, token]) => (seenCleared[id] ?? 0) < token,
-      )
-    : [];
-  if (clearedEntries.length)
-    setSeenCleared((prior) => ({
-      ...prior,
-      ...Object.fromEntries(clearedEntries),
-    }));
-  const clearedIds = clearedEntries
-    .map(([id]) => id)
-    .filter((id) => id in written);
-  if (spent.length || clearedIds.length) {
-    const drop = new Set([...spent, ...clearedIds]);
+  // A recorded answer ends its draft, so a reversed one opens empty.
+  const spent = Object.keys(written).filter(
+    (id) => written[id] && outcomes[id] && !heldPicks[id],
+  );
+  if (spent.length)
     setWritten((prior) =>
-      Object.fromEntries(Object.entries(prior).filter(([id]) => !drop.has(id))),
+      Object.fromEntries(
+        Object.entries(prior).filter(([id]) => !spent.includes(id)),
+      ),
     );
-  }
   const orgActor: KindActor | undefined =
     projection.org ??
     (projection.frame && {
@@ -639,10 +616,6 @@ function InboxContent(projection: InboxViewProps) {
     (view.selected?.section === "all") === (tab === "all")
       ? view.selected?.id
       : undefined;
-  const pinned =
-    view.pendingSelection?.id === selectedId
-      ? view.pendingSelection
-      : undefined;
   const focused =
     view.focusedActivity?.id === selectedId ? view.focusedActivity : undefined;
   const selectedRow =
@@ -693,7 +666,6 @@ function InboxContent(projection: InboxViewProps) {
   const vanished =
     open &&
     selectedId &&
-    !pinned &&
     !(tab === "all"
       ? keptActivity
       : (selectedRow ?? picked ?? keptRequest ?? focused?.request))
@@ -701,12 +673,8 @@ function InboxContent(projection: InboxViewProps) {
       : undefined;
   const current = tab === "all" ? activeAll?.request : queueRecord;
   const activity = tab === "all" ? activeAll : picked;
-  const currentId = activity?.id ?? current?.id ?? pinned?.id;
-  const paneKey = pinned
-    ? `pinned:${pinned.id}`
-    : view.editor?.id === currentId
-      ? view.editor?.key
-      : currentId;
+  const currentId = activity?.id ?? current?.id;
+  const paneKey = view.editor?.id === currentId ? view.editor?.key : currentId;
   const panePlacement = phone ? "phone" : allTab ? tab : "without-tabs";
   const phonePane =
     phone && open && !vanished && !showEffects && !closingEffects;
@@ -849,28 +817,11 @@ function InboxContent(projection: InboxViewProps) {
     };
   }, [vanished]);
 
-  function dropIfClosed(id: string | undefined) {
-    if (!recordVisible || !id || !written[id] || heldPicks[id]) return;
-    const closedRow =
-      Boolean(view.unavailable?.[id]) ||
-      (Boolean(outcomes[id]) && !view.answerSent?.[id]);
-    if (!closedRow) return;
-    setWritten((prior) =>
-      id in prior
-        ? Object.fromEntries(
-            Object.entries(prior).filter(([entry]) => entry !== id),
-          )
-        : prior,
-    );
-    view.onDraft?.(id, "");
-  }
-
   function pick(
     id: string,
     section: InboxSelection["section"],
     keyboard: boolean,
   ) {
-    if (currentId && currentId !== id) dropIfClosed(currentId);
     view.onSelect({ id, section });
     setOpen(true);
     if (keyboard) {
@@ -1117,7 +1068,6 @@ function InboxContent(projection: InboxViewProps) {
     const newIndex = listStep(index, key, rowNavigation.length);
     target ??= rowNavigation[newIndex];
     if (!target) return false;
-    if (currentId && currentId !== target.id) dropIfClosed(currentId);
     setCues(new Set());
     view.onSelect(target);
     focusRow(target.id);
@@ -1135,7 +1085,6 @@ function InboxContent(projection: InboxViewProps) {
   }, [registerInboxKey, view.frame]);
 
   function closePane(id: string) {
-    dropIfClosed(id);
     setOpen(false);
     focusRow(id);
   }
@@ -1169,87 +1118,64 @@ function InboxContent(projection: InboxViewProps) {
       ? activity
       : undefined);
 
-  const content = pinned ? (
-    pinned.state === "loading" ? (
-      <LoadingPane />
-    ) : (
-      <>
-        {pinned.detail && (
-          <Notice tone="danger" role="alert">
-            {pinned.detail}
-          </Notice>
-        )}
-        {pinned.onRetry && (
-          <Button size="sm" onClick={pinned.onRetry}>
-            {t("web.catchUp.inbox.tryAgain")}
-          </Button>
-        )}
-      </>
-    )
-  ) : (
-    (current || activity) && (
-      <InboxRecord
-        key={paneKey}
-        view={{
-          ...view,
-          initiallyManage: initialRecord ? view.initiallyManage : undefined,
-          initiallyMenu: initialRecord ? view.initiallyMenu : undefined,
-          initialDecisionForm: initialRecord
-            ? view.initialDecisionForm
-            : undefined,
-          initialKnowledgeDecline: initialRecord
-            ? view.initialKnowledgeDecline
-            : undefined,
-          initialWriteAnswer: initialRecord
-            ? view.initialWriteAnswer
-            : undefined,
-        }}
-        request={current}
-        activity={activity}
-        foldChild={foldChild}
-        onFoldChildChange={(id) => {
-          if (id && paneKey) {
-            const selection: FoldSelection = {
-              parentKey: paneKey,
-              placement: panePlacement,
-              id,
-            };
-            foldFocus.current = { pane: selection, selection };
-            setFoldSelection(selection);
-          } else if (activeFold) {
-            foldFocus.current = { pane: activeFold };
-            setFoldSelection((previous) =>
-              previous === activeFold ? undefined : previous,
-            );
-          }
-        }}
-        answerScope={phone ? detail : answerScope}
-        focusPane={focusPane}
-        written={written}
-        onWrite={(id, text) => {
-          if (text.trim() && !open) setOpen(true);
-          setWritten((prior) => ({ ...prior, [id]: text }));
-          view.onDraft?.(id, text);
-        }}
-        viewed={viewed}
-        onView={(id, changes) => {
-          setViewed((prior) => {
-            const merged = [...new Set([...(prior[id] ?? []), ...changes])];
-            return merged.length === prior[id]?.length
-              ? prior
-              : { ...prior, [id]: merged };
-          });
-        }}
-        undo={undo}
-        takeBack={takeBack}
-        readChange={readChange}
-        busy={busy}
-        next={next}
-        decide={decide}
-        showEffects={viewEffects}
-        writeManagement={writeManagement}
-      />
-    )
+  const content = (current || activity) && (
+    <InboxRecord
+      key={paneKey}
+      view={{
+        ...view,
+        initiallyManage: initialRecord ? view.initiallyManage : undefined,
+        initiallyMenu: initialRecord ? view.initiallyMenu : undefined,
+        initialDecisionForm: initialRecord
+          ? view.initialDecisionForm
+          : undefined,
+        initialKnowledgeDecline: initialRecord
+          ? view.initialKnowledgeDecline
+          : undefined,
+        initialWriteAnswer: initialRecord ? view.initialWriteAnswer : undefined,
+      }}
+      request={current}
+      activity={activity}
+      foldChild={foldChild}
+      onFoldChildChange={(id) => {
+        if (id && paneKey) {
+          const selection: FoldSelection = {
+            parentKey: paneKey,
+            placement: panePlacement,
+            id,
+          };
+          foldFocus.current = { pane: selection, selection };
+          setFoldSelection(selection);
+        } else if (activeFold) {
+          foldFocus.current = { pane: activeFold };
+          setFoldSelection((previous) =>
+            previous === activeFold ? undefined : previous,
+          );
+        }
+      }}
+      answerScope={phone ? detail : answerScope}
+      focusPane={focusPane}
+      written={written}
+      onWrite={(id, text) => {
+        setWritten((prior) => ({ ...prior, [id]: text }));
+      }}
+      viewed={viewed}
+      onView={(id, changes) => {
+        setViewed((prior) => {
+          const merged = [...new Set([...(prior[id] ?? []), ...changes])];
+          return merged.length === prior[id]?.length
+            ? prior
+            : { ...prior, [id]: merged };
+        });
+      }}
+      undo={undo}
+      takeBack={takeBack}
+      readChange={readChange}
+      busy={busy}
+      next={next}
+      decide={decide}
+      showEffects={viewEffects}
+      writeManagement={writeManagement}
+    />
   );
   const problem = listError ? (
     <PageListState
@@ -1344,7 +1270,7 @@ function InboxContent(projection: InboxViewProps) {
       status={view.destinationStatus}
       initialFocus={paneFocus}
       title={
-        pinned || tab === "all" || !queueRecord
+        tab === "all" || !queueRecord
           ? t("web.catchUp.inbox.activityDetails")
           : picked
             ? t("web.catchUp.inbox.resolvedKind", {
@@ -1523,7 +1449,6 @@ function InboxContent(projection: InboxViewProps) {
           }
           onChange={(value) => {
             if (value !== "waiting" && value !== "all") return;
-            dropIfClosed(currentId);
             setOpen(false);
             view.onTabChange(value);
           }}
@@ -1671,7 +1596,6 @@ function InboxContent(projection: InboxViewProps) {
                 ) : (
                   <>
                     {!allRows.length &&
-                      !pinned &&
                       (hasFilters ? (
                         <NoListMatches
                           onClear={() => {
@@ -1684,7 +1608,7 @@ function InboxContent(projection: InboxViewProps) {
                           line={t("web.catchUp.inbox.nothingHereLine")}
                         />
                       ))}
-                    {(allRows.length > 0 || activeAll || older || pinned) && (
+                    {(allRows.length > 0 || activeAll || older) && (
                       <div
                         ref={answerScope}
                         className={css.split}
@@ -1764,7 +1688,6 @@ function InboxContent(projection: InboxViewProps) {
         cancelLabel={t("web.catchUp.inbox.keepWriting")}
         tone="danger"
         onConfirm={async () => {
-          for (const id of Object.keys(written)) view.onDraft?.(id, "");
           setDiscardOpen(false);
           setWritten({});
           await leaveBackStep();

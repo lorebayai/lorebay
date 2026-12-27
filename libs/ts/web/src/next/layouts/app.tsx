@@ -32,6 +32,7 @@ import {
   requireViewer,
 } from "../../server/session";
 import { slotContext } from "../../slots";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import {
   clearDeletedNoticeAction,
   saveSingleKeyShortcutsAction,
@@ -39,7 +40,6 @@ import {
 } from "../actions/shell";
 import NotFoundPage from "../not-found";
 import { withAreas } from "../messages";
-import { PageFailure } from "../pages/page-failure";
 import FrameRoute from "./frame-route";
 import { MovedAddress } from "./moved-address";
 
@@ -87,7 +87,18 @@ async function AppLayout({
   if ("outside" in result) return children;
   if ("scopeDenied" in result) return <NotFoundPage />;
   if ("detail" in result)
-    return <PageFailure outside="standalone" detail={result.detail} />;
+    return (
+      <AddressStateView
+        state="error"
+        outside="standalone"
+        detail={result.detail}
+        retryHref={
+          address === "/"
+            ? webAddress(host.bases, address).href
+            : new URL(address, host.bases.web).href
+        }
+      />
+    );
 
   const { frame, namespace, reader, moved, deleted } = result;
   const { id, slug, kind, permissions } = namespace;

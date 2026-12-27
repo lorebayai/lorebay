@@ -155,9 +155,6 @@ interface InboxContentProps {
   remoteOutcome?: string;
   errors?: Readonly<Record<string, string | undefined>>;
   unavailable?: Readonly<Record<string, Receipt | undefined>>;
-  answerSent?: Readonly<Record<string, { text?: string } | undefined>>;
-  initialWritten?: Readonly<Record<string, string>>;
-  onDraft?: (id: string, text: string) => void;
   receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
   notes?: Readonly<Record<string, string | undefined>>;
   takenBack?: string;
@@ -170,13 +167,6 @@ interface InboxContentProps {
     >
   >;
   focusRetry?: { id: string; run: () => void; detail?: string };
-  pendingSelection?: {
-    id: string;
-    state: "loading" | "error";
-    detail?: string;
-    onRetry?: () => void;
-  };
-  clearedDrafts?: Readonly<Record<string, number>>;
   writeRetries?: readonly InboxWriteRetry[];
   /** Why the list on screen is an earlier read. */
   readError?: string;

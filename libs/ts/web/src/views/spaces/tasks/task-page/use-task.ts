@@ -59,7 +59,6 @@ import {
   type LiveTaskResultBinding,
   type QuestionBinding,
 } from "./model";
-import { listUnsentAnswers } from "./unsent-drafts";
 import type {
   CanceledContent,
   DeliveredContent,
@@ -333,16 +332,6 @@ export interface TaskPageViewProps extends SceneNavigation {
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
-  answerDrafts?: Readonly<Record<string, string>>;
-  answerTitles?: Readonly<Record<string, string>>;
-  onAnswerDraftChange?: (
-    requestId: string,
-    text: string,
-    title?: string,
-    sentText?: string,
-  ) => void;
-  onAnswerSent?: (requestId: string, text?: string) => void;
-  sentAnswerIds?: ReadonlySet<string>;
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
@@ -522,10 +511,6 @@ export function useTask(
       }
     >
   >({});
-  const [ownSentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const sentAnswerIds = props.sentAnswerIds ?? ownSentAnswerIds;
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
@@ -916,53 +901,28 @@ export function useTask(
         ]),
       ),
     );
-  const answerDraftMap: Record<string, string> = {
-    ...(props.answerDrafts ?? {}),
-  };
-  const answerTitleMap: Record<string, string> = {
-    ...(props.answerTitles ?? {}),
-  };
-  for (const [id, draft] of Object.entries(requestDrafts)) {
-    if (draft.kind === "answer") {
-      answerDraftMap[id] = draft.text;
-      answerTitleMap[id] = draft.title;
-    }
-  }
-  const unsentAnswers = listUnsentAnswers({
-    drafts: answerDraftMap,
-    titles: answerTitleMap,
-    activeIds: new Set(openAnswerIds),
-    heldId: held ? answerRecord?.id : undefined,
-    sentIds: sentAnswerIds,
-  });
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
       draft.text &&
       draft.wasReadOnly &&
-      !sentAnswerIds.has(id) &&
       !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
         ? [{ id, ...draft }]
         : [],
   );
-  function discardRequestDraft(requestId: string, sentText?: string) {
-    setRequestDrafts((current) => {
-      if (!(requestId in current)) return current;
-      if (
-        sentText !== undefined &&
-        current[requestId]?.text.trim() !== sentText
-      )
-        return current;
-      return Object.fromEntries(
-        Object.entries(current).filter(([id]) => id !== requestId),
-      );
-    });
+  function discardRequestDraft(requestId: string) {
+    setRequestDrafts((current) =>
+      requestId in current
+        ? Object.fromEntries(
+            Object.entries(current).filter(([id]) => id !== requestId),
+          )
+        : current,
+    );
   }
   const holdMove = useContext(HoldMove);
   const hasDraft =
-    unsentAnswers.length > 0 ||
     readOnlyRequestDrafts.length > 0 ||
     (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
-    openAnswerIds.some((id) => Boolean(answerDraftMap[id]));
+    openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const supplementVerdicts =
     canDecideResult &&
@@ -1395,20 +1355,17 @@ export function useTask(
     requestPending,
     answerDraft:
       decisionAsk?.kind === "answer"
-        ? (requestDrafts[decisionAsk.id]?.text ??
-          props.answerDrafts?.[decisionAsk.id])
+        ? requestDrafts[decisionAsk.id]?.text
         : undefined,
     approvalDraft:
       ask?.kind === "approval" && requestDrafts[ask.id]?.version === ask.version
         ? requestDrafts[ask.id]?.text
         : undefined,
-    unsentAnswers,
     readOnlyRequestDrafts,
     discardRequestDraft,
     setRequestDraft(ask: Ask, text: string) {
       const { id, kind, title, version, approval } = ask;
       if (kind !== "answer" && kind !== "approval") return;
-      if (kind === "answer") props.onAnswerDraftChange?.(id, text, title);
       setRequestDrafts((current) =>
         current[id]?.text === text && current[id].version === version
           ? current
@@ -1590,11 +1547,7 @@ export function useTask(
         t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         "text" in input
           ? () => {
-              const sentText = input.text.trim();
-              setSentAnswerIds((current) => new Set(current).add(ask.id));
-              discardRequestDraft(ask.id, sentText);
-              props.onAnswerDraftChange?.(ask.id, "", undefined, sentText);
-              props.onAnswerSent?.(ask.id, sentText);
+              discardRequestDraft(ask.id);
             }
           : undefined,
       );

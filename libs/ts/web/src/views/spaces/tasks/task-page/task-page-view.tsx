@@ -23,7 +23,6 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
-import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -710,13 +709,6 @@ function TaskPage({
       </article>
     );
   }
-  const unsentAnswers = view.unsentAnswers.length > 0 && (
-    <>
-      {view.unsentAnswers.map(({ id, title, words }) => (
-        <UnsentWords key={id} title={title} words={words} phone={phone} />
-      ))}
-    </>
-  );
   if (panel) {
     const panelReview =
       resultPage &&
@@ -740,7 +732,7 @@ function TaskPage({
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
-        <ReadOnlyRequestDrafts view={view} approvalsOnly />
+        <ReadOnlyRequestDrafts view={view} />
         {!view.historyRequest &&
           view.stale &&
           !view.verdictDialog &&
@@ -762,7 +754,6 @@ function TaskPage({
             </Button>
           )}
         <TaskBody view={view} compact />
-        {unsentAnswers}
         {!view.historyRequest && (
           <>
             <NoReviewerCard view={view} />
@@ -785,7 +776,7 @@ function TaskPage({
       <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
-      <ReadOnlyRequestDrafts view={view} approvalsOnly />
+      <ReadOnlyRequestDrafts view={view} />
       {view.stale &&
         !view.verdictDialog &&
         !view.reviewOpen &&
@@ -819,7 +810,6 @@ function TaskPage({
         />
       )}
       <div className={css.main}>
-        {unsentAnswers}
         <TaskBody view={view} compact={view.layout === "panel"} />
       </div>
       {phone ? (

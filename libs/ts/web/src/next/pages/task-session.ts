@@ -948,11 +948,6 @@ export function useTaskDecision(
   onDone: () => void,
   timeZone = "UTC",
   reader?: string,
-  optionEvents?: {
-    onHeld?: (requestId: string) => void;
-    onUndone?: (requestId: string) => void;
-    onFinalized?: (requestId: string) => void;
-  },
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -1193,10 +1188,6 @@ export function useTaskDecision(
               : undefined,
         },
       }));
-      if (optionId !== undefined) {
-        if (isHeld) optionEvents?.onHeld?.(ask.id);
-        else optionEvents?.onFinalized?.(ask.id);
-      }
       onDone();
       return { ok: true };
     } catch {
@@ -1253,7 +1244,6 @@ export function useTaskDecision(
             )
           : current,
       );
-      optionEvents?.onUndone?.(ask.id);
       onDone();
       if (result.value.outcome === "partly_done") {
         return {
