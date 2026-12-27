@@ -8,6 +8,8 @@
 
 .back {
   justify-self: start;
+  /* The ghost button's inset would set "Checks" off the column's edge. */
+  margin-inline-start: calc(-1 * var(--space-sm) - var(--space-border));
 }
 
 .heading {

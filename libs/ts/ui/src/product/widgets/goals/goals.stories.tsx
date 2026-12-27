@@ -128,7 +128,7 @@ function PhoneGoals({ arabic = false }: { arabic?: boolean }) {
             state: goal.state,
             passed: goal.passed,
             total: goal.total,
-            due: "due" in goal ? goal.due : undefined,
+            due: "due" in goal ? `${goal.due}, 2026` : undefined,
             reason: arabic
               ? rightToLeft.quotes[index % rightToLeft.quotes.length]
               : "reason" in goal
