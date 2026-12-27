@@ -1,15 +1,17 @@
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use futures_util::{FutureExt, poll};
 use lorebay_core::{
-    Allowance, CallContext, CallTarget, CallerPolicy, HeldJoin, HostRequestKind, Refusal,
-    RefusalKind,
+    Allowance, CallContext, CallOperation, CallTarget, CallerPolicy, HeldJoin, HostRequestKind,
+    Refusal, RefusalKind,
 };
 use lorebay_messages::message;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::auth_boundary::mounted_body;
@@ -28,6 +30,12 @@ const SPACES: &str = "/api/v1/namespaces/team/spaces";
 pub(super) struct JoinPolicy {
     pub(super) holds: AtomicBool,
     refuses: AtomicBool,
+    arrivals: Mutex<Option<ArrivalGate>>,
+}
+
+struct ArrivalGate {
+    arrived: oneshot::Sender<()>,
+    resume: oneshot::Receiver<()>,
 }
 
 impl CallerPolicy for JoinPolicy {
@@ -44,6 +52,15 @@ impl CallerPolicy for JoinPolicy {
         _transaction: &'a sea_orm::DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        if call.operation == CallOperation::Read("list_arrivals")
+            && let Some(gate) = self.arrivals.lock().unwrap().take()
+        {
+            return Box::pin(async move {
+                let _ = gate.arrived.send(());
+                gate.resume.await?;
+                Ok(Allowance::Allowed)
+            });
+        }
         let join = matches!(call.target, CallTarget::AgentJoin { .. });
         let allowance = if join && self.refuses.load(Ordering::SeqCst) {
             Allowance::Refused(
@@ -235,10 +252,67 @@ async fn finish_task_keeps_codex_offer_on_the_original_live_sign_in() {
     let task = start_codex_job(public, &first, &space, "Check the launch dates").await;
 
     oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
-    let result = finish_codex_task(public, &first, &task).await;
+    let result = finish_codex_task(public, &first, &task, None).await;
     assert!(
         result["structuredContent"]["plugin_suggestion"].is_object(),
         "{result}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_delivers_codex_offer_while_next_writer_is_held() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.capacity.database_connections = Some(1);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let policy = Arc::new(JoinPolicy::default());
+    let (send_database, database) = oneshot::channel();
+    let builder = users_file_builder(fixture.config.clone())
+        .caller_policy(policy.clone())
+        .on_accounts(move |state| {
+            Box::pin(async move {
+                let _ = send_database.send(state.database);
+                Ok(())
+            })
+        });
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let database = database.await.unwrap();
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let space = join_codex_space(public, &tool, &prompt).await;
+    let task = start_codex_job(public, &tool, &space, "Check the launch dates").await;
+
+    let (arrived, waiting) = oneshot::channel();
+    let (resume, released) = oneshot::channel();
+    *policy.arrivals.lock().unwrap() = Some(ArrivalGate {
+        arrived,
+        resume: released,
+    });
+    let mut response = pin!(finish_codex_task(public, &tool, &task, Some("final-chat")));
+    tokio::select! {
+        result = &mut response => panic!("The task answered before reaching arrivals: {result}"),
+        result = waiting => result.unwrap(),
+    }
+    let mut next_writer = pin!(database.begin_write());
+    assert!(poll!(next_writer.as_mut()).is_pending());
+    resume.send(()).unwrap();
+    let held = next_writer.await.unwrap();
+    let answer = response.await;
+    held.rollback().await.unwrap();
+    assert!(
+        answer["structuredContent"]["session_start"].is_object(),
+        "{answer}"
+    );
+    assert!(
+        answer["structuredContent"]["plugin_suggestion"].is_object(),
+        "{answer}"
     );
 
     serving.abort();
@@ -312,7 +386,7 @@ async fn codex_join_prompt(internal: SocketAddr, alice: &str) -> Value {
 
 async fn finish_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {
     let task = start_codex_job(public, tool, space, title).await;
-    finish_codex_task(public, tool, &task).await
+    finish_codex_task(public, tool, &task, None).await
 }
 
 async fn start_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {
@@ -322,8 +396,16 @@ async fn start_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &
     started["result"]["structuredContent"]["task_id"].clone()
 }
 
-async fn finish_codex_task(public: SocketAddr, tool: &str, task: &Value) -> Value {
-    let done = json!({"task_id":task,"state":"done","result":{"headline":"Check complete."}});
+async fn finish_codex_task(
+    public: SocketAddr,
+    tool: &str,
+    task: &Value,
+    session: Option<&str>,
+) -> Value {
+    let mut done = json!({"task_id":task,"state":"done","result":{"headline":"Check complete."}});
+    if let Some(session) = session {
+        done["session_id"] = json!(session);
+    }
     let response = mcp_tool_call(public, tool, "finish_task", done).await;
     let response = mounted_body(&response, 200);
     assert_eq!(
