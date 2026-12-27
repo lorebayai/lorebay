@@ -36,19 +36,24 @@ function observeFooter(
   footer: HTMLElement,
   onStackChange: (stacked: boolean, focused: HTMLElement | null) => void,
 ) {
-  // Only confirmations: other dialogs rely on their own scroll areas and grid rows.
-  const confirmation = footer.closest('[role="alertdialog"]');
-  function markCrowded() {
-    const header = Array.from(confirmation?.children ?? []).find(
+  // A footer nested deeper belongs to a layout with its own scroll areas.
+  const dialog = footer.parentElement?.matches(
+    '[role="dialog"], [role="alertdialog"]',
+  )
+    ? footer.parentElement
+    : null;
+  function markCrowded(hasActions: boolean) {
+    const header = Array.from(dialog?.children ?? []).find(
       (child): child is HTMLElement =>
         child instanceof HTMLElement &&
         child.offsetHeight > 0 &&
         getComputedStyle(child).position !== "absolute",
     );
-    if (!header || header.contains(footer)) return;
-    confirmation?.toggleAttribute(
+    if (!header || header === footer) return;
+    dialog?.toggleAttribute(
       "data-crowded",
-      header.offsetHeight + footer.offsetHeight > window.innerHeight / 2,
+      hasActions &&
+        header.offsetHeight + footer.offsetHeight > window.innerHeight / 2,
     );
   }
 
@@ -73,7 +78,7 @@ function observeFooter(
     const column = getComputedStyle(footer).flexDirection === "column";
     footer.toggleAttribute("data-row", !column);
     const active = footer.ownerDocument.activeElement;
-    markCrowded();
+    markCrowded(actions.length > 0);
     onStackChange(
       column,
       active instanceof HTMLElement && footer.contains(active) ? active : null,
@@ -109,7 +114,7 @@ function observeFooter(
     content.disconnect();
     fonts.removeEventListener("loadingdone", scheduleMeasurement);
     window.removeEventListener("resize", scheduleMeasurement);
-    confirmation?.removeAttribute("data-crowded");
+    dialog?.removeAttribute("data-crowded");
   };
 }
 

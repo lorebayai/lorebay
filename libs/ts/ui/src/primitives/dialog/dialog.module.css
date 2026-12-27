@@ -521,14 +521,19 @@
   min-block-size: var(--space-2xl);
 }
 
-/* Long names can crowd a confirmation: nothing shrinks and it scrolls as one, over its layout. */
+/* Long labels or large text can crowd a dialog: nothing shrinks and it scrolls as one. */
 [data-crowded]:has(.footer) {
   overflow: auto !important;
 }
 
 /* A part left as a scroll area would keep a swipe from reaching the dialog. */
+[data-crowded]:has(.footer) * {
+  overscroll-behavior: auto !important;
+}
+
 [data-crowded]:has(.footer) > * {
   flex-basis: auto !important;
   flex-shrink: 0 !important;
+  max-block-size: none !important;
   overflow: visible !important;
 }

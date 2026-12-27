@@ -1994,7 +1994,10 @@ here.
   description 6px below the title and the buttons 16px below it. Opening
   by keyboard focuses the first control; the dialog itself never shows a
   focus ring. In a pair of actions the other choice is outlined. Stacked
-  actions are 48px tall below `breakpoint-sm` and in sheets.
+  actions are 48px tall below `breakpoint-sm` and in sheets. When the
+  title and one or two actions would take more than half the screen's
+  height, as long labels or large text can, nothing stays pinned and the
+  whole dialog scrolls. A goal decision keeps its own scrolling body.
   When a long form has a validation count needed to submit, keep it
   visible with the action as the form content scrolls. The divided 600px
   layout puts the close control on the title line, with rules below the
@@ -2025,9 +2028,7 @@ here.
   danger and action confirmations) fills the screen like FullScreenView, with
   stacked actions at the foot, main first. When confirmation requires typed
   text or a reason, the disabled confirm label says what's missing in
-  `on-surface-muted`. When a confirmation's title and actions would take
-  more than half the screen's height, as long names at large text can,
-  nothing stays pinned and the whole dialog scrolls.
+  `on-surface-muted`.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
