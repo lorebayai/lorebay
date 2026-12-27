@@ -110,8 +110,8 @@ impl TaskAccessError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TaskAction {
-    AddFile,
     Accept,
+    AddFile,
     AppendCheckpoint,
     Cancel,
     Change,
