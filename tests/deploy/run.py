@@ -902,8 +902,15 @@ class Suite:
             ),
             json.dumps(JOURNEY_SETTINGS),
         )
-        self.execute(name, "systemctl", "restart", "lorebay")
+        self.execute(
+            name,
+            "python3",
+            "-c",
+            "with open('/etc/lorebay/web.env', 'a') as f: f.write('WEB__FORMS__DECISION_PRESS_DELAY=0ms\\n')",
+        )
+        self.execute(name, "systemctl", "restart", "lorebay", "lorebay-web")
         self.ready()
+        self.sign_in_ready()
         self.clients(network, name)
         self.edge_checks()
         self.signed_in_checks()
@@ -1351,7 +1358,7 @@ class Suite:
                 {
                     "services": {
                         "lorebayd": app_override,
-                        "web": app_override,
+                        "web": app_override | {"environment": {"WEB__FORMS__DECISION_PRESS_DELAY": "0ms"}},
                         "nginx": {"labels": {LABEL: self.prefix}},
                     },
                     "networks": {"default": {"labels": {LABEL: self.prefix}}},
