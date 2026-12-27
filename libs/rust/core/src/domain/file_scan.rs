@@ -60,6 +60,7 @@ pub enum Place {
 #[derive(Clone, Debug)]
 pub enum Reason {
     Encrypted,
+    NotPdf,
     NotUtf8,
     OfficeUnreadable,
     TextLayerUnreadable,
@@ -116,6 +117,7 @@ impl Verdict {
             Self::CannotScan(reason) => {
                 let why = match reason {
                     Reason::Encrypted => "encrypted",
+                    Reason::NotPdf => "not_pdf",
                     Reason::NotUtf8 => "not_utf8",
                     Reason::OfficeUnreadable => "office",
                     Reason::TextLayerUnreadable => "text_layer",
@@ -591,7 +593,10 @@ fn scan_pdf(bytes: &[u8], files: &FileSettings) -> ScanOutcome {
 fn pdf_pages(bytes: &[u8], files: &FileSettings) -> Result<Vec<PdfPage>, Verdict> {
     let mut document = load_pdf(bytes, files.scanned_pdf_size)?;
     let pages = document.get_pages();
-    if pages.is_empty() || pages.len() > files.scanned_pdf_pages {
+    if pages.is_empty() {
+        return Err(Verdict::CannotScan(Reason::NotPdf));
+    }
+    if pages.len() > files.scanned_pdf_pages {
         return Err(Verdict::CannotScan(Reason::TextLayerUnreadable));
     }
     let raw_pages = extract_raw_pages(&document, &pages, files.scanned_pdf_size)?;
@@ -610,7 +615,7 @@ fn load_pdf(bytes: &[u8], text_limit: usize) -> Result<Document, Verdict> {
     ) {
         Ok(document) => document,
         Err(Error::Decryption(_)) => return Err(Verdict::CannotScan(Reason::Encrypted)),
-        Err(_) => return Err(Verdict::CannotScan(Reason::TextLayerUnreadable)),
+        Err(_) => return Err(Verdict::CannotScan(Reason::NotPdf)),
     };
     if document.is_encrypted() {
         return Err(Verdict::CannotScan(Reason::Encrypted));
@@ -1095,7 +1100,7 @@ mod tests {
                 "broken.pdf",
                 b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n38\n%%EOF\n",
                 "file.scan_unfinished",
-                "text layer",
+                "as a PDF",
             ),
             (
                 "file.pdf",
@@ -1129,6 +1134,7 @@ mod tests {
             assert_eq!(error.code(), *code);
             assert!(error.to_string().contains(place), "{error}");
             assert!(!error.to_string().contains("secret12"));
+            assert!(!error.to_string().contains("store it again"), "{error}");
         }
         assert_eq!(classify_file_kind("deploy/.env.production"), "code");
     }

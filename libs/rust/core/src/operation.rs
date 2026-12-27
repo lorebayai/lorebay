@@ -591,6 +591,9 @@ impl Default for DecisionPages {
 pub struct LibrarySettings {
     #[builder(default = Vec::new())]
     pub preview_kinds: Vec<PreviewKind>,
+    /// Whether the Host's notifier offers Transactional email for relay copies.
+    #[builder(default = false)]
+    pub relay_copy_email: bool,
     /// The origin the renderer sidecar reads files from.
     #[builder(default = None)]
     pub render_source_url: Option<Url>,

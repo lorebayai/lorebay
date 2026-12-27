@@ -1130,6 +1130,79 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
 }
 
 #[test]
+fn relayed_goal_proposal_decisions_name_approval_and_decline() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut context = context(&directory_names())?;
+    for (operation, noun) in [("approve_goal", "approval"), ("decline_goal", "decline")] {
+        context.decision = Some(Box::new(
+            DecisionFacts::builder()
+                .agent_id(Some(HARBOR))
+                .decider_id(Some(SAM))
+                .decision(Some(operation.into()))
+                .request_kind("goal_proposal")
+                .target_key(Some("G-1".into()))
+                .target_title(Some("Launch plan".into()))
+                .words(Some("Rework the launch plan".into()))
+                .space_id(Some(SPACE))
+                .decided_at(None)
+                .link(None)
+                .build(),
+        ));
+        let fields = Fields(BTreeMap::from([
+            ("tenant_id".into(), json!(TENANT)),
+            ("space_id".into(), json!(SPACE)),
+            ("agent_id".into(), json!(HARBOR)),
+        ]));
+        let rendered = registry
+            .render("decisions.recorded", &fields, &context)
+            .context("Relayed goal-proposal decision")?;
+        let subject = rendered.subject.english();
+        assert!(
+            subject.contains(&format!("recorded your {noun}")),
+            "{subject}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn erased_agent_keeps_relayed_update_with_reply_fallback_name() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut context = context(&directory_names())?;
+    context.names.remove(&HARBOR);
+    context.decision = Some(Box::new(
+        DecisionFacts::builder()
+            .agent_id(Some(HARBOR))
+            .decider_id(Some(SAM))
+            .decision(Some("answer_request".into()))
+            .request_kind("question")
+            .target_key(Some("T-59".into()))
+            .target_title(Some("Refunds batch 3".into()))
+            .words(Some("Refund $500".into()))
+            .space_id(Some(SPACE))
+            .decided_at(None)
+            .link(None)
+            .voided(true)
+            .build(),
+    ));
+    let fields = Fields(BTreeMap::from([
+        ("tenant_id".into(), json!(TENANT)),
+        ("space_id".into(), json!(SPACE)),
+        ("agent_id".into(), json!(HARBOR)),
+    ]));
+    let rendered = registry
+        .render("decisions.recorded", &fields, &context)
+        .context("Relayed update remains visible")?;
+    let subject = rendered.subject.english();
+    assert!(
+        subject.starts_with("Someone recorded your answer"),
+        "{subject}"
+    );
+    assert!(subject.ends_with(" (taken back)"), "{subject}");
+    Ok(())
+}
+
+#[test]
 fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names())?;
@@ -1241,6 +1314,11 @@ fn unreadable_required_cases() -> &'static [(
             &["tenant_id", "space_id", "agent_id"],
             &[],
         ),
+        (
+            "decisions.answered",
+            &["tenant_id", "space_id", "agent_id"],
+            &[],
+        ),
     ]
 }
 
@@ -1341,7 +1419,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     let mut fields = match key {
         "spaces.added" | "spaces.archived" | "spaces.removed" => ids(&["space_id"]),
         "goals.changed" => ids(&["space_id", "goal_id"]),
-        "decisions.recorded" => ids(&["space_id", "tenant_id", "agent_id"]),
+        "decisions.recorded" | "decisions.answered" => ids(&["space_id", "tenant_id", "agent_id"]),
         "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),

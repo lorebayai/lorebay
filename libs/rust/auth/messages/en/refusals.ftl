@@ -155,6 +155,8 @@ auth-validation-failed-delete-account-confirm = Type your confirmation value to 
 
 auth-validation-failed-appearance-language = Send one of these languages: { $tags }.
 auth-validation-failed-appearance-detection = Send the browser language only when choosing Automatic.
+
+auth-validation-failed-step-up-target = Send a request, or a goal with its space.
 sign-in-email-unconfirmed = Confirm your email first.
 
 step-change-email = Confirm changing your email address from the Lorebay CLI on { $device }? Code { $code }

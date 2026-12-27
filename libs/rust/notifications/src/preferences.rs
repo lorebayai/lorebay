@@ -49,7 +49,6 @@ pub fn always_sent(
     let (core, host): (Vec<_>, Vec<_>) = registry
         .types()
         .filter(|notice| notice.surface.is_none_or(&released))
-        .filter(|notice| notice.moments.values().any(|versions| !versions.is_empty()))
         .partition(|notice| core_types.iter().any(|core| core.key == notice.key));
     let transactional = capabilities.offers_email(EmailClass::Transactional);
     let relay = transactional
@@ -58,13 +57,18 @@ pub fn always_sent(
             .chain(&host)
             .any(|notice| notice.relay_copy.enabled() && notice.address.is_none());
 
-    let phrases_for = |notice| always_sent_phrases(notice, &capabilities.classes);
+    let phrases_for = |notice: &NotificationType| {
+        always_sent_phrases(notice, &capabilities.classes).collect::<Vec<_>>()
+    };
+    let has_moments =
+        |notice: &&NotificationType| notice.moments.values().any(|versions| !versions.is_empty());
     let mut seen = BTreeSet::new();
     let phrases: Vec<_> = core
         .into_iter()
+        .filter(has_moments)
         .flat_map(phrases_for)
         .chain(relay.then(|| RELAY_COPY_PHRASE.to_owned()))
-        .chain(host.into_iter().flat_map(phrases_for))
+        .chain(host.into_iter().filter(has_moments).flat_map(phrases_for))
         .filter(|phrase| {
             let key = match phrase.as_str() {
                 "Security" => SECURITY_PHRASE,

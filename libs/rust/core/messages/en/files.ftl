@@ -60,9 +60,10 @@ file-page-unread =
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
+        [not_pdf] Lorebay couldn't read { $file } as a PDF to check it for secrets; store a valid PDF or record a link.
         [not_utf8] { $file } isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link.
-        [text_layer] Lorebay couldn't read { $file }'s text layer to check it for secrets; store it again or record a link.
-       *[office] Lorebay couldn't read { $file }'s text to check it for secrets; store it again or record a link.
+        [office] Lorebay couldn't read { $file }'s text to check it for secrets; store it again or record a link.
+       *[text_layer] Lorebay couldn't read { $file }'s text layer to check it for secrets; record a link instead.
     }
     .title = Scan unfinished
 file-secret-found =

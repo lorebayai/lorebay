@@ -3,6 +3,12 @@
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  showRest,
+  useReadFirstVersion,
+} from "@lorebay/ui/read-first";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
@@ -28,6 +34,8 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from "react";
+import { resultPartReadKey } from "../../requests/read-first-keys";
+import { isResultSummaryPart, resultReadPartIds } from "./result-page";
 import {
   changeTags,
   declineResult,
@@ -64,6 +72,9 @@ export interface ReviewSheetBodyProps {
   authority?: string;
   hiddenText?: number;
   currentTaskKey?: string;
+  readKey?: string;
+  acceptBlocked?: boolean;
+  onShowRest?: () => void;
   checks?: ReviewChecks;
   checkDrafts?: readonly {
     key: string;
@@ -118,6 +129,9 @@ export function ReviewSheetBody({
   authority,
   hiddenText = 0,
   currentTaskKey,
+  readKey,
+  acceptBlocked: acceptBlockedProp,
+  onShowRest,
   checks,
   checkDrafts,
   onDiscardCheckDraft,
@@ -171,11 +185,15 @@ export function ReviewSheetBody({
     picked === "declined" &&
     Boolean(declineTag) &&
     (!duplicate || (Boolean(duplicateTrimmed) && duplicateIsOther));
+  useReadFirstVersion();
+  const acceptBlocked =
+    picked === "accepted" &&
+    (acceptBlockedProp ?? (readKey !== undefined && !isTextRead(readKey)));
   const canSubmit =
     !pending &&
     !readOnly &&
     !stale &&
-    ((picked === "accepted" && mayAccept) ||
+    ((picked === "accepted" && mayAccept && !acceptBlocked) ||
       (picked === "changes" && mayRequestChanges && Boolean(changeWords)) ||
       canDecline);
   const submitLabel =
@@ -200,7 +218,16 @@ export function ReviewSheetBody({
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!picked || !canSubmit) return;
+    if (!picked) return;
+    if (picked === "accepted" && (acceptBlockedProp || !isTextRead(readKey))) {
+      if (onShowRest) onShowRest();
+      else if (readKey) {
+        onCancel();
+        requestAnimationFrame(() => showRest(readKey));
+      }
+      return;
+    }
+    if (!canSubmit) return;
     const pointer =
       event.nativeEvent instanceof MouseEvent && event.nativeEvent.detail > 0;
     if (picked === "accepted") {
@@ -296,7 +323,20 @@ export function ReviewSheetBody({
             </Button>
           )}
           {picked && submitLabel && (
-            <Button
+            <ReadFirstButton
+              textKey={picked === "accepted" ? readKey : undefined}
+              needsRest={picked === "accepted" && acceptBlocked}
+              onShowRest={
+                picked === "accepted"
+                  ? (onShowRest ??
+                    (readKey
+                      ? () => {
+                          onCancel();
+                          requestAnimationFrame(() => showRest(readKey));
+                        }
+                      : undefined))
+                  : undefined
+              }
               type="submit"
               form={formId}
               variant={picked === "declined" ? "danger" : "primary"}
@@ -307,7 +347,7 @@ export function ReviewSheetBody({
               className={css.submit}
             >
               {submitLabel}
-            </Button>
+            </ReadFirstButton>
           )}
         </div>
         {blockedReason && (
@@ -612,6 +652,25 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     view.reviewDraft?.key === reviewKey
       ? view.reviewDraft
       : blankReviewDraft(reviewKey, view.verdictDialog);
+  const partIds = resultReadPartIds(view);
+  const unreadPart = partIds
+    .map((partId) => ({
+      partId,
+      key: resultPartReadKey(view.spaceId, view.scene.id, version, partId),
+    }))
+    .find(({ key }) => !isTextRead(key));
+  const revealUnread = () => {
+    view.closeVerdictDialog();
+    if (view.compareOpen) view.closeCompare();
+    if (!unreadPart) return;
+    if (view.version === version && unreadPart.partId) {
+      if (isResultSummaryPart(unreadPart.partId)) view.closeFilePreview();
+      else if (view.hasResultDocument(unreadPart.partId))
+        view.revealInReader(unreadPart.partId);
+      else view.openFilePreview(unreadPart.partId);
+    }
+    requestAnimationFrame(() => showRest(unreadPart.key));
+  };
   const body = (
     <ReviewSheetBody
       key={reviewKey}
@@ -625,6 +684,11 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       authority={view.acceptanceAuthority}
       hiddenText={hiddenTextCount(view)}
       currentTaskKey={view.scene.key}
+      readKey={unreadPart?.key}
+      acceptBlocked={
+        Boolean(unreadPart) || view.compareOpen || view.version !== version
+      }
+      onShowRest={revealUnread}
       checks={checks}
       checkDrafts={boundDrafts}
       onDiscardCheckDraft={(key) => {
