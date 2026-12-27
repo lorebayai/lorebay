@@ -1,13 +1,13 @@
 use lorebay_core::{
-    Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoal,
-    TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals, get_goal,
-    propose_goal, pursue_goal, read_person_request, read_task,
+    Caller, CreatedTask, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState,
+    ProposedGoal, TaskFlagKind, TaskState, approve_goal, claim_task, decline_goal,
+    deliver_ordinary_arrivals, get_goal, propose_goal, pursue_goal, read_person_request, read_task,
 };
 use serde_json::json;
 
 use super::pursuit::{at, disconnect};
 use super::{databases, member};
-use crate::helpers::{SPACE, title};
+use crate::helpers::{SPACE, target, title};
 
 fn input() -> ProposedGoal {
     serde_json::from_value(json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"})).unwrap()
@@ -357,4 +357,89 @@ async fn open_achievement(r: &super::confirming::RelayTeam, goal: &Goal) -> Stri
         .unwrap()
         .request
         .key
+}
+
+async fn claimed_proposal_work(
+    r: &super::confirming::RelayTeam,
+    goal: &Goal,
+    holder: &Caller,
+) -> CreatedTask {
+    let parent = super::tasks::start(
+        &r.state,
+        &r.quill,
+        SPACE,
+        "Prepare release",
+        Some(&goal.key),
+    )
+    .await;
+    let task = super::tasks::try_plan(
+        &r.state,
+        (&r.quill, SPACE),
+        parent.task_id.expose(),
+        "Ship it",
+        None,
+    )
+    .await
+    .unwrap();
+    r.state
+        .run_write(async |w| claim_task(w, holder, target(&task)).await)
+        .await
+        .unwrap();
+    task
+}
+
+#[tokio::test]
+async fn departure_cancels_claimed_work_with_current_proposal_reason() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release opens")],
+            (false, false),
+        )
+        .await;
+        for (decline, reason) in [
+            (false, "work_end.goal_returned_to_proposed"),
+            (true, "work_end.not_needed"),
+        ] {
+            let goal = propose(&r.state, &r.quill).await;
+            approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+                .await
+                .unwrap();
+            let holder = f
+                .agent_named(
+                    &r.sam,
+                    if decline {
+                        "Later holder"
+                    } else {
+                        "First holder"
+                    },
+                )
+                .await;
+            let task = claimed_proposal_work(&r, &goal, &holder).await;
+            let key = &goal.proposed.as_ref().unwrap().request.key;
+            let decision = relayed_decision(&r, key).await;
+            super::confirming::confirm_not_me(&r, key, decision).await;
+            if decline {
+                let input = GoalDecline {
+                    from_step_up_page: false,
+                    request: None,
+                    version: 2,
+                    reason: "Not now".into(),
+                    quote: None,
+                };
+                r.state
+                    .run_write(async |w| decline_goal(w, &r.sam, at(&goal.key), input).await)
+                    .await
+                    .unwrap();
+            }
+            disconnect(f, holder.agent().unwrap()).await;
+            let read = read_task(&r.state, &r.sam, SPACE, &task.key, None)
+                .await
+                .unwrap()
+                .task;
+            assert_eq!(read.state, TaskState::Canceled);
+            assert_eq!(read.state_reason_code.as_deref(), Some(reason));
+        }
+    })
+    .await;
 }

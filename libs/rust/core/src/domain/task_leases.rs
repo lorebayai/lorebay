@@ -1526,6 +1526,15 @@ pub(super) fn inactive_goal_reason(
     if goal.state == "achieved" {
         return Some(super::goals::goal_achieved_reason(&goal_key));
     }
+    if goal.state == "proposed" {
+        return Some(super::goals::goal_returned_reason(&goal_key));
+    }
+    if goal.state == "declined" {
+        return Some(StoredReason::coded(
+            "work_end.not_needed",
+            message!(messages, "work-end-not-needed"),
+        ));
+    }
     let dropper = goal
         .finished_by_person_id
         .and_then(|id| names.get(&id.to_string()))
