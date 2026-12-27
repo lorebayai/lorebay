@@ -95,6 +95,10 @@ impl TextInput {
             TextInputPart::Inferred { inferred } => json!({"inferred":inferred}),
         }).collect::<Vec<_>>()})
     }
+
+    pub(super) fn nonempty_marked(&self, caller: &Caller) -> Option<Value> {
+        (!self.joined().trim().is_empty()).then(|| self.marked(caller))
+    }
 }
 
 impl ProposedGoal {

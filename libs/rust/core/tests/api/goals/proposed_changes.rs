@@ -4,7 +4,7 @@ use lorebay_core::{
     NotMeRequestInput, PersonRequestError, PersonRequestStatus, PersonRequestTarget,
     ProposedGoalChange, SpaceRole, StepUpTarget, add_finding, approve_goal, change_goal,
     create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, not_me_request,
-    propose_goal_change, read_person_request, withdraw_person_request,
+    propose_goal_change, read_person_request, set_goal, withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -730,6 +730,28 @@ async fn not_me_reversing_change_keeps_removed_checks_and_valid_findings() {
         assert_eq!(checks[0]["state"], "passed", "{checks:?}");
         assert_eq!(checks[1]["state"], "not_checked", "{checks:?}");
         assert!(detail["words"]["proposals"][0]["effects"].as_array().unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn propose_change_rejects_empty_gate_wording_and_clears_empty_optional_fields() {
+    databases(async |f| {
+        f.space().await;
+        let mut initial = input();
+        initial.constraints = Some("Keep it simple".into());
+        initial.checks[0].evidence_needed = Some("Attach link".into());
+        f.state.run_write(async |w| set_goal(w, &f.person, SPACE, initial).await).await.unwrap();
+        let empty_gate = f.state.run_write(async |w| propose_goal_change(w, &f.agent, at("G-1"), change(1, json!({"gate":{"wording":{"parts":[{"quoted":""}]},"person":f.person.person_id()}}))).await).await.unwrap_err();
+        assert_eq!(empty_gate.problem().unwrap().code.code, "validation.failed");
+        let long = "x".repeat(2_001);
+        let long_gate = f.state.run_write(async |w| propose_goal_change(w, &f.agent, at("G-1"), change(1, json!({"gate":{"wording":{"parts":[{"quoted":long}]},"person":f.person.person_id()}}))).await).await.unwrap_err();
+        assert_eq!(long_gate.problem().unwrap().code.code, "validation.failed");
+        let cleared = propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD"},"constraints":{"parts":[{"quoted":""}]},"checks":[{"check":"C-1","evidence_needed":{"parts":[{"quoted":""}]}}]}))).await;
+        let ConfirmGoalOutcome::Done(saved) = approve(&f.state, &f.person, &request(&cleared), 1, None).await.unwrap() else { panic!("unexpected wait") };
+        assert!(saved.terms.constraints.is_none(), "{:?}", saved.terms.constraints);
+        assert!(saved.terms.checks[0].evidence_needed.is_none(), "{:?}", saved.terms.checks[0].evidence_needed);
+        assert!(saved.terms.budget.is_some());
     })
     .await;
 }

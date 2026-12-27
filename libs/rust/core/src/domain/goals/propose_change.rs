@@ -163,10 +163,12 @@ impl ProposedGoalChange {
             draft.terms.outcome = text.marked(caller);
         }
         if let Some(text) = &self.constraints {
-            draft.terms.constraints = text.as_ref().map(|t| t.marked(caller));
+            draft.terms.constraints = text.as_ref().and_then(|t| t.nonempty_marked(caller));
         }
-        if let Some(Some(budget)) = &self.budget {
-            draft.terms.budget_words = budget.words.as_ref().map(|t| t.marked(caller));
+        if let Some(Some(budget)) = &self.budget
+            && let Some(words) = &budget.words
+        {
+            draft.terms.budget_words = Some(words.marked(caller));
         }
         let added = draft
             .checks
@@ -190,7 +192,7 @@ impl ProposedGoalChange {
                     check.wording = text.marked(caller);
                 }
                 if let Some(text) = &change.evidence_needed {
-                    check.evidence_needed = text.as_ref().map(|t| t.marked(caller));
+                    check.evidence_needed = text.as_ref().and_then(|t| t.nonempty_marked(caller));
                 }
             }
         }
@@ -246,6 +248,8 @@ async fn proposed_draft(
     change_checks(write, (caller, space), row, &mut result, changes).await?;
     input.mark(caller, &mut result)?;
     if let Some(gate) = &input.gate {
+        let mut wording = gate.wording.joined();
+        clean(&mut wording, "gate.wording", super::input::TEXT_LIMIT)?;
         let person =
             deciding_person(write.transaction(), caller, space, Some(&gate.person)).await?;
         result
