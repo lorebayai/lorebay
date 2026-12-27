@@ -7,6 +7,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
   useTransition,
 } from "react";
@@ -222,9 +224,18 @@ export function FocusedRequestClient({
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [answerPending, setAnswerPending] = useState(false);
+  const [acceptedAnswer, setAcceptedAnswer] = useState<{
+    requestId: string;
+    text?: string;
+  }>();
   const [settled, setSettled] = useState<
     Readonly<Record<string, SettledProposal>>
   >({});
+  const latestModel = useRef(model);
+  useLayoutEffect(() => {
+    latestModel.current = model;
+  }, [model]);
 
   if (tracked !== model) {
     setTracked(model);
@@ -232,6 +243,7 @@ export function FocusedRequestClient({
       setError(undefined);
       setErrorCode(undefined);
       setFailedWrite(undefined);
+      setAcceptedAnswer(undefined);
       setSettled({});
     } else if (model?.status !== "pending") {
       setFailedWrite(undefined);
@@ -325,25 +337,32 @@ export function FocusedRequestClient({
     renderedOptimistic ?? holdOutcome(activeHold, currentModel.outcome);
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
+    const targetId = currentModel.id;
+    const isAnswer = intent.kind === "text" || intent.kind === "option";
     setBusy(true);
+    if (isAnswer) setAnswerPending(true);
     setError(undefined);
     setErrorCode(undefined);
     try {
       const result = await networkResult(() =>
         sendDecision(currentModel.writeTarget, intent, idempotencyKey),
       );
+      const stillPending =
+        latestModel.current?.id === targetId &&
+        latestModel.current.status === "pending";
 
       if (!result.ok) {
         if (result.code === "unavailable") {
-          setFailedWrite({
-            intent,
-            idempotencyKey,
-            error: {
-              messageKey: result.messageKey,
-              detail: result.detail,
-              fallback: "decision",
-            },
-          });
+          if (stillPending)
+            setFailedWrite({
+              intent,
+              idempotencyKey,
+              error: {
+                messageKey: result.messageKey,
+                detail: result.detail,
+                fallback: "decision",
+              },
+            });
           return;
         }
         setFailedWrite(undefined);
@@ -369,6 +388,7 @@ export function FocusedRequestClient({
         case "undo":
           setHold(undefined);
           setOptimisticOutcome(undefined);
+          setAcceptedAnswer(undefined);
           router.refresh();
           return;
         case "option": {
@@ -381,11 +401,16 @@ export function FocusedRequestClient({
             });
             return;
           }
+          setAcceptedAnswer({ requestId: targetId });
           setOptimisticOutcome({ verb: "Answered", answer: intent.label });
           router.refresh();
           return;
         }
         case "text":
+          setAcceptedAnswer({
+            requestId: targetId,
+            text: intent.text.trim(),
+          });
           setOptimisticOutcome({ verb: "Answered", answer: intent.text });
           router.refresh();
           return;
@@ -447,6 +472,7 @@ export function FocusedRequestClient({
       }
     } finally {
       setBusy(false);
+      if (isAnswer) setAnswerPending(false);
     }
   }
 
@@ -569,31 +595,32 @@ export function FocusedRequestClient({
         }
       : undefined;
 
-  const recovery = failedWrite ? (
-    <FocusedRequestRecovery
-      detail={showClientError(t, failedWrite.error) ?? requestUnavailable(t)}
-      unsentLabel={
-        failedWrite.intent.kind === "text"
-          ? t("web.requestPages.focused.unsentAnswer")
-          : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
-            ? t("web.requestPages.focused.unsentReason")
-            : undefined
-      }
-      unsentText={
-        failedWrite.intent.kind === "text"
-          ? failedWrite.intent.text
-          : failedWrite.intent.kind === "decline"
-            ? failedWrite.intent.reason
-            : undefined
-      }
-      busy={busy}
-      phone={phone}
-      onRetry={() => {
-        if (busy) return;
-        void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
-      }}
-    />
-  ) : undefined;
+  const recovery =
+    failedWrite && currentModel.status === "pending" ? (
+      <FocusedRequestRecovery
+        detail={showClientError(t, failedWrite.error) ?? requestUnavailable(t)}
+        unsentLabel={
+          failedWrite.intent.kind === "text"
+            ? t("web.requestPages.focused.unsentAnswer")
+            : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
+              ? t("web.requestPages.focused.unsentReason")
+              : undefined
+        }
+        unsentText={
+          failedWrite.intent.kind === "text"
+            ? failedWrite.intent.text
+            : failedWrite.intent.kind === "decline"
+              ? failedWrite.intent.reason
+              : undefined
+        }
+        busy={busy}
+        phone={phone}
+        onRetry={() => {
+          if (busy || latestModel.current?.status !== "pending") return;
+          void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
+        }}
+      />
+    ) : undefined;
 
   const renderedError = showClientError(t, error);
   const displayedError =
@@ -651,6 +678,13 @@ export function FocusedRequestClient({
         currentModel.allowedVerbs.includes(verb)
       }
       actionsSuspended={busy}
+      answerSent={acceptedAnswer?.requestId === currentModel.id}
+      sentAnswerText={
+        acceptedAnswer?.requestId === currentModel.id
+          ? acceptedAnswer.text
+          : undefined
+      }
+      answerPending={answerPending}
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
       error={displayedError}

@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingCard, type WaitingAction } from "@lorebay/ui/waiting-card";
 
 import { PageLink } from "../../views/spaces/outlines/task-live-view/panel-frame";
@@ -57,16 +58,20 @@ export function LiveRequest({
   variant,
   requestHref,
   closed,
+  extraUnsent,
   ...props
 }: Omit<TaskPageViewProps, keyof typeof unused> & {
   variant: "dock" | "card";
   requestHref?: string;
+  /** Unsent drafts from requests no longer shown on this card. */
+  extraUnsent?: readonly { id: string; words: string }[];
   /** Set once the open request stops waiting under the reader. */
   closed?: {
     id: string;
     title: string;
     asker: { name: string; bareName?: string };
     outcome?: string;
+    unsentWords?: string;
     close: () => void;
   };
 }) {
@@ -95,6 +100,9 @@ export function LiveRequest({
       subtitle: said,
       // The sheet shows no heading, so it says it here too.
       hint: variant === "dock" ? said : undefined,
+      detail: closed.unsentWords ? (
+        <UnsentWords words={closed.unsentWords} phone={variant === "dock"} />
+      ) : undefined,
       openLabel: t("web.tasks.taskPage.viewAction"),
       actions:
         variant === "dock" ? (
@@ -143,6 +151,9 @@ export function LiveRequest({
           }}
         />
       )}
+      {extraUnsent?.map(({ id, words }) => (
+        <UnsentWords key={id} words={words} phone={variant === "dock"} />
+      ))}
       {variant === "dock" ? (
         <WaitingDock
           view={view}

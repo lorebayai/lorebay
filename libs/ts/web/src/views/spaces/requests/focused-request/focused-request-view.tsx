@@ -49,6 +49,9 @@ export interface FocusedRequestViewProps {
   onDecision: (...details: Parameters<Decide>) => void;
   isDecisionAllowed: (verb: string) => boolean;
   actionsSuspended?: boolean;
+  answerSent?: boolean;
+  sentAnswerText?: string;
+  answerPending?: boolean;
   navigation: RouteNavigation;
   phone: boolean;
   offline?: boolean;
@@ -243,6 +246,9 @@ export function FocusedRequestView({
   onDecision,
   isDecisionAllowed,
   actionsSuspended = false,
+  answerSent,
+  sentAnswerText,
+  answerPending,
   navigation,
   phone,
   offline = false,
@@ -269,7 +275,7 @@ export function FocusedRequestView({
 
   const detail = (
     <RequestDetail
-      key={detailRequest.id}
+      key={detailRequest.recordId ?? detailRequest.id}
       request={detailRequest}
       shortcuts
       answerScope={answerScope}
@@ -284,6 +290,9 @@ export function FocusedRequestView({
       onDecision={onDecision}
       isDecisionAllowed={isDecisionAllowed}
       actionsSuspended={actionsSuspended}
+      answerSent={answerSent}
+      sentAnswerText={sentAnswerText}
+      answerPending={answerPending}
       navigation={navigation}
       viewed={viewed}
       onView={(changes) => {

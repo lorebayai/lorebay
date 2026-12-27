@@ -23,6 +23,7 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -705,6 +706,13 @@ function TaskPage({
       </article>
     );
   }
+  const unsentAnswers = view.unsentAnswers.length > 0 && (
+    <>
+      {view.unsentAnswers.map(({ id, words }) => (
+        <UnsentWords key={id} words={words} phone={phone} />
+      ))}
+    </>
+  );
   if (panel) {
     const panelReview =
       resultPage &&
@@ -749,6 +757,7 @@ function TaskPage({
             </Button>
           )}
         <TaskBody view={view} compact />
+        {unsentAnswers}
         {!view.historyRequest && (
           <>
             <NoReviewerCard view={view} />
@@ -804,6 +813,7 @@ function TaskPage({
         />
       )}
       <div className={css.main}>
+        {unsentAnswers}
         <TaskBody view={view} compact={view.layout === "panel"} />
       </div>
       {phone ? (

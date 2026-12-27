@@ -433,6 +433,7 @@ export function resolutionOutcome(
     answer,
     channel: channelWords(t, resolution),
     message: resolution.by ? undefined : resolution.outcome,
+    byReader: Boolean(reader) && by?.id === reader,
   };
 }
 

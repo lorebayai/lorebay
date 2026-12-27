@@ -327,6 +327,15 @@ export function TaskLiveClient({
   const own = answerable.filter(({ waits_on }) => waits_on?.id === reader);
   const [chosen, setChosen] = useState<string>();
   const [sheet, setSheet] = useState<string>();
+  const [answerDrafts, setAnswerDrafts] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const [draftRequests, setDraftRequests] = useState<
+    Readonly<Record<string, (typeof waits)[number]>>
+  >({});
+  const [sentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const selectedId =
     view.selection?.kind === "request" ? view.selection.id : undefined;
   // A screen narrowed to a phone keeps the request its panel had open.
@@ -337,15 +346,27 @@ export function TaskLiveClient({
     const next = waits.find(({ id }) => id === openId);
     if (next || held) setHeld(next);
   }
-  const current = held && waits.find(({ id }) => id === held.id);
+  const waitIds = new Set(waits.map(({ id }) => id));
+  const closedUnsent = index
+    ? Object.entries(answerDrafts)
+        .filter(
+          ([id, text]) =>
+            text.trim() !== "" && !waitIds.has(id) && !sentAnswerIds.has(id),
+        )
+        .map(([id, words]) => ({ id, words }))
+    : [];
+  const fallbackClosedRequest =
+    !held && closedUnsent[0] ? draftRequests[closedUnsent[0].id] : undefined;
+  const activeHeld = held ?? fallbackClosedRequest;
+  const current = activeHeld && waits.find(({ id }) => id === activeHeld.id);
   // An index being read again says nothing about what still waits.
-  const closed = held && index && !current;
+  const closed = activeHeld && index && !current;
   // Read oldest first, the newest rows may be in the open chapter only. A
   // withdrawn request has an outcome nobody answered.
   const settled = closed
     ? [...index.objects, ...(body?.objects ?? [])].flatMap((row) =>
         row.kind === "outcome" &&
-        row.record.id === held.id &&
+        row.record.id === activeHeld.id &&
         row.record.resolution
           ? [row.record]
           : [],
@@ -354,7 +375,7 @@ export function TaskLiveClient({
   const settledBy = settled && decided(settled, t);
   const request =
     current ??
-    held ??
+    activeHeld ??
     answerable.find(({ id }) => id === chosen) ??
     own[0] ??
     answerable[0];
@@ -517,15 +538,49 @@ export function TaskLiveClient({
     fileHref: links.file,
   });
   const close = () => {
+    if (closed && request) {
+      setAnswerDrafts((prior) =>
+        request.id in prior
+          ? Object.fromEntries(
+              Object.entries(prior).filter(([id]) => id !== request.id),
+            )
+          : prior,
+      );
+      setDraftRequests((prior) =>
+        request.id in prior
+          ? Object.fromEntries(
+              Object.entries(prior).filter(([id]) => id !== request.id),
+            )
+          : prior,
+      );
+    }
     setSheet(undefined);
     setView({ ...view, selection: undefined });
   };
+  const closedMatchesOwnAnswer = Boolean(
+    closed &&
+    request &&
+    settled?.resolution?.by?.id === reader &&
+    settled.resolution.decision === "answer_request" &&
+    settled.resolution.outcome.trim() ===
+      (answerDrafts[request.id] ?? "").trim(),
+  );
+  const closedUnsentWords =
+    closed &&
+    request &&
+    !sentAnswerIds.has(request.id) &&
+    !closedMatchesOwnAnswer &&
+    (answerDrafts[request.id] ?? "").trim()
+      ? answerDrafts[request.id]
+      : undefined;
+  const extraUnsent = closedUnsent.filter(({ id }) => id !== request?.id);
   const card = (variant: "dock" | "card") =>
     request && (
       <LiveRequest
         key={request.id}
         variant={variant}
         requestHref={links.request(request.key ?? "")}
+        extraUnsent={extraUnsent}
         closed={
           closed
             ? {
@@ -555,6 +610,7 @@ export function TaskLiveClient({
                     ].filter((part): part is string => Boolean(part)),
                     "dot",
                   ),
+                unsentWords: closedUnsentWords,
                 close,
               }
             : undefined
@@ -568,7 +624,10 @@ export function TaskLiveClient({
         taskHref={links.task}
         device={phone ? "phone" : "desktop"}
         availability={offline ? "read-only" : "ready"}
-        decisionOpen={sheet === request.id}
+        decisionOpen={
+          sheet === request.id ||
+          Boolean(fallbackClosedRequest && closedUnsentWords)
+        }
         onDecisionOpenChange={(next) => {
           setSheet(next ? request.id : undefined);
         }}
@@ -577,6 +636,23 @@ export function TaskLiveClient({
         }}
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
+        openRequestIds={canAct ? own.map(({ id }) => id) : []}
+        answerDrafts={answerDrafts}
+        onAnswerDraftChange={(id, text) => {
+          setAnswerDrafts((prior) =>
+            prior[id] === text ? prior : { ...prior, [id]: text },
+          );
+          if (text.trim()) {
+            const target = waits.find((entry) => entry.id === id);
+            if (target)
+              setDraftRequests((prior) =>
+                prior[id] === target ? prior : { ...prior, [id]: target },
+              );
+          }
+        }}
+        onAnswerSent={(id) => {
+          setSentAnswerIds((prior) => new Set(prior).add(id));
+        }}
         requestPager={
           position >= 0 && own.length > 1
             ? {

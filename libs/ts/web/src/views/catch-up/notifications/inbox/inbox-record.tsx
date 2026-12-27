@@ -676,6 +676,9 @@ export function InboxRecord({
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
         written={written[id]}
+        answerSent={Boolean(view.answerSent?.[id])}
+        sentAnswerText={view.answerSent?.[id]?.text}
+        answerPending={view.answerPending?.has(id)}
         onWrite={(text) => {
           onWrite(id, text);
         }}

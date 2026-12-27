@@ -446,10 +446,20 @@ function InboxContent(projection: InboxViewProps) {
       window.removeEventListener("beforeunload", ask);
     };
   }, [holdDraft]);
-  // A recorded answer ends its draft, so a reversed one opens empty.
-  const spent = Object.keys(written).filter(
-    (id) => written[id] && outcomes[id] && !heldPicks[id],
-  );
+  // Clear a draft only once the reader's own answer landed; a held pick can still be undone.
+  const spent = Object.keys(written).filter((id) => {
+    const draft = written[id];
+    if (!draft || heldPicks[id]) return false;
+    const sent = view.answerSent?.[id];
+    if (sent && (sent.text === undefined || sent.text === draft.trim()))
+      return true;
+    const outcome = outcomes[id];
+    return Boolean(
+      outcome?.byReader &&
+      outcome.verb === "Answered" &&
+      outcome.answer.trim() === draft.trim(),
+    );
+  });
   if (spent.length)
     setWritten((prior) =>
       Object.fromEntries(
@@ -817,11 +827,28 @@ function InboxContent(projection: InboxViewProps) {
     };
   }, [vanished]);
 
+  function dropIfClosed(id: string | undefined) {
+    if (!id || !written[id] || heldPicks[id] || view.answerPending?.has(id))
+      return;
+    const closedRow =
+      Boolean(view.unavailable?.[id]) ||
+      (Boolean(outcomes[id]) && !view.answerSent?.[id]);
+    if (!closedRow) return;
+    setWritten((prior) =>
+      id in prior
+        ? Object.fromEntries(
+            Object.entries(prior).filter(([entry]) => entry !== id),
+          )
+        : prior,
+    );
+  }
+
   function pick(
     id: string,
     section: InboxSelection["section"],
     keyboard: boolean,
   ) {
+    if (currentId && currentId !== id) dropIfClosed(currentId);
     view.onSelect({ id, section });
     setOpen(true);
     if (keyboard) {
@@ -1085,6 +1112,7 @@ function InboxContent(projection: InboxViewProps) {
   }, [registerInboxKey, view.frame]);
 
   function closePane(id: string) {
+    dropIfClosed(id);
     setOpen(false);
     focusRow(id);
   }
@@ -1157,6 +1185,7 @@ function InboxContent(projection: InboxViewProps) {
       written={written}
       onWrite={(id, text) => {
         setWritten((prior) => ({ ...prior, [id]: text }));
+        view.onDraft?.(id, text);
       }}
       viewed={viewed}
       onView={(id, changes) => {

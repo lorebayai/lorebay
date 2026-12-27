@@ -12,6 +12,8 @@ import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge } from "../../api/objects";
 import {
+  getInboxFocusNamespaceRequest,
+  getInboxFocusRequest,
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
   getInboxRequest,
@@ -397,6 +399,28 @@ export async function readFocusedRequest(
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
   return row;
+}
+
+export async function readFocusedInboxRequest(
+  namespace: string,
+  subject: InboxRequestAddress,
+  includeTitle = true,
+) {
+  const { id: request, space } = subject;
+  const inbox = includeTitle ? true : undefined;
+  const row = space
+    ? await call(getInboxFocusRequest, {
+        namespace,
+        space: space.id,
+        request,
+        inbox,
+      })
+    : await call(getInboxFocusNamespaceRequest, { namespace, request, inbox });
+  if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
+    invalidProjection();
+  if (row.state === "withdrawn" || row.state === "stale")
+    return { kind: "closed" as const, row };
+  return { kind: "detail" as const, row: getInboxRequest.answer.parse(row) };
 }
 
 export async function readAuthorizedSpace(

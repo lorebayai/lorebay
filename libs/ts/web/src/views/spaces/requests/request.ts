@@ -175,6 +175,8 @@ export type Outcome = {
   message?: string;
   /** `message` with its quoted values isolated, for drawing. */
   rich?: ReactNode;
+  /** True when the recorded decision's person ID matches the reader. */
+  byReader?: boolean;
 };
 
 export type HeldPick = { until: number };

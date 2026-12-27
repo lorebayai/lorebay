@@ -315,6 +315,15 @@ const resolved = row.extend({
   resolution: resolution.nullable(),
   decisions: z.tuple([]),
 });
+const closed = row.extend({
+  state: z.enum(["withdrawn", "stale"]),
+  resolution: z.null(),
+  decisions: z.tuple([]),
+  cause: z.string().nullable().optional(),
+  reason: z.string().nullable().optional(),
+  decided_at: time.nullable().optional(),
+  decided_by: z.string().nullable().optional(),
+});
 const requestRow = z.discriminatedUnion("state", [open, resolved]);
 
 /** Leaves out a row the Inbox can't read, so the rest of its list still loads. */
@@ -495,6 +504,20 @@ export const getInboxNamespaceRequest = {
   input: getInboxRequest.input.omit({ space: true }),
 } as const;
 
+export const getInboxFocusRequest = {
+  ...getInboxRequest,
+  answer: z.union([
+    getInboxRequest.answer,
+    closed.extend({ words: detailWords }),
+  ]),
+} as const;
+
+export const getInboxFocusNamespaceRequest = {
+  ...getInboxFocusRequest,
+  path: "/v1/namespaces/{namespace}/requests/{request}",
+  input: getInboxFocusRequest.input.omit({ space: true }),
+} as const;
+
 /** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
 export const getLinkedInboxRequest = {
   ...getInboxNamespaceRequest,
@@ -507,6 +530,9 @@ export const getLinkedInboxRequest = {
 } as const;
 
 export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
+export type InboxFocusRequestDetail = z.output<
+  typeof getInboxFocusRequest.answer
+>;
 
 export type InboxRequest = InboxRequestDetail;
 

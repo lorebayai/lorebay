@@ -113,6 +113,7 @@ import {
 } from "./inbox-projection";
 import { networkResult } from "./network-result";
 import { refreshErrorCodes } from "./request-decision";
+import { closedRequestNotice } from "./request-projection";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -532,6 +533,15 @@ export function InboxClient({
   const [failedWrites, setFailedWrites] = useState<
     { accepted: Accepted; detail: ClientText }[]
   >([]);
+  const [answerSent, setAnswerSent] = useState<
+    Readonly<Record<string, { text?: string }>>
+  >({});
+  const [answerPending, setAnswerPending] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [closedRequests, setClosedRequests] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const acceptedWrites = useRef(new Set<Accepted>());
   const [preview, setPreview] = useState<Preview>();
   const [goalConsent, setGoalConsent] = useState<GoalConsent>();
@@ -643,6 +653,17 @@ export function InboxClient({
         if (!active || generation !== focusSequence.current) return;
         if (result.ok) {
           setFocusError(undefined);
+          if (result.value.kind === "closed_request") {
+            const closedId = result.value.row.id;
+            setClosedRequests((before) =>
+              before.has(closedId) ? before : new Set(before).add(closedId),
+            );
+            setFailedWrites((before) =>
+              before.some((item) => item.accepted.row === closedId)
+                ? before.filter((item) => item.accepted.row !== closedId)
+                : before,
+            );
+          }
           setFocus({
             source: selected,
             detail: result.value,
@@ -1078,10 +1099,16 @@ export function InboxClient({
     setReceipt(undefined);
   }
 
+  const isAnswerWrite = (intent: InboxIntent) =>
+    intent.kind === "decision" && intent.operation === "answer_request";
+
   async function send(accepted: Accepted) {
     if (accepted.pending) return false;
+    if (closedRequests.has(accepted.row)) return false;
     accepted.pending = true;
     const { intent, key, row } = accepted;
+    if (isAnswerWrite(intent))
+      setAnswerPending((before) => new Set(before).add(row));
     clearRefusal(row);
     try {
       const response = await networkResult(
@@ -1154,6 +1181,13 @@ export function InboxClient({
       throw error;
     } finally {
       accepted.pending = false;
+      if (isAnswerWrite(intent))
+        setAnswerPending((before) => {
+          if (!before.has(row)) return before;
+          const next = new Set(before);
+          next.delete(row);
+          return next;
+        });
     }
   }
 
@@ -1479,6 +1513,13 @@ export function InboxClient({
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
       } else {
+        if (intent.operation === "answer_request")
+          setAnswerSent((before) => ({
+            ...before,
+            [subject.id]: {
+              text: details?.pickedOptionId ? undefined : answer.trim(),
+            },
+          }));
         const taskDecision =
           intent.operation === "accept_task" ||
           intent.operation === "return_task" ||
@@ -1544,7 +1585,7 @@ export function InboxClient({
   }
 
   function retryWrite(accepted: Accepted) {
-    if (sendingPreview) return;
+    if (sendingPreview || closedRequests.has(accepted.row)) return;
     setSendingPreview(true);
     void send(accepted).finally(() => {
       setSendingPreview(false);
@@ -1605,7 +1646,11 @@ export function InboxClient({
     undo: boolean,
   ) {
     const space =
-      detail?.kind === "request" ? detail.row.space : detail?.update.space;
+      detail?.kind === "request"
+        ? detail.row.space
+        : detail?.kind === "update"
+          ? detail.update.space
+          : undefined;
     if (
       !selected ||
       !scoped(subject, itemId(selected), space?.id) ||
@@ -1698,6 +1743,13 @@ export function InboxClient({
         Object.fromEntries(
           Object.entries(before).filter(([id]) => id !== subject.id),
         ),
+      );
+      setAnswerSent((before) =>
+        subject.id in before
+          ? Object.fromEntries(
+              Object.entries(before).filter(([id]) => id !== subject.id),
+            )
+          : before,
       );
       void refresh(latest.current.filters);
     });
@@ -1990,9 +2042,35 @@ export function InboxClient({
                 : ("queue" as const),
         }
       : undefined);
+  const closedDetail =
+    detail?.kind === "closed_request" ? detail.row : undefined;
+  const closedUnavailable = closedDetail
+    ? {
+        [closedDetail.id]: closedRequestNotice(
+          t,
+          {
+            status: closedDetail.state,
+            key: closedDetail.key,
+            reason: closedDetail.reason,
+            cause: closedDetail.cause,
+            decided_by: closedDetail.decided_by,
+            task: closedDetail.task,
+          },
+          closedDetail.decided_at
+            ? activityTime(
+                locale,
+                time,
+                (time - Date.parse(closedDetail.decided_at)) / 60_000,
+                displayTimeZone,
+              ).label
+            : "",
+        ),
+      }
+    : undefined;
   const editorRow =
     focusedRow ?? (selected && "row" in selected ? selected.row : undefined);
-  const editor = editorRow?.state === "open" &&
+  const editor = !closedDetail &&
+    editorRow?.state === "open" &&
     windowState.matches &&
     !lostSelectedSpace &&
     !(focusError?.source === selected && focusError?.missing) &&
@@ -2335,6 +2413,30 @@ export function InboxClient({
       receiptTrails={receiptTrails}
       outcomes={outcomes}
       heldPicks={heldPicks}
+      unavailable={closedUnavailable}
+      answerSent={answerSent}
+      answerPending={answerPending}
+      onDraft={(id, text) => {
+        if (
+          text.trim() &&
+          selection?.position.id !== id &&
+          selected &&
+          itemId(selected) === id
+        ) {
+          select({
+            source: selected,
+            position: {
+              id,
+              section:
+                query.tab === "all"
+                  ? "all"
+                  : "row" in selected && selected.row.state === "resolved"
+                    ? "resolved"
+                    : "queue",
+            },
+          });
+        }
+      }}
       recentOutcomes={noHold}
       settledChanges={empty}
       unread={unread}

@@ -258,6 +258,41 @@ function resolutionActor(
   };
 }
 
+export function closedRequestNotice(
+  t: Translate,
+  req: {
+    status: "withdrawn" | "stale";
+    key: string | null;
+    reason?: string | null;
+    cause?: string | null;
+    decided_by?: string | null;
+    task?: { key: string } | null;
+  },
+  when: string,
+): Receipt {
+  if (req.status === "withdrawn") {
+    return {
+      words: t("web.requests.notice.withdrawn"),
+      detail:
+        req.reason ??
+        req.cause ??
+        (req.decided_by === null && req.key
+          ? t("web.requests.notice.keyWithdrawn", { key: req.key })
+          : t("web.requests.notice.askerWithdrew")),
+      when,
+    };
+  }
+  return {
+    words: t("web.requests.notice.noLongerApplies"),
+    detail:
+      req.reason ??
+      (req.task
+        ? t("web.requests.notice.changed", { key: req.task.key })
+        : t("web.requests.notice.targetChanged")),
+    when,
+  };
+}
+
 /** Says who decided a request, where, when, and with what, for a stale write refusal. */
 export function staleDecisionText(
   t: Translate,
@@ -335,6 +370,7 @@ function buildResolvedState(
     answer: res.outcome_bare ? "" : res.outcome,
     channel: res.channel,
     message: res.by ? undefined : res.outcome,
+    byReader: isReader,
   };
   const when = clockAt(res.resolved_at, ctx);
   const stale = staleDecisionText(t, req, ctx);
@@ -674,33 +710,19 @@ export function projectFocusedRequest(
         when: clockAt(req.hold.beaten_by.at, ctx),
       };
     }
-  } else if (req.status === "withdrawn") {
-    notice = {
-      words: t("web.requests.notice.withdrawn"),
-      detail:
-        req.reason ??
-        req.cause ??
-        (req.decided_by === null && req.key
-          ? t("web.requests.notice.keyWithdrawn", { key: req.key })
-          : t("web.requests.notice.askerWithdrew")),
-      when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
-    };
-  } else if (req.status === "stale") {
-    notice = {
-      words: t("web.requests.notice.noLongerApplies"),
-      detail:
-        req.reason ??
-        (req.task
-          ? t("web.requests.notice.changed", { key: req.task.key })
-          : t("web.requests.notice.targetChanged")),
-      when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
-    };
+  } else if (req.status === "withdrawn" || req.status === "stale") {
+    notice = closedRequestNotice(
+      t,
+      { ...req, status: req.status },
+      req.decided_at ? clockAt(req.decided_at, ctx) : "",
+    );
   }
 
   const key = req.key ?? undefined;
   const asker = bareName ?? requesterName;
   const request: Request = {
     id: key ?? req.id,
+    recordId: req.id,
     kind,
     asker,
     askerLabel: requesterName,

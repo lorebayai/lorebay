@@ -51,6 +51,7 @@ import {
   inboxCursor,
   inboxFilters,
   readAuthorizedSpace,
+  readFocusedInboxRequest,
   readFocusedRequest,
   readInbox,
   readInboxTarget,
@@ -448,11 +449,14 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const canRead =
       !input.request.space ||
       access.namespace.permissions.includes("read_content");
-    const row = await readFocusedRequest(
+    const focused = await readFocusedInboxRequest(
       scope.namespaceId,
       input.request,
       canRead,
     );
+    if (focused.kind === "closed")
+      return { kind: "closed_request" as const, row: focused.row };
+    const { row } = focused;
     const navigation = canRead
       ? await targetNavigation(scope, access, row.space)
       : undefined;

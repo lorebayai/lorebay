@@ -330,6 +330,9 @@ export interface TaskPageViewProps extends SceneNavigation {
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
+  answerDrafts?: Readonly<Record<string, string>>;
+  onAnswerDraftChange?: (requestId: string, text: string) => void;
+  onAnswerSent?: (requestId: string, text?: string) => void;
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
@@ -495,7 +498,41 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
-  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const [pendingAnswerId, setPendingAnswerId] = useState<string>();
+  const [ownAnswerDrafts, setOwnAnswerDrafts] = useState<
+    Record<string, string>
+  >({});
+  const answerDrafts = props.answerDrafts ?? ownAnswerDrafts;
+  const [sentAnswerIds, setSentAnswerIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const updateAnswerDraft = (requestId: string, text: string) => {
+    if (props.onAnswerDraftChange) {
+      props.onAnswerDraftChange(requestId, text);
+      return;
+    }
+    setOwnAnswerDrafts((current) =>
+      current[requestId] === text ? current : { ...current, [requestId]: text },
+    );
+  };
+  const dropAnswerDraft = (requestId: string, sentText?: string) => {
+    if (props.onAnswerDraftChange) {
+      if (
+        sentText === undefined ||
+        (answerDrafts[requestId] ?? "").trim() === sentText
+      )
+        props.onAnswerDraftChange(requestId, "");
+      return;
+    }
+    setOwnAnswerDrafts((current) => {
+      if (!(requestId in current)) return current;
+      if (sentText !== undefined && current[requestId]?.trim() !== sentText)
+        return current;
+      return Object.fromEntries(
+        Object.entries(current).filter(([id]) => id !== requestId),
+      );
+    });
+  };
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
@@ -874,8 +911,21 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
+  const openAnswerSet = new Set(openAnswerIds);
+  const unsentAnswers = Object.entries(answerDrafts)
+    .filter(
+      ([id, text]) =>
+        text.trim() !== "" &&
+        !openAnswerSet.has(id) &&
+        id !== pendingAnswerId &&
+        !(held && answerRecord?.id === id) &&
+        !sentAnswerIds.has(id),
+    )
+    .map(([id, words]) => ({ id, words }));
   const holdMove = useContext(HoldMove);
-  const hasDraft = openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "");
+  const hasDraft =
+    openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "") ||
+    unsentAnswers.length > 0;
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const supplementVerdicts =
     canDecideResult &&
@@ -1206,6 +1256,7 @@ export function useTask(
     const token = ++activeWrite.current;
     setRequestError(undefined);
     setRequestPending(true);
+    if (requestId) setPendingAnswerId(requestId);
     const release = (
       message: string,
       code?: string,
@@ -1230,11 +1281,17 @@ export function useTask(
           },
         )
         .finally(() => {
-          if (activeWrite.current === token) setRequestPending(false);
+          if (activeWrite.current === token) {
+            setRequestPending(false);
+            setPendingAnswerId(undefined);
+          }
         });
     } catch {
       release(fallback);
-      if (activeWrite.current === token) setRequestPending(false);
+      if (activeWrite.current === token) {
+        setRequestPending(false);
+        setPendingAnswerId(undefined);
+      }
     }
   }
 
@@ -1306,13 +1363,8 @@ export function useTask(
     taskConflictNotice,
     requestPending,
     answerDraft: decisionAsk ? answerDrafts[decisionAsk.id] : undefined,
-    setAnswerDraft(requestId: string, text: string) {
-      setAnswerDrafts((current) =>
-        current[requestId] === text
-          ? current
-          : { ...current, [requestId]: text },
-      );
-    },
+    unsentAnswers,
+    setAnswerDraft: updateAnswerDraft,
     requestPager: props.requestPager
       ? {
           ...props.requestPager,
@@ -1476,13 +1528,10 @@ export function useTask(
         t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         "text" in input
           ? () => {
-              setAnswerDrafts((current) =>
-                ask.id in current
-                  ? Object.fromEntries(
-                      Object.entries(current).filter(([id]) => id !== ask.id),
-                    )
-                  : current,
-              );
+              const sentText = input.text.trim();
+              setSentAnswerIds((current) => new Set(current).add(ask.id));
+              dropAnswerDraft(ask.id, sentText);
+              props.onAnswerSent?.(ask.id, sentText);
             }
           : undefined,
       );
