@@ -7,8 +7,8 @@ use lorebay_core::{
     NewCheckpoint, NewKnowledgeEntry, NotMeRead, OfferTask, PageArgument, PageOptions,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestSource,
     PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline,
-    ReturnTaskInput, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft,
+    ReturnTaskInput, SpaceError, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft,
     TaskResultInput, TaskState, TaskTarget, TaskTitle, VersionedKnowledgeTarget,
     WaitingRequestFilters, add_checkpoint, answer_request, approval_words, approve_person_request,
     approve_request, archive_space, ask_question, cancel_task, change_agent_member_role,
@@ -757,19 +757,12 @@ async fn undo_after_finish(fixture: &Fixture) {
 enum Left {
     AgentViewer,
     ReturnedAndClaimed,
-    SponsorViewer,
 }
 
 #[tokio::test]
 async fn held_not_me_closes_request_when_asking_agent_became_viewer() {
     with_sqlite(async |fixture, _| closes_after(fixture, Left::AgentViewer).await).await;
     with_postgres(async |fixture| closes_after(fixture, Left::AgentViewer).await).await;
-}
-
-#[tokio::test]
-async fn held_not_me_closes_request_when_its_holder_and_sponsor_became_viewer() {
-    with_sqlite(async |fixture, _| closes_after(fixture, Left::SponsorViewer).await).await;
-    with_postgres(async |fixture| closes_after(fixture, Left::SponsorViewer).await).await;
 }
 
 #[tokio::test]
@@ -791,10 +784,6 @@ async fn closes_after(fixture: &Fixture, left: Left) {
                 .unwrap();
         }
         Left::ReturnedAndClaimed => return_and_claim(fixture, &relayed).await,
-        Left::SponsorViewer => {
-            let dana = member(fixture, "dana", SpaceRole::Owner).await;
-            set_role(fixture, &dana, SpaceRole::Viewer).await;
-        }
     }
     questions::backdate(fixture, id).await.unwrap();
     if matches!(left, Left::ReturnedAndClaimed) {
@@ -885,6 +874,37 @@ async fn shown_after_deletion(fixture: &Fixture) {
         .unwrap();
     let shown = not_me_state(fixture, &relayed.id, relayed.decision).await;
     assert_eq!(shown.as_deref(), Some("held"));
+}
+
+#[tokio::test]
+async fn held_not_me_counts_at_once_when_its_holder_becomes_viewer() {
+    with_sqlite(async |fixture, _| demoted_while_held(fixture).await).await;
+    with_postgres(demoted_while_held).await;
+}
+
+async fn demoted_while_held(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    hold(&relayed).await;
+    let dana = member(fixture, "dana", SpaceRole::Owner).await;
+    set_role(fixture, &dana, SpaceRole::Viewer).await;
+    let request = read(&relayed.state, &relayed.web, &relayed.id).await;
+    assert_eq!(request["state"], "withdrawn");
+}
+
+#[tokio::test]
+async fn space_archive_preview_counts_request_a_held_not_me_reopens() {
+    with_sqlite(async |fixture, _| previewed_while_held(fixture).await).await;
+    with_postgres(previewed_while_held).await;
+}
+
+async fn previewed_while_held(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    hold(&relayed).await;
+    let refused = archive_space(&fixture.state, &fixture.person, SPACE, false).await;
+    let Err(SpaceError::ArchiveConfirm(preview)) = refused else {
+        panic!("expected an archive preview");
+    };
+    assert_eq!(preview.requests_withdrawn, 1);
 }
 
 #[tokio::test]

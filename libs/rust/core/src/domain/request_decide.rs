@@ -160,7 +160,7 @@ pub(super) enum ReaderWrite {
 pub(super) enum HoldAction {
     /// The request stops waiting: a pick is taken back, and a held Not me still counts.
     End,
-    /// The space takes no more writes: a pick is taken back, and a held Not me counts now.
+    /// The holder can't write anymore: a pick is taken back, and a held Not me counts now.
     Freeze,
     Keep,
     TakeBack,

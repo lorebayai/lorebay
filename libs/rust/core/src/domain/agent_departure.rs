@@ -1479,14 +1479,15 @@ impl SpaceDeparture {
             .collect();
         for row in &self.rows.requests {
             if let Some(pick) = picks.get(&row.id)
-                && super::request_decide::can_settle_hold_now(write, row, pick)
-                    .await?
-                    .is_some()
+                && (pick.hold.kind == "not_me"
+                    || super::request_decide::can_settle_hold_now(write, row, pick)
+                        .await?
+                        .is_some())
             {
-                // A due pick has answered its request; a due Not me reopens one (or closes an offer).
+                // A due pick has answered its request; every held Not me ends with it withdrawn.
                 match (pick.hold.kind.as_str(), row.status.as_str()) {
                     ("pick", "pending") => requests -= 1,
-                    ("not_me", "resolved") if row.take_option_id.is_none() => requests += 1,
+                    ("not_me", "resolved") => requests += 1,
                     _ => {}
                 }
             }

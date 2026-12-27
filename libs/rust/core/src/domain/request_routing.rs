@@ -834,12 +834,12 @@ async fn take_back_lost_holds(
         let roster = row.space_id.and_then(|space| rosters.get(&space));
         let rule_change = rule_requests.contains(&row.id);
         let lost = hold.holder_person_id == person
-            && !closing.contains(&row.id)
             && roster.is_some_and(|roster| !holder_may_wait(row, roster, hold, rule_change));
-        if lost {
-            HoldAction::TakeBack
-        } else {
-            HoldAction::Keep
+        match (lost, closing.contains(&row.id)) {
+            (false, _) => HoldAction::Keep,
+            (true, false) => HoldAction::TakeBack,
+            // The holder can't Undo anymore, so it counts now.
+            (true, true) => HoldAction::Freeze,
         }
     })
     .await?;
