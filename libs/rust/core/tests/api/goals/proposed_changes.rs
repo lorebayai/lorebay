@@ -1,9 +1,10 @@
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
-    GoalChanges, GoalDecline, GoalError, GoalState, LibraryState, PersonRequestStatus,
-    PersonRequestTarget, ProposedGoalChange, SpaceRole, StepUpTarget, approve_goal, change_goal,
-    create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, propose_goal_change,
-    read_person_request, withdraw_person_request,
+    GoalChanges, GoalDecline, GoalError, GoalState, LibraryState, NotMeRequestInput,
+    PersonRequestError, PersonRequestStatus, PersonRequestTarget, ProposedGoalChange, SpaceRole,
+    StepUpTarget, approve_goal, change_goal, create_step_up, decline_goal,
+    deliver_ordinary_arrivals, get_goal, not_me_request, propose_goal_change, read_person_request,
+    withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -647,6 +648,28 @@ async fn agent_withdraws_pending_goal_change() {
         assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
         let err = approve(&f.state, &f.person, &key, 1, None).await.unwrap_err();
         assert_eq!(err.problem().unwrap().code.code, "request.already_withdrawn");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn relayed_not_me_opens_reversing_change_without_agent() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false, false)).await;
+        let key = request(&propose(&r.state, &r.quill, change(1, json!({"title":"Small release"}))).await);
+        approve(&r.state, &r.juno, &key, 1, Some("Approved")).await.unwrap();
+        r.state.run_write(async |w| change_goal(w, &r.sam, SPACE, "G-1", GoalChanges { version: 2, cadence: Some("monthly".into()), ..Default::default() }).await).await.unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await.to_string();
+        let target = PersonRequestTarget::Space { space: SPACE, request: &key };
+        let preview = match r.state.run_write(async |w| not_me_request(w, &r.quill, target, NotMeRequestInput { quote: Some("Not me".into()), ..super::confirming::void_input(&decision) }).await).await {
+            Err(PersonRequestError::ConfirmRequired { preview, .. }) => preview.into_iter().map(|m| m.english()).collect::<Vec<_>>(),
+            other => panic!("unexpected result: {other:?}"),
+        };
+        r.state.run_write(async |w| not_me_request(w, &r.quill, target, NotMeRequestInput { confirm: Some(true), preview: Some(preview), quote: Some("Not me".into()), ..super::confirming::void_input(&decision) }).await).await.unwrap();
+        let reversal = request(&read(&r.state, &r.sam).await);
+        let detail = serde_json::to_value(read_person_request(&r.state, &r.sam, SPACE, &reversal).await.unwrap()).unwrap();
+        assert!(detail["requester_agent_id"].is_null());
+        assert_eq!(detail["decisions"][1]["label"], "Dismiss");
     })
     .await;
 }

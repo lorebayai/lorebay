@@ -38,6 +38,9 @@ pub(super) async fn open(
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
     row.kind = "goal_change".into();
     row.reverses_decision = reversal;
+    if reversal.is_some() {
+        row.requester_agent_id = None;
+    }
     row.prompt = Some(format!("Proposed change: {}", goal.title));
     let base = draft(write, goal).await?;
     row.values = Some(json!({
@@ -71,18 +74,20 @@ pub(super) async fn open(
             request_event_metadata(&row, REQUEST_CREATED, false),
         ),
     );
-    write.record_kind_metadata(
-        WriteOperation::ProposeGoalChange,
-        GOAL_CHANGE_PROPOSED,
-        &caller.tenant_id,
-        (
-            vec![
-                object_refs("goal", goal.id, Some(space.space.id)),
-                object_refs("request", row.id, row.space_id),
-            ],
-            Default::default(),
-        ),
-    );
+    if reversal.is_none() {
+        write.record_kind_metadata(
+            WriteOperation::ProposeGoalChange,
+            GOAL_CHANGE_PROPOSED,
+            &caller.tenant_id,
+            (
+                vec![
+                    object_refs("goal", goal.id, Some(space.space.id)),
+                    object_refs("request", row.id, row.space_id),
+                ],
+                Default::default(),
+            ),
+        );
+    }
     Ok(())
 }
 
@@ -262,7 +267,7 @@ async fn store_version(
             drop_reason: Set(input.drop.clone()),
             rationale: Set(input.rationale.clone()),
             author_person_id: Set(require_stored_id(caller.person_id())?),
-            author_agent_id: Set(caller.agent_id()),
+            author_agent_id: Set(row.reverses_decision.is_none().then(|| caller.agent_id()).flatten()),
             written_at: Set(stored_time(write.now_millis()?)?),
         })
         .await?;
