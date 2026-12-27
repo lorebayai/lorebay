@@ -88,7 +88,7 @@ export function FailedRecovery({
       {state?.kind === "manual" && (
         <ManualCopy
           value={state.prompt}
-          label={t("web.agents.join.textToCopyByHand")}
+          label={t("web.agents.myAgents.retryPromptToCopy")}
         />
       )}
     </>
