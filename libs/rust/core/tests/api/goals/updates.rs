@@ -434,6 +434,36 @@ async fn unpursued_periods_are_skipped_and_reopening_starts_the_next_period() {
     .await;
 }
 
+#[tokio::test]
+async fn goal_update_advances_elapsed_period_before_assigning_update() {
+    databases(async |f| {
+        let (state, clock) = setup(f, "daily").await;
+        let first = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        assert_eq!(first.period, 1);
+        clock.advance(2 * 24 * 3600);
+        let second = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        assert_eq!(second.period, 2);
+        tick(&state).await;
+        assert!(
+            lorebay_core::goal_updates_due(&state, &f.agent)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        clock.advance(36 * 3600);
+        tick(&state).await;
+        assert_ne!(
+            read(&state, &f.person, "G-1").await.health.health,
+            Some(GoalHealthValue::UpdateMissing)
+        );
+    })
+    .await;
+}
+
 async fn record_work(f: &Fixture, state: &LibraryState) -> lorebay_core::NewRoundUsed {
     let task = super::tasks::start(state, &f.agent, SPACE, "Prepare the launch", Some("G-1")).await;
     finish_result(state, &f.agent, &task).await;
