@@ -134,7 +134,6 @@ export function InboxRecord({
   focusPane,
   written,
   onWrite,
-  onWriteDecline,
   answerSent,
   viewed,
   onView,
@@ -156,12 +155,6 @@ export function InboxRecord({
   focusPane: () => void;
   written: Readonly<Record<string, string>>;
   onWrite: (id: string, text: string) => void;
-  onWriteDecline: (
-    id: string,
-    proposalId: string,
-    text: string,
-    title: string,
-  ) => void;
   answerSent?: boolean;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
@@ -690,9 +683,6 @@ export function InboxRecord({
         sending={busy.has(`decision:${id}`)}
         onWrite={(text) => {
           onWrite(id, text);
-        }}
-        onWriteDecline={(proposalId, text, title) => {
-          onWriteDecline(id, proposalId, text, title);
         }}
         onDecision={(verb, answer, pointer, details) => {
           const binding = callbacks?.inline?.[verb];

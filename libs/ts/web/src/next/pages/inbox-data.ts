@@ -15,7 +15,6 @@ import {
   approvedRemovals,
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
-  getLinkedInboxSpaceRequest,
   getInboxRequest,
   listAlsoDecide,
   listInboxRequests,
@@ -402,27 +401,6 @@ export async function readFocusedRequest(
       })
     : await call(getInboxNamespaceRequest, { namespace, request, inbox });
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
-    invalidProjection();
-  return row;
-}
-
-export async function readOpenableRequest(
-  namespace: string,
-  subject: InboxRequestAddress,
-) {
-  const { id: request, space } = subject;
-  const row = space
-    ? await call(getLinkedInboxSpaceRequest, {
-        namespace,
-        space: space.id,
-        request,
-        inbox: true,
-      })
-    : await call(getLinkedInboxRequest, { namespace, request, inbox: true });
-  if (
-    row &&
-    (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
-  )
     invalidProjection();
   return row;
 }

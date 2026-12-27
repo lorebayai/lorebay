@@ -87,7 +87,7 @@ export type KnowledgeDeclineDrafts = {
     value: ReasonFieldValue,
     title: string,
   ) => void;
-  clear: (id: string, hash: string, sent?: boolean) => void;
+  clear: (id: string, hash: string) => void;
 };
 
 export type KnowledgeReviewActions = {
@@ -867,9 +867,8 @@ export function KnowledgeProposal({
       );
     else setLocalDraft(value);
   };
-  const clearDeclineDraft = (sent?: boolean) => {
-    if (declineDrafts)
-      declineDrafts.clear(proposal.id, proposal.change.hash, sent);
+  const clearDeclineDraft = () => {
+    if (declineDrafts) declineDrafts.clear(proposal.id, proposal.change.hash);
     else setLocalDraft(emptyReason);
   };
   const tooSoon = usePressHold(decidable ?? proposal.id);
@@ -1154,7 +1153,7 @@ export function KnowledgeProposal({
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              clearDeclineDraft(true);
+              clearDeclineDraft();
               declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,

@@ -506,11 +506,6 @@ export const getLinkedInboxRequest = {
   ]),
 } as const;
 
-export const getLinkedInboxSpaceRequest = {
-  ...getInboxRequest,
-  answer: getLinkedInboxRequest.answer,
-} as const;
-
 export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
 
 export type InboxRequest = InboxRequestDetail;
