@@ -11,6 +11,7 @@ import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { Popover, PopoverContent, PopoverTitle } from "@lorebay/ui/popover";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { ReasonField, type ReasonFieldValue } from "@lorebay/ui/reason-field";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import {
   Check,
   ChevronRight,
@@ -66,6 +67,7 @@ export interface ReviewSheetBodyProps {
   stale?: ReviewStale;
   pending?: boolean;
   readOnly?: boolean;
+  hasCheckDraft?: boolean;
   error?: string;
   phone?: boolean;
   onSubmit: (
@@ -99,6 +101,7 @@ export function ReviewSheetBody({
   stale,
   pending = false,
   readOnly = false,
+  hasCheckDraft = false,
   error,
   phone = false,
   onSubmit,
@@ -116,7 +119,9 @@ export function ReviewSheetBody({
   const formId = useId();
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
-  const hasDraft = Boolean(changeValue.text.trim() || duplicateKey.trim());
+  const hasDraft = Boolean(
+    hasCheckDraft || changeValue.text.trim() || duplicateKey.trim(),
+  );
   const locked = readOnly || staleShown;
   const picked = locked
     ? pickedState
@@ -299,6 +304,22 @@ export function ReviewSheetBody({
             action={{ label: stale.latestLabel, onClick: stale.onLatest }}
           />
         )}
+        {locked && picked !== "changes" && changeValue.text.trim() && (
+          <UnsentWords
+            title={t("web.tasks.taskReview.whatShouldChange")}
+            words={changeValue.text}
+            phone={phone}
+          />
+        )}
+        {locked &&
+          (picked !== "declined" || !duplicate) &&
+          duplicateKey.trim() && (
+            <UnsentWords
+              title={t("web.tasks.taskReview.duplicateTaskKey")}
+              words={duplicateKey}
+              phone={phone}
+            />
+          )}
         {checksLine}
         {!mayAccept && (
           <p className={css.authority}>
@@ -549,6 +570,9 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       stale={stale}
       pending={view.pendingVerdict}
       readOnly={view.reviewReadOnly}
+      hasCheckDraft={Object.values(view.checkDrafts).some(
+        (draft) => draft.version === version && Boolean(draft.words.trim()),
+      )}
       error={view.decisionError}
       phone={view.phone}
       onSubmit={view.decide}

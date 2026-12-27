@@ -492,7 +492,8 @@ export function TaskLiveClient({
   const asking = request && {
     ...task,
     state:
-      task.state === "working" && request.blocking
+      (task.state === "done" && !isReview(request)) ||
+      (task.state === "working" && request.blocking)
         ? ("waiting" as const)
         : task.state,
     waiting_requests: [

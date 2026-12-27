@@ -38,6 +38,8 @@ export interface FocusedRequestViewProps {
   open?: boolean;
   onClose?: () => void;
   request: Request;
+  draftScopeId?: string;
+  declinedProposals?: ReadonlySet<string>;
   actor: KindActor;
   space?: { href: string; label: string };
   provenance: readonly ProvenanceSegment[];
@@ -244,6 +246,8 @@ export function FocusedRequestView({
   open = true,
   onClose,
   request,
+  draftScopeId,
+  declinedProposals,
   actor,
   space,
   provenance,
@@ -285,6 +289,8 @@ export function FocusedRequestView({
     <RequestDetail
       key={detailRequest.id}
       request={detailRequest}
+      draftScopeId={draftScopeId}
+      declinedProposals={declinedProposals}
       shortcuts
       answerScope={answerScope}
       actor={actor}

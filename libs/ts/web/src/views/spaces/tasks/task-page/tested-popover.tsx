@@ -78,8 +78,9 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   const usableLink = isUsableLink(item.evidence, scope)
     ? item.evidence
     : undefined;
-  const saved = view.checkDrafts[`${String(view.version)}:${item.id}`];
-  const [words, setWords] = useState(saved?.words ?? "");
+  const draftKey = `${String(view.version)}:${item.id}`;
+  const saved = view.checkDrafts[draftKey];
+  const words = saved?.words ?? "";
   const [open, setOpen] = useState(
     view.initialCheck === item.id || Boolean(saved?.words.trim()),
   );
@@ -111,8 +112,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     setError(undefined);
     if (outcome) {
       setOutcome(undefined);
-      setWords("");
-      view.discardCheckDraft(`${String(view.version)}:${item.id}`);
+      view.discardCheckDraft(draftKey);
       const choice = outcome === "failed" ? fail : pass;
       requestAnimationFrame(() =>
         choice.current?.focus({ preventScroll: true }),
@@ -148,10 +148,9 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
         });
         return;
       }
-      setWords("");
       setOutcome(undefined);
       setOpen(false);
-      view.discardCheckDraft(`${String(view.version)}:${item.id}`);
+      view.discardCheckDraft(draftKey);
       requestAnimationFrame(() =>
         row?.querySelector<HTMLButtonElement>("button")?.focus({
           preventScroll: true,
@@ -247,9 +246,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               readOnly={pending || blocked}
               value={words}
               onChange={(event) => {
-                const next = event.target.value;
-                setWords(next);
-                view.setCheckDraft(item, outcome, next);
+                view.setCheckDraft(item, outcome, event.target.value);
               }}
             />
           </label>

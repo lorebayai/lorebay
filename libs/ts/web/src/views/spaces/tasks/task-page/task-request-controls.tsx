@@ -277,54 +277,66 @@ export function TaskQuestionControls({
 export function ReadOnlyRequestDrafts({
   view,
   hideQuestion = false,
+  matchId,
+  excludeId,
 }: {
   view: TaskView;
   hideQuestion?: boolean;
+  matchId?: string;
+  excludeId?: string;
 }) {
   const t = useTranslations();
-  return view.readOnlyRequestDrafts.map(({ id, title, text, kind, payment }) =>
-    kind === "answer" ? (
-      <UnsentWords
-        key={id}
-        title={hideQuestion ? undefined : title}
-        words={text}
-        phone={view.phone}
-        onDismiss={() => {
-          view.discardRequestDraft(id);
-        }}
-      />
-    ) : (
-      <Field key={id} className={css.form}>
-        {!hideQuestion && (
-          <FieldLabel>
-            <q dir="auto">{title}</q>
-          </FieldLabel>
-        )}
-        <Textarea
-          aria-label={t("web.tasks.taskReview.whyDecline")}
-          value={text}
-          rows={3}
-          readOnly
+  return view.readOnlyRequestDrafts
+    .filter(({ id }) =>
+      matchId !== undefined
+        ? id === matchId
+        : excludeId !== undefined
+          ? id !== excludeId
+          : true,
+    )
+    .map(({ id, title, text, kind, payment }) =>
+      kind === "answer" ? (
+        <UnsentWords
+          key={id}
+          title={hideQuestion ? undefined : title}
+          words={text}
+          phone={view.phone}
+          onDismiss={() => {
+            view.discardRequestDraft(id);
+          }}
         />
-        <div className={css.answerReceipt}>
-          <Button variant="primary" size={view.buttonSize} disabled>
-            {payment
-              ? t("web.tasks.taskPage.declinePayment")
-              : t("web.tasks.taskPage.declineApproval")}
-          </Button>
-          <Button
-            variant="ghost"
-            size={view.buttonSize}
-            onClick={() => {
-              view.discardRequestDraft(id);
-            }}
-          >
-            {t("web.tasks.taskPage.dismiss")}
-          </Button>
-        </div>
-      </Field>
-    ),
-  );
+      ) : (
+        <Field key={id} className={css.form}>
+          {!hideQuestion && (
+            <FieldLabel>
+              <q dir="auto">{title}</q>
+            </FieldLabel>
+          )}
+          <Textarea
+            aria-label={t("web.tasks.taskReview.whyDecline")}
+            value={text}
+            rows={3}
+            readOnly
+          />
+          <div className={css.answerReceipt}>
+            <Button variant="primary" size={view.buttonSize} disabled>
+              {payment
+                ? t("web.tasks.taskPage.declinePayment")
+                : t("web.tasks.taskPage.declineApproval")}
+            </Button>
+            <Button
+              variant="ghost"
+              size={view.buttonSize}
+              onClick={() => {
+                view.discardRequestDraft(id);
+              }}
+            >
+              {t("web.tasks.taskPage.dismiss")}
+            </Button>
+          </div>
+        </Field>
+      ),
+    );
 }
 
 export function TaskApprovalControls({

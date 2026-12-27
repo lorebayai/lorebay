@@ -88,6 +88,7 @@ export type KnowledgeDeclineDrafts = {
     title: string,
   ) => void;
   clear: (id: string, hash: string) => void;
+  confirmed?: (id: string, hash: string) => boolean;
 };
 
 export type KnowledgeReviewActions = {
@@ -1170,7 +1171,6 @@ export function KnowledgeProposal({
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              clearDeclineDraft();
               declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
@@ -1183,7 +1183,9 @@ export function KnowledgeProposal({
             }}
           />
         </div>
-      ) : !declines && declineDraft.text.trim() ? (
+      ) : !declines &&
+        !declineDrafts?.confirmed?.(proposal.id, proposal.change.hash) &&
+        declineDraft.text.trim() ? (
         <UnsentWords
           words={declineDraft.text}
           phone={phone}

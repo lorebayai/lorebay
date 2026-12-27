@@ -14,7 +14,10 @@ import {
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import {
+  viewStateKey,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import { notMeRequestAction } from "../actions/request";
 import type {
@@ -652,12 +655,19 @@ export function FocusedRequestClient({
           }
         : currentModel.receipt;
 
+  const declinedProposals = new Set(
+    Object.values(settled)
+      .filter(({ state }) => state === "declined")
+      .map(({ id, change }) => viewStateKey(currentModel.id, id, change.hash)),
+  );
   const view = (
     <FocusedRequestView
       variant={variant}
       open={variant === "drawer" ? !leaving : undefined}
       onClose={variant === "drawer" ? closeDrawer : undefined}
       request={request}
+      draftScopeId={currentModel.id}
+      declinedProposals={declinedProposals}
       knowledgeReview={knowledgeReview}
       actor={currentModel.actor}
       space={currentModel.space}

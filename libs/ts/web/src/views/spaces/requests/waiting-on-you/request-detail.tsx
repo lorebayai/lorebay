@@ -69,6 +69,8 @@ import css from "./request-detail.module.css";
 
 export function RequestDetail({
   request,
+  draftScopeId,
+  declinedProposals,
   shortcuts,
   answerScope,
   actor,
@@ -113,6 +115,8 @@ export function RequestDetail({
   readOnlyHint,
 }: {
   request: Request;
+  draftScopeId?: string;
+  declinedProposals?: ReadonlySet<string>;
   shortcuts: boolean;
   answerScope?: RefObject<HTMLElement | null>;
   actor: KindActor;
@@ -197,31 +201,35 @@ export function RequestDetail({
       >
     >
   >({});
+  const scopeId = draftScopeId ?? request.id;
   const knowledgeKey = (id: string, hash: string) =>
-    viewStateKey(request.id, id, hash);
+    viewStateKey(scopeId, id, hash);
+  const dropKnowledgeDraft = (key: string) => {
+    setKnowledgeDrafts((current) =>
+      key in current
+        ? Object.fromEntries(
+            Object.entries(current).filter(([entry]) => entry !== key),
+          )
+        : current,
+    );
+  };
   const declineDrafts: KnowledgeDeclineDrafts = {
     get: (id, hash) =>
       knowledgeDrafts[knowledgeKey(id, hash)]?.value ?? emptyReason,
     set: (id, hash, value, title) => {
       const key = knowledgeKey(id, hash);
-      setKnowledgeDrafts((current) =>
-        value.text || value.selectedId
-          ? { ...current, [key]: { requestId: request.id, title, value } }
-          : Object.fromEntries(
-              Object.entries(current).filter(([entry]) => entry !== key),
-            ),
-      );
+      if (!value.text && !value.selectedId) dropKnowledgeDraft(key);
+      else
+        setKnowledgeDrafts((current) => ({
+          ...current,
+          [key]: { requestId: scopeId, title, value },
+        }));
     },
     clear: (id, hash) => {
-      const key = knowledgeKey(id, hash);
-      setKnowledgeDrafts((current) =>
-        key in current
-          ? Object.fromEntries(
-              Object.entries(current).filter(([entry]) => entry !== key),
-            )
-          : current,
-      );
+      dropKnowledgeDraft(knowledgeKey(id, hash));
     },
+    confirmed: (id, hash) =>
+      Boolean(declinedProposals?.has(knowledgeKey(id, hash))),
   };
   const shownProposals = new Set(
     request.review?.kind === "knowledge" && !request.reviewError
@@ -230,11 +238,24 @@ export function RequestDetail({
         )
       : [],
   );
+  const confirmedKeys = Object.keys(knowledgeDrafts).filter((key) =>
+    declinedProposals?.has(key),
+  );
+  if (confirmedKeys.length) {
+    setKnowledgeDrafts((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(
+          ([entry]) => !declinedProposals?.has(entry),
+        ),
+      ),
+    );
+  }
   const goneKnowledgeDrafts = Object.entries(knowledgeDrafts).flatMap(
     ([key, entry]) =>
-      entry.requestId === request.id &&
+      entry.requestId === scopeId &&
       entry.value.text.trim() &&
-      !shownProposals.has(key)
+      !shownProposals.has(key) &&
+      !declinedProposals?.has(key)
         ? [{ key, ...entry }]
         : [],
   );
@@ -268,7 +289,7 @@ export function RequestDetail({
     keptAnswer ||
     goneKnowledgeDrafts.length > 0 ||
     Object.values(knowledgeDrafts).some(
-      (entry) => entry.requestId === request.id && entry.value.text.trim(),
+      (entry) => entry.requestId === scopeId && entry.value.text.trim(),
     ) ||
     (approval && Boolean(declineDraft.text));
   useEffect(
@@ -673,11 +694,7 @@ export function RequestDetail({
           words={value.text}
           phone={phone}
           onDismiss={() => {
-            setKnowledgeDrafts((current) =>
-              Object.fromEntries(
-                Object.entries(current).filter(([entry]) => entry !== key),
-              ),
-            );
+            dropKnowledgeDraft(key);
           }}
         />
       ))}

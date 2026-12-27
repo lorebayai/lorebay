@@ -76,9 +76,13 @@ export function LiveRequest({
   const view = useTask({ ...unused, ...props }, useDecisionCapture());
   const t = useTranslations();
   const receipt = decisionReceipt(view);
-  const draft =
-    view.readOnlyRequestDrafts.length > 0 ? (
-      <ReadOnlyRequestDrafts view={view} hideQuestion />
+  const matchingDraft = (id?: string) =>
+    id !== undefined && view.readOnlyRequestDrafts.some((d) => d.id === id) ? (
+      <ReadOnlyRequestDrafts view={view} hideQuestion matchId={id} />
+    ) : null;
+  const otherDrafts = (excludeId?: string) =>
+    view.readOnlyRequestDrafts.some((d) => d.id !== excludeId) ? (
+      <ReadOnlyRequestDrafts view={view} excludeId={excludeId} />
     ) : null;
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
@@ -105,7 +109,8 @@ export function LiveRequest({
       openLabel: t("web.tasks.taskPage.viewAction"),
       actions: (
         <>
-          {draft}
+          {matchingDraft(closed.id)}
+          {otherDrafts(closed.id)}
           {variant === "dock" && (
             <Button size="touch" onClick={closed.close}>
               {t("web.tasks.taskPage.closeAction")}
@@ -132,14 +137,17 @@ export function LiveRequest({
   }
   const action = currentAction(view, t);
   const readOnly = !action && !receipt ? readOnlyRequest(view, t) : undefined;
+  const cardId = (action ?? readOnly)?.id;
+  const matched = matchingDraft(cardId);
+  const unmatched = otherDrafts(cardId);
   const waiting =
-    readOnly && draft
+    readOnly && matched
       ? {
           ...readOnly,
           actions: (
             <>
               {readOnly.actions}
-              {draft}
+              {matched}
             </>
           ),
         }
@@ -149,12 +157,17 @@ export function LiveRequest({
       <TaskRequestPager {...view.requestPager} phone={view.phone} />
     ) : undefined;
   if (!waiting && !receipt)
-    return variant === "card" && requestHref ? (
-      <p>
-        <PageLink href={requestHref} navigate={props.navigate}>
-          {t("web.tasks.taskPage.openRequestOnTask")}
-        </PageLink>
-      </p>
+    return unmatched || (variant === "card" && requestHref) ? (
+      <>
+        {unmatched}
+        {variant === "card" && requestHref && (
+          <p>
+            <PageLink href={requestHref} navigate={props.navigate}>
+              {t("web.tasks.taskPage.openRequestOnTask")}
+            </PageLink>
+          </p>
+        )}
+      </>
     ) : null;
   return (
     <>
@@ -177,6 +190,7 @@ export function LiveRequest({
       ) : (
         <WaitingCard action={waiting} receipt={receipt} pager={pager} />
       )}
+      {unmatched}
     </>
   );
 }
