@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 
 import { getFile, getGoal, listFiles } from "../../api/objects";
 import { call } from "../../server/caller";
+import { readFileVersion } from "../handlers/file-version";
 
 type Scope = { namespace: string; space: string };
 
@@ -32,12 +33,12 @@ export async function readCheckFile(
         continue;
       const listed = group.files.find((file) => file.name === name);
       if (!listed) continue;
-      const file = await call(getFile, {
-        ...scope,
-        file: listed.id,
-        v: version,
-      });
-      if ("tombstone" in file) return file;
+      const result = await readFileVersion(
+        (v) => call(getFile, { ...scope, file: listed.id, v }),
+        version,
+      );
+      const { file } = result;
+      if ("tombstone" in file) return result;
       if (
         file.id !== listed.id ||
         file.name !== name ||
@@ -46,7 +47,7 @@ export async function readCheckFile(
         notFound();
       if (file.attached_to.goal && file.attached_to.goal.id !== goal.id)
         notFound();
-      return file;
+      return result;
     }
     cursor = page.next_cursor ?? undefined;
   } while (cursor !== undefined);

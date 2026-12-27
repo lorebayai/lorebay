@@ -332,6 +332,7 @@ async fn history(
                 "Approved by",
                 "At",
                 "Request",
+                "Change",
             ])
             .fields(vec![
                 "version",
@@ -340,6 +341,7 @@ async fn history(
                 "approved_by",
                 "at",
                 "request_key",
+                "change",
             ])
             .display_field(version_field as fn(&Value, &str) -> String)
             .build(),
@@ -441,7 +443,7 @@ fn entry_outcome(body: Value) -> Outcome {
         ));
     }
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
-    for field in ["effect", "rule_notice"] {
+    for field in ["effect", "rule_notice", "moved_notice"] {
         if let Some(line) = body[field].as_str() {
             outcome = outcome.with_human_footer(line.to_owned());
         }
@@ -468,8 +470,20 @@ fn version_field(body: &Value, field: &str) -> String {
             }
         }
         "at" => display_time(&provenance["at"]),
+        "change" => version_change(body),
         field => display_field(body, field),
     }
+}
+
+fn version_change(body: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(path) = body["previous_path"].as_str() {
+        parts.push(format!("Moved from {path}"));
+    }
+    if let Some(name) = body["previous_name"].as_str() {
+        parts.push(format!("Title was {name}"));
+    }
+    parts.join(" · ")
 }
 
 async fn approve_proposal(

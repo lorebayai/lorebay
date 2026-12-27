@@ -130,6 +130,21 @@ pub struct Extract {
     pub places: Option<Vec<u64>>,
 }
 
+/// Name of the optional JSON part in a PDF `pages` pack that carries each page's text.
+pub const PAGE_TEXT_PART: &str = "text";
+
+/// A PDF page's text extracted by the renderer, whether any character could not be mapped, and its hidden runs.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[cfg_attr(feature = "sidecar", derive(ToSchema))]
+pub struct PageText {
+    pub text: String,
+    pub unread: bool,
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_runs: Vec<ExtractedRun>,
+}
+
 /// A span of an extract's text, in bytes, with `start` inclusive and `end` exclusive, and why it is hidden.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

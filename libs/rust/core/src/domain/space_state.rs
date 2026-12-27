@@ -1,12 +1,18 @@
 use std::collections::{BTreeSet, HashMap};
 
+use serde_json::Value;
 use uuid::Uuid;
 
+use super::control_members::stored_member;
 use super::space_access::AuthorizedSpace;
+use super::spaces::{SpaceChangeArguments, SpaceChanges};
 use crate::domain::stored::stored_id;
-use crate::entity::{space, space_hold};
+use crate::entity::{space, space_hold, space_person_request};
 use crate::repository::{SpaceRepository, active_space_holds};
-use crate::{Caller, SpaceAccessError, SpaceRole, Write, WriteOperation, lock_tenant_for_write};
+use crate::{
+    Caller, LibrarySettings, SpaceAccessError, SpaceRole, SpaceVisibility, Write, WriteOperation,
+    lock_tenant_for_write,
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum ArchiveRule {
@@ -26,12 +32,68 @@ pub(crate) enum HoldRule {
     Through,
 }
 
+/// The requests a hold on their space lets through, by what each carries.
+#[derive(Clone, Copy)]
+pub(crate) enum HeldRequest {
+    /// An Approval for an operation that can bring the space back within a limit.
+    Control,
+    /// An Approval whose only change makes a Private space Open.
+    MakesOpen,
+    /// A request the server raises toward lifting the hold.
+    Server,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpaceEntry {
     Job,
     Other,
     Private(SpaceRole),
     Target(SpaceRole),
+}
+
+impl HeldRequest {
+    /// `None` for a request a hold refuses.
+    pub(super) fn of(
+        settings: &LibrarySettings,
+        operation: Option<&str>,
+        arguments: Option<&Value>,
+        host_kind: Option<&str>,
+    ) -> Option<Self> {
+        match operation {
+            // Deleting is only a person's to ask, and nothing else on the list has an Approval.
+            Some("archive_space" | "remove_member") => Some(Self::Control),
+            Some("change_space") => only_opens(arguments?).then_some(Self::MakesOpen),
+            Some(_) => None,
+            None => settings
+                .request_kinds
+                .get(host_kind?)?
+                .lifts_hold()
+                .then_some(Self::Server),
+        }
+    }
+
+    pub(super) fn of_row(
+        settings: &LibrarySettings,
+        row: &space_person_request::Model,
+    ) -> Option<Self> {
+        // Removing the person the agent asked for is their leaving, which a hold refuses.
+        if row.operation.as_deref() == Some("remove_member")
+            && stored_member(row).is_some_and(|member| member.person == row.requested_by)
+        {
+            return None;
+        }
+        Self::of(
+            settings,
+            row.operation.as_deref(),
+            row.arguments.as_ref(),
+            row.host_kind.as_deref(),
+        )
+    }
+
+    /// Opening a space passes only while it is Private.
+    pub(super) const fn passes(self, private: bool) -> bool {
+        private || !matches!(self, Self::MakesOpen)
+    }
 }
 
 /// Checks a space after access is established and before an operation applies its own rules.
@@ -205,6 +267,7 @@ pub(super) fn open_locked_space(
     }
     if let Some(hold) = active_hold
         && !allows_held(write.current_operation(), entry)
+        && !request_passes_hold(write, space)
     {
         return Err(hold.refusal(&write.state().settings().catalogs));
     }
@@ -224,6 +287,14 @@ pub(super) async fn open_job_space(
             | SpaceAccessError::NotFound,
         ) => Ok(false),
         Err(error) => Err(error),
+    }
+}
+
+/// Lets the write's decision or ask of this request through a hold on its own space alone.
+pub(super) fn carry_request(write: &mut Write<'_>, row: &space_person_request::Model) {
+    if let Some(space) = row.space_id {
+        let request = HeldRequest::of_row(write.state().settings(), row);
+        write.carry_request(space, request);
     }
 }
 
@@ -585,4 +656,24 @@ const fn allows_held(operation: Option<WriteOperation>, entry: SpaceEntry) -> bo
         }
         HoldRule::Refuse => false,
     }
+}
+
+fn only_opens(arguments: &Value) -> bool {
+    serde_json::from_value::<SpaceChangeArguments>(arguments.clone())
+        .ok()
+        .and_then(|arguments| SpaceChanges::try_from(arguments).ok())
+        .is_some_and(|changes| changes.only_open_visibility())
+}
+
+/// Only asking and deciding pass by what they carry; reminders, pickups and withdrawals wait.
+fn request_passes_hold(write: &Write<'_>, space: &space::Model) -> bool {
+    use WriteOperation::*;
+
+    let private = space.visibility.as_deref() == Some(SpaceVisibility::Private.as_str());
+    matches!(
+        write.current_operation(),
+        Some(AnswerRequest | ApproveRequest | AskApproval | AskQuestion | DeclineRequest)
+    ) && write
+        .carried_request(space.id)
+        .is_some_and(|request| request.passes(private))
 }

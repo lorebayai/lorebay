@@ -431,6 +431,23 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         }
     }
 
+    pub async fn left_path(
+        &self,
+        tenant: &str,
+        space: &str,
+        path: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::SpaceKnowledgeVersion.def())
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(VersionColumn::TenantId.eq(stored_id(tenant)))
+            .filter(VersionColumn::PathKey.eq(path.to_lowercase()))
+            .order_by_desc(VersionColumn::CreatedAt)
+            .order_by_desc(VersionColumn::Id)
+            .one(self.connection)
+            .await
+    }
+
     async fn target_row(
         &self,
         space: &str,

@@ -134,6 +134,18 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
             without_marks(latest.clone())
         );
     }
+    let mut moved_latest = without_marks(latest.clone());
+    moved_latest["moved_notice"] = json!("This entry moved to Team/Guide.");
+    assert_eq!(
+        call(
+            &server,
+            &agent,
+            "get_knowledge",
+            json!({"space_id":server.space_id(), "path":"Old"}),
+        )
+        .await,
+        moved_latest
+    );
     let first = call(
         &server,
         &agent,
@@ -152,10 +164,15 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
     )
     .await;
     assert_eq!(second, without_marks(latest.clone()));
+    assert_get_knowledge_validation(&server, &agent, &latest).await;
+    server.stop().await;
+}
+
+async fn assert_get_knowledge_validation(server: &Server, agent: &Value, latest: &Value) {
     assert_eq!(
         call_error(
-            &server,
-            &agent,
+            server,
+            agent,
             "get_knowledge",
             json!({"space_id":server.space_id()}),
         )
@@ -169,11 +186,10 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
         json!({"space_id":server.space_id(), "path":"x".repeat(201)}),
     ] {
         assert_eq!(
-            call_error(&server, &agent, "get_knowledge", arguments).await["code"],
+            call_error(server, agent, "get_knowledge", arguments).await["code"],
             "validation.failed"
         );
     }
-    server.stop().await;
 }
 
 #[tokio::test]

@@ -41,7 +41,7 @@ defaults.
 | `media` | video, audio | video: `still`, the frame at 1 s or the first frame, as JPEG, or PNG when the frame has transparency, at 240, 480 and 960 px; `sprite`, up to 200 frames that each fit inside 160 × 90, 10 a row; `playable`; audio: `playable`. `playable` is MP4 with H.264 and AAC, or M4A with AAC, and empty when the source plays | FFmpeg |
 | `page` | web page | `still`: 1,280 × 800 once loaded or after 5 s, with no network, as PNG at 240, 480 and 960 px; `scriptless`: parsed with scripting off, with `script`, `link`, `base` and `http-equiv` `meta` elements, comments, `noscript` wrappers, `srcdoc`, `target`, `ping`, animations that set a link's target and escape characters removed, and the text of a style or other raw-text element emptied when it could read as markup, so a style that quotes a tag in a CSS string loses that text; parsed again to check. Event handlers and `javascript:` URLs stay, so the copy is shown only with scripting off, as `text/html; charset=utf-8` | headless Chromium, html5ever |
 | `office` | document, slides, spreadsheet | documents and slides: `still`, `pages` (slides with their hashes), `text`; spreadsheets: `text` (each sheet counted, first 200 rows); all three: `extract`, answered as JSON | LibreOffice, PDFium |
-| `pdf` | PDF | `still`: first page as PNG at 240, 480 and 960 px; `pages`: 1,600 px, or 1,000 px to fit the bound, with 160 px strips | PDFium |
+| `pdf` | PDF | `still`: first page as PNG at 240, 480 and 960 px; `pages`: 1,600 px, or 1,000 px to fit the bound, with 160 px strips, and an optional `text` JSON part carrying each page's text, unread flag and hidden runs when it fits within the bound and time (count pages from `facts.pages`) | PDFium |
 
 An office `text` or `extract` shows a date or time field that updates itself as
 `[date]` or `[time]`, and a cell whose formula calls `NOW()` or `TODAY()` as its
@@ -77,12 +77,14 @@ unknown key and wrong value. Startup logs the numbers set.
 | `limits.largest_output`, `request_body` | `100MB`, `2MiB` | `10MB` to `100MB`; `64KiB` to `16MiB` | Lowers a larger request bound; request body |
 | `limits.hidden_runs`, `chunks_at_once` | `10000`, `4` | 1 to 10,000; 1 to 64 | Hidden runs a request can give; chunks held for a slow caller |
 | `limits.tool_poll` | `20ms` | `1ms` to `1s` | How often the sandbox checks its converter |
+| `limits.optional_text_margin` | `2s` | `100ms` to `15s` | Time reserved before the conversion or request deadline to send PDF images without optional text |
 | `output.table_rows`, `table_size` | `200`, `1MB` | 1 to 10,000; `10KB` to `1500KB` | Each sheet's rows; all cell text shown |
 | `output.text_lines`, `text_size` | `5000`, `1MB` | 1 to 50,000; `10KB` to `2MB` | A document's or deck's text |
 | `output.listing_entries`, `listing_paths` | `5000`, `1MB` | 1 to 50,000; `10KB` to `2500KB` | An archive's entries and path bytes |
 | `output.page_side`, `small_page_side`, `strip_side`, `jpeg_quality` | `1600`, `1000`, `160`, `82` | 320 to 4,096, the second at most the first; 80 to 480; 1 to 100 | Long sides of a page, a page over the bound and its strip; each JPEG |
 | `output.video_width`, `video_height` | `1280`, `720` | 320 to 3,840; 240 to 2,160 | Largest transcoded video |
 | `output.poster_at`, `sprite_every`, `sprite_frames` | `1s`, `1s`, `200` | `0s` to `60s`; `100ms` to `60s`; 1 to 200 | The poster's frame; a video's sheet of frames |
+| `output.min_visible_font_pt` | `3` | 1 to 12 | Smallest PDF font size treated as visible text, in points |
 
 `output` covers what the renderer converts; the server shows CSV and plain text
 itself, at 200 rows or 5,000 lines. A source over its limit is refused with 422
