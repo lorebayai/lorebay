@@ -258,7 +258,9 @@ signedOutTest.describe("signed_out", () => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
       await page.goto(discovery.bases.web + "/help?next=/settings/profile");
-      await page.waitForURL(discovery.bases.web + "/settings/profile");
+      await page.waitForURL(
+        `${discovery.bases.web}/settings/profile?namespace=${org.slug}`,
+      );
       await page.goto(discovery.bases.web + "/help");
       await page.waitForURL(discovery.bases.web + "/");
     },
@@ -298,7 +300,9 @@ modeTest.describe("nav mode", () => {
       await expect(shell.phoneLink("Directory")).toBeVisible();
       hostRun.backend.set({ redirect: true });
       await page.reload();
-      await expect(page).toHaveURL(discovery.bases.web + "/settings/profile");
+      await expect(page).toHaveURL(
+        `${discovery.bases.web}/settings/profile?namespace=${org.slug}`,
+      );
       await expectLinkNotice(page);
     },
   );
@@ -420,7 +424,9 @@ settingsTest.describe("Settings sections", () => {
           ).toBeVisible();
           await expect(shell.currentSettingsItem()).toHaveCount(0);
           await shell.settingsItem(label).click();
-          await expect(page).toHaveURL(discovery.bases.web + path);
+          await expect(page).toHaveURL(
+            `${discovery.bases.web}${path}?namespace=${org.slug}`,
+          );
           await expect(shell.settingsItem(label)).toHaveAttribute(
             "aria-current",
             "page",
@@ -578,7 +584,7 @@ prefixTest.describe("mounted web base", () => {
       );
       await shell.settingsItem("Working hours").click();
       await expect(page).toHaveURL(
-        discovery.bases.web + "/settings/working-hours",
+        `${discovery.bases.web}/settings/working-hours?namespace=${org.slug}`,
       );
       await expect(
         page.getByRole("heading", {

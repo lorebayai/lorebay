@@ -192,6 +192,8 @@ export function SettingsFrame({
     released,
     restrictedTo,
     multipleLanguages: frame.multipleLanguages,
+    namespace: namespace.slug,
+    namespaceId: namespace.id,
   };
   const activeNamespace = currentSettingsNamespace({
     namespace,

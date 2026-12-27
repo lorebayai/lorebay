@@ -66,6 +66,8 @@ export function resolvePersonalLinks(
     released: ReadonlySet<string>;
     multipleLanguages?: boolean;
     restrictedTo?: readonly string[] | null;
+    namespace?: string;
+    namespaceId?: string;
   },
   suppliedLinks: Partial<FramePersonalLinks> = {},
 ): Partial<FramePersonalLinks> {
