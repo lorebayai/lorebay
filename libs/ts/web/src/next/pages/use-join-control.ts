@@ -2,7 +2,13 @@
 
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from "react";
 
 import {
   joinPromptTool,
@@ -163,9 +169,19 @@ export function useJoinControl({
   check: ConnectCheck;
   onReceipt: (message: (t: Translate) => string) => void;
 }) {
-  const memberSpaces = initialJoin?.account
-    ? [{ id: namespace.id, slug: namespace.slug, name: namespace.name }]
-    : memberships;
+  const memberSpaces = useMemo(
+    () =>
+      initialJoin?.account
+        ? [{ id: namespace.id, slug: namespace.slug, name: namespace.name }]
+        : memberships,
+    [
+      initialJoin?.account,
+      memberships,
+      namespace.id,
+      namespace.name,
+      namespace.slug,
+    ],
+  );
   const t = useTranslations();
   const fallbackSpaceId = defaultJoinSpace(memberships)?.id;
   const startSpaceId = initialJoin?.spaceId ?? fallbackSpaceId;
