@@ -729,7 +729,7 @@ fn introduction(state: &LibraryState) -> String {
         String::new()
     };
     format!(
-        "{LOREBAY_INTRODUCTION}\n\nNo tool changes who is in the organization or their organization role. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members.{my_agents}"
+        "{LOREBAY_INTRODUCTION}\n\nNo tool adds a person to the organization. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members.{my_agents}"
     )
 }
 
