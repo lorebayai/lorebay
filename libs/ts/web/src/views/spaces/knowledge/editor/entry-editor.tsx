@@ -45,6 +45,7 @@ import {
 import { knowledgeRootName } from "../review/review-model";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
 import {
+  markdownLinks,
   resolveMarkdownEntryLink,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
@@ -61,9 +62,8 @@ function deadLinks(
   body: string,
   entries: Readonly<Record<string, MarkdownEntryLink>>,
 ) {
-  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, "");
-  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]+)\)/g)]
-    .map(([, target = ""]) => target)
+  return [...markdownLinks(body)]
+    .map(({ target }) => target)
     .filter((target) => {
       if (/^https?:\/\//i.test(target)) return false;
       if (target.startsWith("entry:"))

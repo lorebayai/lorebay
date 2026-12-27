@@ -2,7 +2,10 @@ import { sampleBases } from "./ways-in";
 import { routePath } from "../routes";
 import { basedRouteHref } from "../shell/route-navigation";
 import { agent, person, world } from "@lorebay/ui/story-data";
-import { resolveMarkdownEntryLink } from "@lorebay/ui/markdown-view";
+import {
+  markdownLinks,
+  resolveMarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import {
   entryAddress,
   entriesIn,
@@ -241,9 +244,10 @@ export function readableSpaceKnowledgeEntry(root: Folder, path: string) {
 
 export function knowledgeLinkSample() {
   const root = spaceKnowledgeRoot("ops");
-  const policies = requiredFixture(root.folders[0], "policies folder");
-  const refunds = requiredFixture(policies.folders[0], "refunds folder");
-  const policy = requiredFixture(refunds.entries[0], "refund policy");
+  const policy = requiredFixture(
+    entriesIn(root).find(({ id }) => id === "refund-policy"),
+    "refund policy",
+  );
   const vendorList = requiredFixture(root.entries[0], "vendor list");
   const target = {
     ...policy,
@@ -252,27 +256,28 @@ export function knowledgeLinkSample() {
     key: "K-12",
   };
   const slug = "refund-checklist";
-  const checklist = {
-    ...policy,
-    id: "d11c8080-5d5f-401a-84e0-4530e6fa306d",
-    slug,
-    name: "Refund checklist",
+  const checklist = { ...policy, slug, name: "Refund checklist" };
+  const clientNotes = "Client notes (current)";
+  const folder = (
+    name: string,
+    id: string,
+    entries: readonly Entry[] = [],
+  ): Folder => ({
+    ...root,
+    id: name,
+    name,
+    folders: [],
+    entries: [...entries, { ...checklist, id }],
+  });
+  const links = {
+    "Read the refund policy": `${clientNotes}/${target.slug}`.toUpperCase(),
+    "See the policy in Client notes": `Client%20notes%20%28current%29/${target.slug}`,
+    "Check the approved policy": target.key,
+    "Open the current policy": target.id,
+    "See the refund policy": target.slug,
   };
-  const archive = {
-    ...refunds,
-    id: "archive",
-    name: "Archive",
-    entries: [{ ...checklist, id: "b5474a36-3265-40bc-bee0-17de8aa2aab7" }],
-  };
-  const path = [policies.id, refunds.id, target.slug].join("/");
-  const links = [
-    ["Read the refund policy", path.toUpperCase()],
-    ["Check the approved policy", target.key],
-    ["Open the current policy", target.id],
-    ["See the refund policy", target.slug],
-  ] as const;
   const ambiguousLabel = "Find the refund checklist";
-  const body = [...links, [ambiguousLabel, slug]]
+  const body = Object.entries({ ...links, [ambiguousLabel]: slug })
     .map(([label, reference]) => `- [${label}](entry:${reference})`)
     .join("\n");
   const space = requiredFixture(
@@ -288,17 +293,14 @@ export function knowledgeLinkSample() {
       ...root,
       entries: [{ ...vendorList, body }],
       folders: [
-        {
-          ...policies,
-          folders: [{ ...refunds, entries: [target, checklist] }],
-        },
-        archive,
+        folder(clientNotes, "d11c8080-5d5f-401a-84e0-4530e6fa306d", [target]),
+        folder("Archive", "b5474a36-3265-40bc-bee0-17de8aa2aab7"),
       ],
     },
     space: { id: space.id, name: space.name, href },
     entryId: vendorList.id,
-    targetHref: `${href}/knowledge/${path}`,
-    labels: links.map(([label]) => label),
+    targetHref: `${href}/knowledge/${encodeURIComponent(clientNotes)}/${target.slug}`,
+    labels: Object.keys(links),
     ambiguousLabel,
   };
 }
@@ -904,12 +906,12 @@ function linksIn(
   entryIdFor: (reference: string) => string | undefined,
 ) {
   const links = new Map<string, NonNullable<Entry["linksTo"]>[number]>();
-  for (const [, name, relative, target] of body.matchAll(
-    /\[([^\]]+)\]\((?:entry:|(\.\.?\/))([^)\s]+)\)/g,
-  )) {
-    if (!name || !target) continue;
-    const reference = relative ? target.split("/").at(-1) : target;
-    const entryId = reference ? entryIdFor(reference) : undefined;
+  for (const { name, target } of markdownLinks(body)) {
+    const reference = target.startsWith("entry:")
+      ? target.slice("entry:".length)
+      : /^\.\.?\//u.test(target) && target.split("/").at(-1);
+    if (!reference) continue;
+    const entryId = entryIdFor(reference);
     const key = entryId
       ? `entry:${entryId}`
       : `broken:${name.toLocaleLowerCase()}`;
@@ -918,24 +920,14 @@ function linksIn(
   return [...links.values()];
 }
 
-export function incomingEntryLinks(
-  root: Folder,
-  entries: readonly Entry[],
-  id: string,
-) {
-  const entryIdFor = linkedEntryIds(root, entries);
-  const sources = new Map<string, Entry>();
-  for (const entry of entries) {
-    if (
+export function incomingEntryLinks(entries: readonly Entry[], id: string) {
+  return entries.filter(
+    (entry) =>
       entry.id !== id &&
       !entry.removed &&
       !entry.proposed &&
-      linksIn(entry.body, entryIdFor).some(({ entryId }) => entryId === id)
-    ) {
-      sources.set(entry.id, entry);
-    }
-  }
-  return [...sources.values()];
+      entry.linksTo?.some(({ entryId }) => entryId === id),
+  );
 }
 
 function days(id: string, reads: number) {

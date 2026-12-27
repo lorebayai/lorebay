@@ -1,6 +1,5 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
-import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
 
@@ -207,7 +206,6 @@ export interface ReviewContext {
   reviewer: { kind: "person"; name: string; initials: string };
   entries: readonly Entry[];
   baseHref: string;
-  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   webBase?: string;
   navigation: RouteNavigation;
   folders: readonly KnowledgeFolderOption[];

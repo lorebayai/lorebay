@@ -256,12 +256,12 @@ export function FocusedReview({
       return draft === undefined ? [] : [[id, draft]];
     }),
   );
-  const links =
-    context.entryLinks ??
-    knowledgeLinks(context.preview(proposal, {}), context.baseHref, undefined, {
-      base,
-      navigation,
-    }).markdown;
+  const { markdown: links } = knowledgeLinks(
+    context.preview(proposal, {}),
+    context.baseHref,
+    undefined,
+    { base, navigation },
+  );
   const [formState, setForm] = useState<{
     mode: FormMode;
     revision: string;

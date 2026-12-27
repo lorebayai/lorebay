@@ -1925,7 +1925,6 @@ function KnowledgeWorkspace({
       reviewer: { kind: "person", ...viewer },
       entries: availableEntries,
       baseHref: knowledgeBase,
-      entryLinks,
       webBase,
       navigation: reviewNavigation,
       folders: knowledgeFolderOptions(resolved.root, format.compare),

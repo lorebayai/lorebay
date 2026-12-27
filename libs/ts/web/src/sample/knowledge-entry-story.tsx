@@ -2479,13 +2479,11 @@ function KnowledgeRecordStory({
         ruleLimit={ruleLimit}
         incoming={
           dialog === "remove"
-            ? incomingEntryLinks(publishedRoot, available, active.id).map(
-                ({ id, name }) => ({
-                  id,
-                  title: name,
-                  folder: folderOf(id),
-                }),
-              )
+            ? incomingEntryLinks(available, active.id).map(({ id, name }) => ({
+                id,
+                title: name,
+                folder: folderOf(id),
+              }))
             : undefined
         }
         onClose={() => {
@@ -2681,7 +2679,6 @@ function KnowledgeRecordStory({
                 },
                 entries: available,
                 baseHref: home,
-                entryLinks,
                 folders: folderOptions,
                 entryHref,
                 ruleLimit: { used: ruleUse * 100, max: 10_000 },

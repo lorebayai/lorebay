@@ -5,6 +5,7 @@ import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
+import { linkDestinationEnd } from "./link-destination";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 
 export interface MarkdownEntryLink {
@@ -21,10 +22,18 @@ export function resolveMarkdownEntryLink(
   reference: string,
 ) {
   if (!entries) return;
-  const key = Object.hasOwn(entries, reference)
-    ? reference
-    : reference.toLowerCase();
-  const entry = Object.hasOwn(entries, key) ? entries[key] : undefined;
+  const lookup = (value: string) => {
+    const key = Object.hasOwn(entries, value) ? value : value.toLowerCase();
+    return Object.hasOwn(entries, key) ? entries[key] : undefined;
+  };
+  let entry = lookup(reference);
+  if (!entry && reference.includes("%")) {
+    try {
+      entry = lookup(decodeURIComponent(reference));
+    } catch {
+      return undefined;
+    }
+  }
   if (
     !entry?.href.startsWith("/") ||
     /^\/[/\\]|[\u0000-\u0020\u007f]/u.test(entry.href)
@@ -115,8 +124,7 @@ export function renderMarkdownInline(
     `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${address})`,
     "g",
   );
-  const linkDelimiter = /[)\s]/g;
-  let delimiter = -1;
+  const findLinkEnd = linkDestinationEnd(text);
   let offset = 0;
 
   for (let match = marks.exec(text); match; match = marks.exec(text)) {
@@ -146,12 +154,8 @@ export function renderMarkdownInline(
         <strong key={index}>{renderMarkdownInline(strong, entries)}</strong>
       );
     } else if (label !== undefined) {
-      // Reuse the next delimiter so unfinished drafts scan each destination run once.
-      if (delimiter < end) {
-        linkDelimiter.lastIndex = end;
-        delimiter = linkDelimiter.exec(text)?.index ?? text.length;
-      }
-      if (delimiter === end || text[delimiter] !== ")") {
+      const delimiter = findLinkEnd(end, !image);
+      if (delimiter < 0) {
         marks.lastIndex = index + 1;
         continue;
       }

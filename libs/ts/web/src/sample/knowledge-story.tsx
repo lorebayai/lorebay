@@ -38,7 +38,6 @@ import {
   type Folder,
   type Location,
   type Waiting,
-  knowledgeLinks,
 } from "../views/spaces/knowledge/library/model";
 import { ReviewView } from "../views/spaces/knowledge/review/review-view";
 import {
@@ -450,10 +449,6 @@ function KnowledgeScenario({
       },
       entries: all,
       baseHref: home,
-      entryLinks: knowledgeLinks(root, home, all, {
-        base: webBase,
-        navigation: scopedNavigation.navigation,
-      }).markdown,
       folders: knowledgeFolderOptions(root, formats("en").compare),
       preview: (_proposal: ReviewProposal, results: Decisions) =>
         projectLibrary(libraryRoot, review.queue, {
