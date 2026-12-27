@@ -22,6 +22,7 @@ import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
+  viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { needsStepUp, requestHref, shownTarget } from "../request";
@@ -44,6 +45,7 @@ import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { markedRevision, textChange } from "./marked-difference";
 import {
   DecisionActions,
@@ -60,7 +62,11 @@ import type {
   Request,
   Settled,
 } from "../request";
-import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
+import {
+  SelectedReview,
+  type KnowledgeDeclineDrafts,
+  type KnowledgeReviewActions,
+} from "./review-evidence";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
@@ -186,6 +192,48 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const [declineDraft, setDeclineDraft] = useState(emptyReason);
+  const [knowledgeDrafts, setKnowledgeDrafts] = useState<
+    Readonly<
+      Record<
+        string,
+        { requestId: string; title: string; value: ReasonFieldValue }
+      >
+    >
+  >({});
+  const knowledgeKey = (id: string, hash: string) =>
+    viewStateKey(request.id, id, hash);
+  const drop = (key: string) => (c: typeof knowledgeDrafts) =>
+    Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
+  const declineDrafts: KnowledgeDeclineDrafts = {
+    get: (id, hash) =>
+      knowledgeDrafts[knowledgeKey(id, hash)]?.value ?? emptyReason,
+    set: (id, hash, value, title) => {
+      const key = knowledgeKey(id, hash);
+      setKnowledgeDrafts(
+        value.text || value.selectedId
+          ? (c) => ({ ...c, [key]: { requestId: request.id, title, value } })
+          : drop(key),
+      );
+    },
+    clear: (id, hash) => {
+      setKnowledgeDrafts(drop(knowledgeKey(id, hash)));
+    },
+  };
+  const shownProposals = new Set(
+    request.review?.kind === "knowledge" && !request.reviewError
+      ? request.review.proposals.map((item) =>
+          knowledgeKey(item.id, item.change.hash),
+        )
+      : [],
+  );
+  const goneKnowledgeDrafts = Object.entries(knowledgeDrafts).flatMap(
+    ([key, entry]) =>
+      entry.requestId === request.id &&
+      entry.value.text.trim() &&
+      !shownProposals.has(key)
+        ? [{ key, ...entry }]
+        : [],
+  );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
   if (declineDraft.text && outcome && !writesClosed)
@@ -212,7 +260,13 @@ export function RequestDetail({
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
   const keepingDraft =
-    hasDraft || keptAnswer || (approval && Boolean(declineDraft.text));
+    hasDraft ||
+    keptAnswer ||
+    goneKnowledgeDrafts.length > 0 ||
+    Object.values(knowledgeDrafts).some(
+      (entry) => entry.requestId === request.id && entry.value.text.trim(),
+    ) ||
+    (approval && Boolean(declineDraft.text));
   useEffect(
     () => (keepingDraft ? holdMove() : undefined),
     [keepingDraft, holdMove],
@@ -622,6 +676,7 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          declineDrafts={declineDrafts}
           headShown
           sheet={{ why }}
         />
@@ -664,6 +719,17 @@ export function RequestDetail({
           sheet={{ why }}
         />
       )}
+      {goneKnowledgeDrafts.map(({ key, title, value }) => (
+        <UnsentWords
+          key={key}
+          title={title}
+          words={value.text}
+          phone={phone}
+          onDismiss={() => {
+            setKnowledgeDrafts(drop(key));
+          }}
+        />
+      ))}
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (

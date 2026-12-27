@@ -24,6 +24,7 @@ import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
+import { ProvenanceLine } from "@lorebay/ui/provenance-line";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -58,6 +59,7 @@ import {
   type RecordComments,
 } from "../../comments/comments-panel";
 import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
+import { useNotMeMessages } from "../../requests/take-back-dialog";
 import { knowledgeLinks } from "../library/model";
 import {
   knowledgeReceipt,
@@ -94,6 +96,7 @@ import {
   type ReviewEntryIntent,
   type ReviewEdits,
   type ReviewOpening,
+  type StartReviewNotMe,
 } from "./review-model";
 import {
   RuleConfirmation,
@@ -103,6 +106,78 @@ import {
 } from "./rule-confirmation";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
+
+function ApprovalRelay({
+  relay,
+  phone,
+  closingApproval = false,
+  startNotMe,
+}: {
+  relay: NonNullable<Proposal["approvalRelay"]>;
+  phone: boolean;
+  closingApproval?: boolean;
+  startNotMe?: StartReviewNotMe;
+}) {
+  const t = useTranslations();
+  const words = useNotMeMessages();
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const target = relay.notMe;
+  return (
+    <div className={css.outcomes}>
+      <ProvenanceLine
+        segments={[
+          ...(closingApproval
+            ? [
+                {
+                  kind: "text" as const,
+                  text: t("web.knowledgeReview.focusedReview.closingApproval"),
+                },
+              ]
+            : []),
+          { kind: "channel", text: relay.channel },
+          ...(relay.takenBackBy !== undefined
+            ? [
+                {
+                  kind: "text" as const,
+                  text: words.takenBackBy(relay.takenBackBy),
+                },
+              ]
+            : []),
+          ...(relay.quote
+            ? [
+                {
+                  kind: "text" as const,
+                  text: words.said(relay.sponsor, relay.quote),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {target && startNotMe && (
+        <div className={phone ? css.phoneStack : css.outcome}>
+          <Button
+            data-confirm="review-not-me"
+            size={phone ? "touch" : "sm"}
+            variant="ghost"
+            loading={pending}
+            onClick={async () => {
+              setFailure(undefined);
+              setPending(true);
+              setFailure(await startNotMe(target));
+              setPending(false);
+            }}
+          >
+            {words.notMe}
+          </Button>
+        </div>
+      )}
+      {failure && (
+        <OutcomeLine outcome={{ kind: "failed", message: failure }} />
+      )}
+    </div>
+  );
+}
 
 function ChangeRowLabel({
   change,
@@ -137,6 +212,7 @@ export function FocusedReview({
   onDecision,
   onApproveAll,
   onTakeBack,
+  onNotMe,
   onEntry,
   onBack,
   backHref,
@@ -161,6 +237,7 @@ export function FocusedReview({
   onDecision: (id: string, decision: Decision) => void;
   onApproveAll: (decisions: Decisions) => void;
   onTakeBack?: TakeBackChange;
+  onNotMe?: StartReviewNotMe;
   onEntry?: (id: string, intent?: ReviewEntryIntent) => void;
   onBack?: () => void;
   backHref?: string;
@@ -1023,6 +1100,14 @@ export function FocusedReview({
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
+    if (relay && (single || proposal.approvalRelay?.changeId === change.id)) {
+      return (
+        <div className={css.outcomes}>
+          <ReviewChangeActions change={change} {...actions} />
+          {relay}
+        </div>
+      );
+    }
     return viewer &&
       !decisions[change.id] &&
       !change.stale &&
@@ -1273,6 +1358,20 @@ export function FocusedReview({
       <q>{proposal.rationale}</q>
     </p>
   ) : null;
+  const closingApproval = !single && !proposal.approvalRelay?.changeId;
+  const relay = proposal.approvalRelay && (
+    <ApprovalRelay
+      key={viewStateKey(
+        proposal.approvalRelay.channel,
+        proposal.approvalRelay.sponsor,
+        proposal.approvalRelay.quote,
+      )}
+      relay={proposal.approvalRelay}
+      phone={phone}
+      closingApproval={closingApproval}
+      startNotMe={onNotMe}
+    />
+  );
   const why = proposal.rationale || undefined;
   const header = (
     <header className={css.requestHead}>
@@ -1285,6 +1384,7 @@ export function FocusedReview({
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
       {secondLine(single ? first : undefined)}
+      {closingApproval && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}

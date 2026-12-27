@@ -7,15 +7,15 @@ use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
     ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, Entitlements,
     EntitlementsCapabilities, Event, FreedBytes, HostReason, LibraryState, Limit, LimitSubject,
-    NewSpace, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
+    NewSpace, NewTask, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, Preview, Refusal, RefusalKind, RemovalConfirmation, RequestApproval,
     RequestDecline, RequestNotificationRead, SpaceAccessError, SpaceChanges, SpaceError,
     SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk,
-    StoredReason, TenantKind, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
+    StoredReason, TaskState, TenantKind, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
     approve_host_request, approve_request_in_namespace, archive_space, ask_approval,
-    ask_control_operation, change_agent_member_role, change_space, create_space, decline_request,
-    end_agent_work, list_arrivals, list_person_requests, read_person_request_by_id, read_space,
-    remove_agent, remove_space_member,
+    ask_control_operation, change_agent_member_role, change_space, claim_task, create_space,
+    decline_request, end_agent_work, list_arrivals, list_person_requests, plan_task,
+    read_person_request_by_id, read_space, remove_agent, remove_space_member,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Message, Value as MessageValue};
@@ -29,7 +29,7 @@ use crate::helpers::messages as host_messages;
 
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
-    notification_reads, rm_person, wait_for_events, with_postgres, with_sqlite,
+    notification_reads, rm_person, target, title, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::space_hold::hold_for_review;
 use super::writes::{member, person};
@@ -562,6 +562,43 @@ async fn disconnect(fixture: &Fixture, agent: &Caller) -> anyhow::Result<()> {
             Ok::<_, anyhow::Error>(())
         })
         .await
+}
+
+#[tokio::test]
+async fn disconnect_tells_child_holder_its_parent_was_canceled() {
+    with_postgres(assert_child_holder_notified).await;
+    with_sqlite(async |fixture, _| assert_child_holder_notified(fixture).await).await;
+}
+
+async fn assert_child_holder_notified(fixture: &Fixture) {
+    fixture.space().await;
+    let parent = fixture.task("Close quarter").await;
+    let state = &fixture.state;
+    let input = NewTask::builder().title(title("Send report")).build();
+    let child = state
+        .run_write(async |w| {
+            plan_task(w, &fixture.agent, SPACE, parent.task_id.expose(), input).await
+        })
+        .await
+        .unwrap();
+    let worker = fixture.agent_named(&fixture.person, "Bookkeeper").await;
+    state
+        .run_write(async |w| claim_task(w, &worker, target(&child)).await)
+        .await
+        .unwrap();
+    list_arrivals(state, &worker, None).await.unwrap();
+
+    disconnect(fixture, &fixture.agent).await.unwrap();
+
+    let arrived = list_arrivals(state, &worker, None).await.unwrap();
+    let notices: Vec<_> = arrived
+        .items
+        .iter()
+        .filter(|item| item.kind == "upstream_canceled")
+        .collect();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].key.as_deref(), Some(child.key.as_str()));
+    assert_eq!(fixture.read(&child).await.task.state, TaskState::Working);
 }
 
 #[tokio::test]

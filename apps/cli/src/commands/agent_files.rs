@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
+use lorebay_types::shown_characters;
 use reqwest::header::CONTENT_DISPOSITION;
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
@@ -841,7 +842,10 @@ fn plain_name(value: &str) -> Option<String> {
 
 fn safe_name(value: String) -> Option<String> {
     let name = value.rsplit(['/', '\\']).next()?;
-    if matches!(name, "" | "." | "..") || name.chars().any(char::is_control) {
+    if matches!(name, "" | "." | "..")
+        || name.chars().any(char::is_control)
+        || shown_characters(name.chars()) != name
+    {
         return None;
     }
     Some(name.to_owned())

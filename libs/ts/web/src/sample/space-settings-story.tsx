@@ -1111,7 +1111,13 @@ function SpaceSettingsScenario({
         kind: "action",
         title: "Make a new join code?",
         label: "Make a new join code",
-        description: `Prompts for ${space.name} that carry ${code} will stop working. Agents already joined can keep working.`,
+        description: englishTranslator.rich(
+          "web.spaceManage.settingsClient.newJoinCodeDescription",
+          {
+            space: space.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          },
+        ),
         onConfirm: () => {
           setSpace((current) => ({ ...current, code: current.code + 1 }));
           setReceipt(

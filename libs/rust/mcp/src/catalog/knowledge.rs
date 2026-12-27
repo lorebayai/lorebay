@@ -135,7 +135,7 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 pub(super) fn revise_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
+        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
         json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS},
@@ -241,7 +241,7 @@ pub(super) fn decline_knowledge() -> (ToolName, Tool) {
 pub(super) fn not_me_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::NotMeRequest,
-        "Take back a decision recorded in your person's name, on their word. Leave out decision to take back the latest one. For a relayed task verdict or goal confirmation, first send without confirm to read the preview (no quote needed), tell your person what voiding does, then send confirm: true, that preview, and their exact words in quote. A trailing \"Decision <id>\" preview line identifies the decision; pass it back in preview without reading it out as an effect.",
+        "Take back a decision recorded in your person's name, on their word. Leave out decision to take back the latest one. For a relayed task offer, verdict or goal confirmation, first send without confirm to read the preview (no quote needed), tell your person what voiding does, then send confirm: true, that preview, and their exact words in quote. A trailing \"Decision <id>\" preview line identifies the decision; pass it back in preview without reading it out as an effect.",
         json!({"request_id":request_id(), "decision":{"type":"string","format":"uuid","description":"Optional decision ID; defaults to the latest decision recorded in your person's name."},
             "confirm":{"type":"boolean"}, "preview":{"type":"array","items":{"type":"string"}},
             "quote":{"type":"string"}}),
