@@ -752,8 +752,7 @@ pub(super) async fn project_requests_at(
     }
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
-    let rows = computed_requests(rows, &holds, &picks);
-    let rows = rows.as_slice();
+    let rows = &computed_requests(rows, &holds, &picks);
     let reader = mode.reader(caller);
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, &ids).await?;
