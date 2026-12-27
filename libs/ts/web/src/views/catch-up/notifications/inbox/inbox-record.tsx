@@ -680,6 +680,7 @@ export function InboxRecord({
         initialWriteAnswer={view.initialWriteAnswer}
         written={written[id]}
         answerSent={answerSent}
+        sending={busy.has(`decision:${id}`)}
         onWrite={(text) => {
           onWrite(id, text);
         }}

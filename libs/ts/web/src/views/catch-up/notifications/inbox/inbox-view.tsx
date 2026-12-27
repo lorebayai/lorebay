@@ -378,13 +378,6 @@ function InboxContent(projection: InboxViewProps) {
   const [sentDrafts, setSentDrafts] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [writtenScope, setWrittenScope] = useState(namespaceId);
-  if (writtenScope !== namespaceId) {
-    setWrittenScope(namespaceId);
-    setWritten({});
-    setWrittenTitles({});
-    setSentDrafts(new Set());
-  }
   const dropWritten = (id: string) => {
     const without = (map: Readonly<Record<string, string>>) =>
       id in map
@@ -1187,7 +1180,7 @@ function InboxContent(projection: InboxViewProps) {
       focusPane={focusPane}
       written={written}
       answerSent={Boolean(
-        current && sentHere(current.id) && !heldPicks[current.id],
+        paneRequest && sentHere(paneRequest.id) && !heldPicks[paneRequest.id],
       )}
       onWrite={(id, text) => {
         setWritten((prior) => ({ ...prior, [id]: text }));
@@ -1357,7 +1350,7 @@ function InboxContent(projection: InboxViewProps) {
     ),
   ]);
   const leftList = Object.entries(written).flatMap(([id, text]) =>
-    text.trim() && !openIds.has(id) && current?.id !== id
+    text.trim() && !openIds.has(id) && paneRecordId !== id
       ? [{ id, text, title: writtenTitles[id] }]
       : [],
   );

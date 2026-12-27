@@ -92,6 +92,7 @@ export function RequestDetail({
   written,
   onWrite,
   answerSent,
+  sending,
   notice,
   management,
   actionOverride,
@@ -138,6 +139,8 @@ export function RequestDetail({
   onWrite?: (text: string) => void;
   /** Whether a send from this component was accepted. */
   answerSent?: boolean;
+  /** Whether a send for this request is currently in flight. */
+  sending?: boolean;
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
@@ -184,6 +187,7 @@ export function RequestDetail({
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
+    !sending &&
     !stepUp &&
     request.kind === "Question" &&
     !request.optionOnly &&
