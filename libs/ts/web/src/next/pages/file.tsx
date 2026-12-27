@@ -137,8 +137,7 @@ export async function FileRoute({
           space={{
             name: space.name,
             role: space.role,
-            archived: space.state === "archived",
-            held: space.held === true,
+            closed: result.value.closed,
           }}
           fileId={detail.kind === "open" ? detail.file.id : undefined}
           pin={detail.pin}

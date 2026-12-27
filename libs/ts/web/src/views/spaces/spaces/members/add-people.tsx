@@ -131,7 +131,7 @@ export function AddPeople({
   phone,
   current,
   candidates,
-  initialName,
+  name,
   initialId,
   searchLabel,
   availableRoles,
@@ -140,13 +140,15 @@ export function AddPeople({
   spaceId,
   addPeopleOutside,
   org,
+  readOnly,
+  onNameChange,
   onClose,
   onAdd,
 }: {
   phone: boolean;
   current: readonly RosterPerson[];
   candidates: readonly AddPersonCandidate[];
-  initialName?: string;
+  name: string;
   initialId?: string;
   searchLabel?: string;
   availableRoles: readonly SpaceRole[];
@@ -155,6 +157,8 @@ export function AddPeople({
   spaceId: string;
   addPeopleOutside?: AddPeopleFill;
   org: string;
+  readOnly: boolean;
+  onNameChange: (name: string) => void;
   onClose: () => void;
   onAdd: (person: AddPersonCandidate, role?: SpaceRole) => void;
 }) {
@@ -162,8 +166,7 @@ export function AddPeople({
   const form = useId();
   const searchInput = useRef<HTMLInputElement>(null);
   const hadFill = useRef(false);
-  const [{ name, revision, id, note, pickedByHost }, setPerson] = useState({
-    name: initialName ?? "",
+  const [{ revision, id, note, pickedByHost }, setPerson] = useState({
     revision: 0,
     id: initialId ?? "",
     note: undefined as string | undefined,
@@ -195,11 +198,9 @@ export function AddPeople({
       (foldLetters(person.name).includes(normalized) ||
         foldLetters(person.email) === normalized),
   );
-  const selected = id
-    ? candidates.find((person) => person.id === id)
-    : matched.length === 1
-      ? matched[0]
-      : undefined;
+  const selected =
+    candidates.find((person) => person.id === id) ??
+    (!pickedByHost && matched.length === 1 ? matched[0] : undefined);
   const already =
     selected && current.some((person) => person.id === selected.id);
   const cap = selected?.cap;
@@ -213,12 +214,13 @@ export function AddPeople({
     space: `\u2068${space}\u2069`,
   });
   const outside =
-    normalized !== "" && !selected && (pickedByHost || matched.length === 0);
-  const choosePerson =
-    matched.length > 1 || (matched.length === 1 && !selected && !pickedByHost);
+    !readOnly &&
+    normalized !== "" &&
+    !selected &&
+    (pickedByHost || matched.length === 0);
   const hasFill =
     typeof addPeopleOutside === "function" || filled(addPeopleOutside);
-  const canAdd = Boolean(selected && !already && effectiveRole);
+  const canAdd = !readOnly && Boolean(selected && !already && effectiveRole);
 
   const hostForm: AddPeopleForm = {
     text: name.trim(),
@@ -249,7 +251,7 @@ export function AddPeople({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || already || !effectiveRole) return;
+    if (readOnly || !selected || already || !effectiveRole) return;
     onAdd(selected, effectiveRole);
     onClose();
   }
@@ -297,13 +299,11 @@ export function AddPeople({
             ref={searchInput}
             type="search"
             value={name}
+            readOnly={readOnly}
             onChange={(event) => {
-              const name = event.target.value;
+              onNameChange(event.target.value);
               setPerson((current) => ({
-                name,
-                revision:
-                  current.revision +
-                  Number(name.trim() !== current.name.trim()),
+                revision: current.revision + 1,
                 id: "",
                 note: undefined,
                 pickedByHost: false,
@@ -316,10 +316,10 @@ export function AddPeople({
             }
           />
         </Field>
-        {choosePerson && (
+        {matched.length > 1 && (
           <FormSelect
             label={t("web.spaceManage.addPeople.personLabel")}
-            value={selected ? id : ""}
+            value={id}
             onChange={(next) => {
               setPerson((current) => ({
                 ...current,

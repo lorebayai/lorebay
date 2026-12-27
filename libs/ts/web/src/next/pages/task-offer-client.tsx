@@ -20,6 +20,7 @@ import { useReadOnReturn } from "./use-read-on-return";
 export function useTaskOffer(
   { namespace, space, task }: TaskSource,
   refresh: () => void,
+  enabled: boolean,
 ) {
   const t = useTranslations();
   const [draft, setDraft] = useState<OfferDraft>();
@@ -52,7 +53,7 @@ export function useTaskOffer(
   }
 
   async function send(person: OfferPerson, typed: string) {
-    if (busy.current) return;
+    if (!enabled || busy.current) return;
     busy.current = true;
     setPending(true);
     setError(undefined);

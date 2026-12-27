@@ -120,16 +120,26 @@ export function ArchiveCredit({ space }: { space: Space }) {
   return (
     <p className={css.archive}>
       <Archive size={14} aria-hidden="true" />
-      <span>{t("ui.spaces.directory.archivedBy")}</span>
-      <span className={css.actor}>
-        <Avatar size="xs" aria-hidden="true">
-          <AvatarFallback>{personInitials(by)}</AvatarFallback>
-        </Avatar>
-        <span>
-          <bdi>{by}</bdi>
-        </span>
+      <span>
+        {by
+          ? t("ui.spaces.directory.archivedBy")
+          : t("ui.spaces.directory.archived")}
       </span>
-      <span className={css.chronology}>· {date.replaceAll(" ", "\u00a0")}</span>
+      {by && (
+        <span className={css.actor}>
+          <Avatar size="xs" aria-hidden="true">
+            <AvatarFallback>{personInitials(by)}</AvatarFallback>
+          </Avatar>
+          <span>
+            <bdi>{by}</bdi>
+          </span>
+        </span>
+      )}
+      {date && (
+        <span className={css.chronology}>
+          · {date.replaceAll(" ", "\u00a0")}
+        </span>
+      )}
     </p>
   );
 }

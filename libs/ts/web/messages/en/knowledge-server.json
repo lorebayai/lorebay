@@ -1,0 +1,14 @@
+{
+  "channel": {
+    "note": "{channel, select, web {On the web} stepUp {On the step-up page} stepUpTool {On the step-up page, opened from {tool}} cli {On the CLI} cliDevice {On the CLI ({device})} chatRelay {In chat, relayed by {agent} ({vendor})} cliRelay {Relayed by {agent} ({vendor})} other {{custom}}}",
+    "noteWithMark": "{how} · {mark}"
+  },
+  "server": {
+    "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} not_true {Not true} other {Wrong place}}",
+    "duplicateOf": "Duplicate of {target}",
+    "taskEnded": "{hasKey, select, yes {{key} ended.} other {Task ended.}}",
+    "unknownCause": "This request was withdrawn.",
+    "reviewChanges": "Review changes",
+    "movesToLeaf": "Moves to {folder} / {leaf}."
+  }
+}
