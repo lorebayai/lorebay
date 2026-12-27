@@ -11,6 +11,8 @@ use lorebay_core::{
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
+use crate::helpers::messages as host_messages;
+
 use super::super::helpers::{
     Fixture, Gates, SPACE, mk_space, new_task, wait_for_events, with_postgres, with_sqlite,
 };
@@ -107,7 +109,7 @@ async fn remove(fixture: &Fixture, caller: &Caller, space: Uuid) -> Result<(), S
     let person = caller.person_id.parse().map_err(anyhow::Error::from)?;
     let reason = HostReason {
         code: "host_role",
-        words: "Roles changed.".into(),
+        words: lorebay_messages::message!(host_messages, "host-role"),
     };
     fixture
         .state

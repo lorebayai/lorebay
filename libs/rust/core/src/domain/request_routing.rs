@@ -314,12 +314,14 @@ async fn withdraw_returned_offers(
         let name = names
             .get(&key)
             .ok_or_else(|| anyhow::anyhow!("Offerer name is missing"))?;
-        let reason = message!(
-            messages,
-            "core-offer-reason-offerer-next",
-            name = MessageValue::Text(name.clone())
-        )
-        .english();
+        let reason = crate::StoredReason::coded(
+            "request_withdrawn.offerer_is_next_owner",
+            message!(
+                messages,
+                "request-withdrawn-offerer-is-next-owner",
+                name = MessageValue::Text(name.clone())
+            ),
+        );
         pairs.push((row, reason));
     }
     withdraw_offer_rows(write, tenant, pairs, "offerer_is_next_owner", now).await?;
