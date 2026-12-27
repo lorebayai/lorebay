@@ -93,13 +93,17 @@ pub(super) async fn count_entry_broken_links(
     context: &LinkContext,
     body: &str,
 ) -> anyhow::Result<u64> {
-    let found = extract_links(body, context.web_base.as_ref());
-    if found.links.is_empty() {
+    let links: Vec<_> = extract_links(body, context.web_base.as_ref())
+        .links
+        .into_iter()
+        .filter(|target| !matches!(target, LinkTarget::Page { .. }))
+        .collect();
+    if links.is_empty() {
         return Ok(0);
     }
-    let refs: Vec<_> = found.links.iter().collect();
+    let refs: Vec<_> = links.iter().collect();
     let resolver = ExternalLinkResolver::load((state, tx, caller), context, &refs).await?;
-    let (batch, slots) = collect_local_batch(&resolver, &found.links);
+    let (batch, slots) = collect_local_batch(&resolver, &links);
     let resolved = if batch.is_empty() {
         Vec::new()
     } else {
@@ -113,12 +117,15 @@ pub(super) async fn count_entry_broken_links(
         .await?
     };
     let (mut broken, mut seen) = (0_u64, HashSet::new());
-    for (target, slot) in found.links.iter().zip(slots) {
+    for (target, slot) in links.iter().zip(slots) {
         let is_broken = match slot {
-            LocalSlot::Fixed(res) => res == TargetResolution::Broken,
+            LocalSlot::Fixed(flag) => flag,
             LocalSlot::Range(start, end) => resolved[start..end].iter().all(Option::is_none),
         };
-        if is_broken && seen.insert(broken_dedupe_key(target)) {
+        if is_broken
+            && let Some(key) = broken_dedupe_key(target)
+            && seen.insert(key)
+        {
             broken += 1;
         }
     }
@@ -126,7 +133,7 @@ pub(super) async fn count_entry_broken_links(
 }
 
 enum LocalSlot {
-    Fixed(TargetResolution),
+    Fixed(bool),
     Range(usize, usize),
 }
 
@@ -147,24 +154,10 @@ fn collect_local_batch(
                 }
                 LocalSlot::Range(start, batch.len())
             }
-            LinkTarget::Short(token) => LocalSlot::Fixed(resolver.resolve_short(token, None)),
-            LinkTarget::Page {
-                namespace,
-                space,
-                rest,
-            } => {
-                let path = rest.join("/");
-                match resolver.resolve_page((namespace, space, &path), None) {
-                    TargetResolution::SameSpace(_) => {
-                        let start = batch.len();
-                        if let Ok(parsed) = KnowledgeTarget::from_reference(path) {
-                            batch.push(parsed);
-                        }
-                        LocalSlot::Range(start, batch.len())
-                    }
-                    other => LocalSlot::Fixed(other),
-                }
+            LinkTarget::Short(token) => {
+                LocalSlot::Fixed(resolver.resolve_short(token, None) == TargetResolution::Broken)
             }
+            LinkTarget::Page { .. } => LocalSlot::Fixed(false),
         };
         slots.push(slot);
     }
@@ -231,10 +224,14 @@ fn record_entry_links(
             TargetResolution::SameSpace(id) if id != source_id => {
                 inbound.insert(id);
             }
-            TargetResolution::Broken if broken_keys.insert(broken_dedupe_key(target)) => {
-                broken += 1;
+            TargetResolution::Broken => {
+                if let Some(key) = broken_dedupe_key(target)
+                    && broken_keys.insert(key)
+                {
+                    broken += 1;
+                }
             }
-            _ => {}
+            TargetResolution::Ignored | TargetResolution::SameSpace(_) => {}
         }
     }
     // Bare pasted addresses can clear Orphaned only; they never raise Broken link.
@@ -251,32 +248,15 @@ fn record_entry_links(
     }
 }
 
-fn broken_dedupe_key(target: &LinkTarget) -> String {
+fn broken_dedupe_key(target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Entry(raw) => {
             let decoded = decode_percent(raw).unwrap_or_else(|| raw.clone());
             let folded: Vec<_> = decoded.split('/').map(dedupe_segment).collect();
-            format!("e:{}", folded.join("/"))
+            Some(format!("e:{}", folded.join("/")))
         }
-        LinkTarget::Short(token) => format!("s:{token}"),
-        LinkTarget::Page {
-            namespace,
-            space,
-            rest,
-        } => {
-            let ns = if Uuid::parse_str(namespace).is_ok() {
-                namespace.clone()
-            } else {
-                namespace.to_lowercase()
-            };
-            let sp = if Uuid::parse_str(space).is_ok() {
-                space.clone()
-            } else {
-                space.to_lowercase()
-            };
-            let path: Vec<_> = rest.iter().map(|s| dedupe_segment(s)).collect();
-            format!("p:{ns}/{sp}/{}", path.join("/"))
-        }
+        LinkTarget::Short(token) => Some(format!("s:{token}")),
+        LinkTarget::Page { .. } => None,
     }
 }
 
@@ -315,16 +295,10 @@ fn classify_url(raw: &str, web_base: &Url) -> Option<LinkTarget> {
 }
 
 fn address_target(address: ParsedAddress) -> Option<LinkTarget> {
-    if address.query.iter().any(|(key, _)| key == "view") {
-        return None;
-    }
     let [namespace, space, section, rest @ ..] = address.segments.as_slice() else {
         return None;
     };
     if section != "knowledge" || rest.is_empty() {
-        return None;
-    }
-    if rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history") {
         return None;
     }
     Some(LinkTarget::Page {

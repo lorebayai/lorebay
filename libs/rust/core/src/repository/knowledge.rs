@@ -144,26 +144,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
-    pub async fn live_in_spaces(
-        &self,
-        tenant_id: Uuid,
-        space_ids: &[Uuid],
-    ) -> Result<Vec<Model>, DbErr> {
-        let mut rows = Vec::new();
-        for chunk in super::unique_uuids(space_ids).chunks(super::RESULT_BATCH) {
-            rows.extend(
-                Entity::find()
-                    .filter(Column::TenantId.eq(tenant_id))
-                    .filter(Column::SpaceId.is_in(chunk.iter().copied()))
-                    .filter(Column::LatestVersion.is_not_null())
-                    .filter(Column::DeletedAt.is_null())
-                    .all(self.connection)
-                    .await?,
-            );
-        }
-        Ok(rows)
-    }
-
     /// Returns `(space_id, path_key)` for every entry occupying a path (live, removed, or proposed).
     pub async fn occupied_path_keys_in_spaces(
         &self,
@@ -228,25 +208,39 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             return Ok(Vec::new());
         }
         let rows = Entity::find()
-            .select_also(VersionEntity)
+            .select_only()
+            .column(VersionColumn::PathKey)
+            .column(Column::Id)
             .join(JoinType::InnerJoin, Relation::SpaceKnowledgeVersion.def())
             .filter(Column::SpaceId.eq(space_id))
             .filter(VersionColumn::TenantId.eq(tenant_id))
             .filter(VersionColumn::PathKey.is_in(keys))
             .order_by_desc(VersionColumn::CreatedAt)
             .order_by_desc(VersionColumn::Id)
+            .into_tuple::<(String, Uuid)>()
             .all(self.connection)
             .await?;
         let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for (entry, maybe_ver) in rows {
-            if let Some(key) = maybe_ver.map(|v| v.path_key)
-                && seen.insert(key.clone())
-            {
-                out.push((key, entry));
+        let mut chosen = Vec::new();
+        for (key, id) in rows {
+            if seen.insert(key.clone()) {
+                chosen.push((key, id));
             }
         }
-        Ok(out)
+        let ids: Vec<Uuid> = chosen.iter().map(|(_, id)| *id).collect();
+        let entries: HashMap<Uuid, Model> = if ids.is_empty() {
+            HashMap::new()
+        } else {
+            self.by_ids(&ids)
+                .await?
+                .into_iter()
+                .map(|row| (row.id, row))
+                .collect()
+        };
+        Ok(chosen
+            .into_iter()
+            .filter_map(|(key, id)| Some((key, entries.get(&id)?.clone())))
+            .collect())
     }
 
     pub async fn rules(

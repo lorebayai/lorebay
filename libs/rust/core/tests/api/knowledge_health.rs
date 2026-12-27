@@ -731,7 +731,7 @@ async fn assert_case_and_bare_urls(fixture: &Fixture) {
         &fixture.person,
         "links",
         &format!(
-            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) [Changes]({history_url}) **{short_url}** {missing_url}",
+            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) [Guides]({web_root}/guides) [Changes]({history_url}) **{short_url}** {missing_url}",
             target.id, key_target.key
         ),
     )

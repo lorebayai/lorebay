@@ -8,23 +8,15 @@ use super::key::{ItemRef, KeyKind, is_key_shaped};
 use super::knowledge::readable_entries;
 use super::knowledge_links::{LinkContext, LinkTarget, entry_candidates};
 use super::space_access::{READ_ROLES, readable_space_roles};
-use super::tenants::resolve_tenant;
+use super::tenants::{tenants_by_id, tenants_by_slug};
 use crate::entity::space_knowledge as entry;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceSlugRepository};
 use crate::{Caller, LibraryState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NamespaceMatch {
-    Current,
-    Foreign,
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TargetResolution {
     Broken,
-    ForeignNamespace,
-    OtherSpaceLive,
+    Ignored,
     SameSpace(Uuid),
 }
 
@@ -75,12 +67,11 @@ impl SpaceEntryIndex {
 }
 
 pub(super) struct ExternalLinkResolver {
-    space_id: Uuid,
-    namespaces: HashMap<String, NamespaceMatch>,
-    space_ids: HashMap<String, Uuid>,
     allowed_spaces: HashSet<Uuid>,
+    current_namespaces: HashSet<String>,
     short_targets: HashMap<String, entry::Model>,
-    other_spaces: HashMap<Uuid, SpaceEntryIndex>,
+    space_id: Uuid,
+    space_ids: HashMap<String, Uuid>,
 }
 
 impl ExternalLinkResolver {
@@ -90,7 +81,7 @@ impl ExternalLinkResolver {
         targets: &[&LinkTarget],
     ) -> anyhow::Result<Self> {
         let (tokens, ns_names, space_refs) = collect_external_refs(targets);
-        let namespaces = resolve_namespaces(tx, context.tenant_id, &ns_names).await?;
+        let current_namespaces = current_namespaces(tx, context.tenant_id, &ns_names).await?;
         let space_ids = resolve_space_ids(tx, context.tenant_id, &space_refs).await?;
         let short_rows = if tokens.is_empty() {
             Vec::new()
@@ -99,22 +90,18 @@ impl ExternalLinkResolver {
             repo.by_link_tokens_in_tenant(context.tenant_id, &tokens)
                 .await?
         };
-        let mut candidates: BTreeSet<_> = space_ids.values().copied().collect();
-        candidates.extend(short_rows.iter().map(|row| row.space_id));
+        let mut candidates: BTreeSet<_> = short_rows.iter().map(|row| row.space_id).collect();
         candidates.remove(&context.space_id);
         let allowed_spaces = allowed_space_set(tx, caller, candidates).await?;
         let short_targets =
             filter_readable_shorts((state, tx, caller), context, &allowed_spaces, short_rows)
                 .await?;
-        let other_spaces =
-            load_other_spaces((state, tx, caller), context.tenant_id, &allowed_spaces).await?;
         Ok(Self {
-            space_id: context.space_id,
-            namespaces,
-            space_ids,
             allowed_spaces,
+            current_namespaces,
             short_targets,
-            other_spaces,
+            space_id: context.space_id,
+            space_ids,
         })
     }
 
@@ -129,7 +116,7 @@ impl ExternalLinkResolver {
                 namespace,
                 space,
                 rest,
-            } => self.resolve_page((namespace, space, &rest.join("/")), Some(local)),
+            } => self.resolve_page((namespace, space, &rest.join("/")), local),
         }
     }
 
@@ -145,44 +132,25 @@ impl ExternalLinkResolver {
                 TargetResolution::Broken
             }
         } else if self.allowed_spaces.contains(&row.space_id) {
-            TargetResolution::OtherSpaceLive
+            TargetResolution::Ignored
         } else {
             TargetResolution::Broken
         }
     }
 
-    pub fn resolve_page(
+    fn resolve_page(
         &self,
         (namespace, space, path): (&str, &str, &str),
-        local: Option<&SpaceEntryIndex>,
+        local: &SpaceEntryIndex,
     ) -> TargetResolution {
-        match self.namespaces.get(namespace).copied() {
-            Some(NamespaceMatch::Foreign) => return TargetResolution::ForeignNamespace,
-            Some(NamespaceMatch::Current) => {}
-            Some(NamespaceMatch::Unknown) | None => return TargetResolution::Broken,
+        if !self.current_namespaces.contains(namespace)
+            || self.space_ids.get(space) != Some(&self.space_id)
+        {
+            return TargetResolution::Ignored;
         }
-        let Some(&space_id) = self.space_ids.get(space) else {
-            return TargetResolution::Broken;
-        };
-        if space_id == self.space_id {
-            return match local {
-                Some(idx) => idx
-                    .resolve_ref(path)
-                    .map_or(TargetResolution::Broken, TargetResolution::SameSpace),
-                None => TargetResolution::SameSpace(space_id),
-            };
-        }
-        let live = self
-            .allowed_spaces
-            .contains(&space_id)
-            .then(|| self.other_spaces.get(&space_id))
-            .flatten()
-            .and_then(|idx| idx.resolve_ref(path));
-        if live.is_some() {
-            TargetResolution::OtherSpaceLive
-        } else {
-            TargetResolution::Broken
-        }
+        local
+            .resolve_ref(path)
+            .map_or(TargetResolution::Ignored, TargetResolution::SameSpace)
     }
 }
 
@@ -209,22 +177,38 @@ fn collect_external_refs(targets: &[&LinkTarget]) -> (Vec<String>, Vec<String>, 
     )
 }
 
-async fn resolve_namespaces(
+async fn current_namespaces(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     names: &[String],
-) -> anyhow::Result<HashMap<String, NamespaceMatch>> {
-    let tenant_text = tenant_id.to_string();
-    let mut out = HashMap::new();
+) -> anyhow::Result<HashSet<String>> {
+    let (mut ids, mut slugs) = (Vec::new(), Vec::new());
     for name in names {
-        let matched = match resolve_tenant(tx, name).await {
-            Ok(tenant) if tenant.id == tenant_text => NamespaceMatch::Current,
-            Ok(_) => NamespaceMatch::Foreign,
-            Err(_) => NamespaceMatch::Unknown,
-        };
-        out.insert(name.clone(), matched);
+        if name.contains('\0') {
+            continue;
+        }
+        match Reference::parse(name) {
+            Reference::Id(_) => ids.push(name.clone()),
+            Reference::Name(_) => slugs.push(name.clone()),
+        }
     }
-    Ok(out)
+    let tenant_text = tenant_id.to_string();
+    let mut current = HashSet::new();
+    if !ids.is_empty() {
+        for (name, tenant) in tenants_by_id(tx, &ids).await? {
+            if tenant.id == tenant_text {
+                current.insert(name);
+            }
+        }
+    }
+    if !slugs.is_empty() {
+        for (name, tenant) in tenants_by_slug(tx, &slugs).await? {
+            if tenant.id == tenant_text {
+                current.insert(name);
+            }
+        }
+    }
+    Ok(current)
 }
 
 async fn resolve_space_ids(
@@ -309,36 +293,4 @@ pub(super) async fn load_left_paths(
         }
     }
     Ok(grouped)
-}
-
-async fn load_other_spaces(
-    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
-    tenant_id: Uuid,
-    allowed_spaces: &HashSet<Uuid>,
-) -> anyhow::Result<HashMap<Uuid, SpaceEntryIndex>> {
-    if allowed_spaces.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let space_ids: Vec<_> = allowed_spaces.iter().copied().collect();
-    let repo = KnowledgeRepository::builder().connection(tx).build();
-    let rows = repo.live_in_spaces(tenant_id, &space_ids).await?;
-    let readable = readable_entries(state, tx, Some(caller), rows).await?;
-    let mut left_by_space = load_left_paths(tx, tenant_id, &space_ids).await?;
-    let mut grouped: HashMap<Uuid, Vec<entry::Model>> = HashMap::new();
-    for row in readable {
-        grouped.entry(row.space_id).or_default().push(row);
-    }
-    Ok(grouped
-        .into_iter()
-        .map(|(sid, rows)| {
-            let live_ids: HashSet<_> = rows.iter().map(|r| r.id).collect();
-            let left = left_by_space
-                .remove(&sid)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|(_, id)| live_ids.contains(id))
-                .collect();
-            (sid, SpaceEntryIndex::from_entries(&rows, left))
-        })
-        .collect())
 }
