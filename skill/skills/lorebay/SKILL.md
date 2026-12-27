@@ -395,8 +395,8 @@ submit it with `propose_knowledge` only after the person confirms.
 
 A change the person asks for by name counts as confirmed. Pass the entry
 `version` you read for a change, move or removal and a one-line `rationale`
-within the limit in the tool schema. If `knowledge.version_changed` names a newer
-version, read and reconcile it before proposing again. Non-conflicting edits
+within the limit in the tool schema. If `knowledge.version_changed` names a
+newer version, read and reconcile it before proposing again. Non-conflicting edits
 re-base open proposals automatically; conflicting edits leave them out of date
 until revised, and removing the entry makes them stale.
 Knowledge proposals never hold a task Waiting and take no `wait` argument;
