@@ -9,7 +9,7 @@ use crate::helpers::{assert_problem, authorize_for, request};
 async fn knowledge_health_review_date_and_mark_up_to_date_over_http() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "HealthAgent").await;
-    let entry = create(&server, &owner, "pricing/plans", "Plans", "Current rules").await;
+    let entry = create(&server, &owner, "guides/plans", "Plans", "Current rules").await;
     let key = entry["key"].as_str().unwrap();
     let root = knowledge_path();
     let health_path = format!("{root}/health");

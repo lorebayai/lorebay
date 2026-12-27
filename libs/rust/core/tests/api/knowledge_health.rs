@@ -157,7 +157,7 @@ async fn broken_link_flag_counts_and_updates_with_edits_and_removals() {
 
 async fn assert_broken_link(fixture: &Fixture) {
     fixture.space().await;
-    let target = seed_entry(&fixture.state, &fixture.person, "pricing/base", "Base").await;
+    let target = seed_entry(&fixture.state, &fixture.person, "guides/base", "Base").await;
     let source = seed_entry(
         &fixture.state,
         &fixture.person,
@@ -224,10 +224,10 @@ async fn orphaned_flag_clears_for_entry_short_and_page_links() {
 
 async fn assert_orphaned(fixture: &Fixture) {
     fixture.space().await;
-    let child_id = seed_entry(&fixture.state, &fixture.person, "pricing/by-id", "A").await;
-    let child_short = seed_entry(&fixture.state, &fixture.person, "pricing/by-short", "B").await;
-    let child_page = seed_entry(&fixture.state, &fixture.person, "pricing/by-page", "C").await;
-    let child_orphan = seed_entry(&fixture.state, &fixture.person, "pricing/alone", "D").await;
+    let child_id = seed_entry(&fixture.state, &fixture.person, "guides/by-id", "A").await;
+    let child_short = seed_entry(&fixture.state, &fixture.person, "guides/by-short", "B").await;
+    let child_page = seed_entry(&fixture.state, &fixture.person, "guides/by-page", "C").await;
+    let child_orphan = seed_entry(&fixture.state, &fixture.person, "guides/alone", "D").await;
     let top = seed_entry(&fixture.state, &fixture.person, "top", "Top").await;
     let short_url = child_short.short_link.clone().unwrap();
     let page_url = format!(
@@ -282,7 +282,7 @@ async fn assert_visibility(fixture: &Fixture) {
     fixture.space().await;
     let viewer = person(fixture, "viewer").await.unwrap();
     member(fixture, "viewer", SpaceRole::Viewer).await.unwrap();
-    let child = seed_entry(&fixture.state, &fixture.person, "pricing/nested", "Child").await;
+    let child = seed_entry(&fixture.state, &fixture.person, "guides/nested", "Child").await;
     let source = seed_entry(
         &fixture.state,
         &fixture.person,
