@@ -755,3 +755,16 @@ async fn propose_change_rejects_empty_gate_wording_and_clears_empty_optional_fie
     })
     .await;
 }
+
+#[tokio::test]
+async fn pursuer_relaying_decline_of_goal_change_gets_working_attribution() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (true, false)).await;
+        let key = request(&propose(&r.state, &r.juno, change(1, json!({"title":"Small launch"}))).await);
+        r.state.run_write(async |w| decline_goal(w, &r.quill, at("G-1"), GoalDecline { from_step_up_page: false, request: Some(key.clone()), version: 1, reason: "Not now".into(), quote: Some("Not now".into()) }).await).await.unwrap();
+        let detail = serde_json::to_value(read_person_request(&r.state, &r.sam, SPACE, &key).await.unwrap()).unwrap();
+        let attribution = detail["resolution"]["relay"]["attribution"].as_str().unwrap_or("");
+        assert!(attribution.contains("working on G-1"), "{detail}");
+    })
+    .await;
+}

@@ -1896,7 +1896,7 @@ impl RequestProjection<'_> {
         {
             return Some(format!("relayed by {bare}, which proposed it"));
         }
-        if row.kind == "achievement"
+        if matches!(row.kind.as_str(), "achievement" | "goal_change")
             && let Some(goal_id) = row.goal_id
             && self
                 .goal_pursuits
