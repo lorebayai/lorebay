@@ -465,15 +465,16 @@ with `ask_approval` and `task_id`. Leave `to` out to ask the person you act for.
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder.
 
-A space's settings, join code and members, archiving, and deleting a file's version,
-are yours to ask for, not to change.
+A space's settings, join code and members, archiving, and deleting a file's
+version, are yours to ask for, not to change.
 Call `ask_approval` with `operation` and its `arguments` in place of `to`,
 `action` and `task_id`: `change_space`; `rotate_join_code`; `add_member` with
 `person` and, unless the space's joining role will do, `role`; `change_member`
 with `member` and `role`, and `sponsor` when the member is someone's agent;
 `remove_member` with `member`; `leave_space` with optional `goals` (goal ID
 or key to recipient username or person ID) and `requests` (recipient username
-or person ID); `archive_space`, which only an Owner's agent may ask; or `delete_file` with `file` (file ID), `version` and `reason`.
+or person ID); `archive_space`, which only an Owner's agent may ask; or
+`delete_file` with `file` (file ID), `version` and `reason`.
 It asks the person you act for, and once they approve, Lorebay
 has made the change, so you do nothing more. Such an Approval doesn't hold a
 task: keep yours open or end it by the normal rules, and don't cancel it
