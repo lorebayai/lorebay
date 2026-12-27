@@ -102,7 +102,7 @@ const Page = withAuthPageRetry(async function SignUpPage() {
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   return (
     <SignedOutLanguage show={!access.viewer}>
-      <SignUpPageContent />
+      {await SignUpPageContent({})}
     </SignedOutLanguage>
   );
 });

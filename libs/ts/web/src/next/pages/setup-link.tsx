@@ -71,10 +71,10 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
     link.kind === "account" ? (
       await passwordPage(code, signInHref)
     ) : link.kind === "namespace" ? (
-      <SignUpPageContent
-        setup={{ code }}
-        entry={{ org: link.org, namesAddress: link.namesAddress }}
-      />
+      await SignUpPageContent({
+        setup: { code },
+        entry: { org: link.org, namesAddress: link.namesAddress },
+      })
     ) : (
       <SetupLinkRefused
         state={link.kind}
