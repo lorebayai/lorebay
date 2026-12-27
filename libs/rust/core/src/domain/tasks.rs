@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::cleanup_file_versions;
-use super::agent_files::{agent_file_refs, file_agent, link_person_names};
+use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
@@ -108,6 +108,8 @@ pub enum TaskError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Filter(#[from] TaskFilterError),
+    #[error(transparent)]
+    Goal(#[from] super::GoalError),
     GoalNotInForce(Message),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
@@ -789,6 +791,10 @@ impl TaskError {
             Self::Filter(_) | Self::InvalidCursor | Self::InvalidPageSize(_) => {
                 "request.invalid_query"
             }
+            Self::Goal(super::GoalError::NotJoined(_)) => "goal.not_joined",
+            Self::Goal(super::GoalError::StateInvalid(_)) => "goal.state_invalid",
+            Self::Goal(super::GoalError::Validation { .. }) => "validation.failed",
+            Self::Goal(_) => "server.internal",
             Self::GoalNotInForce(_) => "task.goal_not_in_force",
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
@@ -814,6 +820,7 @@ impl TaskError {
     pub fn message(&self) -> Message {
         let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
+            Self::Goal(error) => error.message(),
             Self::Access(error) => error.message(),
             Self::AlreadyDecided(detail)
             | Self::CancelPreview(detail)
@@ -1128,14 +1135,16 @@ pub async fn add_checkpoint(
         .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
         .await??;
     caller.agent()?;
-    let mut task = check_task(
+    let (mut task, goal) = super::task_access::check_task_spend(
         write.access(),
         caller,
         target.check(TaskAction::AppendCheckpoint),
+        input.spend.as_ref(),
     )
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
     let key = format_key(KeyKind::Task, task.number);
+    let spend = input.spend.clone();
     let transaction = write.transaction();
     let next_count = task
         .checkpoint_count
@@ -1167,6 +1176,16 @@ pub async fn add_checkpoint(
         ),
     )
     .await?;
+    if let Some(spend) = spend {
+        super::goals::record_task_spend(
+            write,
+            caller,
+            goal.as_ref(),
+            spend,
+            super::goals::SpendSource::Checkpoint(checkpoint.id),
+        )
+        .await?;
+    }
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
     } else {
@@ -1492,7 +1511,7 @@ pub async fn delete_task(
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
     }
-    let deleted_reason = message!(messages, "core-offer-reason-deleted").english();
+    let deleted_reason = super::request_decide::deleted_offer_reason();
     let offers = end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
         .await
         .map_err(anyhow::Error::from)?;
@@ -3162,19 +3181,15 @@ async fn completed_agent_files(
         return Ok(Vec::new());
     }
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
-    let people = link_person_names(transaction, &caller.tenant_id, &rows).await?;
     let versions = FileVisibility::load(transaction, &rows).await?;
+    let people = file_person_names(transaction, &caller.tenant_id, &rows, versions.rows()).await?;
     let turned_down = TurnedDown::load(transaction, &rows).await?;
     rows.into_iter()
         .filter(|row| versions.visible(row))
         .map(|row| {
             let id = row.id;
             let version = versions.version(id);
-            let name = agent_name(
-                &names,
-                file_agent(version.map_or(row.agent_id, |row| row.agent_id))?,
-            )?;
-            let mut file = AgentFile::from_row(row, version, name, &people, settings)?;
+            let mut file = AgentFile::from_row(row, version, &names, &people, settings)?;
             turned_down.mark(id, &mut file);
             Ok(file)
         })
@@ -3662,6 +3677,7 @@ fn clean_checkpoint(
 ) -> Result<NewCheckpoint, TaskError> {
     let location = format!("{key}'s checkpoint");
     let input = NewCheckpoint {
+        spend: None,
         headline: clean_task_text::<CheckpointHeadline>(
             input.headline.into(),
             &location,

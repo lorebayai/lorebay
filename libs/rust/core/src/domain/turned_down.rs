@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::task_review::TaskReviewState;
 use crate::entity::space_agent_file;
 use crate::repository::{TaskRepository, TaskResultDeliverableRepository};
-use crate::{AgentFile, FileVersion, FileVersionState};
+use crate::{AgentFile, FileVersion, FileVersionAuthor, FileVersionState};
 
 /// The files whose work was declined or canceled, and their versions an accepted result keeps.
 pub(super) struct TurnedDown {
@@ -44,12 +44,19 @@ impl TurnedDown {
 
     /// Sets the state a stored version or a link answers with.
     pub(super) fn mark(&self, file: Uuid, answer: &mut AgentFile) {
-        answer.state = self.state(file, answer.version, answer.state);
+        if answer.added_by.is_none() {
+            answer.state = self.state(file, answer.version, answer.state);
+        }
     }
 
     /// Sets the state one version in a file's history answers with.
     pub(super) fn mark_version(&self, file: Uuid, version: &mut FileVersion) {
-        if let FileVersion::Live { number, state, .. } = version
+        if let FileVersion::Live {
+            number,
+            state,
+            author: FileVersionAuthor::Agent { .. },
+            ..
+        } = version
             && let Some(answered) = self.state(file, Some(*number), Some(*state))
         {
             *state = answered;

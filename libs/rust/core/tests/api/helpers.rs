@@ -41,7 +41,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, begin_read};
 use lorebay_http::RateLimitStore;
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, Message};
 use lorebay_renderer::PreviewKind;
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -76,6 +76,11 @@ pub mod messages {
         "testing",
         "review-required = { $sentence }\n\
          test-held-join = Agent waits for host verification.\n\
+         ref-stale = { $words }\n\
+         ref-expired = it waited more than { $days } days.\n\
+         plan-covers = { $words }\n\
+         plan-ended = { $words }\n\
+         host-role = Roles changed.\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
          test-allow-vendor = Allow vendor\n\
@@ -325,7 +330,8 @@ pub async fn wait_for_database_lock_waiters(
     count: usize,
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
-    timeout(TIMEOUT, async {
+    let mut last_queries = Vec::new();
+    match timeout(super::events::WAIT, async {
         loop {
             let waiting = database
                 .query_all(
@@ -346,11 +352,17 @@ pub async fn wait_for_database_lock_waiters(
             if queries.len() == count && matches(&queries) {
                 return Ok(());
             }
+            last_queries = queries;
             yield_now().await;
         }
     })
     .await
-    .context("timed out waiting for database lock waiters")?
+    {
+        Ok(result) => result,
+        Err(_) => anyhow::bail!(
+            "timed out waiting for {count} PostgreSQL lock waiter(s); last observed queries: {last_queries:?}"
+        ),
+    }
 }
 
 // Each fixture can open seven connections against a shared 100-connection service.
@@ -584,6 +596,10 @@ impl CallerPolicy for RefuseRead {
         AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -603,7 +619,7 @@ impl CallerPolicy for RefuseRead {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.read_refused")
-                    .sentence("This read is refused by the Host.")
+                    .sentence(Message::verbatim("This read is refused by the Host."))
                     .build(),
             ))
         }
@@ -665,6 +681,10 @@ pub fn browser(person: &Caller) -> Caller {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Test policies supply deliberately verbatim refusal text"
+)]
 pub fn assert_read_refusal(error: CallerError) {
     let actual = match error {
         CallerError::Refused(refusal) => Some(refusal),
@@ -676,7 +696,7 @@ pub fn assert_read_refusal(error: CallerError) {
             Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code("test.read_refused")
-                .sentence("This read is refused by the Host.")
+                .sentence(Message::verbatim("This read is refused by the Host."))
                 .build()
         )
     );
@@ -1379,6 +1399,7 @@ pub async fn append(
     content: &str,
 ) -> CheckpointAdded {
     let content = NewCheckpoint {
+        spend: None,
         headline: content.to_owned().try_into().unwrap(),
         body: None,
         steps: None,

@@ -75,6 +75,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/rounds",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -230,6 +234,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
     ),
     ("GET", "/v1/namespaces/{namespace}/figures/{figure}"),
+    ("GET", RETURNED_FAILED),
     ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
@@ -543,6 +548,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
 ];
 
+const RETURNED_FAILED: &str = "/v1/namespaces/{namespace}/figures/returned-failed";
 const MISSING_NAMESPACE_ID: &str = "019b0200-0000-7000-8000-000000000098";
 
 const COMMENT_COLLECTIONS: [&str; 4] = [
@@ -761,6 +767,9 @@ pub async fn namespace_routes(
     };
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
+        if *template == RETURNED_FAILED {
+            path.push_str(&format!("?space_id={}", text(&target.space, "id")?));
+        }
         if *method == "GET" && template.ends_with("/exports") {
             path.push_str(&format!("?space={}", text(&target.space, "slug")?));
         }
@@ -835,6 +844,10 @@ async fn ids_answer_alike(
 
 pub(super) fn finding_body() -> Value {
     json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
+}
+
+pub(super) fn spend_body() -> Value {
+    json!({"amount":1,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"})
 }
 
 pub(super) fn round_body() -> Value {
@@ -917,6 +930,8 @@ fn namespace_payload(
         request.json(&finding_body())
     } else if template.ends_with("/plan/revisions") {
         request.json(&plan_body())
+    } else if template.ends_with("/spend-reports") {
+        request.json(&spend_body())
     } else if template.ends_with("/rounds") {
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals") {
@@ -1199,6 +1214,7 @@ fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<b
 fn switched_off(template: &str, config: SweepSurfaces<'_>) -> bool {
     !config.has("feed") && template.ends_with("/feed")
         || !config.has("figures") && template.ends_with("/figures/{figure}")
+        || !config.has("returned_failed") && template == RETURNED_FAILED
         || !config.has("inbox") && template.starts_with("/v1/namespaces/{namespace}/inbox")
         || !config.has("step_up") && template.ends_with("/step-ups")
 }

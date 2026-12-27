@@ -615,7 +615,7 @@ fn validate_passage_file<'a>(
         ItemRef::Key(number) => files.iter().find(|file| file.number == number),
         ItemRef::Id(id) => stored_id(id).and_then(|id| files.iter().find(|file| file.id == id)),
     }
-    .filter(|file| versions.visible(file))
+    .filter(|file| versions.deliverable(file))
     .ok_or_else(|| TaskPassageError::NotDeliverable {
         note: note_number,
         task: task_key.to_owned(),

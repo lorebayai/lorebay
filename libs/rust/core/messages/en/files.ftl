@@ -27,15 +27,32 @@ core-validation-failed-file-text-too-many-people = Must list at most { $max } pe
 core-validation-failed-sent-below-received = The reported size is below the received bytes
 core-validation-payload-too-large-part = The part exceeds the size limit
 file-gone-deleted = File version deleted.
+file-gone-deleted-at = deleted · { $at }
 file-gone-deleted-by = deleted by { $by } · { $at }
+file-gone-deleted-version = v{ $version } deleted
+file-gone-deleted-version-at = v{ $version } deleted · { $at }
+file-gone-deleted-version-by = v{ $version } deleted by { $by } · { $at }
 file-gone-erased = File version erased.
+file-gone-erased-at = erased · { $at }
+file-gone-erased-version = v{ $version } erased
+file-gone-erased-version-at = v{ $version } erased · { $at }
 file-gone-removed = File version removed.
+file-gone-removed-at = removed · { $at }
+file-gone-removed-by = removed by { $by } · { $at }
+file-gone-removed-version = v{ $version } removed
+file-gone-removed-version-at = v{ $version } removed · { $at }
+file-gone-removed-version-by = v{ $version } removed by { $by } · { $at }
 file-larger-than-declared = The file is larger than its declared size
     .title = File refused
 file-part-changed = The unfinished part has different bytes
     .title = File refused
 file-part-misaligned = A part before the last must contain whole frames and be at least 5 MiB
     .title = File refused
+file-page-unread =
+    { $gap ->
+        [part] Page { $page }: some of its text can't be read
+       *[whole] Page { $page }: its text can't be read
+    }
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
@@ -53,10 +70,13 @@ file-store-ended = The store has ended
     .title = File refused
 file-store-incomplete = The store is incomplete
     .title = File refused
+file-store-name-taken = This name was taken while the file was uploading. Start the upload again to use the next available name.
+    .title = File refused
 file-too-large = The file exceeds the store size limit
     .title = File refused
 file-version-deleted = The file version was deleted.
     .title = File refused
+file-version-not-kept = v{ $asked } isn't kept. You're reading v{ $current }, the current version.
 step-create-export = Confirm starting an export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-save-export = Confirm saving the export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 storage-keys-unavailable = Couldn't open this file. Try again in a moment.

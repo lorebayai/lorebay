@@ -502,6 +502,7 @@ impl From<SpaceMemberError> for ToolError {
 impl From<TaskError> for ToolError {
     fn from(error: TaskError) -> Self {
         match error {
+            TaskError::Goal(error) => error.into(),
             TaskError::CheckpointTooLong { .. } => {
                 Self::validation_field("body", "too_long", &error.to_string())
             }

@@ -21,7 +21,7 @@ import {
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
 import type { RecordPinState } from "../../server/record-pin-read";
-import { refreshPage } from "../../shell/navigation";
+import { refreshPage, useAppNavigate } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 import {
   sceneRouteHref,
@@ -100,8 +100,6 @@ export interface TaskLiveClientProps {
   reader: string;
   space: TaskSpaceAccess & {
     name?: string;
-    archived?: boolean;
-    held?: boolean;
   };
   pin?: RecordPinState;
   choice?: LiveViewChoice;
@@ -126,6 +124,7 @@ export function TaskLiveClient({
 }: TaskLiveClientProps) {
   const t = useTranslations();
   const router = useRouter();
+  const navigate = useAppNavigate();
   const context = useContext(CurrentLiveView);
   const device = useDevice();
   const phone = device === "phone";
@@ -301,8 +300,7 @@ export function TaskLiveClient({
     space: {
       name: space.name,
       role: space.role,
-      archived: Boolean(space.archived),
-      held: Boolean(space.held),
+      closed: space.closed,
     },
     record: { id: detail.task_id, objectName: detail.key, kind: "live-view" },
     pin,
@@ -562,6 +560,7 @@ export function TaskLiveClient({
         {...scene}
         {...projected}
         canAct={canAct}
+        readOnly={Boolean(space.closed)}
         webBase={webBase}
         taskId={detail.task_id}
         taskKey={detail.key}
@@ -572,9 +571,7 @@ export function TaskLiveClient({
         onDecisionOpenChange={(next) => {
           setSheet(next ? request.id : undefined);
         }}
-        navigate={(href) => {
-          router.push(href);
-        }}
+        navigate={navigate}
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
         requestPager={
@@ -687,9 +684,7 @@ export function TaskLiveClient({
           );
         }}
         onRetry={() => session?.retry()}
-        onNavigate={(href) => {
-          router.push(href);
-        }}
+        onNavigate={navigate}
         onCopyLink={noop}
         canAnswer={(id) => canAct && own.some((entry) => entry.id === id)}
         canDecideProposal={false}

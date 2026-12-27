@@ -56,6 +56,16 @@ impl MigrationTrait for Migration {
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
         manager.create_table(knowledge_version()).await?;
+        manager
+            .create_index(index(
+                "space_knowledge_version_tenant_id_path_key_idx",
+                SpaceKnowledgeVersion::Table,
+                [
+                    SpaceKnowledgeVersion::TenantId,
+                    SpaceKnowledgeVersion::PathKey,
+                ],
+            ))
+            .await?;
         manager.create_table(arrival_counter()).await?;
         manager.create_table(arrival()).await?;
         manager.create_table(arrival_ack()).await?;
@@ -707,20 +717,11 @@ fn knowledge_version() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeVersion::KnowledgeId))
         .col(big_integer(SpaceKnowledgeVersion::Version))
         .col(big_integer_null(SpaceKnowledgeVersion::TakesBack))
-        .check((
-            "space_knowledge_version_takes_back_check",
-            Cond::any()
-                .add(Expr::col(SpaceKnowledgeVersion::TakesBack).is_null())
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::TakesBack).gte(1))
-                        .add(
-                            Expr::col(SpaceKnowledgeVersion::TakesBack)
-                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
-                        ),
-                ),
-        ))
+        .col(big_integer_null(SpaceKnowledgeVersion::RestoredFrom))
         .col(text(SpaceKnowledgeVersion::Kind))
+        .col(text(SpaceKnowledgeVersion::Path))
+        .col(text(SpaceKnowledgeVersion::PathKey))
+        .col(text_null(SpaceKnowledgeVersion::DisplayName))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))
         .col(boolean(SpaceKnowledgeVersion::Rule).default(false))
@@ -792,6 +793,42 @@ fn knowledge_version_foreign_keys(table: &mut TableCreateStatement) {
 
 fn knowledge_version_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_knowledge_version_takes_back_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::TakesBack).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::TakesBack).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::TakesBack)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
+        .check((
+            "space_knowledge_version_restored_from_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::RestoredFrom)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
+        .check((
+            "space_knowledge_version_path_check",
+            length(SpaceKnowledgeVersion::Path).between(1, INDEXED_LINE_CEILING),
+        ))
+        .check((
+            "space_knowledge_version_display_name_check",
+            Expr::col(SpaceKnowledgeVersion::DisplayName)
+                .is_null()
+                .or(length(SpaceKnowledgeVersion::DisplayName).between(1, INDEXED_LINE_CEILING)),
+        ))
         .check((
             "space_knowledge_version_content_check",
             Expr::col(SpaceKnowledgeVersion::Content)
@@ -1382,6 +1419,21 @@ async fn arrival_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 AgentArrival::Seq,
             ],
         ),
+        // Keep bound filters in the index key so generic Postgres plans can use it.
+        index(
+            "agent_arrival_pending_source_idx",
+            AgentArrival::Table,
+            [
+                AgentArrival::TenantId,
+                AgentArrival::AgentId,
+                AgentArrival::Route,
+                AgentArrival::Kind,
+                AgentArrival::Acknowledged,
+                AgentArrival::Seq,
+            ],
+        )
+        .and_where(Expr::col(AgentArrival::SourceId).is_not_null())
+        .to_owned(),
         index(
             "agent_arrival_tenant_person_seq_idx",
             AgentArrival::Table,

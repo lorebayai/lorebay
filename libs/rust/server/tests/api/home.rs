@@ -307,7 +307,7 @@ async fn hide_setup_card_returns_role_not_allowed_when_demoted_lead_repeats_a_di
 }
 
 #[tokio::test]
-async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Result<()> {
+async fn get_figure_serves_returned_failed_and_preserves_done_lately() -> Result<()> {
     let (server, tenants) = served().await?;
     let space = space(&server, &tenants).await?;
     let found = send(&server, Method::GET, &space, &tenants.alice, json!({})).await?;
@@ -322,6 +322,18 @@ async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Re
         async |path: String| send(&server, Method::GET, &path, &tenants.alice, json!({})).await;
 
     let served = get(format!("{figures}/done-lately?space={slug}&space_id={id}")).await?;
+    let member = json!({"person":tenants.bob.username,"role":"viewer"});
+    let members = format!("{space}/members");
+    let added = send(&server, Method::POST, &members, &tenants.alice, member).await?;
+    anyhow::ensure!(added.status().is_success(), "{}", added.text().await?);
+    let returned = send(
+        &server,
+        Method::GET,
+        &format!("{figures}/returned-failed?space_id={id}"),
+        &tenants.bob,
+        json!({}),
+    )
+    .await?;
     let unserved = get(format!("{figures}/agent-spend")).await?;
     let unknown = get(format!("{figures}/done-lately?since=1")).await?;
     let other = uuid::Uuid::now_v7();
@@ -342,6 +354,10 @@ async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Re
     let every = get(format!("{figures}/done-lately?goals=all")).await?;
     body(every, StatusCode::OK).await?;
     assert_eq!(body(served, StatusCode::OK).await?["subject"]["id"], id);
+    let returned = body(returned, StatusCode::OK).await?;
+    assert_eq!(returned["subject"]["id"], id);
+    assert_eq!(returned["window"]["unit"], "day");
+    assert_eq!(returned["items"], json!([]));
     let unsupported = "server.feature_unsupported";
     problem(unserved, StatusCode::NOT_IMPLEMENTED, unsupported).await?;
     problem(unknown, StatusCode::BAD_REQUEST, "validation.malformed").await?;

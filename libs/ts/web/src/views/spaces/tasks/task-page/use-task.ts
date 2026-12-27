@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { HoldMove } from "../../../../shell/hold-move";
+import type { TaskFileAdding } from "./add-file";
 import type { FileRecord } from "./files-model";
 import type {
   HistoryChapter,
@@ -226,6 +227,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   canDecideResult?: boolean;
   canRequestReview?: boolean;
   canAct?: boolean;
+  readOnly?: boolean;
   canCancelTask?: boolean;
   offer?: OfferControls;
   claimOffer?: WaitingAction;
@@ -341,6 +343,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   verifiedCount?: string;
   documents: readonly Doc[];
   files: readonly FileRecord[];
+  adding?: TaskFileAdding;
   planSheet: string;
   details?: {
     next: string;
@@ -495,7 +498,19 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
-  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const [requestDrafts, setRequestDrafts] = useState<
+    Record<
+      string,
+      {
+        title: string;
+        text: string;
+        kind: "answer" | "approval";
+        version?: number;
+        payment?: boolean;
+        wasReadOnly?: boolean;
+      }
+    >
+  >({});
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
@@ -541,14 +556,20 @@ export function useTask(
       props.cancelReason)
       ? props.resultComments
       : undefined;
+  const commentsReadOnly = !writable || props.availability === "read-only";
   const resultComments =
     sourceComments &&
-    (writable
-      ? sourceComments
-      : {
+    (commentsReadOnly
+      ? {
           ...sourceComments,
-          readOnlyReason: t("web.tasks.taskPage.taskReadOnlyComments"),
-        });
+          onSend: undefined,
+          onEdit: undefined,
+          onDelete: undefined,
+          readOnlyReason:
+            sourceComments.readOnlyReason ??
+            t("web.tasks.taskPage.taskReadOnlyComments"),
+        }
+      : sourceComments);
   const phone = props.device === "phone";
   useLayoutEffect(() => {
     if (!sourceComments || tab !== "result") return;
@@ -637,7 +658,7 @@ export function useTask(
   const chosenMode = props.mode ?? draftMode;
   const allowed =
     chosenMode === "cancel"
-      ? canCancelTask
+      ? canCancelTask || props.readOnly
       : chosenMode === "changes"
         ? canDecideResult && canRequestChanges
         : chosenMode === "decline"
@@ -868,8 +889,40 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
+  if (
+    props.readOnly &&
+    Object.values(requestDrafts).some((draft) => !draft.wasReadOnly)
+  )
+    setRequestDrafts(
+      Object.fromEntries(
+        Object.entries(requestDrafts).map(([id, draft]) => [
+          id,
+          { ...draft, wasReadOnly: true },
+        ]),
+      ),
+    );
+  const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
+    ([id, draft]) =>
+      draft.text &&
+      draft.wasReadOnly &&
+      !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
+        ? [{ id, ...draft }]
+        : [],
+  );
+  function discardRequestDraft(requestId: string) {
+    setRequestDrafts((current) =>
+      requestId in current
+        ? Object.fromEntries(
+            Object.entries(current).filter(([id]) => id !== requestId),
+          )
+        : current,
+    );
+  }
   const holdMove = useContext(HoldMove);
-  const hasDraft = openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "");
+  const hasDraft =
+    readOnlyRequestDrafts.length > 0 ||
+    (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
+    openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const supplementVerdicts =
     canDecideResult &&
@@ -1071,7 +1124,7 @@ export function useTask(
       !canDecideResult ||
       (verdictDialog === "accepted" && !canAccept) ||
       (verdictDialog === "changes" && !canRequestChanges);
-    if (verdictDialog !== null && dialogBlocked) {
+    if (!props.readOnly && verdictDialog !== null && dialogBlocked) {
       onDialogChange(null);
     }
     const modeBlocked =
@@ -1090,6 +1143,7 @@ export function useTask(
     verdictDialog,
     reviewOpen,
     props.mode,
+    props.readOnly,
     onClearDecisionError,
     onDialogChange,
     onModeChange,
@@ -1299,12 +1353,32 @@ export function useTask(
     requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
     requestPending,
-    answerDraft: decisionAsk ? answerDrafts[decisionAsk.id] : undefined,
-    setAnswerDraft(requestId: string, text: string) {
-      setAnswerDrafts((current) =>
-        current[requestId] === text
+    answerDraft:
+      decisionAsk?.kind === "answer"
+        ? requestDrafts[decisionAsk.id]?.text
+        : undefined,
+    approvalDraft:
+      ask?.kind === "approval" && requestDrafts[ask.id]?.version === ask.version
+        ? requestDrafts[ask.id]?.text
+        : undefined,
+    readOnlyRequestDrafts,
+    discardRequestDraft,
+    setRequestDraft(ask: Ask, text: string) {
+      const { id, kind, title, version, approval } = ask;
+      if (kind !== "answer" && kind !== "approval") return;
+      setRequestDrafts((current) =>
+        current[id]?.text === text && current[id].version === version
           ? current
-          : { ...current, [requestId]: text },
+          : {
+              ...current,
+              [id]: {
+                title,
+                text,
+                kind,
+                version,
+                payment: Boolean(approval?.amount && !approval.values?.length),
+              },
+            },
       );
     },
     requestPager: props.requestPager
@@ -1393,6 +1467,9 @@ export function useTask(
             if (key) paymentCapture.release(key);
           },
           t("web.tasks.taskPage.saveDecisionFailed", { brand }),
+          () => {
+            discardRequestDraft(decisionAsk.id);
+          },
         );
       });
     },
@@ -1470,13 +1547,7 @@ export function useTask(
         t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         "text" in input
           ? () => {
-              setAnswerDrafts((current) =>
-                ask.id in current
-                  ? Object.fromEntries(
-                      Object.entries(current).filter(([id]) => id !== ask.id),
-                    )
-                  : current,
-              );
+              discardRequestDraft(ask.id);
             }
           : undefined,
       );
@@ -1499,7 +1570,9 @@ export function useTask(
     setTab,
     detailsOpen,
     setDetailsOpen,
-    reviewOpen: reviewRequested && (canDecideResult || reviewChanged),
+    reviewOpen:
+      reviewRequested && (canDecideResult || reviewChanged || props.readOnly),
+    readOnly: props.readOnly,
     reviewKey,
     reviewVersion: reviewBinding?.version ?? version,
     reviewRevision: reviewBinding?.revision,
@@ -1511,6 +1584,7 @@ export function useTask(
     },
     previewFile,
     resultFile,
+    adding: props.adding,
     hasResultDocument,
     onResultPage,
     openFilePreview,

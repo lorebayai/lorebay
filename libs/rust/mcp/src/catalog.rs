@@ -27,6 +27,7 @@ pub(crate) enum ToolName {
     AddCheckpoint,
     AddFinding,
     AddRound,
+    AddSpendReport,
     AnswerRequest,
     ApproveKnowledge,
     AskApproval,
@@ -96,6 +97,7 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
+            Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
@@ -188,6 +190,7 @@ pub(crate) fn tool_target(
     match name {
         ToolName::AddFinding
         | ToolName::AddRound
+        | ToolName::AddSpendReport
         | ToolName::ConfirmGoal
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
@@ -460,7 +463,7 @@ fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
     tool(
         ToolName::GetTask,
         format!(
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with the agent or person who added them and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
         ),
         paged(
             json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
@@ -536,13 +539,13 @@ fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddCheckpoint,
         &format!(
-            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
             note = texts.note
         ),
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
             "body":{"type":["string","null"],"maxLength":texts.note},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "result": task_result_schema(texts)}),
+            "spend": goals::spend_schema(texts), "result": task_result_schema(texts)}),
         &["task_id", "headline"],
         false,
     )
@@ -869,7 +872,7 @@ fn change_task(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
         format!(
-            "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-{title} chars), result ({{headline?, decisions?, verified?, open?, next?, confidence?}}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {{}} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at {note} characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+            "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-{title} chars), result ({{headline?, decisions?, verified?, open?, next?, confidence?}}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {{}} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at {note} characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
         ),
         json!({
             "task_id":{"type":"string"},
@@ -889,10 +892,11 @@ fn finish_task(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
         format!(
-            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-{title} chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-{reason} chars) and optional partial result and notes tried, needs and next (1-{note} chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-{title} chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-{reason} chars) and optional partial result and notes tried, needs and next (1-{note} chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
         ),
         json!({
             "task_id":{"type":"string"},
+            "spend": goals::spend_schema(texts),
             "state":{"type":"string", "enum":["done", "failed"]},
             "result": task_result_schema(texts),
             "review":{"type":"boolean"},

@@ -1206,8 +1206,11 @@ pub(crate) struct ArchiveSpaceRequest {
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/archive", operation_id = "archive_space",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = ArchiveSpaceRequest,
     responses((status = 200, body = WriteResult<SpaceResponse>),
-        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 409, body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = WaitingApprovalResponse),
+        (status = 403, description = "access.role_not_allowed: an agent's person isn't an Owner", body = ProblemDocument), (status = 404, body = ProblemDocument),
+        (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 501, description = "server.feature_unsupported: no approval page for an agent's ask", body = ProblemDocument),
         (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]
 pub(crate) async fn archive<S: WebApiState>(
     State(state): State<S>,
@@ -1215,8 +1218,14 @@ pub(crate) async fn archive<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ArchiveSpaceRequest>,
-) -> Result<Json<WriteResult<SpaceResponse>>, ApiProblem> {
-    write_space_state(state.library(), &caller, &path.space, key, Some(request)).await
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let ask = (path.space.as_str(), key, ARCHIVE_ROUTE);
+        return ask_for_change(&state, &caller, ask, ("archive_space", json!({}))).await;
+    }
+    write_space_state(state.library(), &caller, &path.space, key, Some(request))
+        .await
+        .map(IntoResponse::into_response)
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/restore", operation_id = "restore_space",

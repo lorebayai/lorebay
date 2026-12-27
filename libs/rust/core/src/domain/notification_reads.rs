@@ -24,7 +24,7 @@ use super::InboxRecords;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
-use super::proposal_notices::{ProposalSource, load_proposal_words};
+use super::proposal_notices::{ProposalSource, ProposalWords, load_proposal_words};
 use super::space_access::{SpaceAccessError, check_caller_namespace};
 use super::stored::require_stored_id;
 use crate::entity::{
@@ -95,15 +95,24 @@ pub enum NotificationObjectKind {
     RelayDecision { record_id: Option<Uuid> },
 }
 
-/// Core's access decision and resolved display names for one candidate.
+/// Core's access decision and current display facts for one candidate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NotificationReadDecision {
     Denied,
     Ready {
         names: BTreeMap<Uuid, String>,
+        /// Absent when the current proposal has no visible path or reason.
+        proposal: Option<ProposalFacts>,
         relay_decision: Option<RelayDecisionRead>,
         unresolved_ids: BTreeSet<Uuid>,
     },
+}
+
+/// What a proposal's notice links or quotes, read for the current update and never stored.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProposalFacts {
+    Approved { path: String },
+    Declined { why: String },
 }
 
 /// One candidate notification to recheck against current Core records.
@@ -364,7 +373,7 @@ struct BatchState {
     live_spaces: HashSet<Uuid>,
     live_tenants: HashMap<Uuid, bool>,
     names: BTreeMap<Uuid, String>,
-    proposal_words: HashMap<Uuid, Vec<(Uuid, String)>>,
+    proposal_words: HashMap<Uuid, ProposalWords>,
     reader_live: bool,
     removed_records: HashSet<Uuid>,
     requests: HashMap<Uuid, spr::Model>,
@@ -597,12 +606,17 @@ impl BatchState {
                 unresolved_ids.insert(id);
             }
         }
-        if let Some(words) = c.event_id.and_then(|id| self.proposal_words.get(&id)) {
-            names.extend(words.iter().cloned());
-            unresolved_ids.retain(|id| !names.contains_key(id));
-        }
+        let proposal = c
+            .event_id
+            .and_then(|id| self.proposal_words.get(&id))
+            .and_then(|words| {
+                names.insert(words.title.0, words.title.1.clone());
+                unresolved_ids.remove(&words.title.0);
+                words.facts.clone()
+            });
         Ready {
             names,
+            proposal,
             relay_decision: relay,
             unresolved_ids,
         }
@@ -1389,6 +1403,6 @@ fn r_ids(cs: &[NotificationReadCandidate], k: &str) -> Vec<Uuid> {
         .collect()
 }
 
-fn unique_ids<T: Eq + Hash + Copy + Ord>(ids: &[T]) -> Vec<T> {
+pub(super) fn unique_ids<T: Eq + Hash + Copy + Ord>(ids: &[T]) -> Vec<T> {
     Vec::from_iter(BTreeSet::from_iter(ids.iter().copied()))
 }

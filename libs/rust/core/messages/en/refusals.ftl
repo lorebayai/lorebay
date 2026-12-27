@@ -123,7 +123,6 @@ core-access-role-not-allowed-member-removed = Only an Owner or Admin can add { $
 member-not-in-tenant = User not found
     .title = Not in the namespace
 core-validation-failed-member-agent-role = An agent's role can't exceed Contributor or its sponsor's space role.
-core-validation-failed-member-words = Words must be nonempty and contain no NUL bytes.
 core-validation-failed-member-goal-conflict = A goal was named twice with different recipients.
 core-validation-failed-member-goal = Name only your goals in this space.
 core-validation-failed-member-recipient = Choose an active member of this space who isn't a Viewer.
@@ -150,3 +149,5 @@ core-space-limit-reached = { $max ->
     [one] This org has reached this server's limit of { $max } space; a Server admin can raise it.
    *[other] This org has reached this server's limit of { $max } spaces; a Server admin can raise it.
     }
+
+agent-declined-withdrawn-reason-period = { $agent }'s request to join { $space } was withdrawn: { $reason }.

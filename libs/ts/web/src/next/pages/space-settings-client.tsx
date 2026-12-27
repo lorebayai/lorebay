@@ -1,6 +1,7 @@
 "use client";
 
-import { useLocale, useTranslations } from "#translator";
+import { writesClosed } from "../../api/space-settings";
+import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Banner } from "@lorebay/ui/banner";
@@ -12,7 +13,6 @@ import {
 } from "@lorebay/ui/disclosure";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
-import { formats } from "@lorebay/ui/format";
 import { Notice } from "@lorebay/ui/notice";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
@@ -78,7 +78,6 @@ import {
   archiveSpaceAction,
   changeSpaceAction,
   deleteSpaceAction,
-  restoreSpaceAction,
   rotateJoinCodeAction,
   type SpaceArchivePreview,
   type SpaceDeletionPreview,
@@ -106,8 +105,6 @@ export interface SpaceSettingsSpace {
   readonly state?: string;
   readonly held: boolean;
   readonly hold: { sentence: string } | null;
-  readonly archivedBy: string | null;
-  readonly archivedAt: string | null;
   readonly agentOk: boolean;
   readonly agentRole: "contributor" | "viewer";
 }
@@ -146,7 +143,6 @@ type PendingOp =
   | { readonly kind: "connect" }
   | { readonly kind: "archive-preview" }
   | { readonly kind: "archive" }
-  | { readonly kind: "restore" }
   | { readonly kind: "delete-preview" }
   | { readonly kind: "delete" }
   | { readonly kind: "export" };
@@ -308,7 +304,6 @@ export function SpaceSettingsClient({
   spaceAdvancedSettings,
 }: SpaceSettingsClientProps) {
   const t = useTranslations();
-  const locale = useLocale();
   const router = useRouter();
   const startMove = useContext(StartMove);
   const phone = useMedia(settingsCompactViewport);
@@ -416,7 +411,11 @@ export function SpaceSettingsClient({
     mode: "edit" | "reset",
     patch: Omit<ChangeSpaceInput, "namespace" | "space">,
   ) {
-    if (inFlightRef.current) return;
+    if (
+      inFlightRef.current ||
+      (closed && !(closed === "held" && patch.visibility === "open"))
+    )
+      return;
     inFlightRef.current = true;
     const key = keyForWrite(slot, {
       namespace: namespace.id,
@@ -484,14 +483,6 @@ export function SpaceSettingsClient({
         state: updated.state ?? space.state,
         held: updated.held ?? space.held,
         hold: updated.hold === undefined ? space.hold : updated.hold,
-        archivedBy:
-          updated.archived_by === undefined
-            ? space.archivedBy
-            : updated.archived_by,
-        archivedAt:
-          updated.archived_at === undefined
-            ? space.archivedAt
-            : updated.archived_at,
         agentOk: updated.agent_ok ?? space.agentOk,
         agentRole:
           updated.agent_role === "viewer"
@@ -756,10 +747,10 @@ export function SpaceSettingsClient({
     }
   }
 
-  const archived = space.state === "archived";
+  const closed = writesClosed(space);
+  const archived = closed === "archived";
   const isOwner = space.role === "owner";
   const mayArchive = !archived && isOwner;
-  const mayRestore = archived && !space.held && isOwner;
   const mayDelete = archived && isOwner;
   const spaceExport = useExport({
     scope: {
@@ -853,14 +844,6 @@ export function SpaceSettingsClient({
         setSpace((current) => ({
           ...current,
           state: updated.state ?? "archived",
-          archivedBy:
-            updated.archived_by === undefined
-              ? current.archivedBy
-              : updated.archived_by,
-          archivedAt:
-            updated.archived_at === undefined
-              ? current.archivedAt
-              : updated.archived_at,
         }));
         setConfirmation(undefined);
         setReceipt(
@@ -868,51 +851,6 @@ export function SpaceSettingsClient({
         );
         router.refresh();
       }
-    } finally {
-      inFlightRef.current = false;
-      setPending(null);
-    }
-  }
-
-  async function requestRestore() {
-    if (!mayRestore || inFlightRef.current) return;
-    inFlightRef.current = true;
-    const slot = "restore";
-    setPending({ kind: slot });
-    setRefusal(undefined);
-    setReceipt(undefined);
-    const payload = {
-      namespace: namespace.id,
-      space: space.id,
-    };
-    try {
-      const result = await networkResult(() =>
-        restoreSpaceAction({
-          ...payload,
-          idempotencyKey: keyForWrite(slot, payload),
-        }),
-      );
-      clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
-      if (!result.ok) {
-        setRefusal(
-          refusalText(t, result) ??
-            t("web.spaceManage.settingsClient.unavailable", {
-              brand: t("brand"),
-            }),
-        );
-        return;
-      }
-      const updated = result.value;
-      setSpace((current) => ({
-        ...current,
-        state: updated.state ?? "active",
-        archivedBy: null,
-        archivedAt: null,
-      }));
-      setReceipt(
-        t("web.spaceManage.archive.restoredReceipt", { space: updated.name }),
-      );
-      router.refresh();
     } finally {
       inFlightRef.current = false;
       setPending(null);
@@ -1005,7 +943,7 @@ export function SpaceSettingsClient({
   const connectedMessageTool = messageToolFor(joinPrompt?.connected_tool ?? "");
   // The view opens no dialog for a held space or a reader, so neither is offered the message.
   const mayShowMessage =
-    !space.held && Boolean(navigation.permissions?.has("write_content"));
+    !closed && Boolean(navigation.permissions?.has("write_content"));
 
   const takenSlugs = useMemo(
     () =>
@@ -1648,7 +1586,7 @@ export function SpaceSettingsClient({
               }
         }
         visibilityConfirmNotice={visibilityConfirmNotice}
-        agents={joinPrompt ? agentRows : []}
+        agents={!archived && joinPrompt ? agentRows : []}
         danger={[
           ...(exportRow ? [exportRow] : []),
           ...(!archived
@@ -1705,40 +1643,7 @@ export function SpaceSettingsClient({
         }}
         receipt={receipt}
         refusal={refusal}
-        archive={
-          archived
-            ? {
-                byline: (
-                  <>
-                    {space.archivedBy
-                      ? t.rich("web.spaceManage.settingsClient.archivedBy", {
-                          by: space.archivedBy,
-                          bdi: (chunks) => <bdi>{chunks}</bdi>,
-                        })
-                      : t("web.spaceManage.settingsClient.archived")}
-                    {space.archivedAt && (
-                      <>
-                        {" "}
-                        ·{" "}
-                        <time dateTime={space.archivedAt}>
-                          {formats(locale, timeZone).date(
-                            space.archivedAt,
-                            readAt,
-                          )}
-                        </time>
-                      </>
-                    )}
-                  </>
-                ),
-                restore:
-                  mayRestore && pending?.kind !== "restore"
-                    ? () => {
-                        void requestRestore();
-                      }
-                    : undefined,
-              }
-            : undefined
-        }
+        archive={archived ? {} : undefined}
         spaceBanner={
           filled(spaceBanner) ? (
             spaceBanner

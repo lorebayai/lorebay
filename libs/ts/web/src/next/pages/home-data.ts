@@ -149,6 +149,7 @@ function waitingRequest(row: InboxRequest, context: HomeContext): Request {
     context.nowMs,
     undefined,
     context.readerPersonId,
+    context.timeZone,
   );
   const href = requestPage(row, context);
   const target = view.target.spaceOnly

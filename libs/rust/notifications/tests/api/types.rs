@@ -4,12 +4,14 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler, RecordRef, Refs, States};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, LogHandler, ProposalFacts, RecordRef, Refs, States,
+};
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{Message, Value as MessageValue};
 use lorebay_notifications::{
-    Action, CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields,
-    InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
+    Action, CurrentNotification, DecisionFacts, DeliveryState, EmailClass, EmailPace, EmailRule,
+    Fields, InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
     NotificationReader, RecipientDirectory, RenderContext, RenderedText, RowPlace, TypeRegistry,
     UpdateKind, core_types, list_deliveries, list_inbox, with_moment_facts,
 };
@@ -402,6 +404,40 @@ async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Resu
         Ok(())
     })
     .await
+}
+
+#[test]
+fn knowledge_approved_links_the_entry_path() -> Result<()> {
+    let key = "knowledge.approved";
+    let entry = Uuid::now_v7();
+    let mut event = moment(
+        key,
+        "LandKnowledge",
+        metadata(json!({"request": Uuid::now_v7()}))?,
+    )?;
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("knowledge", entry, Some("K-1"))))
+        .build();
+    let registry = TypeRegistry::new(core_types())?;
+    let fields = registry
+        .get(key)
+        .and_then(|notice| notice.handler.fields(&event))
+        .context("missing approved fields")?;
+    let mut context = context(&BTreeMap::from([(entry, named("Shipping policy"))]))?;
+    context.space_paths.insert(SPACE, "launch".into());
+    context.proposal = Some(ProposalFacts::Approved {
+        path: "Guides/Shipping".into(),
+    });
+
+    let words = registry
+        .render(key, &fields, &context)
+        .context("missing approved notice")?;
+    assert_eq!(
+        link(&words).as_deref(),
+        Some("https://lorebay.example.com/team/launch/knowledge/Guides/Shipping")
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -1055,6 +1091,20 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names())?;
     context.request = Some(Box::new(request_facts()?));
+    context.decision = Some(Box::new(
+        DecisionFacts::builder()
+            .agent_id(Some(HARBOR))
+            .decider_id(Some(SAM))
+            .decision(Some("answer_request".to_owned()))
+            .request_kind("question")
+            .target_key(Some("T-59".to_owned()))
+            .target_title(Some("Refunds batch 3".to_owned()))
+            .words(Some("stopping it after this run".to_owned()))
+            .space_id(Some(SPACE))
+            .decided_at(None)
+            .link(None)
+            .build(),
+    ));
     context
         .names
         .insert(Uuid::from_u128(7), named("Launch notes"));
@@ -1097,6 +1147,7 @@ fn unreadable_required_cases() -> &'static [(
 )] {
     &[
         ("spaces.added", &["space_id"], &[]),
+        ("spaces.archived", &["space_id"], &[]),
         ("spaces.removed", &["space_id"], &[]),
         ("goals.changed", &["space_id", "goal_id"], &["goal_key"]),
         (
@@ -1141,6 +1192,12 @@ fn unreadable_required_cases() -> &'static [(
             &["request_id", "tenant_id"],
             &["kind", "at"],
         ),
+        ("requests.answered", &["request_id", "tenant_id"], &["kind"]),
+        (
+            "decisions.recorded",
+            &["tenant_id", "space_id", "agent_id"],
+            &[],
+        ),
     ]
 }
 
@@ -1159,6 +1216,8 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
         ("requests.reminder", "space_id", None),
         ("requests.reminder", "at", None),
         ("requests.waiting", "trigger", None),
+        ("requests.answered", "space_id", None),
+        ("requests.answered", "actor_person_id", None),
     ] {
         let mut fields = valid_fields(key);
         fields.insert("reason".into(), json!(reason));
@@ -1184,6 +1243,10 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
             .is_none(),
         "goals.changed renders nothing for an unexpected health value"
     );
+    assert_missing_facts_render_nothing(registry, context);
+}
+
+fn assert_missing_facts_render_nothing(registry: &TypeRegistry, context: &mut RenderContext) {
     context.request = None;
     for key in ["requests.waiting", "requests.reminder"] {
         assert!(
@@ -1193,6 +1256,17 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
             "{key} renders nothing without the facts read at send"
         );
     }
+    context.decision = None;
+    assert!(
+        registry
+            .render(
+                "requests.answered",
+                &Fields(valid_fields("requests.answered")),
+                context,
+            )
+            .is_none(),
+        "requests.answered renders nothing without the decision facts read at send"
+    );
     for key in ["agents.sign_in_unused", "agents.sign_in_cut_off"] {
         let mut bad_agents = valid_fields(key);
         bad_agents.insert("agents".into(), json!(["not-a-uuid"]));
@@ -1222,8 +1296,9 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
             .collect()
     };
     let mut fields = match key {
-        "spaces.added" | "spaces.removed" => ids(&["space_id"]),
+        "spaces.added" | "spaces.archived" | "spaces.removed" => ids(&["space_id"]),
         "goals.changed" => ids(&["space_id", "goal_id"]),
+        "decisions.recorded" => ids(&["space_id", "tenant_id", "agent_id"]),
         "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
@@ -1232,7 +1307,9 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         "agents.declined" | "agents.removed_from_space" | "agents.ok_given" => {
             ids(&["agent_id", "space_id"])
         }
-        "requests.waiting" | "requests.reminder" => ids(&["request_id", "tenant_id"]),
+        "requests.waiting" | "requests.reminder" | "requests.answered" => {
+            ids(&["request_id", "tenant_id"])
+        }
         _ => ids(&["token_id", "tenant_id"]),
     };
     for (name, value) in [
@@ -1262,6 +1339,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
                 | ("agents.sign_in_cut_off", "at" | "agents")
                 | ("requests.waiting", "kind" | "trigger")
                 | ("requests.reminder", "kind" | "at")
+                | ("requests.answered", "kind")
         ) {
             fields.insert(name.into(), value);
         }
@@ -1314,20 +1392,34 @@ type CatalogRow = (
 );
 
 fn catalog() -> Vec<CatalogRow> {
-    let security_email = EmailRule::Always {
-        footer: "Lorebay always sends security emails. You can't turn them off.".into(),
-        listed: None,
-        pace: EmailPace::AtOnce,
-    };
-    let access_email = EmailRule::Always {
-        footer:
-            "Lorebay always sends emails about changes to your access. You can't turn them off."
-                .into(),
-        listed: Some("changes to your access".into()),
-        pace: EmailPace::AtOnce,
-    };
+    let security_email = always_at_once(
+        "Lorebay always sends security emails. You can't turn them off.",
+        None,
+    );
+    let access_email = always_at_once(
+        "Lorebay always sends emails about changes to your access. You can't turn them off.",
+        Some("changes to your access"),
+    );
+    let answers_email = always_at_once(
+        "Lorebay always sends answers to your requests.",
+        Some("answers to your requests"),
+    );
     let mut rows = activity_catalog().to_vec();
     rows.extend([
+        (
+            "space.archived",
+            "spaces.archived",
+            NotificationClass::Transactional,
+            UpdateKind::Space,
+            access_email.clone(),
+        ),
+        (
+            "request.resolved",
+            "requests.answered",
+            NotificationClass::Transactional,
+            UpdateKind::Answer,
+            answers_email,
+        ),
         (
             "agent_sign_in.created",
             "agents.new_sign_in",
@@ -1358,6 +1450,14 @@ fn catalog() -> Vec<CatalogRow> {
         ),
     ]);
     rows
+}
+
+fn always_at_once(footer: &str, listed: Option<&str>) -> EmailRule {
+    EmailRule::Always {
+        footer: footer.into(),
+        listed: listed.map(Into::into),
+        pace: EmailPace::AtOnce,
+    }
 }
 
 fn activity_catalog() -> [CatalogRow; 15] {
@@ -1676,6 +1776,49 @@ async fn agents_new_sign_in_emails_agent_link() -> Result<()> {
 
 fn mailed_sign_in() -> Result<(Arc<TestClock>, Directory, Event)> {
     mailed_event(sign_in_event(false)?)
+}
+
+#[tokio::test]
+async fn space_archived_mail_links_archived_space() -> Result<()> {
+    with_database(async |db| {
+        let mut event = member_event("space.archived", "archive_space", LARK, Some(SAM))?;
+        event.refs.record = Some(record("space", SPACE, None));
+        event.recipients = vec![SAM, LARK];
+        let (clock, mut directory, event) = mailed_event(event)?;
+        directory.accounts.insert(SAM, PAT_ACCOUNT);
+        directory
+            .addresses
+            .insert(PAT_ACCOUNT, "archiver@example.test".into());
+        let path = format!("{TENANT}/{SPACE}");
+        directory.space_paths.insert(SPACE, path.clone());
+        seed_directory(db, Some(TENANT), &directory).await?;
+        queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
+        assert!(
+            list_deliveries(db.database.connection(), PAT_ACCOUNT)
+                .await?
+                .is_empty()
+        );
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let sent = delivery_when(db, LARK_ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("the archive sends one email");
+        };
+        assert_eq!(email.class, EmailClass::Transactional);
+        assert_eq!(email.to, "member@example.test");
+        assert_eq!(email.subject, "Sam archived Annual plans");
+        for part in [&email.text, &email.html] {
+            assert_eq!(part.matches(&email.subject).count(), 1);
+            assert!(part.contains("Berlin time"));
+            assert!(part.contains(&format!("{PREFIXED_BASE}{path}")));
+        }
+        Ok(())
+    })
+    .await
 }
 
 fn mailed_event(event: Event) -> Result<(Arc<TestClock>, Directory, Event)> {

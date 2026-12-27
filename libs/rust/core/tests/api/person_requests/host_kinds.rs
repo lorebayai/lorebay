@@ -14,17 +14,17 @@ use lorebay_core::{
     KindOperation, KindReadAsk, LibraryState, PageOptions, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal,
     RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
-    RouteAsk, SpaceRole, StoredReason, TaskCancelReason, TaskGroup, TaskGroupQuery, TaskState,
-    TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member, answer_request,
-    approve_request, approve_request_in_namespace, archive_space, ask_approval, ask_request,
-    cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
+    RouteAsk, SpaceHoldScope, SpaceRole, StoredReason, TaskCancelReason, TaskGroup, TaskGroupQuery,
+    TaskState, TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member,
+    answer_request, approve_request, approve_request_in_namespace, archive_space, ask_approval,
+    ask_request, cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
     list_task_groups, list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
     preview_agent_departure, preview_person_departure, read_person_request,
     read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
     withdraw_host_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
-use lorebay_messages::message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
@@ -36,6 +36,7 @@ use super::super::helpers::{
     change_space_member_role, filters, messages, next_pid, rm_person, space_uuid, target,
     wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
 use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
@@ -54,6 +55,7 @@ struct HostKind {
     /// Changes people and keeps details, as an invitation does.
     people: bool,
     pause: Option<Arc<Gate>>,
+    lifts: bool,
 }
 
 impl HostKind {
@@ -63,6 +65,7 @@ impl HostKind {
             counts: Arc::default(),
             people: false,
             pause: None,
+            lifts: false,
         }
     }
 }
@@ -79,6 +82,9 @@ impl HostRequestKind for HostKind {
     }
     fn changes_people(&self) -> bool {
         self.people
+    }
+    fn lifts_hold(&self) -> bool {
+        self.lifts
     }
     fn details<'a>(
         &'a self,
@@ -137,6 +143,10 @@ impl HostRequestKind for HostKind {
             })
             .collect()
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn check<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
@@ -156,7 +166,7 @@ impl HostRequestKind for HostKind {
             .then(|| Refusal {
                 kind: RefusalKind::Rule,
                 code: "ref.vendor_blocked",
-                sentence: "This vendor is blocked by the host.".into(),
+                sentence: Message::verbatim("This vendor is blocked by the host."),
                 members: Default::default(),
             }))
         })
@@ -858,6 +868,37 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
     answers_after_refused_hold(&state, fixture, &caller).await
 }
 
+#[tokio::test]
+async fn held_pick_settles_in_held_space_when_kind_lifts_hold() {
+    with_postgres(async |fixture| settles_held(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| settles_held(fixture).await.unwrap()).await;
+}
+
+async fn settles_held(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (plain, _) = registered(fixture, RequestForm::Question);
+    let kind = HostKind {
+        lifts: true,
+        ..HostKind::new(RequestForm::Question)
+    };
+    let (state, counts) = registered_kind(fixture, kind, Gates::default());
+    let caller = browser(&fixture.person);
+    let space = space_uuid(&state, &caller, SPACE).await;
+    hold_for_review(&state, TENANT_ID, SpaceHoldScope::Space(space)).await?;
+    let asked = input(&caller, RequestForm::Question);
+    let refused = ask(&plain, &fixture.agent, asked).await;
+    assert_eq!(refused.unwrap_err().code(), "space.held");
+
+    let id = hold(&state, fixture, &caller, None).await?;
+    backdate(fixture, &id).await?;
+    let jobs = settlement_job_with(fixture, state.clone()).await?;
+    let settled = settled_read(&state, &caller, &id, "settled").await?;
+    jobs.stop().await;
+    assert_eq!(settled["status"], "resolved");
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
 async fn answers_after_refused_hold(
     state: &LibraryState,
     fixture: &Fixture,
@@ -1285,6 +1326,10 @@ impl CallerPolicy for RefuseKind {
         AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -1293,7 +1338,7 @@ impl CallerPolicy for RefuseKind {
         let refusal = Refusal::builder()
             .kind(RefusalKind::Rule)
             .code("test.kind_refused")
-            .sentence("You may no longer allow vendors.")
+            .sentence(Message::verbatim("You may no longer allow vendors."))
             .build();
         let allowance = match call.host_kind {
             Some(_) => Allowance::Refused(refusal),
@@ -1367,7 +1412,11 @@ async fn tells_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
         let request = Uuid::parse_str(&stale)?;
         let reason = HostReason {
             code: "ref.stale",
-            words: "it waited more than 7 days.".into(),
+            words: lorebay_messages::message!(
+                messages,
+                "ref-stale",
+                words = MessageValue::Text("it waited more than 7 days.".into())
+            ),
         };
         state
             .run_write(async |w| withdraw_host_request(w, tenant, request, reason).await)
@@ -1469,7 +1518,11 @@ async fn refused_space(fixture: &Fixture) -> anyhow::Result<()> {
     let id = Uuid::parse_str(&asked.request.details.id)?;
     let reason = HostReason {
         code: "ref.stale",
-        words: "it waited too long.".into(),
+        words: lorebay_messages::message!(
+            messages,
+            "ref-stale",
+            words = MessageValue::Text("it waited too long.".into())
+        ),
     };
     let tenant = &fixture.person.tenant_id;
     state
@@ -1608,5 +1661,64 @@ async fn assert_withdrawn_alone(
     let withdrawn = |event: &lorebay_core::Event| event.kind == "request.withdrawn";
     let events = wait_for_events(&fixture.database, 1, withdrawn).await?;
     assert_eq!(events.iter().filter(|event| withdrawn(event)).count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_withdrawal_keeps_catalog_code_and_values() {
+    with_postgres(async |fixture| coded_withdrawal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| coded_withdrawal(fixture).await.unwrap()).await;
+}
+
+async fn coded_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered_people(fixture, None);
+    let request = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let request_id = Uuid::parse_str(&request)?;
+    let reason = HostReason {
+        code: "ref.expired",
+        words: message!(messages, "ref-expired", days = MessageValue::Count(7)),
+    };
+    state
+        .run_write(async |write| {
+            withdraw_host_request(write, &fixture.person.tenant_id, request_id, reason).await
+        })
+        .await?;
+    let (read, _) = read_person_request_by_id(&state, &fixture.person, &request).await?;
+    assert_eq!(read.details.reason_code.as_deref(), Some("ref.expired"));
+    assert_eq!(read.details.reason_values, Some(json!({"days": 7})));
+    assert_eq!(
+        read.details.reason.as_deref(),
+        Some("it waited more than 7 days.")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_host_withdrawal_reason_leaves_request_pending() {
+    with_postgres(async |fixture| unknown_withdrawal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| unknown_withdrawal(fixture).await.unwrap()).await;
+}
+
+async fn unknown_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered_people(fixture, None);
+    let request = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let request_id = Uuid::parse_str(&request)?;
+    let reason = HostReason {
+        code: "unregistered.reason",
+        words: message!(messages, "ref-expired", days = MessageValue::Count(7)),
+    };
+    let refused = state
+        .run_write(async |write| {
+            withdraw_host_request(write, &fixture.person.tenant_id, request_id, reason).await
+        })
+        .await;
+    assert!(matches!(refused, Err(PersonRequestError::Internal(_))));
+    let (read, _) = read_person_request_by_id(&state, &fixture.person, &request).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Pending);
+    assert!(read.details.reason.is_none());
+    assert!(read.details.reason_code.is_none());
+    assert!(read.details.reason_values.is_none());
     Ok(())
 }

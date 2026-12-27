@@ -137,7 +137,7 @@ impl OutlineRead<'_> {
             self.request_records((&mut records, &mut header, &mut extras), db_now, audience)
                 .await?;
         }
-        if needs_records {
+        if needs_records || (latest.is_none() && records.shelves()) {
             self.work_records(&mut records, &mut header, &mut extras)
                 .await?;
         }

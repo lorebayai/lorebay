@@ -21,6 +21,9 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::task_endings::clean_task_text;
 use super::task_marks::{add_agent_marks, verified_slots};
+use super::task_result_sections::{
+    ResultDeliverableTombstone, ResultSection, attach_single_evidence_tombstone,
+};
 use super::tasks::{TaskError, TaskTarget, readable_task};
 use super::{AgentFileTextError, AgentMark, TaskNote, TaskTextError, reject_nul};
 use crate::entity::{
@@ -98,6 +101,12 @@ pub struct VerifiedItem {
     pub what: String,
     pub outcome: VerifiedAgentOutcome,
     pub evidence: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_file_key: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_tombstone: Option<ResultDeliverableTombstone>,
     pub state: VerifiedItemState,
     pub state_line: String,
     pub checkpoint: Option<String>,
@@ -336,6 +345,8 @@ pub async fn read_verified_item(
                     .find(|entry| entry.id == item_id.to_string())
                     .cloned()
                     .ok_or(TaskError::VerifiedItemNotFound)?;
+                attach_single_evidence_tombstone(tx, &caller.tenant_id, result_row.id, &mut item)
+                    .await?;
                 let slots = verified_slots([&mut item]).collect();
                 add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
                 Ok(VerifyTaskResult::builder()
@@ -408,6 +419,7 @@ pub(super) async fn insert_verified_items(
             what: Set(item.what),
             agent_outcome: Set(item.outcome.as_str().to_owned()),
             evidence: Set(item.evidence),
+            evidence_file_number: Set(None),
             checkpoint_id: Set(checkpoint_id),
             created_at: Set(created_at),
         })
@@ -540,16 +552,8 @@ async fn record_verified_outcome(
         load_target_item(write.transaction(), task, &key, item_key, input.version).await?;
     let agents = agent_names_for_caller(write.transaction(), &[task.space_id], caller).await?;
     let people = load_verify_people(write.transaction(), caller, &outcome_rows).await?;
-    let existing_for_item: Vec<&outcome::Model> = outcome_rows
-        .iter()
-        .filter(|row| row.verified_item_id == item_row.id)
-        .collect();
-    let before_state =
-        item_state_from_models(&item_row, &result_row, &existing_for_item, &agents, &people)?;
-    let last_at = existing_for_item
-        .last()
-        .map_or(0, |row| wire_time(row.created_at));
-    let next_sequence = existing_for_item.last().map_or(1, |row| row.sequence + 1);
+    let (before_state, last_at, next_sequence) =
+        prior_item_state(&item_row, &result_row, &outcome_rows, (&agents, &people))?;
     let created_at = stored_time(write.now_millis()?.max(last_at))?;
     let independent =
         !caller.is_agent() || stored_id(caller.person_id()) != Some(result_row.person_id);
@@ -566,12 +570,19 @@ async fn record_verified_outcome(
     .await?;
     let mut all_outcomes = outcome_rows;
     all_outcomes.push(inserted);
-    let (built_item, count) = find_built_item(
+    let (mut built_item, count) = find_built_item(
         &result_row,
         all_items,
         all_outcomes,
         (&agents, &people, &item_row.id.to_string()),
     )?;
+    attach_single_evidence_tombstone(
+        write.transaction(),
+        &caller.tenant_id,
+        result_row.id,
+        &mut built_item,
+    )
+    .await?;
     record_verified_event(
         write,
         caller,
@@ -591,6 +602,25 @@ async fn record_verified_outcome(
         .item_id(item_row.id)
         .removed(sanitizer.into_removals())
         .build())
+}
+
+fn prior_item_state(
+    item_row: &item::Model,
+    result_row: &result::Model,
+    outcome_rows: &[outcome::Model],
+    (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+) -> Result<(VerifiedItemState, i64, i64), TaskError> {
+    let existing_for_item: Vec<&outcome::Model> = outcome_rows
+        .iter()
+        .filter(|row| row.verified_item_id == item_row.id)
+        .collect();
+    let before_state =
+        item_state_from_models(item_row, result_row, &existing_for_item, agents, people)?;
+    let last_at = existing_for_item
+        .last()
+        .map_or(0, |row| wire_time(row.created_at));
+    let next_sequence = existing_for_item.last().map_or(1, |row| row.sequence + 1);
+    Ok((before_state, last_at, next_sequence))
 }
 
 fn clean_outcome_inputs(
@@ -874,6 +904,10 @@ fn build_verified_map(
                     .what(row.what)
                     .outcome(agent_outcome)
                     .evidence(row.evidence)
+                    .evidence_file_key(
+                        row.evidence_file_number
+                            .map(|number| format_key(KeyKind::File, number)),
+                    )
                     .state(state)
                     .state_line(state_line)
                     .checkpoint(row.checkpoint_id.map(|id| id.to_string()))
