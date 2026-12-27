@@ -2,17 +2,21 @@ use std::ops::Range;
 
 use axum::http::header::{self, InvalidHeaderValue};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use lorebay_types::shown_characters;
 
 pub(crate) fn download_headers(
     file_name: &str,
     size: u64,
 ) -> Result<HeaderMap, InvalidHeaderValue> {
     let disposition = "attachment";
-    let content_type = content_type(file_name);
-    let file_name: String = file_name
-        .chars()
-        .filter(|character| !character.is_control())
-        .collect();
+    let file_name = shown_characters(file_name.chars());
+    let content_type = content_type(&file_name);
+    let bare = file_name.trim().replace(['\u{FE0E}', '\u{FE0F}'], "");
+    let file_name = if matches!(bare.as_str(), "" | "." | "..") {
+        "_".to_owned()
+    } else {
+        file_name
+    };
     let fallback: String = file_name
         .chars()
         .map(
@@ -79,5 +83,16 @@ fn content_type(file_name: &str) -> &'static str {
         Some("png") => "image/png",
         Some("webp") => "image/webp",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_headers_pick_content_type_after_cleaning() {
+        let headers = download_headers("report.pdf\u{202e}\u{200b}txt", 5).unwrap();
+        assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
     }
 }

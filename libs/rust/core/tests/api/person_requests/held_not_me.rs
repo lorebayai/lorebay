@@ -1,29 +1,35 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
-    ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
+    ActorChannel, AgentListFactsRequest, AgentListItemFacts, AskQuestion, AskedRequest, Caller,
+    CancelTaskInput, CreatedTask, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
     NewCheckpoint, NewKnowledgeEntry, NotMeRead, OfferTask, PageArgument, PageOptions,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestSource,
     PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline,
     SpaceRole, TaskCancelCode, TaskCancelReason, TaskOutlineContent, TaskOutlineInput, TaskState,
     TaskTarget, TaskTitle, VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint,
     answer_request, approval_words, approve_person_request, approve_request, archive_space,
-    cancel_task, change_quiet_flags, claim_task, count_waiting_requests, create_knowledge_entry,
-    decline_request, delete_knowledge_entry, delete_task, list_agent_waiting_requests,
-    list_arrivals, list_waiting_requests, not_me_request, offer_task, read_knowledge_entry,
-    read_not_me_states, read_person_request, read_submitted_person_requests, read_task_by_id,
-    read_task_outline, record_request_pickup, reject_person_request, rule_knowledge,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    ask_question, cancel_task, change_quiet_flags, claim_task, count_waiting_requests,
+    create_knowledge_entry, decline_request, delete_knowledge_entry, delete_task,
+    list_agent_waiting_requests, list_arrivals, list_waiting_requests, load_agent_list_facts,
+    not_me_request, offer_task, read_knowledge_entry, read_not_me_states, read_person_request,
+    read_submitted_person_requests, read_task_by_id, read_task_outline, record_request_pickup,
+    reject_person_request, rule_knowledge, submit_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, SPACE, change_space_member_role, new_task, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, change_space_member_role, new_task, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::control_changes::{self, ask_on, assert_resolved};
-use super::relays::{decision, setup};
+use super::relays::{decision, relay_state, setup};
 use super::{questions, writes};
+use crate::agent_file_stores::support::FixedClock;
 
 const QUOTE: &str = "Go East.";
 
@@ -291,6 +297,183 @@ async fn blocks_again(fixture: &Fixture) {
         waiting.state_changed_by.as_deref(),
         asked["resolution"]["by"]["name"].as_str()
     );
+}
+
+#[tokio::test]
+async fn reopened_question_does_not_displace_the_longer_wait() {
+    with_sqlite(async |fixture, _| longest_wait(fixture).await).await;
+    with_postgres(longest_wait).await;
+}
+
+async fn longest_wait(fixture: &Fixture) {
+    fixture.space().await;
+    let reviewer = member(fixture, "dana", SpaceRole::Contributor).await;
+    let reader = member(fixture, "lee", SpaceRole::Contributor).await;
+    let now = Utc::now();
+    let (state, relay) = relay_state(
+        fixture,
+        Gates {
+            clock: Some(Arc::new(FixedClock((now - Duration::minutes(3)).into()))),
+            ..Gates::default()
+        },
+    );
+    let ask = async |state: &LibraryState, to: &Caller, title: &str| {
+        let task = new_task(state, &fixture.agent, title).await;
+        let input: AskQuestion = serde_json::from_value(json!({
+            "task_id": task.task_id, "wait": true, "question": "Ready for review?", "to": to.person_id
+        })).unwrap();
+        let asked = state
+            .run_write(async |w| ask_question(w, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        (task.key, asked.request.details.id)
+    };
+    let (_, id) = ask(&state, &fixture.person, "Review the ledger").await;
+    relay_answer(&state, &relay, &id).await;
+    let relayed = Relayed {
+        state,
+        agent: relay,
+        web: web(&fixture.person),
+        decision: decision(fixture, &id).await,
+        id,
+    };
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock((now - Duration::minutes(2)).into()))),
+        ..Gates::default()
+    });
+    let (longer, _) = ask(&state, &reviewer, "Review the report").await;
+    hold(&relayed).await;
+    questions::set_pick_deadline(fixture, &relayed.id, now - Duration::minutes(1))
+        .await
+        .unwrap();
+
+    let status = roster_facts(fixture, &reader).await;
+    assert_eq!(status.waiting_on_id.as_deref(), Some(reviewer.person_id()));
+    assert_eq!(status.tasks.current.as_ref().unwrap().key, longer);
+}
+
+async fn roster_facts(fixture: &Fixture, reader: &Caller) -> AgentListItemFacts {
+    let agent = fixture.agent.agent_id().unwrap();
+    let request = AgentListFactsRequest {
+        agent_ids: vec![agent],
+        ..Default::default()
+    };
+    let (_, mut facts) = load_agent_list_facts(&fixture.state, reader, async |_, _| {
+        Ok::<_, anyhow::Error>(((), request))
+    })
+    .await
+    .unwrap();
+    facts.agents.remove(&agent).unwrap()
+}
+
+#[tokio::test]
+async fn held_pick_gap_restarts_wait_before_and_after_settlement() {
+    let scenario =
+        async |fixture: &Fixture| wait_across_pick(fixture, PickOrder::BeforeReopening).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+    with_postgres(scenario).await;
+}
+
+#[tokio::test]
+async fn held_pick_overlap_keeps_wait_start_before_and_after_settlement() {
+    let scenario =
+        async |fixture: &Fixture| wait_across_pick(fixture, PickOrder::AfterReopening).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+    with_postgres(scenario).await;
+}
+
+enum PickOrder {
+    AfterReopening,
+    BeforeReopening,
+}
+
+async fn ask_blocking(
+    state: &LibraryState,
+    asker: &Caller,
+    reader: &Caller,
+    task: &CreatedTask,
+) -> AskedRequest {
+    let input = serde_json::from_value::<AskQuestion>(json!({
+        "task_id": task.task_id, "wait": true, "to": reader.person_id,
+        "question": "Which direction?", "options": [{"label": "East"}, {"label": "West"}]
+    }))
+    .unwrap();
+    state
+        .run_write(async |w| ask_question(w, asker, SPACE, input).await)
+        .await
+        .unwrap()
+}
+
+async fn wait_across_pick(fixture: &Fixture, order: PickOrder) {
+    fixture.space().await;
+    let bob = member(fixture, "bob", SpaceRole::Contributor).await;
+    let reader = member(fixture, "lee", SpaceRole::Contributor).await;
+    let now = Utc::now();
+    let start = now - Duration::minutes(4);
+    let (state, agent) = relay_state(fixture, fixed_at(start));
+    let task = new_task(&state, &fixture.agent, "Choose a route").await;
+    let picked = ask_blocking(&state, &fixture.agent, &bob, &task).await;
+    let asked = ask_blocking(&state, &fixture.agent, &fixture.person, &task).await;
+    let id = asked.request.details.id;
+    relay_answer(&state, &agent, &id).await;
+    let relayed = Relayed {
+        state,
+        agent,
+        web: web(&fixture.person),
+        decision: decision(fixture, &id).await,
+        id,
+    };
+    hold(&relayed).await;
+    let words = serde_json::to_value(picked.request.details.words.unwrap()).unwrap();
+    let picked_id = picked.request.details.id;
+    questions::answer(
+        fixture,
+        &bob,
+        &picked_id,
+        json!({
+            "option": words["options"][0]["id"], "hold": true
+        }),
+    )
+    .await
+    .unwrap();
+    let later = fixture.state_with(fixed_at(now - Duration::minutes(3)));
+    let comparison = new_task(&later, &fixture.agent, "Review the report").await;
+    ask_blocking(&later, &fixture.agent, &bob, &comparison).await;
+
+    let reopened = now - Duration::minutes(2);
+    let (pick, expected_key, expected_start) = match order {
+        PickOrder::BeforeReopening => (reopened - Duration::seconds(1), &comparison.key, reopened),
+        PickOrder::AfterReopening => (reopened + Duration::seconds(1), &task.key, start),
+    };
+    questions::set_pick_deadline(fixture, &picked_id, pick)
+        .await
+        .unwrap();
+    questions::set_pick_deadline(fixture, &relayed.id, reopened)
+        .await
+        .unwrap();
+    let status = roster_facts(fixture, &reader).await;
+    assert_eq!(&status.tasks.current.unwrap().key, expected_key);
+    settle_pick_and_void(fixture, &relayed.state).await;
+    assert_eq!(
+        fixture.read(&task).await.task.state_changed_at,
+        expected_start.timestamp_millis()
+    );
+}
+
+async fn settle_pick_and_void(fixture: &Fixture, state: &LibraryState) {
+    let jobs = questions::settlement_job_with(fixture, state.clone())
+        .await
+        .unwrap();
+    events(fixture, "request.resolved", 2).await;
+    events(fixture, "request.decision_voided", 1).await;
+    jobs.stop().await;
+}
+
+fn fixed_at(at: DateTime<Utc>) -> Gates {
+    Gates {
+        clock: Some(Arc::new(FixedClock(at.into()))),
+        ..Gates::default()
+    }
 }
 
 #[tokio::test]

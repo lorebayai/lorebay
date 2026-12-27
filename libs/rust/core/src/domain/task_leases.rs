@@ -665,7 +665,9 @@ async fn lapsed_refusal(
 #[derive(Clone, Copy)]
 pub(super) enum DueVoids {
     /// For the Not me now settling, which still reads as a due hold.
-    Leave,
+    Leave {
+        wait_started_at: Option<i64>,
+    },
     Settle,
 }
 
@@ -697,25 +699,30 @@ pub(super) async fn reconcile_wait(
     }
     // A due Not me moves the task as it settles: as its holder, at its deadline.
     settle_task_voids(write, row).await?;
-    Box::pin(apply_wait(write, row, at)).await
+    Box::pin(apply_wait(write, row, at, None)).await
 }
 
-async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> anyhow::Result<()> {
+async fn apply_wait(
+    write: &mut Write<'_>,
+    row: &mut task::Model,
+    at: i64,
+    wait_started_at: Option<i64>,
+) -> anyhow::Result<()> {
     if !matches!(row.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
-    let next = Box::pin(wait_snapshot(write, row.id)).await?;
+    let next = Box::pin(wait_snapshot(write, row.id, |snapshot| snapshot)).await?;
     if !matches!(next.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
     let before = replace(row, next);
     if row.state == "waiting" {
         suspend_claim(row);
-        if before.state != row.state {
+        if before.state != row.state || wait_started_at.is_some() {
             let caller = write
                 .task_fact_caller(at)
                 .context("Waiting entry has no actor")?;
-            super::task_state::record_state_change(row, caller, at)?;
+            super::task_state::record_state_change(row, caller, wait_started_at.unwrap_or(at))?;
             row.last_activity_at = Ord::max(row.last_activity_at, row.state_changed_at);
         }
     }
@@ -729,12 +736,17 @@ async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> an
         .await?;
         let tenant = task_tenant(write, row).await?;
         if before.state != row.state {
+            let changed_at = if row.state == "waiting" {
+                at
+            } else {
+                wire_time(row.state_changed_at)
+            };
             task_event(
                 write,
                 &tenant,
                 row,
                 (crate::TASK_CHANGED, &before.state),
-                wire_time(row.state_changed_at),
+                changed_at,
             )?;
         }
         let before_flags = Box::pin(current_flags(write, &before, write.now_millis()?)).await?;
@@ -748,7 +760,11 @@ async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> an
     Ok(())
 }
 
-async fn wait_snapshot(write: &Write<'_>, id: Uuid) -> anyhow::Result<task::Model> {
+async fn wait_snapshot(
+    write: &Write<'_>,
+    id: Uuid,
+    project: impl FnOnce(TaskSnapshot) -> TaskSnapshot,
+) -> anyhow::Result<task::Model> {
     let connection = write.transaction();
     let db_now = write.pick_now().await?;
     let snapshot =
@@ -756,11 +772,34 @@ async fn wait_snapshot(write: &Write<'_>, id: Uuid) -> anyhow::Result<task::Mode
             .await?;
     TaskRepository::builder()
         .connection(connection)
-        .snapshot(Some(snapshot))
+        .snapshot(Some(project(snapshot)))
         .build()
         .by_id(&id.to_string())
         .await?
         .context("Task missing")
+}
+
+pub(super) async fn reopened_wait_start(
+    write: &Write<'_>,
+    request: &request::Model,
+) -> anyhow::Result<Option<i64>> {
+    let Some(id) = request.from_task_id.filter(|_| request.blocking) else {
+        return Ok(None);
+    };
+    let repo = TaskRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let Some(task) = repo.by_id(&id.to_string()).await? else {
+        return Ok(None);
+    };
+    if task.holder.is_none() || task.holder != request.requester_agent_id {
+        return Ok(None);
+    }
+    let projected = wait_snapshot(write, id, TaskSnapshot::with_wait_start).await?;
+    Ok(
+        (projected.state == "waiting" && projected.state_changed_at != task.state_changed_at)
+            .then(|| wire_time(projected.state_changed_at)),
+    )
 }
 
 pub(super) async fn reconcile_request(
@@ -795,7 +834,9 @@ pub(super) async fn reconcile_request_at(
     };
     let before = task.state.clone();
     match due {
-        DueVoids::Leave => Box::pin(apply_wait(write, &mut task, at)).await?,
+        DueVoids::Leave { wait_started_at } => {
+            Box::pin(apply_wait(write, &mut task, at, wait_started_at)).await?;
+        }
         DueVoids::Settle => Box::pin(reconcile_wait(write, &mut task, at)).await?,
     }
     if row.blocking && task.state == "waiting" && row.created_at > task.last_activity_at {
@@ -1590,28 +1631,39 @@ pub(in crate::domain) async fn finish_canceled_task(
     ended.extend(planned.iter().cloned());
     let ended_ids: Vec<Uuid> = ended.iter().map(|t| t.id).collect();
     withdraw_tasks_requests(write, (tenant, caller.map(Caller::person_id)), &ended).await?;
-    let told: Vec<(Uuid, Uuid)> = held
-        .iter()
-        .filter_map(|child| Some((child.id, cancel_target(child).0?)))
-        .collect();
-    queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
+    queue_upstream_canceled(write, tenant, &ended_ids, &held_child_recipients(&held)).await?;
     let stored_tenant = require_stored_id(tenant)?;
     queue_pursuer_cancellations(write, stored_tenant, caller, (roots, &ended), ended_at).await?;
-    for child in held {
-        if let (Some(parent_id), (Some(agent_id), session)) =
-            (child.parent_id, cancel_target(&child))
-        {
-            let target = (child.space_id, agent_id);
-            write.queue_arrival(
-                stored_tenant,
-                NewArrival::upstream_canceled(target, child.id, parent_id, session, ended_at),
-            );
-        }
-    }
+    queue_held_parent_cancellations(write, stored_tenant, &held, ended_at);
     for task in &planned {
         task_event(write, tenant, task, (TASK_CANCELED, "planned"), now_ms)?;
     }
     Ok(())
+}
+
+pub(super) fn held_child_recipients(held: &[task::Model]) -> Vec<(Uuid, Uuid)> {
+    held.iter()
+        .filter_map(|child| child.holder.map(|holder| (child.id, holder)))
+        .collect()
+}
+
+pub(super) fn queue_held_parent_cancellations(
+    write: &mut Write<'_>,
+    tenant: Uuid,
+    held: &[task::Model],
+    ended_at: DateTimeWithTimeZone,
+) {
+    for child in held {
+        if let (Some(parent_id), (Some(agent_id), session)) =
+            (child.parent_id, cancel_target(child))
+        {
+            let target = (child.space_id, agent_id);
+            write.queue_arrival(
+                tenant,
+                NewArrival::upstream_canceled(target, child.id, parent_id, session, ended_at),
+            );
+        }
+    }
 }
 
 async fn queue_pursuer_cancellations(
