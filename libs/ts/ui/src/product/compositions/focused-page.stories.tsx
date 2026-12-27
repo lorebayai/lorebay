@@ -1,4 +1,8 @@
-import { devicePairing } from "../story-data/work-examples";
+import {
+  devicePairing,
+  refundEntries,
+  refundPolicyEntry,
+} from "../story-data/work-examples";
 import { world } from "../story-data/world";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ArrowLeftRight, BookOpen, Layers, ShieldCheck } from "lucide-react";
@@ -232,8 +236,9 @@ function FocusedPagePreview({ initialPage, expanded }: PreviewProps) {
 }
 
 function SheetPreview({ long }: { long?: boolean }) {
-  const asker = world.agents[0]?.name ?? "Quill";
-  const name = long ? world.worstCase.spaceName : "Refund caps";
+  const { by: asker, space } = refundPolicyEntry;
+  const entry = long ? refundEntries.worst : refundEntries.rule;
+  const spaceName = world.spaces.find(({ id }) => id === space)?.name;
   return (
     <FocusedPage
       fullScreen
@@ -244,22 +249,23 @@ function SheetPreview({ long }: { long?: boolean }) {
           Back to Inbox
         </Button>
       }
-      trust={<p className={styles.copy}>{asker} asks · Crew launch · 20 h</p>}
-      title={<h1>Change the {name} Rule</h1>}
+      trust={
+        <p className={styles.copy}>
+          {asker} asks · {spaceName}
+        </p>
+      }
+      title={<h1>Change the {entry.title} Rule</h1>}
       footer={`${asker} hears what you decide.`}
     >
       <SheetBand>
         <p>Agents read this Rule at session start.</p>
-        <p>
-          {long
-            ? `Send every refund above the cap to ${world.worstCase.long.email} with the order number and the carrier’s confirmation.`
-            : "Refunds above $200 need a lead’s approval."}
-        </p>
+        <p>{entry.summary}</p>
+        {long && <p>{world.worstCase.long.email}</p>}
       </SheetBand>
       <FactList
         variant="sheet"
         facts={[
-          { label: "Goes in", value: "Policies" },
+          { label: "Goes in", value: entry.path },
           {
             label: "Decides",
             value: long ? world.worstCase.long.name : world.me.name,

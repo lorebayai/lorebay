@@ -2008,7 +2008,8 @@ here.
   content's start edge, main action first. They include a request in chat,
   in the Inbox or in a record pane, and a settings row's field editor. A
   page opened to approve with a fresh sign-in ends like a dialog instead,
-  as [FocusedPage](#components) says, stacked main action first. A decision block under 480px wide, as in a page's side column,
+  as [FocusedPage](#components) says; where its actions stack, the main one
+  comes first. A decision block under 480px wide, as in a page's side column,
   may stack its actions at full width. Headers, toolbars, rows and banners
   keep their actions at the trailing end. Every stack in a decision block
   or on a phone puts the main action first. A decision shown inside a dialog
