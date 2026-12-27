@@ -104,6 +104,7 @@ pub(in crate::domain) use update_reads::{load as load_goal_updates, missed_updat
 mod update_notice;
 mod update_types;
 mod updates;
+pub(in crate::domain) use update_notice::goal_updates_due_in;
 pub use update_notice::{GoalUpdateDue, goal_updates_due};
 pub use update_types::*;
 pub use updates::{add_goal_update, read_goal_update};
