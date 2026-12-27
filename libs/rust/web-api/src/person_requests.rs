@@ -1710,6 +1710,13 @@ fn keyed_approve(
     )
 }
 
+pub(super) fn append_say(existing: Option<String>, copy: Option<String>) -> Option<String> {
+    match (existing, copy) {
+        (Some(existing), Some(copy)) => Some(format!("{existing} {copy}")),
+        (existing, copy) => existing.or(copy),
+    }
+}
+
 async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
@@ -1746,14 +1753,16 @@ async fn finish_approve<S: WebApiState>(
         }
         Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
     };
-    response.say = lorebay_core::relay_copy_say(
-        state.library(),
-        caller,
-        WriteOperation::ApprovePersonRequest,
-        proposal,
-    )
-    .await?
-    .or(response.say);
+    response.say = append_say(
+        response.say,
+        lorebay_core::relay_copy_say(
+            state.library(),
+            caller,
+            WriteOperation::ApprovePersonRequest,
+            proposal,
+        )
+        .await?,
+    );
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
@@ -1920,14 +1929,16 @@ pub(crate) async fn decline<S: WebApiState>(
         Written::Repeated(outcome) => repeated_write(state.library(), &caller, &outcome).await?,
     };
     let mut response = DeclinedRequestResponse::from_write(state.library().settings(), written)?;
-    response.say = lorebay_core::relay_copy_say(
-        state.library(),
-        &caller,
-        WriteOperation::RejectPersonRequest,
-        &path.proposal,
-    )
-    .await?
-    .or(response.say);
+    response.say = append_say(
+        response.say,
+        lorebay_core::relay_copy_say(
+            state.library(),
+            &caller,
+            WriteOperation::RejectPersonRequest,
+            &path.proposal,
+        )
+        .await?,
+    );
     Ok(Json(response))
 }
 

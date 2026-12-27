@@ -31,7 +31,7 @@ use crate::{
     WebApiState,
     extract::{ApiJson, ApiPath, NamespaceCaller},
     idempotency::{keyed_write, resolve_write_space},
-    person_requests::{ApproveExit, PersonRequestResponse, WaitingApprovalResponse},
+    person_requests::{ApproveExit, PersonRequestResponse, WaitingApprovalResponse, append_say},
     problems::ApiProblem,
     tasks::{TaskPath, resolve_task_write},
 };
@@ -910,9 +910,11 @@ async fn finish_action<S: WebApiState>(
         }
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
-    say = lorebay_core::relay_copy_say(state.library(), caller, operation, &request.details.id)
-        .await?
-        .or(say);
+    say = append_say(
+        say,
+        lorebay_core::relay_copy_say(state.library(), caller, operation, &request.details.id)
+            .await?,
+    );
     if withdrawn_by(operation, &request) {
         let details = request.details;
         let catalogs = &state.library().settings().catalogs;

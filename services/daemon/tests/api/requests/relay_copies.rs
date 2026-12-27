@@ -288,6 +288,64 @@ async fn assert_relayed(server: &Server, key: &str) -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn web_api_knowledge_relay_preserves_rule_warning_before_copy_sentence() -> Result<()> {
+    let (server, _issuer, _stub, juno, asked) = email_relay_with_step_up(false).await?;
+    let sam = login(&server, TEST_USERNAME).await;
+    let slug = asked["space"]["slug"].as_str().context("slug")?;
+    let harbor = authorized_agent(&server, &sam, "Harbor").await;
+    let task = create(&server, &harbor, slug, "Improve refund guide").await;
+    let seed = request(&server, &sam, Method::POST,
+        &format!("{}/knowledge", namespace_space_path(slug)), json!({"path": "guides/policy.md", "summary": "Refund policy", "content": "Refund after review."})).await;
+    let seed = relay_response(seed).await?;
+    let rule = json!({"action": "change", "target_key": seed["key"], "version": 1, "rule": true, "rationale": "Clarify the refund policy"});
+    let response = request(
+        &server,
+        &harbor,
+        Method::POST,
+        &format!("{}/knowledge/propose", namespace_space_path(slug)),
+        json!({"task_id": task["task_id"], "proposals": [relay_proposal("guides/refunds.md"), relay_proposal("guides/returns.md"), rule]}),
+    )
+    .await;
+    let response = relay_response(response).await?;
+    let pending = &response["requests"][0];
+    let proposals = pending["proposals"].as_array().context("proposals")?;
+    assert_eq!(proposals.len(), 3);
+    for (proposal, action) in proposals.iter().zip(["approve", "decline"]) {
+        let path = format!(
+            "{}/knowledge/proposals/{}/{action}",
+            namespace_space_path(slug),
+            proposal["id"].as_str().context("proposal id")?
+        );
+        let mut input =
+            json!({"hash": proposal["hash"], "quote": "Apply the refund guide decision"});
+        if action == "decline" {
+            input["text"] = json!("Superseded");
+        }
+        let answer = request(&server, &juno, Method::POST, &path, input).await;
+        let answer = relay_response(answer).await?;
+        let say = answer["say"].as_str().context("say")?;
+        ensure!(
+            say.starts_with("Rule changes can't be approved here yet"),
+            "{answer}"
+        );
+        ensure!(say.ends_with(SAY), "{answer}");
+    }
+    let current = list_page(
+        &server,
+        &sam,
+        &format!(
+            "{}/requests/{}",
+            namespace_space_path(slug),
+            pending["key"].as_str().context("request key")?
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(current["status"], "pending");
+    server.stop().await;
+    Ok(())
+}
 
 async fn email_relay() -> Result<(Server, TestIssuer, MailStub, Value, Value)> {
     email_relay_with_step_up(true).await
