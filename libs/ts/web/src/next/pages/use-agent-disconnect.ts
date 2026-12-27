@@ -519,9 +519,12 @@ export function useAgentDisconnect({
       if (busy.current) return;
       busy.current = true;
       const toolName = target.signIn.tool.name;
-      const previewFailed = t("web.agentPages.disconnect.previewDisconnectFailed", {
-        name: `\u2068${toolName}\u2069`,
-      });
+      const previewFailed = t(
+        "web.agentPages.disconnect.previewDisconnectFailed",
+        {
+          name: `\u2068${toolName}\u2069`,
+        },
+      );
       try {
         const preview = await networkResult(() =>
           disconnectSignInAction({
@@ -809,7 +812,9 @@ export function useRegistryDisconnect({
             });
           } else if (confirmed.ok || confirmed.code !== "unavailable") {
             confirmKeys.current.set(target.id, newIdempotencyKey());
-            const fallback = t("web.agentPages.disconnect.couldntDisconnectAgent");
+            const fallback = t(
+              "web.agentPages.disconnect.couldntDisconnectAgent",
+            );
             results.push({
               id: target.id,
               refusal: confirmed.ok

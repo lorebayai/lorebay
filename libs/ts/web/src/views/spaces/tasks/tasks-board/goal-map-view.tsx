@@ -132,7 +132,10 @@ export function GoalMapView({ map, phone }: { map: GoalMap; phone: boolean }) {
             detail: format.list(
               [
                 harness
-                  ? t("web.taskBoard.board.map.agentHarness", { agent, harness })
+                  ? t("web.taskBoard.board.map.agentHarness", {
+                      agent,
+                      harness,
+                    })
                   : agent,
                 sponsor &&
                   t("web.taskBoard.board.map.forSponsor", {

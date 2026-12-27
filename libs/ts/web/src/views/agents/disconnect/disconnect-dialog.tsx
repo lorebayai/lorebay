@@ -96,7 +96,9 @@ function workSummary(
         ))}
         {hidden > 0 && (
           <li>
-            {t("web.agentPages.disconnect.privateSpaceCount", { count: hidden })}
+            {t("web.agentPages.disconnect.privateSpaceCount", {
+              count: hidden,
+            })}
           </li>
         )}
       </ul>
@@ -142,7 +144,9 @@ function workSummary(
             }),
             detail: (
               <p className={styles.stopValue}>
-                {t("web.agentPages.disconnect.requestCount", { count: requests })}
+                {t("web.agentPages.disconnect.requestCount", {
+                  count: requests,
+                })}
               </p>
             ),
           },
@@ -378,11 +382,14 @@ function DisconnectConfirmation({
                     </Fragment>
                   ) : agent.keepsWorking ? (
                     <Fragment key="keeps-working">
-                      {t.rich("web.agentPages.disconnect.keepsWorkingOtherSignIn", {
-                        nowrap: (chunks) => (
-                          <span className={styles.nowrap}>{chunks}</span>
-                        ),
-                      })}
+                      {t.rich(
+                        "web.agentPages.disconnect.keepsWorkingOtherSignIn",
+                        {
+                          nowrap: (chunks) => (
+                            <span className={styles.nowrap}>{chunks}</span>
+                          ),
+                        },
+                      )}
                     </Fragment>
                   ) : (
                     t.rich("web.agentPages.disconnect.signInAgain", {

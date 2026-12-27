@@ -73,7 +73,9 @@ export function BoardSort({
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuGroupLabel>{t("web.taskBoard.board.sort.groupBy")}</MenuGroupLabel>
+          <MenuGroupLabel>
+            {t("web.taskBoard.board.sort.groupBy")}
+          </MenuGroupLabel>
           <MenuRadioGroup
             value={groupBy}
             onValueChange={(value) => {

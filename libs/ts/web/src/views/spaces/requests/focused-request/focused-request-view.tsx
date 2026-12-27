@@ -259,7 +259,9 @@ export function FocusedRequestView({
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
   const heading = request.targetRequestId
-    ? t("web.requestPages.focused.requestWithId", { id: request.targetRequestId })
+    ? t("web.requestPages.focused.requestWithId", {
+        id: request.targetRequestId,
+      })
     : t("web.requestPages.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;

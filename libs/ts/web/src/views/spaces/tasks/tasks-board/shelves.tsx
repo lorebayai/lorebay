@@ -281,7 +281,9 @@ export function Shelves({
       declined
         ? t("web.taskBoard.board.shelves.declinedCount", { count: declined })
         : "",
-      other ? t("web.taskBoard.board.shelves.finishedCount", { count: other }) : "",
+      other
+        ? t("web.taskBoard.board.shelves.finishedCount", { count: other })
+        : "",
     ].filter(Boolean),
     "dot",
   );
@@ -469,14 +471,17 @@ export function Shelves({
                             elapsed: latest.elapsed,
                           })}
                         >
-                          {t.rich("web.taskBoard.board.shelves.checkpointTime", {
-                            elapsed: latest.elapsed,
-                            updated: latest.updatedAge,
-                            sr: (chunks) => (
-                              <VisuallyHidden>{chunks}</VisuallyHidden>
-                            ),
-                            b: (chunks) => <bdi>{chunks}</bdi>,
-                          })}
+                          {t.rich(
+                            "web.taskBoard.board.shelves.checkpointTime",
+                            {
+                              elapsed: latest.elapsed,
+                              updated: latest.updatedAge,
+                              sr: (chunks) => (
+                                <VisuallyHidden>{chunks}</VisuallyHidden>
+                              ),
+                              b: (chunks) => <bdi>{chunks}</bdi>,
+                            },
+                          )}
                         </small>
                       </span>
                     )}
@@ -540,7 +545,9 @@ export function Shelves({
                 <div className={css.faceLabel}>
                   <Face name={name} size="md" />
                   <strong>
-                    {name === currentReader ? t("web.taskBoard.board.you") : name}
+                    {name === currentReader
+                      ? t("web.taskBoard.board.you")
+                      : name}
                   </strong>
                 </div>
                 {wait
@@ -612,7 +619,10 @@ export function Shelves({
                 {reviewBuckets.map(({ bucket, label, count }, index) => (
                   <span key={bucket}>
                     {index > 0 && <span aria-hidden="true">· </span>}
-                    {t("web.taskBoard.board.shelves.bucketCount", { label, count })}
+                    {t("web.taskBoard.board.shelves.bucketCount", {
+                      label,
+                      count,
+                    })}
                   </span>
                 ))}
               </div>
