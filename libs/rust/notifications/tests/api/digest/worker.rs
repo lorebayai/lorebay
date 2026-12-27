@@ -841,23 +841,26 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
         let digest = namespace_digest(db, tenant).await;
         jobs.stop().await;
         assert_eq!(digest?.state, DeliveryState::Sent);
-        let emails = notifier.emails();
-        let [email] = emails.as_slice() else {
-            anyhow::bail!("expected one digest")
-        };
-        let news = email.text.split("New for you").nth(1).context("no news")?;
-        let news = news.split("Open your Inbox").next().context("no lines")?;
-        assert!(news.starts_with(" (1)"), "{news}");
-        assert!(
-            news.contains("A notice about a proposed change was erased · Team"),
-            "{news}"
-        );
-        for leaked in ["R-1", "Needs sources", "/knowledge", "/requests"] {
-            assert!(!news.contains(leaked), "digest leaked {leaked}: {news}");
-        }
-        Ok(())
+        assert_erased_proposal_digest(&notifier.emails())
     })
     .await
+}
+
+fn assert_erased_proposal_digest(emails: &[RenderedEmail]) -> Result<()> {
+    let [email] = emails else {
+        anyhow::bail!("expected one digest")
+    };
+    let news = email.text.split("New for you").nth(1).context("no news")?;
+    let news = news.split("Open your Inbox").next().context("no lines")?;
+    assert!(news.starts_with(" (1)"), "{news}");
+    assert!(
+        news.contains("A notice about a proposed change was erased · Team"),
+        "{news}"
+    );
+    for leaked in ["R-1", "Needs sources", "/knowledge", "/requests"] {
+        assert!(!news.contains(leaked), "digest leaked {leaked}: {news}");
+    }
+    Ok(())
 }
 
 /// Mails one update on its own, then composes a digest set to send on quiet days, whose read of
