@@ -400,8 +400,15 @@ pub async fn read_started_agent_file(
             WriteOperation::CompleteAgentFile,
             store_target(None, file_id),
             async |handle| {
-                let row = readable_started_store(handle, caller, file_id).await?;
+                let row = authorized_started_store(handle, caller, file_id).await?;
                 let parent = file_parent(handle.transaction(), row.file_id, false).await?;
+                if parent.goal_id.is_some()
+                    && (row.completed_at.is_some() || row.version_number.is_some())
+                {
+                    return read_started_goal_file(state, handle, caller, (parent, row)).await;
+                }
+                check_store_owner(caller, &row)?;
+                check_scopes(handle.transaction(), &row).await?;
                 if parent.goal_id.is_some() {
                     return read_started_goal_file(state, handle, caller, (parent, row)).await;
                 }
@@ -446,7 +453,7 @@ pub async fn read_started_agent_file(
         .await
 }
 
-async fn readable_started_store(
+async fn authorized_started_store(
     handle: OperationHandle<'_>,
     caller: &Caller,
     store: &str,
@@ -469,8 +476,6 @@ async fn readable_started_store(
     )
     .await
     .map_err(|error| unknown_file(error.into()))?;
-    check_store_owner(caller, &row)?;
-    check_scopes(handle.transaction(), &row).await?;
     Ok(row)
 }
 
@@ -3790,13 +3795,6 @@ impl FileVersionRemovalPurge {
             return Ok(());
         }
         let (actor, actor_display) = replay_actor(tx, part).await?;
-        let file_name = AgentFileRepository::builder()
-            .connection(tx)
-            .build()
-            .by_id(row.file_id)
-            .await
-            .map_err(storage_db)?
-            .and_then(|parent| parent.check_name.or(parent.file_name));
         let (tenant_id, space_id, file_id) = (row.tenant_id, row.space_id, row.file_id);
         versions
             .scrub_erased_with_actor(row, at, FILE_GONE_REMOVED.to_owned(), actor)
@@ -3807,7 +3805,6 @@ impl FileVersionRemovalPurge {
         super::goals::refresh_goal_request_for_removed_file(
             tx,
             (tenant_id, space_id, file_id),
-            file_name.as_deref(),
             &tombstone,
         )
         .await

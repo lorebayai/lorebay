@@ -2,8 +2,10 @@
 
 use crate::domain::person_request_list::request_wire_kind;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::once;
 use std::slice::from_ref;
 
+use chrono::{DateTime, FixedOffset};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
@@ -155,10 +157,7 @@ impl StandingCheck {
             return Vec::new();
         };
         let attached = (finding.source.sponsor.is_none() && evidence.by.id == finding.source.by.id)
-            .then(|| {
-                let day = format_month_day(evidence.at.0.fixed_offset());
-                format!("attached by {} · {day}", evidence.by.name)
-            });
+            .then(|| format_attached(&evidence.by.name, evidence.at.0.fixed_offset()));
         let link = evidence
             .link
             .iter()
@@ -184,19 +183,28 @@ impl StandingCheck {
     }
 
     fn listed(&self) -> AchievementCheck {
-        let evidence = self.evidence().into_iter().map(|item| {
-            let label = item.label.split_whitespace().collect::<Vec<_>>().join(" ");
-            match item.attached {
-                Some(attached) => format!("{label} · {attached}"),
-                None => label,
-            }
-        });
+        let evidence = self
+            .evidence()
+            .into_iter()
+            .map(|item| format_evidence_line(&item.label, item.attached.as_deref()));
         AchievementCheck {
             key: self.check.key.clone(),
             wording: self.check.wording.clone(),
             evidence: evidence.collect(),
             source: self.source(),
         }
+    }
+}
+
+fn format_attached(name: &str, at: DateTime<FixedOffset>) -> String {
+    format!("attached by {name} · {}", format_month_day(at))
+}
+
+fn format_evidence_line(label: &str, attached: Option<&str>) -> String {
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    match attached {
+        Some(attached) => format!("{label} · {attached}"),
+        None => label,
     }
 }
 
@@ -422,7 +430,6 @@ pub(in crate::domain) async fn refresh_goal_request(
 pub(in crate::domain) async fn refresh_goal_request_for_removed_file(
     tx: &DatabaseTransaction,
     (tenant_id, space_id, file_id): (Uuid, Uuid, Uuid),
-    file_name: Option<&str>,
     tombstone: &str,
 ) -> Result<(), GoalError> {
     let Some(finding) = GoalFindingRepository::builder()
@@ -450,7 +457,7 @@ pub(in crate::domain) async fn refresh_goal_request_for_removed_file(
         return Ok(());
     };
     let Some(stored) =
-        replace_removed_file_evidence(tx, (&goal, &finding, &open), file_name, tombstone).await?
+        replace_removed_file_evidence(tx, (&goal, &finding, &open), tombstone).await?
     else {
         return Ok(());
     };
@@ -473,12 +480,11 @@ async fn replace_removed_file_evidence(
         &space_goal_finding::Model,
         &space_person_request::Model,
     ),
-    file_name: Option<&str>,
     tombstone: &str,
 ) -> Result<Option<AchievementValues>, GoalError> {
-    let Some(name) = file_name else {
+    if !is_standing_setter(tx, goal, finding).await? {
         return Ok(None);
-    };
+    }
     let Some(check_number) = GoalCheckRepository::builder()
         .connection(tx)
         .build()
@@ -490,18 +496,72 @@ async fn replace_removed_file_evidence(
     else {
         return Ok(None);
     };
+    let rebuilt = rebuild_removed_evidence(tx, finding, tombstone).await?;
     let mut stored = AchievementValues::read(open)?;
     let key = format_key(KeyKind::Check, check_number);
-    let mut changed = false;
-    if let Some(check) = stored.checks.iter_mut().find(|c| c.key == key) {
-        for line in &mut check.evidence {
-            if line == name {
-                tombstone.clone_into(line);
-                changed = true;
-            }
-        }
+    let Some(check) = stored.checks.iter_mut().find(|check| check.key == key) else {
+        return Ok(None);
+    };
+    if check.evidence == rebuilt {
+        return Ok(None);
     }
-    Ok(changed.then_some(stored))
+    check.evidence = rebuilt;
+    Ok(Some(stored))
+}
+
+async fn is_standing_setter(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    finding: &space_goal_finding::Model,
+) -> Result<bool, GoalError> {
+    let on_current_terms = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(goal.id, goal.terms_version)
+        .await?
+        .iter()
+        .any(|row| {
+            row.check_id == finding.check_id && row.wording_version == finding.wording_version
+        });
+    if !on_current_terms {
+        return Ok(false);
+    }
+    Ok(GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_by_wording(goal.id)
+        .await?
+        .iter()
+        .any(|latest| {
+            latest.check_id == finding.check_id
+                && latest.wording_version == finding.wording_version
+                && latest.state_finding_id == Some(finding.id)
+        }))
+}
+
+async fn rebuild_removed_evidence(
+    tx: &DatabaseTransaction,
+    finding: &space_goal_finding::Model,
+    tombstone: &str,
+) -> Result<Vec<String>, GoalError> {
+    let attached = if finding.agent_id.is_none() && finding.evidence_agent_id.is_none() {
+        let tenant = finding.tenant_id.to_string();
+        let person_id = finding.person_id.to_string();
+        let names = people_names(tx, &tenant, from_ref(&person_id)).await?;
+        names
+            .get(&person_id)
+            .map(|name| format_attached(name, finding.created_at.to_utc().fixed_offset()))
+    } else {
+        None
+    };
+    Ok(finding
+        .evidence_link
+        .iter()
+        .map(String::as_str)
+        .chain(finding.evidence_note.iter().map(String::as_str))
+        .chain(once(tombstone))
+        .map(|label| format_evidence_line(label, attached.as_deref()))
+        .collect())
 }
 
 async fn bump_goal_revision_tx(
