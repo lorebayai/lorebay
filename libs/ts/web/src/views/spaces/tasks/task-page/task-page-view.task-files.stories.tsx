@@ -82,6 +82,18 @@ export const FilesReviewPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const PersonAddedFile: Story = {
+  name: "A file added by a person",
+  args: { state: "files-person-added" },
+  tags: ["rtl"],
+};
+
+export const PersonAddedFilePhone: Story = {
+  name: "A file added by a person on a phone",
+  args: { state: "files-person-added", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const FilesFirst: Story = {
   name: "Files · First version",
   args: { state: "files-first" },

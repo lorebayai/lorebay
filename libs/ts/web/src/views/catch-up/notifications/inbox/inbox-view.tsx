@@ -9,6 +9,7 @@ import type { KindActor } from "@lorebay/ui/kind-mark";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { LoadMore } from "@lorebay/ui/load-more";
+import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Tabs,
@@ -86,6 +87,15 @@ import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
 
 export type { InboxViewProps } from "./inbox-model";
+
+export function inboxEmptyTitle(t: Translate, name?: string) {
+  return name === undefined
+    ? t("web.catchUp.inbox.nothingWaitingWithoutNamespace")
+    : t.rich("web.catchUp.inbox.nothingWaiting", {
+        name,
+        v: (chunks) => <bdi>{chunks}</bdi>,
+      });
+}
 
 // One page of requests needs no filter or sort controls.
 const onePage = 25;
@@ -454,6 +464,7 @@ function InboxContent(projection: InboxViewProps) {
       type: "org",
       logo: projection.frame.namespace.logo,
     });
+  const emptyTitle = inboxEmptyTitle(t, orgActor?.name);
   const view: InboxViewProps = {
     ...projection,
     ...facts,
@@ -1482,13 +1493,13 @@ function InboxContent(projection: InboxViewProps) {
                         <EmptyState
                           placement="inline"
                           headingLevel={2}
-                          title={t("web.catchUp.inbox.nothingWaiting")}
+                          title={emptyTitle}
                           description={null}
                           action={liveWork}
                         />
                       ) : (
                         <PageListState
-                          title={t("web.catchUp.inbox.nothingWaiting")}
+                          title={emptyTitle}
                           line={t("web.catchUp.inbox.nothingWaitingLine")}
                           actionContent={liveWork}
                         />

@@ -548,12 +548,12 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &all, |_| true),
-        "Security, your exports, changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
+        "Security, your exports, changes to your access, answers to your requests, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "the account setting groups Security, places the intrinsic copy before Host phrases, and omits dormant types"
     );
     assert_eq!(
         always_sent(&registry, &all, |_| false),
-        "Security, your exports, changes to your access, accepted handoffs, and extra policy receipts.",
+        "Security, your exports, changes to your access, answers to your requests, accepted handoffs, and extra policy receipts.",
         "unreleased declarations cannot contribute their words or trigger a copy"
     );
 
@@ -572,7 +572,7 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &transactional_only, |_| true),
-        "Your exports, changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
+        "Your exports, changes to your access, answers to your requests, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "relay copies need a transactional identity independently of other classes"
     );
     let export = always_declaration("example.exports", "your exports");
@@ -614,6 +614,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "agents.removed_from_space",
         "agents.ok_given",
         "tokens.stopped",
+        "requests.answered",
     ] {
         assert!(
             registry.get(key).is_some(),

@@ -46,6 +46,7 @@ export type ConnectAiProps = {
   /** The page a phone's person opens on their computer. */
   route: Extract<RouteId, "home" | "inbox" | "my_agents">;
   computerAddress?: string;
+  emptyTitle?: ReactNode;
   line?: ReactNode;
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
@@ -61,6 +62,7 @@ export function ConnectAi({
   phone,
   route,
   computerAddress,
+  emptyTitle,
   line,
   secondary,
   onSteps,
@@ -256,6 +258,7 @@ export function ConnectAi({
       {next && <ConnectedNextCard {...next} secondary={secondary} />}
       {state.kind === "works" && (
         <AgentsAtWork
+          title={emptyTitle}
           agent={state.agent}
           space={state.space.name}
           href={
@@ -270,6 +273,7 @@ export function ConnectAi({
       )}
       {state.kind === "agents" && (
         <AgentsAtWork
+          title={emptyTitle}
           href={
             isReleased("my_agents", released)
               ? basedRouteHref(webBase, "my_agents")

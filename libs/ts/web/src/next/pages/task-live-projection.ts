@@ -151,6 +151,7 @@ function fileRecord(file: OutlineFile, source: FileSource) {
           key: file.key,
           agent_id: file.agent_id,
           agent_name: file.agent_name,
+          added_by: file.added_by,
           file_name: file.title,
           summary: file.summary ?? "",
           role: file.role ?? "supporting",
@@ -400,12 +401,14 @@ function record(
         // A file record opens the version it saved, not the result's.
         revision: row.record.version ?? 1,
         ...actorOf({
-          name: agentName(
-            t,
-            row.record.agent_name,
-            row.record.agent_sponsor,
-            reader,
-          ),
+          name:
+            row.record.added_by?.name ??
+            agentName(
+              t,
+              row.record.agent_name ?? "",
+              row.record.agent_sponsor,
+              reader,
+            ),
           harness: row.record.agent_vendor?.name,
         }),
         title: row.record.title,
@@ -627,9 +630,14 @@ export function namedAgents(
         case "result":
         case "file":
         case "link_status":
-          return [
-            { name: row.record.agent_name, sponsor: row.record.agent_sponsor },
-          ];
+          return row.record.agent_name
+            ? [
+                {
+                  name: row.record.agent_name,
+                  sponsor: row.record.agent_sponsor,
+                },
+              ]
+            : [];
         case "verification_outcome": {
           const { kind, name, sponsor } = row.record.by;
           return kind === "agent" ? [{ name, sponsor }] : [];

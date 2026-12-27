@@ -399,6 +399,10 @@ export interface TaskFileOptions {
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
 }
 
+function isPersonFile(file: TaskFile) {
+  return "added_by" in file && file.added_by !== undefined;
+}
+
 export function taskFile(
   file: TaskFile,
   task: TaskDetail,
@@ -441,7 +445,8 @@ export function taskFile(
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
     version: file.version,
-    summary: file.summary,
+    summary: file.summary ?? "",
+    addedBy: file.added_by?.name,
     extracted: file.scanned,
     download: downloadUrl?.(file.id, file.version),
   };
@@ -791,12 +796,14 @@ function taskContent(
         now: {
           ...latestCheckpoint(t, reader, task, checkpoints),
           result,
-          drafts: task.files.map((file) => {
-            const record = taskFile(file, task);
-            const { id, title, kind, size, host, url } = record;
-            const unscanned = Boolean(fileWarning(t, record));
-            return { id, label: title, kind, size, unscanned, host, url };
-          }),
+          drafts: task.files
+            .filter((file) => !isPersonFile(file))
+            .map((file) => {
+              const record = taskFile(file, task);
+              const { id, title, kind, size, host, url } = record;
+              const unscanned = Boolean(fileWarning(t, record));
+              return { id, label: title, kind, size, unscanned, host, url };
+            }),
         },
       };
     case "done":
@@ -1200,6 +1207,11 @@ export function projectTask(
     const resultFiles = completedResult
       ? deliverableFiles(completedResult.deliverables, task, fileOptions)
       : [];
+    const addedFiles = selectedRow
+      ? []
+      : files
+          .filter(isPersonFile)
+          .map((file) => taskFile(file, task, fileOptions));
     // A result waiting for review opens on its file, not on a summary.
     const opensOnFile =
       review.ask?.kind === "verdict" &&
@@ -1242,7 +1254,7 @@ export function projectTask(
           taskChapter(t, reader, checkpoint, clock),
         ),
       },
-      files: resultFiles,
+      files: [...resultFiles, ...addedFiles],
       tested: completedResult
         ? projectTested(
             t,

@@ -23,6 +23,8 @@ mod comment_notification_reads;
 mod control_members;
 mod control_operations;
 mod decision_channel;
+pub use decision_notifications::*;
+mod decision_notifications;
 pub use comments::*;
 mod comments;
 mod display_caller;

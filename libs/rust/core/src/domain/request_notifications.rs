@@ -94,7 +94,7 @@ struct OpenContext<'a> {
     identical_counts: HashMap<QuestionKey, u32>,
 }
 
-type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
+pub(super) type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
 
 /// Returns the `(request_id, person_id)` pairs whose question is identical to one of their
 /// earlier open questions waiting on that person.
@@ -280,7 +280,7 @@ async fn load_task_targets(
     Ok(tasks)
 }
 
-async fn target_names(
+pub(super) async fn target_names(
     tx: &DatabaseTransaction,
     (policy, caller): (&dyn CallerPolicy, &Caller),
     tasks: Vec<stask::Model>,

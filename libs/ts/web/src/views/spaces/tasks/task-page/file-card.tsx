@@ -7,6 +7,7 @@ import {
   fileKindName,
   fileMarkLabel,
   fileMarkTone,
+  fileSummary,
   fileWarning,
   versionText,
   type FileRecord,
@@ -71,7 +72,7 @@ export function FileCard({
           )}
         </>
       }
-      summary={file.summary}
+      summary={fileSummary(t, file)}
       notice={
         <>
           {file.mark && (

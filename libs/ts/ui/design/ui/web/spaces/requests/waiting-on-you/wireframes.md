@@ -22,6 +22,9 @@ in a receipt and while the request management form is open.
 When the kind of an Approval says nothing is left to change, the person who
 decides it reads that sentence above the actions.
 
+The empty heading reads `Nothing is waiting on you in <name>.` with the
+current namespace's name.
+
 Stories in Storybook
 
 - Waiting on you, questions and results, then open the question
@@ -149,7 +152,7 @@ Stories in Storybook
 ## Connect your AI
 
 Where Home isn't released, a person with nothing to decide and no tool signed
-in gets the Connect your AI card in place of "Nothing is waiting on you". In the
+in gets the Connect your AI card in place of the empty heading. In the
 Inbox it shows with no filter set, nothing waiting and nothing resolved today, to
 someone who may write in a space or create one. Where Home is released, the card
 stands on Home instead, for a person
@@ -157,8 +160,8 @@ stands on Home instead, for a person
 for one
 [with a space and no tool](../../../catch-up/catch-up/home/wireframes.md#with-a-space-and-no-tool). A banner the server shows
 above the Inbox, such as an invitation, stands above the card, and the card's
-main button is secondary while it shows. The Inbox then never says "Nothing is
-waiting on you": with no card or next step, nothing stands under the banner.
+main button is secondary while it shows. The Inbox omits the empty heading
+under the banner and shows the card or next step if either applies.
 In an organization the card's title names the organization. A server may put
 one line under the card, in its `inboxEmpty` place.
 
@@ -179,8 +182,8 @@ connected line, a quiet row holds Connect another tool, which shows the tool
 choice in place, and for Claude Code also Copy the message again. While Lorebay hasn't heard
 from Claude Code's or Codex's plugin, the card then holds the
 [suggestion to add it](../../../agents/join-prompt/wireframes.md). Once an agent
-works in a space, "Nothing is waiting on you" says which agent and space, or,
-with several, where their questions show. What follows a connection shows
+works in a space, the line below the empty heading names the agent and space.
+With several, it says where their questions show. What follows a connection shows
 whenever nothing waits and no filter is set, above the resolved requests; only
 a request resolved today keeps the card itself away.
 

@@ -8,7 +8,9 @@ use uuid::Uuid;
 
 use self::fit::{OutlineMeta, fit_single_chapter, fit_whole_outline};
 use self::marked::Marked;
-use self::render::{AgentForms, format_end_line, format_task_line, render_chapters};
+use self::render::{
+    AgentForms, format_end_line, format_task_line, pre_start_text, render_chapters,
+};
 use self::revision::{RebuiltChanges, issue_revision, open_and_read_changes, reset_revision};
 use super::super::agent_names::stored_agent_names;
 use super::super::people::people_names;
@@ -239,7 +241,7 @@ async fn serve_outline_text(
                 revision: rev,
                 part: 1,
                 parts: 1,
-                text: task_line.written(),
+                text: pre_start_text(task_line, &loaded.records, agents, query.newest),
                 chapters: Vec::new(),
             })
             .ok_or_else(|| invalid("part"));
