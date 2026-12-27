@@ -32,7 +32,7 @@ pub(super) async fn erase(
         }
     } else {
         let preview = read_preview(&http, &space.session, &path).await?;
-        super::space_members::print_preview(&preview, mode, yes)?;
+        super::space_members::print_preview(&preview, mode, yes && name.is_some())?;
         confirmation_name(name, yes).map_err(|error| {
             if matches!(mode, OutputMode::Json) {
                 error.local_with_preview(preview)
