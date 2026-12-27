@@ -301,9 +301,11 @@ export function AddPeople({
             value={name}
             readOnly={readOnly}
             onChange={(event) => {
-              onNameChange(event.target.value);
+              const nextName = event.target.value;
+              onNameChange(nextName);
               setPerson((current) => ({
-                revision: current.revision + 1,
+                revision:
+                  current.revision + Number(nextName.trim() !== name.trim()),
                 id: "",
                 note: undefined,
                 pickedByHost: false,

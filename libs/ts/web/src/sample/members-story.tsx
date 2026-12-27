@@ -173,11 +173,19 @@ const addStates = ["add", "delegated-add", "add-read-only"];
 export const foundMember = world.worstCase.long;
 export const foundMemberNote = `${foundMember.name} is already in ${world.org.name}.`;
 
-export function FoundMemberFill() {
+export function FoundMemberFill({
+  readMember,
+}: {
+  readMember?: () => Promise<string>;
+}) {
   const { text, pick } = useAddPeopleForm();
   useEffect(() => {
-    if (text === foundMember.email) pick(foundMember.id, foundMemberNote);
-  }, [text, pick]);
+    if (text !== foundMember.email) return;
+    const result = readMember?.() ?? Promise.resolve(foundMember.id);
+    void result.then((id) => {
+      pick(id, foundMemberNote);
+    });
+  }, [text, pick, readMember]);
   return (
     <AddPeopleAction>
       <SlotPlaceholder name="addPeopleOutside" />

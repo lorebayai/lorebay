@@ -1,7 +1,7 @@
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import { world } from "@lorebay/ui/story-data";
 import { useContext } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { sharedFrame } from "../../../../sample/frame";
@@ -124,17 +124,34 @@ export const AddFound: Story = {
   name: "Add people, a member found",
   tags: ["rtl"],
   args: { state: "add-found", addPeopleOutside: <FoundMemberFill /> },
-  async play({ canvasElement }) {
+  async play({ args, canvasElement, mount }) {
+    const first = Promise.withResolvers<string>();
+    const later = Promise.withResolvers<string>();
+    const readMember = fn(() => later.promise).mockReturnValueOnce(
+      first.promise,
+    );
+    await mount(
+      <MembersStory
+        {...args}
+        addPeopleOutside={<FoundMemberFill readMember={readMember} />}
+      />,
+    );
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
     const input = dialog.getByRole("searchbox");
+    await waitFor(() => expect(readMember).toHaveBeenCalledTimes(1));
+    await userEvent.type(input, " ");
+    await expect(input).toHaveValue(foundMember.email + " ");
+    first.resolve(foundMember.id);
     await dialog.findByText(foundMemberNote);
+    await expect(readMember).toHaveBeenCalledTimes(1);
     await expect(dialog.getByRole("status")).toHaveTextContent(foundMemberNote);
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
     await userEvent.clear(input);
     await expect(dialog.getByRole("status")).toBeEmptyDOMElement();
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeDisabled();
     await userEvent.type(input, foundMember.email);
+    later.resolve(foundMember.id);
     await expect(await dialog.findByText(foundMemberNote)).toBeVisible();
   },
 };
