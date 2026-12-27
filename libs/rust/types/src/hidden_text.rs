@@ -46,10 +46,8 @@ pub fn hidden_chars(text: &str) -> impl Iterator<Item = (Range<usize>, HiddenTex
                 pos += len;
                 continue;
             }
-            if matches!(
-                first,
-                0xC2 | 0xD8 | 0xDB | 0xDC | 0xE0 | 0xE1 | 0xE2 | 0xEF | 0xF0 | 0xF3
-            ) && let Some((len, kind)) = hidden_at(text, bytes, start)
+            if matches!(first, 0xC2 | 0xE1 | 0xE2 | 0xEF | 0xF0 | 0xF3)
+                && let Some((len, kind)) = hidden_at(text, bytes, start)
             {
                 pos += len;
                 return Some((start..start + len, kind));
@@ -109,9 +107,47 @@ pub fn html_comment_length(body: &str) -> usize {
 /// The bidi controls, zero-width characters and HTML comments in `text`, as runs sorted by start, then end.
 pub fn character_hidden_runs(text: &str) -> Vec<TextHiddenRun> {
     let mut runs = class_runs(text);
-    runs.extend(comment_runs(text));
+    let comments = comment_runs(text);
+    if !comments.is_empty() {
+        let (stripped, orig) = strip_byte_ranges(text, &comments);
+        for (range, kind) in hidden_chars(&stripped) {
+            let kind = match kind {
+                HiddenTextKind::BidiControl => TextHiddenKind::BidiControl,
+                HiddenTextKind::ZeroWidth => TextHiddenKind::ZeroWidth,
+            };
+            let start = byte_offset(orig[range.start]);
+            let end = byte_offset(orig[range.end - 1]) + 1;
+            if !runs
+                .iter()
+                .any(|run| run.kind == kind && run.start <= start && end <= run.end)
+            {
+                runs.push(TextHiddenRun { start, end, kind });
+            }
+        }
+        runs.extend(comments);
+    }
     runs.sort_by_key(|run| (run.start, run.end));
     runs
+}
+
+fn strip_byte_ranges(text: &str, runs: &[TextHiddenRun]) -> (String, Vec<usize>) {
+    let mut stripped = String::with_capacity(text.len());
+    let mut orig = Vec::with_capacity(text.len());
+    let mut cursor = 0;
+    for run in runs {
+        let start = usize::try_from(run.start).unwrap_or(text.len());
+        let end = usize::try_from(run.end).unwrap_or(text.len());
+        if start > cursor {
+            stripped.push_str(&text[cursor..start]);
+            orig.extend(cursor..start);
+        }
+        cursor = cursor.max(end);
+    }
+    if cursor < text.len() {
+        stripped.push_str(&text[cursor..]);
+        orig.extend(cursor..text.len());
+    }
+    (stripped, orig)
 }
 
 // Fillers that print as empty space but count as letters, marks or symbols.
@@ -162,11 +198,7 @@ fn hidden_at(text: &str, bytes: &[u8], start: usize) -> Option<(usize, HiddenTex
         [0xC2, 0xAD, ..] => {
             (!between_letters(text, start, 2)).then_some((2, HiddenTextKind::ZeroWidth))
         }
-        // U+0600..=U+0605 (U+061C stays as a direction mark), U+06DD and U+070F.
-        [0xD8, 0x80..=0x85, ..] | [0xDB, 0x9D, ..] | [0xDC, 0x8F, ..] => {
-            Some((2, HiddenTextKind::ZeroWidth))
-        }
-        [first @ (0xE0 | 0xE1 | 0xE2 | 0xEF), second, third, ..] => {
+        [first @ (0xE1 | 0xE2 | 0xEF), second, third, ..] => {
             hidden_three_byte(text, start, [*first, *second, *third])
         }
         [first @ (0xF0 | 0xF3), second, third, fourth, ..] => {
@@ -179,9 +211,7 @@ fn hidden_at(text: &str, bytes: &[u8], start: usize) -> Option<(usize, HiddenTex
 fn hidden_three_byte(text: &str, start: usize, bytes: [u8; 3]) -> Option<(usize, HiddenTextKind)> {
     let kind = match bytes {
         [0xE2, 0x80, 0xAA..=0xAE] | [0xE2, 0x81, 0xA6..=0xA9] => HiddenTextKind::BidiControl,
-        [0xE0, 0xA2, 0x90..=0x91]
-        | [0xE0, 0xA3, 0xA2]
-        | [0xE1, 0xA0, 0x8E]
+        [0xE1, 0xA0, 0x8E]
         | [0xE2, 0x80, 0x8B]
         | [0xE2, 0x81, 0xA0..=0xA4]
         | [0xE2, 0x81, 0xAA..=0xAF]
@@ -198,9 +228,7 @@ fn hidden_three_byte(text: &str, start: usize, bytes: [u8; 3]) -> Option<(usize,
 
 fn hidden_four_byte(text: &str, start: usize, bytes: [u8; 4]) -> Option<(usize, HiddenTextKind)> {
     let hidden = match bytes {
-        [0xF0, 0x91, 0x82, 0xBD]
-        | [0xF0, 0x91, 0x83, 0x8D]
-        | [0xF0, 0x93, 0x90, 0xB0..=0xBF]
+        [0xF0, 0x93, 0x90, 0xB0..=0xBF]
         | [0xF0, 0x9B, 0xB2, 0xA0..=0xA3]
         | [0xF0, 0x9D, 0x85, 0xB3..=0xBA]
         | [0xF3, 0xA0, 0x80..=0x81, 0x80..=0xBF] => true,

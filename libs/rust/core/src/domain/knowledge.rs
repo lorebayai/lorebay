@@ -1086,8 +1086,11 @@ async fn create_direct_entry(
     space_id: &str,
     input: NewKnowledgeEntry,
 ) -> Result<KnowledgeEntryWrite, KnowledgeError> {
-    ensure_path_available(write.transaction(), space_id, &input.path, None).await?;
     let mut sanitizer = TextSanitizer::new();
+    let mut path = input.path;
+    sanitizer.clean(&mut path, "the entry's path");
+    let input = NewKnowledgeEntry { path, ..input };
+    ensure_path_available(write.transaction(), space_id, &input.path, None).await?;
     let location = input.path.clone();
     let input = clean_new_entry(input, &mut sanitizer, &location)?;
     let derived = stored_derived_display_name(

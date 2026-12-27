@@ -178,7 +178,7 @@ impl TextSanitizer {
         strip_html_comments(text, &mut counts);
         let replaced = replace_secrets(text);
         counts.secrets += replaced;
-        if replaced > 0 {
+        if counts.html_comments > 0 || replaced > 0 {
             strip_hidden_chars(text, &mut counts);
         }
         if counts.secrets == 0 && !counts.has_hidden() {
@@ -428,11 +428,17 @@ fn scan_text_removals(
     strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
         record(at, RemovedTextKind::Hidden);
     });
-    strip_html_comments_with(&mut cleaned, Some(&mut orig), &mut record);
+    let mut comments = 0usize;
+    strip_html_comments_with(&mut cleaned, Some(&mut orig), &mut |at, kind| {
+        if kind == RemovedTextKind::Hidden {
+            comments += 1;
+        }
+        record(at, kind);
+    });
     let replaced = replace_secrets_with(&mut cleaned, Some(&mut orig), |at| {
         record(at, RemovedTextKind::Secret);
     });
-    if replaced > 0 {
+    if comments > 0 || replaced > 0 {
         strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
             record(at, RemovedTextKind::Hidden);
         });
@@ -1284,6 +1290,11 @@ mod tests {
                 "Hidden text removed from record: 2 bidirectional controls, 2 zero-width characters, 2 HTML comments.",
             ],
         ),
+        (
+            &["Ship<!-->\u{FE00}<!-->\u{FE01}<!-->\u{FE02}"],
+            "Ship",
+            &["Hidden text removed from record: 3 zero-width characters, 3 HTML comments."],
+        ),
     ];
 
     #[test]
@@ -1450,5 +1461,8 @@ mod tests {
             assert_eq!(err, expected_err);
             assert_eq!(err.message().english(), expected_msg);
         }
+        let cleaned =
+            sanitize_personal_context("Ship<!-->\u{FE00}<!-->\u{FE01}<!-->\u{FE02}").unwrap();
+        assert_eq!(cleaned.text, "Ship");
     }
 }

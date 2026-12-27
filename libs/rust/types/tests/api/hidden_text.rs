@@ -1,4 +1,4 @@
-use lorebay_types::{HiddenTextKind, hidden_chars};
+use lorebay_types::{HiddenTextKind, TextHiddenKind, character_hidden_runs, hidden_chars};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 fn strip(text: &str) -> String {
@@ -21,10 +21,25 @@ fn hidden_chars_matches_ranges_and_keeps_visible_sequences() {
             .collect::<Vec<_>>(),
         vec![HiddenTextKind::BidiControl, HiddenTextKind::ZeroWidth]
     );
+    let exposed = character_hidden_runs("Ship<!-->\u{FE00}<!-->\u{FE01}<!-->\u{FE02}");
+    assert_eq!(
+        exposed
+            .iter()
+            .filter(|run| run.kind == TextHiddenKind::ZeroWidth)
+            .count(),
+        3
+    );
+    assert_eq!(
+        exposed
+            .iter()
+            .filter(|run| run.kind == TextHiddenKind::HtmlComment)
+            .count(),
+        3
+    );
     assert_format_chars_hidden();
 }
 
-const CASES: [(&str, &str, &str); 24] = [
+const CASES: [(&str, &str, &str); 25] = [
     ("tag chars", "a\u{E0000}\u{E0041}\u{E007F}b", "ab"),
     (
         "non-GB flag tags",
@@ -75,10 +90,11 @@ const CASES: [(&str, &str, &str); 24] = [
         "a\u{2061}\u{2064}\u{206A}\u{206F}\u{180E}\u{FFF9}\u{FFFB}b",
         "ab",
     ),
+    ("more format chars", "a\u{13430}\u{1BCA0}\u{1D173}b", "ab"),
     (
-        "more format chars",
-        "a\u{0600}\u{06DD}\u{070F}\u{0890}\u{08E2}\u{110BD}\u{13430}\u{1BCA0}\u{1D173}b",
-        "ab",
+        "visible prepended concatenation marks",
+        "\u{0601}\u{0661}\u{0664}\u{0664}\u{0667}\u{06DD}\u{070F}\u{0890}\u{08E2}\u{110BD}\u{110CD}",
+        "\u{0601}\u{0661}\u{0664}\u{0664}\u{0667}\u{06DD}\u{070F}\u{0890}\u{08E2}\u{110BD}\u{110CD}",
     ),
     ("plane 14 unassigned", "a\u{E0080}\u{E01F0}\u{EFFFF}b", "ab"),
     ("soft hyphen kept", "co\u{00AD}op", "co\u{00AD}op"),
@@ -104,18 +120,25 @@ const CASES: [(&str, &str, &str); 24] = [
 ];
 
 fn assert_format_chars_hidden() {
-    // Every Format character except the explicitly kept marks, joiners, soft hyphen and leading BOM is hidden.
+    // Every Format character except kept marks, joiners, soft hyphen, leading BOM and visible PCM signs is hidden.
     for ch in '\0'..=char::MAX {
         if get_general_category(ch) == GeneralCategory::Format
             && !matches!(
                 ch,
                 '\u{00AD}'
+                    | '\u{0600}'..='\u{0605}'
                     | '\u{061C}'
+                    | '\u{06DD}'
+                    | '\u{070F}'
+                    | '\u{0890}'..='\u{0891}'
+                    | '\u{08E2}'
                     | '\u{200C}'
                     | '\u{200D}'
                     | '\u{200E}'
                     | '\u{200F}'
                     | '\u{FEFF}'
+                    | '\u{110BD}'
+                    | '\u{110CD}'
             )
         {
             let sample = format!("x{ch}y");
