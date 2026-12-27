@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use typed_builder::TypedBuilder;
 
 use super::pins::remove_entry_pins;
@@ -25,6 +26,7 @@ use super::{
 };
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
+use crate::messages;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
@@ -64,6 +66,10 @@ pub struct KnowledgeEntry {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_kept_notice: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_moved_notice")]
+    pub moved_notice: Option<Message>,
     pub id: String,
     pub key: String,
     pub short_link: Option<String>,
@@ -196,9 +202,12 @@ pub async fn change_knowledge_entry(
     let result = apply_direct_change(
         write,
         caller,
-        WriteOperation::ChangeKnowledgeEntry,
-        entry,
-        changes,
+        DirectChange::builder()
+            .operation(WriteOperation::ChangeKnowledgeEntry)
+            .entry(entry)
+            .changes(changes)
+            .copy(None)
+            .build(),
     )
     .await?;
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
@@ -331,20 +340,7 @@ pub async fn roll_back_knowledge_entry(
     .await?;
     require_rules_lock(write, &entry, lock)?;
     check_version(&entry, target.version)?;
-    let source = KnowledgeVersionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .find_by_number(&entry.id.to_string(), version)
-        .await?
-        .filter(|source| source.kind == "content")
-        .ok_or(KnowledgeInputError::RollbackVersion)?;
-    let changes = KnowledgeChanges::new(
-        None,
-        super::DisplayNameChange::Keep,
-        source.summary,
-        source.content,
-        None,
-    )?;
+    let changes = rollback_changes(write.transaction(), entry.id, version).await?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -360,15 +356,36 @@ pub async fn roll_back_knowledge_entry(
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
-    apply_direct_change(
-        write,
-        caller,
-        WriteOperation::RollBackKnowledgeEntry,
-        entry,
-        changes,
-    )
-    .await
-    .map(KnowledgeWriteOutcome::Direct)
+    let change = DirectChange::builder()
+        .operation(WriteOperation::RollBackKnowledgeEntry)
+        .entry(entry)
+        .changes(changes)
+        .copy(Some(VersionCopy::RestoredFrom(version)))
+        .build();
+    apply_direct_change(write, caller, change)
+        .await
+        .map(KnowledgeWriteOutcome::Direct)
+}
+
+async fn rollback_changes(
+    transaction: &DatabaseTransaction,
+    entry_id: Uuid,
+    version: i64,
+) -> Result<KnowledgeChanges, KnowledgeError> {
+    let source = KnowledgeVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .find_by_number(&entry_id.to_string(), version)
+        .await?
+        .filter(|source| source.kind == "content")
+        .ok_or(KnowledgeInputError::RollbackVersion)?;
+    Ok(KnowledgeChanges::new(
+        None,
+        super::DisplayNameChange::Keep,
+        source.summary,
+        source.content,
+        None,
+    )?)
 }
 
 async fn rollback_entry(
@@ -436,9 +453,12 @@ pub async fn move_knowledge_entry(
     apply_direct_change(
         write,
         caller,
-        WriteOperation::ChangeKnowledgeEntry,
-        entry,
-        changes,
+        DirectChange::builder()
+            .operation(WriteOperation::ChangeKnowledgeEntry)
+            .entry(entry)
+            .changes(changes)
+            .copy(None)
+            .build(),
     )
     .await
     .map(KnowledgeWriteOutcome::Direct)
@@ -451,7 +471,40 @@ pub async fn resolve_knowledge_target_id(
     operation: impl Into<CallOperation>,
     target: &KnowledgeTarget,
 ) -> Result<Option<Uuid>, KnowledgeError> {
-    let operation: CallOperation = operation.into();
+    resolve_target_id(
+        (state, caller),
+        (space, operation.into(), target),
+        TargetScope::Current,
+    )
+    .await
+}
+
+pub async fn resolve_readable_knowledge_target_id(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    operation: impl Into<CallOperation>,
+    target: &KnowledgeTarget,
+) -> Result<Option<Uuid>, KnowledgeError> {
+    resolve_target_id(
+        (state, caller),
+        (space, operation.into(), target),
+        TargetScope::Readable,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum TargetScope {
+    Current,
+    Readable,
+}
+
+async fn resolve_target_id(
+    (state, caller): (&LibraryState, &Caller),
+    (space, operation, target): (&str, CallOperation, &KnowledgeTarget),
+    scope: TargetScope,
+) -> Result<Option<Uuid>, KnowledgeError> {
     state
         .run_read(
             caller,
@@ -464,6 +517,17 @@ pub async fn resolve_knowledge_target_id(
                 let repository = KnowledgeRepository::builder()
                     .connection(handle.transaction())
                     .build();
+                if matches!(scope, TargetScope::Readable) {
+                    return Ok(readable_entry(
+                        &repository,
+                        &caller.tenant_id,
+                        &space_id,
+                        target,
+                        caller,
+                    )
+                    .await?
+                    .map(|entry| entry.id));
+                }
                 if matches!(
                     operation,
                     CallOperation::Write(WriteOperation::NotMeKnowledge)
@@ -514,6 +578,7 @@ pub(super) async fn named_entry(
         rule: version.rule,
         rule_notice,
         not_kept_notice: None,
+        moved_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         short_link: entry
@@ -554,12 +619,16 @@ fn rule_notice_for(
 }
 
 fn removal_from_provenance(provenance: &KnowledgeProvenance) -> Option<KnowledgeRemoval> {
-    let by = provenance.approved_by.clone().or_else(|| {
-        provenance
-            .written_by
-            .as_ref()
-            .map(|writer| writer.person.clone())
-    })?;
+    let by = provenance
+        .removed_by
+        .clone()
+        .or_else(|| provenance.approved_by.clone())
+        .or_else(|| {
+            provenance
+                .written_by
+                .as_ref()
+                .map(|writer| writer.person.clone())
+        })?;
     Some(KnowledgeRemoval {
         by,
         at: provenance.at,
@@ -662,12 +731,27 @@ pub(super) async fn insert_entry(
     Ok(model)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum VersionCopy {
+    RestoredFrom(i64),
+    TakesBack(i64),
+}
+
+impl VersionCopy {
+    fn columns(self) -> (Option<i64>, Option<i64>) {
+        match self {
+            Self::TakesBack(version) => (Some(version), None),
+            Self::RestoredFrom(version) => (None, Some(version)),
+        }
+    }
+}
+
 pub(super) async fn apply_changes(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     entry: entry::Model,
     mut changes: KnowledgeChanges,
-    (person_request_id, takes_back, before_content): (Option<&str>, Option<i64>, Option<&str>),
+    (person_request_id, copy, before_content): (Option<&str>, Option<VersionCopy>, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
     let target_rule = changes.rule.unwrap_or(entry.rule);
     let content = changed_content(transaction, &entry, &mut changes).await?;
@@ -715,7 +799,7 @@ pub(super) async fn apply_changes(
             caller,
             &entry,
             Some(content),
-            (person_request_id, takes_back),
+            (person_request_id, copy),
         )
         .await?;
     }
@@ -727,7 +811,7 @@ pub(super) async fn append_version(
     caller: &Caller,
     entry: &entry::Model,
     content: Option<(String, String)>,
-    (person_request_id, takes_back): (Option<&str>, Option<i64>),
+    (person_request_id, copy): (Option<&str>, Option<VersionCopy>),
 ) -> Result<version::Model, KnowledgeError> {
     let text_folded = content
         .as_ref()
@@ -741,6 +825,7 @@ pub(super) async fn append_version(
         Some((summary, content)) => ("content", Some(summary), Some(content)),
         None => ("deletion", None, None),
     };
+    let (takes_back, restored_from) = copy.map_or((None, None), VersionCopy::columns);
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
@@ -752,7 +837,11 @@ pub(super) async fn append_version(
                 .latest_version
                 .ok_or_else(|| anyhow::anyhow!("Knowledge has no effective version"))?),
             kind: Set(kind.to_owned()),
+            path: Set(entry.path.clone()),
+            path_key: Set(entry.path.to_lowercase()),
+            display_name: Set(entry.display_name.clone()),
             takes_back: Set(takes_back),
+            restored_from: Set(restored_from),
             rule: Set(entry.rule),
             content: Set(content),
             summary: Set(summary),
@@ -903,20 +992,33 @@ async fn propose_move(
     Ok(KnowledgeWriteOutcome::Proposed(Box::new(submitted)))
 }
 
-async fn apply_direct_change(
-    write: &mut Write<'_>,
-    caller: &Caller,
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DirectChange {
     operation: WriteOperation,
     entry: entry::Model,
     changes: KnowledgeChanges,
+    copy: Option<VersionCopy>,
+}
+
+async fn apply_direct_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    change: DirectChange,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
+    let DirectChange {
+        operation,
+        entry,
+        changes,
+        copy,
+    } = change;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(
         write.transaction(),
         caller,
         entry,
         changes,
-        (None, None, before.content.as_deref()),
+        (None, copy, before.content.as_deref()),
     )
     .await?;
     rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
@@ -1144,16 +1246,25 @@ async fn entry_in_space(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    let entry = find_entry_in_space(handle.transaction(), &space.space.id.to_string(), target)
-        .await?
-        .filter(|entry| entry_visible_to(entry, caller))
-        .ok_or(KnowledgeError::NotFound)?;
+    let repository = KnowledgeRepository::builder()
+        .connection(handle.transaction())
+        .build();
+    let entry = readable_entry(
+        &repository,
+        &caller.tenant_id,
+        &space.space.id.to_string(),
+        target,
+        caller,
+    )
+    .await?
+    .ok_or(KnowledgeError::NotFound)?;
     if entry.latest_version.is_none() {
         return Ok(KnowledgeEntry {
             space: Some(space.identity(handle).await?),
             rule: false,
             rule_notice: None,
             not_kept_notice: None,
+            moved_notice: None,
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
             short_link: super::short_links::short_link(
@@ -1173,7 +1284,33 @@ async fn entry_in_space(
         });
     }
     let version = latest(handle.transaction(), &entry).await?;
-    named_entry((state, caller), handle, entry, version).await
+    Ok(with_moved_notice(
+        named_entry((state, caller), handle, entry, version).await?,
+        target,
+    ))
+}
+
+pub(super) fn with_moved_notice(
+    mut entry: KnowledgeEntry,
+    target: &KnowledgeTarget,
+) -> KnowledgeEntry {
+    if let Some(path) = &target.path
+        && path.to_lowercase() != entry.path.to_lowercase()
+    {
+        entry.moved_notice = Some(message!(
+            messages,
+            "knowledge-moved-notice",
+            path = Value::Text(entry.path.clone())
+        ));
+    }
+    entry
+}
+
+fn serialize_moved_notice<S: Serializer>(
+    notice: &Option<Message>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    notice.as_ref().map(Message::english).serialize(serializer)
 }
 
 pub(super) async fn find_entry_in_space(
@@ -1246,10 +1383,16 @@ async fn changed_content(
     changes: &mut KnowledgeChanges,
 ) -> Result<Option<(String, String)>, KnowledgeError> {
     let rule_changes = changes.rule.is_some_and(|rule| rule != entry.rule);
+    let name_changes = match &changes.display_name {
+        DisplayNameChange::Keep => false,
+        DisplayNameChange::Clear => entry.display_name.is_some(),
+        DisplayNameChange::Set(name) => entry.display_name.as_deref() != Some(name.as_str()),
+    };
     let content = if changes.content.is_some()
         || changes.summary.is_some()
         || entry.deleted_at.is_some()
         || rule_changes
+        || name_changes
     {
         let previous = KnowledgeVersionRepository::builder()
             .connection(transaction)
@@ -1319,6 +1462,30 @@ async fn visible_entry<C: sea_orm::ConnectionTrait>(
         .map(|entry| entry.id))
 }
 
+pub(super) async fn readable_entry<C: sea_orm::ConnectionTrait>(
+    repository: &KnowledgeRepository<'_, C>,
+    tenant_id: &str,
+    space_id: &str,
+    target: &KnowledgeTarget,
+    caller: &Caller,
+) -> Result<Option<entry::Model>, KnowledgeError> {
+    if let Some(entry) = repository.target(space_id, target, false).await? {
+        if entry_visible_to(&entry, caller) {
+            return Ok(Some(entry));
+        }
+        if entry.latest_version.is_some() {
+            return Ok(None);
+        }
+    }
+    let Some(path) = &target.path else {
+        return Ok(None);
+    };
+    Ok(repository
+        .left_path(tenant_id, space_id, path)
+        .await?
+        .filter(|entry| entry_visible_to(entry, caller)))
+}
+
 pub(super) fn clean_new_entry(
     mut input: NewKnowledgeEntry,
     sanitizer: &mut TextSanitizer,
@@ -1356,24 +1523,25 @@ pub(super) async fn restore_version(
     changes: Option<KnowledgeChanges>,
     (takes_back, before_content): (i64, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
+    let copy = Some(VersionCopy::TakesBack(takes_back));
     if let Some(changes) = changes {
         return apply_changes(
             write.transaction(),
             caller,
             entry,
             changes,
-            (None, Some(takes_back), before_content),
+            (None, copy, before_content),
         )
         .await;
     }
-    append_removal(write.transaction(), caller, entry, (None, Some(takes_back))).await
+    append_removal(write.transaction(), caller, entry, (None, copy)).await
 }
 
 pub(super) async fn append_removal(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     entry: entry::Model,
-    source: (Option<&str>, Option<i64>),
+    source: (Option<&str>, Option<VersionCopy>),
 ) -> Result<entry::Model, KnowledgeError> {
     let number = next_version(entry.latest_version)?;
     let at = stored_time(now_millis()?)?;

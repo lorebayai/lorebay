@@ -56,6 +56,7 @@ export function useLayoutEditor({
   space,
   released,
   onEdit,
+  readOnly,
 }: {
   layout: SpaceLayoutAnswer;
   /** The namespace's and space's IDs. */
@@ -63,6 +64,7 @@ export function useLayoutEditor({
   space: string;
   released: ReadonlySet<string>;
   onEdit: () => void;
+  readOnly?: boolean;
 }) {
   const t = useTranslations();
   const [saved, setSaved] = useState(layout);
@@ -90,7 +92,7 @@ export function useLayoutEditor({
     replaced: boolean,
     conflict?: Editing["conflict"],
   ) {
-    if (!editing || inFlight.current) return;
+    if (readOnly || !editing || inFlight.current) return;
     const { base } = editing;
     const picked = replaced
       ? overviewTemplates.find(({ id }) => id === template)
@@ -146,7 +148,7 @@ export function useLayoutEditor({
     template: editing.base.template ?? undefined,
     session: editing.session,
     saving: editing.saving,
-    saveDisabled: editing.locked,
+    saveDisabled: readOnly || editing.locked,
     cancel: () => {
       if (!inFlight.current) setEditing(undefined);
     },

@@ -640,8 +640,8 @@ export function useCommentsStory(
   const linkMissing =
     linked !== undefined && !all.some(({ id }) => id === linked);
   const record: RecordComments = {
-    namespaceId: world.org.slug,
-    recordId: `/rowanfield/crew/${host}/${example.id}`,
+    namespaceId: world.org.id,
+    recordId: `${world.org.id}:crew:${host}:${example.id}`,
     recordLabel: example.named,
     comments: projected,
     totalCount: all.length,

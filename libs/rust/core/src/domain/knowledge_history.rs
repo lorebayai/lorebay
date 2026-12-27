@@ -13,7 +13,8 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, Knowled
 use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 
 use super::key::{KeyKind, format_key};
-use super::knowledge::{entry_visible_to, latest, named_entry};
+use super::knowledge::{latest, named_entry, readable_entry, with_moved_notice};
+use super::knowledge_input::derive_knowledge_title;
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::short_links::knowledge_version_not_kept_notice;
@@ -36,6 +37,12 @@ pub struct KnowledgeVersion {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_back: Option<KnowledgeTakenBackVersion>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_path: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -43,6 +50,7 @@ pub struct KnowledgeVersion {
 pub struct KnowledgeTakenBackVersion {
     pub version: i64,
     pub by: PersonRequestPerson,
+    pub line: String,
 }
 
 /// Agents list versions only for live, decided entries.
@@ -75,7 +83,11 @@ pub async fn list_knowledge_versions(
                     .list(&entry.id.to_string(), before, options.page_size + 1)
                     .await?;
                 let has_more = rows.len() > options.page_size as usize;
-                rows.truncate(options.page_size as usize);
+                let page_len = rows.len().min(options.page_size as usize);
+                let changes: Vec<_> = (0..page_len)
+                    .map(|index| row_change(&rows[index], rows.get(index + 1)))
+                    .collect();
+                rows.truncate(page_len);
                 let next_cursor = rows
                     .last()
                     .filter(|_| has_more)
@@ -90,7 +102,7 @@ pub async fn list_knowledge_versions(
                 .await?;
                 let not_me = history_not_me((handle, state), caller, entry.id, &rows).await?;
                 Ok(Page {
-                    items: named_versions(entry.id, (rows, provenance), audience, not_me)?,
+                    items: named_versions(entry.id, (rows, provenance), changes, audience, not_me)?,
                     next_cursor,
                 })
             },
@@ -124,14 +136,17 @@ pub async fn read_knowledge_version(
                     .find_by_number(&entry.id.to_string(), version)
                     .await?;
                 if let Some(kept) = kept {
-                    return named_entry((state, caller), handle, entry, kept).await;
+                    return Ok(with_moved_notice(
+                        named_entry((state, caller), handle, entry, kept).await?,
+                        &target,
+                    ));
                 }
                 let kept = latest(handle.transaction(), &entry).await?;
                 let latest_version = kept.version;
                 let mut current = named_entry((state, caller), handle, entry, kept).await?;
                 current.not_kept_notice =
                     Some(knowledge_version_not_kept_notice(version, latest_version));
-                Ok(current)
+                Ok(with_moved_notice(current, &target))
             },
         )
         .await
@@ -153,12 +168,11 @@ async fn history_entry(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<space_knowledge::Model, KnowledgeError> {
-    KnowledgeRepository::builder()
+    let repository = KnowledgeRepository::builder()
         .connection(handle.transaction())
-        .build()
-        .target(space, target, false)
+        .build();
+    readable_entry(&repository, &caller.tenant_id, space, target, caller)
         .await?
-        .filter(|entry| entry_visible_to(entry, caller))
         .ok_or(KnowledgeError::NotFound)
 }
 
@@ -187,28 +201,60 @@ fn row_source(knowledge_id: Uuid, row: &KnowledgeVersionRow) -> ProvenanceSource
         applied_by: row.applied_by,
         created_at: row.created_at,
         takes_back: row.takes_back,
+        restored_from: row.restored_from,
+        deletion: row.kind == "deletion",
         request_id: row.person_request_id,
     }
 }
 
+struct VersionChange {
+    previous_path: Option<String>,
+    previous_name: Option<String>,
+}
+
+fn row_change(
+    current: &KnowledgeVersionRow,
+    previous: Option<&KnowledgeVersionRow>,
+) -> VersionChange {
+    let Some(previous) = previous else {
+        return VersionChange {
+            previous_path: None,
+            previous_name: None,
+        };
+    };
+    let previous_path = (current.path_key != previous.path_key || current.path != previous.path)
+        .then(|| previous.path.clone());
+    let previous_shown = shown_title(previous);
+    let current_shown = shown_title(current);
+    let previous_name = (current.display_name != previous.display_name
+        && current_shown != previous_shown)
+        .then_some(previous_shown);
+    VersionChange {
+        previous_path,
+        previous_name,
+    }
+}
+
+fn shown_title(row: &KnowledgeVersionRow) -> String {
+    row.display_name
+        .clone()
+        .unwrap_or_else(|| derive_knowledge_title(&row.path, row.content.as_deref()))
+}
+
 fn named_version(
-    (row, provenance): (KnowledgeVersionRow, KnowledgeProvenance),
+    (row, mut provenance): (KnowledgeVersionRow, KnowledgeProvenance),
+    change: VersionChange,
     audience: RequestAudience,
     not_me: Option<NotMe>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
-    // Whoever took a change back is the one who wrote the version that does.
-    let taken_back = row
-        .takes_back
-        .zip(provenance.written_by.as_ref())
-        .map(|(version, writer)| KnowledgeTakenBackVersion {
-            version,
-            by: writer.person.clone(),
-        });
+    let taken_back = provenance.taken_back.take();
     Ok(KnowledgeVersion {
         rule: row.rule,
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
         taken_back,
+        previous_path: change.previous_path,
+        previous_name: change.previous_name,
         not_me,
         provenance,
         request_key: row
@@ -258,18 +304,21 @@ async fn history_not_me(
 fn named_versions(
     entry_id: Uuid,
     (rows, provenance): (Vec<KnowledgeVersionRow>, Vec<KnowledgeProvenance>),
+    changes: Vec<VersionChange>,
     audience: RequestAudience,
     mut not_me: HashMap<DecisionTarget, NotMeRead>,
 ) -> Result<Vec<KnowledgeVersion>, KnowledgeError> {
     rows.into_iter()
         .zip(provenance)
-        .map(|(row, provenance)| {
+        .zip(changes)
+        .map(|((row, provenance), change)| {
             let state = not_me.remove(&DecisionTarget::Knowledge {
                 entry_id,
                 version: row.version,
             });
             named_version(
                 (row, provenance),
+                change,
                 audience,
                 state.and_then(|state| {
                     if let NotMeRead::State(state) = state {

@@ -251,7 +251,7 @@ async fn doing_now(
     }))
 }
 
-fn doing_now_age(now: DateTime<Utc>, at: DateTimeWithTimeZone) -> String {
+pub(super) fn doing_now_age(now: DateTime<Utc>, at: DateTimeWithTimeZone) -> String {
     let minutes = now
         .signed_duration_since(at.with_timezone(&Utc))
         .num_minutes();
@@ -357,7 +357,15 @@ pub(super) async fn render(
     let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
-    let health = render_health((tx, state), &row, &terms, (pursuer.is_some(), said)).await?;
+    let spend = super::spend_words::read(
+        (tx, state, caller),
+        &row,
+        &terms,
+        (&names, pursuer.as_ref()),
+    )
+    .await?;
+    let health =
+        render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
     let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = words::terms(&terms, checks, &names)?;
@@ -375,7 +383,7 @@ pub(super) async fn render(
         kind: enum_value(&row.kind)?,
         owner: words::person(&names, row.owner_person_id)?,
         checks_passed: checks_passed(passed.count(), terms.checks.len()),
-        spend: words::spend(terms.budget.clone()),
+        spend,
         terms,
         health,
         pursuer,
@@ -739,22 +747,25 @@ pub(in crate::domain) async fn summaries(
     terms: Vec<space_goal_terms::Model>,
 ) -> Result<Vec<GoalSummary>, GoalError> {
     let pairs: Vec<_> = rows.iter().map(|row| (row.id, row.terms_version)).collect();
-    let checks = GoalTermCheckRepository::builder()
-        .connection(tx)
-        .build()
-        .for_versions(&pairs)
-        .await?;
+    let checks = GoalTermCheckRepository::builder().connection(tx).build();
+    let checks = checks.for_versions(&pairs).await?;
     let (names, answers) = named_answers(tx, &caller.tenant_id, (&rows, &terms, &checks)).await?;
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
-    let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
     let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
+    let mut spends =
+        super::spend_words::reads((tx, state, caller), &rows, &terms, (&names, &pursuers)).await?;
+    let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
+    let web_base = &state.settings().web_base;
     rows.into_iter()
         .map(|row| {
             let terms = terms
                 .get(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
             let pursuer = pursuers.remove(&row.id);
+            let spend = spends
+                .remove(&row.id)
+                .ok_or_else(|| anyhow::anyhow!("Missing goal spend"))?;
             let reader = (&names, caller.person_id());
             let (confirmation, _) = confirmation::view(&row, answers.get(&row.id), reader)?;
             let finished = words::finished(&row, &names)?;
@@ -762,11 +773,7 @@ pub(in crate::domain) async fn summaries(
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
-                short_link: short_link_address(
-                    &state.settings().web_base,
-                    LinkKind::Goal,
-                    &row.link_token,
-                ),
+                short_link: short_link_address(web_base, LinkKind::Goal, &row.link_token),
                 space: summary_space(&row, &slugs)?,
                 title: row.title.clone(),
                 state: enum_value(&row.state)?,
@@ -774,9 +781,10 @@ pub(in crate::domain) async fn summaries(
                 owner: words::person(&names, row.owner_person_id)?,
                 health: words::health(
                     &row,
-                    terms.deadline.as_deref(),
+                    terms,
                     (state.read_time().date_naive(), pursuer.is_some()),
                     instead,
+                    &spend.figures,
                 )?,
                 checks_passed: checks_passed(
                     passed.get(&row.id).copied().unwrap_or(0),
@@ -785,7 +793,7 @@ pub(in crate::domain) async fn summaries(
                         .filter(|check| check.goal_id == row.id)
                         .count(),
                 ),
-                spend: words::spend(words::budget(terms, &names)?),
+                spend,
                 pursuer,
                 update_age: None,
                 confirmation,
@@ -941,11 +949,12 @@ async fn render_health(
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
     (pursued, (confirmation, finished)): (bool, (&Option<GoalConfirmation>, Option<&GoalFinished>)),
+    spend: &GoalSpend,
 ) -> Result<GoalHealth, GoalError> {
     let today = (state.read_time().date_naive(), pursued);
     let instead = said_instead(confirmation, finished, &row.state);
     if terms.version == row.terms_version {
-        return words::health(row, terms.deadline.as_deref(), today, instead);
+        return words::health(row, terms, today, instead, &spend.figures);
     }
     let current = GoalTermsRepository::builder()
         .connection(tx)
@@ -953,7 +962,7 @@ async fn render_health(
         .at_version(row.id, row.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
-    words::health(row, current.deadline.as_deref(), today, instead)
+    words::health(row, &current, today, instead, &spend.figures)
 }
 
 fn summary_space(

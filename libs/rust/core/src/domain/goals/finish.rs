@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -25,7 +26,7 @@ use crate::domain::task_leases::{
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
-use crate::repository::{GoalFindingRepository, GoalRepository, TaskRepository};
+use crate::repository::{GoalRepository, TaskRepository};
 use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation, messages};
 
 /// Whether ending preview lines join into one sentence or stand on their own.
@@ -455,15 +456,10 @@ pub async fn reopen_goal(
     facts.terms_version = draft.terms.version;
     facts.revision = row.revision + 1;
     let actor = (caller, &authorized);
-    let waiting = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
-    let standings = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&[(row.id, draft.terms.version)])
-        .await?;
-    // A dropped goal holds no pursuit, and any earlier one ended before this new start.
+    confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
+    let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);
-    let derived = health::for_goal(&facts, &draft.terms, (None, waiting), &standings, at);
+    let derived = loaded.derive(&facts, None, at)?;
     let mut active = row.clone().into_active_model();
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());

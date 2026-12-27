@@ -7,7 +7,7 @@ use lorebay_auth::{account_language_in, confirm_link_email_in, confirm_link_send
 use lorebay_core::Event;
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{Message, Value, message};
-use lorebay_notifications::{AddressRead, AddressedSend, ConfirmLinkNotice, RenderContext};
+use lorebay_notifications::{AddressRead, AddressedSend, ConfirmLinkNotice, Fields, RenderContext};
 use lorebay_types::{Clock, HashKey};
 use sea_orm::DatabaseTransaction;
 use url::Url;
@@ -96,6 +96,7 @@ impl AddressRead for ServerConfirmLinkReader {
             let action = ConfirmLinkNotice::action(&send.org, url);
             Ok(AddressedSend::Owed {
                 action: Some(action),
+                fields: Fields::default(),
                 names: BTreeMap::from([(send.tenant_id, Value::Text(send.org))]),
                 language,
             })

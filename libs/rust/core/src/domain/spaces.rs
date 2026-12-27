@@ -898,7 +898,7 @@ impl SpaceChanges {
         Ok(())
     }
 
-    fn only_open_visibility(&self) -> bool {
+    pub(super) fn only_open_visibility(&self) -> bool {
         self.visibility == Some(SpaceVisibility::Open)
             && self.name.is_none()
             && self.about.is_none()
@@ -2144,6 +2144,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal

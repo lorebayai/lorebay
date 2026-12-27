@@ -336,14 +336,16 @@ async fn history(
                 "Approved by",
                 "At",
                 "Request",
+                "Change",
             ])
             .fields(vec![
                 "version",
                 "kind",
                 "written_by",
                 "approved_by",
-                "at",
+                "version_at",
                 "request_key",
+                "change",
             ])
             .display_field(version_field as fn(&Value, &str) -> String)
             .build(),
@@ -434,6 +436,27 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     })
     .collect();
+    push_outcome_extras(&body, removed, &mut values);
+    let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
+    for field in ["effect", "rule_notice", "moved_notice"] {
+        if let Some(line) = body[field].as_str() {
+            outcome = outcome.with_human_footer(line.to_owned());
+        }
+    }
+    outcome
+}
+
+fn push_outcome_extras(body: &Value, removed: bool, values: &mut Vec<Field>) {
+    if let Some(put_back) = body["provenance"]["put_back"].as_object() {
+        values.push(Field::SingleLine(
+            "Change",
+            display_value(&put_back["line"]),
+        ));
+        values.push(Field::SingleLine(
+            "Changed at",
+            display_time(&put_back["at"]),
+        ));
+    }
     if removed {
         values.push(Field::SingleLine(
             "Removed by",
@@ -444,13 +467,6 @@ fn entry_outcome(body: Value) -> Outcome {
             display_time(&body["removed"]["at"]),
         ));
     }
-    let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
-    for field in ["effect", "rule_notice"] {
-        if let Some(line) = body[field].as_str() {
-            outcome = outcome.with_human_footer(line.to_owned());
-        }
-    }
-    outcome
 }
 
 /// Reads a field of an entry or a History version, whose writer and approver sit in `provenance`.
@@ -471,9 +487,33 @@ fn version_field(body: &Value, field: &str) -> String {
                 None => approver,
             }
         }
+        "change" => version_change(body),
+        "version_at" => {
+            let at = provenance["put_back"]["at"]
+                .as_str()
+                .map_or(&provenance["at"], |_| &provenance["put_back"]["at"]);
+            display_time(at)
+        }
         "at" => display_time(&provenance["at"]),
         field => display_field(body, field),
     }
+}
+
+fn version_change(body: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(line) = body["taken_back"]["line"]
+        .as_str()
+        .or_else(|| body["provenance"]["put_back"]["line"].as_str())
+    {
+        parts.push(line.to_owned());
+    }
+    if let Some(path) = body["previous_path"].as_str() {
+        parts.push(format!("Moved from {path}"));
+    }
+    if let Some(name) = body["previous_name"].as_str() {
+        parts.push(format!("Title was {name}"));
+    }
+    parts.join(" · ")
 }
 
 async fn approve_proposal(

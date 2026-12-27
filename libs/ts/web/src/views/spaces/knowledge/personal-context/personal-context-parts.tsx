@@ -80,9 +80,11 @@ export function PlainText({ children }: { children: ReactNode }) {
 export function SaveDisclosure({
   approveLead,
   agents,
+  newTab = false,
 }: {
   approveLead?: boolean;
   agents: LinkToAgents;
+  newTab?: boolean;
 }) {
   const t = useTranslations();
   const { href, onNavigate } = agents;
@@ -95,15 +97,26 @@ export function SaveDisclosure({
         {
           agents: (label) =>
             href ? (
-              <Link
-                variant="prose"
-                href={href}
-                onClick={(event) => {
-                  followRouteLink(event, href, onNavigate);
-                }}
-              >
-                {label}
-              </Link>
+              newTab ? (
+                <Link
+                  variant="prose"
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {label}
+                </Link>
+              ) : (
+                <Link
+                  variant="prose"
+                  href={href}
+                  onClick={(event) => {
+                    followRouteLink(event, href, onNavigate);
+                  }}
+                >
+                  {label}
+                </Link>
+              )
             ) : (
               label
             ),
@@ -139,12 +152,14 @@ export function StepOutcome({
   onReadAgain,
   onReload,
   hideOutcome,
+  canRetry = true,
 }: {
   session: PersonalContextSession;
   onRetry?: () => void;
   onReadAgain?: () => void;
   onReload?: () => void;
   hideOutcome?: boolean;
+  canRetry?: boolean;
 }) {
   const t = useTranslations();
   const line = useRef<HTMLDivElement>(null);
@@ -157,7 +172,11 @@ export function StepOutcome({
     <div ref={line} className={css.outcome}>
       <OutcomeLine
         outcome={visibleOutcome}
-        onRetry={visibleOutcome?.retry && (onRetry ?? visibleOutcome.retry)}
+        onRetry={
+          canRetry && visibleOutcome?.retry
+            ? (onRetry ?? visibleOutcome.retry)
+            : undefined
+        }
         action={
           visibleOutcome?.readAgain
             ? {

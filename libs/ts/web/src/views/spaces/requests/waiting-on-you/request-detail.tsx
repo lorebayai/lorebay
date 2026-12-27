@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
-import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import {
   ProvenanceLine,
@@ -39,6 +39,7 @@ import {
 import { useTranslations } from "#translator";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
+import { emptyReason } from "./decision-reason";
 import {
   DecisionActions,
   DecisionEvidence,
@@ -69,6 +70,7 @@ export function RequestDetail({
   onDecision,
   isDecisionAllowed,
   actionsSuspended,
+  writesClosed,
   editorKeys,
   navigation,
   changesDecisions,
@@ -111,6 +113,7 @@ export function RequestDetail({
   onDecision: (...details: Parameters<Decide>) => void;
   isDecisionAllowed: (verb: string) => boolean;
   actionsSuspended?: boolean;
+  writesClosed?: boolean;
   editorKeys?: Readonly<Record<string, string>>;
   navigation: RouteNavigation;
   changesDecisions?: RequestReviewDecisions;
@@ -169,8 +172,18 @@ export function RequestDetail({
   if (actionOverride && declining) setDeclining("");
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
+  const [declineDraft, setDeclineDraft] = useState(emptyReason);
   // A recorded answer ends the draft; a held pick can still be undone.
-  if (draft && outcome && !held) setDraft("");
+  if (draft && outcome && !held && !writesClosed) setDraft("");
+  if (declineDraft.text && outcome && !writesClosed)
+    setDeclineDraft(emptyReason);
+  const keptAnswer = Boolean(
+    writesClosed && draft && request.kind === "Question",
+  );
+  const approval = request.kind === "Approval" && !stepUp;
+  const keptDecline = Boolean(
+    writesClosed && approval && declineDraft.text && !recovery,
+  );
   const holdMove = useContext(HoldMove);
   const hasDraft =
     draft !== "" &&
@@ -178,7 +191,12 @@ export function RequestDetail({
     request.kind === "Question" &&
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
-  useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
+  const keepingDraft =
+    hasDraft || keptAnswer || (approval && Boolean(declineDraft.text));
+  useEffect(
+    () => (keepingDraft ? holdMove() : undefined),
+    [keepingDraft, holdMove],
+  );
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
@@ -201,6 +219,7 @@ export function RequestDetail({
   ) : outcome ? (
     <OutcomeLine
       words={
+        outcome.closingKnowledgeDecision ??
         outcome.rich ??
         outcome.message ??
         t.rich("web.requests.decisionView.receiptLine", {
@@ -285,11 +304,13 @@ export function RequestDetail({
 
   const actions =
     actionOverride ??
-    resolved ??
+    (keptAnswer || keptDecline ? undefined : resolved) ??
     (!stepUp && request.kind === "Question" ? (
-      (isDecisionAllowed("Answered") || isDecisionAllowed("Dismissed")) && (
+      (keptAnswer ||
+        isDecisionAllowed("Answered") ||
+        isDecisionAllowed("Dismissed")) && (
         <div className={css.questionActions}>
-          {isDecisionAllowed("Answered") && (
+          {(keptAnswer || isDecisionAllowed("Answered")) && (
             <AnswerOptions
               key={editorKeys?.Answered ?? request.id}
               options={
@@ -305,7 +326,9 @@ export function RequestDetail({
               className={css.answerOptions}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
-              canSendWrittenAnswer={!request.optionOnly && !offline}
+              canSendWrittenAnswer={
+                !writesClosed && !request.optionOnly && !offline
+              }
               scopeRef={answerScope}
               variant="stacked"
               layout={phone ? "phone" : undefined}
@@ -371,15 +394,16 @@ export function RequestDetail({
         }
       />
     ) : (
-      hasDecisionActions({
-        t,
-        request,
-        navigation,
-        isDecisionAllowed,
-        presentation: proposal ? "proposal" : undefined,
-        base,
-      }) && (
-        <div inert={actionsSuspended}>
+      (keptDecline ||
+        hasDecisionActions({
+          t,
+          request,
+          navigation,
+          isDecisionAllowed,
+          presentation: proposal ? "proposal" : undefined,
+          base,
+        })) && (
+        <div inert={actionsSuspended && !keptDecline}>
           <DecisionActions
             request={request}
             phone={phone}
@@ -388,6 +412,16 @@ export function RequestDetail({
             navigation={navigation}
             isDecisionAllowed={isDecisionAllowed}
             editorKeys={editorKeys}
+            declineDraft={
+              approval
+                ? {
+                    value: declineDraft,
+                    onValueChange: setDeclineDraft,
+                    focus: !keptDecline,
+                  }
+                : undefined
+            }
+            keepDecline={keptDecline}
             presentation={proposal ? "proposal" : undefined}
             stacked={phone}
           />
@@ -416,6 +450,7 @@ export function RequestDetail({
             )}
           </CapabilityLine>
         )}
+        {keptDecline && resolved}
         {actions}
         {chat}
         {afterActions}
@@ -512,7 +547,18 @@ export function RequestDetail({
           )}
         </>
       )}
-      {request.review || request.reviewError ? (
+      {outcome?.knowledgeDecisions ? (
+        <>
+          <strong>{outcome.message}</strong>
+          <ul className={css.knowledgeDecisions}>
+            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
+              <li key={id} dir="auto">
+                <DotValues leads values={[words, actor, reason]} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : request.review || request.reviewError ? (
         <SelectedReview
           request={request}
           navigation={navigation}
@@ -594,7 +640,14 @@ export function RequestDetail({
       )}
       {!receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
-          {isolateValues(request.ifNoAnswer)}
+          {request.ifNoAnswerBy
+            ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
+                when: request.ifNoAnswerBy,
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })
+            : t.rich("web.requests.requestDetail.ifNoAnswer", {
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })}
         </p>
       )}
       {!receipt && request.meanwhile && (

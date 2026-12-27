@@ -29,6 +29,16 @@ export const spaceAccessRecord = {
     .optional(),
 };
 
+export type WritesClosed = "archived" | "held" | undefined;
+
+export function writesClosed(space: {
+  state?: string;
+  held?: boolean;
+}): WritesClosed {
+  if (space.state === "archived") return "archived";
+  return space.held ? "held" : undefined;
+}
+
 export const joinPromptToolCodes = [
   "claude-app",
   "claude-code",

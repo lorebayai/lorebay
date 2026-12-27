@@ -10,6 +10,7 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
@@ -73,6 +74,7 @@ export function CancelTaskDialog({
   pending = false,
   error,
   refused = false,
+  readOnly = false,
   onCancel,
   onConfirm,
 }: {
@@ -88,6 +90,7 @@ export function CancelTaskDialog({
   error?: string;
   /** Set once the server says the task can't be canceled, so a repeat can't help. */
   refused?: boolean;
+  readOnly?: boolean;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
 }) {
@@ -115,7 +118,7 @@ export function CancelTaskDialog({
           return;
         }
         details.cancel();
-        onConfirm(trimmedReason);
+        if (!readOnly) onConfirm(trimmedReason);
       }}
       finalFocus={() => {
         const root = focusRoot.current;
@@ -162,7 +165,7 @@ export function CancelTaskDialog({
             rows={3}
             maxLength={2000}
             required
-            readOnly={pending}
+            readOnly={pending || readOnly}
             value={reason}
             onChange={(event) => {
               setReason(event.currentTarget.value);
@@ -174,7 +177,7 @@ export function CancelTaskDialog({
       blockedLabel={t("web.tasks.cancelTask.addReason")}
       cancelLabel={t("web.tasks.cancelTask.keep")}
       confirmLabel={confirmLabel}
-      confirmDisabled={pending || refused}
+      confirmDisabled={pending || refused || readOnly}
       confirmLoading={refused ? false : pending || undefined}
       confirmLoadingLabel={confirmLabel}
     >
@@ -238,7 +241,7 @@ export function StopPromptDialog({
               {text}
             </p>
           </div>
-          <div className={css.actions}>
+          <DialogFooter className={css.actions}>
             <CopyButton
               text={text}
               label={t("web.tasks.taskPage.copyStopPrompt")}
@@ -246,7 +249,7 @@ export function StopPromptDialog({
               copiedLabel={t("web.tasks.taskPage.copied")}
               size={phone ? "touch" : "lg"}
             />
-          </div>
+          </DialogFooter>
         </div>
         <DialogClose className={css.close} />
       </DialogContent>
@@ -321,7 +324,7 @@ export function AskSponsorDialog({
               />
             </div>
           </div>
-          <div className={css.actions}>
+          <DialogFooter className={css.actions}>
             <Button
               type="submit"
               size={phone ? "touch" : "lg"}
@@ -329,7 +332,7 @@ export function AskSponsorDialog({
             >
               {t("web.tasks.taskPage.sendQuestion")}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
         <DialogClose className={css.close} />
       </DialogContent>

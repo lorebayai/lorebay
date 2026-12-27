@@ -1502,3 +1502,46 @@ async fn open_entry_returns_current_text_when_version_not_kept() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn knowledge_left_path_and_history_show_move_and_title_changes() {
+    let (server, space) = knowledge_context().await;
+    create_entry(&server, &space, "old.md", "Summary", "Content").await;
+    let titled = knowledge_json(
+        &server,
+        &[
+            "edit",
+            "old.md",
+            "--space",
+            &space,
+            "--name",
+            "Renamed guide",
+            "--version",
+            "1",
+        ],
+    )
+    .await;
+    assert_eq!(titled["version"], 2);
+    let moved = knowledge_json(
+        &server,
+        &["move", "old.md", "--space", &space, "--to", "new.md"],
+    )
+    .await;
+    assert_eq!(moved["version"], 3);
+    let shown = server
+        .run(&["knowledge", "show", "old.md", "--space", &space])
+        .await;
+    assert_success(&shown);
+    let shown_text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        shown_text.contains("This entry moved to new.md."),
+        "{shown_text}"
+    );
+    let history = server
+        .run(&["knowledge", "history", "old.md", "--space", &space])
+        .await;
+    assert_success(&history);
+    let history_text = String::from_utf8_lossy(&history.stdout);
+    assert!(history_text.contains("Moved from old.md"), "{history_text}");
+    assert!(history_text.contains("Title was Old.md"), "{history_text}");
+}

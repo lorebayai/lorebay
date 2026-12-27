@@ -1,0 +1,12 @@
+{
+  "add": "Add a file",
+  "dropEmpty": "Drop a file here, or choose one",
+  "uploadListLabel": "Files being added",
+  "sendingProgress": "Sending {name}",
+  "queued": "Waiting to send…",
+  "sent": "Added as {name}.",
+  "refresh": "Refresh",
+  "dismiss": "Dismiss",
+  "connectionFailed": "Couldn’t send {name}. Check your connection.",
+  "refusedFallback": "{brand} couldn’t add this file."
+}

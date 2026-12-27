@@ -104,20 +104,15 @@
   gap: var(--space-xs);
 }
 
-.dialog .footer > .actions:not([data-phone]) {
-  flex-direction: row;
-}
-
-.dialog .footer > .actions:not([data-phone]) > * {
-  inline-size: auto;
-}
-
 .actions[data-phone] {
   --button-touch-height: var(--space-2xl);
   --button-touch-typography: var(--type-label-button);
 
-  display: grid;
   align-items: stretch;
+}
+
+.actions[data-phone]:not([data-measuring]) {
+  flex-direction: column;
 }
 .form,
 .field,
@@ -237,7 +232,7 @@
   font: var(--type-body-sm);
 }
 .actions[data-phone] .footNote {
-  grid-row: 1;
+  order: -1;
 }
 .findingIcon {
   display: flex;

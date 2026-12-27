@@ -238,7 +238,6 @@
 }
 
 .actions,
-.dialogButtons,
 .receipt {
   display: flex;
   flex-wrap: wrap;
@@ -247,9 +246,12 @@
   min-inline-size: 0;
 }
 
-.form[data-variant="dialog"] .actions,
-.dialogButtons {
+.form[data-variant="dialog"] .actions {
   justify-content: flex-end;
+}
+
+.dialogButtons {
+  flex-basis: 100%;
 }
 
 .receipt[hidden] {

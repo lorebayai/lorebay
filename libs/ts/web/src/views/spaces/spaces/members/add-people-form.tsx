@@ -25,7 +25,7 @@ function useAddPeopleHost(): AddPeopleHost {
   return host;
 }
 
-/** Add people's state, for a fill drawn while the typed name matches nobody. */
+/** Add people's state, for a fill drawn while the lookup has no selected member. */
 export function useAddPeopleForm(): AddPeopleForm {
   return useAddPeopleHost().form;
 }

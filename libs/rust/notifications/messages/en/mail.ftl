@@ -140,6 +140,8 @@ notifications-agent-ok-given = { $actor } gave { $agent }'s OK, so { $agent } ca
 # Space notices.
 notifications-space-added = You were added to { $spaces }
 notifications-space-added-by = You were added to { $spaces } by { $actor }
+notifications-space-archived = { $actor } archived { $space }
+notifications-space-archived-at = The archive took effect at { $time }.
 notifications-space-removed = You were removed from { $space }
 notifications-space-removed-by = You were removed from { $space } by { $actor }
 notifications-space-viewer = You were made a Viewer of { $space }
@@ -536,3 +538,27 @@ notifications-digest-daily = Sent daily at { $time } { $zone }.
 notifications-digest-daily-news = Sent daily at { $time } { $zone } when something is new.
 notifications-digest-weekly = Sent each Monday at { $time } { $zone }.
 notifications-digest-weekly-news = Sent each Monday at { $time } { $zone } when something is new.
+
+notifications-relayed-agent = { $agent } ({ $vendor })
+notifications-relayed-target = { $place } · { $target }
+notifications-relayed-decision =
+    { $agent } recorded your { $operation ->
+        [answer_request] answer
+        [decline_request] decline
+        [dismiss_question] dismissal
+        [approve_request] approval
+        [approve_knowledge] approval
+        [decline_knowledge] decline
+        [accept_task] acceptance
+        [decline_task] decline
+        [return_task] return
+        [confirm_goal] confirmation
+        [not_yet_goal] Not yet
+       *[other] decision
+    }: { $words }{ $voided ->
+        [true] (taken back)
+       *[false] { "" }
+    }
+notifications-relayed-words = "{ $words }"
+notifications-relayed-option-words = "{ $option }": "{ $words }"
+notifications-relayed-place = { $place }

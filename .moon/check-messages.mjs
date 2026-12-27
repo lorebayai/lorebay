@@ -76,6 +76,7 @@ const owners = [
   [/^views\/spaces\/files\/file-attribution\./, "fileAttribution"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/add-file\./, "taskFiles"],
   [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
@@ -138,10 +139,12 @@ const owners = [
     byName("request-step-up"),
     ["stepUp", "goalStepUp", "requestStepUp", "requests"],
   ],
+  [/^next\/pages\/request-projection\./, ["requests", "requestProjection"]],
   [
     byName("request|focused-request|review-decision|answer-action"),
     ["requests", "requestPages"],
   ],
+  [/^server\/knowledge(-review)?\./, ["knowledge", "knowledgeServer"]],
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],

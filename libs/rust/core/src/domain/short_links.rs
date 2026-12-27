@@ -17,7 +17,7 @@ use super::knowledge::{KnowledgeEntry, read_knowledge_entry_by_id};
 use super::knowledge_error::KnowledgeError;
 use super::person_requests::read_request_in_tenant;
 use super::space_access::{READ_ROLES, check_space};
-use super::space_files::{FileDetailBody, FileVersion, read_space_file_detail};
+use super::space_files::{FileDetailBody, FileVersion, read_linked_file};
 use super::spaces::{
     SpaceIdentity, read_directory_space, read_space, space_address, space_namespace,
 };
@@ -362,7 +362,7 @@ pub async fn read_item_link(
                 .space(space_id.as_str())
                 .file(id.as_str())
                 .build();
-            let detail = read_space_file_detail(state, reader, at, version)
+            let (detail, not_kept) = read_linked_file(state, reader, at, version)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
             let FileDetailBody::Live(detail) = detail else {
@@ -375,7 +375,7 @@ pub async fn read_item_link(
                 web,
                 (&space.namespace, &detail.space),
                 (&detail.file.file, task_key),
-                (&detail.versions, version),
+                (&detail.versions, version, not_kept),
                 link.as_deref(),
             )
         }
@@ -437,7 +437,7 @@ pub fn file_link_value(
     web_base: &str,
     (namespace, space): (&SpaceNamespace, &SpaceIdentity),
     (file, task_key): (&super::AgentFile, Option<&str>),
-    (versions, requested): (&[FileVersion], Option<i64>),
+    (versions, requested, not_kept): (&[FileVersion], Option<i64>, Option<u64>),
     short_link: Option<&str>,
 ) -> Result<Value, LinkReadError> {
     let prefix = [namespace.slug.as_str(), space.slug.as_str(), "files"];
@@ -458,7 +458,20 @@ pub fn file_link_value(
         "space": item_space_json(space),
         "notice": null,
     });
-    if let Some(requested) = requested {
+    if let Some(asked) = not_kept {
+        let current = file.version.ok_or(LinkReadError::NotFound)?;
+        body["version"] = json!(asked);
+        body["latest_version"] = json!(current);
+        body["notice"] = json!(
+            message!(
+                messages,
+                "file-version-not-kept",
+                asked = MessageValue::Text(asked.to_string()),
+                current = MessageValue::Text(current.to_string()),
+            )
+            .english()
+        );
+    } else if let Some(requested) = requested {
         attach_file_version(&mut body, versions, requested);
     }
     Ok(body)
@@ -506,6 +519,10 @@ pub fn knowledge_link_value(
         "space": item_space_json(space),
         "notice": null,
     });
+    let mut notices = Vec::new();
+    if let Some(moved) = &entry.moved_notice {
+        notices.push(moved.english());
+    }
     if let Some(requested) = revision {
         let latest = entry.version.ok_or(LinkReadError::NotFound)?;
         body["version"] = json!(requested);
@@ -515,13 +532,13 @@ pub fn knowledge_link_value(
             return Ok(body);
         }
         if entry.removed.is_none() && latest > requested {
-            body["notice"] = json!(format!("A later version exists: version {latest}."));
+            notices.push(format!("A later version exists: version {latest}."));
         }
     }
     if let Some(removal) = &entry.removed {
         let at = DateTime::from_timestamp_millis(removal.at)
             .ok_or_else(|| anyhow::anyhow!("Invalid removal timestamp"))?;
-        body["notice"] = json!(
+        notices = vec![
             message!(
                 messages,
                 "knowledge-removed-by",
@@ -532,8 +549,11 @@ pub fn knowledge_link_value(
                     style: TimeStyle::ShortDate,
                 },
             )
-            .english()
-        );
+            .english(),
+        ];
+    }
+    if !notices.is_empty() {
+        body["notice"] = json!(notices.join(" "));
     }
     Ok(body)
 }
@@ -949,8 +969,8 @@ async fn read_file_or_miss(
     (token, version): (&str, Option<i64>),
 ) -> Result<ReadOutcome, LinkReadError> {
     let at = FileAt::builder().space(space_id).file(id).build();
-    let detail = match read_space_file_detail(state, reader, at, version).await {
-        Ok(FileDetailBody::Live(detail)) => detail,
+    let (detail, not_kept) = match read_linked_file(state, reader, at, version).await {
+        Ok((FileDetailBody::Live(detail), not_kept)) => (detail, not_kept),
         Ok(_) => return Ok(ReadOutcome::NotFound),
         Err(AgentFileError::NotFound)
         | Err(AgentFileError::Access(
@@ -970,7 +990,7 @@ async fn read_file_or_miss(
         &state.settings().web_base,
         (&space.namespace, &detail.space),
         (&detail.file.file, task_key),
-        (&detail.versions, version),
+        (&detail.versions, version, not_kept),
         link.as_deref(),
     )?;
     Ok(ReadOutcome::Found(value))

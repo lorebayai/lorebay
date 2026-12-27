@@ -28,6 +28,8 @@ export interface StandingPeriod {
 
 export interface GoalCheck {
   id: string;
+  /** The number within its goal, such as "C-2". */
+  number?: string;
   title: string;
   state: CheckPipState | "claimed";
   finding: string;
@@ -39,12 +41,15 @@ export interface GoalCheck {
   observedOn?: string;
   wordingVersion?: string;
   proof?: { href: string; label: string };
+  /** The proof to look for, where no link holds it. */
+  proofWords?: string;
   history?: readonly string[];
   evidence?: readonly string[];
   attachments?: readonly { wordingVersion: string; file: File }[];
   target?: ComponentProps<typeof TargetReadings>;
   canCheck?: boolean;
   decider?: string;
+  mayDecide?: boolean;
 }
 
 export function sameCheckReview(

@@ -7,6 +7,7 @@ use url::form_urlencoded;
 use crate::addressing::Space;
 use crate::args::{
     CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskCommand, TaskFilters,
+    TaskFinishOptions,
 };
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
@@ -34,6 +35,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
         } => run_cancel(store, space, task_id, reason, yes).await,
         TaskCommand::Change { space, task, goal } => run_change(store, space, task, goal).await,
         TaskCommand::Checkpoint(options) => checkpoint(store, options).await,
+        TaskCommand::Finish(options) => finish(store, options).await,
         TaskCommand::History { space, task, page } => {
             let (space, task) = task_named(store, space.as_deref(), &task).await?;
             history(&space, &task, page).await
@@ -129,6 +131,9 @@ async fn checkpoint(store: &Store, options: CheckpointOptions) -> Result<Outcome
         .build();
     let (text, digest) = content::read(text)?;
     let mut request = json!({"headline": options.headline});
+    if let Some(spend) = super::spend::report(options.spend) {
+        request["spend"] = spend;
+    }
     if let Some(text) = text {
         request["body"] = json!(text);
     }
@@ -137,9 +142,7 @@ async fn checkpoint(store: &Store, options: CheckpointOptions) -> Result<Outcome
     }
     let path = space.path(&["tasks", &task, "checkpoints"])?;
     let target = (Method::POST, path.as_str());
-    let body = Http::new()?
-        .authorized_input(&space.session, target, Some(&request), digest.as_deref())
-        .await?;
+    let body = super::spend::send(&space.session, target, request, digest.as_deref()).await?;
     Ok(checkpoint_output(body))
 }
 
@@ -1079,7 +1082,17 @@ fn format_verified(result: &Value) -> String {
                 display_value(&item["what"]),
                 display_value(&item["state_line"])
             );
-            if let Some(evidence) = item["evidence"].as_str() {
+            if let Some(tombstone) = item["evidence_tombstone"]["tombstone"].as_str() {
+                let key = item["evidence_file_key"]
+                    .as_str()
+                    .or_else(|| item["evidence_tombstone"]["key"].as_str())
+                    .unwrap_or_default();
+                if key.is_empty() {
+                    line.push_str(&format!(" — {tombstone}"));
+                } else {
+                    line.push_str(&format!(" — {key} — {tombstone}"));
+                }
+            } else if let Some(evidence) = item["evidence"].as_str() {
                 line.push_str(&format!(" — {evidence}"));
             }
             append_checkpoint(&mut line, item);
@@ -1219,4 +1232,41 @@ fn format_waiting_request(request: &Value) -> String {
     } else {
         base
     }
+}
+
+async fn finish(store: &Store, options: TaskFinishOptions) -> Result<Outcome> {
+    let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the finish body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
+    };
+    request.insert("state".into(), json!(options.state));
+    if let Some(reason) = options.reason {
+        request.insert("reason".into(), json!(reason));
+    }
+    if let Some(headline) = options.headline {
+        let result = request.entry("result").or_insert_with(|| json!({}));
+        let result = result
+            .as_object_mut()
+            .ok_or_else(|| Failure::local(CLI_USAGE, "Give result as a JSON object."))?;
+        result.insert("headline".into(), json!(headline));
+    }
+    if let Some(spend) = super::spend::report(options.spend) {
+        request.insert("spend".into(), spend);
+    }
+    let path = space.path(&["tasks", &task, "finish"])?;
+    let body = super::spend::send(
+        &space.session,
+        (Method::POST, &path),
+        Value::Object(request),
+        digest.as_deref(),
+    )
+    .await?;
+    let state = display_value(&body["state"]);
+    Ok(Outcome::new(
+        body,
+        Fields::builder()
+            .values(vec![Field::SingleLine("State", state)])
+            .build(),
+    ))
 }
