@@ -1578,3 +1578,38 @@ async fn task_checkpoint_saves_for_holding_agent() {
         "Letter drafted"
     );
 }
+
+#[tokio::test]
+async fn person_remove_waits_for_person_in_agent_shell() {
+    let mut server = team().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "person-change",
+    )
+    .await;
+    server.enable_username_changes().await;
+    let list = ["person", "list", "--json"];
+    let before = list_items(&server.run(&list).await);
+    let id = before
+        .iter()
+        .find(|row| row["username"] == SECOND_USERNAME)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    for command in [
+        vec!["person", "remove", "--id", id, "--json"],
+        vec!["person", "change", id, "--name", "Robert", "--json"],
+    ] {
+        let asked = run_shell(&server, &env, &command).await;
+        assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+        let answer = body(&asked);
+        assert_eq!(answer["outcome"], "waiting");
+        assert!(answer["request"]["short_link"].is_string(), "{answer}");
+    }
+    assert_eq!(list_items(&server.run(&list).await), before);
+}

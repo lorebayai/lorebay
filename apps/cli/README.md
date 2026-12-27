@@ -80,7 +80,7 @@ proposals and joins (browser; `--no-wait` exits 5); Approvals need the browser
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
 agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
 cover the namespace. Request IDs need no space; `open` checks requests first.
-Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
+In an agent shell, `person remove` and `person change` ask its person to approve (exit 5 with link); removal takes no confirmation. Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.

@@ -40,7 +40,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings,
-    PersonRequestEntry, TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject,
+    PersonRequestEntry, RoleChange, TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject,
     space_of_target,
 };
 
@@ -173,6 +173,7 @@ pub struct ResolvedAsk {
 pub enum OwnSubject {
     Fixed(WriteSubject<'static>),
     Person(String),
+    PersonChange { person_id: String, role: RoleChange },
 }
 
 impl OwnSubject {
@@ -180,6 +181,10 @@ impl OwnSubject {
         match self {
             Self::Fixed(subject) => *subject,
             Self::Person(person) => WriteSubject::Person(person),
+            Self::PersonChange { person_id, role } => WriteSubject::PersonChange {
+                person_id,
+                role: *role,
+            },
         }
     }
 }

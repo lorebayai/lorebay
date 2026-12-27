@@ -32,6 +32,22 @@ impl DaemonEntitlements {
         if self.server_admins.is_empty() {
             return Ok(None);
         }
+        let nested;
+        let ask = if let (
+            WriteOperation::AskApproval,
+            Some(WriteSubject::ControlOperation { operation, subject }),
+        ) = (ask.operation, ask.subject)
+        {
+            nested = WriteAsk {
+                operation,
+                caller: ask.caller,
+                space_id: ask.space_id,
+                subject: subject.copied(),
+            };
+            &nested
+        } else {
+            ask
+        };
         let Some(account_id) = ended_account(connection, ask).await? else {
             return Ok(None);
         };
@@ -136,6 +152,7 @@ impl Entitlements for DaemonEntitlements {
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             operations: &[
+                WriteOperation::AskApproval,
                 WriteOperation::ChangePerson,
                 WriteOperation::CreateSpace,
                 WriteOperation::DeleteAccount,

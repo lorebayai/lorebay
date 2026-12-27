@@ -33,7 +33,7 @@ uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 | `add_org_person` | Adds/restores as admin. |
 | `invite_org_person` | Checks admin/policy under lock; adds existing accounts in all modes and provisions new ones without setup links (`closed` refuses). Provider calls run outside transactions. |
 
-`token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
+`person_control_operations(&Parts)` registers requests to change or remove people. Agents' PATCH and DELETE calls return 202 `waiting`; removal takes no `confirm`. Browser approval makes the change and ends the removed person's org credentials. `token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
 and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session.
 `caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`, `AgentSignInTimers`,

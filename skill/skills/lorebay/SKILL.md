@@ -480,6 +480,8 @@ agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
 and takes no `space_id`. Add `sponsor` when the agent is another person's.
+So are people: `remove_person` with `person`, and `change_person` with `person`
+and `name` or `role`, take no `space_id`.
 It asks the person you act for, and once they approve, Lorebay
 has made the change, so you do nothing more. Such an Approval doesn't hold a
 task: keep yours open or end it by the normal rules, and don't cancel it

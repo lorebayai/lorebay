@@ -1307,6 +1307,10 @@ impl ServerBuilder {
             .control_operations
             .0
             .extend(lorebay_auth::agent_control_operations(&self.parts)?);
+        settings
+            .control_operations
+            .0
+            .extend(lorebay_auth::person_control_operations(&self.parts)?);
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
         settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
         settings.core = self

@@ -404,6 +404,19 @@ pub async fn change_person_as(
         )
         .await??;
     caller.person()?;
+    change_person_approved(write, caller, id, change).await
+}
+
+/// Applies a person change after its control Approval has authorized the current operation.
+pub async fn change_person_approved(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    change: PersonChange,
+) -> Result<Person, PersonError> {
+    if write.current_operation() != Some(WriteOperation::ChangePerson) {
+        return Err(anyhow::anyhow!("person change was not authorized").into());
+    }
     change_person_in_tenant(write, &caller.tenant_id, id, change).await
 }
 
@@ -432,6 +445,18 @@ pub async fn remove_person_as(
         )
         .await??;
     caller.person()?;
+    remove_person_approved(write, caller, id).await
+}
+
+/// Applies a person removal after its control Approval has authorized the current operation.
+pub async fn remove_person_approved(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+) -> Result<Person, PersonError> {
+    if write.current_operation() != Some(WriteOperation::RemovePerson) {
+        return Err(anyhow::anyhow!("person removal was not authorized").into());
+    }
     let departure = if caller.person_id == id {
         Departure::Left
     } else {

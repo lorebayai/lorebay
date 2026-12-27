@@ -81,6 +81,7 @@ pub(crate) struct PersonResponse {
     ),
     responses(
         (status = 200, body = ChangePersonResponse),
+        (status = 202, description = "An agent asks its person to approve; nothing changes yet"),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -101,17 +102,40 @@ pub(crate) async fn change(
     key: Option<IdempotencyKey>,
     path: Result<Path<PersonPath>, PathRejection>,
     request: Request,
-) -> Result<(StatusCode, Json<ChangePersonResponse>), ProblemResponse> {
+) -> Result<Response, ProblemResponse> {
     let Path(path) = path.map_err(|_| not_found())?;
     let namespace = read_namespace(&state.library, &caller.library_caller(), &path.namespace)
         .await
         .map_err(tenant_problem)?;
-    let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
     let object: Map<String, Value> = read_json(request, &state)
         .await
         .map_err(AuthProblem::into_problem)?;
     let body = validate_patch_body(object, namespace.kind)?;
+    if caller.library_caller().is_agent() {
+        let mut arguments = Map::new();
+        arguments.insert("person".into(), json!(person_id));
+        if let Some(name) = body.name {
+            arguments.insert("name".into(), json!(name));
+        }
+        if let Some(role) = body.role {
+            arguments.insert("role".into(), json!(role));
+        }
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            (
+                "PATCH",
+                None,
+                key,
+                "/v1/namespaces/{namespace}/people/{person}",
+            ),
+            vec![person_id],
+            ("change_person", Value::Object(arguments)),
+        )
+        .await;
+    }
+    let caller = caller.person().map_err(|_| person_only())?;
     let target = PeopleTarget::builder()
         .namespace(namespace)
         .person_id(person_id)
@@ -129,14 +153,15 @@ pub(crate) async fn change(
                 .person(person)
                 .build(),
         ),
-    ))
+    )
+        .into_response())
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemovePersonRequest {
     #[serde(default)]
-    confirm: bool,
+    confirm: Option<bool>,
     #[serde(default)]
     added_at: Option<ApiTime>,
 }
@@ -160,6 +185,7 @@ pub(crate) struct RemovePersonRequest {
                 ("Lorebay-Person-Id" = String, description = "The removed person's ID"),
             ),
         ),
+        (status = 202, description = "An agent asks its person to approve; nothing changes yet"),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -185,18 +211,43 @@ pub(crate) async fn remove(
     let namespace = read_namespace(&state.library, &caller.library_caller(), &path.namespace)
         .await
         .map_err(tenant_problem)?;
-    let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
     let namespace_id = namespace.id.clone();
     let person_id_str = person_id.to_string();
     let body = read_remove_person_request(request, &state).await?;
+    if caller.library_caller().is_agent() {
+        if body.confirm.is_some() {
+            return Err(validation_failed(vec![invalid_field(
+                "confirm",
+                "unknown",
+                crate::problem::agent_only(
+                    "An agent asks its person to approve; leave out confirm.",
+                ),
+            )])
+            .into());
+        }
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            (
+                "DELETE",
+                None,
+                key,
+                "/v1/namespaces/{namespace}/people/{person}",
+            ),
+            vec![person_id],
+            ("remove_person", json!({"person":person_id})),
+        )
+        .await;
+    }
+    let caller = caller.person().map_err(|_| person_only())?;
     let target = PeopleTarget::builder()
         .namespace(namespace)
         .person_id(person_id)
         .key(key)
         .build();
     let input = RemovePersonInput::builder()
-        .confirm(body.confirm)
+        .confirm(body.confirm.unwrap_or_default())
         .added_at(body.added_at.map(|time| time.0.timestamp_millis()))
         .build();
     match people_admin::remove_person(&state, caller, target, input).await {
@@ -279,44 +330,8 @@ fn confirmation_response(preview: PersonRemovalPreview) -> Response {
         .into_response()
 }
 
-fn access_preview(preview: &PersonRemovalPreview) -> PreviewItem {
-    let PersonRemovalPreview {
-        person,
-        org,
-        leaving,
-        ..
-    } = preview;
-    let name = &person.name;
-    let text = |value: &String| MessageValue::Text(value.clone());
-    let line = if person.removed_at.is_some() && person.left {
-        message!(
-            messages,
-            "person-remove-preview-already-left",
-            name = text(name),
-            org = text(org)
-        )
-    } else if person.removed_at.is_some() {
-        message!(
-            messages,
-            "person-remove-preview-already-removed",
-            name = text(name),
-            org = text(org)
-        )
-    } else if *leaving {
-        message!(messages, "person-remove-preview-self", org = text(org))
-    } else {
-        message!(
-            messages,
-            "person-remove-preview-other",
-            name = text(name),
-            org = text(org)
-        )
-    };
-    PreviewItem::Line(line)
-}
-
 fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
-    let mut items = vec![access_preview(&preview)];
+    let mut items = vec![PreviewItem::Line(preview.access_line())];
     let PersonRemovalPreview {
         departure,
         cli_sign_ins,

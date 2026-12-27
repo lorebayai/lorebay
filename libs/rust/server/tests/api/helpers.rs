@@ -713,7 +713,7 @@ pub async fn observed_library(
     build_test_library(interfaces)
 }
 
-async fn test_interfaces(
+pub(crate) async fn test_interfaces(
     _fixture: &Fixture,
     database: &Database,
     records: Records,

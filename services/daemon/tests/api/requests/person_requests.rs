@@ -22,6 +22,7 @@ pub(crate) mod helpers;
 pub(crate) mod knowledge_proposals;
 mod links;
 mod openings;
+mod people_controls;
 mod relays;
 mod revisions;
 mod step_ups;

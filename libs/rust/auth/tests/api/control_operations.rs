@@ -1,18 +1,20 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, delete_account, disconnect_agent_for_sponsor, disconnect_sign_in};
 use lorebay_core::{
-    ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    PersonRequestError, PersonRequestStatus, RequestApproval, SpaceRole, WriteOperation,
-    add_space_member, approve_request_in_namespace, ask_control_operation,
+    ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, CallerError, PersonDetails,
+    PersonRequestError, PersonRequestStatus, RequestApproval, SpaceRole, TenantKind,
+    WriteOperation, add_space_member, approve_request_in_namespace, ask_control_operation,
     read_person_request_by_id,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, TestDatabase, cli_sign_in, resolve_agent, token, token_sid, with_database,
+    AuthHarness, TestDatabase, auth_json, cli_sign_in, resolve_agent, token, token_sid,
+    with_database,
 };
 use super::named_agents::{
     agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role,
@@ -307,4 +309,108 @@ async fn approve_request_refuses_when_approver_account_is_being_deleted() -> Res
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn change_person_role_is_refused_while_account_is_deleted() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, account, _) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let arguments = json!({"person":target.person_id, "role":"admin"});
+        let request = ask(&auth, &agent, "change_person", arguments.clone()).await?;
+        delete_account(&auth, account).await?;
+        let error = ask(&auth, &agent, "change_person", arguments)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<PersonRequestError>(),
+            Some(PersonRequestError::NotFound)
+        ));
+        assert!(matches!(
+            approve(&auth, &person, &request).await?,
+            ApproveRequestOutcome::Withdrawn(_)
+        ));
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_changes_original_person_when_stranger_takes_username() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let request = ask(
+            &auth,
+            &agent,
+            "change_person",
+            json!({"person":"bob", "name":"Robert"}),
+        )
+        .await?;
+        let stranger = rename_person_with_namesake(&auth, &person, &target).await?;
+        assert!(matches!(
+            approve(&auth, &person, &request).await?,
+            ApproveRequestOutcome::Done(_)
+        ));
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let people = auth_json(
+            &auth,
+            (Method::GET, "/namespaces/org-a/people"),
+            Value::Null,
+            Some(token(&alice)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let rows = people["items"].as_array().context("people")?;
+        assert_eq!(
+            rows.iter()
+                .find(|row| row["id"] == target.person_id)
+                .context("original")?["name"],
+            "Robert"
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row["id"] == stranger)
+                .context("stranger")?["name"],
+            "Another Bob"
+        );
+        Ok(())
+    })
+    .await
+}
+
+async fn rename_person_with_namesake(
+    auth: &AuthState,
+    person: &Caller,
+    target: &Caller,
+) -> Result<String> {
+    auth.library
+        .run_write(async |write| {
+            lorebay_core::change_person(
+                write,
+                &person.tenant_id,
+                &target.person_id,
+                PersonDetails::new("robert".into(), "Bob".into())?,
+            )
+            .await
+        })
+        .await?;
+    let stranger = Uuid::now_v7().to_string();
+    auth.library
+        .run_write(async |write| {
+            lorebay_core::add_person(
+                write,
+                &person.tenant_id,
+                TenantKind::Org,
+                &stranger,
+                PersonDetails::new("bob".into(), "Another Bob".into())?,
+            )
+            .await
+        })
+        .await?;
+    Ok(stranger)
 }

@@ -2748,6 +2748,10 @@ fn build_library_state_with(
         .control_operations
         .0
         .extend(lorebay_auth::agent_control_operations(&control_parts)?);
+    settings
+        .control_operations
+        .0
+        .extend(lorebay_auth::person_control_operations(&control_parts)?);
     LibraryState::new(settings, interfaces)
 }
 

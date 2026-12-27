@@ -10,7 +10,7 @@ pub use client_document::*;
 pub use config::*;
 pub use database_accounts::*;
 pub use domain::account_deletion::account_is_live;
-pub use domain::agent_control_operations;
+pub use domain::{agent_control_operations, person_control_operations};
 pub use messages::*;
 
 pub use domain::{

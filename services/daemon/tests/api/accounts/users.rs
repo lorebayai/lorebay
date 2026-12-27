@@ -887,7 +887,7 @@ async fn assert_people_write_refusals(
 }
 
 fn people_write_refusal_cases<'a>(
-    (owner, bob, agent): (&'a Value, &'a Value, &'a Value),
+    (owner, bob, _agent): (&'a Value, &'a Value, &'a Value),
     people: &str,
     alice_path: &str,
     bob_path: &str,
@@ -899,7 +899,7 @@ fn people_write_refusal_cases<'a>(
     StatusCode,
     &'static str,
     &'static str,
-); 6] {
+); 5] {
     let users_file = "Team's people come from its Users file, so remove them there.";
     let users_file_add = "Team's people come from its Users file, so add them there.";
     let admins_only = "Only Team's admins change its people.";
@@ -948,15 +948,6 @@ fn people_write_refusal_cases<'a>(
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
             admins_only,
-        ),
-        (
-            agent,
-            Method::PATCH,
-            bob_path.to_owned(),
-            json!({"name": "Bob"}),
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
-            "A person is required",
         ),
     ]
 }

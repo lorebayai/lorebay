@@ -428,7 +428,7 @@ fn disconnects(input: &AgentDepartureInput) -> bool {
     input.space_id.is_none() && input.membership == AgentMembershipEffect::Remove
 }
 
-async fn open_outside_requests(
+pub(crate) async fn open_outside_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
     asker: OutsideAsker,
@@ -2270,7 +2270,7 @@ async fn cascade_departure_tasks(
 }
 
 // `approved` is a request the same write resolves; locked later, it would break the ID order.
-pub(super) async fn lock_sponsor_work(
+pub(crate) async fn lock_sponsor_work(
     transaction: &DatabaseTransaction,
     (spaces, agents): (&[Uuid], &[Uuid]),
     member_ids: &[Uuid],

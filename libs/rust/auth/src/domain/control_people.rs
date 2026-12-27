@@ -1,0 +1,579 @@
+use std::sync::Arc;
+
+use anyhow::Context;
+use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_core::{
+    ApprovalValue, CallTarget, Caller, CallerError, ControlOperation, ControlRequest, OrgRole,
+    OwnSubject, Person, PersonError, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
+    ResolveAsk, ResolvedAsk, RoleChange, StoredReason, TenantError, TextSanitizer, Verdict, Write,
+    WriteOperation, active_person_by_username, lock_person_control_change, namespace_name,
+    person_by_id, resolve_tenant,
+};
+use lorebay_http::present;
+use lorebay_messages::Message;
+use lorebay_types::{Clock, Parts, Reference, is_id_shaped};
+use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::access::tenant_kind;
+use super::people_admin::{
+    OrgPersonChange, PeopleError, PersonRemovalPreview, WriteMode, approved_person_change,
+    approved_person_removal, check_removal_source, lock_person_control, person_control_preview,
+    refuse_deleting_role_target, validate_person_name,
+};
+use super::stored::require_stored_id;
+use crate::problem::{agent_only, name_or_role_message, org_role_field_message};
+use crate::repository::account_person::AccountPersonRepository;
+use crate::{OrgPersonError, PeopleSource};
+
+/// The people operations auth owns, assembled before the library is opened.
+pub fn person_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
+    let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let source = parts.get::<PeopleSource>().unwrap_or_default();
+    Ok([WriteMode::Change, WriteMode::Remove]
+        .into_iter()
+        .map(|mode| {
+            Arc::new(PersonOperation {
+                clock: clock.clone(),
+                source,
+                mode,
+            }) as Arc<dyn ControlOperation>
+        })
+        .collect())
+}
+
+struct PersonOperation {
+    clock: Arc<dyn Clock>,
+    source: PeopleSource,
+    mode: WriteMode,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct AskedRemoval {
+    person: String,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct AskedChange {
+    person: String,
+    #[serde(default, deserialize_with = "present")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    role: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct StoredPerson {
+    person_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+}
+
+impl StoredPerson {
+    fn change(&self) -> Result<OrgPersonChange, PersonRequestError> {
+        if self.name.is_none() && self.role.is_none() {
+            return Err(invalid("body", name_or_role_message()));
+        }
+        if let Some(name) = &self.name {
+            validate_person_name(name).map_err(org_error)?;
+        }
+        let role = self
+            .role
+            .as_deref()
+            .map(|role| {
+                OrgRole::parse(role).ok_or_else(|| invalid("role", org_role_field_message()))
+            })
+            .transpose()?;
+        Ok(OrgPersonChange {
+            name: self.name.clone(),
+            role,
+        })
+    }
+}
+
+impl ControlOperation for PersonOperation {
+    fn name(&self) -> &'static str {
+        if self.mode == WriteMode::Remove {
+            "remove_person"
+        } else {
+            "change_person"
+        }
+    }
+    fn operation(&self) -> WriteOperation {
+        self.mode.operation()
+    }
+    fn in_space(&self) -> bool {
+        false
+    }
+    fn asks(&self, place: &str, target: Option<&PersonRequestEntry>, _: &Value) -> String {
+        let name = target.map_or("the person", |target| target.title.as_str());
+        if self.mode == WriteMode::Remove {
+            format!("removing {name} from {place}")
+        } else {
+            format!("changing {name} in {place}")
+        }
+    }
+    fn rights<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        _: Option<&'a str>,
+        arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<CallTarget<'a>, PersonRequestError>> {
+        async move {
+            if approver.org_role == Some(OrgRole::Admin) {
+                return Ok(CallTarget::None);
+            }
+            let target = arguments
+                .get("person_id")
+                .or_else(|| arguments.get("person"))
+                .and_then(Value::as_str);
+            if self.mode == WriteMode::Remove
+                && let Some(target) = target
+            {
+                let own = person_by_id(
+                    write.transaction(),
+                    &approver.tenant_id,
+                    &approver.person_id,
+                )
+                .await
+                .map_err(tenant_error)?;
+                if target == approver.person_id
+                    || own.is_some_and(|person| target == person.username)
+                {
+                    return Ok(CallTarget::None);
+                }
+            }
+            let tenant = resolve_tenant(write.transaction(), &approver.tenant_id)
+                .await
+                .map_err(tenant_error)?;
+            Err(org_error(OrgPersonError::RoleNotAllowed {
+                tenant_name: tenant.name,
+            }))
+        }
+        .boxed()
+    }
+    fn resolve<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        ask: ResolveAsk<'a>,
+    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
+        async move {
+            let (person, stored) = self
+                .resolve_person(write.transaction(), ask.approver, ask.arguments)
+                .await?;
+            let arguments = serde_json::to_value(&stored).map_err(anyhow::Error::from)?;
+            let request = ControlRequest::builder()
+                .id(Uuid::nil())
+                .tenant_id(require_stored_id(&ask.approver.tenant_id)?)
+                .space_id(None)
+                .waits_on(Some(require_stored_id(&ask.approver.person_id)?))
+                .arguments(Some(arguments.clone()))
+                .build();
+            let subject = match self.check(write.transaction(), &request).await? {
+                Verdict::Refused(error) => return Err(error),
+                Verdict::Gone { .. } => return Err(PersonRequestError::NotFound),
+                Verdict::Ready(subject) => subject,
+                Verdict::AlreadyHolds(_) => None,
+            };
+            let mut values = vec![value(
+                "Person",
+                format!("{} (@{})", person.name, person.username),
+            )];
+            if self.mode == WriteMode::Remove {
+                values.extend(removal_values(
+                    person_control_preview(write, ask.approver, &person)
+                        .await
+                        .map_err(people_error)?,
+                ));
+            } else {
+                if let Some(name) = &stored.name {
+                    values.push(value("Name", name));
+                }
+                if let Some(role) = &stored.role {
+                    values.push(value("Role", role));
+                }
+            }
+            Ok(ResolvedAsk::builder()
+                .arguments(arguments)
+                .prompt(format!(
+                    "{} {}",
+                    if self.mode == WriteMode::Remove {
+                        "Remove"
+                    } else {
+                        "Change"
+                    },
+                    person.name
+                ))
+                .values(values)
+                .concerns_person(true)
+                .subject(subject)
+                .removed(TextSanitizer::new())
+                .build())
+        }
+        .boxed()
+    }
+    fn lock<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            let target = stored(request)?;
+            lock_person_control(write, caller, target.person_id, self.mode)
+                .await
+                .map_err(org_error)?;
+            lock_person_control_change(
+                write,
+                &caller.tenant_id,
+                target.person_id,
+                (self.mode == WriteMode::Remove).then_some(request.id),
+            )
+            .await?;
+            Ok(())
+        }
+        .boxed()
+    }
+    fn target<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        _: Option<&'a Caller>,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<PersonRequestEntry>, PersonRequestError>> {
+        async move {
+            Ok(read_person(tx, request)
+                .await?
+                .map(|person| PersonRequestEntry {
+                    kind: "person".into(),
+                    id: person.id,
+                    title: person.name,
+                    key: None,
+                    short_link: None,
+                    path: String::new(),
+                    version: Some(1),
+                }))
+        }
+        .boxed()
+    }
+    fn check<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
+        async move {
+            let target = stored(request)?;
+            let Some(person) = read_person(tx, request).await? else {
+                return Ok(gone());
+            };
+            if self.mode == WriteMode::Remove {
+                let tenant = resolve_tenant(tx, &request.tenant_id.to_string())
+                    .await
+                    .map_err(tenant_error)?;
+                let named = namespace_name(
+                    tenant_kind(tx, &request.tenant_id.to_string()).await?,
+                    tenant.name,
+                );
+                if let Err(error) =
+                    check_removal_source(self.source, &named.name, named.person_name.as_deref())
+                {
+                    return Ok(Verdict::Refused(people_error(error)));
+                }
+                if person.removed_at.is_some() {
+                    return Ok(Verdict::AlreadyHolds(
+                        "The person is already removed.".into(),
+                    ));
+                }
+                return Ok(Verdict::Ready(Some(OwnSubject::Person(person.id))));
+            }
+            check_person_change(tx, request, &target, person).await
+        }
+        .boxed()
+    }
+    fn change<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        approver: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            let target = stored(request)?;
+            if self.mode == WriteMode::Remove {
+                approved_person_removal(write, self.clock.as_ref(), approver, target.person_id)
+                    .await
+                    .map_err(people_error)
+            } else {
+                approved_person_change(write, approver, target.person_id, target.change()?)
+                    .await
+                    .map_err(org_error)
+            }
+        }
+        .boxed()
+    }
+}
+
+async fn resolve_person(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    reference: &str,
+) -> Result<Person, PersonRequestError> {
+    let found = match Reference::parse(reference) {
+        Reference::Id(id) => person_by_id(tx, tenant, &id.to_string())
+            .await
+            .map_err(tenant_error)?,
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => active_person_by_username(tx, tenant, name)
+            .await
+            .map_err(tenant_error)?,
+    };
+    found.ok_or(PersonRequestError::NotFound)
+}
+fn stored(request: &ControlRequest) -> Result<StoredPerson, PersonRequestError> {
+    serde_json::from_value(request.arguments.clone().unwrap_or_default())
+        .map_err(|error| anyhow::Error::from(error).into())
+}
+async fn read_person(
+    tx: &DatabaseTransaction,
+    request: &ControlRequest,
+) -> Result<Option<Person>, PersonRequestError> {
+    Ok(person_by_id(
+        tx,
+        &request.tenant_id.to_string(),
+        &stored(request)?.person_id.to_string(),
+    )
+    .await
+    .map_err(tenant_error)?)
+}
+fn gone() -> Verdict {
+    Verdict::Gone {
+        cause: "not_found.generic",
+        words: StoredReason::Coded {
+            code: "work_end.control_target_gone".into(),
+            values: Map::new(),
+        },
+    }
+}
+fn invalid(field: &'static str, detail: Message) -> PersonRequestError {
+    PersonRequestError::Validation { field, detail }
+}
+fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
+    invalid("arguments", agent_only(error.to_string()))
+}
+fn org_error(error: OrgPersonError) -> PersonRequestError {
+    match error {
+        OrgPersonError::Caller(error) => error.into(),
+        OrgPersonError::Person(error) => person_error(error),
+        OrgPersonError::Database(error) => error.into(),
+        OrgPersonError::Internal(error) => error.into(),
+        OrgPersonError::NotFound => PersonRequestError::NotFound,
+        OrgPersonError::InvalidChange { field, detail } => invalid(field, detail),
+        OrgPersonError::PersonalNamespaceRole => invalid("role", error.message()),
+        OrgPersonError::RoleNotAllowed { .. } => CallerError::Refused(
+            Refusal::builder()
+                .kind(RefusalKind::Rule)
+                .code("access.role_not_allowed")
+                .sentence(error.message())
+                .build(),
+        )
+        .into(),
+        other => anyhow::Error::from(other).into(),
+    }
+}
+fn people_error(error: PeopleError) -> PersonRequestError {
+    match error {
+        PeopleError::Caller(error) => error.into(),
+        PeopleError::Change(error) => org_error(error),
+        PeopleError::Person(error) => person_error(error),
+        PeopleError::Database(error) => error.into(),
+        PeopleError::Internal(error) => error.into(),
+        PeopleError::NotFound => PersonRequestError::NotFound,
+        PeopleError::PersonalNamespace { .. } | PeopleError::UsersFile { .. } => {
+            let code = if matches!(error, PeopleError::UsersFile { .. }) {
+                "person.users_file"
+            } else {
+                "tenant.personal_namespace"
+            };
+            CallerError::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Conflict)
+                    .code(code)
+                    .sentence(error.message())
+                    .build(),
+            )
+            .into()
+        }
+        other => anyhow::Error::from(other).into(),
+    }
+}
+fn value(name: impl Into<String>, text: impl Into<String>) -> ApprovalValue {
+    ApprovalValue::builder().name(name).value(text).build()
+}
+fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
+    let mut values = vec![value("Access", preview.access_line().english())];
+    values.extend(preview.departure.agents.into_iter().map(|agent| value(format!("Agent {}", agent.agent_name), format!(
+        "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.", agent.goals_released, agent.tasks_canceled, agent.planned_tasks_returned, agent.requests_withdrawn))));
+    if let Some(work) = preview.departure.private_work {
+        values.push(value("Private spaces", format!(
+        "{} spaces: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.", work.spaces, work.goals_released, work.tasks_canceled, work.planned_tasks_returned, work.requests_withdrawn)));
+    }
+    values.extend(
+        preview
+            .departure
+            .withdrawn_requests
+            .into_iter()
+            .map(|group| {
+                value(
+                    group.space_name.map_or_else(
+                        || "Organization requests".into(),
+                        |name| format!("Requests in {name}"),
+                    ),
+                    format!("{} withdrawn.", group.count),
+                )
+            }),
+    );
+    values.extend(preview.departure.passing_requests.into_iter().map(|group| {
+        value(
+            format!("Requests in {}", group.space_name),
+            group.recipient.map_or_else(
+                || format!("{} left unassigned.", group.count),
+                |person| {
+                    format!(
+                        "{} pass to {} (@{}).",
+                        group.count, person.name, person.username
+                    )
+                },
+            ),
+        )
+    }));
+    if let Some(group) = preview.departure.private_requests {
+        values.push(value(
+            "Private requests",
+            format!(
+                "{} pass on and {} are left unassigned in {} private spaces.",
+                group.count, group.unassigned, group.spaces
+            ),
+        ));
+    }
+    if preview.cli_sign_ins > 0 {
+        values.push(value(
+            "CLI sign-ins",
+            format!("{} ended.", preview.cli_sign_ins),
+        ));
+    }
+    values.extend(
+        preview
+            .server
+            .lines
+            .into_iter()
+            .map(|line| value("Server", line.english())),
+    );
+    values
+}
+
+fn person_error(error: PersonError) -> PersonRequestError {
+    match error {
+        PersonError::Access(error) => error.into(),
+        PersonError::Caller(error) => error.into(),
+        PersonError::Database(error) => error.into(),
+        PersonError::Internal(error) => error.into(),
+        PersonError::Tenant(error) => tenant_error(error),
+        PersonError::NotFound => PersonRequestError::NotFound,
+        other => anyhow::Error::from(other).into(),
+    }
+}
+
+fn tenant_error(error: TenantError) -> PersonRequestError {
+    org_error(error.into())
+}
+
+impl PersonOperation {
+    async fn resolve_person(
+        &self,
+        tx: &DatabaseTransaction,
+        approver: &Caller,
+        arguments: Map<String, Value>,
+    ) -> Result<(Person, StoredPerson), PersonRequestError> {
+        let (reference, name, role) = if self.mode == WriteMode::Remove {
+            let input: AskedRemoval =
+                serde_json::from_value(Value::Object(arguments)).map_err(invalid_arguments)?;
+            (input.person, None, None)
+        } else {
+            let input: AskedChange =
+                serde_json::from_value(Value::Object(arguments)).map_err(invalid_arguments)?;
+            (input.person, input.name, input.role)
+        };
+        let person = resolve_person(tx, &approver.tenant_id, &reference).await?;
+        let stored = StoredPerson {
+            person_id: require_stored_id(&person.id)?,
+            name,
+            role,
+        };
+        if self.mode != WriteMode::Remove {
+            stored.change()?;
+        }
+        Ok((person, stored))
+    }
+}
+
+async fn check_person_change(
+    tx: &DatabaseTransaction,
+    request: &ControlRequest,
+    target: &StoredPerson,
+    person: Person,
+) -> Result<Verdict, PersonRequestError> {
+    if person.removed_at.is_some() {
+        return Ok(gone());
+    }
+    let change = match target.change() {
+        Ok(change) => change,
+        Err(error) => return Ok(Verdict::Refused(error)),
+    };
+    let link = AccountPersonRepository { connection: tx }
+        .by_person(request.tenant_id, target.person_id)
+        .await?;
+    let Some(link) = link else {
+        return Ok(gone());
+    };
+    if let Err(error) = refuse_deleting_role_target(
+        tx,
+        request.waits_on.ok_or(PersonRequestError::NotFound)?,
+        &link,
+        change.role,
+    )
+    .await
+    {
+        return match error {
+            OrgPersonError::NotFound => Ok(gone()),
+            other => Err(org_error(other)),
+        };
+    }
+    let role = link.role.as_deref().and_then(OrgRole::parse);
+    if role.is_none() {
+        return Ok(Verdict::Refused(org_error(
+            OrgPersonError::PersonalNamespaceRole,
+        )));
+    }
+    if change.name.as_ref().is_none_or(|name| *name == person.name)
+        && change.role.is_none_or(|asked| Some(asked) == role)
+    {
+        return Ok(Verdict::AlreadyHolds(
+            "The person already has that name and role.".into(),
+        ));
+    }
+    Ok(Verdict::Ready(Some(OwnSubject::PersonChange {
+        person_id: person.id,
+        role: role.map_or(RoleChange::Unchanged, |role| {
+            RoleChange::between(role, change.role)
+        }),
+    })))
+}
