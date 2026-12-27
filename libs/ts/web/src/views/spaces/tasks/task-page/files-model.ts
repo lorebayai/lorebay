@@ -10,6 +10,7 @@ import {
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
+import { fileAttribution } from "../../files/file-attribution";
 
 type FileGroup = "review" | "support" | "links";
 type FileMark = "Checked" | "Returned" | "Accepted";
@@ -150,11 +151,7 @@ export function fileWarning(t: Translate, file: FileRecord) {
 }
 
 export function fileSummary(t: Translate, file: FileRecord) {
-  return file.addedBy
-    ? t("web.tasks.taskPage.fileAddedBy", {
-        name: `\u2068${file.addedBy}\u2069`,
-      })
-    : file.summary;
+  return fileAttribution(t, file.addedBy) ?? file.summary;
 }
 
 export function atVersion(file: FileRecord, version: number): FileRecord {

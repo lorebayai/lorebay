@@ -36,6 +36,7 @@ import {
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
+import { fileAttribution } from "../../views/spaces/files/file-attribution";
 import { workState } from "../../views/spaces/files/file-view/work-state";
 import { FilesListView } from "../../views/spaces/files/files-page/files-list-view";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
@@ -593,6 +594,7 @@ export function FilesClient({
                         ? format.size(file.size)
                         : undefined,
                     ]),
+                fileAttribution(t, file.added_by?.name),
                 file.summary,
               ]
                 .filter(Boolean)

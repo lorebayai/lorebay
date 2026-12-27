@@ -310,7 +310,6 @@
     "download": "Download",
     "endedLabel": "Ended",
     "fileDeleted": "File deleted",
-    "fileAddedBy": "Added by {name}",
     "fileGroup": "{group, select, review {For review} support {Supporting} other {Links}}",
     "fileGroupRequested": "Requested",
     "fileMark": "{mark, select, Checked {Checked} Returned {Returned} other {Accepted}}",
