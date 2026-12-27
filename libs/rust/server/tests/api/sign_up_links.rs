@@ -3,7 +3,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::extract::FromRef;
-use lorebay_auth::{AuthState, NewSetupLink, OrgRole, SignUpMode, create_setup_link};
+use lorebay_auth::{
+    AccountInbound, AuthState, NewSetupLink, OrgRole, OutsideAccount, SignUpMode, create_setup_link,
+};
 use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_server::{Server, ServerConfig, ServerListeners};
 use lorebay_testkit::{MailStub, RecordedMail};
@@ -595,5 +597,43 @@ async fn setup_link_confirmation_works_when_sign_up_surface_is_off() {
     server
         .password(EMAIL, PASSWORD, StatusCode::CREATED)
         .await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn outside_account_takes_over_an_unconfirmed_sign_up() {
+    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
+    answer(
+        server.signup(EMAIL, "alice", json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let first = code(&server.mail(1).await);
+    let inbound = AccountInbound::new(server.auth.clone());
+    let created = inbound
+        .ensure_account(
+            OutsideAccount::builder()
+                .issuer("https://id.example.com")
+                .subject("sub-1")
+                .email(Some(EMAIL.to_owned()))
+                .email_verified(true)
+                .username(Some("alice".to_owned()))
+                .build(),
+        )
+        .await
+        .unwrap();
+    let linked = inbound
+        .ensure_account(
+            OutsideAccount::builder()
+                .issuer("https://id.example.com")
+                .subject("sub-2")
+                .email(Some(EMAIL.to_owned()))
+                .email_verified(true)
+                .build(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created, linked);
+    missing(server.confirm(&first)).await;
     server.close().await;
 }

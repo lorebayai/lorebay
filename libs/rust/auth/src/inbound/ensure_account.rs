@@ -12,6 +12,8 @@ use crate::domain::account::{
 };
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::primary_key;
+use crate::domain::sign_up::{address_conflict, unconfirmed};
+use crate::domain::sign_up_discard;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_identity};
 use crate::repository::account::AccountRepository;
@@ -41,32 +43,76 @@ impl AccountInbound {
             .ok_or(InboundError::ProviderEmailUnverified)?;
         let key = address_key(&self.state.identity.hash_key, &address);
 
-        let transaction = begin_org_write(database).await?;
+        if self.has_discardable_pending(&address, &key).await? {
+            sign_up_discard::discard(&self.state, Some(&key), None, None).await?;
+        }
+
+        let mut retry = true;
+        loop {
+            let transaction = begin_org_write(database).await?;
+            match self
+                .ensure_account_in(transaction, outside.clone(), &address, &key)
+                .await
+            {
+                Err(InboundError::Internal(error)) if address_conflict(&error) && retry => {
+                    retry = false;
+                    sign_up_discard::discard(&self.state, Some(&key), None, None).await?;
+                }
+                Err(InboundError::Internal(error)) if address_conflict(&error) => {
+                    return Err(InboundError::EmailUnavailable);
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn has_discardable_pending(&self, address: &str, key: &str) -> Result<bool, InboundError> {
+        let read = self.state.database.connection().begin().await?;
+        let pending = AccountRepository::builder()
+            .connection(&read)
+            .build()
+            .by_email_key(key)
+            .await?
+            .is_some_and(|account| unconfirmed(&account));
+        if pending {
+            check_sign_up(&self.state, &read, address, None).await?;
+        }
+        read.commit().await?;
+        Ok(pending)
+    }
+
+    async fn ensure_account_in(
+        &self,
+        transaction: DatabaseTransaction,
+        outside: OutsideAccount,
+        address: &str,
+        key: &str,
+    ) -> Result<Uuid, InboundError> {
         // Another request may have linked this identity before the write lock was acquired.
         if let Some(account_id) = account_id_for(&transaction, &outside).await? {
             lock_active_account(&transaction, account_id).await?;
-            database.commit_write(transaction).await?;
+            self.state.database.commit_write(transaction).await?;
             return Ok(account_id);
         }
         let accounts = AccountRepository::builder()
             .connection(&transaction)
             .build();
         // The holder can disappear or change its address between lookup and lock.
-        if let Some(candidate) = accounts.by_verified_email_key(&key).await?
+        if let Some(candidate) = accounts.by_verified_email_key(key).await?
             && let Some(holder) = accounts.lock_key_share(candidate.id).await?
-            && holder.email_key.as_deref() == Some(key.as_str())
+            && holder.email_key.as_deref() == Some(key)
             && holder.email_verified_at.is_some()
         {
             refuse_inactive_account(&transaction, holder.id).await?;
             let now = DateTime::<Utc>::from(self.state.clock.now()).fixed_offset();
             link_identity(&transaction, outside, holder.id, now).await?;
-            database.commit_write(transaction).await?;
+            self.state.database.commit_write(transaction).await?;
             return Ok(holder.id);
         }
 
         let result = async {
-            check_sign_up(&self.state, &transaction, &address, None).await?;
-            self.prepare_account_creation(&transaction, outside, address, key)
+            check_sign_up(&self.state, &transaction, address, None).await?;
+            self.prepare_account_creation(&transaction, outside, address.to_owned(), key.to_owned())
                 .await
         }
         .await;
