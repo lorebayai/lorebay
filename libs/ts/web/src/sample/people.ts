@@ -1,4 +1,5 @@
 import { englishTranslator } from "./translator";
+import { blockingAgentTask, failedAgentTask } from "./agent-status";
 import { matchRoute, routePath } from "../routes";
 import { sampleBases } from "./ways-in";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
@@ -435,6 +436,27 @@ const names = [
 
 export function rosterSample(mode: string): AgentRecord[] {
   const records: readonly AgentRecord[] = sampleRoster;
+  if (mode === "failed-and-blocked")
+    return records.map((record) => {
+      if (record.id === moss.id)
+        return {
+          ...record,
+          status: "Failed",
+          failedTask: failedAgentTask,
+          task: undefined,
+          line: "",
+        };
+      if (record.id === cedar.id)
+        return {
+          ...record,
+          status: "Blocked by a task",
+          statusLabel: undefined,
+          blockingTask: blockingAgentTask,
+          task: undefined,
+          line: "",
+        };
+      return record;
+    });
   if (mode === "no-agents" || mode === "empty-account") return [];
   if (mode === "first-agent") return [moss];
   if (mode === "roster-threshold" || mode === "no-match")

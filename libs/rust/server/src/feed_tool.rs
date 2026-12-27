@@ -627,6 +627,7 @@ mod tests {
 
     fn line(text: &str, at: &str) -> FeedLine {
         FeedLine {
+            text_names_actor: None,
             kind: "knowledge",
             actor: None,
             text: text.into(),

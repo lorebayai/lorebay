@@ -13,7 +13,10 @@ import type { DecisionDetails, Option, Target } from "../request";
 import type { ResultVerdictForm } from "../waiting-on-you/result-verdict";
 
 export type Person = { name: string; initials: string };
-export type StepUpAgent = Pick<AgentMarkProps, "name" | "harness" | "tone"> & {
+export type StepUpAgent = Pick<
+  AgentMarkProps,
+  "name" | "bareName" | "harness" | "tone"
+> & {
   sponsor: string;
 };
 
@@ -293,7 +296,6 @@ export type Relay = {
   decisionId: string;
   actor: Person;
   agent: StepUpAgent;
-  tool: string;
   time: string;
   dateTime?: string;
   reply: string;

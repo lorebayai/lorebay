@@ -13,11 +13,8 @@ const unconverted = [
   //
   //
   //
-  "src/views/spaces/requests/*.{ts,tsx}",
-  "src/views/spaces/requests/{focused-request,hand-off,own-agent-approval,step-up,waiting-on-people}/**",
+  "src/views/spaces/requests/step-up/**",
   "src/views/spaces/requests/waiting-on-you/review-evidence.tsx",
-  //
-  "src/next/pages/focused-request*",
   //
   //
   //

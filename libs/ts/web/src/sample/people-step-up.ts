@@ -1,3 +1,4 @@
+import { agentName } from "../agent-name";
 import { englishTranslator } from "./translator";
 import type { GoalConfirmation } from "../api/goal-confirmation";
 import type { InboxDecision } from "../api/requests";
@@ -684,13 +685,22 @@ const resolved = required(
   stepUpQuestion.id,
 );
 const relayer = required(resolved.relayedBy, stepUpQuestion.id);
+const relayAgent = required(agent(relayer), relayer);
 const relayTime = new Date(Date.UTC(2026, 10, 25, 15, -resolved.minutes));
 
 export const stepUpRelay: Relay = {
   actor: stepUpActor,
   decisionId: `${stepUpQuestion.id}:relay`,
-  agent: agentActor(relayer),
-  tool: required(agent(relayer), relayer).vendor,
+  agent: {
+    ...agentActor(relayer),
+    bareName: relayAgent.name,
+    name: agentName(
+      englishTranslator,
+      relayAgent.name,
+      { id: relayAgent.sponsorId, name: relayAgent.sponsor },
+      world.me.personal,
+    ),
+  },
   time: new Intl.DateTimeFormat("en-US", {
     hour: "numeric",
     minute: "2-digit",

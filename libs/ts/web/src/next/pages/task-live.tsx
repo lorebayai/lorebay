@@ -213,7 +213,7 @@ export default withAreas(
     "ui.goalLive",
     "ui.goals",
     "web.goals",
-    "knowledge",
+    "web.knowledge",
     "web.outlines",
     "requests",
     "spaces",

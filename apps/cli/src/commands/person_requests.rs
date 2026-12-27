@@ -431,7 +431,9 @@ async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> R
     let store = &named.store;
     let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
     let call = (Method::POST, place.path(&[&key, "withdraw"])?);
-    request(place.session(), call, Some(&json!({})), None).await
+    request(place.session(), call, Some(&json!({})), None)
+        .await
+        .map(Outcome::with_human_notice)
 }
 
 async fn change(

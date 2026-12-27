@@ -22,7 +22,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
-use super::live::readable_live_tasks;
+use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
@@ -518,6 +518,10 @@ pub struct PersonRequestListItem {
     #[serde(skip)]
     #[builder(default = None)]
     pub source_task_title: Option<String>,
+    /// Whether the request's target task was deleted.
+    #[serde(skip)]
+    #[builder(default = false)]
+    pub source_task_deleted: bool,
     pub id: String,
     pub key: Option<String>,
     pub short_link: Option<String>,
@@ -789,6 +793,12 @@ async fn project_parents(
         .cloned()
         .collect::<Vec<_>>();
     let readable = readable_live_tasks(state, handle.transaction(), reader, &candidates).await?;
+    let goals = projection
+        .goals
+        .values()
+        .filter(|goal| projection.can_read_space(goal.space_id));
+    let readable_goals =
+        readable_live_goals(state.caller_policy(), handle.transaction(), reader, goals).await?;
     let browser_title = reader.is_some_and(|reader| {
         matches!(
             projection.mode,
@@ -806,9 +816,20 @@ async fn project_parents(
             {
                 target.title = title.clone().unwrap_or_else(|| task.key.clone());
             }
+            if let Some(id) = row.goal_id
+                && !readable_goals.contains(&id)
+                && let Some(target) = &mut item.target
+                && target.kind == "goal"
+                && let Some(key) = &target.key
+            {
+                target.title.clone_from(key);
+                item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
+            }
             if browser_title {
                 item.source_task_title = title;
             }
+            item.source_task_deleted =
+                row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
             Ok(item)
         })
         .collect()
@@ -1102,7 +1123,6 @@ impl RequestProjection<'_> {
         let history = self.history(row)?;
         let admission = self.join_admission(row);
         let may_decide = self.may_decide_join(admission.as_ref());
-        let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
             reason: self.effective_reason(row)?,
@@ -1136,6 +1156,7 @@ impl RequestProjection<'_> {
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
             source_task_title: None,
+            source_task_deleted: false,
             id: row.id.to_string(),
             key: row
                 .number
@@ -1143,7 +1164,7 @@ impl RequestProjection<'_> {
             short_link: request_short_link(self.settings, &row.link_token),
             status: PersonRequestStatus::try_from(row.status.as_str())?,
             state: request_state(row)?,
-            asker,
+            asker: self.asker(row)?,
             asked_at: ApiTime(row.created_at.with_timezone(&Utc)),
             requested_by: person_name(self.names, row.requested_by)?,
             requester_agent_id: row.requester_agent_id.map(|id| id.to_string()),
@@ -1436,7 +1457,7 @@ impl RequestProjection<'_> {
                 version: Some(1),
             });
         }
-        if matches!(row.kind.as_str(), "question" | "approval" | "result") {
+        if request_targets_task(&row.kind) {
             row.from_task_id
                 .and_then(|id| self.tasks.get(&id))
                 .map(|task| PersonRequestEntry {
@@ -2881,6 +2902,10 @@ pub(super) async fn duplicate_entries(
 
 pub(super) fn request_blocking(row: &space_person_request::Model) -> bool {
     (row.blocking || row.kind == "agent_join") && row.status == "pending"
+}
+
+pub(super) fn request_targets_task(kind: &str) -> bool {
+    matches!(kind, "question" | "approval" | "result")
 }
 
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {

@@ -13,3 +13,4 @@ setup-link-own-next-cli = [qaa] Open it to set your new password. Your CLI sign-
 setup-link-pass-on = [qaa] Pass it to { $name } yourself.
 setup-link-person-only = [qaa] A setup link is printed only to a person's own CLI sign-in, so { $sponsor } runs it there.
     .title = [qaa] Person required
+person-users-file-self = [qaa] Your account comes from this server's users file, so it can't be deleted here.

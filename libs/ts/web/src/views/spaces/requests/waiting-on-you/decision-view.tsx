@@ -293,14 +293,14 @@ function decisionsFor(
       }[];
     }
   | undefined {
-  const asker = `\u2068${request.asker}\u2069`;
+  const asker = `\u2068${request.askerLabel ?? request.asker}\u2069`;
   if (request.goalAction === "confirm")
     return {
       yes:
         confirmationWords?.confirm ??
         t("web.requests.decisionView.confirmAchieved"),
       verb: "Confirmed",
-      answer: "Achieved",
+      answer: t("web.requests.decisionView.achieved"),
       others: [
         {
           label:
@@ -321,12 +321,12 @@ function decisionsFor(
     return {
       yes: t("web.requests.decisionView.accept"),
       verb: "Accepted",
-      answer: "Goal ownership",
+      answer: t("web.requests.decisionView.goalOwnership"),
       others: [
         {
           label: t("web.requests.decisionView.decline"),
           verb: "Declined",
-          answer: "Goal ownership",
+          answer: t("web.requests.decisionView.goalOwnership"),
         },
       ],
     };
@@ -362,9 +362,17 @@ function decisionsFor(
       ],
     };
   if (request.kind === "Approval") {
-    const values = [request.amount, request.payee && `to ${request.payee}`]
-      .filter(Boolean)
-      .join(" ");
+    const values =
+      request.amount && request.payee
+        ? t("web.requests.decisionView.amountToPayee", {
+            amount: request.amount,
+            payee: `\u2068${request.payee}\u2069`,
+          })
+        : request.payee
+          ? t("web.requests.decisionView.toPayee", {
+              payee: `\u2068${request.payee}\u2069`,
+            })
+          : (request.amount ?? "");
     const yes =
       paymentWords?.approve ??
       (request.amount && request.payee
@@ -452,7 +460,7 @@ function ProvideAnswer({
       >
         {words?.send ??
           t("web.requests.decisionView.sendTo", {
-            asker: `\u2068${request.asker}\u2069`,
+            asker: `\u2068${request.askerLabel ?? request.asker}\u2069`,
           })}
       </Button>
     </ActionRow>
@@ -759,7 +767,7 @@ export function DecisionActions({
         }
         canRequestChanges={isDecisionAllowed(verbs.changes)}
         canDecline={isDecisionAllowed(verbs.declined)}
-        asker={request.asker}
+        asker={request.askerLabel ?? request.asker}
         currentTaskKey={
           request.target.section === "tasks"
             ? request.target.objectKey
@@ -785,7 +793,13 @@ export function DecisionActions({
           decide(verb, reason ?? "", pointer, {
             ...details,
             reason,
-            message: reason ? `${verb} · ${reason}` : undefined,
+            message: reason
+              ? t("web.requests.decisionView.verdictWithReason", {
+                  verb: receiptVerbKey(verb),
+                  fallback: verb,
+                  reason,
+                })
+              : undefined,
           });
         }}
       >
@@ -831,7 +845,13 @@ export function DecisionActions({
         send={(reason) => {
           decide(form.verb, answer, false, {
             reason: reason || undefined,
-            message: reason ? `${form.verb} · ${reason}` : undefined,
+            message: reason
+              ? t("web.requests.decisionView.verdictWithReason", {
+                  verb: receiptVerbKey(form.verb),
+                  fallback: form.verb,
+                  reason,
+                })
+              : undefined,
           });
         }}
         cancel={() => {

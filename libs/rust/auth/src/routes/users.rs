@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRef, FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use lorebay_core::{
-    ListedDirectoryPerson, MAX_PEOPLE_FILTER_IDS, OrgRole, PageOptions, PeopleListOptions,
-    PeopleSort, SpaceRoleCap, SpaceRoleCaps, read_namespace,
+    ListedDirectoryPerson, OrgRole, PageOptions, PeopleListOptions, PeopleSort, SpaceRoleCap,
+    SpaceRoleCaps, read_namespace,
 };
 use lorebay_http::{
     ApiQuery, ApiTime, PageQuery, ProblemResponse, server_internal, validation_failed,
@@ -68,7 +68,7 @@ pub(crate) struct PeopleListParams {
     #[param(required = false)]
     #[builder(default = None)]
     former: Option<bool>,
-    /// Filter to specific person IDs (repeatable, 1 to 100 canonical lowercase hyphenated UUIDs).
+    /// Filter to canonical lowercase hyphenated person UUIDs (repeatable, 1 to 100 unless the server sets more).
     #[param(required = false, inline, min_items = 1, max_items = 100)]
     #[builder(default = None)]
     person_id: Option<Vec<CanonicalUuidParam>>,
@@ -139,7 +139,7 @@ struct PeopleQueryBuilder {
 }
 
 impl PeopleQueryBuilder {
-    fn push(&mut self, name: &str, value: String) {
+    fn push(&mut self, name: &str, value: String, filter_ids: usize) {
         match name {
             "former" => self.push_former(&value),
             "find" if self.find.is_some() => self.push_duplicate("find"),
@@ -148,7 +148,7 @@ impl PeopleQueryBuilder {
             "sort" => self.push_sort(&value),
             "space" if self.space.is_some() => self.push_duplicate("space"),
             "space" => self.space = Some(value),
-            "person_id" => self.push_person_id(&value),
+            "person_id" => self.push_person_id(&value, filter_ids),
             _ => {}
         }
     }
@@ -205,9 +205,9 @@ impl PeopleQueryBuilder {
         }
     }
 
-    fn push_person_id(&mut self, value: &str) {
+    fn push_person_id(&mut self, value: &str, filter_ids: usize) {
         self.person_id_count += 1;
-        if self.person_id_count > MAX_PEOPLE_FILTER_IDS {
+        if self.person_id_count > filter_ids {
             if !self.too_many_ids {
                 self.too_many_ids = true;
                 self.errors.push(invalid_field(
@@ -216,9 +216,7 @@ impl PeopleQueryBuilder {
                     message!(
                         messages,
                         "auth-validation-failed-people-filter-ids",
-                        max = MessageValue::Count(
-                            i64::try_from(MAX_PEOPLE_FILTER_IDS).unwrap_or(i64::MAX)
-                        )
+                        max = MessageValue::Count(i64::try_from(filter_ids).unwrap_or(i64::MAX))
                     ),
                 ));
             }
@@ -252,16 +250,21 @@ impl PeopleQueryBuilder {
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for PeopleListQuery {
+impl<S: Send + Sync> FromRequestParts<S> for PeopleListQuery
+where
+    AuthState: FromRef<S>,
+{
     type Rejection = ProblemResponse;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let page = PageQuery::from_request_parts(parts, state).await?;
         let ApiQuery(values) =
             ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
+        let state = AuthState::from_ref(state);
+        let filter_ids = state.library.settings().core.filter_ids;
         let mut builder = PeopleQueryBuilder::builder().build();
         for (name, value) in values {
-            builder.push(&name, value);
+            builder.push(&name, value, filter_ids);
         }
         builder.finish(page)
     }

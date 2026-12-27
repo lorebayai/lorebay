@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { getNamespace, listNamespaces } from "../../api/namespaces";
 import { liveSlug } from "../../live/scope";
+import { accountDeletedHeader } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability, readFrameCounts } from "../../server/frame-counts";
@@ -11,10 +12,21 @@ import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 const switcherSpaces = z.array(z.uuid()).min(1).max(100);
 
+function accountDeletedResponse(): Response {
+  return new Response(null, {
+    status: 401,
+    headers: { ...privateHeaders, "X-Lorebay-Account-Deleted": "1" },
+  });
+}
+
 export async function GET(request: Request): Promise<Response> {
   try {
     const viewer = await getViewer();
-    if (!viewer) return emptyResponse(401);
+    if (!viewer) {
+      return request.headers.get(accountDeletedHeader) === "1"
+        ? accountDeletedResponse()
+        : emptyResponse(401);
+    }
     const query = new URL(request.url).searchParams;
     const reader = query.get("reader");
     if (reader !== null && reader !== viewer.userId) return emptyResponse(401);
@@ -47,6 +59,9 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json(counts, { headers: privateHeaders });
   } catch (error) {
     if (error instanceof WebApiError && error.kind === "problem") {
+      if (error.code === "caller.account_deleted") {
+        return accountDeletedResponse();
+      }
       if (refusesSignIn(error) || error.code === "session.second_step_required")
         return emptyResponse(401);
       if (error.status === 402 || error.status === 403)

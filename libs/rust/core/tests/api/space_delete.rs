@@ -28,7 +28,7 @@ use lorebay_storage::{
     DeletionLate, ErasureCause, ErasureRecord, ErasureRegistry, PurgeClass, PurgeFunction,
     PurgeRequest, Root, Scope, ScopeKind, reapply_journal,
 };
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait, Value};
 use serde_json::json;
 use uuid::Uuid;
@@ -45,8 +45,8 @@ use crate::events::{WAIT, eventually};
 use crate::goals::input as goal_terms;
 use crate::helpers::{
     Fixture, Gates, JournalingBlobStore, Pc, SPACE, TestCallerResolver, add_test_comment,
-    new_task_in_space, org_member, page, target, title, uid, wait_for_events, with_blob_stores,
-    with_local_blob_stores, with_postgres, with_sqlite,
+    new_task_in_space, org_member, page, target, title, uid, wait_for_database_lock_waiters,
+    wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use crate::personal_context::Harness as ContextHarness;
 use crate::pins::create_entry;
@@ -1290,6 +1290,62 @@ async fn delete_space_records_one_event_and_denies_reads_and_writes_at_once() {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].operation, "DeleteSpace");
         assert_eq!(events[0].refs.space_id, Some(uid(&space.id)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_space_can_wait_for_ordered_arrival_read() {
+    with_postgres(async |f| {
+        f.space().await;
+        let archived = archive(f).await;
+        let space = uid(&archived.id);
+        let seq = Alias::new("seq");
+        let now = DateTime::from_timestamp_millis(archived.created_at).unwrap();
+        // Heap order can differ from delivery order after PostgreSQL reuses a tuple slot.
+        let table = Alias::new("agent_arrival");
+        let columns = ["id", "tenant_id", "space_id", "seq", "kind", "route"];
+        let columns = columns.into_iter().chain(["agent_id", "created_at"]);
+        let mut rows = Query::insert();
+        rows.into_table(table.clone())
+            .columns(columns.map(Alias::new));
+        for position in [2_i64, 1] {
+            let values: [Value; 8] = [
+                Uuid::now_v7().into(),
+                uid(&f.person.tenant_id).into(),
+                space.into(),
+                position.into(),
+                "return".into(),
+                "agent".into(),
+                f.agent.agent_id().unwrap().into(),
+                now.into(),
+            ];
+            rows.values_panic(values.map(Expr::val));
+        }
+        f.database.execute(&rows).await.unwrap();
+
+        let read = f.database.begin().await.unwrap();
+        let mut arrivals = Query::select();
+        arrivals
+            .column(seq.clone())
+            .from(table)
+            .and_where(Expr::col(Alias::new("space_id")).eq(space))
+            .order_by(seq, Order::Asc)
+            .lock_exclusive();
+        // Pause the delivery scan after it locks its first arrival.
+        read.query_one(arrivals.clone().limit(1)).await.unwrap();
+        let (deleting, owner) = (f.state.clone(), f.person.clone());
+        let deleted = tokio::spawn(async move { delete_team(&deleting, &owner).await });
+        wait_for_database_lock_waiters(&f.database, 1, |queries| {
+            queries.iter().any(|query| query.contains("agent_arrival"))
+        })
+        .await
+        .unwrap();
+
+        let rows = read.query_all(&arrivals).await;
+        read.rollback().await.unwrap();
+        assert_eq!(rows.unwrap().len(), 2);
+        assert_eq!(deleted.await.unwrap().unwrap(), space);
     })
     .await;
 }

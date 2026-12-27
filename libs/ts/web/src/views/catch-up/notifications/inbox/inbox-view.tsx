@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -45,7 +46,7 @@ import {
   type AppFrameProps,
 } from "../../../../shell/app-frame";
 import { listStep } from "../../../../shell/list-keys";
-import { useBackStep } from "../../../../shell/back-step";
+import { leaveBackStep, useBackStep } from "../../../../shell/back-step";
 import { HoldMove } from "../../../../shell/hold-move";
 import {
   ConfirmDialogPresence,
@@ -348,6 +349,7 @@ function InboxContent(projection: InboxViewProps) {
     confirm: () => void;
   }>();
   const [closingEffects, setClosingEffects] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const effectsPresentation = phone ? "sheet" : "dialog";
   const [zones, setZones] = useState(() => [
     ...(projection.initiallyResolved ? ["resolved"] : []),
@@ -424,6 +426,16 @@ function InboxContent(projection: InboxViewProps) {
   const holdMove = useContext(HoldMove);
   const holdDraft = Object.values(written).some((text) => text !== "");
   useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
+  useEffect(() => {
+    if (!holdDraft) return;
+    const ask = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [holdDraft]);
   // A recorded answer ends its draft, so a reversed one opens empty.
   const spent = Object.keys(written).filter(
     (id) => written[id] && outcomes[id] && !heldPicks[id],
@@ -615,6 +627,9 @@ function InboxContent(projection: InboxViewProps) {
     keptRequest ??
     focused?.request ??
     rows[0];
+  const pickedAlso = Boolean(
+    !phone && queueRecord && also.some(({ id }) => id === queueRecord.id),
+  );
   const closed = view.receipt?.closed ? view.receipt.row : undefined;
   const closeRecord = useEffectEvent(() => {
     setOpen(false);
@@ -1063,10 +1078,14 @@ function InboxContent(projection: InboxViewProps) {
     focusRow(id);
   }
 
-  useBackStep(open, phone, () => {
-    if (currentId) closePane(currentId);
-    else setOpen(false);
-    return false;
+  useBackStep((phone && open) || holdDraft, true, () => {
+    if (phone && open) {
+      if (currentId) closePane(currentId);
+      else setOpen(false);
+      return holdDraft;
+    }
+    setDiscardOpen(true);
+    return true;
   });
 
   function closeEffects() {
@@ -1451,12 +1470,14 @@ function InboxContent(projection: InboxViewProps) {
                           }}
                         />
                       ) : view.count ? null : view.emptyCard &&
-                        !(view.emptyCardIsOffer && also.length) ? (
+                        !(view.emptyCardIsOffer && also.length) &&
+                        !(pickedAlso && view.emptyCardSaysNothingWaiting) ? (
                         view.emptyCard
-                      ) : (view.hasBanner ??
-                        Boolean(
-                          view.inboxBanner,
-                        )) ? null : resolvedToday.length ||
+                      ) : pickedAlso ||
+                        (view.hasBanner ??
+                          Boolean(
+                            view.inboxBanner,
+                          )) ? null : resolvedToday.length ||
                         view.newWork?.some(({ id }) => view.unread.has(id)) ? (
                         <EmptyState
                           placement="inline"
@@ -1627,6 +1648,24 @@ function InboxContent(projection: InboxViewProps) {
           />
         )}
       </ConfirmDialogPresence>
+      <ConfirmDialog
+        open={discardOpen && holdDraft}
+        presentation={effectsPresentation}
+        onOpenChange={(next) => {
+          if (!next) setDiscardOpen(false);
+        }}
+        title={t("web.catchUp.inbox.discardTitle")}
+        description={t("web.catchUp.inbox.discardDescription")}
+        confirmLabel={t("web.catchUp.inbox.discardVerb")}
+        cancelLabel={t("web.catchUp.inbox.keepWriting")}
+        tone="danger"
+        onConfirm={async () => {
+          setDiscardOpen(false);
+          setWritten({});
+          await leaveBackStep();
+          window.history.back();
+        }}
+      />
     </InboxFrame>
   );
 }

@@ -6,6 +6,7 @@ import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { HealthFigure, type DirectorySpace } from "@lorebay/ui/space-card";
+import { personInitials } from "@lorebay/ui/person-initials";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
@@ -221,7 +222,9 @@ export function HomeGoals({
             {variant === "check-progress" && detail && !phone && goal.owner && (
               <span className={css.goalOwner} title={goal.owner}>
                 <Avatar size="md" aria-hidden="true">
-                  <AvatarFallback>{Array.from(goal.owner)[0]}</AvatarFallback>
+                  <AvatarFallback>
+                    {personInitials(goal.owner, 1)}
+                  </AvatarFallback>
                 </Avatar>
                 <span aria-hidden="true">
                   <bdi>{firstName(goal.owner)}</bdi>

@@ -72,6 +72,7 @@ type ConsentParty = {
 };
 
 type ConsentAgent = ConsentParty & { harness?: string };
+type ConsentOrg = ConsentParty & { address?: string };
 
 export type ConsentRequest =
   | { kind: "connect"; person: string }
@@ -103,7 +104,8 @@ type PostChoice =
 type ConsentPrompt = {
   state: "prompt";
   tool: ConsentTool;
-  org?: ConsentParty;
+  org?: ConsentOrg;
+  changeNamespaceHref?: string;
   namespacePick?: {
     options: readonly OrgOption[];
     value: string;
@@ -472,6 +474,7 @@ function NamespaceReview({
         {pick.options.map((option) => (
           <option key={option.id} value={option.id}>
             {isolate(option.name)}
+            {option.address && ` (\u2066${option.address}\u2069)`}
           </option>
         ))}
       </NativeSelect>
@@ -484,7 +487,7 @@ function NamespaceReview({
 
 function Permissions({
   tool,
-  org,
+  org: { name: org, address },
   person,
   readOnly,
   destination,
@@ -493,7 +496,7 @@ function Permissions({
   children,
 }: {
   tool: ConsentTool;
-  org: string;
+  org: ConsentOrg;
   person?: string;
   readOnly?: boolean;
   destination: ConsentPostDestination;
@@ -617,9 +620,18 @@ function Permissions({
           {
             id: "org",
             icon: ShieldCheck,
-            content: t.rich("web.accountAccess.consent.prompt.worksOnly", {
-              org: () => <bdi>{org}</bdi>,
-            }),
+            content: (
+              <>
+                {t.rich("web.accountAccess.consent.prompt.worksOnly", {
+                  org: () => <bdi>{org}</bdi>,
+                })}
+                {address && (
+                  <span className={styles.orgAddress}>
+                    <bdi dir="ltr">{address}</bdi>
+                  </span>
+                )}
+              </>
+            ),
           },
           { id: "work", icon: Layers, content: byAnswer(work) },
           { id: "terms", icon: BookOpen, content: byAnswer(receives) },
@@ -676,6 +688,7 @@ function Permissions({
 function Prompt({
   tool,
   org,
+  changeNamespaceHref,
   namespacePick,
   request,
   posting,
@@ -832,13 +845,20 @@ function Prompt({
       {org && (
         <Permissions
           tool={tool}
-          org={org.name}
+          org={org}
           person={connect ? undefined : request.person}
           readOnly={readOnly}
           destination={destination}
           native={nativeForm !== undefined}
           defaultDetailsOpen={defaultDetailsOpen}
         >
+          {changeNamespaceHref && (
+            <FocusedPageLead variant="aside">
+              <Link variant="inline" href={changeNamespaceHref}>
+                {t("web.accountAccess.consent.prompt.changeNamespace")}
+              </Link>
+            </FocusedPageLead>
+          )}
           {posting && (
             <PostingOptions
               posting={posting}

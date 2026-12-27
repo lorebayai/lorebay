@@ -80,7 +80,7 @@ pub async fn delete_space_in(
         .space_id(space.id)
         .at_millis(write.now_millis()?)
         .build();
-    end_space_access(write.transaction(), &rows).await?;
+    end_space_access(write.transaction(), space.tenant_id, &rows).await?;
     rows.erase(write, space.tenant_id).await?;
     write.record_space_deletion(
         &caller,

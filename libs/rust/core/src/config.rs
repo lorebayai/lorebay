@@ -91,10 +91,11 @@ pub struct Settings {
     pub agent_activity_saved_every: Duration,
     pub check_findings_shown: NonZeroU32,
     pub export_record_kept: Duration,
-    /// From `capacity`, as are `previews_at_once` and `pages`.
+    /// From `capacity`, as are `previews_at_once`, `pages` and `filter_ids`.
     pub exports_at_once: NonZeroUsize,
     pub previews_at_once: NonZeroUsize,
     pub pages: PageSizes,
+    pub filter_ids: usize,
     pub file_purge_step_rows: NonZeroU32,
     pub kept_slugs_max: NonZeroU32,
     pub purge_batch_rows: NonZeroU32,
@@ -318,6 +319,7 @@ impl Default for Settings {
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             previews_at_once: DEFAULT_PREVIEWS_AT_ONCE,
             pages: PageSizes::default(),
+            filter_ids: DEFAULT_FILTER_IDS,
             file_purge_step_rows: DEFAULT_FILE_PURGE_STEP_ROWS,
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
             purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,

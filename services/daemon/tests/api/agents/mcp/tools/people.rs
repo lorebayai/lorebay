@@ -248,12 +248,12 @@ async fn call_list_people_refuses_invalid_arguments_and_foreign_or_no_space_call
     );
     assert_eq!(
         call_error(&server, &agent, "list_people", json!({})).await["code"],
-        "agent.no_space"
+        "agent.disconnected"
     );
     assert_problem(
         list_response(&namespace_path("/people"), &server, &agent, &[]).await,
         StatusCode::FORBIDDEN,
-        "agent.no_space",
+        "agent.disconnected",
     )
     .await;
     server.stop().await;

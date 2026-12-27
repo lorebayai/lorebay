@@ -28,6 +28,7 @@ import {
 } from "../../../primitives/avatar";
 import { Button } from "../../../primitives/button";
 import { Tile, type TileProps } from "../../../primitives/tile";
+import { personInitials } from "../../shared/person-initials";
 import {
   createToaster,
   Toast,
@@ -135,7 +136,9 @@ function Actor({ actor }: { actor: PinnedActor }) {
       {actor.kind === "person" ? (
         <Avatar size="xs" className={styles.actor} aria-hidden="true">
           {actor.imageUrl && <AvatarImage src={actor.imageUrl} alt="" />}
-          <AvatarFallback>{actor.initial ?? initial}</AvatarFallback>
+          <AvatarFallback>
+            {(actor.initial ?? personInitials(actor.name, 1)).toUpperCase()}
+          </AvatarFallback>
         </Avatar>
       ) : (
         <Tile

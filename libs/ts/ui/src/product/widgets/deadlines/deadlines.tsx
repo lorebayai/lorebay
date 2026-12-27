@@ -24,6 +24,7 @@ import {
 } from "../../../primitives/avatar";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
+import { personInitials } from "../../shared/person-initials";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
 import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import styles from "./deadlines.module.css";
@@ -124,7 +125,9 @@ function ownerMark(
         mark: (
           <Avatar size="xs" aria-hidden="true">
             {actor.imageUrl && <AvatarImage src={actor.imageUrl} alt="" />}
-            <AvatarFallback>{actor.initial ?? initial}</AvatarFallback>
+            <AvatarFallback>
+              {(actor.initial ?? personInitials(actor.name, 1)).toUpperCase()}
+            </AvatarFallback>
           </Avatar>
         ),
       };

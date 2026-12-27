@@ -53,7 +53,6 @@ import { ResultVerdictActions } from "../waiting-on-you/result-verdict";
 import {
   Evidence,
   goalProofAccessKey,
-  PersonMark,
   Provenance,
   TargetLink,
 } from "./evidence";
@@ -878,15 +877,11 @@ function RelayScreen({
                 <span>In chat, relayed by</span>
                 <AgentMark
                   name={relay.agent.name}
+                  bareName={relay.agent.bareName}
                   harness={relay.agent.harness}
                   tone={relay.agent.tone}
                 />
-                <span>({relay.tool}) for</span>
-                <PersonMark person={relay.actor} />
-                <span>
-                  {relay.actor.name} ·{" "}
-                  <time dateTime={relay.dateTime}>{relay.time}</time>
-                </span>
+                <time dateTime={relay.dateTime}>{relay.time}</time>
               </p>
               <dl className={css.facts}>
                 <div>

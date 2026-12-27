@@ -144,6 +144,7 @@ export function useAgentRoster({
   const resolvedInFlight = useRef<
     { generation: object; cursor: string } | undefined
   >(undefined);
+  const reloadInFlight = useRef<object | undefined>(undefined);
 
   const loadMore = useCallback(async () => {
     const cursor = state.nextCursor;
@@ -266,34 +267,46 @@ export function useAgentRoster({
     webBase,
   ]);
 
-  const reloadFirstPage = useCallback(async () => {
-    const requestGeneration = activeGeneration.current;
-    const response = await fetch(webAgentsUrl(webBase, namespace, query, all));
-    if (!response.ok) throw new Error("Couldn’t refresh agents.");
-    const payload = agentsPageResponse.parse(await response.json());
-    if (activeGeneration.current !== requestGeneration) return;
-    const nextGeneration = {};
-    activeGeneration.current = nextGeneration;
-    setState((current) =>
-      current.generation === requestGeneration
-        ? {
-            ...current,
-            generation: nextGeneration,
-            items: payload.page.items,
-            facts: payload.facts ?? emptyAgentPageFacts(),
-            counts: payload.page.counts,
-            total: payload.page.total,
-            disconnectedCount:
-              payload.disconnectedCount ?? current.disconnectedCount,
-            resolvedRequests: payload.page.resolved_requests,
-            nextCursor: payload.page.next_cursor,
-            nowMs: payload.nowMs,
-            phase: "ready",
-            resolvedRequestsPhase: "ready",
-          }
-        : current,
-    );
-  }, [all, namespace, query, webBase]);
+  const reloadFirstPage = useCallback(
+    async (after?: Promise<void>) => {
+      const requestGeneration = activeGeneration.current;
+      const request = {};
+      reloadInFlight.current = request;
+      if (after) await after;
+      const stillCurrent = () =>
+        activeGeneration.current === requestGeneration &&
+        reloadInFlight.current === request;
+      if (!stillCurrent()) return;
+      const response = await fetch(
+        webAgentsUrl(webBase, namespace, query, all),
+      );
+      if (!response.ok) throw new Error("Couldn’t refresh agents.");
+      const payload = agentsPageResponse.parse(await response.json());
+      if (!stillCurrent()) return;
+      const nextGeneration = {};
+      activeGeneration.current = nextGeneration;
+      setState((current) =>
+        current.generation === requestGeneration
+          ? {
+              ...current,
+              generation: nextGeneration,
+              items: payload.page.items,
+              facts: payload.facts ?? emptyAgentPageFacts(),
+              counts: payload.page.counts,
+              total: payload.page.total,
+              disconnectedCount:
+                payload.disconnectedCount ?? current.disconnectedCount,
+              resolvedRequests: payload.page.resolved_requests,
+              nextCursor: payload.page.next_cursor,
+              nowMs: payload.nowMs,
+              phase: "ready",
+              resolvedRequestsPhase: "ready",
+            }
+          : current,
+      );
+    },
+    [all, namespace, query, webBase],
+  );
 
   const readUnfilteredAll = useCallback(async (): Promise<ListedAgent[]> => {
     const emptyQuery: AgentsQuery = {

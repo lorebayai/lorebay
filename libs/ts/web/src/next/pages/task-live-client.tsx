@@ -56,6 +56,7 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { taskAgent } from "./tasks-data";
 import { useTaskDecision } from "./task-session";
 import { taskFileContentUrl } from "./task-texts";
 import { useDevice } from "./use-phone";
@@ -531,10 +532,15 @@ export function TaskLiveClient({
                 id: request.id,
                 title: requestWording(request, t),
                 asker: requester(
+                  t,
+                  reader,
                   request,
-                  { name: live.agent },
+                  {
+                    name: live.agent,
+                    bareName: taskAgent(task).name ?? undefined,
+                  },
                   t("web.tasks.taskPage.formerMember"),
-                ).name,
+                ),
                 outcome:
                   settledBy &&
                   formats(clock.locale, clock.timeZone).list(
@@ -610,12 +616,7 @@ export function TaskLiveClient({
         phone={phone}
         pin={pinControls}
         shortcuts
-        actors={Object.fromEntries(
-          namedAgents(task, index, opened).map((name) => [
-            name,
-            { name, tint: 1 },
-          ]),
-        )}
+        actors={namedAgents(t, reader, task, index, opened)}
         availability={
           at !== undefined &&
           (number === undefined ||

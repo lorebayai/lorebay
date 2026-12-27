@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -7,7 +8,6 @@ import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import type { FileStatusTone } from "@lorebay/ui/file-list-row";
 import { FileShelf } from "@lorebay/ui/file-shelf";
-import { ProvenanceLine } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { Link } from "@lorebay/ui/link";
@@ -22,7 +22,11 @@ import {
   type ReactNode,
 } from "react";
 
-import { feedRequestKind, type FeedCard } from "../../api/catch-up";
+import {
+  feedRequestKind,
+  feedSentenceNamesActor,
+  type FeedCard,
+} from "../../api/catch-up";
 import { isReleased } from "../../capabilities";
 import {
   allowedRouteHref,
@@ -232,6 +236,7 @@ function actorOptions(
   compare: (a: string, b: string) => number,
   source: ActorSource,
   kind: "person" | "agent",
+  reader?: string,
   spaceId?: string,
   keep?: string,
 ) {
@@ -246,8 +251,10 @@ function actorOptions(
       if (actor.kind === kind)
         add(
           actor.id,
-          actor.name,
-          kind === "agent" ? actor.sponsor?.name : actor.username,
+          kind === "agent"
+            ? agentName(t, actor.name, actor.sponsor, reader)
+            : actor.name,
+          kind === "person" ? actor.username : undefined,
         );
       if (kind === "person" && actor.sponsor)
         add(actor.sponsor.id, actor.sponsor.name);
@@ -300,6 +307,7 @@ function project(
   base: string,
   navigation: RouteNavigation,
   timeZone: string,
+  reader?: string,
 ) {
   const scope = {
     namespace: navigation.namespace ?? "",
@@ -347,30 +355,22 @@ function project(
       ? undefined
       : line.records.map(link).find(Boolean);
     const actor = line.actor;
-    const provenance = ["answer", "knowledge", "goal_update"].includes(
-      line.kind,
-    );
     const requestKind = feedRequestKind(line.request);
     return {
       id: line.changes.join(","),
       byline:
-        actor &&
-        (actor.kind === "agent" && (provenance || actor.sponsor) ? (
-          <ProvenanceLine
-            segments={[
-              {
-                kind: "agent",
-                name: actor.name,
-                harness: actor.vendor && { harness: actor.vendor.name },
-                forName: actor.sponsor?.name,
-              },
-            ]}
-          />
-        ) : actor.kind === "agent" ? (
-          <AgentMark name={actor.name} harness={actor.vendor?.name} nested />
+        actor?.kind === "agent" ? (
+          feedSentenceNamesActor(line) ? undefined : (
+            <AgentMark
+              name={agentName(t, actor.name, actor.sponsor, reader)}
+              bareName={actor.name}
+              harness={actor.vendor?.name}
+              nested
+            />
+          )
         ) : (
-          actor.name
-        )),
+          actor?.name
+        ),
       sentence: href ? (
         <Link
           href={href}
@@ -550,6 +550,7 @@ export function FeedClient({
   webBase,
   timeZone,
   viewerId,
+  reader,
 }: {
   data: FeedData;
   scope: FeedScope;
@@ -560,6 +561,7 @@ export function FeedClient({
   webBase: string;
   timeZone: string;
   viewerId: string;
+  reader?: string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -601,7 +603,11 @@ export function FeedClient({
   const [restarts, restart] = useState(0);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
-  const reading = view.source !== data || Boolean(view.awaitingBulkRead);
+  const loadVersion = useRef(0);
+  const latestData = useRef(data);
+  useLayoutEffect(() => {
+    latestData.current = data;
+  }, [data]);
   const allowed = (card: FeedCard) => access.has(card.space.id);
   const retained = view.shown.filter(({ card }) => allowed(card));
   const shown = view.awaitingBulkRead ? [] : retained;
@@ -673,6 +679,7 @@ export function FeedClient({
 
   const reconcile = useEffectEvent(async ({ signal }: AbortController) => {
     if (view.source === data) return;
+    const startLoadVersion = loadVersion.current;
     const settled = [...acknowledged.current];
     const previous = new Map(retained.map((row) => [row.card.id, row]));
     const held = new Map(pending.map((row) => [row.card.id, row]));
@@ -745,6 +752,10 @@ export function FeedClient({
       moreFailed = true;
     }
     if (signal.aborted) return;
+    if (loadVersion.current !== startLoadVersion) {
+      restart((n) => n + 1);
+      return;
+    }
     const ready: Row[] = [];
     const earlier: FeedCard[] = [];
     const staged: Row[] = [];
@@ -908,7 +919,6 @@ export function FeedClient({
       const canonical = resolved.get(id) ?? id;
       return drawable.has(canonical) ? canonical : undefined;
     });
-    setContinuation(undefined);
     for (const key of settled) acknowledged.current.delete(key);
     if (settled.length)
       setOptimistic(
@@ -933,11 +943,18 @@ export function FeedClient({
 
   useLayoutEffect(
     () => () => {
-      loadRequest.current?.abort();
-      loadRequest.current = undefined;
       refreshRequest.current?.abort();
     },
     [data],
+  );
+
+  useEffect(
+    () => () => {
+      loadRequest.current?.abort();
+      loadRequest.current = undefined;
+      setContinuation(undefined);
+    },
+    [],
   );
 
   function settle(key: string, ok: boolean) {
@@ -1053,14 +1070,21 @@ export function FeedClient({
   }
 
   function continuationKind(mode: "earlier" | "more") {
-    if (reading || !applied || optimistic.has("all")) return "loading";
+    if (view.awaitingBulkRead || !applied || optimistic.has("all"))
+      return "loading";
     return continuation?.mode === mode ? continuation.kind : "more";
   }
 
   async function load(mode: "earlier" | "more") {
-    if (loadRequest.current || reading || !applied || optimistic.has("all"))
+    if (
+      loadRequest.current ||
+      view.awaitingBulkRead ||
+      !applied ||
+      optimistic.has("all")
+    )
       return;
     const controller = new AbortController();
+    const startData = view.source;
     loadRequest.current = controller;
     setContinuation({ mode, kind: "loading" });
     const earlier = mode === "earlier";
@@ -1111,8 +1135,11 @@ export function FeedClient({
       if (earlier && view.missing.length) {
         const { items, staged, missing } = await historyItems(view.missing);
         if (controller.signal.aborted) return;
+        const stale = latestData.current !== startData;
+        loadVersion.current += 1;
         draw((before) => ({
           ...before,
+          ...(stale ? { source: startData } : {}),
           missing,
           staged: combine(staged, before.staged),
           earlier: before.earlier && {
@@ -1124,6 +1151,7 @@ export function FeedClient({
           },
         }));
         setContinuation(undefined);
+        if (stale) restart((n) => n + 1);
         return;
       }
       const first =
@@ -1150,28 +1178,40 @@ export function FeedClient({
         };
       }
       if (controller.signal.aborted) return;
+      const stale = latestData.current !== startData;
+      loadVersion.current += 1;
       draw((before) =>
         earlier
           ? {
               ...before,
+              ...(stale ? { source: startData } : {}),
               staged: combine(first?.staged ?? [], before.staged),
               earlier: {
                 ...page,
                 items: combine(
                   rows(page),
-                  rows({ items: history, cursor: null }),
+                  rows({ items: before.earlier?.items ?? [], cursor: null }),
                 ).map(({ card }) => card),
               },
             }
-          : {
-              ...before,
-              shown: combine(rows(page), before.shown),
-              cursor: page.cursor,
-              pages: before.pages + 1,
-            },
+          : stale
+            ? {
+                ...before,
+                source: startData,
+                cursor:
+                  before.source === startData ? page.cursor : before.cursor,
+                pages: page.items.length ? before.pages + 1 : before.pages,
+              }
+            : {
+                ...before,
+                shown: combine(rows(page), before.shown),
+                cursor: page.cursor,
+                pages: before.pages + 1,
+              },
       );
       setContinuation(undefined);
-      if (!earlier && data.asOf && !view.nextBulk && page.items.length)
+      if (stale) restart((n) => n + 1);
+      else if (!earlier && data.asOf && !view.nextBulk && page.items.length)
         refresh();
     } catch {
       if (!controller.signal.aborted) setContinuation({ mode, kind: "failed" });
@@ -1200,7 +1240,16 @@ export function FeedClient({
   };
   const unread = new Set(shown.filter(unseen).map(({ card }) => card.id));
   const item = (card: FeedCard) =>
-    project(t, locale, card, unread.has(card.id), webBase, nav, timeZone);
+    project(
+      t,
+      locale,
+      card,
+      unread.has(card.id),
+      webBase,
+      nav,
+      timeZone,
+      reader,
+    );
   const selected = [...shown.map(({ card }) => card), ...history].find(
     ({ id }) => id === selectedId,
   );
@@ -1262,6 +1311,7 @@ export function FeedClient({
       compare,
       allActors,
       id,
+      reader,
       spaceId(query.space),
       query[id],
     ),
@@ -1273,6 +1323,7 @@ export function FeedClient({
             compare,
             allActors,
             id,
+            reader,
             spaceId(value.space?.[0]),
             value[id]?.[0],
           ),
@@ -1332,6 +1383,7 @@ export function FeedClient({
               compare,
               allActors,
               "agent",
+              reader,
               spaceId(nextSpace),
             ).some((option) => option.value === agent)
               ? agent

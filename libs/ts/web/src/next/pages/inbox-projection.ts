@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { formats } from "@lorebay/ui/format";
@@ -248,11 +249,11 @@ function isAgentJoin(row: InboxRequest) {
   );
 }
 
-function shownTitle(t: Translate, row: InboxRequest) {
+function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   if (row.target) return row.target.title;
-  if (isAgentJoin(row)) return agentJoinName(t, row);
+  if (isAgentJoin(row)) return agentJoinName(t, row, reader);
   if (row.kind === "proposal")
-    return knowledgeProposalName(t, { ...row, target: null });
+    return knowledgeProposalName(t, { ...row, target: null }, reader);
   return undefined;
 }
 
@@ -285,7 +286,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(t, row) ?? "");
+              : (shownTitle(t, row, reader) ?? "");
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;
@@ -312,7 +313,7 @@ export function requestView(
   const askingPerson = row.asker.kind === "person";
   const askerLabel =
     reader && row.asker.kind === "agent" && row.asker.name
-      ? inboxAgentLabel(t, row.asker, reader)
+      ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : undefined;
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
@@ -325,7 +326,7 @@ export function requestView(
       : {
           spaceId: space?.id ?? "",
           section,
-          title: shownTitle(t, row) ?? "",
+          title: shownTitle(t, row, reader) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
         };
@@ -497,16 +498,6 @@ function receiptReversal(target: NotMe | null | undefined) {
   };
 }
 
-function inboxAgentLabel(t: Translate, agent: InboxAgent, reader?: string) {
-  const sponsor = agent.sponsor;
-  return sponsor?.name && sponsor.id !== reader
-    ? t("web.catchUp.inbox.agentForPerson", {
-        agent: `\u2068${agent.name}\u2069`,
-        sponsor: `\u2068${sponsor.name}\u2069`,
-      })
-    : agent.name;
-}
-
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -519,7 +510,7 @@ export function requestRowActivity(
   const item = requestActivity(request, outcome);
   const asker =
     row.asker.kind === "agent" && row.asker.name
-      ? inboxAgentLabel(t, row.asker, reader)
+      ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : request.asker;
   item.spaceName = row.space?.name;
   if (row.task?.title) {
@@ -538,6 +529,7 @@ export function requestRowActivity(
     if (!outcome && row.asker.kind === "agent" && row.asker.name) {
       item.actor = asker;
       item.actorType = "agent";
+      item.actorInitial = Array.from(row.asker.name)[0];
     }
     return item;
   }
@@ -578,12 +570,26 @@ export function canReverseUpdate({
   );
 }
 
+export function updateRowActivity(
+  update: InboxUpdate,
+  now: number,
+  t: Translate,
+  reader?: string,
+): Activity {
+  const item = listUpdateActivity(update, now);
+  if (!update.agent) return item;
+  const { name, sponsor } = update.agent;
+  const actor = agentName(t, name, sponsor, reader);
+  return { ...item, actor, by: actor, actorInitial: Array.from(name)[0] };
+}
+
 export function updateActivity(
   update: InboxUpdate,
   now: number,
   base: string,
   detail: Extract<InboxDetail, { kind: "update" }> | undefined,
   t: Translate,
+  reader?: string,
 ): Activity {
   const show = detail?.update;
   const nav = detail?.navigation;
@@ -609,7 +615,7 @@ export function updateActivity(
   };
   const action = show?.action;
   const href = action && link(action.url);
-  const baseActivity = listUpdateActivity(update, now);
+  const baseActivity = updateRowActivity(update, now, t, reader);
   return {
     ...baseActivity,
     text: show?.text ?? baseActivity.text,
@@ -710,7 +716,7 @@ export function inboxFilterChoices(
       label: t("web.catchUp.inbox.filterAgent"),
       options: [...agents].map(([value, agent]) => ({
         value,
-        label: inboxAgentLabel(t, agent, reader),
+        label: agentName(t, agent.name, agent.sponsor, reader),
       })),
     },
     ...(tab === "all"

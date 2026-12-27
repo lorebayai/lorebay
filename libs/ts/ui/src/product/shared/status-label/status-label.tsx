@@ -13,6 +13,7 @@ import {
 } from "../../../primitives/state-chip";
 import { partClassName } from "../../../styles/part-class-name";
 import { InlineOverflow } from "../../../styles/inline-overflow";
+import { personInitials } from "../person-initials";
 import styles from "./status-label.module.css";
 
 type StatusContext = {
@@ -262,7 +263,7 @@ export function StatusLabel({
   const leading =
     presentation === "face" && recipient ? (
       <Avatar aria-hidden="true" className={styles.avatar}>
-        <AvatarFallback>{Array.from(recipient)[0]}</AvatarFallback>
+        <AvatarFallback>{personInitials(recipient, 1)}</AvatarFallback>
       </Avatar>
     ) : undefined;
   return (

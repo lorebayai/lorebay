@@ -3,20 +3,27 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import {
   changeAppearance,
   changePassword,
   changeProfile,
+  deleteAccount,
   deleteSession,
 } from "../../api/accounts";
 import { changeNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased } from "../../capabilities";
 import type { WebMessageKey } from "../../../messages";
 import { routePath } from "../../routes";
-import { requestAddress, returnAddress } from "../../server/address";
+import {
+  accountDeletedCookie,
+  accountDeletedCookiePath,
+  requestAddress,
+  returnAddress,
+  webAddress,
+} from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { configuredLocales } from "../../server/configured-locales";
 import { acceptedLanguages, matchedLocale } from "../../server/locale";
@@ -27,6 +34,7 @@ import {
   freshChallengeCookie,
   passwordResumeCookie,
 } from "../../server/fresh-challenge";
+import { signOutChanges } from "../../server/sign-out";
 import { gate } from "../../server/gate";
 import { requireViewer } from "../../server/session";
 import {
@@ -51,6 +59,12 @@ export type DeleteSessionActionResult = ActionResult<
 
 export type ChangePasswordActionResult = ActionResult<
   z.output<typeof changePassword.answer>
+> & {
+  held?: { key: string };
+};
+
+export type DeleteAccountActionResult = ActionResult<
+  z.output<typeof deleteAccount.answer>
 > & {
   held?: { key: string };
 };
@@ -115,6 +129,15 @@ const changePasswordInput = z
     idempotencyKey: z.uuidv7(),
     returnPath: z.literal(routePath("settings_security")),
     password: z.string(),
+  })
+  .strict();
+
+const deleteAccountInput = z
+  .object({
+    viewerId: z.string().min(1),
+    idempotencyKey: z.uuidv7(),
+    returnPath: z.enum([routePath("settings"), routePath("settings_profile")]),
+    confirm: z.string(),
   })
   .strict();
 
@@ -430,6 +453,124 @@ export async function changePasswordAction(raw: {
   if (challenge) store.set(challenge);
   const resume = passwordResumeCookie(viewerId, idempotencyKey);
   if (resume) store.set(resume);
+  return {
+    ok: false,
+    code: "session.fresh_sign_in_required",
+    detail: result.value.refused.detail,
+    held: { key: idempotencyKey },
+  };
+}
+
+export async function deleteAccountAction(raw: {
+  viewerId: string;
+  idempotencyKey: string;
+  returnPath: string;
+  confirm: string;
+}): Promise<DeleteAccountActionResult> {
+  const parsed = deleteAccountInput.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "validation.failed",
+      detail: "Check your confirmation and try again.",
+      messageKey: "web.account.profile.delete.checkInput",
+    };
+  }
+  const { viewerId, idempotencyKey, returnPath, confirm } = parsed.data;
+  const route =
+    returnPath === routePath("settings") ? "settings" : "settings_profile";
+  let refusalKey: WebMessageKey | undefined;
+  const result = await answerAction(
+    async (): Promise<
+      | { done: z.output<typeof deleteAccount.answer> }
+      | { refused: WebApiError }
+      | { featureUnsupported: string }
+    > => {
+      const viewer = await requireViewer(returnPath);
+      if (viewer.userId !== viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
+        throw new WebApiError(
+          409,
+          "viewer.changed",
+          "problem",
+          "Your signed-in account changed. Reload the page to continue.",
+        );
+      }
+      const [access, released] = await Promise.all([
+        gate(route),
+        readReleasedSurfaces(),
+      ]);
+      if (access.kind !== "open" || !isReleased("account_deletion", released)) {
+        return {
+          featureUnsupported:
+            "Account deletion isn’t available on this web host.",
+        };
+      }
+      try {
+        const done = await call(deleteAccount, { confirm }, { idempotencyKey });
+        return { done };
+      } catch (error) {
+        if (error instanceof WebApiError) {
+          if (error.code === "session.fresh_sign_in_required") {
+            return { refused: error };
+          }
+          if (error.code === "server.feature_unsupported") {
+            return {
+              featureUnsupported:
+                error.detail ??
+                "Account deletion isn’t available on this web host.",
+            };
+          }
+        }
+        throw error;
+      }
+    },
+    {
+      detail:
+        "We don’t know yet whether your account was deleted. Try again in a moment.",
+      messageKey: "web.account.profile.delete.unknownOutcome",
+    },
+  );
+
+  const store = await cookies();
+  if (!result.ok) {
+    return {
+      ok: false,
+      code: result.code,
+      detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+      messageKey: refusalKey ?? result.messageKey,
+    };
+  }
+  if ("featureUnsupported" in result.value) {
+    return {
+      ok: false,
+      code: "server.feature_unsupported",
+      detail: result.value.featureUnsupported,
+      messageKey: "web.account.profile.delete.unavailable",
+    };
+  }
+  if ("done" in result.value) {
+    const session = Object.fromEntries(
+      store.getAll().map(({ name, value }) => [name, value]),
+    );
+    const { cookies: changes } = await signOutChanges(session);
+    for (const change of changes) store.set(change);
+    store.set({
+      name: accountDeletedCookie,
+      value: viewerId,
+      httpOnly: true,
+      sameSite: "lax",
+      path: accountDeletedCookiePath(host.bases.web),
+      maxAge: getConfig().deletedNotice.lifetimeSeconds,
+    });
+    redirect(
+      webAddress(host.bases, routePath("account_deleted")).href,
+      RedirectType.replace,
+    );
+  }
+  // Keep only the challenge in the HttpOnly cookie; the action waits in session storage.
+  const challenge = freshChallengeCookie(result.value.refused);
+  if (challenge) store.set(challenge);
   return {
     ok: false,
     code: "session.fresh_sign_in_required",

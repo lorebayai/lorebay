@@ -56,9 +56,9 @@ use crate::messages;
 use crate::operation::{boxed, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, AgentDepartureNoticeRepository, GoalRepository, KnowledgeRepository,
-    MemberRepository, PersonRepository, PersonRequestRepository, RequestHoldRepository,
-    RequestRelayRepository, ResolvedPick, SpaceRepository, TaskRepository,
+    AgentApprovalRepository, GoalRepository, KnowledgeRepository, MemberRepository,
+    PersonRepository, PersonRequestRepository, RequestHoldRepository, RequestRelayRepository,
+    ResolvedPick, SpaceRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
@@ -2555,11 +2555,6 @@ pub(super) async fn admit_unblocked_members(
         )
         .await?;
         if let Some(agent) = member.agent_id {
-            AgentDepartureNoticeRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .delete_by_agent(agent)
-                .await?;
             write.record_kind_metadata(
                 WriteOperation::ChangeMember,
                 MEMBER_CHANGED,
