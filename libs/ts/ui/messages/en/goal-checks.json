@@ -6,7 +6,10 @@
     "demoCopy": "Demo copy",
     "target": "Target",
     "proof": "<strong>Proof to look for:</strong> <v>{proof}</v>",
-    "noFinding": "No finding yet."
+    "noFinding": "No finding yet.",
+    "back": "Checks",
+    "proofLabel": "Proof to look for",
+    "number": "Number"
   },
   "targetReadings": {
     "name": "Readings",

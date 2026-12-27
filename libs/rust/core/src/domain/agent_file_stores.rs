@@ -4,13 +4,13 @@ use std::ops::Range;
 use std::slice::from_ref;
 use std::str;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
-use lorebay_messages::{Catalogs, message};
+use lorebay_messages::{Catalogs, Value as MessageValue, message};
 use lorebay_problem::Problem;
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
@@ -41,7 +41,9 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
-use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
+use super::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space,
+};
 use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
 use super::space_state::{SpaceEntry, open_locked_space, open_space};
 use super::storage_events::{PurgeEvents, StorageSettlement, ended_store_refs};
@@ -51,7 +53,10 @@ use super::tenants::lock_live_job_tenant;
 use super::time::now_millis;
 use super::turned_down::TurnedDown;
 use super::upload_address::upload_key;
-use crate::entity::{space_agent_file as file, space_agent_file_version as version, space_task};
+use crate::entity::{
+    space, space_agent_file as file, space_agent_file_version as version, space_goal,
+    space_goal_finding, space_task,
+};
 use crate::operation::OperationAccess;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, DeliverableTombstone, GoalCheckRepository,
@@ -60,13 +65,12 @@ use crate::repository::{
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
-    FileStreams, FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, Settings, StorageOrigin, TargetKind,
-    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
+    FileStreams, FileVersionState, LibraryState, NewAgentFile, OperationHandle, PART_MIN_SIZE,
+    Settings, StorageOrigin, TargetKind, TaskTarget, UPLOADS_SURFACE, Write, WriteOperation,
+    lock_tenant_for_write, messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
-const PREPARED_TEXT_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Debug)]
 pub enum ByteRange {
@@ -196,8 +200,8 @@ pub enum StartedAgentFile {
     reason = "RecordedFinding carries the check and findings inline"
 )]
 pub enum CompletedUpload {
-    Task(AgentFileCompleted),
     Finding(Box<crate::RecordedFinding>),
+    Task(AgentFileCompleted),
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -303,12 +307,14 @@ pub fn store_start_upload_refusal(state: &LibraryState, has_inline: bool) -> Opt
     if has_inline || state.settings().released.contains(UPLOADS_SURFACE) {
         return None;
     }
+    let limit = MessageValue::Size(state.settings().core.files.inline_upload);
     Some(
         Problem::builder()
             .code(SERVER_FEATURE_UNSUPPORTED)
             .detail(message!(
                 messages,
-                "core-server-feature-unsupported-uploads"
+                "core-server-feature-unsupported-uploads",
+                limit = limit
             ))
             .build(),
     )
@@ -322,8 +328,13 @@ pub async fn start_agent_file_store(
     target: TaskTarget<'_>,
     input: NewAgentFileStore,
 ) -> Result<AgentFileStore, AgentFileError> {
-    if input.size > STORE_SIZE_LIMIT {
-        return Err(AgentFileError::FileTooLarge);
+    let limit = write.state().settings().core.files.largest_file;
+    if input.size > limit {
+        return Err(AgentFileError::FileTooLarge {
+            name: String::from(input.file.file_name.clone()),
+            size: input.size,
+            limit,
+        });
     }
     write
         .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
@@ -345,7 +356,7 @@ pub async fn start_agent_file_store(
         ObjectKind::Versions,
         Uuid::now_v7(),
     )?;
-    let expires = SystemTime::now() + write.state().settings().core.upload_store_lifetime;
+    let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
     let multipart = Multipart::new()?;
     let store = version::ActiveModel {
         id: Set(id),
@@ -494,6 +505,7 @@ pub async fn put_agent_file_part(
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_write(&scope_chain(&row)?).await?;
     let overrun = Arc::new(OnceLock::new());
+    let part_size = state.settings().core.files.part_size;
     let body = stream::iter(first.map(Ok)).chain(body).boxed();
     let sealed = seal_part(
         &key,
@@ -503,12 +515,17 @@ pub async fn put_agent_file_part(
             offset: part.offset,
             object_len: declared_size,
         },
-        counted(body, declared_size, part.offset, overrun.clone()),
+        counted(
+            body,
+            declared_size - part.offset.min(declared_size),
+            part_size,
+            overrun.clone(),
+        ),
     )
     .await;
     match overrun.get() {
         Some(Overrun::Declared) => return end_oversized(state, streams, caller, &part).await,
-        Some(Overrun::Part) => return Err(AgentFileError::PartTooLarge),
+        Some(Overrun::Part) => return Err(AgentFileError::PartTooLarge { limit: part_size }),
         None => {}
     }
     let sealed = sealed.map_err(|error| match error {
@@ -789,7 +806,7 @@ async fn persist_completed_file(
             .lines
             .map(i64::try_from)
             .transpose()
-            .map_err(|_| AgentFileError::FileTooLarge)?);
+            .map_err(|_| StorageError::Corrupt)?);
     }
     row.version_number = Set(Some(number));
     row.state = Set(Some(state.as_str().to_owned()));
@@ -990,7 +1007,8 @@ pub async fn read_agent_file(
             async |handle| read_agent_file_record(state, handle, caller, file_id, version).await,
         )
         .await?;
-    read_file_text(streams, detail, download, text_ref).await
+    let limit = state.settings().core.files.scanned_text;
+    read_file_text(streams, detail, download, text_ref, limit).await
 }
 
 pub(super) type FileTextRef = (Location, u64, ScopeChain);
@@ -1000,10 +1018,11 @@ pub(super) async fn read_file_text(
     mut detail: FileDetailBody,
     download: Option<String>,
     text_ref: Option<FileTextRef>,
+    text_limit: usize,
 ) -> Result<AgentFileRead, AgentFileError> {
     if let Some((location, plain_size, chain)) = text_ref {
         let key = streams.keys.for_read(&chain).await?;
-        let rendered = read_texts_object(streams, &key, &location, plain_size).await?;
+        let rendered = read_texts_object(streams, &key, &location, plain_size, text_limit).await?;
         if let FileDetailBody::Live(detail) = &mut detail {
             detail.file.file.text = Some(rendered.text);
         }
@@ -1274,6 +1293,9 @@ pub(super) fn unknown_file(error: AgentFileError) -> AgentFileError {
         error => error,
     }
 }
+
+// A `texts` object this small is read whole; a larger one only in the ranges an agent is shown.
+const TEXTS_READ_WHOLE: u64 = 1 << 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -2081,7 +2103,7 @@ async fn read_report_store(
                     } else if parent.goal_id.is_some() {
                         super::goals::preflight_goal_file_report(handle, caller, &parent, &row)
                             .await
-                            .map_err(|error| goal_preflight_error(error))?;
+                            .map_err(goal_preflight_error)?;
                     }
                 }
                 Ok::<_, AgentFileError>((parent, row))
@@ -2178,30 +2200,49 @@ async fn checked_store(
     if let Some(at) = at {
         check_store_path(tx, caller, at, &parent).await?;
     }
+    let completing = matches!(check, StoreCheck::Complete);
     if candidate.goal_id.is_some() {
-        if caller.is_agent() {
-            return Err(AgentFileError::NotFound);
-        }
-        check_space(access, caller, &candidate.space_id.to_string(), WRITE_ROLES)
-            .await
-            .map_err(|error| match at {
-                Some(_) => error.into(),
-                None => unknown_file(error.into()),
-            })?;
-        check_store_owner(caller, &candidate)?;
-        let (parent, row) = lock_store(
-            handle,
-            parent,
-            candidate,
-            matches!(check, StoreCheck::Complete),
-        )
-        .await?;
-        check_scopes(tx, &row).await?;
-        if let OperationAccess::Read(_) = access {
-            preflight_store_hold(handle, &row).await?;
-        }
-        return Ok((None, parent, row));
+        return check_goal_store(access, caller, at, (parent, candidate, completing)).await;
     }
+    let (task, parent, row) =
+        check_task_store(access, caller, at, (parent, candidate), check).await?;
+    Ok((Some(task), parent, row))
+}
+
+async fn check_goal_store(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    at: Option<&FileAt<'_>>,
+    (parent, candidate, completing): (file::Model, version::Model, bool),
+) -> Result<(Option<space_task::Model>, file::Model, version::Model), AgentFileError> {
+    if caller.is_agent() {
+        return Err(AgentFileError::NotFound);
+    }
+    check_space(access, caller, &candidate.space_id.to_string(), WRITE_ROLES)
+        .await
+        .map_err(|error| match at {
+            Some(_) => error.into(),
+            None => unknown_file(error.into()),
+        })?;
+    check_store_owner(caller, &candidate)?;
+    let handle = access.handle();
+    let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
+    check_scopes(handle.transaction(), &row).await?;
+    if let OperationAccess::Read(_) = access {
+        preflight_store_hold(handle, &row).await?;
+    }
+    Ok((None, parent, row))
+}
+
+async fn check_task_store(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    at: Option<&FileAt<'_>>,
+    (parent, candidate): (file::Model, version::Model),
+    check: StoreCheck,
+) -> Result<(space_task::Model, file::Model, version::Model), AgentFileError> {
+    let handle = access.handle();
+    let tx = handle.transaction();
     let action = if caller.is_agent() {
         caller.agent()?;
         TaskAction::CompleteAgentFile
@@ -2219,33 +2260,25 @@ async fn checked_store(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let task_id = encode_task_id(own_task.random_id);
-    let task = check_task(
-        access,
-        caller,
-        TaskTarget {
-            path_space: at.map(|at| at.space),
-            task_id: &task_id,
-        }
-        .check(action),
-    )
-    .await
-    .map_err(|error| match at {
-        Some(_) => error.into(),
-        None => unknown_file(error.into()),
-    })?;
+    let target = TaskTarget {
+        path_space: at.map(|at| at.space),
+        task_id: &task_id,
+    }
+    .check(action);
+    let task = check_task(access, caller, target)
+        .await
+        .map_err(|error| match at {
+            Some(_) => error.into(),
+            None => unknown_file(error.into()),
+        })?;
     check_store_owner(caller, &candidate)?;
-    let (parent, row) = lock_store(
-        handle,
-        parent,
-        candidate,
-        matches!(check, StoreCheck::Complete),
-    )
-    .await?;
+    let completing = matches!(check, StoreCheck::Complete);
+    let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(tx, &row).await?;
     if let OperationAccess::Read(_) = access {
         preflight_store_hold(handle, &row).await?;
     }
-    Ok((Some(task), parent, row))
+    Ok((task, parent, row))
 }
 
 async fn lock_store(
@@ -2494,18 +2527,17 @@ fn report_ready(
 
 fn counted<'a>(
     body: ByteStream<'a>,
-    declared_size: u64,
-    offset: u64,
+    remaining: u64,
+    part_size: u64,
     overrun: Arc<OnceLock<Overrun>>,
 ) -> ByteStream<'a> {
-    let remaining = declared_size.saturating_sub(offset);
-    let limit = PART_SIZE_LIMIT.min(remaining);
+    let limit = part_size.min(remaining);
     let mut received = 0;
     body.map(move |chunk| {
         let chunk = chunk?;
         received += chunk.len() as u64;
         if received > limit {
-            let _ = overrun.set(if PART_SIZE_LIMIT < remaining {
+            let _ = overrun.set(if part_size < remaining {
                 Overrun::Part
             } else {
                 Overrun::Declared
@@ -2934,7 +2966,7 @@ pub(super) fn encode_text(
     let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
         .checked_add(runs_json.len() as u64)
         .and_then(|len| len.checked_add(raw_bytes.len() as u64))
-        .ok_or(AgentFileError::FileTooLarge)?;
+        .ok_or(StorageError::Corrupt)?;
     Ok(EncodedText {
         runs_len_be,
         runs_json,
@@ -3091,7 +3123,8 @@ async fn scan_and_prepare_text(
         });
     };
     let name = input.name.to_owned();
-    let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes))
+    let files = state.settings().core.files;
+    let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes, &files))
         .await
         .map_err(anyhow::Error::from)?;
     let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(input.name) {
@@ -3165,7 +3198,7 @@ async fn reserve_extracted_text(
     let live = part_open(&row, received(&row)?)?;
     if live {
         let now = purge_time(write.transaction()).await?;
-        let expires = SystemTime::from(now) + PREPARED_TEXT_LIFETIME;
+        let expires = SystemTime::from(now) + write.state().settings().core.files.prepared_text;
         record_bytes_many(
             write.transaction(),
             from_ref(location),
@@ -3200,11 +3233,12 @@ async fn read_texts_object(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
-    if plain_size <= INLINE_STORE_LIMIT {
-        read_texts_inline(streams, key, location, plain_size).await
+    if plain_size <= TEXTS_READ_WHOLE {
+        read_texts_inline(streams, key, location, plain_size, text_limit).await
     } else {
-        read_texts_ranged(streams, key, location, plain_size).await
+        read_texts_ranged(streams, key, location, plain_size, text_limit).await
     }
 }
 
@@ -3213,6 +3247,7 @@ async fn read_texts_inline(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
     let bytes = collect_stream(
         content_bytes(streams, key, location, sealed_len(plain_size), None).await?,
@@ -3236,7 +3271,7 @@ async fn read_texts_inline(
     )?;
     let raw_text = str::from_utf8(bytes.get(runs_end..).ok_or(StorageError::Corrupt)?)
         .map_err(|_| StorageError::Corrupt)?;
-    file_scan::render_agent_text(raw_text, &runs)
+    file_scan::render_agent_text(raw_text, &runs, text_limit)
 }
 
 async fn read_texts_ranged(
@@ -3244,12 +3279,13 @@ async fn read_texts_ranged(
     key: &ScopeKey,
     location: &Location,
     plain_size: u64,
+    text_limit: usize,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
     let sealed = sealed_len(plain_size);
     let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
     let raw_len = plain_size - text_offset;
     let merged = file_scan::merged_hidden_spans(&runs, raw_len)?;
-    let plan = file_scan::visible_read_plan(&merged, raw_len, FRAME_LEN as u64);
+    let plan = file_scan::visible_read_plan(&merged, raw_len, FRAME_LEN as u64, text_limit);
     let mut chunks = Vec::with_capacity(plan.ranges.len());
     for range in &plan.ranges {
         let bytes = collect_stream(
@@ -3274,6 +3310,7 @@ async fn read_texts_ranged(
         &merged,
         plan.total_stripped_bytes,
         runs.len() as u64,
+        text_limit,
     )
 }
 
@@ -3723,6 +3760,26 @@ impl PurgeFunction for FileVersionRemovalPurge {
     }
 }
 
+struct CheckFileRemoval {
+    space: space::Model,
+    authorized: AuthorizedSpace,
+    goal: space_goal::Model,
+    goal_id: Uuid,
+    check_id: Uuid,
+    parent: file::Model,
+    version: version::Model,
+    finding_id: Option<Uuid>,
+    key: String,
+    name: String,
+    person_id: Uuid,
+}
+
+type RemovalErasure = (
+    Option<DateTime<FixedOffset>>,
+    Option<Uuid>,
+    Option<lorebay_storage::ErasureRecord>,
+);
+
 /// Removes a file attached to a check, freeing its bytes and quota at once and leaving its tombstone.
 pub async fn remove_file(
     write: &mut Write<'_>,
@@ -3738,6 +3795,43 @@ pub async fn remove_file(
         )
         .await??;
     caller.person()?;
+    let target = lock_check_file_for_removal(write, caller, at).await?;
+    if !confirm {
+        let preview = build_remove_preview(write.transaction(), &target).await?;
+        return Err(AgentFileError::RemovePreview { preview });
+    }
+    let (erased_at, remover_id, erasure) = if target.version.erased_at.is_some() {
+        already_erased_removal(write, &target.version).await?
+    } else {
+        erase_check_file_version(write, caller, &target).await?
+    };
+    let erasure_entry_id = erasure.as_ref().map(|record| record.entry_id);
+    if let Some(record) = erasure {
+        write.record_erasure(record);
+    }
+    let by = load_remover_name(write.transaction(), target.parent.tenant_id, remover_id).await?;
+    let tombstone_values = erased_values_with_by(None, erased_at, by.as_deref());
+    let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
+    Ok(RemoveFileOutcome {
+        space_id: target.space.id,
+        file_id: target.parent.id,
+        key: target.key,
+        name: target.name,
+        goal_id: target.goal_id,
+        check_id: target.check_id,
+        finding_id: target.finding_id,
+        tombstone,
+        tombstone_code: FILE_GONE_REMOVED.to_owned(),
+        tombstone_values,
+        erasure_entry_id,
+    })
+}
+
+async fn lock_check_file_for_removal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    at: FileAt<'_>,
+) -> Result<CheckFileRemoval, AgentFileError> {
     let authorized = check_space(write.access(), caller, at.space, WRITE_ROLES).await?;
     let space = open_space(
         write,
@@ -3745,31 +3839,58 @@ pub async fn remove_file(
         SpaceEntry::Target(authorized.role),
     )
     .await?;
-    let item = ItemRef::parse(KeyKind::File, at.file);
-    let file_repo = AgentFileRepository::builder()
+    let files = AgentFileRepository::builder()
         .connection(write.transaction())
         .build();
-    let parent = file_repo
-        .in_space(&space.id.to_string(), item)
+    let parent = files
+        .in_space(
+            &space.id.to_string(),
+            ItemRef::parse(KeyKind::File, at.file),
+        )
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let (Some(goal_id), Some(check_id)) = (parent.goal_id, parent.check_id) else {
         return Err(AgentFileError::NotCheckFile);
     };
-    let locked_goal = GoalRepository::builder()
+    let goal = GoalRepository::builder()
         .connection(write.transaction())
         .build()
         .lock_in_space(space.id, &goal_id.to_string())
         .await?
         .ok_or(AgentFileError::NotFound)?;
-    let parent = file_repo
+    let parent = files
         .lock_by_id(parent.id)
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    let (version, finding) = lock_latest_version_and_finding(write.transaction(), &parent).await?;
+    let person_id = check_remove_permission(caller, authorized.role, &version, finding.as_ref())?;
+    let key = format_key(KeyKind::File, parent.number);
+    let name = parent
+        .check_name
+        .clone()
+        .or_else(|| parent.file_name.clone())
+        .unwrap_or_default();
+    Ok(CheckFileRemoval {
+        space,
+        authorized,
+        goal,
+        goal_id,
+        check_id,
+        parent,
+        version,
+        finding_id: finding.map(|f| f.id),
+        key,
+        name,
+        person_id,
+    })
+}
+
+async fn lock_latest_version_and_finding(
+    tx: &DatabaseTransaction,
+    parent: &file::Model,
+) -> Result<(version::Model, Option<space_goal_finding::Model>), AgentFileError> {
     let latest_num = parent.latest_version.ok_or(AgentFileError::NotFound)?;
-    let versions = AgentFileVersionRepository::builder()
-        .connection(write.transaction())
-        .build();
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
     let version = versions
         .by_file_and_number(parent.id, latest_num)
         .await?
@@ -3779,163 +3900,157 @@ pub async fn remove_file(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let finding = GoalFindingRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .by_evidence_file(parent.tenant_id, parent.id)
         .await?;
+    Ok((version, finding))
+}
+
+fn check_remove_permission(
+    caller: &Caller,
+    role: crate::SpaceRole,
+    version: &version::Model,
+    finding: Option<&space_goal_finding::Model>,
+) -> Result<Uuid, AgentFileError> {
     let attacher = version
         .person_id
-        .or_else(|| finding.as_ref().map(|row| row.person_id));
+        .or_else(|| finding.map(|row| row.person_id));
     let person_id = require_stored_id(caller.person_id())?;
-    let is_lead = matches!(
-        authorized.role,
-        crate::SpaceRole::Owner | crate::SpaceRole::Admin
-    );
+    let is_lead = matches!(role, crate::SpaceRole::Owner | crate::SpaceRole::Admin);
     if !is_lead && attacher != Some(person_id) {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    let key = format_key(KeyKind::File, parent.number);
-    let name = parent
-        .check_name
-        .clone()
-        .or_else(|| parent.file_name.clone())
-        .unwrap_or_default();
-    if !confirm {
-        let goal = GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .by_id(&goal_id.to_string())
-            .await?;
-        let check_num = GoalCheckRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .for_goal(goal_id)
-            .await?
-            .into_iter()
-            .find(|c| c.id == check_id)
-            .map(|c| c.number);
-        let mut preview = vec![lorebay_problem::PreviewItem::Record(
-            [
-                ("kind".into(), json!("file")),
-                ("id".into(), json!(parent.id)),
-                ("key".into(), json!(key)),
-                ("name".into(), json!(name)),
-                ("space_id".into(), json!(space.id)),
-                ("goal_id".into(), json!(goal_id)),
-                ("check_id".into(), json!(check_id)),
-            ]
-            .into_iter()
-            .collect(),
-        )];
-        if let Some(finding) = &finding {
-            let goal_key = goal.map(|g| format_key(KeyKind::Goal, g.number));
-            let check_key = check_num.map(|n| format_key(KeyKind::Check, n));
-            preview.push(lorebay_problem::PreviewItem::Record(
-                [
-                    ("kind".into(), json!("finding")),
-                    ("id".into(), json!(finding.id)),
-                    ("goal_key".into(), json!(goal_key)),
-                    ("check_key".into(), json!(check_key)),
-                ]
-                .into_iter()
-                .collect(),
-            ));
-        }
-        return Err(AgentFileError::RemovePreview { preview });
-    }
-    let (erased_at, remover_id, erasure) = if version.erased_at.is_some() {
-        let pending = lorebay_storage::unjournaled_entry_for_scope(
-            write.transaction(),
-            version.tenant_id,
-            Scope {
-                kind: ScopeKind::Version,
-                id: version.id,
-            },
-            ErasureCause::Removal,
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
-        write.finish_without_record();
-        (version.erased_at, version.removed_by, pending)
-    } else {
-        let removed_at_millis = now_millis()?;
-        let at = stored_time(removed_at_millis)?;
-        cleanup_file_versions(
-            write.transaction(),
-            write.entitlements(),
-            from_ref(&version),
-            PurgeClass::Hour,
-            SystemTime::now(),
+    Ok(person_id)
+}
+
+async fn build_remove_preview(
+    tx: &DatabaseTransaction,
+    target: &CheckFileRemoval,
+) -> Result<Vec<lorebay_problem::PreviewItem>, AgentFileError> {
+    let mut preview = vec![lorebay_problem::PreviewItem::Record(
+        [
+            ("kind".into(), json!("file")),
+            ("id".into(), json!(target.parent.id)),
+            ("key".into(), json!(target.key)),
+            ("name".into(), json!(target.name)),
+            ("space_id".into(), json!(target.space.id)),
+            ("goal_id".into(), json!(target.goal_id)),
+            ("check_id".into(), json!(target.check_id)),
+        ]
+        .into_iter()
+        .collect(),
+    )];
+    let Some(finding_id) = target.finding_id else {
+        return Ok(preview);
+    };
+    let goal_key = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&target.goal_id.to_string())
+        .await?
+        .map(|g| format_key(KeyKind::Goal, g.number));
+    let check_key = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(target.goal_id)
+        .await?
+        .into_iter()
+        .find(|c| c.id == target.check_id)
+        .map(|c| format_key(KeyKind::Check, c.number));
+    preview.push(lorebay_problem::PreviewItem::Record(
+        [
+            ("kind".into(), json!("finding")),
+            ("id".into(), json!(finding_id)),
+            ("goal_key".into(), json!(goal_key)),
+            ("check_key".into(), json!(check_key)),
+        ]
+        .into_iter()
+        .collect(),
+    ));
+    Ok(preview)
+}
+
+async fn already_erased_removal(
+    write: &mut Write<'_>,
+    version: &version::Model,
+) -> Result<RemovalErasure, AgentFileError> {
+    let pending = lorebay_storage::unjournaled_entry_for_scope(
+        write.transaction(),
+        version.tenant_id,
+        Scope {
+            kind: ScopeKind::Version,
+            id: version.id,
+        },
+        ErasureCause::Removal,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    write.finish_without_record();
+    Ok((version.erased_at, version.removed_by, pending))
+}
+
+async fn erase_check_file_version(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: &CheckFileRemoval,
+) -> Result<RemovalErasure, AgentFileError> {
+    let removed_at_millis = now_millis()?;
+    let at = stored_time(removed_at_millis)?;
+    cleanup_file_versions(
+        write.transaction(),
+        write.entitlements(),
+        from_ref(&target.version),
+        PurgeClass::Hour,
+        SystemTime::now(),
+    )
+    .await?;
+    AgentFileVersionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .scrub_erased_with_actor(
+            target.version.clone(),
+            at,
+            FILE_GONE_REMOVED.to_owned(),
+            Some(target.person_id),
         )
         .await?;
-        let versions = AgentFileVersionRepository::builder()
-            .connection(write.transaction())
-            .build();
-        versions
-            .scrub_erased_with_actor(
-                version.clone(),
-                at,
-                FILE_GONE_REMOVED.to_owned(),
-                Some(person_id),
-            )
-            .await?;
-        let erasure = lorebay_storage::Erasure {
-            scope: Scope {
-                kind: ScopeKind::Version,
-                id: version.id,
-            },
-            tenant_id: Some(version.tenant_id),
-            space_id: Some(version.space_id),
-            cause: ErasureCause::Removal,
-            class: PurgeClass::Hour,
-        };
-        let part = FileRemovalPart {
-            tenant_id: version.tenant_id,
-            version_id: version.id,
-            removed_by: person_id,
-            removed_at_millis,
-        };
-        let parts = BTreeMap::from([(FILE_VERSION_REMOVAL.into(), json!(part))]);
-        let journal = write.personal_context_erasure()?;
-        let record =
-            lorebay_storage::erase(write.transaction(), journal.registry(), &[erasure], &parts)
-                .await
-                .map_err(anyhow::Error::from)?;
-        let mut refs = agent_file_refs(&parent);
-        refs.version = version.version_number;
-        write.record_metadata(
-            WriteOperation::RemoveFile,
-            &caller.tenant_id,
-            vec![refs],
-            BTreeMap::from([
-                ("version".into(), json!(version.version_number)),
-                ("goal_id".into(), json!(goal_id)),
-                ("check_id".into(), json!(check_id)),
-            ]),
-        );
-        super::goals::refresh_goal_request(write, caller, &authorized, &locked_goal)
-            .await
-            .map_err(goal_preflight_error)?;
-        (Some(at), Some(person_id), Some(record))
+    let erasure = lorebay_storage::Erasure {
+        scope: Scope {
+            kind: ScopeKind::Version,
+            id: target.version.id,
+        },
+        tenant_id: Some(target.version.tenant_id),
+        space_id: Some(target.version.space_id),
+        cause: ErasureCause::Removal,
+        class: PurgeClass::Hour,
     };
-    let erasure_entry_id = erasure.as_ref().map(|record| record.entry_id);
-    if let Some(record) = erasure {
-        write.record_erasure(record);
-    }
-    let by = load_remover_name(write.transaction(), parent.tenant_id, remover_id).await?;
-    let tombstone_values = erased_values_with_by(None, erased_at, by.as_deref());
-    let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
-    Ok(RemoveFileOutcome {
-        space_id: space.id,
-        file_id: parent.id,
-        key,
-        name,
-        goal_id,
-        check_id,
-        finding_id: finding.map(|f| f.id),
-        tombstone,
-        tombstone_code: FILE_GONE_REMOVED.to_owned(),
-        tombstone_values,
-        erasure_entry_id,
-    })
+    let part = FileRemovalPart {
+        tenant_id: target.version.tenant_id,
+        version_id: target.version.id,
+        removed_by: target.person_id,
+        removed_at_millis,
+    };
+    let parts = BTreeMap::from([(FILE_VERSION_REMOVAL.into(), json!(part))]);
+    let journal = write.personal_context_erasure()?;
+    let record =
+        lorebay_storage::erase(write.transaction(), journal.registry(), &[erasure], &parts)
+            .await
+            .map_err(anyhow::Error::from)?;
+    let mut refs = agent_file_refs(&target.parent);
+    refs.version = target.version.version_number;
+    write.record_metadata(
+        WriteOperation::RemoveFile,
+        &caller.tenant_id,
+        vec![refs],
+        BTreeMap::from([
+            ("version".into(), json!(target.version.version_number)),
+            ("goal_id".into(), json!(target.goal_id)),
+            ("check_id".into(), json!(target.check_id)),
+        ]),
+    );
+    super::goals::refresh_goal_request(write, caller, &target.authorized, &target.goal)
+        .await
+        .map_err(goal_preflight_error)?;
+    Ok((Some(at), Some(target.person_id), Some(record)))
 }

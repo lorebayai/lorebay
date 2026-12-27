@@ -10,14 +10,17 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_deletion::account_is_live_in;
+use crate::AccountEmail;
 use crate::entity::{account, account_link};
+use crate::notification_reads::account_language_from;
 use crate::rate_limit::{FixedRateLimit, reserve_address_email};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
 use crate::repository::account_link::AccountLinkRepository;
-use crate::{AccountEmail, account_language_in};
 
 pub(crate) const RECOVERY: &str = "recovery";
+pub(crate) const SIGN_UP: &str = "sign_up";
+pub(crate) const SIGN_UP_LABEL: &str = "account-link.sign_up";
 // Codes need 256 random bits of entropy.
 const CODE_BYTES: usize = 32;
 const RECOVERY_LABEL: &str = "account-link.recovery";
@@ -26,6 +29,10 @@ const RECOVERY_LABEL: &str = "account-link.recovery";
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct IssueLink<'a> {
     pub account: &'a account::Model,
+    #[builder(default = RECOVERY)]
+    pub purpose: &'a str,
+    #[builder(default = None)]
+    pub sign_up_hash: Option<String>,
     pub address_key: &'a str,
     pub hash_key: &'a HashKey,
     pub expires_at: DateTime<Utc>,
@@ -59,8 +66,13 @@ pub(crate) async fn issue_in(
     AccountLinkRepository { connection: tx }
         .replace(account_link::Model {
             account_id: input.account.id,
-            purpose: RECOVERY.into(),
-            code_hash: input.hash_key.keyed_hash(RECOVERY_LABEL, code.expose()),
+            purpose: input.purpose.into(),
+            code_hash: Some(
+                input
+                    .hash_key
+                    .keyed_hash(label(input.purpose), code.expose()),
+            ),
+            sign_up_hash: input.sign_up_hash,
             expires_at: input.expires_at.fixed_offset(),
             created_at: input.now.fixed_offset(),
             updated_at: input.now.fixed_offset(),
@@ -68,10 +80,18 @@ pub(crate) async fn issue_in(
         .await?;
     Ok(Some(
         AccountEmail::builder()
+            .kind(if input.purpose == SIGN_UP {
+                crate::AccountEmailKind::SignUp
+            } else {
+                crate::AccountEmailKind::Recovery
+            })
             .address(address.clone())
             .code(code)
             .expires_at(input.expires_at)
-            .language(account_language_in(tx, input.account.id).await?)
+            .language(account_language_from(
+                input.account.language.as_deref(),
+                input.account.language_detected.as_deref(),
+            ))
             .time_zone(input.account.time_zone.clone())
             .build(),
     ))
@@ -81,11 +101,12 @@ pub(crate) async fn take_in(
     tx: &DatabaseTransaction,
     key: &HashKey,
     code: &Secret<String>,
+    purpose: &str,
     now: DateTime<Utc>,
 ) -> anyhow::Result<Option<account_link::Model>> {
     let links = AccountLinkRepository { connection: tx };
-    let hash = key.keyed_hash(RECOVERY_LABEL, code.expose());
-    let Some(link) = links.by_hash(RECOVERY, &hash).await? else {
+    let hash = key.keyed_hash(label(purpose), code.expose());
+    let Some(link) = links.by_hash(purpose, &hash).await? else {
         return Ok(None);
     };
     let Some(account) = (AccountRepository { connection: tx })
@@ -98,6 +119,26 @@ pub(crate) async fn take_in(
         return Ok(None);
     }
     Ok(links.take(&link, now.fixed_offset()).await?.then_some(link))
+}
+
+pub(crate) async fn save_receipt_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    sign_up_hash: String,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    AccountLinkRepository { connection: tx }
+        .replace(account_link::Model {
+            account_id,
+            purpose: SIGN_UP.into(),
+            code_hash: None,
+            sign_up_hash: Some(sign_up_hash),
+            expires_at: expires_at.fixed_offset(),
+            created_at: now.fixed_offset(),
+            updated_at: now.fixed_offset(),
+        })
+        .await
 }
 
 pub(crate) async fn end_in(
@@ -125,5 +166,13 @@ impl Debug for IssueLink<'_> {
         f.debug_struct("IssueLink")
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
+    }
+}
+
+fn label(purpose: &str) -> &'static str {
+    if purpose == SIGN_UP {
+        SIGN_UP_LABEL
+    } else {
+        RECOVERY_LABEL
     }
 }

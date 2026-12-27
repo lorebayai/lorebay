@@ -63,67 +63,11 @@ async fn remove(
     let http = Http::new()?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
-        let target = match write.target(store).await? {
-            Some(target) => target,
-            None => {
-                let current = http
-                    .authorized(
-                        &space.session,
-                        Method::GET,
-                        &space.path(&[FILES, file])?,
-                        None,
-                    )
-                    .await?;
-                let space_id = required_text(&current["space"], "id")?;
-                let file_id = required_text(&current, "id")?;
-                let uuid = Uuid::parse_str(file_id).map_err(|_| invalid_response())?;
-                let path = format!(
-                    "/v1/namespaces/{}/spaces/{space_id}/files/{file_id}",
-                    space.session.sign_in.slug
-                );
-                let label = format!(
-                    "{} {}",
-                    display_value(&current["key"]),
-                    display_value(&current["name"])
-                );
-                write
-                    .bind_target(
-                        store,
-                        WriteTarget::builder()
-                            .id(uuid)
-                            .path(Some(path))
-                            .label(Some(label))
-                            .build(),
-                    )
-                    .await?
-            }
-        };
+        let target = resolve_remove_target(&http, space, store, &write, file).await?;
         let path = target.path.as_deref().ok_or_else(invalid_response)?;
         if !yes {
-            let preview_err = http
-                .authorized_without_key(
-                    &space.session,
-                    Method::DELETE,
-                    path,
-                    Some(&json!({"confirm": false})),
-                )
-                .await
-                .err()
-                .ok_or_else(invalid_response)?;
-            if matches!(mode, OutputMode::Json) {
-                return Err(preview_err);
-            }
             let label = target.label.as_deref().unwrap_or(file);
-            output::confirm("Remove", label).map_err(|error| {
-                if error.exit_code() == 2 {
-                    Failure::local(
-                        CLI_USAGE,
-                        "Pass --yes to remove this file without a prompt.",
-                    )
-                } else {
-                    error
-                }
-            })?;
+            confirm_remove(&http, space, path, label, mode).await?;
         }
         let body = http
             .authorized_write(
@@ -150,6 +94,80 @@ async fn remove(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     result
+}
+
+async fn resolve_remove_target(
+    http: &Http,
+    space: &Space,
+    store: &Store,
+    write: &WriteKey,
+    file: &str,
+) -> Result<WriteTarget> {
+    if let Some(target) = write.target(store).await? {
+        return Ok(target);
+    }
+    let current = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[FILES, file])?,
+            None,
+        )
+        .await?;
+    let space_id = required_text(&current["space"], "id")?;
+    let file_id = required_text(&current, "id")?;
+    let uuid = Uuid::parse_str(file_id).map_err(|_| invalid_response())?;
+    let path = format!(
+        "/v1/namespaces/{}/spaces/{space_id}/files/{file_id}",
+        space.session.sign_in.slug
+    );
+    let label = format!(
+        "{} {}",
+        display_value(&current["key"]),
+        display_value(&current["name"])
+    );
+    write
+        .bind_target(
+            store,
+            WriteTarget::builder()
+                .id(uuid)
+                .path(Some(path))
+                .label(Some(label))
+                .build(),
+        )
+        .await
+}
+
+async fn confirm_remove(
+    http: &Http,
+    space: &Space,
+    path: &str,
+    label: &str,
+    mode: OutputMode,
+) -> Result<()> {
+    let preview_err = http
+        .authorized_without_key(
+            &space.session,
+            Method::DELETE,
+            path,
+            Some(&json!({"confirm": false})),
+        )
+        .await
+        .err()
+        .ok_or_else(invalid_response)?;
+    if matches!(mode, OutputMode::Json) {
+        return Err(preview_err);
+    }
+    output::confirm("Remove", label).map_err(|error| {
+        if error.exit_code() == 2 {
+            Failure::local(
+                CLI_USAGE,
+                "Pass --yes to remove this file without a prompt.",
+            )
+        } else {
+            error
+        }
+    })
 }
 
 async fn locate(

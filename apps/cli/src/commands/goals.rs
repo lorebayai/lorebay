@@ -1319,23 +1319,8 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .join("")
 }
 
-fn goal_lines(body: &Value) -> Vec<String> {
-    let terms = &body["terms"];
-    let mut lines = vec![record_line(body), terms_line(body, Some("made"))];
-    lines.push(attributed_text(&terms["outcome"]));
-    if !terms["constraints"].is_null() {
-        lines.push(attributed_text(&terms["constraints"]));
-    }
-    if let Some(due) = terms["deadline"].as_str() {
-        lines.push(format!("Due {due}"));
-    }
-    lines.push(format!("Cadence {}", display_value(&terms["cadence"])));
-    if let Some(spend) = body["spend"]["words"].as_str() {
-        lines.push(spend.to_owned());
-    }
-    if !terms["budget"].is_null() {
-        lines.push(attributed_text(&terms["budget"]["words"]));
-    }
+fn check_lines(terms: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
     for check in terms["checks"].as_array().into_iter().flatten() {
         lines.push(format!(
             "{} · {} · {}",
@@ -1354,6 +1339,27 @@ fn goal_lines(body: &Value) -> Vec<String> {
             }
         }
     }
+    lines
+}
+
+fn goal_lines(body: &Value) -> Vec<String> {
+    let terms = &body["terms"];
+    let mut lines = vec![record_line(body), terms_line(body, Some("made"))];
+    lines.push(attributed_text(&terms["outcome"]));
+    if !terms["constraints"].is_null() {
+        lines.push(attributed_text(&terms["constraints"]));
+    }
+    if let Some(due) = terms["deadline"].as_str() {
+        lines.push(format!("Due {due}"));
+    }
+    lines.push(format!("Cadence {}", display_value(&terms["cadence"])));
+    if let Some(spend) = body["spend"]["words"].as_str() {
+        lines.push(spend.to_owned());
+    }
+    if !terms["budget"].is_null() {
+        lines.push(attributed_text(&terms["budget"]["words"]));
+    }
+    lines.extend(check_lines(terms));
     lines.extend(gate_lines(body));
     lines.push(health_line(&body["health"]));
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {

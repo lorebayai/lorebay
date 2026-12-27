@@ -158,6 +158,7 @@ their own tool, never by a form here. Offline, the button is left out.
 Stories in Storybook
 
 - No agents yet
+- No agents yet on a phone
 
 ## Disconnect selected agents
 

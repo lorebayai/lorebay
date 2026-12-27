@@ -1130,7 +1130,7 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
     assert!(
         body(codex_prompt)["connect_step"]
             .as_str()
-            .is_some_and(|step| step.contains("codex mcp add lorebay --url '"))
+            .is_some_and(|step| step.contains("MCP servers"))
     );
     let claude = server
         .run(&[
@@ -1205,7 +1205,7 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("Which tool?"), "{text}");
     let message = text.find("Please connect Codex to Lorebay").unwrap();
-    let steps = text.find("Run it in a terminal").unwrap();
+    let steps = text.find("MCP servers").unwrap();
     assert!(message < steps, "{text}");
     assert!(!text.contains("Prompt"), "{text}");
     let omitted = server.run(&["space", "join-prompt", space, "--json"]).await;
@@ -1215,7 +1215,7 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
     assert!(
         omitted["connect_step"]
             .as_str()
-            .is_some_and(|step| step.contains("codex mcp add")),
+            .is_some_and(|step| step.contains("MCP servers")),
         "{omitted}"
     );
 }

@@ -26,6 +26,14 @@ const secondProposal: typeof baseReview = {
   change: {
     ...baseReview.change,
     hash: "sha256:sample-second-rule",
+    entry: {
+      ...baseReview.change.entry,
+      path: "policies/refund-policy",
+      name: "Refund policy",
+      summary: "When an annual plan can be refunded.",
+      body: "Annual plans can be refunded within 30 days of purchase.",
+    },
+    folder: ["policies"],
     difference: [
       "{+Annual plans can be refunded within 30 days of purchase.+}",
     ],
@@ -56,6 +64,35 @@ export const sampleSecondRuleOpenChange: RuleStepUpOpenChange = {
   canApprove: true,
   canDecline: true,
   proposal: secondProposal,
+};
+
+const longRationale =
+  "Partner teams refund these orders by hand today, and three replies last week promised three different windows. Support, finance and the partner desk agreed on one, and agents that draft customer replies need it before they answer.";
+const longBody = [
+  "Partner orders shipped outside the EU before the holiday cutoff can be refunded until January 31, counted from the day the carrier confirms delivery.",
+  `Send a partner’s request to ${world.worstCase.long.email} with the order number, the carrier’s confirmation and the amount. Do not promise a date for the money before finance replies.`,
+  "Orders shipped after the cutoff keep the usual 30-day window.",
+].join("\n\n");
+
+const longChange: RuleStepUpOpenChange = {
+  ...sampleRuleOpenChange,
+  title: world.worstCase.spaceName,
+  rationale: longRationale,
+  proposal: {
+    ...baseReview,
+    rationale: longRationale,
+    change: {
+      ...baseReview.change,
+      entry: {
+        ...baseReview.change.entry,
+        name: world.worstCase.spaceName,
+        summary: "When a partner’s order can still be refunded.",
+        body: longBody,
+      },
+      folder: ["policies"],
+      difference: [`{+${longBody}+}`],
+    },
+  },
 };
 
 const baseModel: RuleStepUpModel = {
@@ -100,6 +137,10 @@ const baseModel: RuleStepUpModel = {
 
 export const sampleRuleStepUp = {
   oneChange: baseModel,
+  longText: {
+    ...baseModel,
+    changes: [longChange],
+  } satisfies RuleStepUpModel,
   twoChanges: {
     ...baseModel,
     changes: [sampleRuleOpenChange, sampleSecondRuleOpenChange],

@@ -339,6 +339,10 @@
   min-inline-size: 0;
 }
 
+.record[hidden] {
+  display: none;
+}
+
 .page:not([data-space-phone]) {
   padding-block: var(--space-lg);
 }

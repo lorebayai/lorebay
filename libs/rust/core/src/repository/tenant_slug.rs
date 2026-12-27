@@ -85,6 +85,14 @@ impl<C: ConnectionTrait> TenantSlugRepository<'_, C> {
             .await
     }
 
+    pub async fn delete_tenant(&self, tenant: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     /// Leaves a deleted tenant's slugs taken, naming nothing.
     pub async fn forget_tenant(&self, tenant: Uuid) -> Result<u64, DbErr> {
         Ok(Entity::update_many()

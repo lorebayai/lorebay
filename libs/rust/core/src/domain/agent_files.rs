@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -19,6 +19,7 @@ use super::agent_file_stores::{cleanup_file_versions, file_scopes};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::file_gone::{FILE_GONE_DELETED, erased_values};
+use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
 use super::people::people_names;
@@ -66,7 +67,7 @@ pub enum AgentFileError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{}", self.message().english())]
-    FileTooLarge,
+    FileTooLarge { name: String, size: u64, limit: u64 },
     #[error("{}", detail.english())]
     GoalRefused { code: String, detail: Message },
     #[error(transparent)]
@@ -90,7 +91,7 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     PartMisaligned,
     #[error("{}", self.message().english())]
-    PartTooLarge,
+    PartTooLarge { limit: u64 },
     #[error("{}", self.message().english())]
     RemovePreview {
         preview: Vec<lorebay_problem::PreviewItem>,
@@ -397,13 +398,13 @@ impl AgentFileError {
             Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
                 "validation.failed"
             }
-            Self::FileTooLarge => "file.too_large",
+            Self::FileTooLarge { .. } => "file.too_large",
             Self::GoalRefused { .. } => "validation.failed",
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::NotCheckFile | Self::RemovePreview { .. } => "validation.failed",
             Self::PartChanged { .. } => "file.part_changed",
             Self::PartMisaligned => "file.part_misaligned",
-            Self::PartTooLarge => "validation.payload_too_large",
+            Self::PartTooLarge { .. } => "validation.payload_too_large",
             Self::ScanUnfinished { .. } => SCAN_UNFINISHED_CODE,
             Self::SecretFound { .. } => SECRET_FOUND_CODE,
             Self::SentBelowReceived { .. } => "validation.failed",
@@ -430,7 +431,13 @@ impl AgentFileError {
                 message!(messages, "storage-keys-unavailable")
             }
             Self::Storage(_) => Message::default(),
-            Self::FileTooLarge => message!(messages, "file-too-large"),
+            Self::FileTooLarge { name, size, limit } => message!(
+                messages,
+                "file-too-large",
+                name = MessageValue::Text(name.clone()),
+                size = MessageValue::Text(format_decimal_mb(*size)),
+                limit = MessageValue::Size(*limit)
+            ),
             Self::GoalRefused { detail, .. } => detail.clone(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter(field) => match *field {
@@ -449,7 +456,9 @@ impl AgentFileError {
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),
             Self::PartMisaligned => message!(messages, "file-part-misaligned"),
-            Self::PartTooLarge => message!(messages, "core-validation-payload-too-large-part"),
+            Self::PartTooLarge { .. } => {
+                message!(messages, "core-validation-payload-too-large-part")
+            }
             Self::ScanUnfinished { detail } | Self::SecretFound { detail } => detail.clone(),
             Self::SentBelowReceived { .. } => {
                 message!(messages, "core-validation-failed-sent-below-received")
@@ -1018,48 +1027,82 @@ pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
     refs
 }
 
+pub(in crate::domain) struct GoalFileRegistration {
+    pub(in crate::domain) tenant_id: Uuid,
+    pub(in crate::domain) space_id: Uuid,
+    pub(in crate::domain) goal_id: Uuid,
+    pub(in crate::domain) check_id: Uuid,
+    pub(in crate::domain) file_name: AgentFileName,
+    pub(in crate::domain) store: version::ActiveModel,
+    pub(in crate::domain) attach_call: serde_json::Value,
+}
+
 pub(in crate::domain) async fn insert_goal_file_registration(
     write: &mut Write<'_>,
     caller: &Caller,
-    (tenant_id, space_id, goal_id, check_id): (Uuid, Uuid, Uuid, Uuid),
-    file_name: AgentFileName,
-    store: version::ActiveModel,
-    attach_call: serde_json::Value,
+    registration: GoalFileRegistration,
 ) -> Result<(agent_file::Model, version::Model), AgentFileError> {
     let transaction = write.transaction();
     let link_token = reserve_link_token(transaction, LinkKind::File).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .take_number(&space_id.to_string(), space::Column::NextAgentFileNumber)
+        .take_number(
+            &registration.space_id.to_string(),
+            space::Column::NextAgentFileNumber,
+        )
         .await?;
-    let file = AgentFileRepository::builder()
+    let file = insert_goal_file_row(transaction, &registration, number, link_token).await?;
+    let version = insert_goal_version_row(transaction, caller, file.id, registration).await?;
+    write.record(
+        WriteOperation::RegisterAgentFile,
+        &caller.tenant_id,
+        vec![agent_file_refs(&file)],
+    );
+    Ok((file, version))
+}
+
+async fn insert_goal_file_row(
+    transaction: &DatabaseTransaction,
+    registration: &GoalFileRegistration,
+    number: i64,
+    link_token: String,
+) -> Result<agent_file::Model, AgentFileError> {
+    Ok(AgentFileRepository::builder()
         .connection(transaction)
         .build()
         .insert(agent_file::ActiveModel {
             id: Set(Uuid::now_v7()),
-            tenant_id: Set(tenant_id),
-            space_id: Set(space_id),
+            tenant_id: Set(registration.tenant_id),
+            space_id: Set(registration.space_id),
             task_id: Set(None),
-            goal_id: Set(Some(goal_id)),
-            check_id: Set(Some(check_id)),
+            goal_id: Set(Some(registration.goal_id)),
+            check_id: Set(Some(registration.check_id)),
             check_name: Set(None),
             number: Set(number),
             link_token: Set(link_token),
-            file_name: Set(Some(String::from(file_name))),
+            file_name: Set(Some(String::from(registration.file_name.clone()))),
             created_at: Set(stored_time(now_millis()?)?),
             ..Default::default()
         })
-        .await?;
-    let version = AgentFileVersionRepository::builder()
+        .await?)
+}
+
+async fn insert_goal_version_row(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    file_id: Uuid,
+    registration: GoalFileRegistration,
+) -> Result<version::Model, AgentFileError> {
+    Ok(AgentFileVersionRepository::builder()
         .connection(transaction)
         .build()
         .insert(version::ActiveModel {
-            tenant_id: Set(tenant_id),
-            space_id: Set(space_id),
+            tenant_id: Set(registration.tenant_id),
+            space_id: Set(registration.space_id),
             task_id: Set(None),
-            goal_id: Set(Some(goal_id)),
-            file_id: Set(file.id),
+            goal_id: Set(Some(registration.goal_id)),
+            file_id: Set(file_id),
             agent_id: Set(None),
             person_id: Set(Some(require_stored_id(caller.person_id())?)),
             summary: Set(None),
@@ -1067,16 +1110,10 @@ pub(in crate::domain) async fn insert_goal_file_registration(
             text: Set(None),
             created_at: Set(Some(stored_time(now_millis()?)?)),
             scanned: Set(Some(false)),
-            attach_call: Set(Some(attach_call)),
-            ..store
+            attach_call: Set(Some(registration.attach_call)),
+            ..registration.store
         })
-        .await?;
-    write.record(
-        WriteOperation::RegisterAgentFile,
-        &caller.tenant_id,
-        vec![agent_file_refs(&file)],
-    );
-    Ok((file, version))
+        .await?)
 }
 
 pub(in crate::domain) fn numbered_file_name(

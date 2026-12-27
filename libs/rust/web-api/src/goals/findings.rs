@@ -5,10 +5,10 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileName, AttachFindingInput, AttachedFindingFile, CallTarget, Caller, CompletedUpload,
-    FileAt, FindingStartResult, GoalVerdict, NewFinding, NewGoalReading, PursuitTarget,
-    RecordedFinding, StorePart, StoreReport, TargetKind, WriteCall, WriteOperation, Written,
-    complete_upload, prepare_agent_file_report, put_agent_file_part, read_finding_or_store,
-    start_finding_file, store_start_upload_refusal, write_once,
+    FileAt, FindingFileCheck, FindingStartResult, GoalVerdict, NewFinding, NewGoalReading,
+    PursuitTarget, RecordedFinding, StorePart, StoreReport, TargetKind, WriteCall, WriteOperation,
+    Written, complete_upload, prepare_agent_file_report, put_agent_file_part,
+    read_finding_or_store, start_finding_file, store_start_upload_refusal, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -75,8 +75,8 @@ pub(crate) struct FindingRequest {
 #[derive(Serialize, ToSchema)]
 #[serde(untagged)]
 enum FindingOrStoreAnswer {
-    Finding(WriteResult<RecordedFinding>),
-    Store(StoreAnswer),
+    Finding(Box<WriteResult<RecordedFinding>>),
+    Store(Box<StoreAnswer>),
 }
 
 impl From<&FindingRequest> for NewFinding {
@@ -140,38 +140,37 @@ pub(crate) async fn add<S: WebApiState>(
     let Some(file_req) = request.file.clone() else {
         return add_plain(&state, &caller, &path, call, NewFinding::from(&request)).await;
     };
-    let content = decode_inline_content(file_req.content.as_deref(), file_req.encoding.as_deref())?;
-    if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {
-        return Err(problem.into());
-    }
-    let size = content
-        .as_deref()
-        .map(|bytes| bytes.len() as u64)
-        .or(file_req.size)
-        .ok_or_else(|| {
-            ApiProblem::invalid(
-                "file.size",
-                "required",
-                lorebay_messages::message!(messages, "web-api-file-size-required"),
-            )
-        })?;
-    let name = AgentFileName::try_from(file_req.name)
-        .map_err(|error| ApiProblem::invalid("file.name", "invalid", error.message()))?;
-    let attach = AttachFindingInput {
-        finding: NewFinding::from(&request),
-        file: AttachedFindingFile { name, size },
-    };
+    add_with_file(
+        &state,
+        &caller,
+        &path,
+        call,
+        (NewFinding::from(&request), file_req),
+    )
+    .await
+}
+
+async fn add_with_file<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &CheckPath,
+    call: WriteCall<'_>,
+    (finding, file_req): (NewFinding, FindingFileRequest),
+) -> Result<Response, ApiProblem> {
+    let (attach, content) = parse_attach_input(state, finding, file_req)?;
     let result = write_once(state.library(), call, async |write| {
-        let goal = PursuitTarget {
+        let target = PursuitTarget {
             path_space: Some(&path.space),
             goal_id: &path.goal,
         };
         let store = start_finding_file(
             write,
             state.file_streams(),
-            &caller,
-            goal,
-            &path.check,
+            caller,
+            FindingFileCheck {
+                target,
+                check: &path.check,
+            },
             attach.clone(),
         )
         .await?;
@@ -191,10 +190,44 @@ pub(crate) async fn add<S: WebApiState>(
                 .result_ids
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("Missing recorded store ID"))?;
-            read_finding_or_store(state.library(), &caller, &path.goal, *id).await?
+            read_finding_or_store(state.library(), caller, &path.goal, *id).await?
         }
     };
-    complete_finding_start(&state, &caller, started, content).await
+    complete_finding_start(state, caller, started, content).await
+}
+
+fn parse_attach_input<S: WebApiState>(
+    state: &S,
+    finding: NewFinding,
+    file_req: FindingFileRequest,
+) -> Result<(AttachFindingInput, Option<Vec<u8>>), ApiProblem> {
+    let files = state.library().settings().core.files;
+    let content = decode_inline_content(
+        file_req.content.as_deref(),
+        file_req.encoding.as_deref(),
+        files.inline_upload,
+    )?;
+    if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {
+        return Err(problem.into());
+    }
+    let size = content
+        .as_deref()
+        .map(|bytes| bytes.len() as u64)
+        .or(file_req.size)
+        .ok_or_else(|| {
+            ApiProblem::invalid(
+                "file.size",
+                "required",
+                lorebay_messages::message!(messages, "web-api-file-size-required"),
+            )
+        })?;
+    let name = AgentFileName::try_from(file_req.name)
+        .map_err(|error| ApiProblem::invalid("file.name", "invalid", error.message()))?;
+    let attach = AttachFindingInput {
+        finding,
+        file: AttachedFindingFile { name, size },
+    };
+    Ok((attach, content))
 }
 
 async fn add_plain<S: WebApiState>(
@@ -231,6 +264,11 @@ async fn add_plain<S: WebApiState>(
     Ok((StatusCode::CREATED, Json(WriteResult::done(recorded))).into_response())
 }
 
+fn finding_created_response(finding: RecordedFinding) -> Response {
+    let answer = FindingOrStoreAnswer::Finding(Box::new(WriteResult::done(finding)));
+    (StatusCode::CREATED, Json(answer)).into_response()
+}
+
 async fn complete_finding_start<S: WebApiState>(
     state: &S,
     caller: &Caller,
@@ -238,21 +276,12 @@ async fn complete_finding_start<S: WebApiState>(
     content: Option<Vec<u8>>,
 ) -> Result<Response, ApiProblem> {
     let store = match started {
-        FindingStartResult::Finding(finding) => {
-            return Ok((
-                StatusCode::CREATED,
-                Json(FindingOrStoreAnswer::Finding(WriteResult::done(*finding))),
-            )
-                .into_response());
-        }
+        FindingStartResult::Finding(finding) => return Ok(finding_created_response(*finding)),
         FindingStartResult::Store(store) => store,
     };
     let Some(content) = content else {
-        return Ok((
-            StatusCode::CREATED,
-            Json(FindingOrStoreAnswer::Store(StoreAnswer::try_from(store)?)),
-        )
-            .into_response());
+        let answer = FindingOrStoreAnswer::Store(Box::new(StoreAnswer::try_from(store)?));
+        return Ok((StatusCode::CREATED, Json(answer)).into_response());
     };
     let at = FileAt {
         space: &store.space_id,
@@ -282,11 +311,7 @@ async fn complete_finding_start<S: WebApiState>(
     )
     .await?;
     match complete_upload(state.library(), caller, prepared).await? {
-        CompletedUpload::Finding(finding) => Ok((
-            StatusCode::CREATED,
-            Json(FindingOrStoreAnswer::Finding(WriteResult::done(*finding))),
-        )
-            .into_response()),
+        CompletedUpload::Finding(finding) => Ok(finding_created_response(*finding)),
         CompletedUpload::Task(_) => {
             Err(anyhow::anyhow!("Expected a check finding from attachment").into())
         }

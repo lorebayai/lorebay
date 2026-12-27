@@ -16,87 +16,107 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(agent_file()).await?;
-        for (name, columns) in [
-            ("space_agent_file_task", vec![SpaceAgentFile::TaskId]),
-            (
-                "space_agent_file_tenant_id_goal_id_idx",
-                vec![SpaceAgentFile::TenantId, SpaceAgentFile::GoalId],
-            ),
-            (
-                "space_agent_file_tenant_id_check_id_idx",
-                vec![SpaceAgentFile::TenantId, SpaceAgentFile::CheckId],
-            ),
-        ] {
-            manager
-                .create_index(index(name, SpaceAgentFile::Table, columns))
-                .await?;
-        }
+        create_agent_file_indexes(manager).await?;
         manager.create_table(agent_file_version()).await?;
-        for (name, columns) in [
-            (
-                "space_agent_file_version_task_id_idx",
-                vec![Version::TaskId],
-            ),
-            (
-                "space_agent_file_version_tenant_id_goal_id_idx",
-                vec![Version::TenantId, Version::GoalId],
-            ),
-            (
-                "space_agent_file_version_file_id_idx",
-                vec![Version::FileId],
-            ),
-            (
-                "space_agent_file_version_space_id_id_idx",
-                vec![Version::SpaceId, Version::Id],
-            ),
-            (
-                "space_agent_file_version_completed_at_id_idx",
-                vec![Version::CompletedAt, Version::Id],
-            ),
-        ] {
-            manager
-                .create_index(index(name, Version::Table, columns))
-                .await?;
-        }
+        create_version_indexes(manager).await?;
         manager.create_table(task_result_deliverable()).await?;
-        manager
-            .create_index(index(
-                "space_task_result_deliverable_file_id_idx",
-                SpaceTaskResultDeliverable::Table,
-                [SpaceTaskResultDeliverable::FileId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_task_result_deliverable_tenant_id_file_id_idx",
-                SpaceTaskResultDeliverable::Table,
-                [
-                    SpaceTaskResultDeliverable::TenantId,
-                    SpaceTaskResultDeliverable::FileId,
-                ],
-            ))
-            .await?;
+        create_deliverable_indexes(manager).await?;
         manager.create_table(finding()).await?;
-        for (name, columns) in [
-            (
-                "space_goal_finding_goal_id_idx",
-                vec![SpaceGoalFinding::GoalId],
-            ),
-            (
-                "space_goal_finding_round_id_idx",
-                vec![SpaceGoalFinding::RoundId],
-            ),
-            (
-                "space_goal_finding_tenant_id_evidence_file_id_idx",
-                vec![SpaceGoalFinding::TenantId, SpaceGoalFinding::EvidenceFileId],
-            ),
-        ] {
-            manager
-                .create_index(index(name, SpaceGoalFinding::Table, columns))
-                .await?;
-        }
+        create_finding_indexes(manager).await?;
         Ok(())
     }
+}
+
+async fn create_agent_file_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        ("space_agent_file_task", vec![SpaceAgentFile::TaskId]),
+        (
+            "space_agent_file_tenant_id_goal_id_idx",
+            vec![SpaceAgentFile::TenantId, SpaceAgentFile::GoalId],
+        ),
+        (
+            "space_agent_file_tenant_id_check_id_idx",
+            vec![SpaceAgentFile::TenantId, SpaceAgentFile::CheckId],
+        ),
+    ] {
+        manager
+            .create_index(index(name, SpaceAgentFile::Table, columns))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn create_version_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        (
+            "space_agent_file_version_task_id_idx",
+            vec![Version::TaskId],
+        ),
+        (
+            "space_agent_file_version_tenant_id_goal_id_idx",
+            vec![Version::TenantId, Version::GoalId],
+        ),
+        (
+            "space_agent_file_version_file_id_idx",
+            vec![Version::FileId],
+        ),
+        (
+            "space_agent_file_version_space_id_id_idx",
+            vec![Version::SpaceId, Version::Id],
+        ),
+        (
+            "space_agent_file_version_completed_at_id_idx",
+            vec![Version::CompletedAt, Version::Id],
+        ),
+    ] {
+        manager
+            .create_index(index(name, Version::Table, columns))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn create_deliverable_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        (
+            "space_task_result_deliverable_file_id_idx",
+            vec![SpaceTaskResultDeliverable::FileId],
+        ),
+        (
+            "space_task_result_deliverable_tenant_id_file_id_idx",
+            vec![
+                SpaceTaskResultDeliverable::TenantId,
+                SpaceTaskResultDeliverable::FileId,
+            ],
+        ),
+    ] {
+        manager
+            .create_index(index(name, SpaceTaskResultDeliverable::Table, columns))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn create_finding_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        (
+            "space_goal_finding_goal_id_idx",
+            vec![SpaceGoalFinding::GoalId],
+        ),
+        (
+            "space_goal_finding_round_id_idx",
+            vec![SpaceGoalFinding::RoundId],
+        ),
+        (
+            "space_goal_finding_tenant_id_evidence_file_id_idx",
+            vec![SpaceGoalFinding::TenantId, SpaceGoalFinding::EvidenceFileId],
+        ),
+    ] {
+        manager
+            .create_index(index(name, SpaceGoalFinding::Table, columns))
+            .await?;
+    }
+    Ok(())
 }
 
 fn agent_file() -> TableCreateStatement {
@@ -134,6 +154,11 @@ fn agent_file() -> TableCreateStatement {
 }
 
 fn agent_file_keys(table: &mut TableCreateStatement) {
+    agent_file_indexes(table);
+    agent_file_fks(table);
+}
+
+fn agent_file_indexes(table: &mut TableCreateStatement) {
     table
         .index(
             Index::create()
@@ -181,7 +206,11 @@ fn agent_file_keys(table: &mut TableCreateStatement) {
                 .col(SpaceAgentFile::TenantId)
                 .col(SpaceAgentFile::CheckId)
                 .col(SpaceAgentFile::CheckName),
-        )
+        );
+}
+
+fn agent_file_fks(table: &mut TableCreateStatement) {
+    table
         .foreign_key(&mut composite_fk(
             "space_agent_file_tenant_id_space_id_fkey",
             SpaceAgentFile::Table,
@@ -257,6 +286,17 @@ fn file_checks(table: &mut TableCreateStatement) {
                 .or(length(SpaceAgentFile::CheckName).between(1, 255)),
         ))
         .check((
+            "space_agent_file_summary_check",
+            Expr::col(SpaceAgentFile::Summary)
+                .is_null()
+                .or(length(SpaceAgentFile::Summary).between(1, LINE_CEILING)),
+        ));
+    record_and_role_checks(table);
+}
+
+fn record_and_role_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
             "space_agent_file_record_check",
             Expr::col(SpaceAgentFile::TaskId)
                 .is_not_null()
@@ -281,12 +321,6 @@ fn file_checks(table: &mut TableCreateStatement) {
                         .is_null()
                         .or(Expr::col(SpaceAgentFile::TaskId).is_not_null()),
                 ),
-        ))
-        .check((
-            "space_agent_file_summary_check",
-            Expr::col(SpaceAgentFile::Summary)
-                .is_null()
-                .or(length(SpaceAgentFile::Summary).between(1, LINE_CEILING)),
         ))
         .check((
             "space_agent_file_role_check",

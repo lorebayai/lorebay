@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, FixedOffset, NaiveDate};
 use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
@@ -18,7 +18,10 @@ use crate::domain::notification_reads::format_month_day;
 use crate::domain::people::people_names;
 use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::space_files::FileVisibility;
-use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
+use crate::entity::{
+    space_agent_file, space_agent_file_version, space_goal, space_goal_finding,
+    space_goal_term_check,
+};
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, GoalFindingRepository,
     GoalTermCheckRepository, GoalTermsRepository, MemberRepository, unique_uuids,
@@ -81,16 +84,7 @@ impl Board {
             .map(|finding| (finding.id, finding))
             .collect();
         let shown = || recent.iter().chain(setters.values()).chain(named);
-        let mut wordings: Vec<_> = shown()
-            .map(|finding| (row.id, finding.wording_version))
-            .collect();
-        wordings.sort_unstable();
-        wordings.dedup();
-        let worded = GoalTermCheckRepository::builder()
-            .connection(tx)
-            .build()
-            .for_versions(&wordings)
-            .await?;
+        let worded = load_wordings(tx, row.id, shown()).await?;
         let reopened = reopened_versions(tx, row.id, checks).await?;
         let agents: Vec<_> = shown()
             .flat_map(|finding| {
@@ -530,6 +524,23 @@ pub(super) fn has_evidence(row: &space_goal_finding::Model) -> bool {
     row.evidence_link.is_some() || row.evidence_note.is_some() || row.evidence_file_id.is_some()
 }
 
+async fn load_wordings<'a>(
+    tx: &DatabaseTransaction,
+    goal_id: Uuid,
+    findings: impl Iterator<Item = &'a space_goal_finding::Model>,
+) -> Result<Vec<space_goal_term_check::Model>, DbErr> {
+    let mut wordings: Vec<_> = findings
+        .map(|finding| (goal_id, finding.wording_version))
+        .collect();
+    wordings.sort_unstable();
+    wordings.dedup();
+    GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_versions(&wordings)
+        .await
+}
+
 async fn load_evidence_files(
     tx: &DatabaseTransaction,
     state: &LibraryState,
@@ -559,47 +570,64 @@ async fn load_evidence_files(
             id: version.id,
         }));
     let covered = FileVisibility::load_covered(tx, scopes).await?;
+    let removers = load_removers(tx, tenant, &versions).await?;
+    Ok(files
+        .into_iter()
+        .map(|file| {
+            let version = versions.get(&file.id);
+            let entry = build_evidence_file(state, &file, version, &covered, &removers);
+            (file.id, entry)
+        })
+        .collect())
+}
+
+async fn load_removers(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    versions: &HashMap<Uuid, space_agent_file_version::Model>,
+) -> Result<HashMap<String, String>, DbErr> {
     let remover_ids: Vec<_> = versions
         .values()
         .filter_map(|version| version.removed_by)
         .map(|id| id.to_string())
         .collect();
-    let removers = if remover_ids.is_empty() {
-        HashMap::new()
+    if remover_ids.is_empty() {
+        Ok(HashMap::new())
     } else {
-        people_names(tx, tenant, &remover_ids).await?
-    };
-    let mut map = HashMap::with_capacity(files.len());
-    for file in files {
-        let version = versions.get(&file.id);
-        let removed = FileVisibility::tombstone_at(&file, version, &covered).map(|(code, at)| {
-            let by = version
-                .and_then(|v| v.removed_by)
-                .and_then(|id| removers.get(&id.to_string()).map(String::as_str));
-            let values = erased_values_with_by(None, at, by);
-            gone_line(code, &values).english()
-        });
-        let link = removed
-            .is_none()
-            .then(|| short_link(state.settings(), LinkKind::File, &file.link_token))
-            .flatten();
-        let name = file
-            .check_name
-            .clone()
-            .or_else(|| file.file_name.clone())
-            .unwrap_or_default();
-        map.insert(
-            file.id,
-            GoalEvidenceFile {
-                id: file.id,
-                key: format_key(KeyKind::File, file.number),
-                name,
-                short_link: link,
-                removed,
-            },
-        );
+        people_names(tx, tenant, &remover_ids).await
     }
-    Ok(map)
+}
+
+fn build_evidence_file(
+    state: &LibraryState,
+    file: &space_agent_file::Model,
+    version: Option<&space_agent_file_version::Model>,
+    covered: &HashMap<lorebay_storage::Scope, (&'static str, DateTime<FixedOffset>)>,
+    removers: &HashMap<String, String>,
+) -> GoalEvidenceFile {
+    let removed = FileVisibility::tombstone_at(file, version, covered).map(|(code, at)| {
+        let by = version
+            .and_then(|v| v.removed_by)
+            .and_then(|id| removers.get(&id.to_string()).map(String::as_str));
+        let values = erased_values_with_by(None, at, by);
+        gone_line(code, &values).english()
+    });
+    let link = removed
+        .is_none()
+        .then(|| short_link(state.settings(), LinkKind::File, &file.link_token))
+        .flatten();
+    let name = file
+        .check_name
+        .clone()
+        .or_else(|| file.file_name.clone())
+        .unwrap_or_default();
+    GoalEvidenceFile {
+        id: file.id,
+        key: format_key(KeyKind::File, file.number),
+        name,
+        short_link: link,
+        removed,
+    }
 }
 
 /// A check's target, such as `at most 120 ms`.

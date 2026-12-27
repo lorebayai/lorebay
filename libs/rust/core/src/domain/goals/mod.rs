@@ -700,6 +700,13 @@ pub struct AttachedFindingFile {
     pub size: u64,
 }
 
+/// Identifies the goal check a finding file is being attached to.
+#[derive(Clone, Copy, Debug)]
+pub struct FindingFileCheck<'a> {
+    pub target: PursuitTarget<'a>,
+    pub check: &'a str,
+}
+
 /// Finding input paired with a file being attached as evidence.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

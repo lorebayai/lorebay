@@ -96,7 +96,7 @@ pub(super) async fn upload(
     if let Some(store) = arguments.store_report()? {
         return value(complete(state, streams, caller, arguments, &store).await?);
     }
-    let content = arguments.inline_content()?;
+    let content = arguments.inline_content(state.settings().core.files.inline_upload)?;
     let input = arguments.new_file(content.as_ref().map(|bytes| bytes.len() as u64))?;
     if let Some(problem) = store_start_upload_refusal(state, content.is_some()) {
         return Err(problem.into());

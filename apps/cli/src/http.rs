@@ -4,8 +4,7 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use httpdate::parse_http_date;
-use reqwest::header::ACCEPT;
-use reqwest::header::RETRY_AFTER;
+use reqwest::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use lorebay_types::Secret;
@@ -719,7 +718,7 @@ impl Http {
         }
         if let Some(bytes) = &request.raw_body {
             outgoing = outgoing
-                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .header(CONTENT_TYPE, "application/octet-stream")
                 .body(bytes.clone());
         } else if let Some(body) = request.body {
             outgoing = outgoing.json(body);

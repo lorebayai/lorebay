@@ -354,7 +354,8 @@ pub async fn read_space_file(
             },
         )
         .await?;
-    read_file_text(streams, detail, None, text).await
+    let limit = state.settings().core.files.scanned_text;
+    read_file_text(streams, detail, None, text, limit).await
 }
 
 pub(super) async fn space_file_at(
@@ -450,6 +451,41 @@ async fn check_file_detail(
         Uuid,
     ),
 ) -> Result<AgentFileDetail, AgentFileError> {
+    let (attached_to, people) =
+        load_check_attachment(tx, caller, (&file, version, goal_id)).await?;
+    let names = HashMap::new();
+    let (versions, _) = file_history(state, tx, (&file, None), &names).await?;
+    let name = file
+        .check_name
+        .clone()
+        .or_else(|| file.file_name.clone())
+        .ok_or_else(|| DbErr::Type("Missing check file name".into()))?;
+    let kind = classify_file_kind(&name).to_owned();
+    let summary = SpaceFileSummary {
+        space: None,
+        name: name.clone(),
+        title: name,
+        kind,
+        file: AgentFile::from_row(file, version, &names, &people, state.settings())?,
+    };
+    Ok(AgentFileDetail {
+        file: summary,
+        space: identity,
+        task: None,
+        attached_to: Some(attached_to),
+        versions,
+    })
+}
+
+async fn load_check_attachment(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (file, version, goal_id): (
+        &space_agent_file::Model,
+        Option<&space_agent_file_version::Model>,
+        Uuid,
+    ),
+) -> Result<(FileAttachment, HashMap<String, String>), AgentFileError> {
     let goal = GoalRepository::builder()
         .connection(tx)
         .build()
@@ -480,42 +516,22 @@ async fn check_file_detail(
         .or_else(|| finding.as_ref().map(|f| f.created_at))
         .ok_or(AgentFileError::NotFound)?;
     let people = people_names(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
-    let names = HashMap::new();
-    let (versions, _) = file_history(state, tx, (&file, None), &names).await?;
-    let name = file
-        .check_name
-        .clone()
-        .or_else(|| file.file_name.clone())
-        .ok_or_else(|| DbErr::Type("Missing check file name".into()))?;
-    let kind = classify_file_kind(&name).to_owned();
-    let summary = SpaceFileSummary {
-        space: None,
-        name: name.clone(),
-        title: name,
-        kind,
-        file: AgentFile::from_row(file, version, &names, &people, state.settings())?,
-    };
     let attached_by = file_adder(Some(attacher_id), &people)?;
-    Ok(AgentFileDetail {
-        file: summary,
-        space: identity,
-        task: None,
-        attached_to: Some(FileAttachment {
-            kind: AttachmentKind::Check,
-            goal: AttachmentGoal {
-                id: goal.id,
-                key: format_key(KeyKind::Goal, goal.number),
-                title: goal.title,
-            },
-            check: AttachmentCheck {
-                id: check_id,
-                key: format_key(KeyKind::Check, check_number),
-            },
-            attached_by,
-            attached_at: lorebay_http::ApiTime(attached_at.to_utc()),
-        }),
-        versions,
-    })
+    let attachment = FileAttachment {
+        kind: AttachmentKind::Check,
+        goal: AttachmentGoal {
+            id: goal.id,
+            key: format_key(KeyKind::Goal, goal.number),
+            title: goal.title,
+        },
+        check: AttachmentCheck {
+            id: check_id,
+            key: format_key(KeyKind::Check, check_number),
+        },
+        attached_by,
+        attached_at: lorebay_http::ApiTime(attached_at.to_utc()),
+    };
+    Ok((attachment, people))
 }
 
 /// The file's versions, and the mark of the agent it is shown under, read with theirs.

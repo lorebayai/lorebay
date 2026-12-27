@@ -37,57 +37,16 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::InvalidFilter(field) => {
             return ApiProblem::invalid(field, "invalid", error.message());
         }
-        AgentFileError::FileTooLarge
+        AgentFileError::FileTooLarge { .. }
         | AgentFileError::NotCheckFile
         | AgentFileError::PartMisaligned
         | AgentFileError::SecretFound { .. }
         | AgentFileError::ScanUnfinished { .. } => (422, 2, error.message()),
         AgentFileError::GoalRefused { code, detail } => {
-            let static_code = match code.as_str() {
-                "goal.check_changed" => "goal.check_changed",
-                "goal.check_wording_removed" => "goal.check_wording_removed",
-                "goal.state_invalid" => "goal.state_invalid",
-                "access.role_not_allowed" => "access.role_not_allowed",
-                "space.archived" => "space.archived",
-                "space.held" => "space.held",
-                "not_found.generic" => "not_found.generic",
-                _ => "validation.failed",
-            };
-            let status = match static_code {
-                "access.role_not_allowed" => 403,
-                "not_found.generic" => 404,
-                "goal.check_changed"
-                | "goal.check_wording_removed"
-                | "goal.state_invalid"
-                | "space.archived"
-                | "space.held" => 409,
-                _ => 422,
-            };
-            let exit_code = match status {
-                404 => 4,
-                422 => 2,
-                _ => 1,
-            };
-            return ApiProblem::new(
-                ErrorCode {
-                    code: static_code,
-                    status,
-                    title: "File refused",
-                    exit_code,
-                },
-                detail.clone(),
-            );
+            return goal_refused_problem(code, detail);
         }
         AgentFileError::RemovePreview { preview } => {
-            let mut problem = lorebay_http::validation_failed(vec![
-                lorebay_problem::InvalidField::builder()
-                    .field("confirm")
-                    .code("required")
-                    .detail(error.message())
-                    .build(),
-            ]);
-            problem.preview = Some(preview.clone());
-            return problem.into();
+            return remove_preview_problem(error.message(), preview);
         }
         AgentFileError::LargerThanDeclared => (413, 2, error.message()),
         AgentFileError::PartChanged { received } => (409, 1, part_changed(*received)),
@@ -100,8 +59,8 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::Storage(StorageError::KeysUnavailable { retry_after, .. }) => {
             return keys_unavailable(error.message(), *retry_after);
         }
-        AgentFileError::PartTooLarge => {
-            return payload_too_large(lorebay_core::PART_SIZE_LIMIT as usize).into();
+        AgentFileError::PartTooLarge { limit } => {
+            return payload_too_large(*limit as usize).into();
         }
         AgentFileError::NotFound | AgentFileError::NotUploaded => return ApiProblem::not_found(),
         _ => return ApiProblem::internal(&error),
@@ -119,6 +78,55 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         },
         detail,
     )
+}
+
+fn goal_refused_problem(code: &str, detail: &Message) -> ApiProblem {
+    let static_code = match code {
+        "goal.check_changed" => "goal.check_changed",
+        "goal.check_wording_removed" => "goal.check_wording_removed",
+        "goal.state_invalid" => "goal.state_invalid",
+        "access.role_not_allowed" => "access.role_not_allowed",
+        "space.archived" => "space.archived",
+        "space.held" => "space.held",
+        "not_found.generic" => "not_found.generic",
+        _ => "validation.failed",
+    };
+    let status = match static_code {
+        "access.role_not_allowed" => 403,
+        "not_found.generic" => 404,
+        "goal.check_changed"
+        | "goal.check_wording_removed"
+        | "goal.state_invalid"
+        | "space.archived"
+        | "space.held" => 409,
+        _ => 422,
+    };
+    let exit_code = match status {
+        404 => 4,
+        422 => 2,
+        _ => 1,
+    };
+    ApiProblem::new(
+        ErrorCode {
+            code: static_code,
+            status,
+            title: "File refused",
+            exit_code,
+        },
+        detail.clone(),
+    )
+}
+
+fn remove_preview_problem(detail: Message, preview: &[lorebay_problem::PreviewItem]) -> ApiProblem {
+    let mut problem = lorebay_http::validation_failed(vec![
+        lorebay_problem::InvalidField::builder()
+            .field("confirm")
+            .code("required")
+            .detail(detail)
+            .build(),
+    ]);
+    problem.preview = Some(preview.to_vec());
+    problem.into()
 }
 
 fn version_deleted_problem(error: AgentFileError) -> ApiProblem {

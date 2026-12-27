@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
-use chrono::Duration;
 use lorebay_types::sha256_hex;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
@@ -13,7 +13,6 @@ use crate::entity::{change_card as card, indexed_change};
 
 pub(super) const LIVE_INSTANCE: i64 = 1;
 const CARD_LOCK_CLASS: i32 = 0x6375_6364;
-const CARD_GAP: Duration = Duration::minutes(30);
 
 pub(super) type Anchor = (&'static str, Uuid);
 
@@ -49,7 +48,7 @@ pub(super) async fn lock_anchors(
 pub(super) async fn assign(
     tx: &DatabaseTransaction,
     change: &indexed_change::Model,
-    (kind, anchor): Anchor,
+    ((kind, anchor), grouped_within): (Anchor, Duration),
     aliases: &mut BTreeSet<CardKey>,
 ) -> Result<Uuid, DbErr> {
     use card::Column as C;
@@ -62,8 +61,8 @@ pub(super) async fn assign(
         .filter(C::AnchorKind.eq(kind))
         .filter(C::AnchorId.eq(anchor))
         .filter(C::MergedInto.is_null())
-        .filter(C::FirstAt.lte(at + CARD_GAP))
-        .filter(C::LastAt.gte(at - CARD_GAP))
+        .filter(C::FirstAt.lte(at + grouped_within))
+        .filter(C::LastAt.gte(at - grouped_within))
         .all(tx)
         .await?;
     let earliest = matches.iter().map(|card| (card.first_at, card.id)).min();

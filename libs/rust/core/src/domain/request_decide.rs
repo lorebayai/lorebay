@@ -525,7 +525,7 @@ async fn decided_receipt(
         "request-already-decided-at",
         request = named_request(row, "the"),
         decision = Value::Text(receipt_decision(row, decision).to_owned()),
-        decider = decision_name(write, row).await?,
+        decider = decision_name(write, row.decided_by).await?,
         channel = Value::Message(channel.message()),
         time = decided_time(row),
         words = outcome_words(row)
@@ -1691,7 +1691,7 @@ pub(super) async fn lock_decision_target(
     if operation == WriteOperation::ApproveRequest
         && let Some((row, role)) = control_operations::lock_for_click(write, caller, target).await?
     {
-        return Ok((row, Some(role)));
+        return Ok((row, role));
     }
     match target {
         PersonRequestTarget::Space { space, request } => {
@@ -2299,11 +2299,11 @@ pub(super) fn option_label(row: &space_person_request::Model, option: &str) -> O
 }
 
 /// The decider's name, or what stands for one this workspace can't name.
-async fn decision_name(
+pub(super) async fn decision_name(
     write: &Write<'_>,
-    row: &space_person_request::Model,
+    decided_by: Option<Uuid>,
 ) -> Result<Value, PersonRequestError> {
-    let Some(decider) = row.decided_by.map(|id| id.to_string()) else {
+    let Some(decider) = decided_by.map(|id| id.to_string()) else {
         return Ok(unnamed_person("person"));
     };
     let tenant = write
@@ -2400,7 +2400,7 @@ async fn resolve_immediate(
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
-        control_operations::make_change(write, (control, approver), row).await?;
+        control_operations::make_change(write, (control.as_ref(), approver), row).await?;
         reload_leave_row(write, row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;

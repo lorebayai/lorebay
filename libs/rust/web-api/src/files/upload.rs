@@ -84,7 +84,7 @@ impl UploadCaller {
                 AgentFileError::LargerThanDeclared
                     | AgentFileError::PartChanged { .. }
                     | AgentFileError::PartMisaligned
-                    | AgentFileError::PartTooLarge
+                    | AgentFileError::PartTooLarge { .. }
                     | AgentFileError::StoreIncomplete { .. }
             );
         match self {
@@ -125,7 +125,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
     ),
     request_body(
         content(("application/octet-stream")),
-        description = "With offset, send an empty body to read progress or send raw part bytes as application/octet-stream. A part can be up to 8 MiB. Before the last part, send whole frames and at least 5 MiB. With sent, send an empty body and omit Content-Length or set it to the literal 0."
+        description = "With offset, send an empty body to read progress or send raw part bytes as application/octet-stream. A part can be up to the server's part size. Before the last part, send whole frames and at least 5 MiB. With sent, send an empty body and omit Content-Length or set it to the literal 0."
     ),
     responses(
         (status = 200, description = "The store's IDs and bytes received so far.", body = UploadProgress),
@@ -141,7 +141,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 429, description = "request.too_many_uploads (four part uploads already open for the caller)", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 429, description = "request.too_many_uploads (too many part uploads open for the caller)", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -300,6 +300,14 @@ async fn report<S: WebApiState>(
         Some(outcome) => Written::Repeated(outcome),
         None => finish_report(state, caller, (&space, &file, &query.store, sent), call).await?,
     };
+    completed_report_response(state, caller, written).await
+}
+
+async fn completed_report_response<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    written: Written<CompletedUpload>,
+) -> Result<Response, ApiProblem> {
     let completed = match written {
         Written::First(completed) => completed,
         Written::Repeated(outcome) => match read_started_agent_file(

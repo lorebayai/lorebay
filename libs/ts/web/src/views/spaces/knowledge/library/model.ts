@@ -6,12 +6,14 @@ import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
 import { foldLetters, formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import { elapsedDays } from "../../goals/goal-page/goal-model";
 
 type Hue = CoverHue;
 
 export interface Entry {
   id: string;
+  key?: string;
   slug?: string;
   changedAt?: string;
   canonicalPath?: readonly string[];
@@ -144,13 +146,18 @@ export function entryAddress(
   }
 }
 
+function knowledgeSegments(levels: readonly Folder[], entry?: Entry) {
+  const segments = levels.slice(1).map(({ slug, id }) => slug ?? id);
+  if (entry) segments.push(entry.slug ?? entry.id);
+  return segments;
+}
+
 export function knowledgeHref(
   base: string,
   levels: readonly Folder[],
   entry?: Entry,
 ) {
-  const segments = levels.slice(1).map(({ slug, id }) => slug ?? id);
-  if (entry) segments.push(entry.slug ?? entry.id);
+  const segments = knowledgeSegments(levels, entry);
   return [base.replace(/\/$/, ""), ...segments.map(encodeURIComponent)].join(
     "/",
   );
@@ -162,6 +169,10 @@ export function knowledgeLinks(
   entries: readonly Entry[] = entriesIn(root),
   destination?: { base: string; navigation: RouteNavigation },
 ) {
+  const paths = new Map<string, MarkdownEntryLink>();
+  const keys = new Map<string, MarkdownEntryLink>();
+  const ids = new Map<string, MarkdownEntryLink>();
+  const lastSegments = new Map<string, MarkdownEntryLink | undefined>();
   const addresses = entries.flatMap((entry) => {
     if (entry.removed || entry.proposed) return [];
     const address = entryAddress(root, entry.id);
@@ -179,16 +190,25 @@ export function knowledgeLinks(
     if (!href) return [];
     const folders = levels.length > 1 ? levels.slice(1) : levels;
     const title = [...folders.map(({ name }) => name), entry.name].join(" › ");
+    const link = {
+      href: new URL(href, "https://lorebay.example.com").pathname,
+      title,
+    };
+    paths.set(knowledgeSegments(levels, entry).join("/").toLowerCase(), link);
+    if (entry.key) keys.set(entry.key.toLowerCase(), link);
+    ids.set(entry.id.toLowerCase(), link);
+    const last = (entry.slug ?? entry.id).toLowerCase();
+    lastSegments.set(last, lastSegments.has(last) ? undefined : link);
     return [{ entry, href, title }];
   });
-  const markdown = Object.fromEntries(
-    addresses.flatMap(({ entry, href, title }) =>
-      [...new Set([entry.id, entry.slug ?? entry.id])].map((id) => [
-        id,
-        { href: new URL(href, "https://lorebay.example.com").pathname, title },
-      ]),
+  const markdown = Object.fromEntries([
+    ...[...lastSegments].flatMap(([last, link]) =>
+      link ? [[last, link] as const] : [],
     ),
-  );
+    ...ids,
+    ...keys,
+    ...paths,
+  ]);
   return { addresses, markdown };
 }
 

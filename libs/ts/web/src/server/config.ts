@@ -170,6 +170,11 @@ const environment = z.object({
     10_000,
     defaultWebSettings.forms.seenDelayMs,
   ),
+  WEB__FORMS__DECISION_PRESS_DELAY: duration(
+    0,
+    5_000,
+    defaultWebSettings.forms.decisionPressDelayMs,
+  ),
   WEB__FORMS__DIFF_CELLS: wholeNumber(
     1,
     10_000_000,
@@ -334,6 +339,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       toastMs: values.WEB__FORMS__TOAST,
       botCheckWaitMs: values.WEB__FORMS__BOT_CHECK_WAIT,
       seenDelayMs: values.WEB__FORMS__SEEN_DELAY,
+      decisionPressDelayMs: values.WEB__FORMS__DECISION_PRESS_DELAY,
       diffCells: values.WEB__FORMS__DIFF_CELLS,
     }),
     actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",

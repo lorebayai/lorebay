@@ -1365,6 +1365,7 @@ export function MyAgentsView({
     <section
       className={styles.workspace}
       data-empty={(noAgents && !pane) || undefined}
+      data-page-column={noAgents && !pane ? "reading" : undefined}
       data-single={!hasAside || undefined}
       data-phone={phone || undefined}
       data-grouped-roster={showGroups || undefined}

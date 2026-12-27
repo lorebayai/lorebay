@@ -95,32 +95,8 @@ pub(super) async fn remove<S: WebApiState>(
     key: Option<IdempotencyKey>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<RemoveFileResponse>), ApiProblem> {
-    let request: RemoveFileRequest = if body.is_empty() {
-        RemoveFileRequest::default()
-    } else {
-        serde_json::from_slice(&body).map_err(|_| lorebay_http::malformed())?
-    };
-    let (space, file) = if key.is_some() {
-        resolve_path_target(
-            state.library(),
-            &caller,
-            FileAt {
-                space: &path.space,
-                file: &path.file,
-            },
-        )
-        .await?
-    } else {
-        (path.space.clone(), path.file.clone())
-    };
-    let ids = if key.is_some() {
-        vec![
-            Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-            Uuid::parse_str(&file).map_err(anyhow::Error::from)?,
-        ]
-    } else {
-        Vec::new()
-    };
+    let request = parse_remove_request(&body)?;
+    let (space, file, ids) = resolve_remove_target(&state, &caller, &path, key.is_some()).await?;
     let keyed = keyed_write(
         &caller,
         key,
@@ -137,17 +113,52 @@ pub(super) async fn remove<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
             .await?;
     }
-    let result = write_once(state.library(), call, async |write| {
-        let removed = remove_file(
-            write,
-            &caller,
-            FileAt {
-                space: &space,
-                file: &file,
-            },
-            request.confirm,
-        )
-        .await?;
+    let response = match run_remove(&state, &caller, (&space, &file), call, request.confirm).await?
+    {
+        Written::First(removed) => removed,
+        Written::Repeated(_) => repeat_remove_read(&state, &caller, (&space, &file)).await?,
+    };
+    Ok((StatusCode::OK, Json(RemoveFileResponse::from(response))))
+}
+
+fn parse_remove_request(body: &Bytes) -> Result<RemoveFileRequest, ApiProblem> {
+    if body.is_empty() {
+        Ok(RemoveFileRequest::default())
+    } else {
+        serde_json::from_slice(body).map_err(|_| lorebay_http::malformed().into())
+    }
+}
+
+async fn resolve_remove_target<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    path: &FilePath,
+    keyed: bool,
+) -> Result<(String, String, Vec<Uuid>), ApiProblem> {
+    if !keyed {
+        return Ok((path.space.clone(), path.file.clone(), Vec::new()));
+    }
+    let at = FileAt {
+        space: &path.space,
+        file: &path.file,
+    };
+    let (space, file) = resolve_path_target(state.library(), caller, at).await?;
+    let ids = vec![
+        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+        Uuid::parse_str(&file).map_err(anyhow::Error::from)?,
+    ];
+    Ok((space, file, ids))
+}
+
+async fn run_remove<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    (space, file): (&str, &str),
+    call: WriteCall<'_>,
+    confirm: bool,
+) -> Result<Written<RemoveFileOutcome>, ApiProblem> {
+    write_once(state.library(), call, async |write| {
+        let removed = remove_file(write, caller, FileAt { space, file }, confirm).await?;
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![removed.file_id],
@@ -155,46 +166,33 @@ pub(super) async fn remove<S: WebApiState>(
         };
         Ok::<_, ApiProblem>((removed, outcome))
     })
-    .await?;
-    let response = match result {
-        Written::First(removed) => removed,
-        Written::Repeated(_) => {
-            // Re-run confirm=true to read the current tombstone and verify authorization.
-            let repeat = write_once(
-                state.library(),
-                WriteCall {
-                    caller: &caller,
-                    keyed: None,
-                    operation: WriteOperation::RemoveFile,
-                    target: CallTarget::Object(lorebay_core::TargetKind::File, &file),
-                },
-                async |write| {
-                    let removed = remove_file(
-                        write,
-                        &caller,
-                        FileAt {
-                            space: &space,
-                            file: &file,
-                        },
-                        true,
-                    )
-                    .await?;
-                    Ok::<_, ApiProblem>((
-                        removed,
-                        RecordedOutcome {
-                            status: 200_u16,
-                            result_ids: Vec::new(),
-                            erasure_entry_id: None,
-                        },
-                    ))
-                },
-            )
-            .await?;
-            match repeat {
-                Written::First(removed) => removed,
-                Written::Repeated(_) => return Err(AgentFileError::NotFound.into()),
-            }
-        }
+    .await
+}
+
+async fn repeat_remove_read<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    (space, file): (&str, &str),
+) -> Result<RemoveFileOutcome, ApiProblem> {
+    // Re-run confirm=true to read the current tombstone and verify authorization.
+    let call = WriteCall {
+        caller,
+        keyed: None,
+        operation: WriteOperation::RemoveFile,
+        target: CallTarget::Object(lorebay_core::TargetKind::File, file),
     };
-    Ok((StatusCode::OK, Json(RemoveFileResponse::from(response))))
+    let repeat = write_once(state.library(), call, async |write| {
+        let removed = remove_file(write, caller, FileAt { space, file }, true).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: Vec::new(),
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((removed, outcome))
+    })
+    .await?;
+    match repeat {
+        Written::First(removed) => Ok(removed),
+        Written::Repeated(_) => Err(AgentFileError::NotFound.into()),
+    }
 }

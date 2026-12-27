@@ -19,15 +19,22 @@ use crate::entity::{render_job, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{Applied, ChangeConsumer, Event, HandlerVersion, LogHandler, Start};
 
-pub fn previews_consumer(renderer: Vec<PreviewKind>) -> Arc<dyn ChangeConsumer> {
-    Arc::new(PreviewsConsumer { renderer })
+/// Makes the preview jobs of uploaded files up to `largest_preview` bytes.
+pub fn previews_consumer(
+    renderer: Vec<PreviewKind>,
+    largest_preview: u64,
+) -> Arc<dyn ChangeConsumer> {
+    Arc::new(PreviewsConsumer {
+        renderer,
+        largest_preview,
+    })
 }
 
 /// Makes the version's pending jobs, of every planned rendition or of `only` one.
 pub(super) async fn create_jobs(
     tx: &DatabaseTransaction,
     (file_id, number): (Uuid, i64),
-    renderer: &[PreviewKind],
+    (renderer, largest_preview): (&[PreviewKind], u64),
     only: Option<RenditionKind>,
     created_at: DateTime<Utc>,
 ) -> Result<()> {
@@ -35,7 +42,8 @@ pub(super) async fn create_jobs(
         return Ok(());
     };
     let size = u64::try_from(row.size.ok_or(StorageError::Corrupt)?)?;
-    if let Planned::Jobs(kind, kinds) = plan(&name, size, renderer, row.scanned == Some(true)) {
+    let scanned = row.scanned == Some(true);
+    if let Planned::Jobs(kind, kinds) = plan(&name, (size, largest_preview), renderer, scanned) {
         let record_id = version_record_id(&row)?;
         let rows = kinds
             .into_iter()
@@ -58,6 +66,7 @@ pub(super) async fn create_jobs(
 #[builder(field_defaults(setter(into)))]
 struct PreviewsConsumer {
     renderer: Vec<PreviewKind>,
+    largest_preview: u64,
 }
 
 impl ChangeConsumer for PreviewsConsumer {
@@ -110,7 +119,8 @@ impl LogHandler for PreviewsConsumer {
                 .filter(|number| *number > 0)
                 .context("upload event has no version ref")?;
             let version = (file_id, number);
-            create_jobs(tx, version, &self.renderer, None, event.occurred_at).await?;
+            let planning = (self.renderer.as_slice(), self.largest_preview);
+            create_jobs(tx, version, planning, None, event.occurred_at).await?;
             Ok(Applied::Done)
         })
     }

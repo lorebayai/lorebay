@@ -17,6 +17,7 @@ use crate::domain::access::AccessError;
 use crate::domain::account_change::read_personal_slug;
 use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::primary_key;
+use crate::domain::sign_up::unconfirmed;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account_person;
 use crate::repository::account::AccountRepository;
@@ -165,6 +166,9 @@ async fn create_org_in(
         .await?;
     refuse_inactive_account(write.transaction(), org.creator).await?;
     let account = account.ok_or(CreateOrgError::NotFound)?;
+    if unconfirmed(&account) {
+        return Err(CreateOrgError::NotFound);
+    }
     let username = read_personal_slug(write.transaction(), account.namespace_tenant_id).await?;
 
     let tenant = create_tenant(

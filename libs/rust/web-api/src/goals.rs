@@ -23,12 +23,22 @@ use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::files::INLINE_START_BODY;
 use crate::idempotency::keyed_write;
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
 const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
+
+fn findings_route<S: WebApiState>() -> Router<S> {
+    lorebay_http::apply_limits(
+        Router::new().route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
+        lorebay_http::RouteLimits::builder()
+            .body_limit(INLINE_START_BODY)
+            .build(),
+    )
+}
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
@@ -82,12 +92,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bind",
             post(writes::bind::<S>),
         )
-        .merge(lorebay_http::apply_limits(
-            Router::new().route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
-            lorebay_http::RouteLimits::builder()
-                .body_limit(crate::files::INLINE_START_BODY)
-                .build(),
-        ))
+        .merge(findings_route())
         .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
         .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))

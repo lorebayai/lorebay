@@ -1502,25 +1502,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         }),
         ..person.clone()
     };
-    let registry = ErasureRegistry::new(
-        [
-            purge_functions(),
-            comment_purge_functions(),
-            pin_purge_functions(),
-            view_choice_purge_functions(),
-            lorebay_core::file_purge_functions(
-                Arc::new(AllowAll),
-                lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
-                &lorebay_core::Settings::default(),
-            ),
-            record_deletion_purge_functions(Arc::new(AllowAll)),
-            lorebay_core::space_rows_purge_functions(),
-        ]
-        .concat(),
-        Vec::new(),
-    )
-    .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
-    .unwrap();
+    let registry = test_erasure_registry();
     let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
     let gates = Gates {
         personal_context_erasure: Some(personal_context_erasure.clone()),
@@ -1538,6 +1520,28 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         agent,
         person,
     }
+}
+
+fn test_erasure_registry() -> ErasureRegistry {
+    ErasureRegistry::new(
+        [
+            purge_functions(),
+            comment_purge_functions(),
+            pin_purge_functions(),
+            view_choice_purge_functions(),
+            lorebay_core::file_purge_functions(
+                Arc::new(AllowAll),
+                lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
+                &lorebay_core::Settings::default(),
+            ),
+            record_deletion_purge_functions(Arc::new(AllowAll)),
+            lorebay_core::space_rows_purge_functions(),
+        ]
+        .concat(),
+        Vec::new(),
+    )
+    .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
+    .unwrap()
 }
 
 pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {

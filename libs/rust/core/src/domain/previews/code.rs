@@ -1,18 +1,13 @@
 //! Syntax classes for the `lines` of a code or JSON file.
 
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use lorebay_renderer::{Line, LinesText, Span, Token};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 use two_face::syntax::extra_newlines;
 
-// The design drops every class of a file with a longer line.
-const MAX_LINE_BYTES: usize = 4_096;
-// Each piece costs about 45 bytes of JSON and 110 of memory, so this holds both within the rendition's bound.
-const MAX_PIECES: usize = 100_000;
-// The attempt's cut does not stop a blocking thread, so highlighting stops itself.
-const TIME_LIMIT: Duration = Duration::from_secs(20);
+use crate::PreviewWork;
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(extra_newlines);
 
@@ -36,17 +31,19 @@ static CLASSES: LazyLock<Vec<(Scope, Token)>> = LazyLock::new(|| {
 });
 
 /// Names the language of the file `name` and gives its lines their classes, where they fit.
-pub(super) fn highlight(text: &mut LinesText, name: &str) {
+pub(super) fn highlight(text: &mut LinesText, name: &str, work: &PreviewWork) {
     let Some(syntax) = syntax_of(name) else {
         return;
     };
     text.language = Some(syntax.name.clone());
-    let long =
-        |line: &Line| line.spans.iter().map(|span| span.text.len()).sum::<usize>() > MAX_LINE_BYTES;
+    // The design drops every class of a file with a longer line.
+    let long = |line: &Line| {
+        line.spans.iter().map(|span| span.text.len()).sum::<usize>() > work.highlight_line
+    };
     if text.lines.iter().any(long) {
         return;
     }
-    if let Some(lines) = colored(syntax, &text.lines) {
+    if let Some(lines) = colored(syntax, &text.lines, work) {
         text.lines = lines;
     }
 }
@@ -65,18 +62,19 @@ fn syntax_of(name: &str) -> Option<&'static SyntaxReference> {
 }
 
 /// `lines` with their classes, or `None` when the grammar fails or the classes pass their limits.
-fn colored(syntax: &SyntaxReference, lines: &[Line]) -> Option<Vec<Line>> {
+fn colored(syntax: &SyntaxReference, lines: &[Line], work: &PreviewWork) -> Option<Vec<Line>> {
     let started = Instant::now();
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
     let mut pieces = 0;
     let mut colored = Vec::with_capacity(lines.len());
     for line in lines {
-        if started.elapsed() > TIME_LIMIT {
+        // The attempt's cut does not stop a blocking thread, so highlighting stops itself.
+        if started.elapsed() > work.highlight_time {
             return None;
         }
         let classes = classes(&mut state, &mut stack, line)?;
-        let spans = split(&line.spans, &classes, MAX_PIECES - pieces)?;
+        let spans = split(&line.spans, &classes, work.highlight_pieces - pieces)?;
         pieces += spans.len();
         colored.push(Line {
             number: line.number,

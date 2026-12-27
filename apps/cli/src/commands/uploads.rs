@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -61,7 +61,7 @@ pub(super) fn inspect_file(path: &Path) -> Result<LocalFile> {
 
 pub(super) fn file_request(path: &Path, info: &LocalFile) -> Result<Value> {
     if info.size <= INLINE_LIMIT {
-        let bytes = std::fs::read(path)
+        let bytes = fs::read(path)
             .map_err(|error| Failure::local(CLI_USAGE, format!("Could not read file: {error}")))?;
         if bytes.len() as u64 != info.size {
             return Err(Failure::local(

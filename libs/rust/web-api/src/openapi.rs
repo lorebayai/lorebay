@@ -17,6 +17,7 @@ use crate::{
     crate::person_requests_actions::offer,
     crate::person_requests_actions::ask,
     crate::person_requests_actions::ask_approval,
+    crate::person_requests_actions::ask_approval_in_namespace,
     crate::person_requests_actions::answer,
     crate::person_requests_actions::answer_namespace,
     crate::person_requests_actions::approve,
