@@ -34,6 +34,7 @@ pub(crate) struct RemoveFileRequest {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RemoveFileResponse {
     outcome: WriteOutcome,
+    namespace_id: String,
     space_id: String,
     file_id: String,
     key: String,
@@ -51,6 +52,7 @@ impl From<RemoveFileOutcome> for RemoveFileResponse {
     fn from(value: RemoveFileOutcome) -> Self {
         Self {
             outcome: WriteOutcome::Done,
+            namespace_id: value.namespace_id.to_string(),
             space_id: value.space_id.to_string(),
             file_id: value.file_id.to_string(),
             key: value.key,

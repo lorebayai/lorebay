@@ -190,7 +190,11 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
 
 impl StartRequest {
     fn inline(&self, largest: u64) -> Result<Option<Vec<u8>>, ApiProblem> {
-        decode_inline_content(self.content.as_deref(), self.encoding.as_deref(), largest)
+        decode_inline_content(
+            self.content.as_deref(),
+            self.encoding.as_deref(),
+            (largest, ""),
+        )
     }
 
     /// The file this start declares; `content` it came with is counted for its size.
@@ -341,35 +345,37 @@ pub(super) async fn start<S: WebApiState>(
 pub(crate) fn decode_inline_content(
     content: Option<&str>,
     encoding: Option<&str>,
-    largest: u64,
+    (largest, prefix): (u64, &str),
 ) -> Result<Option<Vec<u8>>, ApiProblem> {
+    let content_field = || format!("{prefix}content");
+    let encoding_field = || format!("{prefix}encoding");
     let bytes = match (content, encoding) {
         (None, None) => return Ok(None),
         (Some(content), Some("utf-8")) => content.as_bytes().to_vec(),
         (Some(content), Some("base64")) => BASE64_STANDARD.decode(content).map_err(|_| {
             ApiProblem::invalid(
-                "content",
+                &content_field(),
                 "invalid",
                 message!(messages, "web-api-file-content-base64"),
             )
         })?,
         (None, Some(_)) => {
             return Err(ApiProblem::invalid(
-                "content",
+                &content_field(),
                 "required",
                 message!(messages, "web-api-file-content-required"),
             ));
         }
         (Some(_), None) => {
             return Err(ApiProblem::invalid(
-                "encoding",
+                &encoding_field(),
                 "required",
                 message!(messages, "web-api-file-encoding-required"),
             ));
         }
         (_, Some(_)) => {
             return Err(ApiProblem::invalid(
-                "encoding",
+                &encoding_field(),
                 "invalid",
                 message!(messages, "web-api-file-encoding-invalid"),
             ));
@@ -377,7 +383,7 @@ pub(crate) fn decode_inline_content(
     };
     if bytes.len() as u64 > largest {
         return Err(ApiProblem::invalid(
-            "content",
+            &content_field(),
             "too_large",
             message!(messages, "web-api-file-content-too-large"),
         ));

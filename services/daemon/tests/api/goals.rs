@@ -1958,11 +1958,8 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
     use base64::Engine;
     use base64::prelude::BASE64_STANDARD;
     let (server, person, agent) = setup().await;
-    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
-        .await
-        .json()
-        .await
-        .unwrap();
+    let created = request(&server, &person, Method::POST, GOALS, input()).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
     let payload = vec![b'A'; 200 * 1024];
     let body = json!({
         "verdict": "pass",
@@ -1985,7 +1982,6 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
         .as_str()
         .unwrap();
 
-    let _ = goal;
     let file_path = format!("{}/files/{file_key}", GOALS.trim_end_matches("/goals"));
     let detail = list_page(&server, &person, &file_path, &[]).await;
     assert!(detail["task"].is_null());
@@ -1998,13 +1994,11 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
     assert_eq!(mcp_file["attached_to"]["kind"], "check");
     assert_eq!(mcp_file["attached_to"]["goal"]["key"], "G-1");
 
-    // DELETE without confirm returns 422 with preview of file and finding.
     let preview_resp = request(&server, &person, Method::DELETE, &file_path, json!({})).await;
     assert_eq!(preview_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let preview: Value = preview_resp.json().await.unwrap();
     assert_eq!(preview["preview"].as_array().unwrap().len(), 2);
 
-    // DELETE with confirm=true removes the file and leaves its tombstone.
     let removed_resp = request(
         &server,
         &person,
@@ -2016,6 +2010,7 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
     assert_eq!(removed_resp.status(), StatusCode::OK);
     let removed: Value = removed_resp.json().await.unwrap();
     assert_eq!(removed["tombstone_code"], "file_gone.removed");
+    assert!(removed["namespace_id"].is_string());
     let read_goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
     let ev_file = &read_goal["checks"][0]["findings"][0]["evidence"]["file"];
     assert!(ev_file["short_link"].is_null());

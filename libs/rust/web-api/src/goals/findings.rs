@@ -46,9 +46,9 @@ pub(crate) struct CheckPath {
 pub(crate) struct FindingFileRequest {
     /// File name as requested, at most 255 bytes.
     name: String,
-    /// Declared size in bytes, up to 100,000,000. Required without `content`.
+    /// Declared size in bytes, up to the server's configured `largest_file`. Required without `content`.
     size: Option<u64>,
-    /// Inline file content (`utf-8` or `base64`), at most 1 MiB decoded.
+    /// Inline file content (`utf-8` or `base64`), up to the server's configured `inline_upload`.
     content: Option<String>,
     /// Encoding of `content`: `utf-8` or `base64`.
     encoding: Option<String>,
@@ -205,7 +205,7 @@ fn parse_attach_input<S: WebApiState>(
     let content = decode_inline_content(
         file_req.content.as_deref(),
         file_req.encoding.as_deref(),
-        files.inline_upload,
+        (files.inline_upload, "file."),
     )?;
     if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {
         return Err(problem.into());
