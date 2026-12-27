@@ -230,6 +230,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
     ),
     ("GET", "/v1/namespaces/{namespace}/figures/{figure}"),
+    ("GET", RETURNED_FAILED),
     ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
@@ -543,6 +544,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
 ];
 
+const RETURNED_FAILED: &str = "/v1/namespaces/{namespace}/figures/returned-failed";
 const MISSING_NAMESPACE_ID: &str = "019b0200-0000-7000-8000-000000000098";
 
 const COMMENT_COLLECTIONS: [&str; 4] = [
@@ -859,6 +861,8 @@ fn namespace_payload(
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
+    } else if template == RETURNED_FAILED {
+        request.query(&[("space_id", &target.space["id"])])
     } else if *method == Method::POST && template.ends_with("/exports") {
         request.json(&json!({"space":target.space["slug"]}))
     } else if *method == Method::POST && template.ends_with("/people") {
@@ -1199,6 +1203,7 @@ fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<b
 fn switched_off(template: &str, config: SweepSurfaces<'_>) -> bool {
     !config.has("feed") && template.ends_with("/feed")
         || !config.has("figures") && template.ends_with("/figures/{figure}")
+        || !config.has("returned_failed") && template == RETURNED_FAILED
         || !config.has("inbox") && template.starts_with("/v1/namespaces/{namespace}/inbox")
         || !config.has("step_up") && template.ends_with("/step-ups")
 }
