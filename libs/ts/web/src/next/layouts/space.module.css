@@ -1,22 +1,12 @@
-.workspace {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  block-size: 100%;
-  min-block-size: 0;
-}
-
 .banner {
+  flex: none;
   min-inline-size: 0;
-  margin-inline: var(--space-md);
   container-type: inline-size;
-}
-
-.banner:not(:empty) {
-  margin-block-end: var(--space-xs);
 }
 
 @container (inline-size < 480px) {
   .banner div:has(> .restore) {
+    grid-column: 1 / -1;
     justify-self: stretch;
   }
 

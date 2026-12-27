@@ -115,17 +115,17 @@ async function SpaceLayout({
           />
         </>
       ) : (
-        <div className={css.workspace}>
-          <div className={css.banner}>
-            {read?.archive && (
+        <>
+          {read?.archive && (
+            <div className={css.banner}>
               <SpaceArchiveBannerClient
                 key={read.archive.space}
                 {...read.archive}
               />
-            )}
-          </div>
+            </div>
+          )}
           <SpacePanel panel={panel}>{children}</SpacePanel>
-        </div>
+        </>
       )}
       <MovedAddress
         moved={Boolean(
