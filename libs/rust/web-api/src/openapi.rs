@@ -43,6 +43,7 @@ use crate::{
     goals::plans::revise,
     goals::rounds::add,
     goals::spend::add,
+    goals::updates::add,
     goals::set,
     goals::list,
     goals::list_namespace,

@@ -60,6 +60,7 @@ pub async fn set_goal(
     let row = insert_goal(write, caller, authorized.space.id, &input, now).await?;
     insert_terms(write, caller, &row, &input, (gates, now)).await?;
     insert_checks(write, caller, &row, &input, (&deciders, now)).await?;
+    let row = super::periods::initialize(write, row).await?;
     write.record_metadata(
         WriteOperation::SetGoal,
         &caller.tenant_id,
@@ -139,19 +140,7 @@ async fn insert_goal(
                 + 1),
             health: Set(None),
             health_rules: Set(None),
-            health_due_at: Set(super::health::derive(
-                super::health::HealthFacts {
-                    spend: None,
-                    state: "active",
-                    deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
-                    unpursued_since: Some(now.with_timezone(&Utc)),
-                    standings: &[],
-                },
-                now.with_timezone(&Utc).date_naive(),
-                (now.with_timezone(&Utc), write.task_settings().stalled_after),
-            )
-            .due_at
-            .map(|at| at.fixed_offset())),
+            health_due_at: Set(None),
             finished_at: Set(None),
             finished_by_person_id: Set(None),
             drop_reason: Set(None),

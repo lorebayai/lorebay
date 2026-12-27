@@ -520,6 +520,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::AddGoalUpdate
         | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal

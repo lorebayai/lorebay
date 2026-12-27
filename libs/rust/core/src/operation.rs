@@ -574,6 +574,7 @@ pub struct LibraryState {
     pub(crate) live_bus: Option<Arc<dyn crate::LiveBus>>,
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     clock: Arc<dyn Clock>,
+    person_time_zones: Option<Arc<dyn crate::PersonTimeZones>>,
     rate_limits: Arc<dyn RateLimitStore>,
     hash_key: HashKey,
     pub(crate) search_slots: Arc<Semaphore>,
@@ -657,6 +658,7 @@ impl LibraryState {
         };
         Ok(Self {
             clock,
+            person_time_zones: interfaces.person_time_zones,
             rate_limits,
             hash_key,
             search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
@@ -670,6 +672,29 @@ impl LibraryState {
             live_bus: interfaces.live_bus,
             personal_context_erasure: interfaces.personal_context_erasure,
         })
+    }
+
+    pub(crate) async fn person_time_zones(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        people: &[Uuid],
+    ) -> InterfaceResult<HashMap<Uuid, String>> {
+        match &self.person_time_zones {
+            Some(directory) => directory.time_zones(tx, tenant, people).await,
+            None => Ok(HashMap::new()),
+        }
+    }
+    pub(crate) async fn person_time_zone(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        person: Uuid,
+    ) -> InterfaceResult<Option<String>> {
+        Ok(self
+            .person_time_zones(tx, tenant, &[person])
+            .await?
+            .remove(&person))
     }
 
     pub fn live_bus(&self) -> Option<&Arc<dyn crate::LiveBus>> {
@@ -1445,6 +1470,8 @@ impl fmt::Debug for LibraryState {
 pub struct LibraryInterfaces {
     #[builder(default = Arc::new(SystemClock))]
     pub clock: Arc<dyn Clock>,
+    #[builder(default = None, setter(strip_option))]
+    pub person_time_zones: Option<Arc<dyn crate::PersonTimeZones>>,
     #[builder(default = None, setter(strip_option))]
     pub rate_limits: Option<Arc<dyn RateLimitStore>>,
     #[builder(default = None, setter(strip_option))]
@@ -3281,6 +3308,7 @@ pub enum WriteOperation {
     AddComment,
     AddExportContents,
     AddFinding,
+    AddGoalUpdate,
     AddHomeOpen,
     AddMember,
     AddPerson,

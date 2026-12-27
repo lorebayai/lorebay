@@ -14,10 +14,14 @@ core-feed-goal-ended = [qaa] Stopped working on { $goal }
 core-feed-goal-health = [qaa]
     { $direction ->
         [now] Now { $health ->
+            [on_track] [qaa] On track
+            [update_missing] [qaa] Update missing
             [at_risk] At risk
            *[off_track] Off track
         }
        *[ended] No longer { $health ->
+            [on_track] [qaa] On track
+            [update_missing] [qaa] Update missing
             [at_risk] At risk
            *[off_track] Off track
         }
@@ -45,3 +49,43 @@ goal-spend-vendor = [qaa] , in { $vendor }
 goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
+
+core-validation-failed-goal-update-required = [qaa] A goal update needs a headline and a health.
+
+core-validation-failed-goal-update-fields = [qaa] Give on_track, at_risk or off_track health; done and stopped cannot be combined.
+
+core-validation-failed-goal-update-too-long = [qaa] Keep all goal update text within the result section limit.
+
+core-validation-failed-goal-update-result = [qaa] Link a delivered result version from a task under this goal in this space.
+
+core-feed-goal-update = [qaa] "{ $headline }" · stated { $stated ->
+    [at_risk] At risk
+    [off_track] Off track
+   *[on_track] On track
+}{ $derived ->
+    [same] { "" }
+    [new] · goal New
+    [at_risk] · goal At risk
+    [off_track] · goal Off track
+    [update_missing] · goal Update missing
+   *[on_track] · goal On track
+}
+
+core-feed-goal-update-missing = [qaa] No goal update since { $date }; { $results } results since
+
+goal-health-stated = [qaa] { $agent } says { $health ->
+    [at_risk] at risk
+    [off_track] off track
+   *[on_track] on track
+} · { $headline }
+goal-health-no-agent = [qaa] No agent yet
+goal-health-new-no-agent = [qaa] New · no agent yet
+goal-health-first-due = [qaa] New · first update due { $date }
+goal-health-update-due = [qaa] Update due { $date }
+goal-health-update-missing = [qaa] Update missing
+goal-update-done = [qaa] { $agent } reports done · { $passed } of { $total } checked
+
+goal-health-ended = [qaa] { $state ->
+    [achieved] Achieved
+   *[dropped] Dropped
+}

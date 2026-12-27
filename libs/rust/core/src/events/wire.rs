@@ -517,6 +517,8 @@ const CORE_KINDS: &[EventKind] = &[
     FINDING_ADDED,
     ROUND_ADDED,
     SPEND_REPORT_ADDED,
+    GOAL_UPDATE_ADDED,
+    GOAL_UPDATE_MISSED,
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
@@ -637,6 +639,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
         WriteOperation::AddRound => "AddRound",
+        WriteOperation::AddGoalUpdate => "AddGoalUpdate",
         WriteOperation::AddSpendReport => "AddSpendReport",
         WriteOperation::RevisePlan => "RevisePlan",
         WriteOperation::JoinGoal => "JoinGoal",
@@ -791,6 +794,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::AddRound => Some(ROUND_ADDED),
+        WriteOperation::AddGoalUpdate => Some(GOAL_UPDATE_ADDED),
         WriteOperation::AddSpendReport => Some(SPEND_REPORT_ADDED),
         WriteOperation::RevisePlan => Some(PLAN_REVISED),
         WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
@@ -1041,6 +1045,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::AddGoalUpdate
         | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal
@@ -1971,3 +1976,14 @@ fn cancellation_recipients(event: &Event, recipients: &[Uuid]) -> Vec<Uuid> {
         .filter(|person| *person != actor.person_id)
         .collect()
 }
+
+/// A pursuing agent posted a periodic goal update.
+pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
+    name: "goal_update.added",
+    version: 1,
+};
+/// A pursued update period passed its grace time without an update.
+pub const GOAL_UPDATE_MISSED: EventKind = EventKind {
+    name: "goal.update_missed",
+    version: 1,
+};

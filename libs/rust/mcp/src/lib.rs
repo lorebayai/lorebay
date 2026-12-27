@@ -257,6 +257,14 @@ impl McpServer {
             == Some(&Value::Bool(true));
         // Feed reads never consume arrivals or run session delivery, for direct or shared callers.
         let skip_extras = tool.definition.name.as_ref() == "list_feed";
+        if caller.is_agent()
+            && (skip_extras
+                || is_private_replay
+                || result.is_error == Some(true)
+                || tool.definition.name == "join_space")
+        {
+            result = self.with_due_notices(caller, result).await;
+        }
         if !is_private_replay
             && !skip_extras
             && caller.agent.is_some()
@@ -392,6 +400,21 @@ impl McpServer {
         result
     }
 
+    async fn with_due_notices(
+        &self,
+        caller: &Caller,
+        mut result: CallToolResult,
+    ) -> CallToolResult {
+        match lorebay_core::goal_updates_due(&self.state, caller).await {
+            Ok(due) if !due.is_empty() => {
+                attach_field(&mut result, "updates_due", serde_json::json!(due))
+            }
+            Err(error) => tracing::warn!(%error,"Could not attach goal update notices"),
+            Ok(_) => {}
+        }
+        result
+    }
+
     async fn with_arrivals(
         &self,
         caller: &Caller,
@@ -411,6 +434,13 @@ impl McpServer {
                 return Ok(result);
             }
         };
+        if !arrivals.updates_due.is_empty() {
+            attach_field(
+                &mut result,
+                "updates_due",
+                serde_json::json!(arrivals.updates_due),
+            );
+        }
         let news = arrivals.news.take();
         if !arrivals.items.is_empty() {
             attach_arrived(caller, &mut result, &arrivals);

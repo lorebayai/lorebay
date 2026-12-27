@@ -15,7 +15,7 @@ pub(super) fn clock() -> Arc<StepClock> {
         DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap(),
     )))
 }
-pub(super) async fn tick(state: &LibraryState) {
+pub(crate) async fn tick(state: &LibraryState) {
     let mut after = None;
     loop {
         after = state

@@ -27,6 +27,8 @@ use lorebay_core::{
     resolve_viewer_scopes_in_namespace, space_of_target,
 };
 
+use crate::goals::tick_goal_health;
+use crate::task_claims::StepClock;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AgentVendorMark, CallerResolver, CreateStepUpInput, DecisionPages, FeedLine,
@@ -4624,11 +4626,11 @@ async fn check_spend_feed(f: &Fixture) {
     for failed in [false, true] {
         let goal = spend_feed_goal(f, &state, failed).await;
         let report = feed_spend(f, &state, &goal.key, 410.0).await;
-        index_spend_feed(f, report).await;
+        index_goal_record(f, report).await;
         let expected = (1, usize::from(failed));
         assert_eq!(spend_feed_counts(f, &state, &goal.key).await, expected);
         let report = feed_spend(f, &state, &goal.key, 420.0).await;
-        index_spend_feed(f, report).await;
+        index_goal_record(f, report).await;
         assert_eq!(spend_feed_counts(f, &state, &goal.key).await, expected);
     }
     let goal = spend_feed_goal(f, &state, false).await;
@@ -4637,7 +4639,7 @@ async fn check_spend_feed(f: &Fixture) {
         .await
         .unwrap();
     assert_eq!(read.checks[0].state, "failed");
-    index_spend_feed(f, round).await;
+    index_goal_record(f, round).await;
     assert_eq!(spend_feed_counts(f, &state, &goal.key).await, (1, 0));
 }
 
@@ -4748,14 +4750,14 @@ async fn feed_spend(f: &Fixture, state: &LibraryState, goal: &str, amount: f64) 
         .id
 }
 
-async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
+async fn index_goal_record(f: &Fixture, record_id: Uuid) {
     let result = timeout(WAIT, async {
         loop {
             let events = read_events(&f.database, Position::START, 1_000)
                 .await
                 .unwrap();
             if events.iter().any(|event| {
-                ["report_id", "round_id"]
+                ["report_id", "round_id", "update_id"]
                     .iter()
                     .any(|key| event.metadata.get(*key) == Some(&json!(record_id)))
             }) {
@@ -4767,11 +4769,80 @@ async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
     .await;
     assert!(
         result.is_ok(),
-        "timed out waiting for spend feed event with report_id or round_id {record_id}"
+        "timed out waiting for goal report event with report_id, round_id or update_id {record_id}"
     );
     let events = result.unwrap();
     let consumer = change_index_consumer(Arc::new(Hints::default()), []);
     apply_batch(&f.runtime, consumer.after_commit().unwrap(), &events)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn missing_goal_update_is_live_on_an_off_track_card_and_clears_after_an_update() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let clock = Arc::new(StepClock::at(Utc::now().into()));
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        });
+        let goal = spend_feed_goal(f, &state, true).await;
+        let report = feed_spend(f, &state, &goal.key, 12.0).await;
+        index_goal_record(f, report).await;
+        let before = goal_feed_page(f, &state, &goal.key).await;
+        clock.advance(10 * 24 * 3600);
+        tick_goal_health(&state).await;
+        let missed = goal_feed_page(f, &state, &goal.key).await;
+        assert_eq!(missed.total, before.total);
+        assert_eq!(missed.items[0].count, before.items[0].count);
+        assert!(
+            missed.items[0]
+                .lines
+                .iter()
+                .any(|line| line.text.starts_with("No goal update since "))
+        );
+        let update = state
+            .run_write(async |w| {
+                lorebay_core::add_goal_update(
+                    w,
+                    &f.agent,
+                    feed_goal_at(&goal.key),
+                    lorebay_core::NewGoalUpdate {
+                        headline: Some("Review ready".into()),
+                        health: Some(lorebay_core::GoalHealthValue::OnTrack),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        index_goal_record(f, update.id).await;
+        let after = goal_feed_page(f, &state, &goal.key).await;
+        assert_eq!(after.items[0].lines[0].kind, "goal_update");
+        assert!(after.items[0].lines[0].text.contains("Review ready"));
+        assert!(after.items[0].lines[0].text.contains("goal Off track"));
+        assert!(
+            !after
+                .items
+                .iter()
+                .flat_map(|card| &card.lines)
+                .any(|line| line.text.starts_with("No goal update since "))
+        );
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn goal_feed_page(f: &Fixture, state: &LibraryState, key: &str) -> lorebay_core::FeedPage {
+    list_feed(
+        state,
+        &f.person,
+        "team",
+        goal_filter(key),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
 }

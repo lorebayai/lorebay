@@ -101,6 +101,9 @@ pub struct ArrivalItem {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ArrivalsList {
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub updates_due: Vec<super::goals::GoalUpdateDue>,
     pub items: Vec<ArrivalItem>,
     /// Others' work in the Session's space, only where it was asked for.
     #[builder(default = None)]
@@ -711,7 +714,15 @@ async fn read_session_arrivals(
         Some(moment) => Box::pin(answer_space_news(state, caller, &ack, (moment, began))).await,
         None => None,
     };
+    let updates_due = match super::goals::goal_updates_due(state, caller).await {
+        Ok(due) => due,
+        Err(error) => {
+            tracing::warn!(%error,"Could not read goal update notices");
+            Vec::new()
+        }
+    };
     Ok(ArrivalsList {
+        updates_due,
         items,
         news,
         notice: None,

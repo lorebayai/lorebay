@@ -1750,3 +1750,182 @@ async fn released_pursuit_returns_catalog_reason_after_sponsor_becomes_viewer() 
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_updates_repeat_the_original_answer_after_more_work() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let path = format!("{GOALS}/G-1/updates");
+    let key = Uuid::now_v7().to_string();
+    let body = json!({"headline":"Release ready", "health":"on_track", "done":true});
+    let response = send(&server, &agent, (Method::POST, &path, &key), body.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"], "headline":"Follow-up review"}),
+    )
+    .await;
+    let again = send(&server, &agent, (Method::POST, &path, &key), body).await;
+    assert_eq!(again.json::<Value>().await.unwrap(), first);
+    let mcp_key = Uuid::now_v7().to_string();
+    let args = json!({"goal_id":goal["id"], "headline":"Follow-up complete", "health":"off_track", "idempotency_key":mcp_key});
+    let mcp = call(&server, &agent, "add_goal_update", args.clone()).await;
+    let repeat = call(&server, &agent, "add_goal_update", args).await;
+    assert_eq!(mcp, repeat);
+    assert_eq!(first["counts"]["rounds"], 0);
+    for field in ["outcome", "period", "fired", "next_update_due"] {
+        assert_eq!(mcp[field], first[field]);
+    }
+    assert_eq!(mcp["counts"]["rounds"], 1);
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["state"], "active");
+    assert_eq!(read["latest_update"]["headline"], "Follow-up complete");
+    assert_eq!(read["health"]["health"], "off_track");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn confirmation_preview_lists_unbudgeted_spend_totals_once() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-1/spend-reports"),
+        json!({"amount":12,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let preview = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/confirm"),
+        json!({}),
+    )
+    .await;
+    let problem: Value = preview.json().await.unwrap();
+    let lines = problem["preview"][0]["spend"].as_array().unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.as_str() == Some("$12"))
+            .count(),
+        1,
+        "{lines:?}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn due_update_notice_repeats_in_mcp_answers_until_an_update_is_posted() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    seed_due_update(&server, goal["id"].as_str().unwrap()).await;
+    for _ in 0..2 {
+        let answer = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+        assert!(
+            answer["updates_due"][0]["words"]
+                .as_str()
+                .unwrap()
+                .starts_with("G-1's update is due ")
+        );
+    }
+    seed_missing_update(&server, goal["id"].as_str().unwrap()).await;
+    let due = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(due["updates_due"][0]["goal_id"], goal["id"]);
+    let updated = call(
+        &server,
+        &agent,
+        "add_goal_update",
+        json!({"goal_id":goal["id"],"headline":"Review ready","health":"on_track"}),
+    )
+    .await;
+    assert!(updated["updates_due"].is_null());
+    let read = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert!(read["updates_due"].is_null());
+    server.stop().await;
+}
+
+async fn seed_missing_update(server: &Server, goal: &str) {
+    use chrono::SubsecRound;
+    use sea_orm::{
+        ConnectionTrait,
+        sea_query::{Alias, Expr, ExprTrait, Query},
+    };
+    let db = server.open_database().await;
+    let update = Query::update()
+        .table(Alias::new("space_goal_period"))
+        .value(Alias::new("outcome"), "missing")
+        .value(
+            Alias::new("ended_at"),
+            chrono::Utc::now().trunc_subsecs(3).fixed_offset(),
+        )
+        .and_where(Expr::col(Alias::new("goal_id")).eq(Uuid::parse_str(goal).unwrap()))
+        .to_owned();
+    db.execute(&update).await.unwrap();
+    db.close().await.unwrap();
+}
+
+async fn seed_due_update(server: &Server, goal: &str) {
+    use sea_orm::{
+        ConnectionTrait,
+        sea_query::{Alias, Expr, ExprTrait, Query},
+    };
+    let db = server.open_database().await;
+    let now = chrono::Utc::now();
+    let update = Query::update()
+        .table(Alias::new("space_goal_period"))
+        .value(
+            Alias::new("due_at"),
+            (now - chrono::Duration::days(1)).fixed_offset(),
+        )
+        .value(
+            Alias::new("missing_at"),
+            (now + chrono::Duration::days(365)).fixed_offset(),
+        )
+        .and_where(Expr::col(Alias::new("goal_id")).eq(Uuid::parse_str(goal).unwrap()))
+        .to_owned();
+    db.execute(&update).await.unwrap();
+    let schedule = Query::update()
+        .table(Alias::new("space_goal"))
+        .value(
+            Alias::new("health_due_at"),
+            Option::<chrono::DateTime<chrono::FixedOffset>>::None,
+        )
+        .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(goal).unwrap()))
+        .to_owned();
+    db.execute(&schedule).await.unwrap();
+    db.close().await.unwrap();
+}

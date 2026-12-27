@@ -20,13 +20,15 @@ use crate::Write;
 use crate::entity::{
     agent_arrival as arrival, agent_departure_notice as notice, member, space,
     space_agent_approval as approval, space_checkpoint as checkpoint, space_goal as goal,
-    space_goal_check as goal_check, space_goal_finding as finding, space_goal_plan as plan,
-    space_goal_plan_drop as plan_drop, space_goal_plan_item as plan_item,
-    space_goal_plan_item_check as plan_item_check, space_goal_plan_milestone as plan_milestone,
+    space_goal_check as goal_check, space_goal_finding as finding,
+    space_goal_period as goal_period, space_goal_plan as plan, space_goal_plan_drop as plan_drop,
+    space_goal_plan_item as plan_item, space_goal_plan_item_check as plan_item_check,
+    space_goal_plan_milestone as plan_milestone,
     space_goal_plan_milestone_check as plan_milestone_check, space_goal_pursuit as pursuit,
     space_goal_round as round, space_goal_round_decision as round_decision,
     space_goal_round_found as round_found, space_goal_spend_report as spend_report,
     space_goal_term_check as term_check, space_goal_terms as terms,
+    space_goal_update as goal_update, space_goal_update_result as update_result,
     space_goal_verifier as verifier, space_hold as hold, space_knowledge as knowledge,
     space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
     space_knowledge_version as knowledge_version, space_person_request as request,
@@ -203,7 +205,7 @@ pub(super) async fn end_space_access(
 
 const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
-pub(super) const PURGE_STEPS: usize = 48;
+pub(super) const PURGE_STEPS: usize = 51;
 
 struct SpaceRowsPurge;
 
@@ -289,6 +291,10 @@ pub(super) async fn purge_space_batch(
     limit: u64,
 ) -> Result<u64, DbErr> {
     // The purge cursor persists these step numbers across restarts.
+    if step < 3 {
+        return purge_goal_updates(tx, id, step, limit).await;
+    }
+    let step = step - 3;
     let delete = match step {
         0..=5 => request_relation_batch(id, step, limit),
         6..=9 | 12..=14 => request_and_knowledge_batch(id, step, limit),
@@ -629,4 +635,36 @@ pub(super) fn ids<E: EntityTrait>(entity: E, column: E::Column, scope: Expr) -> 
         .from(entity)
         .and_where(scope)
         .to_owned()
+}
+
+async fn purge_goal_updates(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+    step: usize,
+    limit: u64,
+) -> Result<u64, DbErr> {
+    let updates = Query::select()
+        .column(goal_update::Column::Id)
+        .from(goal_update::Entity)
+        .and_where(goal_update::Column::SpaceId.eq(id))
+        .to_owned();
+    let delete = match step {
+        0 => delete_batch(
+            update_result::Entity,
+            update_result::Column::UpdateId.in_subquery(updates),
+            limit,
+        ),
+        1 => delete_batch(
+            goal_update::Entity,
+            goal_update::Column::SpaceId.eq(id),
+            limit,
+        ),
+        2 => delete_batch(
+            goal_period::Entity,
+            goal_period::Column::GoalId.in_subquery(goal_ids(id)),
+            limit,
+        ),
+        _ => return Err(DbErr::Custom("Unknown goal update purge step".into())),
+    };
+    Ok(tx.execute(&delete).await?.rows_affected())
 }

@@ -298,6 +298,9 @@ async fn apply_plan(
             drop_reason: None,
             ..plan.goal.clone()
         };
+        super::periods::restore(write, &plan.goal)
+            .await
+            .map_err(anyhow::Error::from)?;
         let active = facts.clone().into_active_model().reset_all();
         pursuit::apply_health(
             write,

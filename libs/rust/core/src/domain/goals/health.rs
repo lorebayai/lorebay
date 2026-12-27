@@ -14,11 +14,15 @@ use super::{GoalError, GoalHealthValue};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::stored::stored_time;
-use crate::entity::{space_goal, space_goal_pursuit, space_goal_terms};
+use crate::entity::{
+    space_goal, space_goal_period, space_goal_pursuit, space_goal_terms, space_goal_update,
+};
+use crate::messages;
 use crate::repository::{
     CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermsRepository,
 };
 use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
+use lorebay_messages::message;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -36,6 +40,7 @@ pub(super) struct HealthFacts<'a> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Derived {
     pub rules: Vec<HealthRule>,
+    pub fallback: Option<GoalHealthValue>,
     pub due_at: Option<DateTime<Utc>>,
 }
 
@@ -46,12 +51,14 @@ pub(super) enum HealthRule {
     NoPursuer,
     OverBudget,
     PastDeadline,
+    UpdateMissing,
 }
 
 impl HealthRule {
     pub(super) const fn health(self) -> GoalHealthValue {
         match self {
             Self::NoPursuer => GoalHealthValue::AtRisk,
+            Self::UpdateMissing => GoalHealthValue::UpdateMissing,
             Self::CheckFailed { .. } | Self::OverBudget | Self::PastDeadline => {
                 GoalHealthValue::OffTrack
             }
@@ -67,6 +74,7 @@ impl HealthRule {
             ),
             Self::NoPursuer => format!("No agent is working on {key}"),
             Self::OverBudget => String::new(),
+            Self::UpdateMissing => message!(messages, "goal-health-update-missing").english(),
             Self::PastDeadline => format!(
                 "{} d past deadline",
                 deadline.map_or(0, |date| (today - date).num_days())
@@ -119,6 +127,7 @@ pub(super) fn derive(
         }
     }
     Derived {
+        fallback: None,
         rules,
         due_at: pending.into_iter().min(),
     }
@@ -158,15 +167,12 @@ pub(super) fn for_goal(
 
 impl Derived {
     pub(super) fn health(&self) -> Option<String> {
-        self.rules.first().map(|rule| {
-            match rule {
-                HealthRule::NoPursuer => "at_risk",
-                HealthRule::CheckFailed { .. }
-                | HealthRule::OverBudget
-                | HealthRule::PastDeadline => "off_track",
-            }
-            .into()
-        })
+        self.rules
+            .iter()
+            .map(|rule| rule.health())
+            .chain(self.fallback)
+            .max_by_key(|health| health.severity())
+            .map(|health| health.as_str().to_owned())
     }
 
     pub(super) fn rules_json(&self) -> Option<serde_json::Value> {
@@ -247,9 +253,16 @@ pub(super) struct LoadedFacts {
     standings: HashMap<Uuid, Vec<CheckStanding>>,
     waiting: BTreeSet<Uuid>,
     totals: HashMap<Uuid, HashMap<String, f64>>,
+    periods: HashMap<Uuid, Vec<space_goal_period::Model>>,
+    updates: HashMap<Uuid, space_goal_update::Model>,
 }
 
 impl LoadedFacts {
+    pub(super) fn snapshot_due(&self, goal: Uuid, now: DateTime<Utc>) -> bool {
+        super::periods::snapshot_boundary(self.periods.get(&goal).map_or(&[][..], Vec::as_slice))
+            .is_some_and(|at| at <= now)
+    }
+
     pub(super) fn derive(
         &self,
         row: &space_goal::Model,
@@ -269,7 +282,7 @@ impl LoadedFacts {
                     .get(&unit.to_lowercase())
                     .map(|total| (*total, budget))
             });
-        Ok(for_goal(
+        let mut derived = for_goal(
             row,
             terms,
             (latest, self.waiting.contains(&row.id)),
@@ -278,7 +291,54 @@ impl LoadedFacts {
                 spend,
             ),
             at,
-        ))
+        );
+        self.apply_periods(row, latest, at.0, &mut derived);
+        Ok(derived)
+    }
+    fn apply_periods(
+        &self,
+        row: &space_goal::Model,
+        latest: Option<&space_goal_pursuit::Model>,
+        now: DateTime<Utc>,
+        derived: &mut Derived,
+    ) {
+        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        if row.state == "active" {
+            let active: Vec<_> = periods
+                .iter()
+                .filter(|p| p.starts_at >= row.active_since)
+                .collect();
+            let update = self.updates.get(&row.id).filter(|u| {
+                latest.is_some_and(|p| p.ended_at.is_none() && p.id == u.pursuit_id)
+                    && u.created_at >= row.active_since
+                    && u.stopped_reason.is_none()
+            });
+            let ready = active.first().is_some_and(|p| p.due_at <= now);
+            derived.fallback = update
+                .and_then(|u| super::words::enum_value(&u.health).ok())
+                .or(ready.then_some(GoalHealthValue::OnTrack));
+            let missed = active.iter().rev().find(|p| p.outcome.is_some());
+            if let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
+                && latest
+                    .is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
+                && update.is_none_or(|u| Some(u.created_at) < period.ended_at)
+            {
+                derived.rules.push(HealthRule::UpdateMissing);
+            }
+            derived.due_at = derived
+                .due_at
+                .into_iter()
+                .chain(super::periods::next_boundary(
+                    periods,
+                    row.active_since.with_timezone(&Utc),
+                ))
+                .min();
+        }
+        derived.due_at = derived
+            .due_at
+            .into_iter()
+            .chain(super::periods::snapshot_boundary(periods))
+            .min();
     }
 }
 
@@ -318,7 +378,26 @@ pub(super) async fn load_facts(
     {
         totals.entry(goal).or_default().insert(unit, amount);
     }
+    let mut periods = HashMap::<_, Vec<_>>::new();
+    for period in crate::repository::GoalPeriodRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(&ids)
+        .await?
+    {
+        periods.entry(period.goal_id).or_default().push(period);
+    }
+    let updates = crate::repository::GoalUpdateRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for(&ids)
+        .await?
+        .into_iter()
+        .map(|u| (u.goal_id, u))
+        .collect();
     Ok(LoadedFacts {
+        periods,
+        updates,
         terms,
         standings,
         totals,

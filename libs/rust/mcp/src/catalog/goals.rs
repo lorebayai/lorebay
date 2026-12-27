@@ -36,6 +36,7 @@ pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
         add_finding(),
         add_round(),
         add_spend_report(),
+        add_goal_update(),
         revise_plan(limits),
         confirm_goal(),
         not_yet_goal(),
@@ -234,6 +235,20 @@ fn add_spend_report() -> (ToolName, Tool) {
         "Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units.",
         properties,
         &["goal_id"],
+        false,
+    )
+}
+
+fn add_goal_update() -> (ToolName, Tool) {
+    tool(
+        ToolName::AddGoalUpdate,
+        "Post a goal update as its pursuing agent. Links delivered results, reports health and returns counts and the next update due. done never achieves the goal; stopped ends your pursuit.",
+        json!({"goal_id":{"type":"string"},"headline":{"type":"string","maxLength":200},"health":{"type":"string","enum":["on_track","at_risk","off_track"]},
+            "plan":{"type":"string"},"remaining":{"type":"string"},"next":{"type":"string"},"done":{"type":"boolean"},"stopped":{"type":"string"},
+            "verified":{"type":"array","items":{"type":"object","properties":{"check":{"type":"string"},"text":{"type":"string"}},"required":["check","text"],"additionalProperties":false}},
+            "results":{"type":"array","items":{"type":"object","properties":{"task":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task","version"],"additionalProperties":false}},
+            "spend":spend_schema()}),
+        &["goal_id", "headline", "health"],
         false,
     )
 }

@@ -3,6 +3,7 @@ pub(crate) mod findings;
 pub(crate) mod plans;
 pub(crate) mod rounds;
 pub(crate) mod spend;
+pub(crate) mod updates;
 pub(crate) mod writes;
 
 use axum::extract::State;
@@ -33,6 +34,7 @@ const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(spend::SPEND_ROUTE, post(spend::add::<S>))
+        .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
         .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates",
