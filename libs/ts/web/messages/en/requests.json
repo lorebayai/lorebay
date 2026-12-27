@@ -124,7 +124,9 @@
     "pickedUpDetail": "<who>{asker}</who> · {when}",
     "addressed": "Addressed",
     "addressedLink": "Addressed ›",
-    "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>"
+    "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>",
+    "ifNoAnswer": "If no answer: <v></v>",
+    "ifNoAnswerBy": "If no answer by {when}: <v></v>"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",

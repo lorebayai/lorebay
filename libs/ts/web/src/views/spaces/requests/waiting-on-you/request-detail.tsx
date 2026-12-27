@@ -640,7 +640,14 @@ export function RequestDetail({
       )}
       {!receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
-          {isolateValues(request.ifNoAnswer)}
+          {request.ifNoAnswerBy
+            ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
+                when: request.ifNoAnswerBy,
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })
+            : t.rich("web.requests.requestDetail.ifNoAnswer", {
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })}
         </p>
       )}
       {!receipt && request.meanwhile && (

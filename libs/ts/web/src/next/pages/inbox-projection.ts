@@ -264,6 +264,20 @@ function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   return undefined;
 }
 
+export function ifNoAnswerBy(
+  at: string | undefined,
+  locale: string,
+  now: number,
+  timeZone = "UTC",
+): string | undefined {
+  if (!at || !Number.isFinite(Date.parse(at))) return undefined;
+  const format = formats(locale, timeZone);
+  const time = format.time(at);
+  return format.isoDay(at) === format.isoDay(now)
+    ? time
+    : `${format.date(at, now)}, ${time}`;
+}
+
 export function requestView(
   t: Translate,
   locale: string,
@@ -272,6 +286,7 @@ export function requestView(
   now: number,
   focus?: Extract<InboxDetail, { kind: "request" }>,
   reader?: string,
+  timeZone?: string,
 ): Request {
   const words = (row.words ?? {}) as NonNullable<InboxRequest["words"]>;
   const kind = (
@@ -361,6 +376,12 @@ export function requestView(
       ("take_option_id" in words && Boolean(words.take_option_id)) || undefined,
     why: "why" in words ? words.why : undefined,
     ifNoAnswer: "if_no_answer" in words ? words.if_no_answer?.text : undefined,
+    ifNoAnswerBy: ifNoAnswerBy(
+      "if_no_answer" in words ? words.if_no_answer?.by : undefined,
+      locale,
+      now,
+      timeZone,
+    ),
     approval:
       "action" in words
         ? {
