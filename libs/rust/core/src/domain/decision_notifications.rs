@@ -33,7 +33,7 @@ use crate::{
     InboxSpace, Refs, TargetKind, namespace_slugs_in,
 };
 
-/// Current authorized facts for one resolved request notification. Absent candidates are denied.
+/// Current authorized facts for a decision notification. Absent candidates are denied.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct DecisionNotificationRead {
@@ -47,7 +47,17 @@ pub struct DecisionNotificationRead {
     pub space_id: Option<Uuid>,
     pub decided_at: Option<DateTime<Utc>>,
     pub link: Option<Url>,
+    #[builder(default = None)]
+    pub agent_id: Option<Uuid>,
+    #[builder(default = None)]
+    pub vendor_name: Option<String>,
+    #[builder(default = None)]
+    pub option_label: Option<String>,
+    #[builder(default = false)]
+    pub voided: bool,
 }
+
+mod relay;
 
 const READ_BATCH: usize = 500;
 
@@ -59,6 +69,8 @@ struct CandidateEvent {
     occurred_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct ReadTargets {
     tasks: TargetNames,
     goals: TargetNames,
@@ -83,25 +95,29 @@ pub async fn read_decisions_in(
     if ids.is_empty() || !live_reader(tx, caller, tenant_id).await? {
         return Ok(HashMap::new());
     }
+    let mut relayed = relay::read_relays(tx, caller, policy, web_base, &ids).await?;
     let candidates = load_events(tx, (tenant_id, person_id), &ids).await?;
     if candidates.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(relayed);
     }
     let requests = load_requests(tx, (tenant_id, person_id), &candidates).await?;
     let (mut open, places) = filter_accessible(tx, caller, tenant_id, candidates, requests).await?;
     authorize_requests(tx, caller, policy, &mut open).await?;
     if open.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(relayed);
     }
     let Some(targets) = load_targets(tx, (tenant_id, caller, policy), &open).await? else {
-        return Ok(HashMap::new());
+        return Ok(relayed);
     };
-    Ok(build_reads(
+    for (event, read) in build_reads(
         (tenant_id, &caller.tenant_id, web_base),
         open,
         &places,
         &targets,
-    ))
+    ) {
+        relayed.entry(event).or_insert(read);
+    }
+    Ok(relayed)
 }
 
 async fn live_reader(tx: &DatabaseTransaction, caller: &Caller, tenant_id: Uuid) -> Result<bool> {
@@ -265,12 +281,24 @@ async fn authorize_requests(
     policy: &dyn CallerPolicy,
     open: &mut HashMap<Uuid, (CandidateEvent, request::Model)>,
 ) -> Result<()> {
-    let keys: BTreeSet<(Option<Uuid>, Uuid, Option<String>)> = open
-        .values()
-        .map(|(_, row)| (row.space_id, row.id, row.host_kind.clone()))
+    let requests: Vec<_> = open.values().map(|(_, row)| row.clone()).collect();
+    let allowed = request_access(tx, caller, policy, &requests).await?;
+    open.retain(|_, (_, row)| allowed.contains(&row.id));
+    Ok(())
+}
+
+async fn request_access(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    policy: &dyn CallerPolicy,
+    requests: &[request::Model],
+) -> Result<HashSet<Uuid>> {
+    let keys: BTreeSet<(Option<Uuid>, Uuid, Option<String>)> = requests
+        .iter()
+        .map(|row| (row.space_id, row.id, row.host_kind.clone()))
         .collect();
     if keys.is_empty() {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let targets: Vec<String> = keys
         .iter()
@@ -297,10 +325,9 @@ async fn authorize_requests(
     let allowed: HashSet<_> = keys
         .into_iter()
         .zip(allowances)
-        .filter_map(|(key, allowance)| (allowance == Allowance::Allowed).then_some(key))
+        .filter_map(|(key, allowance)| (allowance == Allowance::Allowed).then_some(key.1))
         .collect();
-    open.retain(|_, (_, row)| allowed.contains(&(row.space_id, row.id, row.host_kind.clone())));
-    Ok(())
+    Ok(allowed)
 }
 
 async fn load_targets(
@@ -448,6 +475,10 @@ fn build_reads(
                 event_id,
                 DecisionNotificationRead {
                     names,
+                    agent_id: None,
+                    vendor_name: None,
+                    option_label: None,
+                    voided: false,
                     decider_id: decider,
                     decision,
                     request_kind: request_wire_kind(&row).to_owned(),

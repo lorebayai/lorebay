@@ -661,7 +661,7 @@ pub(super) async fn save(
         && row.decided_channel.as_deref() == Some("relay")
         && let Some(decider) = row.decided_by
     {
-        metadata.insert("recipients".into(), json!([decider]));
+        metadata.insert("recorded_for".into(), json!(decider));
     }
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(())

@@ -1486,17 +1486,18 @@ pub(super) async fn request_event(
     } else {
         row.requester_agent_id.is_none().then_some(row.requested_by)
     };
-    // A relayed decision is news to the person it was recorded for.
     let relayed_for = row
         .decided_by
         .filter(|_| row.decided_channel.as_deref() == Some("relay"));
+    if let Some(person) = relayed_for {
+        metadata.insert("recorded_for".into(), serde_json::json!(person));
+    }
     metadata.insert(
         "recipients".into(),
         serde_json::json!(
             recipients
                 .filter(|id| Some(*id) != stored_id(caller.person_id()))
                 .into_iter()
-                .chain(relayed_for)
                 .collect::<Vec<_>>()
         ),
     );
