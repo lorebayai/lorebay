@@ -232,41 +232,6 @@ async fn archives(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn change_space_rewrites_archive_approval_when_one_is_pending() {
-    with_postgres(async |fixture| renames_archive(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| renames_archive(fixture).await.unwrap()).await;
-}
-
-async fn renames_archive(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
-    let changes = SpaceChanges::new(Some("Crew".into()), None, None, None, None)?;
-    let person = browser(&fixture.person);
-    fixture
-        .state
-        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
-        .await?;
-
-    assert_eq!(found(fixture, "Crew").await?, 1);
-    assert_eq!(found(fixture, "Team").await?, 0);
-    let approved = approve(&fixture.state, &person, &asked.request.details.id).await?;
-    let ApproveRequestOutcome::Done(decided) = approved else {
-        panic!("{approved:?}");
-    };
-    let words = serde_json::to_value(&decided.request.details.words)?;
-    assert_eq!(words["action"], "Archive Crew");
-    Ok(())
-}
-
-async fn found(fixture: &Fixture, keyword: &str) -> anyhow::Result<usize> {
-    let filters = PersonRequestFilters::new(None, Some(keyword.into()))?;
-    let page = PageOptions::new(None, None, PageSizes::default())?;
-    let listed =
-        list_person_requests(&fixture.state, &fixture.person, SPACE, page, filters).await?;
-    Ok(listed.items.len())
-}
-
-#[tokio::test]
 async fn approve_host_request_is_refused_for_a_control_approval() {
     with_postgres(async |fixture| server_refuses_change(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| server_refuses_change(fixture).await.unwrap()).await;

@@ -189,15 +189,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .order_by_asc(Column::Id)
     }
 
-    pub async fn pending_archives(&self, space: Uuid) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::SpaceId.eq(space))
-            .filter(Column::Operation.eq("archive_space"))
-            .filter(Column::Status.eq("pending"))
-            .all(self.connection)
-            .await
-    }
-
     pub async fn open_result_for_task(&self, task_id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::FromTaskId.eq(task_id))

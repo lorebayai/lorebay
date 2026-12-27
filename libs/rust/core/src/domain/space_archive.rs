@@ -1,8 +1,8 @@
 use chrono::DateTime;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use lorebay_messages::message;
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -21,10 +21,10 @@ use super::space_access::{
 };
 use super::spaces::{Space, SpaceError, build_space, person_for};
 use super::stored::{require_stored_id, stored_time};
-use crate::entity::{space, space_person_request};
+use crate::entity::space_person_request;
 use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
-use crate::repository::{MemberRepository, PersonRequestRepository, SpaceRepository};
+use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     CallTarget, Caller, LibraryState, TextSanitizer, Write, WriteOperation,
     lock_tenant_for_space_state,
@@ -225,31 +225,6 @@ impl ControlOperation for ArchiveControl {
     }
 }
 
-/// Makes pending archive Approvals name the space as now, for reads, search and email alike.
-pub(super) async fn rename_pending_archives(
-    write: &Write<'_>,
-    space: &space::Model,
-) -> Result<(), DbErr> {
-    let requests = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build();
-    for request in requests.pending_archives(space.id).await? {
-        let mut renamed = request.into_active_model();
-        renamed.prompt = Set(Some(archive_prompt(&space.name)));
-        requests.update(renamed).await?;
-    }
-    Ok(())
-}
-
-fn archive_prompt(space: &str) -> String {
-    message!(
-        messages,
-        "request-archive-prompt",
-        space = MessageValue::Text(space.to_owned())
-    )
-    .english()
-}
-
 fn owner_required(space: String) -> SpaceAccessError {
     SpaceAccessError::MemberRoleRequired {
         role: SpaceRole::Owner,
@@ -326,8 +301,10 @@ async fn resolve_archive(
             .build()
     })
     .collect::<Vec<_>>();
+    // Named by its target alone, so no stored or shown wording goes stale when the space is renamed.
+    let prompt = message!(messages, "request-archive-prompt");
     Ok(ResolvedAsk::builder()
-        .prompt(archive_prompt(ask.space_name))
+        .prompt(prompt.english())
         .values(values)
         .subject(None)
         .arguments(json!({}))
