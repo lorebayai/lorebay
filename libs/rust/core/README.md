@@ -34,7 +34,7 @@ Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
 operation, erases the tenant's root scope key and re-erases deleted tenants until `tenant_purge_functions()` removes their rows. A Host purge function reading `space_tenant` or `space_person` must be named to sort before `tenant.`.
 `delete_personal_namespace` leaves its slugs taken, naming nothing. `tenant_content_counts_in` reads a live tenant's content totals. Tenant
 slugs use the shared reserved list. A namespace keeps the slugs it has had, up to
-`core.kept_slugs_max` old ones, and each resolves to it; only
+`spaces.advanced.old_names_kept` old ones, and each resolves to it; only
 `release_tenant_slug` frees one while the namespace lasts. Hosts pass the actual
 `TenantKind` to `change_tenant` and `tenant_slug_availability`. Names take
 <= 100 chars. Core's `migrations()` returns its create migrations. Hosts get
@@ -42,24 +42,24 @@ slugs use the shared reserved list. A namespace keeps the slugs it has had, up t
 `HostMigrations::of::<M>()` on `ServerBuilder::migrations`, or call
 `lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
 
-A host that limits Private spaces enables Entitlements for `CreateSpace` and
-`ChangeSpace` and matches `WriteSubject::SpaceVisibility`. Creates carry the
-resolved org visibility. Edits carry the supplied visibility. Personal writes
-and edits without visibility omit the subject. For `CreateSpace`, take
-`lock_tenant_for_person_change` (`FOR NO KEY UPDATE`) before counting. For
-`ChangeSpace` with visibility, Core already holds `lock_tenant_for_space_state`
-(`FOR UPDATE`) when it asks. Call `count_private_spaces` on that transaction.
-The count includes archived Private spaces. Check the target's current
-visibility before charging for a transition to Private.
+A person's `JoinSpace` preflight and write ask `CallerPolicy` with the requested target before resolving the space.
+Direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.
+Core asks `Entitlements::preview` about `RestoreSpace` only for a live archived space in the caller's organization.
+
+A Host limiting Private spaces enables Entitlements for `CreateSpace` and `ChangeSpace` and matches `WriteSubject::SpaceVisibility`.
+Creates carry the resolved org visibility. Edits carry the supplied visibility. Personal writes and edits without visibility omit the subject.
+For `CreateSpace`, take `lock_tenant_for_person_change` (`FOR NO KEY UPDATE`) before counting.
+For `ChangeSpace` with visibility, Core holds `lock_tenant_for_space_state` (`FOR UPDATE`) when it asks.
+Call `count_private_spaces` on that transaction. It counts archived Private spaces too. Check the target's current visibility before charging for a transition to Private.
 
 `run_write` forwards ordered records. Handed transactions call `finish_write`
 with records and reservation, or empty records and `None` without Core changes.
 Reservations release on drop unless committed. Register
 `record_deletion_purge_functions(entitlements)` to replay file and task
 deletions, including quota release and byte cleanup. Task file uploads scan UTF-8
-and PDF text in memory,
-seal extracted text and hidden runs under the version scope, and purge both on
-delete/erase; `read_agent_file` returns stripped text (1 MB max) or metadata.
+and PDF text in memory, seal extracted text and hidden runs under the version
+scope, and purge both on delete/erase; `read_agent_file` returns stripped text
+(`files.advanced.scanned_text` at most) or metadata.
 
 Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name

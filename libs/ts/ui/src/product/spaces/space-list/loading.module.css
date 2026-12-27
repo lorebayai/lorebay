@@ -5,8 +5,6 @@
   container: file-loading / inline-size;
 }
 .loading[data-page="knowledge-entry"]:not([data-inline]) {
-  inline-size: 100%;
-  max-inline-size: 1280px;
   box-sizing: border-box;
   padding-block: var(--space-lg) var(--space-3xl);
 }

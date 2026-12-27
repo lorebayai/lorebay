@@ -59,6 +59,7 @@ import {
 } from "../../comments/comments-panel";
 import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
 import { knowledgeLinks } from "../library/model";
+import { knowledgeReceipt, knowledgeReceiptValues } from "./receipt";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,
@@ -75,7 +76,6 @@ import {
   changeStatusCode,
   decisionStatusCode,
   isRuleChange,
-  previewApprovals,
   reviewLeftToDecide,
   proposalDecisions,
   reversalApplies,
@@ -256,14 +256,8 @@ export function FocusedReview({
       return draft === undefined ? [] : [[id, draft]];
     }),
   );
-  const preview = context.preview(
-    proposal,
-    reversalBlocked
-      ? decisions
-      : previewApprovals(proposal, decisions, ruleDrafts),
-  );
   const { markdown: links } = knowledgeLinks(
-    preview,
+    context.preview(proposal, {}),
     context.baseHref,
     undefined,
     { base, navigation },
@@ -406,20 +400,11 @@ export function FocusedReview({
         : [];
     }),
   );
-  const withdrawnCount = withdrawnChanges.length;
-  const staleCount = stale.length;
-  const receiptValues = {
-    hasApproved: approved ? "yes" : "no",
+  const counts = {
     approved,
-    sep1: approved && (declined || withdrawnCount || staleCount) ? "yes" : "no",
-    hasDeclined: declined ? "yes" : "no",
     declined,
-    sep2: declined && (withdrawnCount || staleCount) ? "yes" : "no",
-    hasWithdrawn: withdrawnCount ? "yes" : "no",
-    withdrawn: withdrawnCount,
-    sep3: withdrawnCount && staleCount ? "yes" : "no",
-    hasStale: staleCount ? "yes" : "no",
-    stale: staleCount,
+    withdrawn: withdrawnChanges.length,
+    stale: stale.length,
   };
   const hasRecordedReviewer = reviewable.some(
     ({ id }) => decisions[id]?.recordedBy,
@@ -431,10 +416,10 @@ export function FocusedReview({
       })
     : (approved || declined) && !hasRecordedReviewer
       ? t.rich("web.knowledge.focusedReview.receiptBy", {
-          ...receiptValues,
+          ...knowledgeReceiptValues(counts),
           actor: () => <ActorMark actor={reviewer} />,
         })
-      : t("web.knowledge.focusedReview.receipt", receiptValues);
+      : knowledgeReceipt(t, counts);
 
   const latest = useRef<{
     revisions: ReadonlyMap<string, string>;

@@ -15,6 +15,7 @@ import {
   emptyReason,
   ReasonForm,
 } from "../../requests/waiting-on-you/decision-reason";
+import { usePressHold } from "../../requests/use-press-hold";
 import { editDraft, ReviewEdit, type EditDraft } from "./review-edit";
 import {
   decisionStatusCode,
@@ -167,6 +168,7 @@ export function ReviewChangeActions({
   const { id, kind, stale, withdrawn } = change;
   const decision = decisions[id];
   const actionSize = phone ? "touch" : "lg";
+  const tooSoon = usePressHold(id);
   if (decidedElsewhere && !readOnlyDecline) return null;
   if (withdrawn && !readOnlyDecline) {
     return (
@@ -344,7 +346,8 @@ export function ReviewChangeActions({
           size={actionSize}
           variant={single || phone ? "primary" : "secondary"}
           disabled={mustView}
-          onClick={() => {
+          onClick={(event) => {
+            if (tooSoon(event.detail > 0)) return;
             if (rule) onConfirm(change);
             else onDecision(change, { kind: "approved" });
           }}

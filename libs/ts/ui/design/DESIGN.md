@@ -435,6 +435,24 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   edge. Settings uses the frame in [Components](#components).
 - Side gutters are `gutter-phone` below `breakpoint-sm` and `gutter` from it
   up.
+- A page is either a surface that fills its panel (a board, a list with a
+  pane, a canvas) or a column with a maximum width. A column is centered in
+  its panel, and the path, title, content and actions share its edges. The
+  Inbox and Knowledge review keep their list and pane in a centered column
+  too.
+
+  | Page | Maximum width |
+  | --- | --- |
+  | Settings | `settings-layout-page` |
+  | A goal, and its history | `page-column-wide` |
+  | A task | `page-column-record`; with a result, `page-column-wide` |
+  | Knowledge | `page-column-wide` in a space, `page-column-library` otherwise |
+  | Knowledge review | `page-column-library` |
+  | The Knowledge editor | `page-column-editor` |
+  | A linked file | `page-column-link` |
+  | Inbox | `page-column-record` |
+  | Personal updates, and a page outside Settings that is wholly empty | `reading-max` |
+
 - Home opens with a balanced display sentence whose clauses link to the
   request list, goal or changes they describe. The links use ink and a
   quiet underline. Reserve the heading's opening height as answers settle.
@@ -874,9 +892,19 @@ here.
   size on Confirm and on its form. The wider card holds the connector
   values and instructions. Embedded prompts can use a leading title.
   On a phone the standalone card hugs its content. Stack full-width actions
-  beneath it with a compact gap. For Step-up, center the wordmark inside
-  the decision card. On a phone the decision sits directly on the page
-  surface. A focused Goal confirmation uses the record appearance with a
+  beneath it with a compact gap.
+  A page opened to approve with a fresh sign-in is one sheet 600px wide,
+  with its content on one edge. Above it, one line holds Back at the start
+  and the wordmark at the end. It reads who asks, with the place and age,
+  a title that names the change, what changes, why, fact rows, Details, the
+  actions and a closing line. What changes is the only colored band, the
+  full width of the sheet. A changed value shows both readings. Facts are
+  rows with the label at the start and the value at the end, divided by
+  thin lines. The sheet holds no card or tinted box. Two actions share its
+  width, the other choice first and the main action last, and one takes all
+  of it; three stack full width, main first. Answers to a question are full
+  width, the recommended one first. On a phone the page is the sheet: the
+  actions stack full width at the foot, main first, the second outlined. A focused Goal confirmation uses the record appearance with a
   content-height card up to 620px wide, including on a phone. Put Back to
   goal with the brand and retain the checks, evidence and consequences
   above the actions.
@@ -1213,6 +1241,12 @@ here.
 - **Cards.** A staged sheet: `surface-raised` with `shadow-sheet` and no
   border. When the whole card is a link, hover tints it `surface-hover`; the
   card never lifts.
+- **Phone rows.** A row on a phone has a title, one line under it and at
+  most one state, told in words or by a mark with a name. The whole row
+  opens the thing and holds no button; everything else is on the thing's
+  own page. A title may wrap, and the line may wrap at 320px or with large
+  text. A page's header puts its count under the title at full width, with
+  at most one visible action and a "…" menu.
 - **Tables and lists.** Framed table and list rows have an `outline-subtle`
   divider, tint on hover and take `primary-subtle` when selected. Table
   headers stay pinned while scrolling, with an `outline` divider below them.
@@ -1300,9 +1334,11 @@ here.
   Show up to three goals at S, five at M, and eight at L. On phones, show
   three in My goals and one in Goals. L adds eight weeks of health,
   aligned alongside the published goal rows from 860px of list width.
-  In Goals, M and L show the owner's avatar and first name. The empty
-  sheet reads “No goals” and adds the New goal action for people who
-  can create a goal.
+  In Goals, M and L show the owner's avatar and first name. On phones a
+  goal row is its title, what happened last and its health in a plain state
+  chip with a mark; the owner, checks passed and requests are on the goal's
+  page. The empty sheet reads “No goals” and adds the New goal action for
+  people who can create a goal.
 - **Agent spend.** Show the vendor spend that agents report. S pairs
   today's total and the report counts with word-size daily bars. M and L
   place the agents beside 14 daily bars, with an average line, dashed
@@ -1638,7 +1674,8 @@ here.
 - **FactList.** Put a label beside each reading in a rail and above it in
   columns. Record facts keep their label and value beside one another on a
   phone. Keep a figure with its note on one line where they fit. Align the
-  label with the first line of a wrapping value. Use plain body text for
+  label with the first line of a wrapping value. The rows of a sheet put the
+  label at the start and the value at the end, with a thin line above each. Use plain body text for
   values in member records. Credential summaries keep labels and values
   compact without ruled rows. A compact meter or pips sit beside the words
   for their reading. A set of more than six checks uses a compact segment
@@ -1678,7 +1715,12 @@ here.
   shows what proof to look for and the latest finding in a sunken well,
   including any evidence link. The check action sits beside the state and
   opens the finding form independently of the disclosure. Viewers see why
-  they can only read checks.
+  they can only read checks. On a phone a check is a row with its CheckPip,
+  wording and one line saying what happened last. It opens the check as a
+  page with Back to the checks, holding the wording and line, what the
+  agent wrote, targets and readings, earlier findings, the proof to look
+  for, the check's number and, where the reader may record a finding, Check
+  this across the width.
 - **TargetReadings.** Draw a target check's readings on its current
   wording as a LineChart, placed by their dates. The target is a labeled
   line with its direction, such as "at most 120 ms", and the baseline a
@@ -1693,7 +1735,7 @@ here.
   readings, and the one that sets the state when it is older; when it is
   given a count of older ones left out, end with a muted line, such as
   "and 12 earlier readings". A visually hidden list carries the page's
-  text twin. On a phone, the figure runs across the row below its words.
+  text twin. On a phone, the figure runs the full width below the check's words.
 - **FindingForm.** Open the form below the check, in an editable dialog from
   a request, or in a phone sheet. Show the proof to look for and the latest
   finding above the two result choices. Require a pass or fail and a link or
@@ -1982,8 +2024,10 @@ here.
   form. Three or more actions, or a tool beside them, keep their own row.
   Decision blocks and inline editors in a page align their actions to the
   content's start edge, main action first. They include a request in chat,
-  in the Inbox, in a record pane or on step-up, and a settings row's field
-  editor. A decision block under 480px wide, as in a page's side column,
+  in the Inbox or in a record pane, and a settings row's field editor. A
+  page opened to approve with a fresh sign-in ends like a dialog instead,
+  as [FocusedPage](#components) says; where its actions stack, the main one
+  comes first. A decision block under 480px wide, as in a page's side column,
   may stack its actions at full width. Headers, toolbars, rows and banners
   keep their actions at the trailing end. Every stack in a decision block
   or on a phone puts the main action first. A decision shown inside a dialog
@@ -2139,8 +2183,14 @@ here.
   the shell's content on every page.
 - **Empty lists and list errors.** Keep the page title and tabs. Center the
   112px seal, a `headline-md` title, one sentence and a primary action, if
-  available, under the line. On first use with a Sample preview, show the
-  labeled preview, one sentence and one secondary action, left-aligned.
+  available, under the line. When the whole page or tab is empty, center its
+  title, tabs or filters on the same line, in a `reading-max` column, or in
+  the `settings-layout-page` column in Settings; Older and Earlier stand
+  under the words they belong to, and on a phone buttons take the full
+  width. The normal layout returns as soon as something arrives, without a
+  transition. A list error keeps the normal layout. On
+  first use with a Sample preview, show the labeled preview, one sentence
+  and one secondary action, left-aligned.
   In a dashboard widget, keep the heading and show a muted line with an icon
   or a Spot. If filters hide the results, keep the filters visible and show
   one line with a Clear button at the head of the list.
@@ -2298,6 +2348,7 @@ here.
 ```yaml
 components:
   home-page: {width: 81rem}
+  add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
   answer-options-inbox: {width: 400px}
   answer-options-row-phone: {height: 48px, padding: 10px}
@@ -3461,6 +3512,9 @@ components:
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
   focused-page: {width: 460px, height: "{spacing.dialog-max}"}
+  focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
+  focused-page-sheet-phone: {padding: "{spacing.md}"}
+  sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}
   focused-page-stack-action: {height: 36px}
   focused-page-phone: {height: 600px}
@@ -3593,6 +3647,11 @@ components:
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
   settings-layout-page: {width: 800px}
+  page-column-record: {width: 1120px}
+  page-column-wide: {width: 1280px}
+  page-column-library: {width: 1640px}
+  page-column-link: {width: 53rem}
+  page-column-editor: {width: 48rem}
   settings-layout-icon: {size: 14px}
   settings-phone-layout-icon: {size: 18px}
   settings-phone-row: {height: 50px}

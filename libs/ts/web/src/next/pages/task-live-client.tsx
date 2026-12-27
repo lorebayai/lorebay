@@ -21,7 +21,7 @@ import {
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
 import type { RecordPinState } from "../../server/record-pin-read";
-import { refreshPage } from "../../shell/navigation";
+import { refreshPage, useAppNavigate } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 import {
   sceneRouteHref,
@@ -124,6 +124,7 @@ export function TaskLiveClient({
 }: TaskLiveClientProps) {
   const t = useTranslations();
   const router = useRouter();
+  const navigate = useAppNavigate();
   const context = useContext(CurrentLiveView);
   const device = useDevice();
   const phone = device === "phone";
@@ -383,8 +384,8 @@ export function TaskLiveClient({
         target?.searchParams.set("request", key);
         return target?.href;
       },
-      file: (name: string, version?: number) =>
-        spaceFileHref(webBase, scene, name, version),
+      file: (fileId: string, version?: number) =>
+        spaceFileHref(webBase, scene, fileId, version),
     };
   }, [webBase, scene, detail.key]);
   const chapterQuery = at === undefined ? "" : `?at=${at}`;
@@ -570,9 +571,7 @@ export function TaskLiveClient({
         onDecisionOpenChange={(next) => {
           setSheet(next ? request.id : undefined);
         }}
-        navigate={(href) => {
-          router.push(href);
-        }}
+        navigate={navigate}
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
         requestPager={
@@ -685,9 +684,7 @@ export function TaskLiveClient({
           );
         }}
         onRetry={() => session?.retry()}
-        onNavigate={(href) => {
-          router.push(href);
-        }}
+        onNavigate={navigate}
         onCopyLink={noop}
         canAnswer={(id) => canAct && own.some((entry) => entry.id === id)}
         canDecideProposal={false}

@@ -6,6 +6,12 @@
   inline-size: min(100%, var(--check-row-phone-story-width));
 }
 
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .evidenceTarget:not(:target) {
   display: none;
 }

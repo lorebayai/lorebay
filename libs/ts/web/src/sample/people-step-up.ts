@@ -577,7 +577,7 @@ export const stepUpRecords = {
                 hash: ruleBinding.hash,
                 entry: {
                   path: ruleEntry.path,
-                  name: ruleLink.title,
+                  name: ruleProposal.title,
                   summary: "What an agent may claim about Crew.",
                   body: rule.after,
                   rule: true,

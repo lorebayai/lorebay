@@ -112,6 +112,9 @@ export function HomeAgentSpend({
           stopped: missingText,
         })
       : subscriptionText || missingText;
+  const agentSpendHref = ({ id, record }: HomeSpendReading) =>
+    `${contributors[id]?.href ?? record?.agentHref ?? `/agents/${id}`}#spend`;
+  const [first] = records;
   return (
     <>
       <Figure name={t("ui.agentWidgets.agentSpend.homeFigureName")}>
@@ -137,7 +140,8 @@ export function HomeAgentSpend({
           preview={preview}
           rows={records
             .slice(0, fullList ? undefined : sizeLimit[size])
-            .map(({ name, id, record }) => {
+            .map((reading) => {
+              const { name, id, record } = reading;
               const report = record?.report;
               const basis =
                 report?.kind === "reported"
@@ -148,7 +152,7 @@ export function HomeAgentSpend({
                     )
                   : "";
               return {
-                id: name,
+                id,
                 title: <Agent name={name} contributors={contributors} />,
                 note:
                   report?.kind === "reported"
@@ -179,7 +183,7 @@ export function HomeAgentSpend({
                       onOpen(
                         name,
                         t("ui.agentWidgets.agentSpend.spendReportedByAgent"),
-                        `/agents/${id}#spend`,
+                        agentSpendHref(reading),
                       );
                     },
               };
@@ -192,13 +196,28 @@ export function HomeAgentSpend({
       {!preview && !readOnly && (
         <p className={css.caption}>
           {t("ui.agentWidgets.agentSpend.reportedByAgents")}
-          {!offline && records[0] && (
+          {!offline && first && (
             <>
               {" · "}
-              <a href={`/agents/${records[0].id}#spend`}>
+              <a
+                href={agentSpendHref(first)}
+                onClick={(event) => {
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.altKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey
+                  )
+                    return;
+                  event.preventDefault();
+                  onOpen(first.name, undefined, agentSpendHref(first));
+                }}
+              >
                 {t.rich("ui.agentWidgets.agentSpend.howToStopHome", {
                   single: records.length === 1 ? "yes" : "no",
-                  name: records[0].name,
+                  name: first.name,
                   v: (chunks) => <bdi>{chunks}</bdi>,
                 })}
               </a>

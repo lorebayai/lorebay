@@ -78,6 +78,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     return (
       <div
         className={css.page}
+        data-page-column="wide"
         data-loading=""
         aria-busy="true"
         role="status"
@@ -224,7 +225,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     params: { key: goalKey },
   });
   return (
-    <div className={css.page}>
+    <div className={css.page} data-page-column="wide">
       {props.phone && goalHref && (
         <Button
           className={css.back}

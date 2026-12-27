@@ -63,6 +63,19 @@ Stories in Storybook
 - Not In Org
 - Not In Org Phone
 
+## Add people, a member found
+
+When `‹addPeopleOutside›` finds a member by address, the form shows the
+member's name and role controls. The server's one-sentence note sits above
+the actions. The fill leaves and gives Add back to the form. Changing the
+text clears the selection and the note. Someone already in the space gets
+the existing notice and cannot be added again.
+
+Stories in Storybook
+
+- Add people, a member found
+- Add people, a member found on a phone
+
 ## Members on a phone
 
 The roster, records and Add people are available in the phone layout.

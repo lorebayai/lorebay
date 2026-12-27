@@ -24,6 +24,7 @@ Follow these playbook fragments:
   or not the address has an account: the answer, its time and its limits.
   The one exception is time: after `sign_in.advanced.password_hash` changes,
   a wrong password can take longer or shorter for an account until it next
-  signs in. An unconfirmed sign-up must own nothing.
+  signs in. An unconfirmed sign-up owns only its Personal namespace and
+  username; discard frees that username.
 - An operation must check the caller's right before it asks for a fresh
   sign-in.

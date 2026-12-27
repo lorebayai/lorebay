@@ -66,6 +66,7 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
           )
         : record.checks.map((item) => ({
             id: item.key,
+            number: item.key,
             title: item.text,
             state: item.state === "says" ? "claimed" : item.state,
             finding: item.proof,

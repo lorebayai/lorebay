@@ -10,6 +10,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { Textarea } from "@lorebay/ui/textarea";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -18,6 +19,7 @@ import { useTaskActor } from "./frame";
 import type { Ask, RequestPager } from "./model";
 import css from "./task-request-controls.module.css";
 import { isAskForReader } from "./model";
+import { usePressHold } from "../../requests/use-press-hold";
 import type { TaskView } from "./use-task";
 
 export function TaskRequestPager({
@@ -280,8 +282,18 @@ export function ReadOnlyRequestDrafts({
   hideQuestion?: boolean;
 }) {
   const t = useTranslations();
-  return view.readOnlyRequestDrafts.map(
-    ({ id, title, text, kind, payment }) => (
+  return view.readOnlyRequestDrafts.map(({ id, title, text, kind, payment }) =>
+    kind === "answer" ? (
+      <UnsentWords
+        key={id}
+        title={hideQuestion ? undefined : title}
+        words={text}
+        phone={view.phone}
+        onDismiss={() => {
+          view.discardRequestDraft(id);
+        }}
+      />
+    ) : (
       <Field key={id} className={css.form}>
         {!hideQuestion && (
           <FieldLabel>
@@ -289,24 +301,16 @@ export function ReadOnlyRequestDrafts({
           </FieldLabel>
         )}
         <Textarea
-          aria-label={
-            kind === "approval"
-              ? t("web.tasks.taskReview.whyDecline")
-              : hideQuestion
-                ? title
-                : undefined
-          }
+          aria-label={t("web.tasks.taskReview.whyDecline")}
           value={text}
           rows={3}
           readOnly
         />
         <div className={css.answerReceipt}>
           <Button variant="primary" size={view.buttonSize} disabled>
-            {kind === "answer"
-              ? t("web.tasks.taskPage.sendAnswer")
-              : payment
-                ? t("web.tasks.taskPage.declinePayment")
-                : t("web.tasks.taskPage.declineApproval")}
+            {payment
+              ? t("web.tasks.taskPage.declinePayment")
+              : t("web.tasks.taskPage.declineApproval")}
           </Button>
           <Button
             variant="ghost"
@@ -336,6 +340,7 @@ export function TaskApprovalControls({
 }
 
 function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
+  const tooSoon = usePressHold(ask.id);
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
@@ -460,8 +465,8 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
             size={view.buttonSize}
             data-approval-approve=""
             disabled={!eligible || busy}
-            onClick={() => {
-              if (!eligible || busy) return;
+            onClick={(event) => {
+              if (!eligible || busy || tooSoon(event.detail > 0)) return;
               if (view.canApprovePayment) view.decidePayment("approve_request");
               else view.setStepUp(true);
             }}

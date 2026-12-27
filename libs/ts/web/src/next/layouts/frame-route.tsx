@@ -32,6 +32,7 @@ import {
   pageSearchTargets,
 } from "../../routes/page-navigation";
 import { FrameContext } from "../../shell/frame-context";
+import { takesNamespaceQuery } from "../../routes/namespace";
 import { settingsRouteScope } from "../../routes/settings";
 import {
   navigationTarget,
@@ -545,7 +546,6 @@ export default function FrameRoute({
   }, []);
   const [singleKeyShortcutsRefused, setSingleKeyShortcutsRefused] =
     useState(false);
-  const postedNamespace = useRef<string | undefined>(undefined);
   const drawnNamespace = useRef<string | undefined>(undefined);
   const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
@@ -609,15 +609,15 @@ export default function FrameRoute({
         leavingNamespace.current = undefined;
       let active = true;
       if (id !== namespaceId) {
+        // The address names the page's namespace, so this never follows another tab's.
         void pendingPost.current.then(() => {
           if (active && !signingOut.current) refresh();
         });
       } else {
         pendingPost.current = pendingPost.current
           .then(async () => {
-            if (!active || signingOut.current || postedNamespace.current === id)
-              return;
-            const response = await fetch(currentTenantAddress, {
+            if (!active || signingOut.current) return;
+            await fetch(currentTenantAddress, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -625,7 +625,6 @@ export default function FrameRoute({
               },
               body: await Response.json({ id }).text(),
             });
-            if (response.ok) postedNamespace.current = id;
           })
           .catch(() => undefined);
       }
@@ -649,14 +648,26 @@ export default function FrameRoute({
           : null;
       const slug =
         destination?.params.namespace ?? target.searchParams.get("namespace");
+      // Without one, the page would open in the namespace another tab drew last.
+      if (
+        slug === null &&
+        destination &&
+        (destination.id === "start" ||
+          takesNamespaceQuery(destination, pages) ||
+          pageRoute(destination.id, pages)?.surface === "short_links")
+      )
+        target.searchParams.set("namespace", namespace.slug);
       const withinNamespace =
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug || slug === namespaceId);
       // Next.js also intercepts a push from another space's page, and draws the record as missing.
+      // A short link may redirect to such a page, in any space or organization.
       const opensAlone =
-        (destination?.id === "task" || destination?.id === "file") &&
-        destination.params.space !== openSpace;
+        (destination != null &&
+          pageRoute(destination.id, pages)?.surface === "short_links") ||
+        ((destination?.id === "task" || destination?.id === "file") &&
+          destination.params.space !== openSpace);
       // Held from the click, so a field emptied for this navigation can't set off a reload first.
       setFollowing((count) => count + 1);
       const letGo = () => {

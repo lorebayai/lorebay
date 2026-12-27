@@ -28,3 +28,11 @@ server-digest-row-preview = { $asker }: "{ $words }"
 server-recovery-subject = Reset your Lorebay password
 server-recovery-body = Someone asked to reset the password of your Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email; your password stays the same.
 server-recovery-action = Set a new password
+
+server-confirmation-subject = Confirm your email for Lorebay
+server-confirmation-body = Someone signed up for Lorebay with this address. This link works once, until { $time }. If it wasn't you, ignore this email and don't use the link.
+server-confirmation-action = Confirm email
+server-existing-account-subject = You already have a Lorebay account
+server-existing-account-title = You already have an account
+server-existing-account-body = Someone tried to sign up for Lorebay with this address, which already has an account. Sign in the way you usually do, or ignore this email if it wasn't you.
+server-existing-account-action = Sign in

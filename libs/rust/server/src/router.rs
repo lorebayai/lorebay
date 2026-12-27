@@ -520,7 +520,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     // These set limits of their own, which the server's must not also bound.
-    let mut own_limits = file_routes();
+    let mut own_limits = file_routes(state);
     if listener == Listener::Internal {
         bounded = bounded.merge(internal_web_api_routes(state));
         own_limits = own_limits.merge(live_api_routes(state));
@@ -747,6 +747,10 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
         )
         .route("/v1/me/password", lorebay_auth::password_route())
         .route("/v1/me/recovery-links", lorebay_auth::recovery_link_route())
+        .route(
+            "/v1/me/account/confirmation-links",
+            lorebay_auth::confirmation_link_route(),
+        )
         .merge(Router::new().nest(
             "/v1",
             without_exit_codes(gate(

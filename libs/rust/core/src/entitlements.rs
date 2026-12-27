@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::{live_archived_space, valid_host_reason_code};
+use crate::domain::valid_host_reason_code;
 use crate::messages;
 use crate::{
     Caller, OrgRole, RoleChange, SpaceAccessError, SpaceRole, TenantError, WriteOperation,
@@ -60,6 +60,7 @@ pub trait Entitlements: Send + Sync {
 
     /// Gives an operation's preview step the host's own lines and the refusal its confirmed write would get (for `CreateSpace`, a refusal alone); the confirmed write asks `allow` again, which decides.
     /// Asked after the caller policy allows the call and Core's own refusals pass, before any lock, whatever `capabilities().operations` lists; it matches every operation with no wildcard, reads rows only through `connection`, locks and writes nothing and makes no outside call.
+    /// Core asks about `RestoreSpace` only for a live archived space in the caller's tenant.
     fn preview<'a>(
         &'a self,
         connection: &'a DatabaseExecutor<'a>,
@@ -358,12 +359,6 @@ impl Entitlements for Unlimited {
             return ready(Ok(Preview::default())).boxed();
         }
         Box::pin(async move {
-            if ask.operation == WriteOperation::RestoreSpace
-                && !live_archived_space(connection, &space_caller(ask)?.tenant_id, ask.space_id)
-                    .await?
-            {
-                return Ok(Preview::default());
-            }
             let refusal = space_refusal(connection, ask).await?;
             Ok(Preview {
                 lines: Vec::new(),

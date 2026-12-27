@@ -1,5 +1,6 @@
 "use client";
 import { useTranslations } from "#translator";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
@@ -8,7 +9,7 @@ import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { Provenance } from "./evidence";
 import { AccountPasswordField } from "../../../account/accounts/sign-up/account-parts";
-import { Frame, InboxLink } from "./step-up-view";
+import { BackLink, Frame } from "./step-up-view";
 import type {
   StepUpShared,
   RuleStepUpDeclineError,
@@ -22,8 +23,8 @@ import ruleCss from "./rule-step-up.module.css";
 export function StepUpShell({
   model,
   title,
+  headingId,
   kind = "rule",
-  phone,
   online,
   allDecided,
   refreshFailed,
@@ -34,8 +35,8 @@ export function StepUpShell({
 }: {
   model: StepUpShared;
   title: string;
+  headingId?: string;
   kind?: "rule" | "goal";
-  phone: boolean;
   online: boolean;
   allDecided: boolean;
   refreshFailed?: boolean;
@@ -53,14 +54,6 @@ export function StepUpShell({
   useEffect(() => {
     if (signInNotice) signInNoticeElement.current?.focus();
   }, [signInNotice]);
-  const openingLine = useMemo(() => {
-    if (!model.opener) return undefined;
-    if (model.opener.kind === "cli") {
-      return t("web.stepUp.openerCli");
-    }
-    return t("web.stepUp.openerTool", { tool: model.opener.name });
-  }, [model.opener, t]);
-
   const provenanceAsker = useMemo(
     () =>
       model.asker.kind === "agent"
@@ -125,40 +118,44 @@ export function StepUpShell({
   }
 
   return (
-    <Frame title={title} wide>
-      <Provenance
-        request={{
-          asker: provenanceAsker,
-          age: model.age,
-          requestKey: model.requestKey ?? undefined,
-          target: model.target,
-        }}
-        showOpening={!allDecided}
-        showTargetKey={kind === "goal"}
-        openingLine={openingLine}
-        navigation={navigation}
-      />
-      {model.hears && (
-        <p className={css.next} dir="auto">
-          {model.hears.kind === "both"
-            ? t("web.stepUp.hearsBoth", {
-                agent: model.hears.agent,
-                person: model.hears.person,
-              })
-            : t("web.stepUp.hears", { name: model.hears.name })}
-        </p>
-      )}
+    <Frame
+      title={title}
+      headingId={headingId}
+      back={
+        <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
+      }
+      who={
+        <Provenance
+          request={{
+            asker: provenanceAsker,
+            age: model.age,
+            requestKey: model.requestKey ?? undefined,
+            target: model.target,
+          }}
+          showTargetKey={kind === "goal"}
+          navigation={navigation}
+        />
+      }
+      closing={
+        model.hears && (
+          <span dir="auto">
+            {model.hears.kind === "both"
+              ? t("web.stepUp.hearsBoth", {
+                  agent: model.hears.agent,
+                  person: model.hears.person,
+                })
+              : t("web.stepUp.hears", { name: model.hears.name })}
+          </span>
+        )
+      }
+    >
       {!online && !allDecided && (
         <OfflineNotice onRetry={onRetryOnline}>
           {t("web.stepUp.offline")}
         </OfflineNotice>
       )}
       {signInNotice && !allDecided && (
-        <div
-          ref={signInNoticeElement}
-          className={ruleCss.refreshNotice}
-          tabIndex={-1}
-        >
+        <div ref={signInNoticeElement} tabIndex={-1}>
           <Notice
             tone={
               signInNotice === "check_request" ||
@@ -175,11 +172,7 @@ export function StepUpShell({
         </div>
       )}
       {refreshFailed && (
-        <div
-          ref={refreshNotice}
-          className={ruleCss.refreshNotice}
-          tabIndex={-1}
-        >
+        <div ref={refreshNotice} tabIndex={-1}>
           <Notice tone="warning" role="status">
             {t("web.stepUp.recordedRefreshFailed")}
           </Notice>
@@ -191,12 +184,24 @@ export function StepUpShell({
         </Notice>
       )}
       {children}
-      <InboxLink
-        href={model.inboxHref}
-        phone={phone}
-        onNavigate={navigation.onNavigate}
-      />
     </Frame>
+  );
+}
+
+/** Where a request was opened from, for a sheet's Details. */
+export function useOpenerLine(opener: StepUpShared["opener"]) {
+  const t = useTranslations();
+  if (!opener) return undefined;
+  if (opener.kind === "cli") return t("web.stepUp.openerCli");
+  return t("web.stepUp.openerTool", { tool: opener.name });
+}
+
+/** The buttons that end a sheet: two share its width, one takes it all. */
+export function SheetActions({ children }: { children: ReactNode }) {
+  return (
+    <DialogFooter className={css.sheetActions} data-ends-as-dialog="">
+      {children}
+    </DialogFooter>
   );
 }
 
