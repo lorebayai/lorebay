@@ -25,6 +25,7 @@ mod openings;
 mod relays;
 mod revisions;
 mod step_ups;
+pub(crate) use step_ups::{create_session_with_link, link_token, web_post_with};
 mod waiting;
 
 #[tokio::test]
@@ -1379,7 +1380,13 @@ async fn approve_person_request_applies_reconciled_content_after_revision() {
         "knowledge.proposal_out_of_date",
     )
     .await;
-    revise(&server, &owner, &request_key(1), json!({})).await;
+    revise(
+        &server,
+        &owner,
+        &request_key(1),
+        json!({"content":"Proposed content"}),
+    )
+    .await;
     approve_revision(&server, &owner, &request_key(1), 2).await;
     let latest = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(latest["content"], "Proposed content");

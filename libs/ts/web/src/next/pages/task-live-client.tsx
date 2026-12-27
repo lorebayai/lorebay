@@ -369,6 +369,9 @@ export function TaskLiveClient({
     },
     clock.timeZone,
     reader,
+    // Presence and Pause replace the snapshot without a read; only a read replaces the index.
+    snapshot?.status === "ready" ? (snapshot.index ?? undefined) : undefined,
+    own.flatMap(({ id, status }) => (status === "pending" ? [id] : [])),
   );
 
   const links = useMemo(() => {
@@ -492,7 +495,8 @@ export function TaskLiveClient({
   const asking = request && {
     ...task,
     state:
-      task.state === "working" && request.blocking
+      (task.state === "done" && !isReview(request)) ||
+      (task.state === "working" && request.blocking)
         ? ("waiting" as const)
         : task.state,
     waiting_requests: [
@@ -566,7 +570,12 @@ export function TaskLiveClient({
         taskKey={detail.key}
         taskHref={links.task}
         device={phone ? "phone" : "desktop"}
-        availability={offline ? "read-only" : "ready"}
+        // A card that holds an answer or says why it can't keeps its Undo and words.
+        availability={
+          offline && !answerRecord && !decision.answerNote
+            ? "read-only"
+            : "ready"
+        }
         decisionOpen={sheet === request.id}
         onDecisionOpenChange={(next) => {
           setSheet(next ? request.id : undefined);
@@ -574,6 +583,22 @@ export function TaskLiveClient({
         navigate={navigate}
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
+        answerNote={decision.answerNote}
+        lostReplies={decision.lostReplies}
+        openRequestIds={
+          canAct
+            ? own
+                .filter(
+                  (entry) =>
+                    entry.kind === "question" &&
+                    entry.status === "pending" &&
+                    entry.decisions.some(
+                      ({ operation }) => operation === "answer_request",
+                    ),
+                )
+                .map(({ id }) => id)
+            : []
+        }
         requestPager={
           position >= 0 && own.length > 1
             ? {

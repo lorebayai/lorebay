@@ -597,6 +597,7 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::Space(error) => error.into(),
             TaskAccessError::StateInvalid(_)
             | TaskAccessError::StateOperationInvalid { .. }
+            | TaskAccessError::StateRefused(_)
             | TaskAccessError::Waiting { .. } => Self::new(TASK_STATE_INVALID, detail),
             error => Self::internal(&error),
         }
@@ -803,7 +804,9 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
         }
         PersonRequestError::NoApprovalPage(_) => lorebay_http::SERVER_FEATURE_UNSUPPORTED,
         PersonRequestError::NameTaken => KNOWLEDGE_PATH_TAKEN,
-        PersonRequestError::Outdated { .. } => KNOWLEDGE_PROPOSAL_OUT_OF_DATE,
+        PersonRequestError::Outdated { .. } | PersonRequestError::RevisionNeedsContent { .. } => {
+            KNOWLEDGE_PROPOSAL_OUT_OF_DATE
+        }
         PersonRequestError::OwnParty { .. } => ACCESS_ROLE_NOT_ALLOWED,
         PersonRequestError::ProposalStale => KNOWLEDGE_PROPOSAL_STALE,
         _ => return None,
@@ -984,13 +987,14 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
 
 impl From<lorebay_core::GoalError> for ApiProblem {
     fn from(error: lorebay_core::GoalError) -> Self {
-        match &error {
+        match error {
             lorebay_core::GoalError::UnitMismatch { .. } => {
                 Self::new(GOAL_UNIT_MISMATCH, error.message())
             }
             lorebay_core::GoalError::DeciderNotAllowed(_) => {
                 Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
+            lorebay_core::GoalError::File(file_error) => file_error.into(),
             _ => error
                 .problem()
                 .map_or_else(|| Self::internal(&error), Into::into),

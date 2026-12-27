@@ -18,7 +18,11 @@ core-validation-failed-file-filter-default = Expected a task and file name in T-
 core-validation-failed-file-filter-space-id = This ID and this name are for different records. Send the ID alone.
 core-validation-failed-file-filter-task = Expected a task key or ID.
 core-validation-failed-file-filter-view = Choose results.
+core-validation-failed-file-not-check = Only a file attached to a check can be removed here.
+core-validation-failed-file-remove-preview = Confirm removing this file from its check.
 core-validation-failed-file-text-address-secret = Must not contain a secret.
+core-validation-failed-file-text-dot-name = Must not be "." or "..".
+core-validation-failed-file-text-hidden-characters = Must not contain hidden characters, text-direction controls, or line breaks.
 core-validation-failed-file-text-invalid-timestamp = Must be an RFC 3339 timestamp.
 core-validation-failed-file-text-key-shaped-name = Must not start with a level shaped like a file key, such as F-3.
 core-validation-failed-file-text-not-http = Must be an http or https URL.
@@ -56,8 +60,9 @@ file-page-unread =
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
+        [not_pdf] Lorebay couldn't read { $file } as a PDF to check it for secrets; store a valid PDF or record a link.
         [not_utf8] { $file } isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link.
-       *[text_layer] Lorebay couldn't read { $file }'s text layer to check it for secrets; store it again or record a link.
+       *[text_layer] Lorebay couldn't read { $file }'s text layer to check it for secrets; record a link instead.
     }
     .title = Scan unfinished
 file-secret-found =

@@ -211,6 +211,9 @@ pub(crate) struct KnowledgeProposalReviewResponse {
     request: KnowledgeProposalLinkResponse,
     entry: KnowledgeProposalEntryRefResponse,
     proposed_by: KnowledgeProposalProposerResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    revised_at: Option<ApiTime>,
     #[schema(required = true)]
     rationale: Option<String>,
     #[schema(required = true)]
@@ -525,6 +528,7 @@ impl From<KnowledgeProposalReview> for KnowledgeProposalReviewResponse {
             request: review.request.into(),
             entry: review.entry.into(),
             proposed_by: review.proposed_by.into(),
+            revised_at: review.revised_at,
             rationale: review.rationale,
             written_for: review.written_for,
             state: review.state,

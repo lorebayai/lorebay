@@ -93,6 +93,29 @@ impl<'a, C: ConnectionTrait> RelayItemRows<'a, C> {
             .await
     }
 
+    pub(crate) async fn sent_events(
+        &self,
+        account: Uuid,
+        events: &[Uuid],
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let copies = Query::select()
+            .column(DeliveryColumn::Id)
+            .from(DeliveryEntity)
+            .and_where(DeliveryColumn::RecipientId.eq(account))
+            .and_where(DeliveryColumn::Purpose.eq(RELAY_PURPOSE))
+            .and_where(DeliveryColumn::State.eq(DeliveryState::Sent.to_value()))
+            .take();
+        Entity::find()
+            .select_only()
+            .column(Column::EventId)
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::EventId.is_in(events.iter().copied()))
+            .filter(Column::DeliveryId.in_subquery(copies))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub(crate) async fn copied_decisions_between(
         &self,
         accounts: &[Uuid],

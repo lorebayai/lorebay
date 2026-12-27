@@ -2,6 +2,7 @@
 
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -22,6 +23,7 @@ import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
+  viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { needsStepUp, requestHref, shownTarget } from "../request";
@@ -44,6 +46,7 @@ import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { markedRevision, textChange } from "./marked-difference";
 import {
   DecisionActions,
@@ -60,7 +63,12 @@ import type {
   Request,
   Settled,
 } from "../request";
-import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
+import {
+  SelectedReview,
+  type KnowledgeDeclineDrafts,
+  type KnowledgeReviewActions,
+} from "./review-evidence";
+import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
@@ -97,6 +105,7 @@ export function RequestDetail({
   written,
   onWrite,
   answerSent,
+  answerMayHaveArrived,
   sending,
   notice,
   management,
@@ -144,6 +153,8 @@ export function RequestDetail({
   onWrite?: (text: string) => void;
   /** Whether a send from this component was accepted. */
   answerSent?: boolean;
+  /** Its reply was lost, so the written words can't be called unsent. */
+  answerMayHaveArrived?: boolean;
   /** Whether a send for this request is currently in flight. */
   sending?: boolean;
   notice?: Receipt;
@@ -186,6 +197,48 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const [declineDraft, setDeclineDraft] = useState(emptyReason);
+  const [knowledgeDrafts, setKnowledgeDrafts] = useState<
+    Readonly<
+      Record<
+        string,
+        { requestId: string; title: string; value: ReasonFieldValue }
+      >
+    >
+  >({});
+  const knowledgeKey = (id: string, hash: string) =>
+    viewStateKey(request.id, id, hash);
+  const drop = (key: string) => (c: typeof knowledgeDrafts) =>
+    Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
+  const declineDrafts: KnowledgeDeclineDrafts = {
+    get: (id, hash) =>
+      knowledgeDrafts[knowledgeKey(id, hash)]?.value ?? emptyReason,
+    set: (id, hash, value, title) => {
+      const key = knowledgeKey(id, hash);
+      setKnowledgeDrafts(
+        value.text || value.selectedId
+          ? (c) => ({ ...c, [key]: { requestId: request.id, title, value } })
+          : drop(key),
+      );
+    },
+    clear: (id, hash) => {
+      setKnowledgeDrafts(drop(knowledgeKey(id, hash)));
+    },
+  };
+  const shownProposals = new Set(
+    request.review?.kind === "knowledge" && !request.reviewError
+      ? request.review.proposals.map((item) =>
+          knowledgeKey(item.id, item.change.hash),
+        )
+      : [],
+  );
+  const goneKnowledgeDrafts = Object.entries(knowledgeDrafts).flatMap(
+    ([key, entry]) =>
+      entry.requestId === request.id &&
+      entry.value.text.trim() &&
+      !shownProposals.has(key)
+        ? [{ key, ...entry }]
+        : [],
+  );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
   if (declineDraft.text && outcome && !writesClosed)
@@ -193,6 +246,7 @@ export function RequestDetail({
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
+    !answerMayHaveArrived &&
     !sending &&
     !stepUp &&
     request.kind === "Question" &&
@@ -201,6 +255,7 @@ export function RequestDetail({
     (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
   const approval = request.kind === "Approval" && !stepUp;
+  const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
@@ -212,7 +267,13 @@ export function RequestDetail({
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
   const keepingDraft =
-    hasDraft || keptAnswer || (approval && Boolean(declineDraft.text));
+    hasDraft ||
+    keptAnswer ||
+    goneKnowledgeDrafts.length > 0 ||
+    Object.values(knowledgeDrafts).some(
+      (entry) => entry.requestId === request.id && entry.value.text.trim(),
+    ) ||
+    (approval && Boolean(declineDraft.text));
   useEffect(
     () => (keepingDraft ? holdMove() : undefined),
     [keepingDraft, holdMove],
@@ -220,6 +281,15 @@ export function RequestDetail({
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
+  const readKey = requestReadKey(request);
+  const changeKeys = changes
+    ? Object.fromEntries(
+        changes.map((change) => [
+          change.id,
+          knowledgeChangeReadKey(request.recordId ?? request.id, change),
+        ]),
+      )
+    : undefined;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
     <OutcomeLine
@@ -282,7 +352,7 @@ export function RequestDetail({
         back={back}
         afterActions={
           <>
-            {recovery}
+            {recovered}
             {afterActions}
             {!resolved && chatHint && (
               <div className={css.chat}>
@@ -308,9 +378,10 @@ export function RequestDetail({
       />
     );
   function nextChange() {
-    const next = changes?.find(
-      ({ id }) => !settled[id] && !viewed.includes(id),
-    );
+    const next =
+      changes?.find(
+        ({ id }) => !settled[id] && !isTextRead(changeKeys?.[id]),
+      ) ?? changes?.find(({ id }) => !settled[id] && !viewed.includes(id));
     if (!next) return;
     setOpenChange(next.id);
     requestAnimationFrame(() => {
@@ -410,6 +481,8 @@ export function RequestDetail({
         changes={changes}
         viewed={viewed}
         settled={settled}
+        textKeys={changeKeys}
+        openKey={changeKeys?.[openChange]}
         nextChange={nextChange}
         onReviewReady={focusChange}
         approveRemaining={
@@ -429,6 +502,7 @@ export function RequestDetail({
         <div inert={actionsSuspended && !keptDecline}>
           <DecisionActions
             request={request}
+            textKey={readKey}
             phone={phone}
             initialForm={initialDecisionForm}
             decide={actionsSuspended ? () => undefined : onDecision}
@@ -500,7 +574,7 @@ export function RequestDetail({
       footer={
         recovery ? (
           <>
-            {recovery}
+            {recovered}
             {footer}
           </>
         ) : (
@@ -622,6 +696,7 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          declineDrafts={declineDrafts}
           headShown
           sheet={{ why }}
         />
@@ -649,6 +724,7 @@ export function RequestDetail({
                 onView([id]);
               }}
               settled={settled}
+              textKeys={changeKeys}
               approve={changesDecisions?.approve ?? (() => undefined)}
               decline={changesDecisions?.decline ?? (() => undefined)}
               declining={declining}
@@ -664,6 +740,17 @@ export function RequestDetail({
           sheet={{ why }}
         />
       )}
+      {goneKnowledgeDrafts.map(({ key, title, value }) => (
+        <UnsentWords
+          key={key}
+          title={title}
+          words={value.text}
+          phone={phone}
+          onDismiss={() => {
+            setKnowledgeDrafts(drop(key));
+          }}
+        />
+      ))}
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (
@@ -758,6 +845,21 @@ export function RequestDetail({
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
+      {!changes &&
+        waiting &&
+        canAct &&
+        !stepUp &&
+        request.kind !== "Question" &&
+        !request.reviewError &&
+        (request.kind !== "Review" || Boolean(request.review)) &&
+        hasDecisionActions({
+          t,
+          request,
+          navigation,
+          isDecisionAllowed,
+          presentation: proposal ? "proposal" : undefined,
+          base,
+        }) && <TextEnd textKey={readKey} />}
       {!footer && !declining && chat}
     </RequestPane>
   );

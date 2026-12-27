@@ -54,7 +54,7 @@ export type FocusedRequestNotMeHold = {
 
 export type FocusedRequestNotMe = {
   decisionId: string;
-  mode: "hold";
+  mode: "hold" | "preview";
 };
 
 export type FocusedRequestModel = {
@@ -422,8 +422,7 @@ function buildResolvedState(
   const notMe =
     req.space !== null &&
     target?.operation === "not_me_request" &&
-    target.state === "available" &&
-    target.mode === "hold"
+    target.state === "available"
       ? { decisionId: target.decision, mode: target.mode }
       : undefined;
   const notMeHold =
@@ -725,6 +724,7 @@ export function projectFocusedRequest(
   const asker = bareName ?? requesterName;
   const request: Request = {
     id: key ?? req.id,
+    recordId: req.id,
     kind,
     asker,
     askerLabel: requesterName,

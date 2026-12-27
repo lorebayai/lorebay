@@ -124,6 +124,7 @@ export const knowledgeProposalReview = requestKnowledgeReview
     request: linked,
     entry: linked.extend({ path: z.string() }),
     proposed_by: z.intersection(proposer, z.object({ for: named, at: time })),
+    revised_at: time.optional(),
     rationale: z.string().nullable(),
     written_for: positive.nullable(),
     state: z.enum([

@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 
 use chrono::DateTime;
 use clap::ArgMatches;
@@ -13,9 +14,10 @@ use crate::args::{
     GoalSet, GoalSpendOptions, OutputMode, Page,
 };
 use crate::constants::{
-    CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, VALIDATION_FAILED,
+    CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
+    VALIDATION_FAILED,
 };
-use crate::credentials::{Store, WriteTarget};
+use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
@@ -99,7 +101,7 @@ async fn run_existing(
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
-        GoalCommand::Check(options) => check(store, options).await,
+        GoalCommand::Check(options) => check(store, options, mode).await,
         GoalCommand::Confirm {
             target,
             yes,
@@ -593,6 +595,13 @@ pub(super) async fn confirm(
     (yes, quote, mode, no_wait): (bool, Option<&str>, OutputMode, bool),
 ) -> Result<Outcome> {
     let outcome = confirm_bound((space, goal), request, (yes, quote, mode)).await?;
+    if outcome.body["outcome"] == OUTCOME_WAITING && !outcome.body["request_id"].is_string() {
+        let line = outcome.body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(outcome.body, line));
+    }
     if outcome.body["outcome"] == OUTCOME_WAITING && outcome.body["destination"].is_string() {
         return super::person_requests::hand_off_goal_step_up(
             &space.session,
@@ -765,6 +774,13 @@ pub(super) async fn not_yet(
     let body = Http::new()?
         .authorized(&space.session, Method::POST, &path, Some(&input))
         .await?;
+    if body["outcome"] == OUTCOME_WAITING {
+        let line = body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(body, line));
+    }
     let mut lines = vec![record_line(&body)];
     lines.extend(not_yet_line(&body));
     Ok(goal_outcome(body, lines))
@@ -821,7 +837,7 @@ async fn pursuit_write(
     ))
 }
 
-async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
+async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target).await?;
     let reading = match &options.reading {
         Some(text) => {
@@ -838,14 +854,133 @@ async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
     let request = json!({"verdict": verdict, "reading": reading, "evidence": options.evidence,
         "note": options.note, "wording_version": options.wording_version});
     let path = space.path(&[GOALS, &goal, "checks", &options.check, "findings"])?;
-    let body = Http::new()?
-        .authorized(&space.session, Method::POST, &path, Some(&request))
-        .await?;
+    let body = if let Some(file_path) = options.file {
+        if matches!(space.session.sign_in.credential, Credential::Agent(_)) {
+            return Err(Failure::server(json!({
+                "code": VALIDATION_FAILED,
+                "detail": "Only a person can attach a file.",
+                "errors": [{"field": "file", "code": "invalid", "detail": "Only a person can attach a file."}],
+                "status": 422,
+                "exit_code": USAGE_EXIT,
+            })));
+        }
+        check_with_file(
+            store,
+            &space,
+            (&goal, &options.check),
+            (&file_path, mode),
+            request,
+        )
+        .await?
+    } else {
+        Http::new()?
+            .authorized(&space.session, Method::POST, &path, Some(&request))
+            .await?
+    };
     let lines = vec![display_value(&body["say"])];
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+async fn check_with_file(
+    store: &Store,
+    space: &Space,
+    (goal, check): (&str, &str),
+    (file_path, mode): (&Path, OutputMode),
+    mut request: Value,
+) -> Result<Value> {
+    let upload = super::uploads::read_inline_upload(file_path)?;
+    request["file"] = upload.body;
+    let http = Http::new()?;
+    let write =
+        WriteKey::begin_with_target_and_digest(store, &space.session.sign_in, Some(&upload.digest))
+            .await?;
+    let result = async {
+        let target = resolve_check_target(&http, space, store, &write, (goal, check)).await?;
+        let path = target.path.as_deref().ok_or_else(invalid_response)?;
+        match http
+            .authorized_write(&space.session, (Method::POST, path), &request, &write)
+            .await
+        {
+            Ok(body) => Ok(body),
+            Err(error) if !matches!(mode, OutputMode::Json) && is_inline_too_large(&error) => {
+                Err(Failure::local(
+                    CLI_USAGE,
+                    "The file exceeds this server's inline upload limit; attach it via the streamed API.",
+                ))
+            }
+            Err(error) => Err(error),
+        }
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+async fn resolve_check_target(
+    http: &Http,
+    space: &Space,
+    store: &Store,
+    write: &WriteKey,
+    (goal, check): (&str, &str),
+) -> Result<WriteTarget> {
+    if let Some(target) = write.target(store).await? {
+        return Ok(target);
+    }
+    let current = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[GOALS, goal])?,
+            None,
+        )
+        .await?;
+    let namespace_id = space
+        .session
+        .sign_in
+        .namespace_id()
+        .ok_or_else(invalid_response)?;
+    let space_id = current["space"]["id"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    let goal_id = current["id"].as_str().ok_or_else(invalid_response)?;
+    let checks = current["terms"]["checks"]
+        .as_array()
+        .ok_or_else(invalid_response)?;
+    let Some(check_id) = checks
+        .iter()
+        .find(|entry| entry["key"].as_str() == Some(check) || entry["id"].as_str() == Some(check))
+        .and_then(|entry| entry["id"].as_str())
+    else {
+        return Err(Failure::not_found());
+    };
+    let uuid = Uuid::parse_str(check_id).map_err(|_| invalid_response())?;
+    let path = format!(
+        "/v1/namespaces/{namespace_id}/spaces/{space_id}/goals/{goal_id}/checks/{check_id}/findings"
+    );
+    write
+        .bind_target(
+            store,
+            WriteTarget::builder().id(uuid).path(Some(path)).build(),
+        )
+        .await
+}
+
+fn is_inline_too_large(error: &Failure) -> bool {
+    let body = error.body();
+    if body["status"] == 413 {
+        return true;
+    }
+    body["status"] == 422
+        && body["errors"].as_array().is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|field| field["field"] == "file.content" && field["code"] == "too_large")
+        })
 }
 
 async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
@@ -1377,6 +1512,29 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .join("")
 }
 
+fn check_lines(terms: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for check in terms["checks"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "{} · {} · {}",
+            display_value(&check["key"]),
+            attributed_text(&check["wording"]),
+            display_value(&check["state_line"])
+        ));
+        for finding in check["findings"].as_array().into_iter().flatten() {
+            let file = &finding["evidence"]["file"];
+            if file.is_object() {
+                let shown = file["removed"]
+                    .as_str()
+                    .or_else(|| file["name"].as_str())
+                    .unwrap_or_default();
+                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
+            }
+        }
+    }
+    lines
+}
+
 pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     let terms = &body["terms"];
     let mut lines = vec![record_line(body), terms_line(body, Some("made"))];
@@ -1395,14 +1553,7 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     if !terms["budget"].is_null() {
         lines.push(attributed_text(&terms["budget"]["words"]));
     }
-    for check in terms["checks"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "{} · {} · {}",
-            display_value(&check["key"]),
-            attributed_text(&check["wording"]),
-            display_value(&check["state_line"])
-        ));
-    }
+    lines.extend(check_lines(terms));
     lines.extend(gate_lines(body));
     lines.push(health_line(&body["health"]));
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {

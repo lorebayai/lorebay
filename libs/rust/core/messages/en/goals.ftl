@@ -23,7 +23,7 @@ core-validation-failed-goal-decider-judgment-only = Only a judgment check takes 
 core-validation-failed-goal-drop-preview = Confirm dropping { $goal }.
 core-validation-failed-goal-due-format = Use YYYY-MM-DD.
 core-validation-failed-goal-due-future = Choose a date today or later, in YYYY-MM-DD.
-core-validation-failed-goal-evidence-required = Give a link or a note.
+core-validation-failed-goal-evidence-required = Give a link, a note or a file.
 core-validation-failed-goal-gate-change-required = Give a gate to add, edit or remove.
 core-validation-failed-goal-gate-conflict = Gate { $gate } is both edited and removed. Give it one change.
 core-validation-failed-goal-gate-edit-required = Give gate { $gate } new wording or a person.
@@ -230,6 +230,9 @@ core-feed-goal-health =
     }
 core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
 core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }
+
+goal-decision-wait = Review { $goal } and confirm it or answer Not yet at { $link }.
+goal-decision-wait-no-link = { $goal } waits for you to confirm it's achieved or answer Not yet.
 
 goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } planned { $count ->
     [one] task
