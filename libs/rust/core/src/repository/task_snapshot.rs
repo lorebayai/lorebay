@@ -5,7 +5,7 @@ use crate::entity::space_task::{Column, Entity};
 use crate::entity::{space_person_request as request, space_request_hold as hold};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement};
-use sea_orm::{ColumnTrait, DbBackend, Iterable};
+use sea_orm::{ColumnTrait, Condition, DbBackend, Iterable};
 use uuid::Uuid;
 
 enum EndFact {
@@ -114,9 +114,16 @@ fn state_changed_at(
     let stored_change = Expr::col(Column::StateChangedAt);
     let mut changed_at = Expr::case(resumed, end);
     if times == SnapshotTimes::WaitAndResume {
+        let reopened = Expr::from(reopened_wait(now, picks));
+        let covered = Expr::exists(blocking_before(now, picks, reopened.clone()));
         changed_at = changed_at.case(
-            Column::State.eq("working").and(waiting),
-            Func::coalesce([Expr::from(reopened_wait(now, picks)), stored_change.clone()]),
+            waiting.and(
+                Column::State.eq("working").or(reopened
+                    .clone()
+                    .gt(stored_change.clone())
+                    .and(covered.not())),
+            ),
+            Func::coalesce([reopened, stored_change.clone()]),
         );
     }
     changed_at.finally(stored_change).into()
@@ -196,6 +203,32 @@ fn reopened_wait(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStat
         .and_where(deadline.clone().lte(now))
         .order_by_expr(deadline, Order::Asc)
         .limit(1)
+        .to_owned()
+}
+
+fn blocking_before(
+    now: DateTimeWithTimeZone,
+    picks: &PickDeadlines,
+    reopened: Expr,
+) -> SelectStatement {
+    // A pick and reopening at the same deadline leave no gap.
+    let picked = expired_holds(now.to_utc(), picks, "pick")
+        .and_where(Expr::expr(picks.deadline_sql()).lt(reopened.clone()))
+        .to_owned();
+    linked()
+        .expr(Expr::val(1))
+        .and_where(Expr::col((request::Entity, request::Column::CreatedAt)).lt(reopened.clone()))
+        .cond_where(
+            Condition::any()
+                .add(
+                    request::Column::Status.eq("pending").and(
+                        request::Column::HostKind
+                            .is_not_null()
+                            .or(request::Column::Id.not_in_subquery(picked)),
+                    ),
+                )
+                .add(Expr::col((request::Entity, request::Column::DecidedAt)).gte(reopened)),
+        )
         .to_owned()
 }
 

@@ -365,7 +365,8 @@ pub(crate) struct ListedAgent {
     pub vendor: AgentVendor,
     pub spaces: Vec<AgentSpace>,
     pub private_spaces: u64,
-    /// The task behind this status, including the failed task on Failed rows, when readable.
+    /// The readable task behind this status, including the request's task on Waiting on you
+    /// rows and the ended task on Failed rows.
     #[schema(required = true)]
     pub current_task: Option<AgentTaskRef>,
     #[schema(required = true)]
