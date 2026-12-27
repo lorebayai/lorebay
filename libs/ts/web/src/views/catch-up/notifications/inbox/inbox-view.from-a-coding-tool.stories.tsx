@@ -194,6 +194,24 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 type PlayContext = Parameters<NonNullable<Story["play"]>>[0];
 
+function receiptMatching(canvas: PlayContext["canvas"], pattern: RegExp) {
+  return canvas.getByText(
+    (_content, node) =>
+      node?.tagName === "SPAN" &&
+      node.parentElement?.getAttribute("role") === "status" &&
+      pattern.test(node.textContent),
+  );
+}
+
+function findReceiptMatching(canvas: PlayContext["canvas"], pattern: RegExp) {
+  return canvas.findByText(
+    (_content, node) =>
+      node?.tagName === "SPAN" &&
+      node.parentElement?.getAttribute("role") === "status" &&
+      pattern.test(node.textContent),
+  );
+}
+
 async function checkReceipt(
   canvas: PlayContext["canvas"],
   decidedIn: string,
@@ -416,7 +434,8 @@ export const RecordsDecision: Story = {
     await followInbox(context, `${stepUpLinks.inbox}?namespace=rowanfield`);
     await expect(await canvas.findByText(/R-60/)).toBeVisible();
     await expect(
-      canvas.getByText(
+      receiptMatching(
+        canvas,
         /Launch material shared.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
       ),
     ).toBeVisible();
@@ -454,8 +473,9 @@ export const CreationWithheld: Story = {
       await page.findByRole("button", { name: "Decline request" }),
     );
     await expect(
-      await canvas.findByText(
-        "Declined by Elena Ortiz · Nothing created · Harbor told",
+      await findReceiptMatching(
+        canvas,
+        /Declined by Elena Ortiz · Nothing created · Harbor told/,
       ),
     ).toBeVisible();
     await expect(
@@ -562,7 +582,8 @@ export const CreatesSpace: Story = {
     await followInbox(context, "/rowanfield/inbox?namespace=elena");
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
     await expect(
-      canvas.getByText(
+      receiptMatching(
+        canvas,
         /Launch notes created.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
       ),
     ).toBeVisible();
@@ -583,7 +604,7 @@ export const CreatesSpace: Story = {
     await userEvent.click(inbox);
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
     await expect(
-      canvas.getByText(/Launch notes created.*Elena Ortiz/),
+      receiptMatching(canvas, /Launch notes created.*Elena Ortiz/),
     ).toBeVisible();
   },
 };
@@ -702,11 +723,11 @@ export const DeclinesAfterRefusal: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Decline request" }),
     );
-    const outcome = "Declined by Elena Ortiz · Nothing created · Harbor told";
-    await expect(await canvas.findByText(outcome)).toBeVisible();
+    const outcome = /Declined by Elena Ortiz · Nothing created · Harbor told/;
+    await expect(await findReceiptMatching(canvas, outcome)).toBeVisible();
     await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
     await followInbox(context, "/inbox?namespace=elena");
-    await expect(await canvas.findByText(outcome)).toBeVisible();
+    await expect(await findReceiptMatching(canvas, outcome)).toBeVisible();
   },
 };
 
@@ -724,14 +745,18 @@ export const DeclinesFromCodingTool: Story = {
       page.getByRole("button", { name: "Decline request" }),
     );
     await expect(
-      await canvas.findByText(
+      await findReceiptMatching(
+        canvas,
         /Declined by Elena Ortiz.*Nothing sent.*Harbor told/,
       ),
     ).toBeVisible();
     await followInbox(context, "/inbox?namespace=rowanfield");
     await expect(await canvas.findByText(/R-60/)).toBeVisible();
     await expect(
-      canvas.getByText(/Declined by Elena Ortiz.*Nothing sent.*Harbor told/),
+      receiptMatching(
+        canvas,
+        /Declined by Elena Ortiz.*Nothing sent.*Harbor told/,
+      ),
     ).toBeVisible();
   },
 };
@@ -878,7 +903,8 @@ export const RefusesMismatchedDecision: Story = {
     await followInbox(context, "/inbox?namespace=rowanfield");
     await expect(canvas.getByText(/R-60/)).toBeVisible();
     await expect(
-      canvas.getByText(
+      receiptMatching(
+        canvas,
         /Launch material shared.*Elena Ortiz.*on the step-up page/,
       ),
     ).toBeVisible();

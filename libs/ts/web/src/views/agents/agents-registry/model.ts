@@ -1,5 +1,8 @@
-import { matchesFoldedText } from "@lorebay/ui/format";
+import type { RegistryAgentActivity } from "@lorebay/ui/agent-registry";
+import { matchesFoldedText, type Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { StatusLabelValue } from "@lorebay/ui/status-label";
+import type { AgentStatusTask } from "../my-agents/model";
 
 const statusLabels = {
   waiting_on_you: {
@@ -15,11 +18,16 @@ const statusLabels = {
   idle: { object: "agent", state: "idle", label: "Idle" },
 } as const satisfies Record<string, StatusLabelValue & { label: string }>;
 
-type AgentStatus = keyof typeof statusLabels;
+export type RegistryAgentStatusKey = keyof typeof statusLabels;
+type AgentStatus = RegistryAgentStatusKey;
+
+export type RegistryDisconnectActor =
+  | { kind: "you" | "admin" | "product" | "unknown" }
+  | { kind: "person"; name: string };
 
 export type RegistryDisconnection = {
   by: string | null;
-  reason: string;
+  actor: RegistryDisconnectActor;
   at: string;
 };
 
@@ -39,7 +47,11 @@ export type RegistryAgentRecord = {
   disconnected: RegistryDisconnection | null;
 };
 
-export type RegistryStatusDetail = { who?: string; since?: string };
+export type RegistryStatusDetail = {
+  who?: string;
+  since?: string | number;
+  blockingTask?: AgentStatusTask;
+};
 export type RegistryFilters = Partial<
   Record<"sponsor" | "vendor" | "space" | "status" | "connection", string>
 >;
@@ -60,11 +72,16 @@ export type RegistryDisconnectResult = { id: string } & (
 export type RegistryAvailability = "ready" | "loading" | "failed" | "stale";
 
 export type RegistryCount = { label: string; count: number };
+export type RegistryStatusCount = {
+  status: AgentStatus;
+  count: number;
+  who?: string;
+};
 /** Counts of the registry's live agents, before search and filters. */
 export type RegistryCounts = {
   sponsors?: number;
   vendors?: readonly RegistryCount[];
-  statuses?: readonly RegistryCount[];
+  statuses?: readonly RegistryStatusCount[];
   /** Agents disconnected in the last 30 days, which the total leaves out. */
   disconnected?: number;
 };
@@ -127,21 +144,28 @@ export function registryCounts(
   details: Readonly<Record<string, RegistryStatusDetail>> = {},
 ): RegistryCounts {
   const live = agents.filter(({ disconnected }) => !disconnected);
+  const statusEntries = new Map<string, RegistryStatusCount>();
+  for (const status of registryStatusOrder) {
+    for (const agent of live) {
+      if (agent.status !== status) continue;
+      const who = details[agent.id]?.who?.trim().split(/\s+/u)[0];
+      const hasWho = status === "waiting_on" && Boolean(who);
+      const key = hasWho ? `${status}:${who ?? ""}` : status;
+      const existing = statusEntries.get(key);
+      if (existing) existing.count += 1;
+      else {
+        statusEntries.set(key, {
+          status,
+          count: 1,
+          ...(hasWho && who ? { who } : {}),
+        });
+      }
+    }
+  }
   return {
     sponsors: new Set(live.map(({ sponsor }) => sponsor.id)).size,
     vendors: tally(live.map(({ vendor }) => vendor.name)),
-    statuses: tally(
-      registryStatusOrder.flatMap((status) =>
-        live
-          .filter((agent) => agent.status === status)
-          .map(({ id }) => {
-            const who = details[id]?.who?.trim().split(/\s+/u)[0];
-            return status === "waiting_on" && who
-              ? `Waiting on ${who}`
-              : statusLabels[status].label;
-          }),
-      ),
-    ),
+    statuses: Array.from(statusEntries.values()),
     disconnected: agents.length - live.length,
   };
 }
@@ -154,6 +178,7 @@ export type RegistryChoices = Record<
 export function registryChoices(
   agents: readonly RegistryAgentRecord[],
   compare: (a: string, b: string) => number,
+  t?: Translate,
 ): RegistryChoices {
   const unique = (entries: readonly (readonly [string, string])[]) =>
     Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
@@ -177,11 +202,18 @@ export function registryChoices(
       .filter((state) => statuses.has(state))
       .map((state) => ({
         value: state,
-        label: statusLabels[state].label,
+        label: t
+          ? t("web.agents.registry.statusLabel", { status: state })
+          : statusLabels[state].label,
       })),
     connection: Object.entries(registryConnectionLabels)
       .filter(([value]) => connections.has(value))
-      .map(([value, label]) => ({ value, label })),
+      .map(([value, label]) => ({
+        value,
+        label: t
+          ? t("web.agents.registry.connectionLabel", { connection: value })
+          : label,
+      })),
   };
 }
 
@@ -202,28 +234,23 @@ export function matchingRegistryAgents(
   );
 }
 
-const shortDate = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
 const minute = 60_000;
 
-export function registryDate(at: string) {
+export function registryDate(at: string, format: Formats) {
   const stamp = Date.parse(at);
   return Number.isFinite(stamp)
-    ? shortDate.format(stamp).replace(" ", "\u00a0")
+    ? format.monthDay(stamp).replace(" ", "\u00a0")
     : "";
 }
 
-export function registryAge(at: string | null, asOf: number) {
+export function registryAgeMinutes(
+  at: string | null,
+  asOf: number,
+): number | undefined {
   if (!at) return undefined;
   const elapsed = Math.max(0, Math.floor((asOf - Date.parse(at)) / minute));
   if (!Number.isFinite(elapsed)) return undefined;
-  if (elapsed < 1) return "now";
-  if (elapsed < 60) return `${String(elapsed)} min`;
-  if (elapsed < 1440) return `${String(Math.floor(elapsed / 60))} h`;
-  return `${String(Math.floor(elapsed / 1440))} d`;
+  return elapsed < 1 ? 0 : elapsed;
 }
 
 function latestUse(agent: RegistryAgentRecord) {
@@ -252,12 +279,15 @@ export function withRegistryDisconnection(
     : { ...agent, disconnected: receipt };
 }
 
-export function registryLastSeen(agent: RegistryAgentRecord, asOf: number) {
+export function registryLastSeenInfo(
+  agent: RegistryAgentRecord,
+  asOf: number,
+): RegistryAgentActivity["seen"] | undefined {
   const latest = latestUse(agent);
   if (!latest) return undefined;
-  if (agent.disconnected) return registryDate(latest);
-  const age = registryAge(latest, asOf);
-  if (age === "now") return age;
-  if (age === "1 d") return "yesterday";
-  return age && `${age} ago`;
+  if (agent.disconnected) return { day: latest };
+  const minutes = registryAgeMinutes(latest, asOf);
+  if (minutes === undefined) return undefined;
+  if (minutes >= 1440 && minutes < 2880) return { yesterday: true };
+  return { minutes };
 }

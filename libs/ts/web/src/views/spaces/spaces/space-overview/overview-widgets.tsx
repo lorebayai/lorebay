@@ -18,6 +18,7 @@ import {
 } from "@lorebay/ui/latest-results";
 import { LiveNow, type LiveNowProps } from "@lorebay/ui/live-now";
 import { Meter, MeterTrack, MeterIndicator } from "@lorebay/ui/meter";
+import { personInitials } from "@lorebay/ui/person-initials";
 import { Pinned, type PinnedProps } from "@lorebay/ui/pinned";
 import {
   ReturnedAndFailed,
@@ -685,7 +686,7 @@ function PersonFace({ name }: { name: string }) {
   return (
     <span className={css.actor} aria-hidden="true">
       <Avatar size="sm">
-        <AvatarFallback>{name[0]}</AvatarFallback>
+        <AvatarFallback>{personInitials(name, 1)}</AvatarFallback>
       </Avatar>
     </span>
   );

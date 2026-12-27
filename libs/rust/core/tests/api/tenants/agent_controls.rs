@@ -1,19 +1,19 @@
-use lorebay_core::RemovalConfirmation;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
     AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
     LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget, SpaceChanges,
-    SpaceMemberFilters, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation,
-    add_person, add_space_member, ask_question, authorize_repeat, cancel_task, change_person,
-    change_space, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    decide_agent_join, finish_task, is_admitted_agent, list_space_members, plan_task, pursue_goal,
-    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
-    remove_space_member, set_goal, submit_person_request, withdraw_person_request,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget,
+    RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceRole, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
+    TenantKind, WriteOperation, add_person, add_space_member, ask_question, authorize_repeat,
+    cancel_task, change_person, change_space, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_task, decide_agent_join, finish_task, is_admitted_agent,
+    list_space_members, plan_task, pursue_goal, read_agent_admissions, read_person_request,
+    read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_in_namespace, read_space, remove_agent, remove_space_member, set_goal,
+    submit_person_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Order, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -32,7 +32,7 @@ use crate::helpers::{
 
 pub(super) async fn check(fixture: &Fixture) -> Result<()> {
     let other = removal_preview_and_repeat(fixture).await?;
-    assert_departure_once(fixture, &other).await?;
+    assert_last_space_departure_repeats(fixture, &other).await?;
     Ok(())
 }
 
@@ -582,7 +582,7 @@ async fn pending_join_survives_demotion(
     clippy::unwrap_used,
     reason = "one last-space removal race and recovery scenario with expected refusals"
 )]
-async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()> {
+async fn assert_last_space_departure_repeats(fixture: &Fixture, last_space: &str) -> Result<()> {
     let page = || {
         lorebay_core::PageOptions::builder()
             .page_size(25_u64)
@@ -608,9 +608,9 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
         lorebay_core::list_spaces(state, &fixture.agent, page(), None),
         lorebay_core::list_spaces(state, &fixture.agent, page(), None)
     );
-    let mut codes = [a.unwrap_err().code(), b.unwrap_err().code()];
-    codes.sort();
-    assert_eq!(codes, ["agent.disconnected", "agent.no_space"]);
+    let (a, b) = (a.unwrap_err(), b.unwrap_err());
+    assert_eq!(a.code(), "agent.disconnected");
+    assert_eq!(a.to_string(), b.to_string());
     let empty =
         lorebay_core::read_agent_session_start_spaces(state, &fixture.agent, page()).await?;
     assert!(empty.items.is_empty());
@@ -832,7 +832,7 @@ async fn end_remaining_memberships(fixture: &Fixture, actor: &Caller) -> Result<
         .agent_id(fixture.agent.agent()?)
         .space_id(None)
         .cause("agent_disconnected")
-        .reason("disconnected by an owner")
+        .reason(lorebay_core::agent_work_reason("an owner", None))
         .actor_id(Some(actor.person_id.clone()))
         .now(chrono::Utc::now().timestamp_millis())
         .membership(lorebay_core::AgentMembershipEffect::Remove)
@@ -899,7 +899,7 @@ async fn assert_concurrent_last_two_space_removal(fixture: &Fixture) -> Result<(
     held.release();
     removing_a.await??;
     removing_b.await??;
-    assert_single_departure_notice(state, &agent).await
+    assert_repeated_departure_notice(state, &agent).await
 }
 
 async fn spawn_synchronized_removal(
@@ -933,7 +933,7 @@ async fn spawn_synchronized_removal(
     }
 }
 
-async fn assert_single_departure_notice(
+async fn assert_repeated_departure_notice(
     state: &lorebay_core::LibraryState,
     agent: &Caller,
 ) -> Result<()> {
@@ -945,8 +945,8 @@ async fn assert_single_departure_notice(
     let second = lorebay_core::list_spaces(state, agent, page(), None)
         .await
         .err()
-        .context("expected no-space refusal")?;
-    assert_eq!(second.code(), "agent.no_space");
+        .context("expected repeated departure refusal")?;
+    assert_eq!(second.to_string(), first.to_string());
     Ok(())
 }
 
@@ -1053,7 +1053,7 @@ async fn assert_first_join_removal_race(fixture: &Fixture) -> Result<()> {
         removing_b.await??;
     }
 
-    assert_single_departure_notice(state, &agent).await
+    assert_repeated_departure_notice(state, &agent).await
 }
 
 async fn setup_reclaimed_slug_race(
@@ -1948,6 +1948,8 @@ async fn join_space_keeps_admission_when_removed_agent_waits() {
 
 async fn waiting_rejoin(fixture: &Fixture) -> Result<()> {
     let agent = wait_to_rejoin(fixture).await?;
+    let notice = lorebay_core::read_departure_notice(&fixture.state, &fixture.agent).await?;
+    assert!(notice.is_none(), "{notice:?}");
     assert_eq!(listed_joined_at(fixture, agent, false).await?, Some(None));
     let transaction = fixture.database.begin().await?;
     let tenant = &fixture.person.tenant_id;
@@ -2033,7 +2035,7 @@ async fn run_removed_join_requests_refuse_access(fixture: &Fixture) -> Result<()
 }
 
 #[tokio::test]
-async fn concurrent_last_two_space_removal_sends_one_departure_notice() {
+async fn concurrent_last_two_space_removal_keeps_departure_notice() {
     super::with_postgres(async |fixture| {
         assert_concurrent_last_two_space_removal(fixture)
             .await

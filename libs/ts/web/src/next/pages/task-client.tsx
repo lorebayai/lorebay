@@ -2,6 +2,7 @@
 
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
@@ -35,6 +36,7 @@ import {
 } from "../../views/spaces/tasks/task-page/task-page-view";
 import type {
   Mode,
+  TaskGoalOption,
   Verdict,
 } from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
@@ -44,6 +46,7 @@ import type { FocusedRequestModel } from "./request-projection";
 import {
   canActInSpace,
   canCancelTask,
+  canFileTask,
   projectTask,
   waitingHoldEntry,
   type InitialHold,
@@ -55,6 +58,7 @@ import {
   useResultVersions,
   useTaskCancel,
   useTaskDecision,
+  useTaskFiling,
   useTaskOutline,
 } from "./task-session";
 import { projectReading } from "./task-reading";
@@ -116,6 +120,7 @@ export function TaskClient({
   waitingRequests,
   focusedRequest,
   verdictNotMe,
+  filingGoals = [],
   clock,
 }: {
   layout: "page" | "panel";
@@ -129,6 +134,7 @@ export function TaskClient({
   waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
   focusedRequest?: FocusedRequestModel;
   verdictNotMe?: { requestId: string; decisionId: string };
+  filingGoals?: readonly TaskGoalOption[];
   clock: TaskClock;
 }) {
   const t = useTranslations();
@@ -140,6 +146,10 @@ export function TaskClient({
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
   const [answered, setAnswered] = useState<TaskDetail>();
+  const [goalOverride, setGoalOverride] = useState<{
+    base: TaskDetail;
+    goal: TaskGoalOption | null;
+  }>();
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
   const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
@@ -164,10 +174,16 @@ export function TaskClient({
     () => newestTask(first, answered),
     [first, answered],
   );
-  const task = useMemo(
-    () => applyVerdictOverride(baseTask, verdictOverride),
-    [baseTask, verdictOverride],
-  );
+  const task = useMemo(() => {
+    const withVerdict = applyVerdictOverride(baseTask, verdictOverride);
+    if (goalOverride && goalOverride.base === first) {
+      return {
+        ...withVerdict,
+        goal: goalOverride.goal,
+      };
+    }
+    return withVerdict;
+  }, [baseTask, first, goalOverride, verdictOverride]);
   const finished = task.state === "done";
   // A closed side panel keeps its task mounted.
   const onScreen = layout === "page" || panelOpen;
@@ -219,6 +235,7 @@ export function TaskClient({
     detailsOpen || chapter !== undefined || Boolean(verdictNotMe)
       ? "details"
       : tab,
+    clock.timeZone,
   );
   const completed = selectedRow !== undefined || task.state === "done";
   const shown = result;
@@ -240,7 +257,9 @@ export function TaskClient({
       ? projectReading({
           result: shownResult,
           texts: fileData.texts,
-          agent: maker?.agent_name ?? task.person,
+          agent: maker?.agent_name
+            ? agentName(t, maker.agent_name, maker.agent_sponsor, reader)
+            : task.person,
           harness: maker?.agent_vendor?.name,
         })
       : undefined;
@@ -254,6 +273,7 @@ export function TaskClient({
     version === task.result_version &&
     task.result_version > 0;
   const canCancel = writable && canCancelTask(task, reader, space);
+  const canFile = writable && canFileTask(task, reader, space);
   const readerHolds = useMemo(
     () =>
       waitingRequestsForReader(task.waiting_requests, reader).filter(({ id }) =>
@@ -315,13 +335,22 @@ export function TaskClient({
     for (const candidate of candidates) {
       if (!candidate || seen.has(candidate.id)) continue;
       seen.add(candidate.id);
-      const entry = waitingHoldEntry(task, candidate, clock);
+      const entry = waitingHoldEntry(t, task, candidate, clock);
       if (entry) items.push(entry);
     }
     return items;
-  }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
+  }, [t, task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
+    refresh();
+  });
+  const filing = useTaskFiling(source, canFile, (updated) => {
+    if (updated) {
+      setGoalOverride({
+        base: first,
+        goal: updated.goal ?? null,
+      });
+    }
     refresh();
   });
   const decision = useTaskDecision(
@@ -413,8 +442,7 @@ export function TaskClient({
   const newerResultVersion =
     task.result_version > version ? task.result_version : undefined;
   const latestVersion = staleVersion
-    ? Math.max(newerResultVersion ?? 0, staleVersion.latestVersion ?? 0) ||
-      undefined
+    ? newerResultVersion
     : task.result_version > 0
       ? task.result_version
       : undefined;
@@ -644,8 +672,8 @@ export function TaskClient({
         resultChoices={resultChoices}
         selectedChoice={selectedChoice}
         onSelectChoice={(choiceKey) => {
+          if (choiceKey === selectedChoice) return;
           review.clearCheckRecovery();
-          review.clearConflict();
           review.clearDecidedNow();
           onSelectChoice(choiceKey);
         }}
@@ -653,7 +681,6 @@ export function TaskClient({
         resultsPage={resultsPage}
         onVersionChange={(nextVersion) => {
           review.clearCheckRecovery();
-          review.clearConflict();
           review.clearDecidedNow();
           onVersionChange(nextVersion);
         }}
@@ -692,6 +719,23 @@ export function TaskClient({
         cancelError={cancel.error}
         cancelRefused={cancel.refused}
         onCancel={cancel.onCancel}
+        filing={
+          (canFile &&
+            (filingGoals.length > 0 ||
+              task.goal != null ||
+              filing.error !== undefined ||
+              filing.pending)) ||
+          filing.error !== undefined
+            ? {
+                current: task.goal ?? null,
+                options: filingGoals,
+                pending: filing.pending,
+                error: filing.error,
+                readonly: !canFile,
+                onSelect: filing.onSelect,
+              }
+            : undefined
+        }
         navigate={(href) => {
           if (
             (layout === "panel" || panelOpen) &&
@@ -727,17 +771,14 @@ export function TaskClient({
         }}
         onStepUpChange={noop}
         onLatest={() => {
+          if (staleVersion && newerResultVersion === undefined) {
+            refresh();
+            return;
+          }
           review.clearCheckRecovery();
           review.clearConflict();
           review.clearDecidedNow();
-          if (
-            staleVersion?.latestVersion &&
-            staleVersion.latestVersion > task.result_version
-          ) {
-            onSelectChoice(`saved:${String(staleVersion.latestVersion)}`);
-          } else {
-            selectLatest();
-          }
+          selectLatest();
           refresh();
         }}
         onVerdict={review.onVerdict}

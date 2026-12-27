@@ -28,29 +28,35 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
             to,
             replace,
         } => {
-            let (space, file) = locate(store, space.as_deref(), &file).await?;
+            let (space, file, link_version) = locate(store, space.as_deref(), &file).await?;
+            let version = records::merge_version(link_version, version)?;
             download(&space, &file, version, (&to, replace)).await
         }
         AgentFileCommand::List { space, task, page } => {
             list(store, space.as_deref(), task, page).await
         }
         AgentFileCommand::Show { space, file } => {
-            let (space, file) = locate(store, space.as_deref(), &file).await?;
-            read(&space, &file).await
+            let (space, file, version) = locate(store, space.as_deref(), &file).await?;
+            read(&space, &file, version).await
         }
         AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
     }
 }
 
-async fn locate(store: &Store, supplied: Option<&str>, file: &str) -> Result<(Space, String)> {
+async fn locate(
+    store: &Store,
+    supplied: Option<&str>,
+    file: &str,
+) -> Result<(Space, String, Option<i64>)> {
     let named = records::named(store, supplied, file, RecordKind::File).await?;
     let store = &named.store;
-    Ok(match (named.space.as_deref(), named.item.split_once('/')) {
+    let (space, item) = match (named.space.as_deref(), named.item.split_once('/')) {
         (Some(space), Some((task, _))) if records::canonical_key(task, 'T').is_some() => {
             (Space::resolve(store, space, FILE_GROUP).await?, named.item)
         }
         _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP).await?,
-    })
+    };
+    Ok((space, item, named.revision))
 }
 
 async fn download(
@@ -180,21 +186,25 @@ fn storage_output(body: Value) -> Outcome {
     Outcome::new(body, Fields::builder().values(values).build())
 }
 
-pub(super) async fn read(space: &Space, file: &str) -> Result<Outcome> {
+pub(super) async fn read(space: &Space, file: &str, version: Option<i64>) -> Result<Outcome> {
+    let mut path = space.path(&[FILES, file])?;
+    if let Some(number) = version {
+        path.push_str(&format!("?v={number}"));
+    }
     let body = Http::new()?
-        .authorized(
-            &space.session,
-            Method::GET,
-            &space.path(&[FILES, file])?,
-            None,
-        )
+        .authorized(&space.session, Method::GET, &path, None)
         .await?;
     Ok(file_output(body))
 }
 
-pub(super) async fn read_on_task(space: &Space, task: &str, name: &str) -> Result<Outcome> {
+pub(super) async fn read_on_task(
+    space: &Space,
+    task: &str,
+    name: &str,
+    version: Option<i64>,
+) -> Result<Outcome> {
     let id = file_id_on_task(space, task, name).await?;
-    read(space, &id).await
+    read(space, &id, version).await
 }
 
 pub(super) async fn file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {

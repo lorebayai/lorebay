@@ -8,6 +8,13 @@ import { newIdempotencyKey } from "./action-result";
 import { FrameWebBase } from "./app-frame";
 import { FrameContext } from "./frame-context";
 
+const pendingTaskOpenings = new Map<string, Set<Promise<void>>>();
+
+export async function waitForTaskOpenings(namespace: string) {
+  const pending = pendingTaskOpenings.get(namespace);
+  if (pending) await Promise.all(pending);
+}
+
 export function Opening({
   namespace,
   space,
@@ -64,7 +71,7 @@ export function OpenedSignal({
   useWhenShown(
     available && base ? `${base}/web/openings` : undefined,
     body,
-    sendOpening,
+    task ? sendTaskOpening : sendOpening,
   );
   return null;
 }
@@ -106,6 +113,19 @@ function postSeenMark(url: string, body: string) {
 
 function sendOpening(url: string, body: string) {
   void postOpening(url, body, newIdempotencyKey());
+}
+
+function sendTaskOpening(url: string, body: string) {
+  const { namespace } = JSON.parse(body) as { namespace: string };
+  const pending =
+    pendingTaskOpenings.get(namespace) ?? new Set<Promise<void>>();
+  pendingTaskOpenings.set(namespace, pending);
+  const opening = postOpening(url, body, newIdempotencyKey());
+  pending.add(opening);
+  void opening.finally(() => {
+    pending.delete(opening);
+    if (!pending.size) pendingTaskOpenings.delete(namespace);
+  });
 }
 
 async function postOpening(url: string, body: string, key: string) {

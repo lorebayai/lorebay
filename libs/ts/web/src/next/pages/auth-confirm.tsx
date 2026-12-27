@@ -2,8 +2,9 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
-import { readAccountDiscovery } from "../../server/discovery";
+import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
+import { slotContext } from "../../slots";
 import { emailInput } from "../../views/account/accounts/sign-up/account-validation";
 import { confirmAuthAction } from "../actions/auth-confirm";
 import { recoveryLinkAction } from "../actions/new-password";
@@ -88,6 +89,9 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       newLinkHref={signUpAgain}
       newAccount={{
         email: email.data,
+        notice: host.slots.newAccountNotice?.(
+          slotContext(await readDiscovery(), null, null, locale),
+        ),
         rule: host.passwordRule?.(locale).sentence,
         continueHref: entryAddress("start"),
         signInHref: releasedEntryAddress("sign_in", released),

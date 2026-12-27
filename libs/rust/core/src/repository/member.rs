@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, CaseStatement, Cond, Expr, ExprTrait, Func, IntoIden, JoinType, LockType, NullOrdering,
@@ -19,7 +20,7 @@ use super::knowledge::{collated, folded_words_condition};
 use super::space::{addressable_space, space_page_query};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space, space_person};
+use crate::entity::{space, space_person, space_tenant};
 use crate::members::PersonMemberRoles;
 use crate::{
     MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceMemberPreview, SpaceRole,
@@ -886,6 +887,50 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn active_roles_in_spaces(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        spaces: Vec<Uuid>,
+    ) -> Result<Option<Vec<(Uuid, String)>>, DbErr> {
+        let memberships = Entity::find()
+            .select_only()
+            .columns([Column::TenantId, Column::SpaceId, Column::Role])
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .join(JoinType::InnerJoin, Relation::SpacePerson.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AccountId.eq(person))
+            .filter(Column::SpaceId.is_in(spaces))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .filter(space_person::Column::RemovedAt.is_null())
+            .filter(addressable_space((Entity, Column::SpaceId)))
+            .into_query();
+        let roles = Alias::new("roles");
+        let mut query = space_tenant::Entity::find_by_id(tenant)
+            .filter(space_tenant::Column::DeletedAt.is_null())
+            .filter(scope_has_tombstone(ScopeKind::Tenant, Expr::val(tenant)).not())
+            .select_only()
+            .column_as(Expr::col((roles.clone(), Column::SpaceId)), Column::SpaceId)
+            .column_as(Expr::col((roles.clone(), Column::Role)), Column::Role);
+        QuerySelect::query(&mut query).join_subquery(
+            JoinType::LeftJoin,
+            memberships,
+            roles.clone(),
+            Expr::col((roles, Column::TenantId))
+                .equals((space_tenant::Entity, space_tenant::Column::Id)),
+        );
+        let rows = query
+            .into_tuple::<(Option<Uuid>, Option<String>)>()
+            .all(self.connection)
+            .await?;
+        Ok((!rows.is_empty()).then(|| {
+            rows.into_iter()
+                .filter_map(|(id, role)| id.zip(role))
+                .collect()
+        }))
+    }
+
     pub async fn agent_membership_page(
         &self,
         request: MembershipPage<'_>,
@@ -1090,19 +1135,21 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         .await
     }
 
-    pub async fn latest_agent_space(
+    pub async fn latest_agent_spaces(
         &self,
         tenant: Uuid,
         sponsor: Uuid,
         agent: Uuid,
-    ) -> Result<Option<space::Model>, DbErr> {
+        limit: u64,
+    ) -> Result<Vec<space::Model>, DbErr> {
         let spaces = space::Entity::find()
             .select_only()
             .column(space::Column::Id)
             .filter(space::Column::TenantId.eq(tenant))
             .filter(addressable_space((space::Entity, space::Column::Id)))
             .into_query();
-        let row = Entity::find()
+        let rows = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::AccountId.eq(sponsor))
             .filter(Column::AgentId.eq(agent))
             .filter(Column::State.eq("active"))
@@ -1117,10 +1164,10 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .order_by_desc(Column::SpaceId)
             .find_also_related(space::Entity)
-            .limit(1)
-            .one(self.connection)
+            .limit(limit)
+            .all(self.connection)
             .await?;
-        Ok(row.and_then(|(_, space)| space))
+        Ok(rows.into_iter().filter_map(|(_, space)| space).collect())
     }
     async fn remove_people(
         &self,

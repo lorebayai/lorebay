@@ -28,13 +28,11 @@ once:
 moon run tests/e2e:install-chromium
 ```
 
-The journeys build `lorebayd`, the CLI and `@lorebay/app` and start the
-server and the app on loopback. Keep `CARGO_TARGET_DIR` unset so they use the
-build outputs in the checkout's `target/debug`.
+`root:journeys` builds the daemon with `lorebay-messages/fixture-locale` in `target/journeys/debug`, the CLI in `target/debug` and `@lorebay/app`.
+The launcher and app use `WEB__LOCALE__FIXTURE=true`, and the servers listen on loopback.
+The ordinary daemon in `target/debug` offers English only. Leave `CARGO_TARGET_DIR` unset so the launcher can find the CLI.
 
-The host-page journeys build `@lorebay/host-pages` and start its standalone
-server on loopback, once for each fixture variant. Nightly runs the journeys
-with Postgres and runs the host-page journeys in the same job.
+The host-page journeys build `@lorebay/host-pages` and start its standalone server on loopback for each fixture variant. Nightly runs both suites in the same job, with Postgres for the journeys.
 
 Run on SQLite with `DATABASE_URL` unset.
 
@@ -54,6 +52,7 @@ Run on a disposable Postgres 18 container with Bash.
   timeout 60 sh -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1; do sleep 1; done' \
     sh "$cid" || exit $?
   docker exec "$cid" createdb -U postgres own || exit $?
+  docker exec "$cid" createdb -U postgres db_accounts || exit $?
   binding=$(docker port "$cid" 5432/tcp) || exit $?
   port=${binding#127.0.0.1:}
   if [[ $binding != 127.0.0.1:* || ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
@@ -62,32 +61,29 @@ Run on a disposable Postgres 18 container with Bash.
   fi
 
   url="postgres://postgres:journeys@127.0.0.1:$port"
-  DATABASE_URL="$url/postgres" LOREBAY_E2E_OWN_DATABASE_URL="$url/own" moon run root:journeys
+  DATABASE_URL="$url/postgres" LOREBAY_E2E_OWN_DATABASE_URL="$url/own" \
+    LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL="$url/db_accounts" moon run root:journeys
 )
 ```
 
-If a worker is killed outright, use `lsof -nP -iTCP -sTCP:LISTEN` to find its leftover daemon and app on the run's own-org ports starting at `LOREBAY_E2E_PORT + 4`, then stop each with `kill -TERM <pid>`.
+If killed outright, use `lsof -nP -iTCP -sTCP:LISTEN` to find leftover servers on `LOREBAY_E2E_PORT + 4` or `+ 8` and stop each with `kill -TERM <pid>`.
 
-The story sweep builds both Storybooks, then opens every story using all
-available cores.
+The story sweep builds both Storybooks and opens every story using all available cores:
 
 ```bash
 moon run tests/e2e:story-sweep
 ```
 
-Rerun only the stories that failed, from `tests/e2e`:
-
-```bash
-pnpm exec playwright test --config stories.config.ts --last-failed
-```
+Rerun failed stories from `tests/e2e` with `pnpm exec playwright test --config stories.config.ts --last-failed`.
 
 ## Configuration
 
 | Variable | Default | Values |
 | --- | --- | --- |
-| `LOREBAY_E2E_PORT` | `27180` | The first of eight consecutive loopback ports, up to 65528 (four for the journeys' server and app, four for an org of its own) |
+| `LOREBAY_E2E_PORT` | `27180` | The first of twelve consecutive loopback ports, up to 65524 (four each for the shared, own-org, and database-accounts servers) |
 | `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
 | `LOREBAY_E2E_OWN_DATABASE_URL` | none | A second empty database on `DATABASE_URL`'s server, for an org of its own. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
+| `LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL` | none | A third empty database on `DATABASE_URL`'s server, for an isolated database-accounts server. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
 
 ## Invariants
 

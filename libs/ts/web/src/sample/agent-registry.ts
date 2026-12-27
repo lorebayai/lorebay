@@ -1,4 +1,5 @@
 import { person, world } from "@lorebay/ui/story-data";
+import { blockingAgentTask } from "./agent-status";
 import type {
   RegistryAgentRecord,
   RegistryDisconnectPreview,
@@ -57,12 +58,25 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
       agent.id === "tide"
         ? {
             by: null,
-            reason: "disconnected by Lorebay",
+            actor: { kind: "product" },
             at: "2026-11-12T16:10:00Z",
           }
         : null,
   };
 });
+
+export const registryFailedAndBlocked = registryItems.map(
+  (item): RegistryAgentRecord =>
+    item.id === "harbor"
+      ? { ...item, status: "failed" }
+      : item.id === "quill" || item.id === "scout"
+        ? { ...item, status: "blocked" }
+        : item,
+);
+
+export const registryBlockedDetails = {
+  quill: { blockingTask: blockingAgentTask },
+} satisfies Record<string, RegistryStatusDetail>;
 
 const slug = (name: string) => name.toLowerCase().replaceAll(/\W+/gu, "-");
 
@@ -182,7 +196,7 @@ export function registryDisconnectRecords(targets: readonly { id: string }[]) {
     id,
     disconnected: {
       by: registryViewer.id,
-      reason: "Disconnected by its administrator",
+      actor: { kind: "you" as const },
       at: "2026-11-30T10:02:00Z",
     },
   }));

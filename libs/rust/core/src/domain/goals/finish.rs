@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
+use uuid::Uuid;
 
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
 use super::confirmation::{self, Touched};
@@ -12,13 +13,15 @@ use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
 use super::read::render;
 use super::words::{goal_achieved_reason, goal_dropped_reason, queue_goal_task_notices};
 use super::{GoalDrop, GoalError, GoalWrite};
+use crate::StoredReason;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
-use crate::domain::request_decide::withdraw_tasks_requests;
+use crate::domain::space_access::SpaceAccessError;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
-use crate::domain::task_leases::task_event;
-use crate::domain::task_links::queue_upstream_canceled;
+use crate::domain::task_leases::{
+    cascade_walk, finish_canceled_task, has_unlocked_open_children, open_descendant_ids, task_event,
+};
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
@@ -91,21 +94,13 @@ pub async fn drop_goal(
     })?;
     if !input.confirm {
         let pursuer = pursuer_name(write, caller, row.id).await?;
-        let open = TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .open_under_goal(row.id)
-            .await?;
+        let open = preview_open_with_descendants(write.transaction(), row.id).await?;
         return Err(GoalError::DropPreview {
             goal: goal_key(&row),
             preview: ending_preview_lines(&row, pursuer.as_ref(), &open, PreviewCase::Separate),
         });
     }
-    let open = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_open_under_goal(row.id)
-        .await?;
+    let open = lock_open_with_descendants(write, row.id).await?;
     let ending = Ending::Dropped(input.reason);
     let updated = end_goal(write, caller, &row, (ending, open)).await?;
     let actor = (caller, &authorized);
@@ -196,7 +191,7 @@ pub(super) async fn end_goal(
     );
     let reason = ending_reason(write, caller, row, &ending).await?;
     if let Some((_, pursuit)) = &pursuer {
-        let groups = BTreeMap::from([(reason.as_str(), vec![pursuit])]);
+        let groups = BTreeMap::from([(&reason, vec![pursuit])]);
         end_pursuits(write, &caller.tenant_id, &groups, now).await?;
         queue_pursuer_notice(write, caller, ending.notice(), (pursuit, None), now)?;
     }
@@ -241,7 +236,7 @@ async fn ending_reason(
     caller: &Caller,
     goal: &space_goal::Model,
     ending: &Ending,
-) -> Result<String, GoalError> {
+) -> Result<StoredReason, GoalError> {
     if matches!(ending, Ending::Achieved) {
         return Ok(goal_achieved_reason(&goal_key(goal)));
     }
@@ -251,21 +246,110 @@ async fn ending_reason(
         &[caller.person_id().to_owned()],
     )
     .await?;
-    let dropper = names
-        .get(caller.person_id())
-        .map_or("a former member", String::as_str);
+    let dropper = names.get(caller.person_id()).map(String::as_str);
     Ok(goal_dropped_reason(&goal_key(goal), dropper))
+}
+
+/// Computes the deduplicated open tasks a goal ending cancels or notifies, matching execution.
+pub(super) async fn preview_open_with_descendants(
+    tx: &DatabaseTransaction,
+    goal_id: Uuid,
+) -> Result<Vec<space_task::Model>, DbErr> {
+    let repo = TaskRepository::builder().connection(tx).build();
+    let direct = repo.open_under_goal(goal_id).await?;
+    let planned_roots: Vec<_> = direct
+        .iter()
+        .filter(|task| task.state == "planned")
+        .cloned()
+        .collect();
+    if planned_roots.is_empty() {
+        return Ok(direct);
+    }
+    let root_ids: Vec<_> = planned_roots.iter().map(|task| task.id).collect();
+    let desc_ids = open_descendant_ids(tx, &root_ids).await?;
+    if desc_ids.is_empty() {
+        return Ok(direct);
+    }
+    let desc_rows = repo.by_ids(&desc_ids).await?;
+    let (planned_desc, held_desc) = cascade_walk(&planned_roots, &desc_rows);
+    let mut out = direct;
+    let seen: BTreeSet<Uuid> = out.iter().map(|task| task.id).collect();
+    for row in desc_rows {
+        if (planned_desc.contains(&row.id) || held_desc.contains(&row.id))
+            && !seen.contains(&row.id)
+        {
+            out.push(row);
+        }
+    }
+    Ok(out)
+}
+
+/// Locks open tasks under `goal_id` and open descendants of its Planned tasks in ID order.
+/// Call only while holding `goal_id`'s `NO KEY UPDATE` lock so filing cannot change the set.
+pub(super) async fn lock_open_with_descendants(
+    write: &Write<'_>,
+    goal_id: Uuid,
+) -> Result<Vec<space_task::Model>, GoalError> {
+    let tx = write.transaction();
+    let repo = TaskRepository::builder().connection(tx).build();
+    let direct = repo.open_under_goal(goal_id).await?;
+    let planned_ids: Vec<_> = direct
+        .iter()
+        .filter(|task| task.state == "planned")
+        .map(|task| task.id)
+        .collect();
+    let mut ids: Vec<_> = direct.iter().map(|task| task.id).collect();
+    if !planned_ids.is_empty() {
+        ids.extend(open_descendant_ids(tx, &planned_ids).await?);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let open: Vec<_> = repo
+        .lock_no_key_update(&ids)
+        .await?
+        .into_iter()
+        .filter(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"))
+        .collect();
+    let locked_ids: BTreeSet<Uuid> = open.iter().map(|task| task.id).collect();
+    let direct_planned: Vec<_> = open
+        .iter()
+        .filter(|task| task.goal_id == Some(goal_id) && task.state == "planned")
+        .cloned()
+        .collect();
+    let (planned_desc, _) = cascade_walk(&direct_planned, &open);
+    let parents: Vec<Uuid> = direct_planned
+        .iter()
+        .map(|task| task.id)
+        .chain(planned_desc)
+        .collect();
+    if has_unlocked_open_children(tx, &parents, &locked_ids).await? {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok(open)
 }
 
 async fn cancel_and_notify_open_tasks(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
-    (open, reason): (Vec<space_task::Model>, String),
+    (open, reason): (Vec<space_task::Model>, StoredReason),
     now_ms: i64,
 ) -> Result<(), GoalError> {
-    let (mut planned, held): (Vec<_>, Vec<_>) =
-        open.into_iter().partition(|task| task.state == "planned");
+    let (mut planned, mut held, mut below) = (Vec::new(), Vec::new(), Vec::new());
+    for task in open {
+        if task.goal_id != Some(goal.id) {
+            below.push(task);
+        } else if task.state == "planned" {
+            planned.push(task);
+        } else {
+            held.push(task.clone());
+            below.push(task);
+        }
+    }
     if !planned.is_empty() {
         for task in &mut planned {
             change_state(
@@ -277,7 +361,7 @@ async fn cancel_and_notify_open_tasks(
             )
             .map_err(anyhow::Error::from)?;
         }
-        cancel_planned_tasks(write, caller, &planned, now_ms).await?;
+        cancel_planned_tasks(write, caller, (planned, below), now_ms).await?;
     }
     queue_goal_task_notices(write, caller, goal, &held, None)
 }
@@ -285,23 +369,14 @@ async fn cancel_and_notify_open_tasks(
 async fn cancel_planned_tasks(
     write: &mut Write<'_>,
     caller: &Caller,
-    planned: &[space_task::Model],
+    (planned, below): (Vec<space_task::Model>, Vec<space_task::Model>),
     now_ms: i64,
 ) -> Result<(), GoalError> {
     if planned.is_empty() {
         return Ok(());
     }
-    let ids: Vec<_> = planned.iter().map(|task| task.id).collect();
-    save_canceled_tasks(write.transaction(), planned).await?;
-    withdraw_tasks_requests(
-        write,
-        (&caller.tenant_id, Some(caller.person_id())),
-        planned,
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
-    queue_upstream_canceled(write, &caller.tenant_id, &ids, &[]).await?;
-    for task in planned {
+    save_canceled_tasks(write.transaction(), &planned).await?;
+    for task in &planned {
         task_event(
             write,
             &caller.tenant_id,
@@ -310,6 +385,16 @@ async fn cancel_planned_tasks(
             now_ms,
         )?;
     }
+    let ended_at = planned[0].ended_at.unwrap_or(planned[0].state_changed_at);
+    finish_canceled_task(
+        write,
+        &caller.tenant_id,
+        Some(caller),
+        (&planned, below),
+        (now_ms, ended_at),
+    )
+    .await
+    .map_err(GoalError::Internal)?;
     Ok(())
 }
 
@@ -325,6 +410,8 @@ pub(super) async fn save_canceled_tasks(
     let update = space_task::ActiveModel {
         state: Set(sample.state.clone()),
         state_reason: Set(sample.state_reason.clone()),
+        state_reason_code: Set(sample.state_reason_code.clone()),
+        state_reason_values: Set(sample.state_reason_values.clone()),
         state_changed_by: Set(sample.state_changed_by),
         state_changed_agent_id: Set(sample.state_changed_agent_id),
         state_changed_at: Set(sample.state_changed_at),

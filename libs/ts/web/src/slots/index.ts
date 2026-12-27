@@ -118,6 +118,8 @@ export interface Slots {
     agent: SlotAgent,
   ) => ReactNode;
   readonly signUpNotice?: (ctx: HostContext) => ReactNode;
+  /** Above sign-up controls, hosted sign-up confirmation and sign-in providers. */
+  readonly newAccountNotice?: (ctx: HostContext) => ReactNode;
 }
 
 /** The context every fill takes, for the page's namespace and, on a space's pages, its space. */

@@ -258,3 +258,74 @@ Where the person comes back signed in as an account that cannot open the
 request, the shared outside-the-app unknown-address page shows its normal title
 with one sentence in its lead slot and reveals nothing about the request. See
 [Decision link as another account](../../../shell/not-found/wireframes.md#decision-link-as-another-account).
+
+## Goal step-up: review checks & confirm
+
+The goal's owner reviews the checks and their evidence in the decision card,
+under “Confirm {goal}?”. Only a claimed check has a Pass box. Confirm achieved
+stays disabled until each is ticked; the number left sits beside it. The effects
+and any spend follow the checks. Confirm achieved and Not yet… stack below them.
+The asker, opener and who hears use the Rule step-up's frame.
+
+Stories in Storybook, under Goal step-up
+
+- Review checks & confirm
+- Review checks & confirm on a phone
+
+## Goal step-up: password step
+
+After Confirm achieved asks for a password, retain the checked boxes above the
+password field and offer Confirm achieved and Back. The field takes focus.
+Wrong password and locked use the Rule step-up notices. Signing in again and
+recorded-but-not-refreshed use the Rule step-up shell, saying “confirmation”.
+
+Stories in Storybook, under Goal step-up
+
+- Password step
+- Password step on a phone
+
+## Goal step-up: revised checks
+
+Show the current checks and evidence and clear all Pass boxes when the reviewed
+revision changes. The refusal takes focus. If a goal no longer needs step-up,
+continue to its request.
+
+Stories in Storybook, under Goal step-up
+
+- Revised checks
+
+## Goal step-up: Not yet takes a reason
+
+The required “What remains?” form replaces the actions. Keep goal open records
+the reason without asking for a password; Back returns to the checks.
+
+Stories in Storybook, under Goal step-up
+
+- Not yet takes a reason
+
+## Goal step-up: confirmed receipt
+
+A receipt replaces the checks and actions, naming the person, the channel and
+the time. A Not yet receipt also gives the reason the goal remains open.
+
+Stories in Storybook, under Goal step-up
+
+- Confirmed receipt
+
+## Goal step-up: Not yet receipt
+
+The receipt names the person, the channel, the time and the reason the goal
+remains open.
+
+Stories in Storybook, under Goal step-up
+
+- Not yet receipt
+
+## Goal step-up: stale
+
+A request whose checks no longer pass shows “No longer applies” and no decision
+controls. Withdrawn and the sign-in notices use the Rule step-up states.
+
+Stories in Storybook, under Goal step-up
+
+- Stale

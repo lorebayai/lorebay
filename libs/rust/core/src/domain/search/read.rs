@@ -12,6 +12,7 @@ use super::{SearchError, SearchGroup, SearchHit, SearchKind, SearchResults, Sear
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
+use crate::domain::request_reads::conceals_request_details;
 use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
@@ -258,6 +259,11 @@ impl<'a> Search<'a> {
         let Some(kind) = letters.next().and_then(SearchKind::from_letter) else {
             return Ok(());
         };
+        if kind == SearchKind::Request
+            && conceals_request_details(self.state, self.handle.transaction(), self.caller).await?
+        {
+            return Ok(());
+        }
         let rest = letters.as_str();
         let digits = rest.strip_prefix(' ').unwrap_or(rest);
         if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -601,6 +607,7 @@ impl<'a> Search<'a> {
                 Column::LinkToken,
                 Column::Path,
                 Column::DisplayName,
+                Column::DerivedDisplayName,
             ])
             .into_model::<KnowledgeName>()
             .all(self.handle.transaction())
@@ -615,7 +622,11 @@ impl<'a> Search<'a> {
                 public_id: row.id.to_string(),
                 key: None,
                 path: Some(row.path.clone()),
-                name: display_name_or_derived(&row.path, row.display_name.as_deref()),
+                name: display_name_or_derived(
+                    &row.path,
+                    row.display_name.as_deref(),
+                    row.derived_display_name.as_deref(),
+                ),
                 stored: current_name(row),
                 version: None,
                 short_link: short_link(self.state.settings(), LinkKind::Knowledge, &row.link_token),

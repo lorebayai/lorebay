@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -23,6 +24,7 @@ import { flushSync } from "react-dom";
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import type { InboxAgent } from "../../api/notifications";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
+import { leaveBackStep } from "../../shell/back-step";
 import {
   requiresInboxHandoff,
   type InboxOperation,
@@ -947,21 +949,23 @@ export function InboxClient({
   }, [activeReversal, focusAttempt]);
 
   function changeFilters(next: InboxFilters) {
-    const url = new URL(window.location.href);
-    const keys = {
-      view: next.tab === "all" ? "all" : undefined,
-      sort: next.order === "default" ? undefined : next.order,
-      kind: next.kind,
-      space: next.space,
-    };
-    for (const [key, value] of Object.entries(keys)) {
-      if (value) url.searchParams.set(key, value);
-      else url.searchParams.delete(key);
-    }
-    url.searchParams.delete("request");
-    window.history.replaceState(null, "", url);
-    select(undefined);
-    void refresh(next, true);
+    void leaveBackStep().then(() => {
+      const url = new URL(window.location.href);
+      const keys = {
+        view: next.tab === "all" ? "all" : undefined,
+        sort: next.order === "default" ? undefined : next.order,
+        kind: next.kind,
+        space: next.space,
+      };
+      for (const [key, value] of Object.entries(keys)) {
+        if (value) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+      }
+      url.searchParams.delete("request");
+      window.history.replaceState(null, "", url);
+      select(undefined);
+      void refresh(next, true);
+    });
   }
 
   async function loadPage(
@@ -1408,6 +1412,7 @@ export function InboxClient({
           ? goalOutcome(t, intent.operation, {
               you: true,
               channel: "web",
+              channel_code: "web",
               reason: raw,
             })
           : {
@@ -1729,6 +1734,7 @@ export function InboxClient({
             : show.navigation,
         },
         t,
+        reader,
       ),
       show?.update.not_me,
       Boolean(show && canReverseUpdate(show)),
@@ -1809,11 +1815,16 @@ export function InboxClient({
       ? [
           {
             kind: "agent",
-            name: focusedRow.asker.name,
+            name: agentName(
+              t,
+              focusedRow.asker.name,
+              focusedRow.asker.sponsor,
+              reader,
+            ),
+            bareName: focusedRow.asker.name,
             harness: focusedRow.asker.vendor
               ? { harness: focusedRow.asker.vendor.name }
               : undefined,
-            forName: focusedRow.asker.sponsor.name,
           },
         ]
       : [{ kind: "text", text: focusedRow.asker.name ?? "" }]
@@ -2230,6 +2241,11 @@ export function InboxClient({
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
       emptyCardIsOffer={offer}
+      emptyCardSaysNothingWaiting={
+        connect !== undefined &&
+        connect.state.kind !== "card" &&
+        connect.state.kind !== "next"
+      }
       emptyCard={
         connect &&
         !(offer && resolvedToday) && (

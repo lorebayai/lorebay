@@ -197,6 +197,7 @@ export type FramePersonalLinks = {
 
 export interface AppFrameProps {
   released: ReadonlySet<string>;
+  multipleLanguages?: boolean;
   restrictedTo?: readonly string[] | null;
   /** The host's entries after Core's areas on the rail and among the phone tabs. */
   navItems?: readonly NavEntry[];
@@ -475,6 +476,7 @@ export function AppFrame({
   restrictedTo,
   navItems,
   personalSettingsNavItems,
+  multipleLanguages,
   pageNav = [],
   spacePageHrefs,
   filteredPageSearch = false,
@@ -669,7 +671,7 @@ export function AppFrame({
   const personalLinks = accountLinks?.personal;
   const meLinks = resolvePersonalLinks(
     webBase,
-    { released, restrictedTo },
+    { released, restrictedTo, multipleLanguages },
     personalLinks,
   );
   const allowedRoute = (id: RouteId) =>
@@ -933,7 +935,6 @@ export function AppFrame({
     current: id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
-    phoneChanged: id === "inbox" && inboxDot,
     description:
       id === "inbox" && inboxCount > 0
         ? newResults

@@ -28,6 +28,8 @@ pub struct CapacityConfig {
     pub previews_at_once: Option<i64>,
     /// Exports one process builds side by side, each of another namespace, 1 to 16; 2 by default.
     pub exports_at_once: Option<i64>,
+    /// IDs in a people filter, Feed read or preview batch, 100 to 500; 100 by default.
+    pub filter_ids: Option<i64>,
 }
 
 /// The Core pace keys in the server capacity tables.
@@ -84,6 +86,14 @@ impl CapacityConfig {
             settings.exports_at_once.get(),
             1..=EXPORTS_AT_ONCE_MAX,
         );
+        settings.filter_ids = advanced
+            .count(
+                "filter_ids",
+                self.filter_ids,
+                settings.filter_ids,
+                100..=500,
+            )
+            .value;
         settings.previews_at_once =
             NonZeroUsize::new(previews.value).unwrap_or(settings.previews_at_once);
         settings.exports_at_once =
@@ -91,6 +101,8 @@ impl CapacityConfig {
         self.check_paces(&mut advanced, settings)
     }
 }
+
+pub(crate) const DEFAULT_FILTER_IDS: usize = 100;
 
 pub(crate) const DEFAULT_PREVIEWS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(3);
 // Each may use 512 MB.

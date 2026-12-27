@@ -11,15 +11,15 @@ use uuid::Uuid;
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody,
     CheckpointHeadline, CheckpointSteps, ConfidenceLevel, DecisionInput, DeclineTaskInput,
-    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint,
-    NotePassageInput, OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions,
-    PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef,
-    SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceView, SpaceVisibility, TaskCancelCode,
-    TaskCancelReason, TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding,
-    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskOutlineTextInput, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle,
-    VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
+    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, NewCheckpoint, NotePassageInput,
+    OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions, PeopleListOptions, PeopleSort,
+    ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef, SpaceMemberFilters,
+    SpaceMemberKind, SpaceRole, SpaceView, SpaceVisibility, TaskCancelCode, TaskCancelReason,
+    TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters,
+    TaskFinishInput, TaskGoalChange, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude,
+    TaskIncludeRequest, TaskKeyword, TaskNote, TaskOutlineTextInput, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
+    VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
 };
 use lorebay_http::{ApiTime, KeyedWrite, PageSizes};
 use lorebay_problem::InvalidField;
@@ -269,17 +269,19 @@ impl Arguments {
     pub fn change_task(&self) -> Result<TaskChanges, ToolError> {
         let title = self.optional_task_title()?;
         let result = self.optional_task_result()?;
-        if title.is_none() && result.is_none() {
+        let goal = self.optional_goal_id(true)?.map(TaskGoalChange::from);
+        if title.is_none() && result.is_none() && goal.is_none() {
             return Err(ToolError::validation_field(
                 TaskChangeError::FIELD,
                 TaskChangeError::FIELD_CODE,
-                "Provide a title or result.",
+                "Provide a title, result or goal_id.",
             ));
         }
         Ok(TaskChanges::builder()
             .title(title)
             .state(None::<TaskState>)
             .result(result)
+            .goal(goal)
             .build())
     }
 
@@ -543,7 +545,7 @@ impl Arguments {
         Ok(Some(TaskResultInput::try_new(draft)?))
     }
 
-    pub fn people(&self) -> Result<PeopleListOptions, ToolError> {
+    pub fn people(&self, filter_ids: usize) -> Result<PeopleListOptions, ToolError> {
         let person_ids = self
             .values
             .get("person_id")
@@ -552,11 +554,13 @@ impl Arguments {
                     ToolError::validation_field(
                         field,
                         "invalid",
-                        "Send 1 to 100 canonical lowercase hyphenated person UUIDs.",
+                        &format!(
+                            "Send 1 to {filter_ids} canonical lowercase hyphenated person UUIDs."
+                        ),
                     )
                 };
                 let values = value.as_array().ok_or_else(|| invalid("person_id"))?;
-                if values.is_empty() || values.len() > MAX_PEOPLE_FILTER_IDS {
+                if values.is_empty() || values.len() > filter_ids {
                     return Err(invalid("person_id"));
                 }
                 values

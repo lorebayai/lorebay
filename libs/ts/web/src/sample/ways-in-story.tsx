@@ -91,6 +91,7 @@ export interface WaysInStoryProps {
   initialEntry?: AccountEntry;
   initialName?: string;
   signUpNotice?: ReactNode;
+  newAccountNotice?: ReactNode;
   renderHandoff?: (
     handoff: WaysInHandoff,
     actions: WaysInHandoffActions,
@@ -373,6 +374,7 @@ function WaysInScenario({
   initialEntry: entryOverride,
   initialName,
   signUpNotice,
+  newAccountNotice,
   renderHandoff,
   cast,
   data,
@@ -1086,6 +1088,7 @@ function WaysInScenario({
         <SignUpView
           key={formKey}
           signUpNotice={signUpNotice}
+          newAccountNotice={newAccountNotice}
           entry={entry}
           providers={Object.values(accountProviders)}
           methods={accountMethods}
@@ -1155,6 +1158,7 @@ function WaysInScenario({
         key={formKey}
         entry={entry}
         providers={Object.values(accountProviders)}
+        newAccountNotice={newAccountNotice}
         methods={accountMethods}
         initialDraft={{ login: email, password }}
         errors={{ login: errors.email, password: errors.password }}

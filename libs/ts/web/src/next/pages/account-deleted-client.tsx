@@ -1,40 +1,68 @@
 "use client";
 
-import { isRedirectError } from "next/dist/client/components/redirect-error";
+import { useActionState, useEffect, useRef, useState } from "react";
 
+import { consumeDeletedAccountOrgs } from "../../shell/deleted-account-notice";
 import { announceSignOut, signOutTarget } from "../../shell/sign-out-signal";
 import { DeletedAccountView } from "../../views/account/accounts/sign-in/deleted-account-view";
 import type { continueAfterDeletionAction } from "../actions/account-deleted";
-import { refusalNotice, useHydrated } from "../auth/auth-forms";
-import { useAuthSubmission } from "../auth/use-auth-submission";
 
 export function AccountDeletedClient({
   webBase,
+  completedAccountId,
+  signUpHref,
   action,
 }: {
   webBase: string;
+  completedAccountId?: string;
+  signUpHref?: string;
   action: typeof continueAfterDeletionAction;
 }) {
-  const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(
-    hydrated
-      ? async () => {
-          try {
-            return await action();
-          } catch (error) {
-            if (isRedirectError(error)) announceSignOut(basePath);
-            throw error;
-          }
-        }
-      : action,
-  );
+  const [organizations, setOrganizations] = useState<readonly string[]>([]);
+  const [done, setDone] = useState(Boolean(completedAccountId));
+  const consumedRef = useRef(false);
+
+  useEffect(() => {
+    if (!completedAccountId || consumedRef.current) return;
+    consumedRef.current = true;
+    const saved = consumeDeletedAccountOrgs(completedAccountId);
+    announceSignOut(basePath);
+    if (saved) {
+      queueMicrotask(() => {
+        setOrganizations(saved);
+      });
+    }
+  }, [basePath, completedAccountId]);
+
+  const [state, formAction, pending] = useActionState(async () => {
+    const result = await action();
+    if (result.ok) {
+      announceSignOut(basePath);
+      setDone(true);
+    }
+    return result;
+  }, null);
+
+  if (done) {
+    return (
+      <DeletedAccountView
+        state="deleted"
+        organizations={organizations}
+        signUpHref={signUpHref}
+      />
+    );
+  }
   return (
     <DeletedAccountView
       state="other-browser"
       busy={pending}
-      notice={refusalNotice(result)}
-      controls={{ action: formAction, onSubmit }}
+      notice={
+        state && !state.ok
+          ? { tone: "danger", message: state.detail ?? state.code }
+          : undefined
+      }
+      controls={{ action: formAction }}
       onContinue={() => {}}
     />
   );

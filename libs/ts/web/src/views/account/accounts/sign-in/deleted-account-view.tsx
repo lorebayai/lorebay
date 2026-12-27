@@ -32,7 +32,7 @@ export type DeletedAccountViewProps =
       busy?: boolean;
       notice?: AccountNotice;
     }
-  | (Completion & { signUpHref: string; onSignUp?: () => void })
+  | (Completion & { signUpHref?: string; onSignUp?: () => void })
   | { state: "loading" }
   | { state: "offline"; onRetry: () => void }
   | { state: "unknown" | "no-access"; onBack: () => void };
@@ -125,7 +125,8 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
         )
       }
       secondaryAction={
-        !other && (
+        !other &&
+        props.signUpHref && (
           <Link
             className={styles.create}
             href={props.signUpHref}

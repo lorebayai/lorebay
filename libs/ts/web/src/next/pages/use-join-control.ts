@@ -441,6 +441,7 @@ export function useJoinControl({
       prompt: panelReady ? panelReady.data.prompt : "",
       connect_message: matched ? panelReady.data.connect_message : null,
       connect_step: matched ? panelReady.data.connect_step : null,
+      connect_note: matched ? panelReady.data.connect_note : undefined,
     };
   };
   const tools = joinToolCatalog.flatMap(({ code }) => {

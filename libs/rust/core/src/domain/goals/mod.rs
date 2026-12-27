@@ -43,7 +43,7 @@ pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use rounds::{add_round, read_round};
 pub use verifying::join_goal;
-pub(super) use words::{goal_achieved_reason, goal_dropped_reason};
+pub(super) use words::{goal_achieved_reason, goal_dropped_reason, plan_dropped_reason};
 pub use write::set_goal;
 
 pub(in crate::domain) use check_state::state_words;
@@ -763,6 +763,10 @@ pub struct GoalReleased {
     pub words: String,
     /// Why the agent stopped, on one line.
     pub reason: String,
+    #[schema(required = true)]
+    pub reason_code: Option<String>,
+    #[schema(required = true)]
+    pub reason_values: Option<serde_json::Value>,
     /// When the described action occurred, in RFC 3339 UTC.
     pub at: ApiTime,
 }
@@ -1495,6 +1499,12 @@ pub enum GoalError {
     },
     #[error("{}", .0.english())]
     StateInvalid(Message),
+    #[error("{}", detail.english())]
+    StepUpRelay {
+        request_id: Uuid,
+        tool_name: String,
+        detail: Message,
+    },
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
@@ -1542,6 +1552,7 @@ impl GoalError {
             | Self::NotReady(detail)
             | Self::Pursued(detail)
             | Self::RelayNotAllowed(detail)
+            | Self::StepUpRelay { detail, .. }
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)

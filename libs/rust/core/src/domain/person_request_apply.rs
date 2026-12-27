@@ -30,6 +30,7 @@ use super::knowledge::{
     SpaceWriteLock, append_version, apply_changes, ensure_path_available, latest, next_version,
     readable_entries,
 };
+use super::knowledge_input::stored_derived_display_name;
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::lock_tenant_for_write;
 use super::person_request_events::request_event_metadata;
@@ -918,7 +919,7 @@ pub(super) fn keep_channel(
     model.decided_tool = Set(decision.and_then(|child| child.decided_tool.clone()));
 }
 
-async fn resolution_channel_and_tool(
+pub(super) async fn resolution_channel_and_tool(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     request_id: Uuid,
@@ -944,6 +945,7 @@ async fn apply_person_request(
     caller: &Caller,
     person_request: &proposal::Model,
     entry: entry::Model,
+    before: &EntrySnapshot,
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
         return apply_create(transaction, caller, person_request).await;
@@ -969,41 +971,47 @@ async fn apply_person_request(
         )
         .await?;
     }
-    let mut summary = person_request.new_summary.clone();
-    let mut body = person_request.new_content.clone();
-    if summary.is_none() && body.is_none() {
-        let version = crate::repository::KnowledgeVersionRepository::builder()
-            .connection(transaction)
-            .build()
-            .last_content(&entry.id.to_string())
-            .await?;
-        summary = version.summary;
-        body = version.content;
-    }
-    let mut changes = KnowledgeChanges::new(
-        None,
-        if person_request.clear_display_name {
-            super::DisplayNameChange::Clear
-        } else {
-            person_request.new_display_name.clone().map_or(
-                super::DisplayNameChange::Keep,
-                super::DisplayNameChange::Set,
-            )
-        },
-        summary,
-        body,
-        person_request.new_rule,
-    )?;
-    // Checked when it was proposed; a reversal's is the entry's own earlier path.
-    changes.path = person_request.new_path.clone();
+    let changes = proposed_knowledge_changes(person_request, before)?;
     Ok(apply_changes(
         transaction,
         caller,
         entry,
         changes,
-        (Some(&person_request.request_id.to_string()), None),
+        (
+            Some(&person_request.request_id.to_string()),
+            None,
+            before.content.as_deref(),
+        ),
     )
     .await?)
+}
+
+fn proposed_knowledge_changes(
+    person_request: &proposal::Model,
+    before: &EntrySnapshot,
+) -> Result<KnowledgeChanges, PersonRequestError> {
+    let (summary, body) =
+        if person_request.new_summary.is_none() && person_request.new_content.is_none() {
+            (before.summary.clone(), before.content.clone())
+        } else {
+            (
+                person_request.new_summary.clone(),
+                person_request.new_content.clone(),
+            )
+        };
+    let display_name = if person_request.clear_display_name {
+        super::DisplayNameChange::Clear
+    } else {
+        person_request.new_display_name.clone().map_or(
+            super::DisplayNameChange::Keep,
+            super::DisplayNameChange::Set,
+        )
+    };
+    let mut changes =
+        KnowledgeChanges::new(None, display_name, summary, body, person_request.new_rule)?;
+    // Checked when it was proposed; a reversal's is the entry's own earlier path.
+    changes.path = person_request.new_path.clone();
+    Ok(changes)
 }
 
 async fn apply_create(
@@ -1014,6 +1022,42 @@ async fn apply_create(
     let repository = KnowledgeRepository::builder()
         .connection(transaction)
         .build();
+    let (entry, number) = lock_create_slot(transaction, &repository, proposal).await?;
+    let summary = proposal
+        .new_summary
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Create proposal has no summary"))?;
+    let content = proposal
+        .new_content
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Create proposal has no content"))?;
+    let display_name = (!proposal.clear_display_name)
+        .then(|| proposal.new_display_name.clone())
+        .flatten();
+    let derived = stored_derived_display_name(&entry.path, display_name.as_deref(), Some(&content));
+    let mut entry = entry.into_active_model();
+    entry.display_name = Set(display_name);
+    entry.derived_display_name = Set(derived);
+    entry.latest_version = Set(Some(number));
+    entry.deleted_at = Set(None);
+    entry.updated_at = Set(stored_time(now_millis()?)?);
+    let entry = repository.update(entry).await?;
+    append_version(
+        transaction,
+        caller,
+        &entry,
+        Some((summary, content)),
+        (Some(&proposal.request_id.to_string()), None),
+    )
+    .await?;
+    Ok(entry)
+}
+
+async fn lock_create_slot(
+    transaction: &DatabaseTransaction,
+    repository: &KnowledgeRepository<'_, DatabaseTransaction>,
+    proposal: &proposal::Model,
+) -> Result<(entry::Model, i64), PersonRequestError> {
     let entry = repository
         .lock_by_id(&proposal.knowledge_id.to_string())
         .await?
@@ -1044,28 +1088,7 @@ async fn apply_create(
         }
     }
     let number = next_version(entry.latest_version)?;
-    let mut entry = entry.into_active_model();
-    entry.latest_version = Set(Some(number));
-    entry.deleted_at = Set(None);
-    entry.updated_at = Set(stored_time(now_millis()?)?);
-    let entry = repository.update(entry).await?;
-    let summary = proposal
-        .new_summary
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Create proposal has no summary"))?;
-    let content = proposal
-        .new_content
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Create proposal has no content"))?;
-    append_version(
-        transaction,
-        caller,
-        &entry,
-        Some((summary, content)),
-        (Some(&proposal.request_id.to_string()), None),
-    )
-    .await?;
-    Ok(entry)
+    Ok((entry, number))
 }
 
 async fn check_hash(
@@ -1170,7 +1193,7 @@ async fn apply_bound_proposal(
     }
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_person_request(write.transaction(), caller, model, entry).await?;
+    let entry = apply_person_request(write.transaction(), caller, model, entry, &before).await?;
     if !before_rule && entry.rule {
         super::knowledge_rules::pass_pending_rule_parents(
             write,
@@ -1220,9 +1243,10 @@ async fn try_spend_rule_step_up(
             caller,
             super::step_ups::StepUpFor {
                 request: parent.id,
-                decision: super::step_ups::STEP_UP_APPROVE_DECISION,
-                proposal: model.id,
-                hash,
+                target: super::step_ups::StepUpTarget::Proposal {
+                    proposal: model.id,
+                    hash,
+                },
             },
         )
         .await?
@@ -1529,6 +1553,20 @@ async fn decision_relay(
     operation: WriteOperation,
     quote: Option<String>,
 ) -> Result<Option<RelayContext>, PersonRequestError> {
+    let act = if operation == WriteOperation::ApprovePersonRequest {
+        RelayAct::Approve
+    } else {
+        RelayAct::Decline
+    };
+    let target = RelayTarget::Entry(&locked.parent, &locked.entry);
+    let sign_in = if matches!(
+        operation,
+        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
+    ) {
+        super::request_relays::relay_gate(write, caller, target, (quote.is_some(), act)).await?
+    } else {
+        None
+    };
     // Relay refusals say where the person approves, and this server serves no step-up page.
     if caller.is_agent()
         && operation == WriteOperation::ApprovePersonRequest
@@ -1542,26 +1580,5 @@ async fn decision_relay(
             super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL
         ))));
     }
-    let relay = if matches!(
-        operation,
-        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
-    ) {
-        super::request_relays::relay_context(
-            write,
-            caller,
-            RelayTarget::Entry(&locked.parent, &locked.entry),
-            (
-                quote,
-                if operation == WriteOperation::ApprovePersonRequest {
-                    RelayAct::Approve
-                } else {
-                    RelayAct::Decline
-                },
-            ),
-        )
-        .await?
-    } else {
-        None
-    };
-    Ok(relay)
+    super::request_relays::relay_words(write, caller, target, (sign_in, quote, act)).await
 }

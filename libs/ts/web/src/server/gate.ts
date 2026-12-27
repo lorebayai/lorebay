@@ -9,12 +9,13 @@ import { getLocale } from "next-intl/server";
 import type { Surface } from "../api/discovery";
 import { listNamespaces } from "../api/namespaces";
 import type { Bases, NavMode } from "../host";
-import { isReleased } from "../capabilities";
+import { hasAppearanceSettings, isReleased } from "../capabilities";
 import { isRouteId, pageRoute, type PageRouteEntry } from "../routes";
 import { modeRedirect } from "../routes/page-navigation";
 import type { ConfirmationKind } from "./auth";
 import { requestAddress, returnAddress, signInEndedHeader } from "./address";
 import { call, WebApiError } from "./caller";
+import { configuredLocales } from "./configured-locales";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
@@ -171,7 +172,13 @@ async function gateRoute(
       redirect(returnAddress(host.bases, searchParams.get("next")).href);
     }
   }
-  if (surface !== undefined && !(await readReleasedSurfaces()).has(surface)) {
+  const released =
+    surface === undefined ? undefined : await readReleasedSurfaces();
+  const available =
+    id === "settings_appearance" && released
+      ? hasAppearanceSettings(released, configuredLocales().length > 1)
+      : surface === undefined || released?.has(surface);
+  if (!available) {
     const viewer = await requireAcceptedViewer(address);
     return { kind: "notice", address, viewer };
   }

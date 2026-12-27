@@ -1,3 +1,4 @@
+use lorebay_core::RequestRead;
 use std::fmt::{self, Formatter};
 
 use axum::body::Bytes;
@@ -19,8 +20,8 @@ use lorebay_core::{
     ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, TargetKind, TaskCancelCode,
     TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
     TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
-    TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
-    TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
+    TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
     TaskListPromptAgent, TaskNote, TaskOffer, TaskOutlineInput, TaskOutlineTextInput, TaskRead,
     TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag,
     TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict,
@@ -29,11 +30,11 @@ use lorebay_core::{
     VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
     accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, get_space_join_prompt_for_tool,
-    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
-    read_task, read_task_by_id, read_task_history, read_task_outline, read_task_outline_text,
-    read_task_verdict, read_verified_item, record_task_opening_if_needed, resolve_result_passages,
-    resolve_verified_item_id, return_task as core_return_task, review_task, take_over_task,
-    verify_task,
+    goals_to_file_under, list_namespace_tasks, list_task_groups, plan_task, read_checkpoint,
+    read_review_outcome, read_task, read_task_by_id, read_task_history, read_task_outline,
+    read_task_outline_text, read_task_verdict, read_verified_item, record_task_opening_if_needed,
+    resolve_result_passages, resolve_verified_item_id, return_task as core_return_task,
+    review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
@@ -377,6 +378,14 @@ pub(crate) struct ChangeTaskRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     result: Option<TaskResultRequest>,
+    /// A goal's key or ID in this space, or `unfiled` to remove the task's goal.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    goal: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -862,6 +871,10 @@ pub(crate) struct VerifyTaskResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskFailureResponse {
     reason: String,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     source: ApiTaskFailureSource,
     #[schema(required = true)]
     tried: Option<String>,
@@ -897,6 +910,12 @@ pub(crate) struct CreatedTaskResponse {
     short_link: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
+    /// Active goals this unfiled started task could be filed under; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    goals_to_file_under: Vec<TaskGoalResponse>,
+    /// True when more active goals exist beyond `goals_to_file_under`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    more_goals: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -985,10 +1004,10 @@ pub(crate) struct TaskSummaryResponse {
     #[schema(required = true)]
     review_revision: Option<i64>,
     #[schema(required = true)]
-    review_request: Option<TaskWaitingRequestResponse>,
+    review_request: Option<RequestRead<TaskWaitingRequestResponse>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    waiting_request: Option<TaskWaitingRequestResponse>,
+    waiting_request: Option<RequestRead<TaskWaitingRequestResponse>>,
     person: String,
     person_id: String,
     #[schema(required = true)]
@@ -1005,6 +1024,10 @@ pub(crate) struct TaskSummaryResponse {
     holder: Option<String>,
     #[schema(required = true)]
     state_reason: Option<String>,
+    #[schema(required = true)]
+    state_reason_code: Option<String>,
+    #[schema(required = true)]
+    state_reason_values: Option<serde_json::Value>,
     #[schema(required = true)]
     planner: Option<String>,
     #[schema(required = true)]
@@ -1154,14 +1177,14 @@ pub(crate) struct ClaimTaskRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
-    waiting_requests: Vec<TaskWaitingRequestResponse>,
+    waiting_requests: Vec<RequestRead<TaskWaitingRequestResponse>>,
     /// True for the sponsor when the task's agent signs in only for private chats.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     hears_next_chat: Option<bool>,
     #[schema(required = true)]
-    offer: Option<TaskOfferResponse>,
+    offer: Option<RequestRead<TaskOfferResponse>>,
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
@@ -1183,7 +1206,7 @@ pub(crate) struct TaskResponse {
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
-    used_by: Option<AgentIdentityResponse>,
+    used_by: Option<TaskConsumerResponse>,
     #[schema(required = true)]
     return_reason: Option<String>,
     #[schema(required = true)]
@@ -1948,6 +1971,8 @@ impl From<TaskFailure> for TaskFailureResponse {
     fn from(failure: TaskFailure) -> Self {
         Self::builder()
             .reason(failure.reason)
+            .reason_code(failure.reason_code)
+            .reason_values(failure.reason_values)
             .source(failure.source)
             .tried(failure.tried)
             .needs(failure.needs)
@@ -2009,10 +2034,12 @@ impl TryFrom<ChangeTaskRequest> for TaskChanges {
     fn try_from(request: ChangeTaskRequest) -> Result<Self, Self::Error> {
         let title = parse_optional_title(request.title)?;
         let result = request.result.map(TaskResultInput::try_from).transpose()?;
+        let goal = request.goal.map(TaskGoalChange::from);
         let changes = Self::builder()
             .title(title)
             .state(None::<TaskState>)
             .result(result)
+            .goal(goal)
             .build();
         changes.validate()?;
         Ok(changes)
@@ -2146,6 +2173,8 @@ impl TryFrom<CreatedTask> for CreatedTaskResponse {
             .short_link(task.short_link)
             .title(task.task_title)
             .removed(task.removed)
+            .goals_to_file_under(Vec::new())
+            .more_goals(false)
             .build())
     }
 }
@@ -2171,8 +2200,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_words(task.review_words)
             .review_reason(task.review_reason)
             .review_revision(task.review_revision)
-            .review_request(task.review_request.map(Into::into))
-            .waiting_request(task.waiting_request.map(Into::into))
+            .review_request(task.review_request.map(|request| request.map(Into::into)))
+            .waiting_request(task.waiting_request.map(|request| request.map(Into::into)))
             .person(task.person)
             .person_id(task.person_id)
             .agent_id(task.agent_id)
@@ -2182,6 +2211,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
+            .state_reason_code(task.state_reason_code)
+            .state_reason_values(task.state_reason_values)
             .planner(task.planner)
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
@@ -2337,9 +2368,12 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
 }
 
 fn waiting_responses(
-    requests: Vec<lorebay_core::TaskWaitingRequest>,
-) -> Vec<TaskWaitingRequestResponse> {
-    requests.into_iter().map(Into::into).collect()
+    requests: Vec<RequestRead<lorebay_core::TaskWaitingRequest>>,
+) -> Vec<RequestRead<TaskWaitingRequestResponse>> {
+    requests
+        .into_iter()
+        .map(|request| request.map(Into::into))
+        .collect()
 }
 
 fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
@@ -2373,14 +2407,32 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
         .collect()
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct TaskConsumerResponse {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<PersonRef>,
+}
+
+impl TaskConsumerResponse {
+    fn new(agent: AgentIdentity, mark: Option<Box<AgentMark>>) -> Self {
+        Self {
+            id: agent.id,
+            name: agent.name,
+            sponsor: mark.map(|mark| mark.sponsor),
+        }
+    }
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
-        let flags = task.flags.clone();
         let mut summary = TaskSummary::from(task.clone());
-        summary.flags = flags;
+        summary.flags.clone_from(&task.flags);
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
         let (state_changed_agent_vendor, state_changed_agent_sponsor) =
@@ -2388,7 +2440,7 @@ impl TryFrom<TaskRead> for TaskResponse {
         Ok(Self::builder()
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(waiting_responses(read.waiting_requests))
-            .offer(read.offer.map(TaskOfferResponse::from))
+            .offer(read.offer.map(|offer| offer.map(TaskOfferResponse::from)))
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
@@ -2403,7 +2455,10 @@ impl TryFrom<TaskRead> for TaskResponse {
             )
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
-            .used_by(task.used_by.map(agent_identity))
+            .used_by(
+                task.used_by
+                    .map(|agent| TaskConsumerResponse::new(agent, task.used_by_mark)),
+            )
             .return_reason(task.return_reason)
             .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))
@@ -2833,7 +2888,24 @@ pub(crate) async fn create<S: WebApiState>(
             repeat_created_task(state.library(), &caller, &outcome).await?
         }
     };
-    Ok((StatusCode::CREATED, Json(task.try_into()?)))
+    let response = attach_start_goals(state.library(), &caller, parent.is_none(), task).await?;
+    Ok((StatusCode::CREATED, Json(response)))
+}
+
+async fn attach_start_goals(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    started: bool,
+    task: CreatedTask,
+) -> Result<CreatedTaskResponse, ApiProblem> {
+    let offer_space = (started && task.goal.is_none()).then(|| task.space_id.to_string());
+    let mut response: CreatedTaskResponse = task.try_into()?;
+    if let Some(space_id) = offer_space {
+        let (goals, more) = goals_to_file_under(library, caller, &space_id).await;
+        response.goals_to_file_under = goals.into_iter().map(Into::into).collect();
+        response.more_goals = more;
+    }
+    Ok(response)
 }
 
 fn requested_task(request: &CreateTaskRequest, title: TaskTitle, goal: Option<String>) -> NewTask {
@@ -2857,6 +2929,7 @@ async fn repeat_created_task(
         claim: read.task.claim,
         parent: read.task.parent,
         goal: read.task.goal,
+        space_id: Uuid::parse_str(&read.space.id).map_err(anyhow::Error::from)?,
         task_title: read.task.title,
         key: read.task.key,
         task_id: read.task.task_id,
@@ -2985,7 +3058,7 @@ async fn read_response(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),

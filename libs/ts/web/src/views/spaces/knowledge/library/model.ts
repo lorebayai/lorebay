@@ -396,6 +396,7 @@ export function provenanceFor(t: Translate, locale: string, entry: Entry) {
 export interface Waiting {
   /** Who asked every change counted; unset when several did. */
   actor?: string;
+  bareName?: string;
   /** Set for an agent, whose tool may not be known. */
   agent?: boolean;
   harness?: string;

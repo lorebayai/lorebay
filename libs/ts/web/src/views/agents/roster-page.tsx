@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { useEffect, useRef, useState } from "react";
 
@@ -39,6 +40,7 @@ export function AgentRosterMore({
   /** Moves focus after the last page a reader loads turns out to hold no match. */
   onNoMatch: () => void;
 }) {
+  const t = useTranslations();
   const ended = continuation.kind === "end";
   const [grew, setGrew] = useState(!ended);
   if (!ended && !grew) setGrew(true);
@@ -61,9 +63,9 @@ export function AgentRosterMore({
         pressed.current = { focused: document.activeElement !== document.body };
         if (!ended) continuation.onLoadMore();
       }}
-      label="Load more agents"
-      loadingLabel="Loading more agents"
-      failedLabel="Couldn’t load more agents."
+      label={t("web.agents.registry.loadMoreAgents")}
+      loadingLabel={t("web.agents.registry.loadingMoreAgents")}
+      failedLabel={t("web.agents.registry.loadMoreAgentsFailed")}
     />
   );
 }

@@ -74,9 +74,17 @@ export type ProfileSave =
     }
   | { field: ProfileField | "photo"; state: "saved"; message: string };
 
+export type DeletionRequestGroup = {
+  spaceId: string | null;
+  spaceName: string | null;
+  count: number;
+  recipient?: { id: string; username: string; name: string } | null;
+};
+
 export type DeleteAccount = {
   accountId: string;
-  email: string;
+  confirmation: string;
+  by: "email" | "username";
   freshSignInRequired: boolean;
   personal?: {
     spaces: number;
@@ -90,19 +98,62 @@ export type DeleteAccount = {
     id: string;
     name: string;
     signIns: number;
+    cliSignIns?: number;
     tokens: number;
+    staysAsFormerMember?: boolean;
+    passingRequests?: readonly DeletionRequestGroup[];
+    withdrawnRequests?: readonly DeletionRequestGroup[];
     agents: readonly {
       id: string;
       name: string;
       harness: string;
       tone?: "tint-1" | "tint-2" | "tint-3";
-      working: readonly string[];
-      goals: readonly { id: string; label: string }[];
-      planned: readonly { id: string; label: string }[];
+      tasksCanceled: number;
+      plannedTasksReturned: number;
+      goalsReleased: number;
       requests: number;
     }[];
+    privateWork?: {
+      tasksCanceled: number;
+      plannedTasksReturned: number;
+      requestsWithdrawn: number;
+      goalsReleased: number;
+      spaces: number;
+    };
   }[];
+  lines?: readonly string[];
 };
+
+const maxAddressBytes = 254;
+const utf8 = new TextEncoder();
+const unicodeTrim = /^\p{White_Space}+|\p{White_Space}+$/gu;
+
+/** Matches the server's address normalization (NFC, Unicode White_Space trim, lowercase, NFC, no White_Space/Cc, single @, interior dot). */
+export function normalizeConfirmationValue(
+  value: string,
+  by: "email" | "username",
+): string | null {
+  if (by === "username") return value.replace(unicodeTrim, "");
+  const normalized = value
+    .normalize("NFC")
+    .replace(unicodeTrim, "")
+    .toLowerCase()
+    .normalize("NFC");
+  if (
+    normalized.length === 0 ||
+    utf8.encode(normalized).length > maxAddressBytes ||
+    /[\p{White_Space}\p{Cc}]/u.test(normalized)
+  ) {
+    return null;
+  }
+  const at = normalized.indexOf("@");
+  if (at <= 0 || at !== normalized.lastIndexOf("@")) return null;
+  const domain = normalized.slice(at + 1);
+  if (!domain.includes(".") || domain.startsWith(".") || domain.endsWith(".")) {
+    return null;
+  }
+  return normalized;
+}
 
 type ProfileState =
   | { state: "loading" }
@@ -114,7 +165,7 @@ type ProfileState =
       account: ProfileAccount;
       deletion: Pick<
         DeleteAccount,
-        "accountId" | "email" | "freshSignInRequired"
+        "accountId" | "confirmation" | "by" | "freshSignInRequired"
       >;
       deletionRefusal?: string;
       providers: readonly AccountProvider[];
@@ -152,7 +203,7 @@ type ProfileState =
       deletion?: DeleteAccount;
       deleteError?: string;
       deleting?: boolean;
-      onDelete?: (action: DeleteAccount) => void;
+      onDelete?: (action: DeleteAccount, typed: string) => void;
       onRetry?: () => void;
     };
 

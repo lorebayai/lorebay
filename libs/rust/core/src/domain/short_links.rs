@@ -1,6 +1,8 @@
 use std::iter::once;
 
+use chrono::DateTime;
 use lorebay_http::SERVER_INTERNAL;
+use lorebay_messages::{TimeStyle, Value as MessageValue, message};
 use lorebay_types::encoded_record_url;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde_json::{Value, json};
@@ -10,7 +12,7 @@ use typed_builder::TypedBuilder;
 use super::agent_file_stores::FileAt;
 use super::goals::{Goal, GoalError, get_goal_by_id};
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, encode_task_id, random_link_token};
-use super::knowledge::{KnowledgeEntry, KnowledgeEntryState, read_knowledge_entry_by_id};
+use super::knowledge::{KnowledgeEntry, read_knowledge_entry_by_id};
 use super::person_requests::read_request_in_tenant;
 use super::space_files::{FileDetailBody, FileVersion, read_space_file_detail};
 use super::spaces::{
@@ -18,6 +20,7 @@ use super::spaces::{
 };
 use super::stored::stored_id;
 use super::tasks::{TaskRead, read_task_by_id};
+use crate::messages;
 use crate::repository::{
     AgentFileRepository, GoalRepository, KnowledgeRepository, PersonRequestRepository,
     ShortLinkRepository, SpaceRepository, TaskRepository,
@@ -148,6 +151,33 @@ pub async fn find_link<C: ConnectionTrait>(
         Some(kind) => find_record_link(connection, kind, token).await,
         None => Ok(None),
     }
+}
+
+/// Resolves a file or Knowledge entry short link inside one tenant and space.
+pub(crate) async fn find_space_item_link<C: ConnectionTrait>(
+    connection: &C,
+    (tenant_id, space_id): (&str, &str),
+    expected_kind: &str,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    if !valid_link_token(token) {
+        return Ok(None);
+    }
+    Ok(find_link(connection, token)
+        .await?
+        .filter(|link| match link {
+            FoundLink::File {
+                tenant_id: tenant,
+                space_id: space,
+                ..
+            } => expected_kind == "f" && tenant == tenant_id && space == space_id,
+            FoundLink::Knowledge {
+                tenant_id: tenant,
+                space_id: space,
+                ..
+            } => expected_kind == "k" && tenant == tenant_id && space == space_id,
+            _ => false,
+        }))
 }
 
 async fn find_record_link<C: ConnectionTrait>(
@@ -345,9 +375,6 @@ pub async fn read_item_link(
             let entry = read_knowledge_entry_by_id(state, reader, id)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
-            if entry.state == KnowledgeEntryState::Removed {
-                return Err(LinkReadError::NotFound);
-            }
             if let Some(requested) = version
                 && entry.version.is_none_or(|latest| requested > latest)
             {
@@ -457,9 +484,26 @@ pub fn knowledge_link_value(
     if let (Some(requested), Some(latest)) = (revision, entry.version) {
         body["version"] = json!(requested);
         body["latest_version"] = json!(latest);
-        if latest > requested {
+        if entry.removed.is_none() && latest > requested {
             body["notice"] = json!(format!("A later version exists: version {latest}."));
         }
+    }
+    if let Some(removal) = &entry.removed {
+        let at = DateTime::from_timestamp_millis(removal.at)
+            .ok_or_else(|| anyhow::anyhow!("Invalid removal timestamp"))?;
+        body["notice"] = json!(
+            message!(
+                messages,
+                "knowledge-removed-by",
+                by = MessageValue::Text(removal.by.name.clone()),
+                at = MessageValue::Time {
+                    at,
+                    zone: None,
+                    style: TimeStyle::ShortDate,
+                },
+            )
+            .english()
+        );
     }
     Ok(body)
 }

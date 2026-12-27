@@ -2,7 +2,7 @@
 
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 
-import { LoadingTask } from "../../views/spaces/tasks/task-page/edges";
+import { LoadingTask } from "../../views/spaces/tasks/task-page/task-loading";
 
 export default function TaskPanelLoading() {
   return (

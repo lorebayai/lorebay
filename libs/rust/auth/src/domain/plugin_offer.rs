@@ -1,13 +1,12 @@
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{Caller, PluginSuggestion, has_plugin};
-use lorebay_types::unix_millis;
 use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use super::access::AgentCaller;
 use super::agent_session_start::discover_agent_caller;
-use super::agents::{is_live_connection, live_sign_ins, retention_cutoff, sign_in_tool};
+use super::agents::{live_sign_ins, retention_cutoff, sign_in_tool};
 use super::named_agents::{NamedAgentError, NamedJoin};
 use super::stored::{require_stored_id, wire_time};
 use crate::AuthState;
@@ -28,21 +27,10 @@ pub async fn plugin_suggested(
     }
     let tenant = require_stored_id(tenant)?;
     let rows = live_sign_ins(database, (tenant, require_stored_id(person)?), now, unused).await?;
-    let latest = rows.iter().find(|row| sign_in_tool(row) == Some(tool));
-    let Some(latest) = latest.filter(|row| awaits_plugin(row)) else {
-        return Ok(false);
-    };
-    let every = AgentSignInRepository::builder()
-        .connection(database.connection())
-        .build()
-        .for_account(latest.account_id)
-        .await?;
-    Ok(!holds_second_organization(
-        &every,
-        tenant,
-        tool,
-        unix_millis(now)?,
-    ))
+    Ok(rows
+        .iter()
+        .find(|row| sign_in_tool(row) == Some(tool))
+        .is_some_and(awaits_plugin))
 }
 
 /// Read before a create that names its agent: the tool whose plugin its answer suggests, should it
@@ -61,21 +49,6 @@ pub(super) fn awaits_plugin(row: &agent_sign_in::Model) -> bool {
     sign_in_tool(row).is_some_and(has_plugin) && row.renewal_token_hash.is_none()
 }
 
-/// Claude Code is offered the plugin only while it is connected to one organization, runs aside.
-pub(super) fn holds_second_organization(
-    rows: &[agent_sign_in::Model],
-    tenant: Uuid,
-    tool: &str,
-    now: i64,
-) -> bool {
-    tool == "claude-code"
-        && rows.iter().any(|row| {
-            row.tenant_id != tenant
-                && is_live_connection(row, now)
-                && sign_in_tool(row) == Some(tool)
-        })
-}
-
 /// Read before a join: the tool whose plugin its answer suggests, should it give this sign-in its
 /// first agent.
 pub(super) async fn suggestion_due(
@@ -87,10 +60,9 @@ pub(super) async fn suggestion_due(
         require_stored_id(&caller.account_id)?,
         require_stored_id(&caller.agent_sign_in_id)?,
     );
-    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let times = (now, retention_cutoff(state)?);
+    let cutoff = retention_cutoff(state)?;
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
-    let due = first_tool_due(&transaction, ids, times).await?;
+    let due = first_tool_due(&transaction, ids, cutoff).await?;
     transaction.commit().await?;
     Ok(due)
 }
@@ -115,7 +87,7 @@ pub(super) fn suggestion_for(
 async fn first_tool_due(
     transaction: &DatabaseTransaction,
     (tenant, account, connection): (Uuid, Uuid, Uuid),
-    (now, cutoff): (i64, i64),
+    cutoff: i64,
 ) -> Result<Option<&'static str>, DbErr> {
     let links = AgentSignInAgentRepository::builder()
         .connection(transaction)
@@ -142,6 +114,5 @@ async fn first_tool_due(
             && row.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
             && (row.created_at, row.id) < (current.created_at, current.id)
     });
-    let offered = !connected_before && !holds_second_organization(&rows, tenant, tool, now);
-    Ok(offered.then_some(tool))
+    Ok((!connected_before).then_some(tool))
 }

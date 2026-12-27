@@ -16,15 +16,24 @@ export const groups = [
 ] as const;
 
 export type AgentStatus = (typeof groups)[number]["statuses"][number];
+export type AgentSpaceRoleCode = "owner" | "admin" | "contributor" | "viewer";
 export type AgentSpace = {
   id: string;
   name: string;
   href?: string;
   role: string;
+  roleCode?: AgentSpaceRoleCode;
 };
 type AgentTask = {
   recordId?: string;
   title: string;
+  key: string;
+  href?: string;
+  spaceId: string;
+};
+
+export type AgentStatusTask = {
+  id: string;
   key: string;
   href?: string;
   spaceId: string;
@@ -48,6 +57,8 @@ export interface AgentRecord extends AgentIdentity {
   connection: "live" | "expired" | "read-only";
   connectionLabel?: string;
   statusLabel?: string;
+  blockingTask?: AgentStatusTask;
+  failedTask?: AgentStatusTask & { title?: string; reason?: string };
   task?: AgentTask;
   status: AgentStatus;
   line: string;

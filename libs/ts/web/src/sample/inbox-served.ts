@@ -1,6 +1,7 @@
 import { englishTranslator } from "./translator";
 import type { z } from "zod";
 import { world } from "@lorebay/ui/story-data";
+import { listInbox } from "../api/notifications";
 import { getInboxRequest, listInboxRequests } from "../api/requests";
 import { requests as inboxRequests } from "./inbox";
 // eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
@@ -8,6 +9,7 @@ import {
   requestRowActivity,
   resolutionOutcome,
   requestView,
+  updateRowActivity,
 } from "../next/pages/inbox-projection";
 
 const answeredAt = "2026-11-25T14:48:00.000Z";
@@ -178,6 +180,7 @@ const relayedTakenBackVerdict = {
     channel: `in chat, relayed by ${agent.name} (Claude)`,
     decision: "accept_task",
     outcome: `accepted v1 by ${reader.name} · taken back by ${reader.name} (Not me)`,
+    outcome_names_take_back: true,
     version: 1,
     bound: { task: voidedTask.task_id, version: 1 },
     relay: {
@@ -235,6 +238,43 @@ export function relayedTakenBackVerdictActivity() {
 const otherSponsor = world.people.find(({ id }) => id === "priya");
 if (!otherSponsor) throw new Error("Expected a request sponsor");
 
+const updateSpace = world.spaces.find(({ id }) => id === "crew");
+const updateTask = world.tasks.find(
+  ({ id }) => id === "task-demo-crew-launch-preview",
+);
+if (!updateSpace || !updateTask)
+  throw new Error("Expected the sample task and its space");
+
+const otherAgentUpdate = {
+  id: "another-person-result",
+  kind: "result",
+  label: "Result",
+  text: `${otherSponsor.name}'s ${agent.name} delivered a result · ${updateSpace.name}`,
+  occurred_at: answeredAt,
+  account: false,
+  org: null,
+  space: { id: updateSpace.id, slug: updateSpace.id, name: updateSpace.name },
+  agent: { ...agent, sponsor: otherSponsor },
+  record_id: updateTask.id,
+  record_key: updateTask.key,
+  record_title: updateTask.title,
+  short_link: null,
+  position: "another-person-result",
+  read: false,
+} satisfies z.input<typeof listInbox.answer>["items"][number];
+
+export const otherAgentUpdateTitle = updateTask.title;
+
+export function otherAgentUpdateActivity() {
+  const update = listInbox.answer.shape.items.element.parse(otherAgentUpdate);
+  return updateRowActivity(
+    update,
+    Date.parse(answeredAt),
+    englishTranslator,
+    reader.id,
+  );
+}
+
 export const taskQuestionAskers = {
   title: voidedTask.title,
   agent: agent.name,
@@ -277,6 +317,7 @@ export function taskRequestActivities() {
         resolved_at: "2026-11-25T14:53:00.000Z",
         decision: "approve_request",
         outcome: "Approved",
+        outcome_bare: true,
         relay: null,
         not_me: null,
       },
@@ -300,6 +341,7 @@ export function taskRequestActivities() {
         ...relayedTakenBackVerdict.resolution,
         decision: "decline_task",
         outcome: `declined: wrong approach · taken back by ${reader.name} (Not me)`,
+        result_decline_detail: `wrong approach · taken back by ${reader.name} (Not me)`,
         relay: {
           ...relayedTakenBackVerdict.resolution.relay,
           quote: "This approach will not work.",

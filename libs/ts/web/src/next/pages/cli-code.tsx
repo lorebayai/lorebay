@@ -100,4 +100,4 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   );
 });
 
-export default withAreas(["account"], Page);
+export default withAreas(["account", "accountAccess"], Page);

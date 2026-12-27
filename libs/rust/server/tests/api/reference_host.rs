@@ -964,12 +964,12 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
         &owner.browser,
     )
     .await?;
-    let connect = text(&prompt, "connect_step")?;
+    let note = text(&prompt, "connect_note")?;
     ensure!(
-        connect.contains("Claude connects from its vendor's network."),
+        note.contains("Claude connects from its vendor's network."),
         "{prompt}"
     );
-    ensure!(connect.contains("public HTTPS"), "{prompt}");
+    ensure!(note.contains("public HTTPS"), "{prompt}");
 
     let response = server
         .request(Method::PATCH, &space_path, Some(&owner.browser))

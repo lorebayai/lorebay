@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { listAgents } from "../../api/agents";
@@ -109,11 +109,12 @@ async function AgentRegistryPage({
   const result = await loadRegistry(address, search);
 
   if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={full.href}
-        sectionTitle="Agents"
+        sectionTitle={t("web.agents.registry.sectionTitle")}
       />
     );
   }
@@ -153,4 +154,7 @@ async function AgentRegistryPage({
   );
 }
 
-export default withAreas(["agents", "requests"], AgentRegistryPage);
+export default withAreas(
+  ["web.agentPages", "agents", "requests"],
+  AgentRegistryPage,
+);

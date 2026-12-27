@@ -1,3 +1,4 @@
+use icu_casemap::CaseMapper;
 use lorebay_messages::{Message, Value, message};
 use lorebay_types::{Reference, is_id_shaped};
 use thiserror::Error;
@@ -359,4 +360,58 @@ pub(super) fn derive_knowledge_display_name(path: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
         .unwrap_or_default()
+}
+
+pub(super) fn derive_knowledge_title(path: &str, content: Option<&str>) -> String {
+    let fallback = derive_knowledge_display_name(path);
+    let Some(heading) = content.and_then(first_line_heading) else {
+        return fallback;
+    };
+    let caseless = CaseMapper::new();
+    if heading.chars().count() <= KNOWLEDGE_NAME_MAX_CHARACTERS
+        && caseless.fold_string(heading) == caseless.fold_string(&fallback)
+    {
+        heading.to_owned()
+    } else {
+        fallback
+    }
+}
+
+// Kept separate from display_name so derived casing never poses as an author's name.
+pub(super) fn stored_derived_display_name(
+    path: &str,
+    display_name: Option<&str>,
+    content: Option<&str>,
+) -> Option<String> {
+    if display_name.is_some() {
+        return None;
+    }
+    let fallback = derive_knowledge_display_name(path);
+    let title = derive_knowledge_title(path, content);
+    (title != fallback).then_some(title)
+}
+
+fn first_line_heading(content: &str) -> Option<&str> {
+    let line = content.split(['\r', '\n']).next()?;
+    let trimmed = line
+        .strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line);
+    let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = trimmed[hashes..]
+        .strip_prefix([' ', '\t'])?
+        .trim_matches([' ', '\t']);
+    let without_close = rest.trim_end_matches('#');
+    let text = if without_close.len() != rest.len()
+        && (without_close.is_empty() || without_close.ends_with([' ', '\t']))
+    {
+        without_close.trim_end_matches([' ', '\t'])
+    } else {
+        rest
+    };
+    (!text.is_empty()).then_some(text)
 }

@@ -114,20 +114,19 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       ],
     ] as const;
     for (const [path, surface, permission, servedHeading] of rows) {
-      if (permission && discovery.surfaces.includes(surface)) {
+      const released = discovery.surfaces.includes(surface);
+      const languageOffered =
+        surface === "appearance" && target.facts.offersLanguageChoice;
+      if (permission && released) {
         if (!(await ensurePermissions())) continue;
       }
       const address = discovery.bases.web + path;
       await signedIn.goto(address);
       await expect(signedIn).toHaveURL(address);
       await expect(signedIn.getByRole("main")).toHaveCount(1);
-      if (
-        discovery.surfaces.includes(surface) &&
-        permission &&
-        !permissions?.has(permission)
-      )
+      if (released && permission && !permissions?.has(permission))
         await expectGenericPage(signedIn);
-      else if (discovery.surfaces.includes(surface)) {
+      else if (released || languageOffered) {
         await expect(
           signedIn.getByRole("heading", {
             name: servedHeading,
@@ -144,7 +143,11 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             signedIn,
             discovery.capabilities.notifier_channels.includes("email"),
           );
-        if (path === "/settings/appearance")
+        if (languageOffered)
+          await expect(
+            signedIn.getByRole("combobox", { name: "Language", exact: true }),
+          ).toBeVisible();
+        if (surface === "appearance" && released)
           await expectAppearanceSettings(
             signedIn,
             async () => {

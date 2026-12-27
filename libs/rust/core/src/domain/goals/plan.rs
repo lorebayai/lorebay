@@ -723,7 +723,12 @@ async fn settle_dropped_tasks(
     (dropped_ids, locked): (&[Uuid], &LockedPlanTasks),
     now: DateTime<Utc>,
 ) -> Result<(Vec<GoalPlanTaskRef>, Vec<space_task::Model>), GoalError> {
-    let dropped = || dropped_ids.iter().filter_map(|id| locked.tasks.get(id));
+    let dropped = || {
+        dropped_ids
+            .iter()
+            .filter_map(|id| locked.tasks.get(id))
+            .filter(|task| task.goal_id == Some(row.id))
+    };
     let planned: Vec<_> = dropped()
         .filter(|task| task.state == "planned")
         .cloned()
@@ -763,7 +768,7 @@ async fn cancel_dropped_planned(
         return Ok(Vec::new());
     }
     let names = stored_agent_names(write.transaction(), &caller.tenant_id, &[space_id]).await?;
-    let reason = format!("dropped from {}'s plan", agent_name(&names, agent_id)?);
+    let reason = super::words::plan_dropped_reason(agent_name(&names, agent_id)?);
     let now_ms = now.timestamp_millis();
     let references = roots
         .iter()

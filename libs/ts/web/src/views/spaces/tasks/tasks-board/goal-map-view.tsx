@@ -1,10 +1,15 @@
+import { useTranslations } from "#translator";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
+import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { MapGraph, type MapGraphNode } from "@lorebay/ui/map-graph";
+import type { Translate } from "@lorebay/ui/messages";
 import { Agent, Dot, Face } from "@lorebay/ui/space-list";
 import { ArrowUp } from "lucide-react";
 import { healthTone } from "../../goals/goals-list/goal-list-record";
 import css from "../tasks-list/tasks-list-view.module.css";
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 export interface GoalMapAgent {
   id: string;
@@ -43,28 +48,38 @@ export interface GoalMap {
   }[];
 }
 
-function node(agent: GoalMapAgent, context?: string): MapGraphNode {
+function node(
+  t: Translate,
+  format: Formats,
+  agent: GoalMapAgent,
+  context?: string,
+): MapGraphNode {
   const { id, name, harness, tint, headline, working, planned } = agent;
   return {
     id: `agent:${id}`,
-    title: [name, harness, context].filter(Boolean).join(" · "),
+    title: format.list(
+      [name, harness, context].filter((part): part is string => Boolean(part)),
+      "dot",
+    ),
     mark: <Agent name={name} harness={harness} tint={tint} small />,
     quote: headline,
-    detail: `${String(working)} working · ${String(planned)} planned`,
+    detail: t("web.taskBoard.board.map.doing", { working, planned }),
     badges: agent.badges,
     links: agent.waitingOn.map(({ name, age }, index) => ({
       id: `${String(index)}-${name}`,
-      label: `waiting on ${name}`,
+      label: t("web.taskBoard.board.map.waitingOn", { name: isolate(name) }),
       icon: <Icon icon={ArrowUp} />,
       mark: <Face name={name} size="sm" />,
       detail: age,
     })),
-    children: agent.children.map((child) => node(child)),
-    folded: agent.delegated.map((child) => node(child)),
+    children: agent.children.map((child) => node(t, format, child)),
+    folded: agent.delegated.map((child) => node(t, format, child)),
   };
 }
 
 export function GoalMapView({ map, phone }: { map: GoalMap; phone: boolean }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { goal, pursuer, contributors, unlinked } = map;
   const root = (
     <div className={css.mapRoot}>
@@ -85,31 +100,51 @@ export function GoalMapView({ map, phone }: { map: GoalMap; phone: boolean }) {
   );
   const nodes: MapGraphNode[] = [
     pursuer
-      ? node(pursuer, `working on ${goal.key}`)
+      ? node(
+          t,
+          format,
+          pursuer,
+          t("web.taskBoard.board.map.workingOn", { key: isolate(goal.key) }),
+        )
       : {
           id: "nobody",
-          title: `No agent is working on ${goal.key}`,
+          title: t("web.taskBoard.board.map.nobodyWorking", {
+            key: isolate(goal.key),
+          }),
           muted: true,
         },
-    ...contributors.map((agent) => node(agent, "contributing")),
+    ...contributors.map((agent) =>
+      node(t, format, agent, t("web.taskBoard.board.map.contributing")),
+    ),
   ];
   const footer = unlinked.length
     ? {
         label: pursuer
-          ? `Not linked to ${pursuer.name}'s plan`
-          : "Not linked to a plan",
+          ? t("web.taskBoard.board.map.notLinkedTo", {
+              name: isolate(pursuer.name),
+            })
+          : t("web.taskBoard.board.map.notLinked"),
         items: unlinked.map(
           ({ key, title, agent, harness, sponsor, status }) => ({
             id: key,
             keyLabel: key,
             title,
-            detail: [
-              harness ? `${agent} · ${harness}` : agent,
-              sponsor && `for ${sponsor}`,
-              status,
-            ]
-              .filter(Boolean)
-              .join(" · "),
+            detail: format.list(
+              [
+                harness
+                  ? t("web.taskBoard.board.map.agentHarness", {
+                      agent,
+                      harness,
+                    })
+                  : agent,
+                sponsor &&
+                  t("web.taskBoard.board.map.forSponsor", {
+                    name: isolate(sponsor),
+                  }),
+                status,
+              ].filter((part): part is string => Boolean(part)),
+              "dot",
+            ),
           }),
         ),
       }
@@ -118,14 +153,18 @@ export function GoalMapView({ map, phone }: { map: GoalMap; phone: boolean }) {
   return (
     <MapGraph
       levels="tree"
-      name={`${goal.key} map`}
+      name={t("web.taskBoard.board.map.name", { key: isolate(goal.key) })}
       variant={phone ? "outline" : "graph"}
       root={root}
       nodes={nodes}
       footer={footer}
       labels={{
-        treeCaption: "Each agent and who it waits on",
-        treeColumns: { name: "Agent", detail: "Doing", links: "Waiting" },
+        treeCaption: t("web.taskBoard.board.map.treeCaption"),
+        treeColumns: {
+          name: t("web.taskBoard.board.map.colName"),
+          detail: t("web.taskBoard.board.map.colDetail"),
+          links: t("web.taskBoard.board.map.colLinks"),
+        },
       }}
     />
   );

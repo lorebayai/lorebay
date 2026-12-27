@@ -50,15 +50,21 @@ import {
   dropResume,
   freshSignInUrl,
   pruneResumes,
+  readResume,
   saveResume,
   stripResumeParam,
 } from "../../shell/resume";
 import {
   clearRoleResumes,
+  isRoleResumeEntry,
   previewSignature,
-  readRoleResume,
   type RoleResumeEntry,
 } from "./role-resume";
+import {
+  clearRemovalResumes,
+  isRemovalResumeEntry,
+  type RemovalResumeEntry,
+} from "./removal-resume";
 import {
   removalImpactFromPreview,
   removalPreviewSignature,
@@ -71,6 +77,16 @@ function resumeRefusalText({ refusal, ...message }: MemberRefusal) {
 
 function isCoreRole(id: string): id is CoreOrgRole {
   return id === "admin" || id === "member";
+}
+
+function isMemberResumeEntry(
+  raw: unknown,
+  expectedKey: string,
+): raw is RoleResumeEntry | RemovalResumeEntry {
+  return (
+    isRoleResumeEntry(raw, expectedKey) ||
+    isRemovalResumeEntry(raw, expectedKey)
+  );
 }
 
 let pendingMemberFocus: MemberTarget | undefined;
@@ -715,13 +731,347 @@ export function MembersClient({
     });
   }
 
+  function removalRefusal(
+    result: Extract<RoleActionResult<unknown>, { ok: false }>,
+    sent?: boolean,
+  ): MemberRefusal {
+    if (result.code === "viewer.changed") {
+      return {
+        refusal: "",
+        messageKey: sent
+          ? "web.people.removal.resumeCheckMember"
+          : "web.people.removal.resumeAccountChanged",
+      };
+    }
+    if (result.code === "session.fresh_sign_in_required") {
+      return {
+        refusal: "",
+        messageKey: "web.people.removal.resumeFreshSignInFailed",
+      };
+    }
+    if (result.code === "not_found.generic") return noLongerInOrg();
+    if (result.code === "person.membership_changed") {
+      return {
+        refusal: result.detail ?? "",
+        messageKey:
+          result.detail === undefined
+            ? "web.people.removal.resumeUnavailable"
+            : undefined,
+      };
+    }
+    return {
+      refusal: result.detail ?? "",
+      messageKey:
+        result.messageKey ??
+        (result.detail === undefined
+          ? "web.people.membersClient.removalFailed"
+          : undefined),
+    };
+  }
+
+  async function adaptRemovalConfirm(target: MemberTarget) {
+    const receipt = await confirmRemoval(target);
+    return "refusal" in receipt || "impact" in receipt ? receipt : {};
+  }
+
+  async function runRemovalResume(entry: RemovalResumeEntry) {
+    const finishWithNotice = (text: Parameters<typeof t>[0]) => {
+      dropResume(entry.key);
+      stripResumeParam();
+      setResumeNotice(text);
+    };
+    const intent = { kind: "removal" as const };
+    if (entry.viewerId !== accountId) {
+      finishWithNotice(
+        entry.sent
+          ? "web.people.removal.resumeCheckMember"
+          : "web.people.removal.resumeAccountChanged",
+      );
+      return;
+    }
+    if (entry.namespaceId !== namespace.id) {
+      finishWithNotice(
+        entry.sent
+          ? "web.people.removal.resumeCheckMember"
+          : "web.people.removal.resumeUnavailable",
+      );
+      return;
+    }
+    if (
+      !selectedMember ||
+      selectedMember.id !== entry.personId ||
+      selectedMember.added_at !== entry.addedAt
+    ) {
+      finishWithNotice(
+        entry.sent
+          ? "web.people.removal.resumeCheckMember"
+          : "web.people.removal.resumeUnavailable",
+      );
+      return;
+    }
+    if (selectedMember.removed_at) {
+      if (entry.sent) {
+        dropResume(entry.key);
+        stripResumeParam();
+        setResumed({
+          id: `done:${entry.key}`,
+          personId: selectedMember.id,
+          operation: { kind: "done", intent },
+        });
+      } else {
+        finishWithNotice("web.people.removal.resumeUnavailable");
+      }
+      return;
+    }
+    if (!canManage && selectedMember.id !== viewerId) {
+      finishWithNotice(
+        entry.sent
+          ? "web.people.removal.resumeCheckMember"
+          : "web.people.removal.resumeUnavailable",
+      );
+      return;
+    }
+    const target: MemberTarget = {
+      namespaceId: namespace.id,
+      personId: selectedMember.id,
+    };
+    resumeAttempt.current += 1;
+    const attempt = String(resumeAttempt.current);
+    setResumed({
+      id: `loading:${entry.key}:${attempt}`,
+      personId: target.personId,
+      operation: { kind: "loading", intent },
+    });
+    const expireRemovalResume = (
+      key: string,
+      personId: string,
+      sent?: boolean,
+    ) => {
+      removeKey.current = undefined;
+      stripResumeParam();
+      setResumed({
+        id: `expired:${key}`,
+        personId,
+        operation: {
+          kind: "outcome",
+          intent,
+          outcome: {
+            kind: "refused",
+            messageKey: sent
+              ? "web.people.removal.resumeCheckMember"
+              : "web.people.removal.resumeUnavailable",
+          },
+        },
+      });
+    };
+    const retryPreview = () => {
+      const latest = readResume(entry.key, isRemovalResumeEntry);
+      if (!latest) {
+        expireRemovalResume(entry.key, target.personId, entry.sent);
+        return;
+      }
+      const url = new URL(window.location.href);
+      url.searchParams.set("resume", latest.key);
+      url.searchParams.set("person", latest.personId);
+      window.location.assign(url.href);
+    };
+    let previewResult: Awaited<ReturnType<typeof removePersonAction>>;
+    try {
+      previewResult = await removePersonAction({
+        namespace: namespace.id,
+        viewerId: accountId,
+        person: target.personId,
+        idempotencyKey: newIdempotencyKey(),
+      }).catch(waitForRoleRedirect);
+    } catch {
+      previewResult = undefined;
+    }
+    if (
+      !previewResult ||
+      (!previewResult.ok && previewResult.code === "unavailable")
+    ) {
+      setResumed({
+        id: `preview-failed:${entry.key}:${attempt}`,
+        personId: target.personId,
+        operation: {
+          kind: "outcome",
+          intent,
+          outcome: {
+            kind: "failed",
+            messageKey:
+              "web.people.personRecordView.couldntCheckWhatThisRemoval",
+          },
+          retry: retryPreview,
+        },
+      });
+      return;
+    }
+    if (!previewResult.ok || previewResult.value.kind !== "preview") {
+      dropResume(entry.key);
+      stripResumeParam();
+      setResumed({
+        id: `preview-refused:${entry.key}`,
+        personId: target.personId,
+        operation: {
+          kind: "outcome",
+          intent,
+          outcome: {
+            kind: "refused",
+            ...(!previewResult.ok
+              ? resumeRefusalText(removalRefusal(previewResult, entry.sent))
+              : { messageKey: "web.people.removal.resumeUnavailable" }),
+          },
+        },
+      });
+      return;
+    }
+    const freshPreview = previewResult.value;
+    const impact = removalImpactFromPreview(freshPreview, selectedMember);
+    const nextSignature = removalPreviewSignature(freshPreview);
+    const confirm = () => adaptRemovalConfirm(target);
+    if (nextSignature !== entry.signature) {
+      removalPreview.current = {
+        personId: target.personId,
+        signature: nextSignature,
+      };
+      removeKey.current = undefined;
+      dropResume(entry.key);
+      stripResumeParam();
+      setResumed({
+        id: `review:${entry.key}`,
+        personId: target.personId,
+        operation: {
+          kind: "removal",
+          intent,
+          impact,
+          previewChanged: true,
+          outcome: impact.refusal
+            ? { kind: "refused", message: impact.refusal }
+            : undefined,
+          confirm,
+        },
+      });
+      return;
+    }
+    const latest = readResume(entry.key, isRemovalResumeEntry);
+    if (!latest) {
+      expireRemovalResume(entry.key, target.personId, entry.sent);
+      return;
+    }
+    removeKey.current = { personId: latest.personId, key: latest.key };
+    removalPreview.current = {
+      personId: target.personId,
+      signature: latest.signature,
+    };
+    setResumed({
+      id: `saving:${latest.key}:${attempt}`,
+      personId: target.personId,
+      operation: {
+        kind: "removal",
+        intent,
+        impact,
+        outcome: { kind: "pending" },
+        confirm,
+      },
+    });
+    const sentEntry: RemovalResumeEntry = { ...latest, sent: true };
+    saveResume(sentEntry);
+    const self = target.personId === viewerId;
+    const restore = self ? leaveFrame() : undefined;
+    let result: Awaited<ReturnType<typeof removePersonAction>>;
+    try {
+      result = await removePersonAction({
+        namespace: namespace.id,
+        viewerId: accountId,
+        person: target.personId,
+        confirm: true,
+        addedAt: latest.addedAt,
+        idempotencyKey: latest.key,
+      }).catch(waitForRoleRedirect);
+    } catch {
+      result = undefined;
+    }
+    if (!result || (!result.ok && result.code === "unavailable")) {
+      restore?.();
+      setResumed({
+        id: `unknown:${latest.key}:${attempt}`,
+        personId: target.personId,
+        operation: {
+          kind: "removal",
+          intent,
+          impact,
+          outcome: {
+            kind: "unknown",
+            messageKey: "web.people.removal.resumeNoAnswer",
+          },
+          confirm,
+        },
+      });
+      return;
+    }
+    dropResume(entry.key);
+    stripResumeParam();
+    if (!result.ok) {
+      restore?.();
+      removeKey.current = undefined;
+      if (result.code === "person.membership_changed") {
+        removalPreview.current = undefined;
+        router.refresh();
+        setResumed({
+          id: `membership-changed:${entry.key}`,
+          personId: target.personId,
+          operation: {
+            kind: "outcome",
+            intent,
+            outcome: {
+              kind: "refused",
+              ...resumeRefusalText(removalRefusal(result, true)),
+            },
+          },
+        });
+        return;
+      }
+      setResumed({
+        id: `refused:${entry.key}`,
+        personId: target.personId,
+        operation: {
+          kind: "removal",
+          intent,
+          impact,
+          outcome: {
+            kind: "refused",
+            ...resumeRefusalText(removalRefusal(result, true)),
+          },
+          confirm,
+        },
+      });
+      return;
+    }
+    removeKey.current = undefined;
+    removalPreview.current = undefined;
+    if (result.value.kind === "left") {
+      window.location.replace(result.value.href);
+      return;
+    }
+    router.refresh();
+    setResumed({
+      id: `done:${entry.key}`,
+      personId: target.personId,
+      operation: { kind: "done", intent },
+    });
+  }
+
   const runResume = useEffectEvent(() => {
     pruneResumes();
     const key = new URL(window.location.href).searchParams.get("resume");
     if (key === null) return;
-    const entry = readRoleResume(key);
+    const entry = readResume(key, isMemberResumeEntry);
     if (!entry) {
       stripResumeParam();
+      return;
+    }
+    if (entry.action === "removePerson") {
+      void runRemovalResume(entry);
       return;
     }
     const finishWithNotice = (text: Parameters<typeof t>[0]) => {
@@ -829,8 +1179,11 @@ export function MembersClient({
   }, []);
 
   async function previewRemoval(target: MemberTarget): Promise<RemovalImpact> {
+    clearRemovalResumes(accountId, namespace.id);
+    setResumeNotice(undefined);
     const result = await removePersonAction({
       namespace: target.namespaceId,
+      viewerId: accountId,
       person: target.personId,
       idempotencyKey: newIdempotencyKey(),
     }).catch(waitForRoleRedirect);
@@ -873,6 +1226,7 @@ export function MembersClient({
     try {
       previewResult = await removePersonAction({
         namespace: target.namespaceId,
+        viewerId: accountId,
         person: target.personId,
         idempotencyKey: newIdempotencyKey(),
       });
@@ -931,31 +1285,75 @@ export function MembersClient({
         ? removeKey.current.key
         : newIdempotencyKey();
     removeKey.current = { personId: target.personId, key: idempotencyKey };
+    const addedAt =
+      selectedMember?.id === target.personId
+        ? selectedMember.added_at
+        : undefined;
     const self = target.personId === viewerId;
     const restore = self ? leaveFrame() : undefined;
     try {
       const result = await removePersonAction({
         namespace: target.namespaceId,
+        viewerId: accountId,
         person: target.personId,
         confirm: true,
+        ...(addedAt !== undefined && { addedAt }),
         idempotencyKey,
       });
       if (result && !result.ok) {
         restore?.();
+        if (result.code === "session.fresh_sign_in_required" && result.held) {
+          clearRemovalResumes(accountId, namespace.id);
+          let saved = false;
+          if (addedAt) {
+            const resumeEntry: RemovalResumeEntry = {
+              action: "removePerson",
+              key: result.held.key,
+              viewerId: result.held.person,
+              namespaceId: namespace.id,
+              personId: target.personId,
+              addedAt,
+              signature: nextSignature,
+              made: Date.now(),
+            };
+            saved = saveResume(resumeEntry);
+          }
+          window.location.assign(
+            freshSignInUrl(
+              webBase,
+              saved ? { resumeKey: result.held.key } : undefined,
+            ),
+          );
+          return await new Promise<MemberWrite>(() => {});
+        }
         if (result.code === "unavailable") throw new Error("unavailable");
         removeKey.current = undefined;
-        if (result.code === "not_found.generic") return noLongerInOrg();
-        return {
-          refusal: result.detail ?? "",
-          messageKey:
-            result.messageKey ??
-            (result.detail === undefined
-              ? "web.people.membersClient.removalFailed"
-              : undefined),
-        };
+        if (result.code === "person.membership_changed") {
+          removalPreview.current = undefined;
+          const refusal = removalRefusal(result);
+          router.refresh();
+          setResumed({
+            id: `membership-changed:${idempotencyKey}`,
+            personId: target.personId,
+            operation: {
+              kind: "outcome",
+              intent: { kind: "removal" },
+              outcome: {
+                kind: "refused",
+                ...resumeRefusalText(refusal),
+              },
+            },
+          });
+          return refusal;
+        }
+        return removalRefusal(result);
       }
       removeKey.current = undefined;
       removalPreview.current = undefined;
+      if (result?.ok && result.value.kind === "left") {
+        window.location.replace(result.value.href);
+        return await new Promise<MemberWrite>(() => {});
+      }
       router.refresh();
       return { outcome: "done" };
     } catch (error) {

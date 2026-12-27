@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import {
   AgentDepartureDialog,
@@ -51,14 +52,15 @@ import {
   uniqueAgentRows,
   type AgentRosterPage,
 } from "../roster-page";
+import { useBlockedTaskLabel } from "../my-agents/agent-status-task";
 import {
   agentRegistryStatus,
   matchingRegistryAgents,
-  registryAge,
+  registryAgeMinutes,
   registryChoices,
   registryCounts,
   registryDate,
-  registryLastSeen,
+  registryLastSeenInfo,
   registryStatus,
   withRegistryDisconnection,
   type RegistryAgentRecord,
@@ -145,9 +147,6 @@ type LocalDisconnection = {
   disconnected: RegistryDisconnection;
 };
 
-const number = new Intl.NumberFormat("en-US");
-const counted = (count: number, one: string, many = `${one}s`) =>
-  `${number.format(count)}\u00a0${count === 1 ? one : many}`;
 const harness = ({ vendor }: RegistryAgentRecord) => vendor.code ?? vendor.name;
 const sharesName = (
   agent: RegistryAgentRecord,
@@ -157,8 +156,6 @@ const sharesName = (
     ({ id, name }) =>
       id !== agent.id && name.toLowerCase() === agent.name.toLowerCase(),
   );
-const displayName = (agent: RegistryAgentRecord, shared: boolean) =>
-  shared ? `${agent.sponsor.name}’s ${agent.name}` : agent.name;
 const targets = (agents: readonly RegistryAgentRecord[]) =>
   agents.map(({ id, sponsor }) => ({ id, sponsorId: sponsor.id }));
 
@@ -202,14 +199,26 @@ function RegistrySummary({
   statuses = [],
   disconnected,
 }: RegistryCounts & { total: number }) {
-  const agents = counted(total, "agent");
+  const t = useTranslations();
+  const format = useFormats();
   const states = [
-    ...statuses.map(
-      ({ label, count }) =>
-        `${number.format(count)}\u00a0${label.charAt(0).toLowerCase()}${label.slice(1)}`,
-    ),
+    ...statuses.map(({ count, status, who }) => {
+      const stateLabel = t("web.agents.registry.statusSummaryLabel", {
+        status,
+        hasWho: who ? "yes" : "no",
+        who: who ?? "",
+      });
+      return t("web.agents.registry.statusSummary", {
+        count: format.number(count),
+        label: stateLabel,
+      });
+    }),
     ...(disconnected
-      ? [`${number.format(disconnected)}\u00a0disconnected in the last 30 days`]
+      ? [
+          t("web.agents.registry.disconnectedLast30Days", {
+            count: disconnected,
+          }),
+        ]
       : []),
   ];
   return (
@@ -218,10 +227,16 @@ function RegistrySummary({
         <Separated
           items={[
             sponsors
-              ? `${agents} run by ${counted(sponsors, "person", "people")}`
-              : agents,
-            ...vendors.map(
-              ({ label, count }) => `${label}\u00a0${number.format(count)}`,
+              ? t("web.agents.registry.agentsRunByPeople", {
+                  agents: total,
+                  sponsors,
+                })
+              : t("web.agents.registry.agentCount", { count: total }),
+            ...vendors.map(({ label, count }) =>
+              t("web.agents.registry.vendorCount", {
+                label,
+                count: format.number(count),
+              }),
             ),
           ]}
         />
@@ -234,16 +249,6 @@ function RegistrySummary({
     </div>
   );
 }
-
-const sponsorList = new Intl.ListFormat("en", { type: "conjunction" });
-
-const menus = [
-  { id: "sponsor", label: "Sponsor", any: "Anyone", search: "Find a sponsor" },
-  { id: "vendor", label: "Vendor", any: "Any", search: undefined },
-  { id: "space", label: "Space", any: "Any", search: "Find a space" },
-  { id: "status", label: "Status", any: "Any", search: undefined },
-  { id: "connection", label: "Connection", any: "Any", search: undefined },
-] as const;
 
 function RegistryFiltersBar({
   options,
@@ -266,7 +271,40 @@ function RegistryFiltersBar({
   filterButton: RefObject<HTMLButtonElement | null>;
   activeFilterCount: number;
 }) {
+  const t = useTranslations();
   const [open, setOpen] = useState(false);
+  const menus = [
+    {
+      id: "sponsor",
+      label: t("web.agents.registry.filterSponsor"),
+      any: t("web.agents.registry.filterSponsorAny"),
+      search: t("web.agents.registry.filterSponsorSearch"),
+    },
+    {
+      id: "vendor",
+      label: t("web.agents.registry.filterVendor"),
+      any: t("web.agents.registry.filterVendorAny"),
+      search: undefined,
+    },
+    {
+      id: "space",
+      label: t("web.agents.registry.filterSpace"),
+      any: t("web.agents.registry.filterSpaceAny"),
+      search: t("web.agents.registry.filterSpaceSearch"),
+    },
+    {
+      id: "status",
+      label: t("web.agents.registry.filterStatus"),
+      any: t("web.agents.registry.filterStatusAny"),
+      search: undefined,
+    },
+    {
+      id: "connection",
+      label: t("web.agents.registry.filterConnection"),
+      any: t("web.agents.registry.filterConnectionAny"),
+      search: undefined,
+    },
+  ] as const;
   function filterFields(inSheet: boolean) {
     return (
       <>
@@ -274,8 +312,8 @@ function RegistryFiltersBar({
           data-section-search=""
           inputRef={searchRef}
           className={inSheet ? styles.sheetField : styles.search}
-          label="Search agents"
-          placeholder="Search agents"
+          label={t("web.agents.registry.searchAgents")}
+          placeholder={t("web.agents.registry.searchAgents")}
           value={query}
           onValueChange={onQuery}
         />
@@ -296,7 +334,13 @@ function RegistryFiltersBar({
                 choices={
                   listed.some((choice) => choice.value === value)
                     ? listed
-                    : [...listed, { value, label: "Current filter" }]
+                    : [
+                        ...listed,
+                        {
+                          value,
+                          label: t("web.agents.registry.currentFilter"),
+                        },
+                      ]
                 }
                 onChange={(next) => {
                   onChange({ ...filters, [id]: next || undefined });
@@ -310,7 +354,11 @@ function RegistryFiltersBar({
   }
   if (phone) {
     return (
-      <div className={styles.filters} role="group" aria-label="Agent filters">
+      <div
+        className={styles.filters}
+        role="group"
+        aria-label={t("web.agents.registry.agentFilters")}
+      >
         <Button
           ref={filterButton}
           className={styles.filterButton}
@@ -322,17 +370,21 @@ function RegistryFiltersBar({
           }}
         >
           {activeFilterCount > 0
-            ? `Filters · ${String(activeFilterCount)}`
-            : "Filters"}
+            ? t("web.agents.registry.filtersWithCount", {
+                count: activeFilterCount,
+              })
+            : t("web.agents.registry.filters")}
         </Button>
         <PhoneSheet open={open} onOpenChange={setOpen}>
           <PhoneSheetContent
-            title="Search and filter agents"
+            title={t("web.agents.registry.searchAndFilterAgents")}
             finalFocus={() => filterButton.current}
           >
             <div className={styles.sheetBody}>
               <div className={styles.sheetFields}>{filterFields(true)}</div>
-              <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+              <PhoneSheetAction variant="primary">
+                {t("web.agents.registry.done")}
+              </PhoneSheetAction>
             </div>
           </PhoneSheetContent>
         </PhoneSheet>
@@ -340,7 +392,11 @@ function RegistryFiltersBar({
     );
   }
   return (
-    <div className={styles.filters} role="group" aria-label="Agent filters">
+    <div
+      className={styles.filters}
+      role="group"
+      aria-label={t("web.agents.registry.agentFilters")}
+    >
       {filterFields(false)}
     </div>
   );
@@ -352,6 +408,7 @@ function RegistrySpaces({
   spaces,
   private_spaces,
 }: Pick<RegistryAgentRecord, "spaces" | "private_spaces">) {
+  const t = useTranslations();
   const [all, setAll] = useState(false);
   const rest = spaces.length - shownSpaces;
   const names = (all ? spaces : spaces.slice(0, shownSpaces)).map(
@@ -363,7 +420,11 @@ function RegistrySpaces({
       {private_spaces > 0 && (
         <>
           {names.length > 0 && ", "}
-          <bdi>{`+${number.format(private_spaces)} private`}</bdi>
+          <bdi>
+            {t("web.agents.registry.privateSpacesMore", {
+              count: private_spaces,
+            })}
+          </bdi>
         </>
       )}
       {rest > 0 && (
@@ -376,7 +437,11 @@ function RegistrySpaces({
               setAll(!all);
             }}
           >
-            {all ? "Show less" : `Show ${number.format(rest)} more`}
+            {all
+              ? t("web.agents.registry.showLess")
+              : t("web.agents.registry.showMore", {
+                  count: rest,
+                })}
           </Link>
         </>
       )}
@@ -387,6 +452,7 @@ function RegistrySpaces({
 function RegistryRow({
   agent,
   detail,
+  navigation,
   viewerId,
   asOf,
   id,
@@ -399,6 +465,7 @@ function RegistryRow({
   agent: RegistryAgentRecord;
   called: string;
   detail?: RegistryStatusDetail;
+  navigation: RouteNavigation;
   viewerId: string;
   asOf: number;
   id: string;
@@ -407,16 +474,40 @@ function RegistryRow({
   end?: ReactNode;
   phone: boolean;
 }) {
+  const t = useTranslations();
+  const blocked = useBlockedTaskLabel(detail?.blockingTask, navigation);
+  const format = useFormats();
   const { disconnected, spaces, private_spaces } = agent;
-  const seen = registryLastSeen(agent, asOf);
-  const date = disconnected && registryDate(disconnected.at);
+  const lastSeen = registryLastSeenInfo(agent, asOf);
+  const seen = !lastSeen
+    ? undefined
+    : "yesterday" in lastSeen
+      ? t("web.agents.registry.seen", { yesterday: "yes", time: "" })
+      : t("web.agents.registry.seen", {
+          yesterday: "no",
+          time:
+            "day" in lastSeen
+              ? registryDate(lastSeen.day, format)
+              : format.ago(lastSeen.minutes),
+        });
+  const date = disconnected && registryDate(disconnected.at, format);
   const { object, state } = agentRegistryStatus(agent.status);
   const placed = spaces.length > 0 || private_spaces > 0;
   const since =
-    detail?.since ??
-    (agent.status === "idle"
-      ? registryAge(agent.last_task_at, asOf)
-      : undefined);
+    typeof detail?.since === "string"
+      ? detail.since
+      : typeof detail?.since === "number"
+        ? detail.since === 0
+          ? undefined
+          : format.age(detail.since)
+        : agent.status === "idle"
+          ? (() => {
+              const minutes = registryAgeMinutes(agent.last_task_at, asOf);
+              return minutes === undefined || minutes === 0
+                ? undefined
+                : format.age(minutes);
+            })()
+          : undefined;
   return (
     <RegistryListRow
       role="listitem"
@@ -430,7 +521,9 @@ function RegistryRow({
           ) : (
             <Checkbox
               className={phone ? styles.touchCheckbox : undefined}
-              aria-label={`Select ${called}`}
+              aria-label={t("web.agents.registry.selectAgent", {
+                name: `\u2068${called}\u2069`,
+              })}
               checked={selected}
               onCheckedChange={(checked) => {
                 onSelect(checked === true);
@@ -451,29 +544,34 @@ function RegistryRow({
           <RegistryAgentStatus
             state={registryStatus(agent)}
             status={
-              disconnected ? (
-                <Separated
-                  items={[
-                    disconnected.by === viewerId
-                      ? "disconnected by you"
-                      : disconnected.reason,
-                    ...(date ? [date] : []),
-                  ]}
-                />
-              ) : agent.status === "idle" && !placed ? (
-                "Idle\u00a0· no space yet"
-              ) : (
-                <StatusLabel
-                  object={object}
-                  state={state}
-                  who={detail?.who}
-                  since={since === "now" ? undefined : since}
-                />
-              )
+              disconnected
+                ? t("web.agents.registry.disconnected", {
+                    actor:
+                      disconnected.by === viewerId
+                        ? "you"
+                        : disconnected.actor.kind,
+                    name:
+                      disconnected.actor.kind === "person"
+                        ? `\u2068${disconnected.actor.name}\u2069`
+                        : "",
+                    brand: t("brand"),
+                    hasDate: date ? "yes" : "no",
+                    date: date ?? "",
+                  })
+                : agent.status === "idle" && !placed
+                  ? t("web.agents.registry.idleNoSpace")
+                  : (blocked ?? (
+                      <StatusLabel
+                        object={object}
+                        state={state}
+                        who={detail?.who}
+                        since={since}
+                      />
+                    ))
             }
           />
         }
-        seen={seen && `seen ${seen}`}
+        seen={seen}
         spaces={
           placed && (
             <RegistrySpaces spaces={spaces} private_spaces={private_spaces} />
@@ -505,10 +603,13 @@ function SummaryLoading() {
 }
 
 function RowsLoading({ selectable }: { selectable: boolean }) {
+  const t = useTranslations();
   return (
     <div role="status">
       <Delayed>
-        <VisuallyHidden>Loading agents…</VisuallyHidden>
+        <VisuallyHidden>
+          {t("web.agents.registry.loadingAgents")}
+        </VisuallyHidden>
         <RegistryList>
           {[1, 2, 3].map((row) => (
             <RegistryListRow
@@ -540,6 +641,7 @@ function PastRequestsMore({
   continuation: AgentRosterPage["continuation"];
   empty: boolean;
 }) {
+  const t = useTranslations();
   const ended = continuation.kind === "end";
   const [grew, setGrew] = useState(!ended);
   if (!ended && !grew) setGrew(true);
@@ -550,9 +652,9 @@ function PastRequestsMore({
       onLoad={() => {
         if (!ended) continuation.onLoadMore();
       }}
-      label="Load more requests"
-      loadingLabel="Loading more requests"
-      failedLabel="Couldn’t load more requests."
+      label={t("web.agents.registry.loadMoreRequests")}
+      loadingLabel={t("web.agents.registry.loadingMoreRequests")}
+      failedLabel={t("web.agents.registry.loadMoreRequestsFailed")}
     />
   );
 }
@@ -579,6 +681,7 @@ function RegistryScope({
   bringInHref,
   agentRegistryRowEnd,
 }: AgentsRegistryViewProps) {
+  const t = useTranslations();
   const format = useFormats();
   const base = useContext(FrameWebBase);
   const rowId = useId();
@@ -611,7 +714,7 @@ function RegistryScope({
   const agents = (page ? uniqueAgentRows(result.items) : result.items).map(
     withReceipt,
   );
-  const options = page?.choices ?? registryChoices(agents, format.compare);
+  const options = page?.choices ?? registryChoices(agents, format.compare, t);
   const shown = availability === "ready" || availability === "stale";
   const rawFilters = suppliedFilters ?? defaultFilters;
   const listedFilter = (id: keyof RegistryFilters) =>
@@ -754,14 +857,20 @@ function RegistryScope({
         kind: unanswered ? "failed" : "refused",
         message: [
           ...(gone.size
-            ? [`${counted(gone.size, "agent")} disconnected.`]
+            ? [
+                t("web.agents.registry.agentsDisconnectedSentence", {
+                  count: gone.size,
+                }),
+              ]
             : []),
           ...refusals,
           ...(unanswered
             ? [
                 unanswered === ready.agents.length
-                  ? "No answer came back. Try again."
-                  : `No answer came back for ${counted(unanswered, "agent")}. Try again.`,
+                  ? t("web.agents.registry.noAnswer")
+                  : t("web.agents.registry.noAnswerFor", {
+                      count: unanswered,
+                    }),
               ]
             : []),
         ].join(" "),
@@ -775,30 +884,32 @@ function RegistryScope({
       selectedCount={selected.length}
       labels={{
         cleared: disconnected
-          ? `${counted(disconnected, "agent")} disconnected`
-          : "Selection cleared",
+          ? t("web.agents.registry.agentsDisconnected", {
+              count: disconnected,
+            })
+          : t("web.agents.registry.selectionCleared"),
       }}
       outcome={
         currentReview?.kind === "failed"
           ? {
               kind: "failed",
-              message: "Couldn’t check what disconnecting changes. Try again.",
+              message: t("web.agents.registry.previewFailed"),
             }
           : undefined
       }
       actions={
         <>
           <BulkAction variant="ghost" onClick={clearPicks}>
-            Cancel
+            {t("web.agents.registry.cancel")}
           </BulkAction>
           <BulkAction
             ref={trigger}
             disabled={stale}
             loading={currentReview?.kind === "pending"}
-            loadingLabel="Checking…"
+            loadingLabel={t("web.agents.registry.checking")}
             onClick={() => void preview()}
           >
-            Disconnect
+            {t("web.agents.registry.disconnect")}
           </BulkAction>
         </>
       }
@@ -806,17 +917,22 @@ function RegistryScope({
   ) : null;
 
   return (
-    <section className={styles.stage} aria-label="Agents">
+    <section
+      className={styles.stage}
+      aria-label={t("web.agents.registry.sectionTitle")}
+    >
       {agentRegistryTop}
       {stale ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
       {noAgents ? (
         <PageListState
-          title="No agents yet"
-          line={`Agents your team brings into ${namespace.name} show up here.`}
+          title={t("web.agents.registry.noAgentsYet")}
+          line={t("web.agents.registry.noAgentsYetLine", {
+            namespace: `\u2068${namespace.name}\u2069`,
+          })}
           action={
             bringInHref && !stale
               ? {
-                  label: "Bring an agent in",
+                  label: t("web.agents.registry.bringAnAgentIn"),
                   onClick: () => {
                     navigation.onNavigate?.(bringInHref);
                   },
@@ -854,10 +970,10 @@ function RegistryScope({
             ) : availability === "failed" ? (
               <PageListState
                 pose="error"
-                title="Agents couldn’t load"
-                line="Try again to see the org’s agents."
+                title={t("web.agents.registry.loadFailedTitle")}
+                line={t("web.agents.registry.loadFailedLine")}
                 action={{
-                  label: "Try again",
+                  label: t("web.agents.registry.tryAgain"),
                   onClick: () => {
                     focusFilters();
                     if (onRetry) onRetry();
@@ -872,8 +988,16 @@ function RegistryScope({
                     key={agent.id}
                     id={`${rowId}${agent.id}`}
                     agent={agent}
-                    called={displayName(agent, shared.has(agent.id))}
+                    called={
+                      shared.has(agent.id)
+                        ? t("web.agents.registry.sponsorsAgent", {
+                            sponsor: `\u2068${agent.sponsor.name}\u2069`,
+                            agent: `\u2068${agent.name}\u2069`,
+                          })
+                        : agent.name
+                    }
                     detail={statusDetails?.[agent.id]}
+                    navigation={navigation}
                     viewerId={viewerId}
                     asOf={asOf}
                     selected={selected.some(({ id }) => id === agent.id)}
@@ -896,11 +1020,11 @@ function RegistryScope({
               </RegistryList>
             ) : page && page.continuation.kind !== "end" ? (
               <p className={styles.empty} role="status">
-                None so far.
+                {t("web.agents.registry.noneSoFar")}
               </p>
             ) : (
               <NoListMatches
-                message="No match"
+                message={t("web.agents.registry.noMatch")}
                 onClear={() => {
                   focusFilters();
                   changeQuery("");
@@ -928,9 +1052,9 @@ function RegistryScope({
             pastRequestsContinuation.kind !== "end")) && (
           <section
             className={styles.history}
-            aria-label="Past requests and OKs"
+            aria-label={t("web.agents.registry.pastRequestsAndOks")}
           >
-            <h2>Past requests and OKs</h2>
+            <h2>{t("web.agents.registry.pastRequestsAndOks")}</h2>
             {past && past.length > 0 && (
               <ul>
                 {past.map(({ id, title, decision, href, spaceId }) => {
@@ -999,13 +1123,18 @@ function RegistryScope({
             })),
             access: currentReview.effects.access,
             stays: currentReview.effects.stays ?? [
-              `Every shared record they wrote, marked with the agent and ${sponsorList.format(
-                Array.from(
-                  new Set(
-                    currentReview.agents.map(({ sponsor }) => sponsor.name),
+              t("web.agents.registry.sharedRecordsStays", {
+                sponsors: format.list(
+                  Array.from(
+                    new Set(
+                      currentReview.agents.map(
+                        ({ sponsor }) => `\u2068${sponsor.name}\u2069`,
+                      ),
+                    ),
                   ),
+                  "and",
                 ),
-              )}.`,
+              }),
             ],
             stopPrompt: currentReview.effects.stopPrompt,
           }}

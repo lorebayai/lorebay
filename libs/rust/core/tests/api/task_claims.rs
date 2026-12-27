@@ -683,6 +683,8 @@ async fn lease_lifecycle(
         failed.failure,
         Some(TaskFailure {
             reason: "Ended without a result: nothing recorded for 30 s".to_owned(),
+            reason_code: Some("work_end.nothing_recorded".into()),
+            reason_values: Some(serde_json::json!({"count":30,"unit":"s"})),
             source: TaskFailureSource::Rule,
             tried: None,
             needs: None,
@@ -2255,4 +2257,47 @@ async fn record_while_held(
     };
     held.rollback().await.unwrap();
     assert!(!waited, "the call waited for a held row");
+}
+
+#[tokio::test]
+async fn lapsed_task_returns_catalog_reason_and_duration_values() {
+    with_postgres(async |fixture| assert_lapse_reason_values(fixture).await.unwrap()).await;
+    super::helpers::with_sqlite(async |fixture, _| {
+        assert_lapse_reason_values(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn assert_lapse_reason_values(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    let task = new_task(&state, &fixture.agent, "Close the books").await;
+    let timers = &state.settings().core.tasks;
+    clock.advance(timers.claim_lease.as_secs() + timers.lapse.as_secs() + 1);
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |write| lorebay_core::change_lapsed_claims(write, after).await)
+        .await?
+    {
+        after = Some(next);
+    }
+    let task = read_at(&state, &fixture.person, &task).await;
+    assert_eq!(task.state, TaskState::Failed);
+    assert_eq!(
+        task.state_reason.as_deref(),
+        Some("Ended without a result: nothing recorded for 24 h")
+    );
+    assert_eq!(
+        task.state_reason_code.as_deref(),
+        Some("work_end.nothing_recorded")
+    );
+    assert_eq!(
+        task.state_reason_values,
+        Some(serde_json::json!({"count":24,"unit":"h"}))
+    );
+    Ok(())
 }

@@ -36,7 +36,7 @@ use crate::FactName;
 use crate::STALE_PLAN_RERUNS;
 use crate::TenantSlug;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
-use crate::domain::agent_departure_notice::take_departure;
+use crate::domain::agent_departure_notice::read_departure_notice;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::created_join_waiting;
 use crate::domain::live_database_now;
@@ -45,9 +45,7 @@ use crate::domain::validate_agent_session_key;
 use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
-use crate::repository::{
-    AgentArrivalRepository, AgentDepartureNoticeRepository, PersonRequestRepository, TaskRepository,
-};
+use crate::repository::{AgentArrivalRepository, PersonRequestRepository, TaskRepository};
 use crate::{RequestKinds, ServerWords};
 
 use crate::{
@@ -488,7 +486,7 @@ pub struct DecisionPages {
     /// The Inbox, with the request open.
     #[builder(default = true)]
     pub inbox: bool,
-    /// The step-up page for Rule changes.
+    /// The step-up page for decisions that need fresh proof.
     #[builder(default = false)]
     pub step_up: bool,
 }
@@ -1266,7 +1264,7 @@ impl LibraryState {
                     | Err(ReadFailure::Operation(_))
                     | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
             )
-            && let Some(notice) = self.take_agent_departure(caller).await?
+            && let Some(notice) = read_departure_notice(self, caller).await?
         {
             return Err(notice.into_refusal().into());
         }
@@ -1294,44 +1292,6 @@ impl LibraryState {
                 result
             }
             Ok(()) => result,
-        }
-    }
-
-    pub(crate) async fn take_agent_departure(
-        &self,
-        caller: &Caller,
-    ) -> InterfaceResult<Option<crate::ConsumedDeparture>> {
-        let agent = require_stored_id(caller.agent()?)?;
-        let tenant = require_stored_id(&caller.tenant_id)?;
-        let exists = self
-            .run_server_read(async |handle| {
-                AgentDepartureNoticeRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_agent(agent, tenant)
-                    .await
-                    .map_err(anyhow::Error::from)
-            })
-            .await?
-            .is_some();
-        if !exists {
-            return Ok(None);
-        }
-        let transaction = self.database.begin_write().await?;
-        let result = take_departure(&transaction, caller).await;
-        match result {
-            Ok(Some(notice)) => {
-                self.database.commit_write(transaction, &[]).await?;
-                Ok(Some(notice))
-            }
-            Ok(None) => {
-                self.database.abandon_write(transaction).await?;
-                Ok(None)
-            }
-            Err(error) => {
-                self.database.abandon_write(transaction).await?;
-                Err(error)
-            }
         }
     }
 
@@ -2280,6 +2240,18 @@ impl<'a> Write<'a> {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
         }
         Ok(allowed)
+    }
+
+    /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
+    pub async fn removal_needs_fresh_sign_in(
+        &self,
+        caller: &Caller,
+        person_id: &str,
+    ) -> InterfaceResult<bool> {
+        self.state
+            .caller_policy()
+            .removal_needs_fresh_sign_in(self.transaction(), caller, person_id)
+            .await
     }
 
     fn take_tenant_deletion_approval(
@@ -3360,6 +3332,7 @@ pub enum WriteOperation {
     DeleteAgentFile,
     DeleteCliSignIn,
     DeleteComment,
+    DeleteExpiredAccountLinks,
     DeleteExpiredAuthorizationCodes,
     DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,

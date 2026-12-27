@@ -1,5 +1,8 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
+import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   useEffect,
   useEffectEvent,
@@ -20,7 +23,7 @@ import {
   type TaskResultVersion,
   type VerifiedItemResponse,
 } from "../../api/tasks";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import type { Ask } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type {
@@ -34,6 +37,7 @@ import {
   answerTaskRequestAction,
   cancelTaskAction,
   decideTaskApprovalAction,
+  fileTaskAction,
 } from "../actions/task";
 import type { InitialHold } from "./task-projection";
 import { networkResult } from "./network-result";
@@ -51,6 +55,7 @@ async function readPage<Page extends z.ZodType>(
   record: "task-outline" | "task-results",
   schema: Page,
   cursor: string | undefined,
+  errorMessage: string,
 ): Promise<z.output<Page>> {
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/${record}`);
   url.search = new URLSearchParams({
@@ -58,7 +63,7 @@ async function readPage<Page extends z.ZodType>(
     ...(cursor && { cursor }),
   }).toString();
   const response = await fetch(url, { cache: "no-store" });
-  if (!response.ok) throw new Error("Couldn’t read the task’s record.");
+  if (!response.ok) throw new Error(errorMessage);
   return schema.parse(await response.json());
 }
 
@@ -102,6 +107,7 @@ export function useTaskOutline(
   task: TaskDetail,
   setChapter: Dispatch<SetStateAction<number | undefined>>,
 ) {
+  const t = useTranslations();
   const first = task.outline ?? { items: [], next_cursor: null };
   const [stored, setRead] = useState<OutlineRead>({
     first,
@@ -131,6 +137,7 @@ export function useTaskOutline(
           "task-outline",
           taskOutlinePage,
           cursor,
+          t("web.tasks.taskPage.readRecordFailed"),
         );
         added = withCheckpoints(read.rows, page.items).slice(read.rows.length);
         cursor = page.next_cursor;
@@ -155,7 +162,10 @@ export function useTaskOutline(
     total: task.checkpoint_count,
     hasMore: read.cursor !== null,
     loading: status === "loading",
-    error: status === "failed" ? "Couldn’t load more checkpoints." : undefined,
+    error:
+      status === "failed"
+        ? t("web.tasks.taskPage.loadMoreCheckpointsFailed")
+        : undefined,
     onMore: () => {
       void onMore();
     },
@@ -188,19 +198,22 @@ function mergeResultRows(
   return [...byVersion.values()].sort((a, b) => b.version - a.version);
 }
 
-function choiceDate(at: string): string | undefined {
+function choiceDate(
+  at: string,
+  locale: string,
+  timeZone: string,
+): string | undefined {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(date);
+  return formats(locale, timeZone).monthDay(date);
 }
 
 export function resultChoices(
+  t: Translate,
+  locale: string,
   task: TaskDetail,
   rows: readonly TaskResultVersion[] = [],
+  timeZone = "UTC",
 ): ResultChoice[] {
   if (task.state === "planned" || task.result_version === 0) return [];
   const saved: ResultChoice[] = Array.from(
@@ -212,13 +225,19 @@ export function resultChoices(
         key: `saved:${String(version)}`,
         label:
           version >= 2
-            ? `Attempt ${String(version)} · Version ${String(version)}`
-            : `Version ${String(version)}`,
+            ? t("web.tasks.taskPage.attemptVersionLabel", {
+                attempt: version,
+                version,
+              })
+            : t("web.tasks.taskPage.versionLabel", { version }),
         version,
         attempt: version,
         kind: "saved",
         ...(row?.review_words
-          ? { review: row.review_words, date: choiceDate(row.created_at) }
+          ? {
+              review: row.review_words,
+              date: choiceDate(row.created_at, locale, timeZone),
+            }
           : {}),
       };
     },
@@ -227,7 +246,9 @@ export function resultChoices(
     return [
       {
         key: "current",
-        label: `Attempt ${String(task.attempt)} · Current`,
+        label: t("web.tasks.taskPage.attemptCurrentLabel", {
+          attempt: task.attempt,
+        }),
         version: 0,
         attempt: task.attempt,
         kind: "current",
@@ -242,7 +263,10 @@ export function useResultVersions(
   source: TaskSource,
   task: TaskDetail,
   tab: TaskPageViewProps["tab"] = "result",
+  timeZone = "UTC",
 ) {
+  const t = useTranslations();
+  const locale = useLocale();
   const newest = task.result_version;
   const scope = `${task.task_id}:${String(newest)}`;
   const [chosen, setChosen] = useState<number>();
@@ -252,7 +276,7 @@ export function useResultVersions(
     firstLoaded: false,
     stale: false,
   });
-  const choices = resultChoices(task, read.rows);
+  const choices = resultChoices(t, locale, task, read.rows, timeZone);
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{ version: number; words: string }>();
   const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "failed">(
@@ -378,7 +402,13 @@ export function useResultVersions(
   ): Promise<z.output<typeof taskResultPage> | undefined> {
     const callSeq = seqRef.current;
     const callScope = activeScopeRef.current;
-    const page = await readPage(source, "task-results", taskResultPage, cursor);
+    const page = await readPage(
+      source,
+      "task-results",
+      taskResultPage,
+      cursor,
+      t("web.tasks.taskPage.readRecordFailed"),
+    );
     if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
       return undefined;
     return page;
@@ -408,7 +438,7 @@ export function useResultVersions(
       if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
         return;
       setMoreStatus("failed");
-      setMoreError("Couldn’t load earlier verdicts.");
+      setMoreError(t("web.tasks.taskPage.loadEarlierVerdictsFailed"));
     } finally {
       if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
         inFlight.current = null;
@@ -442,7 +472,7 @@ export function useResultVersions(
       if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
         return;
       setMoreStatus("failed");
-      setMoreError("Couldn’t load more verdicts.");
+      setMoreError(t("web.tasks.taskPage.loadMoreVerdictsFailed"));
     } finally {
       if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
         inFlight.current = null;
@@ -493,7 +523,7 @@ export function useResultVersions(
           });
           setFailure({
             version,
-            words: `Couldn’t find version ${String(version)}.`,
+            words: t("web.tasks.taskPage.versionNotFound", { version }),
           });
           break;
         }
@@ -504,7 +534,7 @@ export function useResultVersions(
         return;
       setFailure({
         version,
-        words: `Couldn’t load version ${String(version)}.`,
+        words: t("web.tasks.taskPage.versionLoadFailed", { version }),
       });
     } finally {
       if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
@@ -677,9 +707,6 @@ export function oneLine(reason: string) {
   return reason.trim().replaceAll(/\s*[\r\n]\s*/gu, " ");
 }
 
-const cancelUnavailable =
-  "Lorebay couldn’t get the result of this change. Try again.";
-
 /** Refusals by the task's own state, which no other reason changes. */
 const stateRefusals: ReadonlySet<string> = new Set([
   "task.claim_lapsed",
@@ -693,6 +720,11 @@ export function useTaskCancel(
   allowed: boolean,
   onAnswer: (canceled?: TaskDetail) => void,
 ) {
+  const t = useTranslations();
+  const brand = t("brand");
+  const cancelUnavailable = t("web.tasks.taskPage.requestUnavailable", {
+    brand,
+  });
   const [open, setOpen] = useState(false);
   const [answer, setAnswer] = useState<{
     pending: boolean;
@@ -732,7 +764,9 @@ export function useTaskCancel(
         onAnswer(result.value);
         return;
       }
-      const error = result.detail ?? "Lorebay couldn’t cancel this task.";
+      const error =
+        refusalText(t, result) ??
+        t("web.tasks.taskPage.cancelFailed", { brand });
       // Without an answer the task may be canceled, so a retry repeats the same call.
       if (result.code === "unavailable") {
         setAnswer({ pending: false, error });
@@ -773,8 +807,68 @@ export function useTaskCancel(
   };
 }
 
-const requestUnavailable =
-  "Lorebay couldn’t get the result of this change. Try again.";
+export function useTaskFiling(
+  source: TaskSource,
+  allowed: boolean,
+  onAnswer: (updated?: TaskDetail) => void,
+) {
+  const t = useTranslations();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  const busy = useRef(false);
+  const attempt = useRef<{ goal: string; key: string } | undefined>(undefined);
+
+  async function onSelect(goal: string) {
+    if (!allowed || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError(undefined);
+    if (attempt.current?.goal !== goal)
+      attempt.current = { goal, key: newIdempotencyKey() };
+    const { key } = attempt.current;
+    const { namespace, space, task } = source;
+    try {
+      const result = await networkResult(() =>
+        fileTaskAction({
+          namespace,
+          space,
+          task,
+          goal,
+          idempotencyKey: key,
+        }),
+      );
+      if (result.ok) {
+        attempt.current = undefined;
+        setError(undefined);
+        onAnswer(result.value);
+        return;
+      }
+      const message =
+        refusalText(t, result) ?? t("web.tasks.goalPicker.saveFailed");
+      if (result.code === "unavailable") {
+        setError(message);
+        return;
+      }
+      attempt.current = undefined;
+      setError(message);
+      onAnswer();
+    } catch (caught) {
+      setError(t("web.tasks.goalPicker.saveFailed"));
+      throw caught;
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return {
+    pending,
+    error,
+    onSelect: (goal: string) => {
+      void onSelect(goal);
+    },
+  };
+}
 
 type HoldDeadline = {
   key: string;
@@ -788,36 +882,45 @@ type DecisionEntry = {
   hold?: HoldDeadline;
 };
 
-function formatClockTime(iso: string, timeZone: string): string | undefined {
+function formatClockTime(
+  iso: string,
+  locale: string,
+  timeZone: string,
+): string | undefined {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-  }).format(date);
+  return formats(locale, timeZone).time(date);
 }
 
 function formatBeatenBy(
+  t: Translate,
+  locale: string,
   beatenBy: {
     by: { id?: string; name: string };
     channel: string;
+    channel_code?: string | null;
     at: string;
   },
   timeZone: string,
   reader?: string,
 ) {
-  const at = formatClockTime(beatenBy.at, timeZone);
+  const at = formatClockTime(beatenBy.at, locale, timeZone);
   const rawChannel = beatenBy.channel.trim();
   const channel =
-    rawChannel.toLowerCase() === "on the web" ? "on the web" : rawChannel;
+    beatenBy.channel_code === "web"
+      ? t("web.tasks.taskPage.onTheWeb")
+      : rawChannel;
   const who =
     reader && beatenBy.by.id && beatenBy.by.id === reader
-      ? "you"
+      ? t("web.tasks.taskPage.you")
       : beatenBy.by.name;
-  return `${[`Already answered by ${who}`, channel, at ? `at ${at}` : ""]
-    .filter(Boolean)
-    .join(" ")}.`;
+  return t("web.tasks.taskPage.alreadyAnsweredBy", {
+    who,
+    hasChannel: channel ? "yes" : "no",
+    channel,
+    hasTime: at ? "yes" : "no",
+    time: at ?? "",
+  });
 }
 
 function entriesFromInitialHolds(
@@ -845,6 +948,12 @@ export function useTaskDecision(
   timeZone = "UTC",
   reader?: string,
 ) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const brand = t("brand");
+  const requestUnavailable = t("web.tasks.taskPage.requestUnavailable", {
+    brand,
+  });
   const [entries, setEntries] = useState<Record<string, DecisionEntry>>(() =>
     entriesFromInitialHolds(initialHolds, Date.now()),
   );
@@ -1006,7 +1115,8 @@ export function useTaskDecision(
           ok: false,
           code: result.code,
           error:
-            result.detail ?? "Lorebay couldn’t save this answer. Try again.",
+            refusalText(t, result) ??
+            t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         };
       }
       const hold = result.value.hold;
@@ -1015,7 +1125,7 @@ export function useTaskDecision(
         return {
           ok: false,
           code: "request.already_decided",
-          error: formatBeatenBy(hold.beaten_by, timeZone, reader),
+          error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
         };
       }
       const isHeld = Boolean(
@@ -1036,9 +1146,11 @@ export function useTaskDecision(
           outcomeKind: "pending",
           error:
             result.value.detail ??
-            (result.value.outcome === "partly_done"
-              ? "Partly recorded; this request is still waiting."
-              : "Recorded; this request is still waiting."),
+            t(
+              result.value.outcome === "partly_done"
+                ? "web.tasks.taskPage.answerPartlyRecorded"
+                : "web.tasks.taskPage.answerRecordedWaiting",
+            ),
         };
       }
       const remaining =
@@ -1057,7 +1169,7 @@ export function useTaskDecision(
         requestVersion: version,
         optionId,
         words,
-        date: "just now",
+        date: t("web.tasks.taskPage.justNow"),
         due,
         channel,
       };
@@ -1109,7 +1221,8 @@ export function useTaskDecision(
           ok: false,
           code: result.code,
           error:
-            result.detail ?? "Lorebay couldn’t undo this answer. Try again.",
+            refusalText(t, result) ??
+            t("web.tasks.taskPage.undoAnswerFailed", { brand }),
         };
       }
       const hold = result.value.hold;
@@ -1118,7 +1231,7 @@ export function useTaskDecision(
         return {
           ok: false,
           code: "request.already_decided",
-          error: formatBeatenBy(hold.beaten_by, timeZone, reader),
+          error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
         };
       }
       const clearedKey = entries[ask.id]?.syncedKey;
@@ -1137,8 +1250,7 @@ export function useTaskDecision(
           code: "request.partly_done",
           outcomeKind: "pending",
           error:
-            result.value.detail ??
-            "Your pick was undone, though the request is still partly decided.",
+            result.value.detail ?? t("web.tasks.taskPage.undoPartlyDecided"),
         };
       }
       return { ok: true };
@@ -1174,7 +1286,8 @@ export function useTaskDecision(
           ok: false,
           code: result.code,
           error:
-            result.detail ?? "Lorebay couldn’t save this decision. Try again.",
+            refusalText(t, result) ??
+            t("web.tasks.taskPage.saveDecisionFailed", { brand }),
         };
       }
       if (result.value.outcome !== "done") {
@@ -1185,9 +1298,11 @@ export function useTaskDecision(
           outcomeKind: "pending",
           error:
             result.value.detail ??
-            (result.value.outcome === "partly_done"
-              ? "Recorded; more approvals are still needed."
-              : "Recorded; this task is still waiting."),
+            t(
+              result.value.outcome === "partly_done"
+                ? "web.tasks.taskPage.approvalPartlyRecorded"
+                : "web.tasks.taskPage.approvalRecordedWaiting",
+            ),
         };
       }
       const nextAnswer: AnswerRecord = {
@@ -1195,14 +1310,17 @@ export function useTaskDecision(
         taskId: ask.taskId,
         spaceId: ask.spaceId,
         requestVersion: decision.version,
-        words:
-          decision.operation === "approve_request" ? "Approved" : "Declined",
+        words: t(
+          decision.operation === "approve_request"
+            ? "web.tasks.taskPage.approved"
+            : "web.tasks.taskPage.declined",
+        ),
         reason:
           decision.operation === "decline_request"
             ? decision.reason?.trim() || undefined
             : undefined,
-        date: "just now",
-        channel: "on the web",
+        date: t("web.tasks.taskPage.justNow"),
+        channel: t("web.tasks.taskPage.onTheWeb"),
       };
       setEntries((current) => ({
         ...current,

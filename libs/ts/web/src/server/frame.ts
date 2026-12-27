@@ -7,7 +7,7 @@ import type { HostPageRoute } from "../host";
 import { modeRedirect } from "../routes/page-navigation";
 import { cache } from "react";
 
-import { getAppearance, getProfile } from "../api/accounts";
+import { getProfile } from "../api/accounts";
 import { isMemberSpace, listSpaces, type ListedSpace } from "../api/spaces";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
@@ -21,6 +21,8 @@ import {
   webAddress,
 } from "./address";
 import { call } from "./caller";
+import { readAppearance } from "./appearance";
+import { configuredLocales } from "./configured-locales";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import {
   frameAvailability,
@@ -42,6 +44,7 @@ export type FrameData = Pick<
   | "singleKeyShortcuts"
   | "helpEmail"
   | "released"
+  | "multipleLanguages"
   | "restrictedTo"
   | "navItems"
   | "personalSettingsNavItems"
@@ -104,8 +107,6 @@ export const readAllSpaces = cache(
 
 export const readProfile = cache(() => call(getProfile, {}));
 
-export const readAppearance = cache(() => call(getAppearance, {}));
-
 export async function readFrameTimeZone() {
   const released = await readReleasedSurfaces();
   return isReleased("profile", released)
@@ -139,6 +140,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
   const ctx = slotContext(discovery, namespace, null, locale);
   const mode = personalFrameMode(discovery, namespace, locale);
   const profileAvailable = isReleased("profile", released);
+  const multipleLanguages = configuredLocales().length > 1;
   const appearanceAvailable =
     profileAvailable ||
     isReleased("appearance", released) ||
@@ -237,6 +239,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     })),
     singleKeyShortcuts,
     rootAppearance,
+    multipleLanguages,
     helpEmail: discovery.help_email || undefined,
     released,
     restrictedTo,

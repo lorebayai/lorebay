@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn } from "storybook/test";
 
+import { webMessages } from "../../../../../messages";
 import { routePath } from "../../../../routes";
 import { initialSpaces } from "../../../../sample/spaces";
 import { sampleBases, waysInFixture } from "../../../../sample/ways-in";
@@ -18,6 +19,8 @@ const controls = {
 const confirmControls = { action: fn() };
 const switchAccount = { action: fn() };
 const signInHref = sampleBases.web + routePath("sign_in");
+const orgHref =
+  sampleBases.web + routePath("namespace", { namespace: world.org.slug });
 
 const offer = {
   organization: demo.org,
@@ -39,7 +42,9 @@ const withSpaces = {
 } as const;
 
 function Preview(args: SetupLinkViewProps) {
-  const [picked, setPicked] = useState<readonly string[]>([]);
+  const [picked, setPicked] = useState<readonly string[]>(
+    args.state === "offer" ? (args.selected ?? []) : [],
+  );
   if (args.state !== "offer") return <SetupLinkView {...args} />;
   return (
     <SetupLinkView
@@ -117,12 +122,19 @@ export const OfferChanged: Story = {
   name: "Offer changed",
   args: {
     state: "offer",
-    offer: { ...withSpaces, role: "admin" },
+    offer: { ...withSpaces, openSpaces: withSpaces.openSpaces.slice(0, 1) },
+    selected: [handbook.id],
     controls,
     notice: {
       tone: "warning",
-      message: "This link changed since you opened it. Check it again.",
+      message: webMessages("en").account.setupLink.openSpacesChanged,
     },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByRole("alert")).toBeVisible();
+    await expect(canvas.getByRole("checkbox")).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", { name: "Accept" }));
+    await expect(accept).toHaveBeenLastCalledWith([handbook.id]);
   },
 };
 export const OfferChangedPhone: Story = {
@@ -130,19 +142,53 @@ export const OfferChangedPhone: Story = {
   name: "Offer changed on a phone",
   globals: phone,
 };
+const alreadyIn = {
+  state: "already_in",
+  organization: demo.org,
+  message: `${demo.name} is already in ${demo.org}.`,
+  href: orgHref,
+} satisfies SetupLinkViewProps;
 export const AlreadyIn: Story = {
   name: "Already in",
-  args: {
-    state: "already_in",
-    organization: demo.org,
-    message: `${demo.name} is already in ${demo.org}.`,
-    href:
-      sampleBases.web + routePath("namespace", { namespace: world.org.slug }),
-  },
+  args: alreadyIn,
 };
 export const AlreadyInPhone: Story = {
   ...AlreadyIn,
   name: "Already in on a phone",
+  globals: phone,
+};
+export const JoinedWithSkippedSpace: Story = {
+  name: "Joined with a skipped space",
+  args: {
+    state: "joined",
+    organization: demo.org,
+    href: orgHref,
+    skippedSpaces: [training.name],
+  },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText(training.name, { exact: false }),
+    ).toBeVisible();
+    await expect(canvas.getByRole("link", { name: /Open/u })).toHaveAttribute(
+      "href",
+      orgHref,
+    );
+  },
+};
+export const JoinedWithSkippedSpacePhone: Story = {
+  ...JoinedWithSkippedSpace,
+  name: "Joined with a skipped space on a phone",
+  globals: phone,
+};
+export const AlreadyInWithSkippedSpace: Story = {
+  ...AlreadyIn,
+  name: "Already in with a skipped space",
+  args: { ...alreadyIn, skippedSpaces: [training.name] },
+  play: JoinedWithSkippedSpace.play,
+};
+export const AlreadyInWithSkippedSpacePhone: Story = {
+  ...AlreadyInWithSkippedSpace,
+  name: "Already in with a skipped space on a phone",
   globals: phone,
 };
 export const AnotherAddress: Story = {

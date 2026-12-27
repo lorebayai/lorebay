@@ -11,9 +11,10 @@ use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage,
     ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
-    RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestStepUp, RequestWords,
-    SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
-    list_agent_waiting_requests, read_request_step_up, record_step_up_opener, write_once,
+    RequestDecision, RequestHold, RequestRead, RequestReceipts, RequestResolution, RequestStepUp,
+    RequestWords, SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
+    list_agent_waiting_requests, present_person_request, read_request_step_up,
+    record_step_up_opener, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -26,7 +27,7 @@ use lorebay_core::{
     RequestHeldUp, RequestRevision, RequestState, RequestTaskRef, RevisedPersonRequest,
     SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
     WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
-    decode_task_id, list_inbox_requests, list_person_requests, list_request_revisions,
+    decode_task_id, list_inbox_requests, list_request_reads, list_request_revisions,
     list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
     read_person_request_after_withdrawal, read_person_request_by_proposal_id,
     read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
@@ -43,7 +44,7 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, method_refusal};
 use crate::messages;
@@ -121,6 +122,8 @@ pub(crate) struct WithdrawResponse {
     request: PersonRequestResponse,
     #[schema(example = "done")]
     outcome: WriteOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 /// A proposal UUID.
@@ -382,6 +385,7 @@ pub(crate) struct KnowledgeProposalResponse {
     outdated: Option<bool>,
     #[schema(required = true)]
     new_name: Option<String>,
+    proposed_title: String,
     clear_name: bool,
     #[schema(required = true)]
     new_path: Option<String>,
@@ -433,6 +437,10 @@ pub(crate) struct AgentJoinResponse {
 pub(crate) struct PersonRequestListItemResponse {
     cause: Option<String>,
     reason: Option<String>,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_join: Option<AgentJoinResponse>,
     decisions: Vec<RequestDecision>,
@@ -867,6 +875,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             revised_at: optional_time(proposal.revised_at)?,
             outdated: proposal.outdated,
             new_name: proposal.new_name,
+            proposed_title: proposal.proposed_title,
             clear_name: proposal.clear_name,
             new_path: proposal.new_path,
             new_summary: proposal.new_summary,
@@ -1002,6 +1011,8 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
         Ok(Self {
             cause: item.cause,
             reason: item.reason,
+            reason_code: item.reason_code,
+            reason_values: item.reason_values,
             agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
             words: item.words,
@@ -1260,7 +1271,7 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
         ListQuery,
     ),
     responses(
-        (status = 200, body = Page<PersonRequestListItemResponse>),
+        (status = 200, body = Page<RequestRead<PersonRequestListItemResponse>>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1280,9 +1291,9 @@ pub(crate) async fn list<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
     ApiQuery(query): ApiQuery<ListQuery>,
-) -> Result<Json<Page<PersonRequestListItemResponse>>, ApiProblem> {
+) -> Result<Json<Page<RequestRead<PersonRequestListItemResponse>>>, ApiProblem> {
     let filters = query.try_into()?;
-    let page = list_person_requests(
+    let page = list_request_reads(
         state.library(),
         &caller,
         &path.space,
@@ -1290,7 +1301,17 @@ pub(crate) async fn list<S: WebApiState>(
         filters,
     )
     .await?;
-    Ok(Json(api_page(page)?))
+    Ok(Json(
+        Page::builder()
+            .items(
+                page.items
+                    .into_iter()
+                    .map(|item| item.try_map(PersonRequestListItemResponse::try_from))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .next_cursor(page.next_cursor)
+            .build(),
+    ))
 }
 
 #[utoipa::path(
@@ -1304,7 +1325,7 @@ pub(crate) async fn list<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = ReadRequestResponse),
+        (status = 200, body = RequestRead<ReadRequestResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1322,31 +1343,36 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let mut request =
-        read_person_request(state.library(), &caller, &path.space, &path.request).await?;
-    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
-    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request, query.detail_view()).await
+    let library = state.library();
+    let request = read_person_request(library, &caller, &path.space, &path.request).await?;
+    read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
 async fn read_answer(
     state: &LibraryState,
     caller: &Caller,
-    request: PersonRequest,
-    view: RequestDetailView,
-) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+    (request, view, opening): (PersonRequest, RequestDetailView, Option<Uuid>),
+) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
+    let mut request = match present_person_request(state, caller, request).await? {
+        RequestRead::Full(request) => request,
+        RequestRead::Waiting { say, address } => {
+            return Ok(Json(RequestRead::Waiting { say, address }));
+        }
+    };
+    record_pickup_if_needed(state, caller, &mut request).await?;
+    record_request_opening_if_needed(state, caller, &request, opening).await?;
     let say = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
     let step_up = read_request_step_up(state, caller, &request).await?;
     let request = PersonRequestResponse::from_read(request, view)?;
-    Ok(Json(ReadRequestResponse {
+    Ok(Json(RequestRead::Full(ReadRequestResponse {
         say,
         step_up,
         request,
-    }))
+    })))
 }
 
 #[utoipa::path(
@@ -2097,7 +2123,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = ReadRequestResponse),
+        (status = 200, body = RequestRead<ReadRequestResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -2115,16 +2141,14 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let mut request =
-        read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
-    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
-    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request, query.detail_view()).await
+    let library = state.library();
+    let request = read_person_request_in_namespace(library, &caller, &path.request).await?;
+    read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
-fn is_step_up_channel(headers: &HeaderMap) -> bool {
+pub(crate) fn is_step_up_channel(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all("Lorebay-Channel").iter();
     values
         .next()
@@ -2154,14 +2178,15 @@ fn is_step_up_channel(headers: &HeaderMap) -> bool {
 )]
 pub(crate) async fn withdraw<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    RecoveryCaller(caller, notice): RecoveryCaller,
     ApiPath(path): ApiPath<RequestPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<WithdrawRequest>,
 ) -> Result<Json<WithdrawResponse>, ApiProblem> {
+    let notice = notice.as_ref().map(|notice| notice.sentence.as_str());
     withdraw_in(
         &state,
-        &caller,
+        (&caller, notice),
         (
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
             PersonRequestTarget::Space {
@@ -2173,6 +2198,7 @@ pub(crate) async fn withdraw<S: WebApiState>(
         body,
     )
     .await
+    .map_err(|error| error.with_departure(notice))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/withdraw", operation_id = "withdraw_namespace_request",
@@ -2196,14 +2222,15 @@ pub(crate) async fn withdraw<S: WebApiState>(
 )]
 pub(crate) async fn withdraw_namespace<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    RecoveryCaller(caller, notice): RecoveryCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<WithdrawRequest>,
 ) -> Result<Json<WithdrawResponse>, ApiProblem> {
+    let notice = notice.as_ref().map(|notice| notice.sentence.as_str());
     withdraw_in(
         &state,
-        &caller,
+        (&caller, notice),
         (
             "/v1/namespaces/{namespace}/requests/{request}/withdraw",
             PersonRequestTarget::Id(&path.request),
@@ -2212,11 +2239,12 @@ pub(crate) async fn withdraw_namespace<S: WebApiState>(
         body,
     )
     .await
+    .map_err(|error| error.with_departure(notice))
 }
 
 async fn withdraw_in<S: WebApiState>(
     state: &S,
-    caller: &lorebay_core::Caller,
+    (caller, notice): (&lorebay_core::Caller, Option<&str>),
     (route, target): (&str, PersonRequestTarget<'_>),
     key: Option<IdempotencyKey>,
     body: WithdrawRequest,
@@ -2269,6 +2297,7 @@ async fn withdraw_in<S: WebApiState>(
     Ok(Json(WithdrawResponse {
         request: request.try_into()?,
         outcome: WriteOutcome::Done,
+        notice: notice.map(str::to_owned),
     }))
 }
 

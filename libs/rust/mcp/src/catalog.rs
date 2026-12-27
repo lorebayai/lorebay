@@ -9,8 +9,8 @@ use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
     KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE, LibrarySettings,
-    MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS,
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
+    RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
+    TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
@@ -393,7 +393,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         list_spaces(),
         get_space(),
         list_members(),
-        list_people(),
+        list_people(settings.core.filter_ids),
         knowledge::ask_approval(),
         knowledge::ask_question(),
         knowledge::offer_task(),
@@ -600,7 +600,7 @@ fn tool(
     (name, definition)
 }
 
-fn list_people() -> (ToolName, Tool) {
+fn list_people(filter_ids: usize) -> (ToolName, Tool) {
     tool(
         ToolName::ListPeople,
         "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. A space_role_cap is the highest space role a person can have; it is given to org admins' agents, and to others who send space_id for a space their person may add people to. A person's grants, reach and takes_ownerless, are given to org admins' agents only. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
@@ -608,7 +608,7 @@ fn list_people() -> (ToolName, Tool) {
             "former": {"type":"boolean", "default":false},
             "find": {"type":"string", "description":"Find people by display name, never email address."},
             "role": {"type":"string", "enum":["admin", "member"]},
-            "person_id": {"type":"array", "items":{"type":"string", "format":"uuid"}, "minItems":1, "maxItems":MAX_PEOPLE_FILTER_IDS, "description":"Filter to 1 to 100 canonical lowercase hyphenated person UUIDs."},
+            "person_id": {"type":"array", "items":{"type":"string", "format":"uuid"}, "minItems":1, "maxItems":filter_ids, "description":format!("Filter to 1 to {filter_ids} canonical lowercase hyphenated person UUIDs.")},
             "sort": {"type":"string", "enum":["name", "role"], "default":"name"},
             "space_id": {"type":"string", "description":"A space ID from list_spaces, to get space_role_cap where your person may add people to it."}
         })),
@@ -748,7 +748,7 @@ fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
         format!(
-            "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title. {WORK_FILE_NOTE}"
+            "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title. If the answer has goals_to_file_under, file the task with change_task goal_id when one fits. {WORK_FILE_NOTE}"
         ),
         json!({
             "space_id": space_id(),
@@ -861,11 +861,12 @@ fn decline_task() -> (ToolName, Tool) {
 fn change_task() -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+        "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
             "title": task_title_schema(),
-            "result": task_result_schema()
+            "result": task_result_schema(),
+            "goal_id":{"type":"string", "description":"Goal ID from list_goals or get_goal to file this task under, or `unfiled` to remove it."}
         }),
         &["task_id"],
         false,

@@ -16,14 +16,15 @@ function TaskPanelPage({
 
 export default withAreas(
   [
-    "web.comments",
+    "comments",
     "ui.diffView",
     "ui.files",
     "goals",
     "knowledge",
+    "web.requestPages",
     "requests",
     "spaces",
-    "web.tasks",
+    "tasks",
   ],
   TaskPanelPage,
 );
