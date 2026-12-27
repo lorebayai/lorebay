@@ -1021,7 +1021,7 @@ async fn archive_cancellation_spaces(
 struct AgentArrivalSpaces {
     active: HashSet<Uuid>,
     join_answer: HashSet<Uuid>,
-    /// Every membership, since a space the agent has lost still tells it of a withdrawal.
+    /// Memberships that may still receive withdrawals and archive cancellations after departure.
     withdrawal: HashSet<Uuid>,
 }
 

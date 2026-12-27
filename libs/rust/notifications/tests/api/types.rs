@@ -1110,6 +1110,7 @@ fn unreadable_required_cases() -> &'static [(
 )] {
     &[
         ("spaces.added", &["space_id"], &[]),
+        ("spaces.archived", &["space_id"], &[]),
         ("spaces.removed", &["space_id"], &[]),
         ("goals.changed", &["space_id", "goal_id"], &["goal_key"]),
         (
@@ -1348,23 +1349,18 @@ type CatalogRow = (
 );
 
 fn catalog() -> Vec<CatalogRow> {
-    let security_email = EmailRule::Always {
-        footer: "Lorebay always sends security emails. You can't turn them off.".into(),
-        listed: None,
-        pace: EmailPace::AtOnce,
-    };
-    let access_email = EmailRule::Always {
-        footer:
-            "Lorebay always sends emails about changes to your access. You can't turn them off."
-                .into(),
-        listed: Some("changes to your access".into()),
-        pace: EmailPace::AtOnce,
-    };
-    let answers_email = EmailRule::Always {
-        footer: "Lorebay always sends answers to your requests.".into(),
-        listed: Some("answers to your requests".into()),
-        pace: EmailPace::AtOnce,
-    };
+    let security_email = always_at_once(
+        "Lorebay always sends security emails. You can't turn them off.",
+        None,
+    );
+    let access_email = always_at_once(
+        "Lorebay always sends emails about changes to your access. You can't turn them off.",
+        Some("changes to your access"),
+    );
+    let answers_email = always_at_once(
+        "Lorebay always sends answers to your requests.",
+        Some("answers to your requests"),
+    );
     let mut rows = activity_catalog().to_vec();
     rows.extend([
         (
@@ -1411,6 +1407,14 @@ fn catalog() -> Vec<CatalogRow> {
         ),
     ]);
     rows
+}
+
+fn always_at_once(footer: &str, listed: Option<&str>) -> EmailRule {
+    EmailRule::Always {
+        footer: footer.into(),
+        listed: listed.map(Into::into),
+        pace: EmailPace::AtOnce,
+    }
 }
 
 fn activity_catalog() -> [CatalogRow; 15] {
