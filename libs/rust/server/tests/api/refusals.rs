@@ -1311,6 +1311,45 @@ async fn load_refuses_wrong_file_numbers() {
 }
 
 #[tokio::test]
+async fn load_refuses_widget_limit_below_shipped_templates() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    for home_widgets in [5, 1, 4, 6] {
+        fs::write(
+            &file,
+            json!({
+                "database_url": database_url,
+                "identity": {"hash_key": TEST_HASH_KEY},
+                "spaces": {"advanced": {"home_widgets": home_widgets, "home_filter_values": 1}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let sources = SectionSources::builder()
+            .env_prefix("LOREBAY")
+            .json_file(Some(file.clone()))
+            .build();
+        let loaded = ServerConfig::load(&sources);
+        if home_widgets < 6 {
+            let Err(error) = loaded else {
+                panic!("home_widgets {home_widgets} was accepted");
+            };
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!(
+                    "spaces.advanced.home_widgets is {home_widgets}. Allowed: 6 to 200."
+                )),
+                "{message}"
+            );
+        } else {
+            assert_eq!(loaded.unwrap().spaces.advanced.home_widgets, Some(6));
+        }
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn load_judges_inline_upload_only_by_valid_file_limits() {
     let fixture = Fixture::new().await;
     let file = fixture.directory.path().join("config.json");

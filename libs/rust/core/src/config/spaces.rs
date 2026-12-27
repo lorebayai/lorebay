@@ -23,7 +23,7 @@ pub struct SpacesConfig {
 pub struct SpacesAdvanced {
     /// The pins one person's Home holds, 1 to 500; 100 by default.
     pub home_pins: Option<i64>,
-    /// The widgets of one Home or space layout, 1 to 200; 50 by default.
+    /// The widgets of one Home or space layout, 6 to 200; 50 by default.
     pub home_widgets: Option<i64>,
     /// The values one Home filter offers, 1 to 200; 50 by default.
     pub home_filter_values: Option<i64>,
@@ -128,7 +128,7 @@ impl SpacesAdvanced {
                 "home_widgets",
                 self.home_widgets,
                 &mut spaces.home_widgets,
-                HOME_LIST_RANGE,
+                HOME_WIDGETS_RANGE,
             ),
             (
                 "home_filter_values",
@@ -218,6 +218,7 @@ impl Default for DiffSettings {
 const DEFAULT_OLD_NAMES_KEPT: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
 const HOME_PINS_RANGE: RangeInclusive<usize> = 1..=500;
 const HOME_LIST_RANGE: RangeInclusive<usize> = 1..=200;
+const HOME_WIDGETS_RANGE: RangeInclusive<usize> = 6..=200;
 const CHANGES_GROUPED_WITHIN_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(24 * 3_600);
 const KNOWLEDGE_MAP_LINES_RANGE: RangeInclusive<usize> = 20..=2_000;
