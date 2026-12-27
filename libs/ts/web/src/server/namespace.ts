@@ -11,7 +11,7 @@ import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
-import { isReserved, matchRoute, pageRoute, routePath } from "../routes";
+import { isReserved, matchRoute, routePath } from "../routes";
 import { takesNamespaceQuery } from "../routes/namespace";
 import {
   decodeSegment,
@@ -134,12 +134,6 @@ function isPersonalSettingsPath(base: string, address: string): boolean {
   return path === "/settings" || path.startsWith("/settings/");
 }
 
-function isShortLinkPath(base: string, address: string): boolean {
-  const path = relativeWebPath(base, new URL(address, base).pathname);
-  const match = matchRoute(path);
-  return match !== null && pageRoute(match.id)?.surface === "short_links";
-}
-
 function defaultNamespaceSlug(
   namespaces: readonly Namespace[],
   currentId?: string,
@@ -260,13 +254,7 @@ export async function resolveNamespace(
   if (requested === null) {
     const namespaces = await listOnce();
     const current = namespaces.find(({ id }) => id === currentId);
-    // A short link's token names its organization, so a lost one must not move the tab first.
-    if (
-      !current &&
-      currentId &&
-      !personalSettings &&
-      !isShortLinkPath(bases.web, address)
-    ) {
+    if (!current && currentId && !personalSettings) {
       const move = await lostAddress(namespaces, currentId, bases, surfaces);
       if (move) return { kind: "move", address: move };
     }
