@@ -356,7 +356,7 @@ export function Evidence({
         <>
           <ul
             className={css.checks}
-            aria-label={t("web.requestPages.stepUpView.goalChecks")}
+            aria-label={t("web.stepUpView.stepUpView.goalChecks")}
             role="list"
           >
             {subject.preview.checks.map((check) => (
@@ -379,9 +379,7 @@ export function Evidence({
             <p key={index}>{effect}</p>
           ))}
           {!!subject.preview.spend.length && (
-            <section
-              aria-label={t("web.requestPages.stepUpView.reportedSpend")}
-            >
+            <section aria-label={t("web.stepUpView.stepUpView.reportedSpend")}>
               {subject.preview.spend.map((line, index) => (
                 <p key={index} className={css.policy}>
                   {line}
@@ -409,17 +407,17 @@ export function Evidence({
       return (
         <>
           <div>
-            <h2>{t("web.requestPages.stepUpView.accessAndWork")}</h2>
+            <h2>{t("web.stepUpView.stepUpView.accessAndWork")}</h2>
             {subject.access.map((line) => (
               <p key={line}>{line}</p>
             ))}
           </div>
           <div>
-            <h2>{t("web.requestPages.stepUpView.whatEnds")}</h2>
+            <h2>{t("web.stepUpView.stepUpView.whatEnds")}</h2>
             <Facts rows={subject.ends} twoColumns />
           </div>
           <div>
-            <h2>{t("web.requestPages.stepUpView.whoTakesOver")}</h2>
+            <h2>{t("web.stepUpView.stepUpView.whoTakesOver")}</h2>
             <p className={css.successor}>
               <PersonMark person={subject.successor} />
               <span>
@@ -474,14 +472,14 @@ export function Evidence({
             rows={[
               {
                 id: "placement",
-                label: t("web.requestPages.stepUpView.placement"),
+                label: t("web.stepUpView.stepUpView.placement"),
                 value: subject.placement,
               },
               ...(subject.similar?.length
                 ? [
                     {
                       id: "similar",
-                      label: t("web.requestPages.stepUpView.similarEntries"),
+                      label: t("web.stepUpView.stepUpView.similarEntries"),
                       value: format.list(subject.similar, "dot"),
                     },
                   ]
@@ -497,7 +495,7 @@ export function Evidence({
           </div>
           <ul
             className={css.effects}
-            aria-label={t("web.requestPages.stepUpView.effects")}
+            aria-label={t("web.stepUpView.stepUpView.effects")}
           >
             {subject.effects.map((effect) => (
               <li key={effect}>{effect}</li>
