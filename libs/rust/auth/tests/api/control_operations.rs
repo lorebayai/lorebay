@@ -312,6 +312,35 @@ async fn approve_request_refuses_when_approver_account_is_being_deleted() -> Res
 }
 
 #[tokio::test]
+async fn approve_person_control_refuses_when_approver_account_is_being_deleted() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _account, _) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let request = ask(
+            &auth,
+            &agent,
+            "change_person",
+            json!({"person":target.person_id, "name":"Robert"}),
+        )
+        .await?;
+        let approver_account: Uuid = person
+            .account_id
+            .as_deref()
+            .context("approver account")?
+            .parse()?;
+        delete_account(&auth, approver_account).await?;
+        let error = approve(&auth, &person, &request).await.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<PersonRequestError>(),
+            Some(PersonRequestError::Caller(CallerError::AccountDeleted))
+        ));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn change_person_role_is_refused_while_account_is_deleted() -> Result<()> {
     with_database(async |db| {
         let (_harness, auth, person, agent, account, _) = sponsored(db).await?;

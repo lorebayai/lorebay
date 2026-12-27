@@ -371,6 +371,8 @@ fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
 }
 fn org_error(error: OrgPersonError) -> PersonRequestError {
     match error {
+        OrgPersonError::AccountDeleted => CallerError::AccountDeleted.into(),
+        OrgPersonError::AccountStopped => CallerError::AccountStopped.into(),
         OrgPersonError::Caller(error) => error.into(),
         OrgPersonError::Person(error) => person_error(error),
         OrgPersonError::Database(error) => error.into(),
