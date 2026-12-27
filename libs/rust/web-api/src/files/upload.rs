@@ -7,7 +7,7 @@ use futures_util::{StreamExt, TryStreamExt};
 use lorebay_core::resolve_caller_namespace as read_namespace;
 use lorebay_core::{
     AgentFileError, Caller, CompletedUpload, FileAt, LibraryState, RecordedFinding,
-    StartedAgentFile, StorePart, StoreReport, TenantError, complete_upload_in_write,
+    StartedAgentFile, StorePart, StoreReport, TenantError, complete_upload_in_write, find_repeat,
     prepare_agent_file_report, put_agent_file_part, read_started_agent_file, resolve_path_target,
     upload_address_caller,
 };
@@ -369,6 +369,9 @@ async fn finish_report<S: WebApiState>(
     (space, file, store, sent): (&str, &str, &str, u64),
     call: WriteCall<'_>,
 ) -> Result<Written<CompletedUpload>, ApiProblem> {
+    if let Some(outcome) = find_repeat::<ApiProblem>(state.library(), &call).await? {
+        return Ok(Written::Repeated(outcome));
+    }
     let prepared = prepare_agent_file_report(
         state.library(),
         state.file_streams(),
