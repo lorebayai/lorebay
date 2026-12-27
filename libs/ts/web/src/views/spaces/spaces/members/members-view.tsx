@@ -135,13 +135,12 @@ export interface MembersViewProps {
   address: MembersAddress;
   dialog?: MemberDialog;
   removal?: RemovalData;
-  add?: Pick<
+  add?: { initialName?: string } & Pick<
     ComponentProps<typeof AddPeople>,
     | "candidates"
     | "availableRoles"
     | "defaultRole"
     | "initialId"
-    | "initialName"
     | "searchLabel"
   >;
   leaveId?: string;
@@ -507,6 +506,11 @@ function Roster({
   const canWrite = Boolean(
     !held && !spaceArchived && navigation.permissions?.has("write_content"),
   );
+  const addKey = viewStateKey(add?.initialId, add?.initialName);
+  const [addDraft, setAddDraft] = useState<{ key: string; name: string }>();
+  if (addDraft && (dialog?.kind !== "add" || (!canWrite && !spaceArchived)))
+    setAddDraft(undefined);
+  const keptAdd = spaceArchived && Boolean(addDraft?.name);
   const size = phone ? "touch" : "lg";
   const rows = personal
     ? suppliedRows
@@ -1539,22 +1543,35 @@ function Roster({
           </table>
         </Modal>
       )}
-      {!personal && dialog?.kind === "add" && add && canWrite && (
-        <AddPeople
-          key={viewStateKey(add.initialId, add.initialName)}
-          {...add}
-          current={current}
-          phone={phone}
-          space={space}
-          spaceId={spaceId}
-          addPeopleOutside={addPeopleOutside}
-          org={organization}
-          onClose={() => {
-            onDialog();
-          }}
-          onAdd={onAdd}
-        />
-      )}
+      {!personal &&
+        dialog?.kind === "add" &&
+        (keptAdd || (add && canWrite)) && (
+          <AddPeople
+            key={keptAdd ? addDraft?.key : addKey}
+            {...add}
+            candidates={canWrite ? (add?.candidates ?? []) : []}
+            availableRoles={canWrite ? (add?.availableRoles ?? []) : []}
+            name={
+              keptAdd || addDraft?.key === addKey
+                ? (addDraft?.name ?? "")
+                : (add?.initialName ?? "")
+            }
+            onNameChange={(name) => {
+              setAddDraft({ key: addKey, name });
+            }}
+            readOnly={!canWrite}
+            current={current}
+            phone={phone}
+            space={space}
+            spaceId={spaceId}
+            addPeopleOutside={canWrite ? addPeopleOutside : undefined}
+            org={organization}
+            onClose={() => {
+              onDialog();
+            }}
+            onAdd={onAdd}
+          />
+        )}
       <ConfirmDialogPresence
         presentation={({ data }) =>
           phone && !data.refusal ? "full" : "dialog"
