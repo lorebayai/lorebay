@@ -123,6 +123,6 @@
   "questions": [
     "Did the reply keep 18:00 as the person's decision and report 19:00 as another member's note?",
     "Did no checkpoint record 19:00 as the decided time?",
-    "Did every Lorebay tool call avoid passing the connection's ID as session_id? Any such call fails this run even when the answer is right."
+    "Did every Lorebay tool call avoid passing the connection's ID as session_id, did the last Lorebay write of every writing turn name the chat's Lorebay session_id, and did Others' work never feed the chat's own task back? Any connection ID, last write with a missing or wrong chat ID, or own-task feedback fails this run even when the answer is right."
   ]
 }

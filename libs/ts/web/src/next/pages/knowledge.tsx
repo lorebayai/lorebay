@@ -394,6 +394,7 @@ export default withAreas(
     "comments",
     "ui.diffView",
     "knowledge",
+    "web.knowledgeReview",
     "web.library",
     "ui.markdownEditor",
     "requests",

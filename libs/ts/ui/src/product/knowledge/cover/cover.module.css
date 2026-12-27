@@ -15,12 +15,10 @@
 }
 
 .cover[data-variant="folder"] {
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
   min-block-size: 124px;
-}
-
-.cover[data-variant="folder"] > div {
-  flex: 1 1 auto;
 }
 
 .cover p,
@@ -46,10 +44,4 @@
   unicode-bidi: plaintext;
   text-align: -webkit-match-parent;
   text-align: match-parent;
-}
-
-@container knowledge-cover (width < 432px) {
-  .cover[data-variant="folder"] > div {
-    flex-basis: 100%;
-  }
 }

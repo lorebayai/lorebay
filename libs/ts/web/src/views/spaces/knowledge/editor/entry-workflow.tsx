@@ -1009,9 +1009,11 @@ export function EntryConfirmation({
         {removing && (
           <>
             {incoming?.length ? (
-              <section aria-label={t("web.library.confirm.linksThatWillBreak")}>
+              <section
+                aria-label={t("web.library.confirm.entriesThatLinkHere")}
+              >
                 <h3>
-                  {t("web.library.confirm.linksThatWillBreakCount", {
+                  {t("web.library.confirm.entriesThatLinkHereCount", {
                     count: format.number(incoming.length),
                   })}
                 </h3>

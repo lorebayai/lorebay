@@ -31,6 +31,7 @@ Where two rows match one path, the `owners` order in
 | `diffView` | `@lorebay/ui`: `patterns/diff-view/` |
 | `fileWidgets` | `@lorebay/ui`: `product/widgets/{cant-open,evidence-for-checks,storage}/` |
 | `files` | by name `file*`, `notice-files*` |
+| `focusedRequest` | `views/spaces/requests/focused-request/` and `next/pages/{focused-request-client,request}.*` |
 | `goalCards` | `@lorebay/ui`: `product/goals/{proposal-card,finding-form,span-strip,update-card,goal-history}/` |
 | `goalCharts` | `@lorebay/ui`: `patterns/{period-grid,map-graph}/` |
 | `goalChecks` | `@lorebay/ui`: `product/goals/{check-row,target-readings}/` |
@@ -42,13 +43,15 @@ Where two rows match one path, the `owners` order in
 | `homeOnlyWidgets` | `@lorebay/ui`: `product/widgets/{since-you-looked,live-now}/home-content.tsx`, `product/widgets/{this-week,done-lately,get-started}/` |
 | `homeWidgets` | `@lorebay/ui`: `product/widgets/goals/home-content.tsx` |
 | `knowledge` | by name `knowledge*`, and `next/{actions,handlers}/personal-context*` |
+| `knowledgeReview` | `views/spaces/knowledge/review/` (with `knowledge` for `reviewActions`) |
 | `knowledgeServer` | `server/knowledge{,-review}.ts` |
 | `library` | `views/spaces/knowledge/{library,editor,health,personal-context}/`, `next/pages/knowledge*` |
 | `markdownEditor` | `@lorebay/ui`: `patterns/markdown-editor/` |
+| `pageServer` | exclusive server-only strings in `next/pages/{home,overview,overview-data,space-front,task}.*` and `next/actions/space-layout.ts` (sent to no page) |
 | `people` | `core-roles.ts` and by name `member*`, `people*` |
-| `requestPages` | `views/spaces/requests/{waiting-on-people,hand-off,focused-request}/` and by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
+| `requestPages` | `views/spaces/requests/{waiting-on-people,hand-off}/` and by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
 | `requestProjection` | `next/pages/request-projection.ts` |
-| `requestReview` | `views/spaces/requests/waiting-on-you/review-evidence.*` and shared receipt/provenance/proof-check words in `views/spaces/requests/step-up/{step-up-view,evidence}.*` (which also read `requestPages` for step-up screen words) |
+| `requestReview` | `views/spaces/requests/waiting-on-you/review-evidence.*` and shared receipt/provenance/proof-check words in `views/spaces/requests/step-up/{step-up-view,evidence}.*` |
 | `requestStepUp` | Rule decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` and by name `request-step-up*` |
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*`; Rule decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` |
 | `shared` | `@lorebay/ui` `product/agents/{harness-logo/,spend-figure/cumulative-label.ts}` and the short check-state labels from `product/goals/check-pips/` |
@@ -57,6 +60,7 @@ Where two rows match one path, the `owners` order in
 | `spaceOverview` | `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and `@lorebay/ui` `product/widgets/{waiting-on-people,deadlines,since-you-looked,knowledge-health,live-now}/` (`home-content.tsx` is `homeOnlyWidgets`) |
 | `spaces` | `widgets.ts`, `next/layouts/space*`, `next/pages/{file,task}-panel-error.tsx`, `views/spaces/{files/files-page/files-loading,tasks/task-page/task-loading,spaces/members/members-model,spaces/space-settings/space-settings-loading}.*`, rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*` |
 | `stepUp` | shared step-up words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` and by name `request-step-up*` |
+| `stepUpView` | screen words in `views/spaces/requests/step-up/{step-up-view,evidence}.*` (add `web.stepUpView` where a host draws `StepUpView` directly, through a goal live view, or by passing `approvalStepUp` to `TaskPageView`) |
 | `taskBoard` | `views/spaces/tasks/tasks-board/` |
 | `taskFiles` | `views/spaces/tasks/task-page/add-file.*` |
 | `taskOffer` | `views/spaces/tasks/task-page/offer-*` and by name `task-offer*` |

@@ -12,7 +12,7 @@ use crate::entity::{agent, agent_sign_in};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
-use crate::repository::consent_hand_off::ConsentHandOffRepository;
+use crate::repository::hand_off::HandOffRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 
@@ -61,7 +61,7 @@ pub(crate) async fn end_connections(
         .build()
         .delete_by_agent_sign_ins(ids)
         .await?;
-    ConsentHandOffRepository::builder()
+    HandOffRepository::builder()
         .connection(transaction)
         .build()
         .cancel_connections(ids, ending.at)

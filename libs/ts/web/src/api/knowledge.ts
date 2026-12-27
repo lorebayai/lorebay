@@ -65,6 +65,7 @@ export const knowledgeProvenance = z.object({
 const knowledgeEntry = z.object({
   rule: z.boolean(),
   rule_notice: z.string().optional(),
+  not_kept_notice: z.string().optional(),
   id: z.string(),
   key: z.string(),
   path: z.string(),
@@ -76,6 +77,10 @@ const knowledgeEntry = z.object({
   content: z.string().nullable(),
   provenance: knowledgeProvenance.nullable(),
   removed: z.object({ by: named, at: time }).nullable().optional(),
+  linked_from: z.array(z.string()).optional(),
+  flags: z
+    .array(z.object({ flag: z.string(), count: z.number().int().optional() }))
+    .optional(),
 });
 
 const takenBackVersion = z.object({

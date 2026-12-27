@@ -74,6 +74,12 @@ export type ProfileSave =
     }
   | { field: ProfileField | "photo"; state: "saved"; message: string };
 
+export type DeletionRefusalOrg = {
+  id: string;
+  slug: string;
+  name: string;
+};
+
 export type DeletionRequestGroup = {
   spaceId: string | null;
   spaceName: string | null;
@@ -200,6 +206,7 @@ type ProfileState =
       /** Why the export download the reader arrived from was refused. */
       downloadRefusal?: DownloadRefusal;
       deletionRefusal?: string;
+      deletionRefusalOrgs?: readonly DeletionRefusalOrg[];
       deletion?: DeleteAccount;
       deleteError?: string;
       deleting?: boolean;
