@@ -2226,7 +2226,7 @@ export function OrgMembersStory({
             { id: "launch-faq", key: "G-7" },
           ],
           requests: 2,
-          lines: ["Their launch review passes on."],
+          lines: ["2 goals and 2 requests pass on."],
         },
         {
           kind: "space",
@@ -2249,7 +2249,7 @@ export function OrgMembersStory({
       spaces: 1,
       goals: 1,
       requests: 2,
-      lines: [],
+      lines: ["1 goal and 2 requests in 1 private space pass on."],
     });
     return {
       applied: false,

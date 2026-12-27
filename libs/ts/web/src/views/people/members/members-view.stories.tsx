@@ -139,7 +139,7 @@ export const RoleChangeOnAPhone: Story = {
   play: async (context) => {
     const details = await openReaderPreview(context);
     await expect(
-      details.getByText(/^1 goal in 1 private space/u),
+      details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
   },
 };
@@ -544,8 +544,12 @@ export const GiveRoleCappingSpaceRoles: Story = {
       details.getByText("G-3", { selector: "bdi" }).parentElement,
     ).toHaveTextContent("G-3 · passes to Crew launch’s Owner");
     await expect(
-      details.getByText(/^1 goal in 1 private space/u),
+      details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
+    await expect(details.getByText("2 open requests pass on")).toBeVisible();
+    await expect(
+      details.queryByText("2 goals and 2 requests pass on."),
+    ).toBeNull();
     await expect(
       details.getByText("They leave the Weekly digest list."),
     ).toBeVisible();
@@ -593,11 +597,11 @@ export const GiveRoleWithOnlyPrivateSpaces: Story = {
   play: async (context) => {
     const details = await openReaderPreview(context);
     await expect(
-      details.getByText(/^1 goal in 1 private space/u),
+      details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
     await expect(
-      details.getByText(/^2 requests in 1 private space/u),
-    ).toBeVisible();
+      details.queryByText("1 goal and 2 requests in 1 private space pass on."),
+    ).toBeNull();
     await expect(
       details.getByText("They leave the Weekly digest list."),
     ).toBeVisible();

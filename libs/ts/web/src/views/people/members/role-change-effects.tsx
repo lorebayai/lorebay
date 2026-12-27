@@ -11,12 +11,35 @@ function effectLines(t: Translate, lines: readonly string[]) {
   ));
 }
 
+function handoffLines(t: Translate, effect: RoleChangeEffect) {
+  const goals = effect.kind === "space" ? effect.goals.length : effect.goals;
+  const { requests, lines } = effect;
+  if (!goals && !requests) return effectLines(t, lines);
+
+  // The host sends its English count summary beside the structured handoffs.
+  const counts = [
+    goals > 0 && `${String(goals)} ${goals === 1 ? "goal" : "goals"}`,
+    requests > 0 &&
+      `${String(requests)} ${requests === 1 ? "request" : "requests"}`,
+  ].filter(Boolean);
+  const place =
+    effect.kind === "private_spaces"
+      ? ` in ${String(effect.spaces)} ${effect.spaces === 1 ? "private space" : "private spaces"}`
+      : "";
+  const summary = `${counts.join(" and ")}${place} ${goals + requests === 1 ? "passes" : "pass"} on.`;
+  return effectLines(
+    t,
+    lines.filter((line) => line !== summary),
+  );
+}
+
 function SpaceEffect({
-  effect: { space, from, to, goals, requests, lines },
+  effect,
 }: {
   effect: Extract<RoleChangeEffect, { kind: "space" }>;
 }) {
   const t = useTranslations();
+  const { space, from, to, goals, requests } = effect;
   const name = peopleText(t, space.name);
   return (
     <li>
@@ -43,7 +66,7 @@ function SpaceEffect({
           {t("web.people.roleChange.openRequests", { count: requests })}
         </div>
       )}
-      {effectLines(t, lines)}
+      {handoffLines(t, effect)}
     </li>
   );
 }
@@ -58,17 +81,24 @@ export function RoleChangeEffects({ change }: { change: RoleChange }) {
     if (goals === 0 && requests === 0 && lines.length === 0) return [];
     return (
       <li key="private_spaces">
-        {goals > 0 && (
+        {goals > 0 && requests > 0 ? (
+          <div>
+            {t("web.people.roleChange.privateGoalsAndRequests", {
+              goals,
+              requests,
+              spaces,
+            })}
+          </div>
+        ) : goals > 0 ? (
           <div>
             {t("web.people.roleChange.privateGoals", { goals, spaces })}
           </div>
-        )}
-        {requests > 0 && (
+        ) : requests > 0 ? (
           <div>
             {t("web.people.roleChange.privateRequests", { requests, spaces })}
           </div>
-        )}
-        {effectLines(t, lines)}
+        ) : null}
+        {handoffLines(t, effect)}
       </li>
     );
   });

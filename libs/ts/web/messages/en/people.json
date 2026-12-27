@@ -4,6 +4,7 @@
     "openRequests": "{count, plural, one {# open request passes on} other {# open requests pass on}}",
     "privateGoals": "{goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "privateRequests": "{requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
+    "privateGoalsAndRequests": "{goals, plural, one {# goal} other {# goals}} and {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "nothing": "Nothing",
     "previewChanged": "What this change does is different now. Check the list above and confirm to continue.",
     "resumeAccountChanged": "Your signed-in account changed, so the role change wasn’t made.",
