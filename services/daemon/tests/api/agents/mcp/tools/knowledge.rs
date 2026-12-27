@@ -260,8 +260,18 @@ async fn call_get_knowledge_returns_approved_content_to_another_agent() {
     .await;
     let mut expected =
         without_marks(person_requests::entry(&server, &charlie, &knowledge_key(1)).await);
+    assert!(expected["flags"].is_array());
+    assert_eq!(expected["can_mark"], true);
+    if let Some(object) = expected.as_object_mut() {
+        object.remove("flags");
+        object.remove("review_date");
+        object.remove("can_mark");
+    }
     expected["provenance"]["written_by"]["agent"]["name"] = json!("alice's Proposing agent");
     assert_eq!(entry, expected);
+    assert!(entry.get("flags").is_none());
+    assert!(entry.get("review_date").is_none());
+    assert!(entry.get("can_mark").is_none());
     assert_eq!(entry["content"], "Content");
     assert_eq!(entry["provenance"]["approved_by"]["name"], "bob");
     assert_eq!(

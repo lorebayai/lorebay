@@ -23,6 +23,8 @@
 
 @media (width < 640px), (height <= 640px) and (pointer: coarse) {
   .pageHeader.pageHeader {
+    flex-flow: column;
+    align-items: stretch;
     padding-block-start: var(--space-sm);
   }
 }

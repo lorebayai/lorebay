@@ -1,7 +1,7 @@
 import { PersonalFirstSpaceStory } from "../../../sample/personal-first-space-story";
 import { Button } from "@lorebay/ui/button";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
-import { world } from "@lorebay/ui/story-data";
+import { EnlargedText, world } from "@lorebay/ui/story-data";
 import { useState, useSyncExternalStore, type ComponentProps } from "react";
 import {
   agentAnswerKey,
@@ -132,7 +132,18 @@ export const FailedAndBlocked: Story = {
 export const FailedAndBlockedPhone: Story = {
   ...story("failed-and-blocked", true),
   name: "Failed and blocked agents on a phone",
-  play: FailedAndBlocked.play,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: failedAgentTask.title }),
+    ).toHaveAttribute("href", failedAgentTask.href);
+    await expect(canvas.getByText(failedAgentTask.reason)).toBeVisible();
+    await expect(
+      canvas.queryByRole("link", { name: blockingAgentTask.key }),
+    ).toBeNull();
+    await expect(
+      canvas.getByRole("button", { name: "Copy a prompt to retry" }),
+    ).toBeVisible();
+  },
 };
 export const ListAndWaitingOnPhone: Story = {
   ...story("default", true),
@@ -338,7 +349,17 @@ export const ViewersAgentDetailsPhone: Story = {
 };
 export const MyAgentsOnAPhone: Story = {
   ...story("phone", true),
+  tags: ["rtl"],
   name: "My agents on a phone",
+};
+export const LargeTextPhone: Story = {
+  ...story("default", true),
+  name: "Large text on a phone",
+  render: (args) => (
+    <EnlargedText>
+      <FreshAgentStory {...args} />
+    </EnlargedText>
+  ),
 };
 export const WorstCase: Story = { ...story("worst-case"), name: "Worst case" };
 export const WorstCasePhone: Story = {

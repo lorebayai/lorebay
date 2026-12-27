@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   ActionRow,
   type DialogPlacement,
@@ -43,6 +43,8 @@ interface ResultVerdictProps extends DialogPlacement {
   mode?: ResultVerdictForm | null;
   onModeChange?: (mode: ResultVerdictForm | null) => void;
   initialMode?: ResultVerdictForm;
+  /** Draws every action row, the reason forms' included. */
+  footer?: ComponentType<{ children: ReactNode }>;
   overlayReasons?: boolean;
   onCancel?: () => void;
   error?: string;
@@ -82,6 +84,7 @@ export function ResultVerdictActions({
   dialog,
   dialogShell,
   dialogCancel,
+  footer: Footer,
   overlayReasons,
   onCancel,
   error,
@@ -156,6 +159,7 @@ export function ResultVerdictActions({
         }
         dialog={dialog}
         dialogShell={dialogShell}
+        footer={Footer}
         overlay={overlayReasons}
         error={error}
         onClearError={onClearError}
@@ -217,6 +221,7 @@ export function ResultVerdictActions({
         }
         dialog={dialog}
         dialogShell={dialogShell}
+        footer={Footer}
         overlay={overlayReasons}
         error={error}
         onClearError={onClearError}
@@ -240,8 +245,8 @@ export function ResultVerdictActions({
   const row = (
     <ActionRow
       ref={actions}
-      dialog={dialog}
-      dialogShell={dialogShell}
+      dialog={Footer ? true : dialog}
+      dialogShell={Footer ? true : dialogShell}
       dialogCancel={dialogCancel}
       data-stacked={stacked || undefined}
       data-fill={fill || undefined}
@@ -265,7 +270,7 @@ export function ResultVerdictActions({
           data-verdict="changes"
           size={size}
           density={actionDensity}
-          variant={focused ? "ghost" : undefined}
+          variant={focused && !Footer ? "ghost" : undefined}
           disabled={actionsDisabled}
           onClick={() => {
             setMode("changes");
@@ -279,7 +284,7 @@ export function ResultVerdictActions({
           data-verdict="decline"
           size={size}
           density={actionDensity}
-          variant={focused ? "ghost" : undefined}
+          variant={focused && !Footer ? "ghost" : undefined}
           disabled={actionsDisabled}
           onClick={() => {
             setMode("decline");
@@ -290,5 +295,6 @@ export function ResultVerdictActions({
       )}
     </ActionRow>
   );
+  if (Footer) return <Footer>{row}</Footer>;
   return children ? children({ actions: row }) : row;
 }

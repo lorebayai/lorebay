@@ -136,6 +136,7 @@ request-approval-unapprovable = Nobody can approve { $request } now: this Loreba
 request-decision-noun = { $operation ->
     [accept_task] acceptance
     [answer_request] answer
+    [approve_goal] approval
     [approve_request] approval
     [approve_knowledge] approval
     [confirm_goal] confirmation
@@ -146,6 +147,7 @@ request-decision-noun = { $operation ->
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
 request-decision-outcome = { $decision ->
+    [approve_goal] Approved
     [approve_request] Approved
     [ok_agent] Approved
     [accept_task] Accepted
@@ -239,12 +241,15 @@ request-version-changed =
     .title = Request version changed
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
 
+core-validation-failed-kind-goal-proposal = Use goal approve or goal decline with the proposal version to decide a goal proposal.
+
 work-end-space-archived = { $space } was archived
 work-end-target-gone = The member is no longer in this space.
 work-end-agent-gone = The agent no longer exists.
 work-end-control-target-gone = The target no longer exists.
 
 request-stale-goal-dropped = { $goal } was dropped
+request-stale-goal-returned-to-proposed = { $goal } returned to Proposed
 request-stale-check-lost-pass = { $goal }'s { $check } lost its pass
 request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
 core-request-already-stale-reason = Nothing was recorded. { $request } went stale: { $reason }.

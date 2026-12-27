@@ -8,7 +8,22 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const ARRIVAL_KINDS: [&str; 18] = [
+const RELAY_OPERATIONS: [&str; 12] = [
+    "answer_request",
+    "approve_request",
+    "decline_request",
+    "decline_knowledge",
+    "approve_knowledge",
+    "accept_task",
+    "return_task",
+    "decline_task",
+    "approve_goal",
+    "decline_goal",
+    "confirm_goal",
+    "not_yet_goal",
+];
+
+const ARRIVAL_KINDS: [&str; 19] = [
     "handoff",
     "answer",
     "cancellation",
@@ -16,6 +31,7 @@ const ARRIVAL_KINDS: [&str; 18] = [
     "acceptance",
     "return",
     "decline",
+    "goal_returned",
     "goal_changed",
     "goal_dropped",
     "goal_achieved",
@@ -991,6 +1007,8 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 "accept_task",
                 "answer_request",
                 "approve_request",
+                "approve_goal",
+                "decline_goal",
                 "confirm_goal",
                 "decline_agent",
                 "decline_request",
@@ -1008,7 +1026,8 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 .add(
                     Cond::all()
                         .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision).eq("decline_request"),
+                            Expr::col(SpacePersonRequest::ResolutionDecision)
+                                .is_in(["decline_request", "decline_goal"]),
                         )
                         .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
                 )
@@ -1236,13 +1255,16 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "question",
                 "approval",
                 "result",
+                "goal_proposal",
                 "achievement",
             ]),
         ))
         .check((
             "space_person_request_achievement_check",
             Cond::any()
-                .add(Expr::col(SpacePersonRequest::Kind).ne("achievement"))
+                .add(
+                    Expr::col(SpacePersonRequest::Kind).is_not_in(["achievement", "goal_proposal"]),
+                )
                 .add(
                     Cond::all()
                         .add(Expr::col(SpacePersonRequest::GoalId).is_not_null())
@@ -1805,18 +1827,7 @@ fn request_relay() -> TableCreateStatement {
         )
         .check((
             "space_request_relay_operation_check",
-            Expr::col(R::Operation).is_in([
-                "answer_request",
-                "approve_request",
-                "decline_request",
-                "decline_knowledge",
-                "approve_knowledge",
-                "accept_task",
-                "return_task",
-                "decline_task",
-                "confirm_goal",
-                "not_yet_goal",
-            ]),
+            Expr::col(R::Operation).is_in(RELAY_OPERATIONS),
         ))
         .check((
             "space_request_relay_vendor_strength_check",

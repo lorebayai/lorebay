@@ -2,10 +2,13 @@
   display: grid;
   align-content: start;
   gap: var(--space-lg);
-  inline-size: min(100%, 720px);
   min-inline-size: 0;
-  margin-inline: auto;
   padding-block: var(--space-xs) var(--space-3xl);
+}
+
+.page[data-empty] > header,
+.page[data-empty] .heading {
+  text-align: center;
 }
 
 .section {

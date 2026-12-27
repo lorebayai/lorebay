@@ -54,12 +54,12 @@ agent matches, "No match" and Clear do. Each leaves the filters in place.
 
 Story: Agents registry on a phone.
 
-On a phone the registry keeps the counts above a Filters button and the
-same rows in one column. Each row keeps its selection box, vendor mark,
-sponsor, status word, last seen, spaces and `agentRegistryRowEnd` place.
-A connected row and a disconnected row start their tiles at the same
-line: the disconnected row keeps an empty cell the selection box's
-width instead of a box. Nothing says to use a computer.
+On a phone the registry keeps the counts above a Filters button. Each row
+shows the selection box (or an empty cell for a disconnected agent so tiles
+align), the agent name with vendor and sponsor, and a plain status word.
+Tapping the row opens a sheet with last seen, spaces and any blocked-task
+link. If filtering or disconnecting removes that agent, the sheet closes
+and focus returns to Filters. Nothing says to use a computer.
 
 ```text
 ┌ Agents ────────────────────────────────┐
@@ -67,12 +67,11 @@ width instead of a box. Nothing says to use a computer.
 │ 2 working · 1 waiting on Dana · ...    │
 │ [ Filters ]                            │
 │ ────────────────────────────────────── │
-│ ☐ ◆ Harbor · Claude   Sam Ortiz        │
-│     Working · seen now                 │
-│     Annual plans · Ops                 │
-│ ☐ ◆ Quill · Codex     Sam Ortiz        │
-│     Working · seen 2 min ago           │
-│   ◆ Briar · Cursor    Priya Shah       │
+│ ☐ ◆ Harbor · Claude · Sam Ortiz        │
+│     Working                            │
+│ ☐ ◆ Quill · Codex · Sam Ortiz          │
+│     Working                            │
+│   ◆ Briar · Cursor · Priya Shah        │
 │     disconnected by Lorebay · Nov 12   │
 └────────────────────────────────────────┘
 ```
@@ -158,6 +157,7 @@ their own tool, never by a form here. Offline, the button is left out.
 Stories in Storybook
 
 - No agents yet
+- No agents yet on a phone
 
 ## Disconnect selected agents
 

@@ -1608,12 +1608,7 @@ async fn authorize_repeat_target(
     };
     if let Some(space) = space {
         let authorized = check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
-        if operation == WriteOperation::SetGoal && authorized.role == SpaceRole::Viewer {
-            return Err(SpaceAccessError::GoalRoleRequired {
-                space: authorized.space.name,
-            }
-            .into());
-        }
+        require_goal_creator_role(operation, &authorized)?;
         if matches!(
             operation,
             WriteOperation::ChangeSpaceLayout
@@ -2104,7 +2099,10 @@ enum RepeatAccess {
     clippy::too_many_lines,
     reason = "exhaustive write-operation registry keeps every operation explicit"
 )]
-fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
+fn repeat_roles(
+    caller: &Caller,
+    operation: WriteOperation,
+) -> Result<RepeatAccess, SpaceAccessError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
@@ -2131,17 +2129,20 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
         RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
         RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
-        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
+        WriteOperation::ApproveGoal
+        | WriteOperation::DeclineGoal
+        | WriteOperation::ConfirmGoal
+        | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::AddRound
         | WriteOperation::AddSpendReport
@@ -2166,6 +2167,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
+        ReviewDateKnowledge => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(CHANGE_ROLES))
+        }
         AddComment
         | DismissKnowledge
         | ChangeKnowledgeEntry
@@ -2177,7 +2182,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | EditComment
         | OkAgent
         | RollBackKnowledgeEntry
-        | RuleKnowledge => {
+        | RuleKnowledge
+        | UpToDateKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
@@ -2188,6 +2194,16 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | LinkFile | RegisterAgentFile | StartTask => {
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
+        }
+        WriteOperation::ProposeGoal => {
+            if !caller.is_agent() {
+                return Err(SpaceAccessError::GoalDecisionOwnerRequired(message!(
+                    messages,
+                    "goal-propose-agent-only"
+                )));
+            }
+            caller.agent()?;
+            Ok(RepeatAccess::Roles(READ_ROLES))
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice | ChangeConnectTool
@@ -2320,6 +2336,23 @@ async fn authorize_cancel_repeat(
             && sponsor.to_string() != caller.person_id)
     {
         return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    Ok(())
+}
+
+fn require_goal_creator_role(
+    operation: WriteOperation,
+    authorized: &AuthorizedSpace,
+) -> Result<(), SpaceError> {
+    if matches!(
+        operation,
+        WriteOperation::SetGoal | WriteOperation::ProposeGoal
+    ) && authorized.role == SpaceRole::Viewer
+    {
+        return Err(SpaceAccessError::GoalRoleRequired {
+            space: authorized.space.name.clone(),
+        }
+        .into());
     }
     Ok(())
 }

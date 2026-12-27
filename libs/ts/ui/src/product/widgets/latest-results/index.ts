@@ -1,6 +1,7 @@
 export {
   LatestResults,
   LatestResultsSample,
+  latestResultOrderOptions,
   type LatestResult,
   type LatestResultsHistoricalArrival,
   type LatestResultsOrder,
