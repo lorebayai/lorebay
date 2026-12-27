@@ -29,6 +29,7 @@ pub struct Model {
     pub evidence_link: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub evidence_note: Option<String>,
+    pub evidence_file_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub state: String,
     pub state_finding_id: Option<Uuid>,
@@ -40,6 +41,14 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::space_agent_file::Entity",
+        from = "(Column::TenantId, Column::EvidenceFileId)",
+        to = "(super::space_agent_file::Column::TenantId, super::space_agent_file::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceAgentFile,
     #[sea_orm(
         belongs_to = "super::space_goal::Entity",
         from = "(Column::TenantId, Column::GoalId)",
@@ -72,6 +81,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpacePerson,
+}
+
+impl Related<super::space_agent_file::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFile.def()
+    }
 }
 
 impl Related<super::space_goal::Entity> for Entity {

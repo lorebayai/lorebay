@@ -81,7 +81,11 @@ impl StorageSettlement<'_> {
 
 pub(super) fn ended_store_refs(row: &version::Model) -> Refs {
     let mut refs = object_refs("file", row.file_id, Some(row.space_id));
-    refs.outermost = Some(object_ref("task", row.task_id));
+    refs.outermost = match (row.task_id, row.goal_id) {
+        (Some(task_id), None) => Some(object_ref("task", task_id)),
+        (None, Some(goal_id)) => Some(object_ref("goal", goal_id)),
+        _ => None,
+    };
     refs
 }
 

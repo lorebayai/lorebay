@@ -39,6 +39,7 @@ export interface ReasonFieldProps {
   hint?: string;
   maxLength?: number;
   disabled?: boolean;
+  readOnly?: boolean;
   value: ReasonFieldValue;
   onValueChange: (
     value: ReasonFieldValue,
@@ -71,6 +72,7 @@ export function ReasonField({
   hint,
   maxLength,
   disabled,
+  readOnly,
   value,
   onValueChange,
 }: ReasonFieldProps) {
@@ -106,7 +108,7 @@ export function ReasonField({
             <Toggle
               className={styles.chip}
               key={option.id}
-              disabled={disabled}
+              disabled={disabled || readOnly}
               pressed={value.selectedId === option.id}
               onPressedChange={(pressed, { event }) => {
                 change({ ...value, selectedId: pressed ? option.id : null });
@@ -133,6 +135,7 @@ export function ReasonField({
           rows={3}
           maxLength={maxLength}
           disabled={disabled}
+          readOnly={readOnly}
           placeholder={placeholder}
           aria-labelledby={labelId}
           aria-describedby={hint ? hintId : undefined}

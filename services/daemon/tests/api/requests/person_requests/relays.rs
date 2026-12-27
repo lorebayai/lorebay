@@ -181,8 +181,24 @@ async fn relayed_decision(
 async fn take_back_twice(server: &Server, sam: &Value, asked: &Value) {
     let id = asked["id"].as_str().unwrap();
     let current = read(server, sam, id).await;
-    let input = json!({"decision":current["resolution"]["not_me"]["decision"]});
+    let not_me = &current["resolution"]["not_me"];
+    let decision = not_me["decision"].clone();
     let path = format!("{}/not-me", by_key(id));
+    let input = if not_me["mode"] == "preview" {
+        let preview = request(
+            server,
+            sam,
+            Method::POST,
+            &path,
+            json!({"decision": decision}),
+        )
+        .await;
+        assert_eq!(preview.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let preview: Value = preview.json().await.unwrap();
+        json!({"decision": decision, "confirm": true, "preview": preview["preview"]})
+    } else {
+        json!({"decision": decision})
+    };
     idempotency::replay(
         server,
         sam,
