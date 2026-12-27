@@ -9645,6 +9645,63 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
 }
 
 #[tokio::test]
+async fn repeated_org_join_preserves_undelivered_request_arrivals() -> Result<()> {
+    with_database(async |db| {
+        let team = super::other_agent_tasks::Team::new(db, &["alice"]).await?;
+        let reader = team.chat(&team.alice, &team.prompt, "Reader").await?;
+        let writer = team.chat(&team.alice, &team.prompt, "Writer").await?;
+        let auth = &team.auth;
+        let bearer = token(&reader.tool)?;
+        let caller = agent_caller(auth, bearer).await?;
+        let input = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Reader".into()))
+            .build();
+        lorebay_auth::join_org(auth, &caller, input.clone(), None).await?;
+        let question = serde_json::from_value(json!({
+            "to": reader.caller.person_id, "question": "Publish the launch notes?"
+        }))?;
+        let asked = auth
+            .library
+            .run_write(async |write| {
+                lorebay_core::ask_question(write, &writer.caller, &team.prompt.space.id, question)
+                    .await
+            })
+            .await?;
+        let waiting = lorebay_core::read_agent_waiting(&auth.library, &reader.caller, true).await?;
+        assert!(
+            waiting
+                .items
+                .iter()
+                .any(|item| item.request_id == asked.request.details.id)
+        );
+        let joined = lorebay_auth::join_org(auth, &caller, input, None).await?;
+        assert_eq!(joined.join.as_deref(), Some("joined"));
+        let id = reader.caller.agent()?;
+        let arrivals = auth_json(
+            auth,
+            (
+                Method::GET,
+                &format!("/namespaces/org-a/agents/{id}/arrivals"),
+            ),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        assert!(
+            arrivals["items"]
+                .as_array()
+                .context("arrival items")?
+                .iter()
+                .any(|item| item["request_id"] == asked.request.details.id),
+            "{arrivals}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn org_join_second_agent_needs_consent_and_admits_without_space() -> Result<()> {
     with_database(async |db| {
         let (_, auth, _) = agent_org(db, &["alice"]).await?;

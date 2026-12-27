@@ -856,13 +856,6 @@ pub(super) async fn attach_org_start(
     lorebay_core::record_agent_call(&state.library, &caller).await?;
     let (sponsor, namespace, _) = read_sponsor_and_target(state, &caller, None).await?;
     let waiting = read_agent_waiting(&state.library, &caller, true).await?;
-    lorebay_core::record_session_start_floor(
-        &state.library,
-        &caller,
-        waiting.arrival_floor_seq,
-        &[],
-    )
-    .await?;
     attach_org_space_state(state, &caller, answer).await?;
     answer.waiting_count = Some(waiting.elsewhere);
     answer.namespace = Some(namespace);
