@@ -1303,14 +1303,9 @@ impl ServerBuilder {
             .context("missing PreviewRenderer")?
             .kinds();
         settings.render_source_url = self.config.previews.render_source_url.clone();
-        settings
-            .control_operations
-            .0
-            .extend(lorebay_auth::agent_control_operations(&self.parts)?);
-        settings
-            .control_operations
-            .0
-            .extend(lorebay_auth::person_control_operations(&self.parts)?);
+        let operations = &mut settings.control_operations.0;
+        operations.extend(lorebay_auth::agent_control_operations(&self.parts)?);
+        operations.extend(lorebay_auth::person_control_operations(&self.parts)?);
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
         settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
         settings.core = self
