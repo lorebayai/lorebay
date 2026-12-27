@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
@@ -1220,14 +1220,15 @@ pub(super) fn entry_visible_to(entry: &entry::Model, caller: &Caller) -> bool {
     }
 }
 
-/// Returns IDs of `entries` the caller's policy allows `get_knowledge` to read.
-/// Callers must already have checked space access and any publication visibility rules.
-pub(super) async fn readable_entry_ids(
+/// Keeps the entries that aren't erased and, given a caller, that its reads may show.
+/// Callers must already have checked access to the entries' spaces.
+pub(super) async fn readable_entries(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     caller: Option<&Caller>,
-    entries: &[entry::Model],
-) -> anyhow::Result<HashSet<Uuid>> {
+    mut entries: Vec<entry::Model>,
+) -> anyhow::Result<Vec<entry::Model>> {
+    entries.retain(|entry| caller.is_none_or(|caller| entry_visible_to(entry, caller)));
     let records = entries
         .iter()
         .map(|entry| ReadRecord {
@@ -1238,19 +1239,7 @@ pub(super) async fn readable_entry_ids(
         })
         .collect();
     let read = ("get_knowledge", TargetKind::KnowledgeEntry);
-    readable_records(state, tx, caller, read, records).await
-}
-
-/// Keeps the entries that aren't erased and, given a caller, that its reads may show.
-/// Callers must already have checked access to the entries' spaces.
-pub(super) async fn readable_entries(
-    state: &LibraryState,
-    tx: &DatabaseTransaction,
-    caller: Option<&Caller>,
-    mut entries: Vec<entry::Model>,
-) -> anyhow::Result<Vec<entry::Model>> {
-    entries.retain(|entry| caller.is_none_or(|caller| entry_visible_to(entry, caller)));
-    let readable = readable_entry_ids(state, tx, caller, &entries).await?;
+    let readable = readable_records(state, tx, caller, read, records).await?;
     entries.retain(|entry| readable.contains(&entry.id));
     Ok(entries)
 }

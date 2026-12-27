@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{display_name_or_derived, readable_entry_ids, resolved_display_name};
+use super::knowledge::{display_name_or_derived, readable_entries, resolved_display_name};
 use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before,
     proposal_difference_within_budget,
@@ -960,7 +960,11 @@ pub(super) async fn review_entry_links<'a>(
         .filter(|entry| entry.deleted_at.is_none() && seen.insert(entry.id))
         .cloned()
         .collect();
-    readable_entry_ids(state, transaction, caller, &live_entries).await
+    Ok(readable_entries(state, transaction, caller, live_entries)
+        .await?
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect())
 }
 
 fn collect_version_pairs(
