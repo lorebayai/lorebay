@@ -19,7 +19,7 @@ use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
-use super::goals::{GoalQuery, list_goals};
+use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::live::{can_read_live_task, readable_live_tasks};
@@ -1154,12 +1154,8 @@ pub async fn add_checkpoint(
         .checked_add(1)
         .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
     let mut sanitizer = TextSanitizer::new();
-    let input = clean_checkpoint(
-        input,
-        &key,
-        &mut sanitizer,
-        &write.state().settings().core.texts,
-    )?;
+    let limits = &write.state().settings().core.texts;
+    let input = clean_checkpoint(input, &key, &mut sanitizer, limits)?;
     let time = checkpoint_time(&task, write.now_millis()?)?;
     let (checkpoint, task, has_result) = save_checkpoint_and_result(
         transaction,
@@ -1172,19 +1168,13 @@ pub async fn add_checkpoint(
             next_count,
             chapter,
             &mut sanitizer,
-            &write.state().settings().core.texts,
+            limits,
         ),
     )
     .await?;
     if let Some(spend) = spend {
-        super::goals::record_task_spend(
-            write,
-            caller,
-            goal.as_ref(),
-            spend,
-            super::goals::SpendSource::Checkpoint(checkpoint.id),
-        )
-        .await?;
+        let source = SpendSource::Checkpoint(checkpoint.id);
+        record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
     }
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
