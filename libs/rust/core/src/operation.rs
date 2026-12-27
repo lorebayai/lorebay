@@ -3249,6 +3249,10 @@ impl<'a> Write<'a> {
             .context("personal context erasure journal is not configured")
     }
 
+    pub(crate) fn erasure_entry_id(&self) -> Option<Uuid> {
+        self.erasure_records.first().map(|record| record.entry_id)
+    }
+
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
         self.erasure_records.push(record);
     }

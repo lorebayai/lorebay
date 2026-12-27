@@ -590,6 +590,7 @@ async fn decided(
             DecidedRequest {
                 request,
                 removed: Vec::new(),
+                erasure_entry_id: None,
             }
         }
     };

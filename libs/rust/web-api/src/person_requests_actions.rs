@@ -676,7 +676,7 @@ impl Action {
         caller: &Caller,
         space: Option<&str>,
         request: &str,
-    ) -> Result<(PersonRequest, AskWords, Vec<String>), ApproveExit> {
+    ) -> Result<(ActionResult, Option<Uuid>), ApproveExit> {
         let decided = match (self, space) {
             (Self::NotMe(input), Some(space)) => lorebay_core::not_me_request(
                 write,
@@ -731,18 +731,29 @@ impl Action {
                 return Err(ApproveExit::Problem(ApiProblem::not_found()));
             }
         };
-        let DecidedRequest { request, removed } = decided;
-        Ok((request, (None, None), removed))
+        Ok(decided_action(decided))
     }
+}
+
+fn decided_action(decided: DecidedRequest) -> (ActionResult, Option<Uuid>) {
+    let DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id,
+    } = decided;
+    ((request, (None, None), removed), erasure_entry_id)
 }
 
 fn asked(
     result: Result<AskedRequest, PersonRequestError>,
-) -> Result<(PersonRequest, AskWords, Vec<String>), ApproveExit> {
+) -> Result<(ActionResult, Option<Uuid>), ApproveExit> {
     let asked = result
         .map_err(ApiProblem::from)
         .map_err(ApproveExit::Problem)?;
-    Ok((asked.request, (asked.say, asked.address), asked.removed))
+    Ok((
+        (asked.request, (asked.say, asked.address), asked.removed),
+        None,
+    ))
 }
 
 async fn approve_outcome(
@@ -796,8 +807,8 @@ pub async fn ask_for_change(
 /// An ask's sentence and the request's web address.
 type AskWords = (Option<String>, Option<String>);
 
-type ActionWriteResult =
-    Result<lorebay_core::Written<(PersonRequest, AskWords, Vec<String>)>, ApproveExit>;
+type ActionResult = (PersonRequest, AskWords, Vec<String>);
+type ActionWriteResult = Result<lorebay_core::Written<ActionResult>, ApproveExit>;
 
 async fn perform<S: WebApiState>(
     state: &S,
@@ -869,7 +880,7 @@ async fn perform_prepared(
         _ => StatusCode::OK,
     };
     let written = write_once(state, call, async |write| {
-        let result = action
+        let (result, erasure_entry_id) = action
             .write(write, caller, space.as_deref(), &request)
             .await?;
         // An approval that only withdrew its request commits, and answers a conflict.
@@ -881,7 +892,7 @@ async fn perform_prepared(
         let outcome = RecordedOutcome {
             status: answered.as_u16(),
             result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
-            erasure_entry_id: None,
+            erasure_entry_id,
         };
         Ok::<_, ApproveExit>((result, outcome))
     })
