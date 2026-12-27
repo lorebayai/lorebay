@@ -7,6 +7,7 @@ use lorebay_messages::{Message, Value, message};
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Reference, Secret, SortKey, is_id_shaped, sha256_hex};
 use sea_orm::entity::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::SelectStatement;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -26,7 +27,7 @@ use super::live::{can_read_live_task, readable_live_tasks};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
-use super::people::{people_names, person_by_id, person_by_username};
+use super::people::{people_names, people_with_former, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::request_reads::{conceals_request_details, waiting_notice};
@@ -50,6 +51,7 @@ use super::task_links::{
     resolve_blockers,
 };
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
+use super::task_offers::latest_offer;
 use super::task_result_sections::ResultSection;
 use super::task_results::{
     checkpoint_results, delete_results_for_task, filter_task_files, hydrate_task_results,
@@ -137,6 +139,7 @@ pub enum TaskError {
         limit: usize,
     },
     ReviewOpen(Message),
+    Taken(Message),
     #[error("{error}")]
     Text {
         field: &'static str,
@@ -389,6 +392,10 @@ pub struct Task {
     pub return_tag: Option<TaskReturnTag>,
     pub person: String,
     pub person_id: String,
+    /// Present only when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person_former: bool,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
@@ -806,6 +813,7 @@ impl TaskError {
             Self::VerifiedItemNotFound => "verified_item.not_found",
             Self::ResultChanged { .. } => "task.result_changed",
             Self::ReviewOpen(_) => "task.review_open",
+            Self::Taken(_) => "task.taken",
             Self::NotAbandoned(_) => "task.not_abandoned",
             Self::CancelPreview(_) => "validation.failed",
             Self::CheckpointTooLong { .. }
@@ -830,6 +838,7 @@ impl TaskError {
             | Self::OwnPartyAccept(detail)
             | Self::RelayNotAllowed(detail)
             | Self::ReviewOpen(detail)
+            | Self::Taken(detail)
             | Self::Validation { detail, .. }
             | Self::VersionChanged(detail) => detail.clone(),
             Self::Caller(error) => error.message(),
@@ -2389,6 +2398,17 @@ pub(super) async fn names_for(
     tasks: &[task::Model],
     state_changers: impl Iterator<Item = String>,
 ) -> anyhow::Result<HashMap<String, String>> {
+    Ok(names_for_with_former(caller, handle, tasks, state_changers)
+        .await?
+        .0)
+}
+
+async fn names_for_with_former(
+    caller: &Caller,
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+    state_changers: impl Iterator<Item = String>,
+) -> anyhow::Result<(HashMap<String, String>, HashSet<String>)> {
     let tenant = &caller.tenant_id;
     let mut ids: Vec<String> = tasks
         .iter()
@@ -2404,9 +2424,16 @@ pub(super) async fn names_for(
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashSet::new()));
     }
-    let mut names = people_names(handle.transaction(), tenant, &ids).await?;
+    let mut names = HashMap::new();
+    let mut former = HashSet::new();
+    for (id, (name, is_former)) in people_with_former(handle.transaction(), tenant, &ids).await? {
+        if is_former {
+            former.insert(id.clone());
+        }
+        names.insert(id, name);
+    }
     let mut spaces = tasks.iter().map(|task| task.space_id).collect::<Vec<_>>();
     spaces.sort_unstable();
     spaces.dedup();
@@ -2416,7 +2443,7 @@ pub(super) async fn names_for(
             .into_iter()
             .map(|(id, name)| (id.to_string(), name)),
     );
-    Ok(names)
+    Ok((names, former))
 }
 
 pub(super) async fn readable_tasks(
@@ -2630,13 +2657,13 @@ async fn read_full_task(
         .effective_open_for_tasks(&[task.id], db_now)
         .await?;
     let open_result = open_result_for_done(tx, &task).await?;
-    let latest_offer = latest_task_offer(tx, &task, db_now).await?;
+    let latest_offer = latest_offer(tx, &task, db_now).await?;
     let refs = FullTaskRequestRefs::builder()
         .holding(holding.as_slice())
         .open_result(open_result.as_ref())
         .latest_offer(latest_offer.as_ref())
         .build();
-    let names = full_task_names(caller, handle, &task, refs).await?;
+    let (names, person_former) = full_task_names(caller, handle, &task, refs).await?;
     let space = space_identity(handle, &task.space_id.to_string()).await?;
     let files = completed_agent_files(tx, state.settings(), caller, &task).await?;
     let silent_flag =
@@ -2655,6 +2682,7 @@ async fn read_full_task(
         true,
         (&parents, &goals),
     )?;
+    task.person_former = person_former;
     task.result = result;
     task.flags.extend(silent_flag);
     add_task_links(
@@ -2914,34 +2942,6 @@ pub(super) fn apply_returned_task_reason(
     Ok(())
 }
 
-async fn latest_task_offer(
-    tx: &DatabaseTransaction,
-    task: &task::Model,
-    db_now: chrono::DateTime<chrono::Utc>,
-) -> Result<Option<space_person_request::Model>, TaskError> {
-    if task.state != "planned" {
-        return Ok(None);
-    }
-    let Some(row) = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_offer_for_task(task.tenant_id, task.id, task.state_changed_at)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let effective = super::person_request_list::effective_requests(tx, from_ref(&row), db_now)
-        .await?
-        .into_iter()
-        .next();
-    Ok(effective.filter(|row| {
-        row.status == "pending"
-            || (row.status == "resolved"
-                && row.take_option_id.is_some()
-                && row.resolution_option_id == row.take_option_id)
-    }))
-}
-
 fn build_task_offer(
     row: Option<space_person_request::Model>,
     names: &HashMap<String, String>,
@@ -2983,7 +2983,7 @@ async fn full_task_names(
     handle: OperationHandle<'_>,
     task: &task::Model,
     requests: FullTaskRequestRefs<'_>,
-) -> Result<HashMap<String, String>, TaskError> {
+) -> Result<(HashMap<String, String>, bool), TaskError> {
     let extra = task
         .state_changed_by
         .map(|id| id.to_string())
@@ -3006,7 +3006,9 @@ async fn full_task_names(
                 .and_then(|row| row.waits_on)
                 .map(|id| id.to_string()),
         );
-    Ok(names_for(caller, handle, from_ref(task), extra).await?)
+    let (names, former) = names_for_with_former(caller, handle, from_ref(task), extra).await?;
+    let person_former = former.contains(&task.person_id.to_string());
+    Ok((names, person_former))
 }
 
 pub(super) async fn task_request_words(
@@ -3465,6 +3467,7 @@ pub(super) fn listing_filter<'a>(
     filters: &'a TaskFilters,
     (person_id, goal): (Option<&'a str>, Option<GoalFilter>),
     caller: &'a Caller,
+    excluded: Option<&'a SelectStatement>,
 ) -> Result<TaskListFilter<'a>, TaskError> {
     let own_agent_id = (filters.own && caller.is_agent())
         .then(|| caller.agent())
@@ -3481,6 +3484,7 @@ pub(super) fn listing_filter<'a>(
         own_agent_id,
         keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
         goal,
+        excluded,
     })
 }
 

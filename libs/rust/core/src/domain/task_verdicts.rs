@@ -1509,6 +1509,7 @@ fn build_verdict_relay<'a>(
         PersonRequestPerson {
             id: sponsor_id,
             name: sponsor_name,
+            former: false,
         },
         None,
         attribution,

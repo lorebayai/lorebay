@@ -49,7 +49,10 @@ import {
   ownAgentApprovalSettled,
   type OwnAgentApproval,
 } from "../own-agent-approval/model";
-import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
+import {
+  OwnAgentApprovalView,
+  OwnAgentByline,
+} from "../own-agent-approval/own-agent-approval-view";
 import { ResultVerdictActions } from "../waiting-on-you/result-verdict";
 import {
   Evidence,
@@ -156,7 +159,7 @@ export function Frame({
   title: string;
   heading?: RefObject<HTMLHeadingElement | null>;
   headingId?: string;
-  status?: string;
+  status?: string | false;
   back?: ReactNode;
   /** Who asks, above the title. */
   who?: ReactNode;
@@ -779,79 +782,74 @@ function OwnAgentScreen({
   claimDecision: () => boolean;
 }) {
   const t = useTranslations();
-  const page = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const channel = stepUpChannel(t, request.openedFrom);
   const open = !receipt && !ownAgentApprovalSettled(approval);
   const disabled = !canDecide || !online || !open;
 
   useLayoutEffect(() => {
-    if (receipt && focusReceipt)
-      page.current?.querySelector<HTMLElement>("[data-pane-heading]")?.focus();
+    if (receipt && focusReceipt) heading.current?.focus();
   }, [focusReceipt, receipt]);
 
   return (
-    <main ref={page} className={css.ownAgent} data-phone={phone || undefined}>
-      <div className={css.ownAgentColumn}>
-        <div className={css.ownAgentHead}>
-          <div className={css.ownAgentBrand}>
-            <Logo />
-          </div>
-          {!online && canDecide && open && (
-            <OfflineNotice onRetry={onRecovery}>
-              {t("web.stepUpView.stepUpView.offlineDecide")}
-            </OfflineNotice>
-          )}
+    <Frame
+      title={approval.title}
+      heading={heading}
+      // The receipt is its own live region, so the frame adds none.
+      status={false}
+      back={
+        inboxHref && (
+          <BackLink href={inboxHref} onNavigate={navigation.onNavigate} />
+        )
+      }
+      who={
+        <div className={css.ownAgentAsk}>
+          <p>{request.target.title}</p>
+          <OwnAgentByline approval={approval} />
         </div>
-        <OwnAgentApprovalView
-          approval={approval}
-          contextLabel={request.target.title}
-          presentation="step-up"
-          phone={phone}
-          approveLabel={approveLabel}
-          approveAccessibleName={approveAccessibleName}
-          details={inboxPaneDetails}
-          resolution={
-            receipt ? (
-              <Receipt receipt={receipt} live />
-            ) : !canDecide ? (
-              <p className={css.next}>
-                {t("web.stepUpView.stepUpView.readOnly")}
-              </p>
-            ) : undefined
-          }
-          disabled={disabled}
-          deciding={decisionAccepted}
-          error={open && canDecide ? refusal?.message : undefined}
-          errorKey={refusal?.attempt}
-          onApprove={() => {
-            if (!disabled && claimDecision())
-              onDecide({ requestId: request.id, channel, action: "confirm" });
-          }}
-          onDecline={(reason) => {
-            if (!disabled && claimDecision())
-              onDecide({
-                requestId: request.id,
-                channel,
-                action: "declined",
-                reason,
-              });
-          }}
-        />
-        {inboxHref && (
-          <Button
-            render={<a href={inboxHref} />}
-            variant="ghost"
-            size="page-action"
-            leadingIcon={ArrowLeft}
-            onClick={(event) => {
-              followRouteLink(event, inboxHref, navigation.onNavigate);
-            }}
-          >
-            {t("web.requestReview.shared.backToInbox")}
-          </Button>
-        )}
-      </div>
-    </main>
+      }
+    >
+      {!online && canDecide && open && (
+        <OfflineNotice onRetry={onRecovery}>
+          {t("web.stepUpView.stepUpView.offlineDecide")}
+        </OfflineNotice>
+      )}
+      <OwnAgentApprovalView
+        approval={approval}
+        headingRef={heading}
+        presentation="step-up"
+        phone={phone}
+        approveLabel={approveLabel}
+        approveAccessibleName={approveAccessibleName}
+        details={inboxPaneDetails}
+        resolution={
+          receipt ? (
+            <Receipt receipt={receipt} live />
+          ) : !canDecide ? (
+            <p className={css.next}>
+              {t("web.stepUpView.stepUpView.readOnly")}
+            </p>
+          ) : undefined
+        }
+        disabled={disabled}
+        deciding={decisionAccepted}
+        error={open && canDecide ? refusal?.message : undefined}
+        errorKey={refusal?.attempt}
+        onApprove={() => {
+          if (!disabled && claimDecision())
+            onDecide({ requestId: request.id, channel, action: "confirm" });
+        }}
+        onDecline={(reason) => {
+          if (!disabled && claimDecision())
+            onDecide({
+              requestId: request.id,
+              channel,
+              action: "declined",
+              reason,
+            });
+        }}
+      />
+    </Frame>
   );
 }
 

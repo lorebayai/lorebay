@@ -2589,12 +2589,14 @@ async fn end_memberships(
             "sponsor_removed" => "sponsor_removed",
             _ => "agent_removed",
         };
+        let return_needs_ok =
+            input.cause == "agent_removed" && input.space_id.is_some() && actor_name.is_some();
         MemberRepository::builder()
             .connection(write.transaction())
             .build()
             .end_agents_with_cause(
                 &members.iter().map(|row| row.id).collect::<Vec<_>>(),
-                removed_cause,
+                (removed_cause, return_needs_ok),
                 actor_name,
                 input.now,
             )

@@ -41,30 +41,16 @@
   min-block-size: 0;
 }
 
-.form {
-  max-inline-size: var(--space-reading-max);
+.form .select {
+  --select-width: 100%;
+
+  inline-size: 100%;
 }
 
 .form[data-phone] .select[data-variant="field"] {
   max-inline-size: none;
   min-block-size: var(--space-target-touch);
   text-align: start;
-}
-
-.formActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-}
-
-.formActions[data-phone] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.formActions[data-phone] button {
-  inline-size: 100%;
-  min-block-size: 48px;
 }
 
 .consequence {

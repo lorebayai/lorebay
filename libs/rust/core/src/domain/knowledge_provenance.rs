@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use super::agent_names::{agent_names, agent_names_for_caller, qualifies_for_caller};
 use super::decision_channel::DecisionChannel;
-use super::people::people_names;
-use super::person_request_list::{own_party_approval_mark, person};
+use super::people::people_with_former;
+use super::person_request_list::own_party_approval_mark;
 use super::stored::{require_stored_id, wire_time};
 use super::task_marks::{MarkSlot, add_agent_marks};
 use super::{
@@ -286,12 +286,26 @@ struct Lookups {
     requests: Vec<request::Model>,
     proposals: Vec<ProposalRequester>,
     relays: Vec<space_request_relay::Model>,
-    people: HashMap<String, String>,
+    people: HashMap<String, (String, bool)>,
     agents: HashMap<Uuid, String>,
     bare_agents: HashMap<Uuid, String>,
 }
 
 impl Lookups {
+    fn person(&self, id: Uuid) -> Result<PersonRequestPerson, PersonRequestError> {
+        let key = id.to_string();
+        let (name, former) = self
+            .people
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
+        Ok(PersonRequestPerson {
+            id: key,
+            name,
+            former,
+        })
+    }
+
     fn provenance(
         &self,
         own: &ProvenanceSource,
@@ -320,7 +334,7 @@ impl Lookups {
         &self,
         source: &ProvenanceSource,
     ) -> Result<KnowledgeProvenance, PersonRequestError> {
-        let applied_by = person(&self.people, source.applied_by)?;
+        let applied_by = self.person(source.applied_by)?;
         let at = wire_time(source.created_at);
         let request = source
             .request_id
@@ -384,7 +398,7 @@ impl Lookups {
         if own.version == origin.version {
             return Ok(None);
         }
-        let by = person(&self.people, own.applied_by)?;
+        let by = self.person(own.applied_by)?;
         let (change, version, line) = if let Some(version) = own.takes_back {
             (
                 KnowledgePutBackChange::TakenBack,
@@ -414,7 +428,7 @@ impl Lookups {
         own: &ProvenanceSource,
     ) -> Result<Option<KnowledgeTakenBackVersion>, PersonRequestError> {
         if let Some(version) = own.takes_back {
-            let by = person(&self.people, own.applied_by)?;
+            let by = self.person(own.applied_by)?;
             return Ok(Some(taken_back_mark(version, by)));
         }
         let Some(voided_by) = self
@@ -424,7 +438,7 @@ impl Lookups {
         else {
             return Ok(None);
         };
-        let by = person(&self.people, voided_by)?;
+        let by = self.person(voided_by)?;
         Ok(Some(taken_back_mark(own.version, by)))
     }
 
@@ -467,7 +481,7 @@ impl Lookups {
                 })
             });
         Ok(Some(KnowledgeWriter {
-            person: person(&self.people, first.requested_by)?,
+            person: self.person(first.requested_by)?,
             agent,
         }))
     }
@@ -619,7 +633,7 @@ async fn read_lookups(
         agents.clone()
     };
     Ok(Lookups {
-        people: people_names(transaction, tenant, &people).await?,
+        people: people_with_former(transaction, tenant, &people).await?,
         agents,
         bare_agents,
         requests,

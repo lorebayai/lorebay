@@ -13,6 +13,8 @@ pub struct Model {
     pub code_hash: Option<String>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub sign_up_hash: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub new_address: Option<String>,
     pub expires_at: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

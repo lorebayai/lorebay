@@ -240,7 +240,9 @@ export const FailedAndBlockedPhone: Story = {
       canvas.queryByRole("link", { name: blockingAgentTask.key }),
     ).toBeNull();
     await userEvent.click(
-      canvas.getByRole("button", { name: "Quill, Blocked by a task" }),
+      canvas.getByRole("button", {
+        name: "Quill· Codex· Priya Nair Blocked by a task",
+      }),
     );
     const page = within(canvasElement.ownerDocument.body);
     await expect(

@@ -111,6 +111,7 @@ import {
   folderPathLabel,
   knowledgeFolderOptions,
   knowledgeHref,
+  knowledgeBacklinks,
   knowledgeLinks,
   levelsAt,
   type Folder,
@@ -1310,6 +1311,17 @@ function KnowledgeWorkspace({
         spaceName={spaceName}
         creating={editor?.creating}
         entryLinks={entryLinks}
+        incoming={
+          dialog === "remove" && currentEntry
+            ? knowledgeBacklinks(currentEntry, allEntries, format.compare).map(
+                ({ id, name }) => ({
+                  id,
+                  title: name,
+                  folder: folderByEntryId.get(id) ?? rootName,
+                }),
+              )
+            : undefined
+        }
         name={
           editor?.draft.name ||
           confirmationBaseDraft.name ||

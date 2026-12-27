@@ -475,10 +475,12 @@ function DisconnectConfirmation({
                     <p>
                       {isAll
                         ? t("web.agentPages.disconnect.bringBackAll")
-                        : t.rich("web.agentPages.disconnect.bringBack", {
-                            name,
-                            v: (chunks) => <bdi>{chunks}</bdi>,
-                          })}
+                        : subject.kind === "space"
+                          ? t("web.agentPages.disconnect.bringBackToSpace")
+                          : t.rich("web.agentPages.disconnect.bringBack", {
+                              name,
+                              v: (chunks) => <bdi>{chunks}</bdi>,
+                            })}
                     </p>
                   </>
                 ),

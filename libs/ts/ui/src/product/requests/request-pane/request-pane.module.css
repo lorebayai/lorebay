@@ -1,4 +1,6 @@
 .paneCard {
+  --sheet-pad: var(--focused-page-sheet-padding);
+
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   max-block-size: calc(100dvh - 2 * 16px);
@@ -12,11 +14,17 @@
 .paneBody,
 .decisionFoot {
   min-width: 0;
-  padding: var(--space-lg);
+  padding: var(--space-lg) var(--sheet-pad);
 }
 
 .decisionFoot {
   padding-block: var(--space-md);
+}
+
+@media (width <= 640px) {
+  .paneCard {
+    --sheet-pad: var(--focused-page-sheet-phone-padding);
+  }
 }
 
 .paneBody {
@@ -112,13 +120,15 @@
 }
 
 .phonePaneBody .paneCard {
+  --sheet-pad: var(--focused-page-sheet-phone-padding);
+
   border-radius: 0;
   border-inline: 0;
 }
 
 .phonePaneBody .paneBody,
 .phonePaneBody .decisionFoot {
-  padding: var(--space-md);
+  padding: var(--space-md) var(--sheet-pad);
 }
 
 .phonePaneBody .paneBody:last-child {

@@ -30,6 +30,8 @@ use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
 use super::stored::require_stored_id;
+use super::task_leases::reconcile_request;
+use super::task_offers::end_lost_keeping;
 use super::time::now_millis;
 use super::{
     PersonRequestError, lock_tenant_for_person_change, lock_tenant_for_space_state,
@@ -245,7 +247,7 @@ pub(crate) async fn pass_ineligible_requests(
         .build()
         .active_for_requests(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
-    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     for mut row in pending {
         let Some(space_id) = row.space_id else {
             continue;
@@ -269,19 +271,13 @@ pub(crate) async fn pass_ineligible_requests(
         else {
             continue;
         };
-        if let Some(hold) = holds.remove(&row.id).filter(|hold| hold.kind == "pick") {
-            settle_or_take_back_hold(write, &mut row, now, HoldAction::TakeBack, hold).await?;
-        }
-        if row.take_option_id.is_some() {
-            if row.status == "pending" && waiter == Some(row.requested_by) {
-                returned_offers.push(row);
-                continue;
-            }
-        } else {
-            // A task can be shared by several requests and reconciliation sees prior settlements.
-            super::task_leases::reconcile_request(write, &row).await?;
-        }
+        let hold = holds.remove(&row.id);
+        settle_passing_request(write, &mut row, hold, now).await?;
         if row.status != "pending" {
+            continue;
+        }
+        if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
+            returned_offers.push(row);
             continue;
         }
         let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
@@ -291,7 +287,24 @@ pub(crate) async fn pass_ineligible_requests(
         handoffs.push(handoff_record(&row, waiter, cause));
     }
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
-    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await
+    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
+    end_lost_keeping(write, tenant, spaces, person).await
+}
+
+async fn settle_passing_request(
+    write: &mut Write<'_>,
+    row: &mut space_person_request::Model,
+    hold: Option<space_request_hold::Model>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    if let Some(hold) = hold.filter(|hold| hold.kind == "pick") {
+        settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
+    }
+    if row.take_option_id.is_none() {
+        // A task can be shared by several requests and reconciliation sees prior settlements.
+        reconcile_request(write, row).await?;
+    }
+    Ok(())
 }
 
 async fn withdraw_returned_offers(

@@ -2,7 +2,11 @@ import { host } from "@host";
 import { pageTitleMetadata } from "../page-metadata";
 import { webMessages } from "../../../messages";
 
-import { accountDeletionPreviewItem, deleteAccount } from "../../api/accounts";
+import {
+  accountDeletionPreviewItem,
+  deleteAccount,
+  deletionRefusalOrg,
+} from "../../api/accounts";
 import { getLocale } from "next-intl/server";
 import { isReleased } from "../../capabilities";
 import { readAppearance } from "../../server/appearance";
@@ -22,13 +26,28 @@ import { guardedRead } from "./read-guard";
 import {
   toEmailChange,
   type DeleteAccount,
+  type DeletionRefusalOrg,
 } from "../../views/account/accounts/profile/model";
 import { SettingsProfileClient } from "./settings-profile-client";
 
 type DeletionPreviewRead = {
   deletion?: DeleteAccount;
   deletionRefusal?: string;
+  deletionRefusalOrgs?: readonly DeletionRefusalOrg[];
 };
+
+function parseRefusalOrgs(
+  members: Record<string, unknown> | undefined,
+): DeletionRefusalOrg[] {
+  const rawOrgs = members?.orgs;
+  if (!Array.isArray(rawOrgs)) return [];
+  const orgs: DeletionRefusalOrg[] = [];
+  for (const org of rawOrgs) {
+    const parsed = deletionRefusalOrg.safeParse(org);
+    if (parsed.success) orgs.push(parsed.data);
+  }
+  return orgs;
+}
 
 async function readDeletionPreview(profile: {
   id: string;
@@ -58,6 +77,7 @@ function parseDeletionPreview(
   const organizations: DeleteAccount["organizations"][number][] = [];
   const lines: string[] = [];
   let deletionRefusal: string | undefined;
+  let deletionRefusalOrgs: DeletionRefusalOrg[] = [];
   for (const item of raw) {
     const parsed = accountDeletionPreviewItem.safeParse(item);
     if (!parsed.success) continue;
@@ -114,6 +134,7 @@ function parseDeletionPreview(
       lines.push(entry.line);
     } else {
       deletionRefusal = entry.sentence;
+      deletionRefusalOrgs = parseRefusalOrgs(entry.members);
     }
   }
   const by = profile.email ? "email" : "username";
@@ -129,6 +150,9 @@ function parseDeletionPreview(
       ...(lines.length > 0 ? { lines } : {}),
     },
     ...(deletionRefusal ? { deletionRefusal } : {}),
+    ...(deletionRefusal && deletionRefusalOrgs.length > 0
+      ? { deletionRefusalOrgs }
+      : {}),
   };
 }
 
@@ -163,6 +187,7 @@ export async function renderProfileSettingsPage(
       offeredZone: appearance?.time_zone_offered ?? null,
       deletion: deletionRead.deletion,
       deletionRefusal: deletionRead.deletionRefusal,
+      deletionRefusalOrgs: deletionRead.deletionRefusalOrgs,
     };
   });
 
@@ -188,6 +213,7 @@ export async function renderProfileSettingsPage(
     offeredZone,
     deletion,
     deletionRefusal,
+    deletionRefusalOrgs,
   } = result.value;
   const usernameChange =
     discovery.capabilities.account.includes("username_change");
@@ -222,6 +248,7 @@ export async function renderProfileSettingsPage(
         exportHref={routePath("settings_export")}
         initialDeletion={deletion}
         initialDeletionRefusal={deletionRefusal}
+        initialDeletionRefusalOrgs={deletionRefusalOrgs}
       />
     </>
   );

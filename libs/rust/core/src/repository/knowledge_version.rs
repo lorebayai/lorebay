@@ -83,18 +83,37 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let mut rows = Vec::new();
         for chunk in pairs.chunks(super::RESULT_BATCH) {
-            let mut condition = Condition::any();
-            for (id, version) in chunk {
-                condition = condition.add(
-                    Condition::all()
-                        .add(Column::KnowledgeId.eq(*id))
-                        .add(Column::Version.eq(*version)),
-                );
-            }
             rows.extend(
                 Entity::find()
                     .filter(Column::TenantId.eq(tenant_id))
-                    .filter(condition)
+                    .filter(exact_versions(chunk))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn possible_link_bodies(
+        &self,
+        tenant_id: Uuid,
+        pairs: &[(Uuid, i64)],
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in pairs.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .columns([Column::KnowledgeId, Column::Content])
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(exact_versions(chunk))
+                    // Markdown character references can supply the colon in a link's scheme.
+                    .filter(
+                        Condition::any()
+                            .add(Column::Content.like("%:%"))
+                            .add(Column::Content.like("%&%")),
+                    )
+                    .into_tuple::<(Uuid, String)>()
                     .all(self.connection)
                     .await?,
             );
@@ -239,4 +258,16 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
         }
         Ok(rows)
     }
+}
+
+fn exact_versions(pairs: &[(Uuid, i64)]) -> Condition {
+    pairs
+        .iter()
+        .fold(Condition::any(), |condition, (id, version)| {
+            condition.add(
+                Condition::all()
+                    .add(Column::KnowledgeId.eq(*id))
+                    .add(Column::Version.eq(*version)),
+            )
+        })
 }

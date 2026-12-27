@@ -1,17 +1,19 @@
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
-    LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget,
-    RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceRole, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
-    TenantKind, WriteOperation, add_person, add_space_member, ask_question, authorize_repeat,
+    AgentAdmission, AgentAdmissionInput, AgentDeparture, AgentIdentity, AskQuestion, CallTarget,
+    Caller, CancelTaskInput, CreatedTask, LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails,
+    PersonRequestContent, PersonRequestFilters, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, PursuitTarget, RemovalConfirmation, SpaceChanges, SpaceMemberFilters,
+    SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation, add_person,
+    add_space_member, admit_named_agent, agent_join_code, ask_question, authorize_repeat,
     cancel_task, change_person, change_space, claim_task, create_knowledge_entry,
     create_space_as_owner, create_task, decide_agent_join, finish_task, is_admitted_agent,
-    list_space_members, plan_task, pursue_goal, read_agent_admissions, read_person_request,
-    read_person_request_after_withdrawal, read_person_request_by_id,
+    list_person_requests, list_space_members, plan_task, pursue_goal, read_agent_admissions,
+    read_person_request, read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_in_namespace, read_space, remove_agent, remove_space_member, set_goal,
     submit_person_request, withdraw_person_request,
 };
@@ -1960,6 +1962,80 @@ async fn waiting_rejoin(fixture: &Fixture) -> Result<()> {
     let tenant = &fixture.person.tenant_id;
     assert!(is_admitted_agent(&transaction, tenant, Uuid::parse_str(agent)?).await?);
     Ok(())
+}
+
+#[tokio::test]
+async fn removed_agent_returns_as_viewer_after_lead_approval() {
+    super::with_postgres(async |fixture| approve_viewer_return(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| approve_viewer_return(fixture).await.unwrap()).await;
+}
+
+async fn approve_viewer_return(fixture: &Fixture) -> Result<()> {
+    let (state, owner, agent) = (&fixture.state, &fixture.person, &fixture.agent);
+    let space = create_space_as_owner(
+        state,
+        owner,
+        NewSpace::new("Review".into(), None)?.agent_joining(false, SpaceRole::Contributor)?,
+    )
+    .await?;
+    fixture.join_agent(agent, &space.id).await;
+    let transaction = fixture.database.begin().await?;
+    let code = agent_join_code(&transaction, &agent.tenant_id, &space.id).await?;
+    transaction.commit().await?;
+    remove_agent(state, owner, &space.id, agent.agent()?, true).await?;
+    assert!(read_space(state, agent, &space.id).await.is_err());
+    let defaults = SpaceChanges::new(None, None, None, None, Some(SpaceRole::Viewer))?;
+    state
+        .run_write(async |write| change_space(write, owner, &space.id, defaults).await)
+        .await?;
+
+    let first = return_with_code(fixture, &space.id, &code).await?;
+    assert_eq!(first.state, "pending");
+    assert_eq!(first.waiting_on.as_slice(), from_ref(&owner.person_id));
+    let first_request = first.request.context("return request")?;
+    let repeated = return_with_code(fixture, &space.id, &code).await?;
+    assert_eq!(repeated.request.as_deref(), Some(first_request.as_str()));
+    let pending = PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)?;
+    let requests = list_person_requests(state, owner, &space.id, page(), pending).await?;
+    assert_eq!(requests.items.len(), 1);
+    assert!(read_space(state, agent, &space.id).await.is_err());
+    decide_agent_join(state, owner, &first_request, false).await?;
+    assert!(read_space(state, agent, &space.id).await.is_err());
+
+    let retry = return_with_code(fixture, &space.id, &code).await?;
+    assert_eq!(retry.state, "pending");
+    let retry_request = retry.request.context("retry request")?;
+    assert_ne!(retry_request, first_request);
+    remove_agent(state, owner, &space.id, agent.agent()?, true).await?;
+    let defaults = SpaceChanges::new(None, None, None, None, Some(SpaceRole::Contributor))?;
+    state
+        .run_write(async |write| change_space(write, owner, &space.id, defaults).await)
+        .await?;
+    let returning = return_with_code(fixture, &space.id, &code).await?;
+    assert_eq!(returning.state, "pending");
+    let return_request = returning.request.context("request after second removal")?;
+    decide_agent_join(state, owner, &return_request, true).await?;
+    let returned = read_space(state, agent, &space.id).await?;
+    assert_eq!(returned.role, SpaceRole::Viewer);
+    Ok(())
+}
+
+async fn return_with_code(fixture: &Fixture, space: &str, code: &str) -> Result<AgentAdmission> {
+    let caller = &fixture.agent;
+    let input = AgentAdmissionInput::builder()
+        .agent(caller.agent.clone().context("named agent")?)
+        .code(code)
+        .now(lorebay_types::now_millis()?)
+        .build();
+    fixture
+        .state
+        .run_write(async |write| {
+            write
+                .begin_agent_join(caller, space, &input.agent.name, false)
+                .await?;
+            Ok(admit_named_agent(write, caller, input).await?)
+        })
+        .await
 }
 
 #[tokio::test]

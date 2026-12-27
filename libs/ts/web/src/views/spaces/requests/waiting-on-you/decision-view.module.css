@@ -34,9 +34,6 @@
 .approvalTerms {
   display: grid;
   gap: var(--space-2xs);
-  padding: var(--space-md);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
 }
 
 .approvalTerms strong {
@@ -54,9 +51,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm);
-  padding: 0;
-  border-radius: 0;
-  background: none;
 }
 
 .approval[data-focused] .approvalTerms strong {
@@ -72,7 +66,7 @@
 .editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  width: min(100%, var(--space-reading-max));
+  width: 100%;
   gap: var(--space-xs);
   font: var(--type-body-sm);
 }
@@ -158,6 +152,13 @@
   font-weight: 600;
 }
 
+/* The sheet's band already sets the evidence apart. */
+.banded .objectCard {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
 .diffEnd {
   display: block;
   min-block-size: 1px;
@@ -179,11 +180,6 @@
 :global([data-request-phone-pane]) .actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-}
-
-:global([data-request-phone-pane]) .actions > [data-progress] {
-  order: -1;
-  text-align: center;
 }
 
 .changeHead {
@@ -217,7 +213,7 @@
   gap: var(--space-sm);
 }
 
-.editor[data-focused] > .actions {
+.editor[data-focused] > .row {
   margin-block-start: calc(var(--editor-actions-gap) - var(--space-sm));
 }
 
@@ -337,11 +333,6 @@
   align-items: stretch;
 }
 
-.actions[data-fill] > * {
-  flex: 1 1 0;
-  min-inline-size: min(100%, 8rem);
-}
-
 .actionRegion {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -352,28 +343,59 @@
   flex: 1 1 0;
 }
 
-.actionRegion:not([data-phone]) {
-  container: decision / inline-size;
+.row {
+  container: decision-row / inline-size;
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 
-@container decision (width >= 30rem) {
-  .actions[data-stacked] {
-    display: flex;
-    align-items: center;
+.fill :is(button, a) {
+  --button-label-wrap: anywhere;
+}
+
+/* Two buttons share a row; a third leaves no room for their words. */
+.fill:not([data-compact], [data-measuring]):has(
+    > :is(button, a) ~ :is(button, a) ~ :is(button, a)
+  ) {
+  flex-direction: column;
+}
+
+.fill:not([data-compact], [data-measuring]):has(
+    > :is(button, a) ~ :is(button, a) ~ :is(button, a)
+  )
+  > * {
+  inline-size: 100%;
+}
+
+@container decision-row (width < 30rem) {
+  .fill:not([data-compact], [data-measuring]) {
+    flex-direction: column;
   }
 
-  .actions[data-fill] > * {
-    flex: none;
-    min-inline-size: 0;
-  }
-
-  .actionRegion > :is(a, button),
-  .recordHandoff > :is(a, button) {
-    justify-self: start;
+  .fill:not([data-compact], [data-measuring]) > * {
+    inline-size: 100%;
   }
 }
 
-.actions[data-sticky] {
+.fill[data-compact]:not([data-measuring]) {
+  flex-wrap: wrap;
+}
+
+.fill[data-compact]:not([data-measuring]) > * {
+  flex: 1 1 0;
+  min-inline-size: min(100%, 8rem);
+}
+
+.rowProgress {
+  display: block;
+  margin-block-end: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: center;
+}
+
+.actions[data-sticky],
+.row[data-sticky] {
   position: sticky;
   z-index: 1;
   inset-block-end: 0;

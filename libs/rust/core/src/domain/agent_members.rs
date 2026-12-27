@@ -1842,22 +1842,27 @@ async fn admit_membership(
 ) -> Result<AgentAdmission, AgentMembershipError> {
     let identity = input.agent.clone();
     let agent = require_stored_id(&input.agent.id)?;
-    let lead = if space.agent_ok {
+    let returning = existing.as_ref().filter(|member| member.return_needs_ok);
+    let lead_waiter = if space.agent_ok || returning.is_some() {
         next_leads(write.transaction(), &caller.tenant_id, space.id, 1)
             .await
             .map_err(anyhow::Error::from)?
+            .into_iter()
+            .flatten()
+            .next()
     } else {
-        Vec::new()
+        None
     };
-    let mut waiters: Vec<String> = lead
-        .into_iter()
-        .flatten()
-        .map(|id| id.to_string())
-        .collect();
-    let lead_waiter = waiters
-        .first()
-        .map(|id| require_stored_id(id))
-        .transpose()?;
+    if returning.is_some() && lead_waiter.is_none() {
+        return Err(AgentMembershipError::PermissionRequired);
+    }
+    let role = if let Some(member) = returning {
+        let prior = SpaceRole::try_from(member.own_role.as_str()).map_err(anyhow::Error::from)?;
+        role.capped(Some(prior))
+    } else {
+        role
+    };
+    let mut waiters: Vec<String> = lead_waiter.iter().map(ToString::to_string).collect();
     if let Some((_, host_waiter, _)) = &held_join {
         waiters.push(host_waiter.to_string());
     }
@@ -2065,6 +2070,7 @@ fn build_host_request_model(
         decision_id: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
@@ -2253,6 +2259,7 @@ fn join_request_model(
         decision_id: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
@@ -2681,6 +2688,11 @@ pub(super) async fn apply_agent_join_outcome(
     active.state = Set(if approve { "active" } else { "declined" }.into());
     if approve {
         active.admitted_at = Set(Some(now));
+        if member.return_needs_ok {
+            active.return_needs_ok = Set(false);
+            active.own_role = Set(member.role.clone());
+            active.removed_actor_name = Set(None);
+        }
         if was_pending {
             active.agent_admission = Set(Some(Uuid::now_v7()));
             active.session_start_due = Set(true);
@@ -2791,6 +2803,7 @@ async fn save_agent_membership(
     let agent = require_stored_id(&input.agent.id)?;
     let now = stored_time(input.now)?;
     let admitted_at = existing.as_ref().and_then(|member| member.admitted_at);
+    let returning = existing.as_ref().filter(|member| member.return_needs_ok);
     let model = member::ActiveModel {
         id: Set(existing
             .as_ref()
@@ -2805,13 +2818,17 @@ async fn save_agent_membership(
         session_start_due: Set(false),
         context_revision: Set(None),
         role: Set(role.as_str().into()),
-        own_role: Set(role.as_str().into()),
+        // A lower role proposed for a return doesn't replace the removal's ceiling.
+        own_role: Set(
+            returning.map_or_else(|| role.as_str().into(), |member| member.own_role.clone())
+        ),
         through_reach: Set(false),
         state: Set(state.into()),
         created_at: Set(existing.as_ref().map_or(now, |member| member.created_at)),
         updated_at: Set(now),
         removed_cause: Set(None),
-        removed_actor_name: Set(None),
+        removed_actor_name: Set(returning.and_then(|member| member.removed_actor_name.clone())),
+        return_needs_ok: Set(returning.is_some()),
         removed_at: Set(None),
         admitted_at: Set((state == "active").then_some(now).or(admitted_at)),
     };

@@ -24,7 +24,8 @@ use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
-    is_asking_agent, person_request_result, project_request_result, unknown_request,
+    is_asking_agent, is_party, person_request_result, project_request_result, unknown_request,
+    withhold_change_words,
 };
 use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
@@ -2221,13 +2222,15 @@ async fn check_state(
         {
             return Ok(true);
         }
+        let mut read = row.clone();
+        withhold_change_words(&mut read, is_party(caller, row));
         if row.decided_by.is_none() {
-            let detail = server_approved_words(row);
+            let detail = server_approved_words(&read);
             return Err(PersonRequestError::AlreadyDecided(detail));
         }
         let decision = row.resolution_decision.as_deref().unwrap_or_default();
         let channel = row_channel(write, row).await?;
-        let detail = decided_receipt(write, row, (decision, channel)).await?;
+        let detail = decided_receipt(write, &read, (decision, channel)).await?;
         return Err(PersonRequestError::AlreadyDecided(detail));
     }
     Ok(false)

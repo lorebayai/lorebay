@@ -37,6 +37,16 @@ export type SettingsRowProps = Omit<PartProps<"div">, "children"> & {
       }
   );
 
+/** A card's rows, sharing one label column as wide as its longest label. */
+export function SettingsRows({
+  className,
+  render,
+  ...props
+}: PartProps<"div">) {
+  const own = { className: partClassName(styles.rows, className) };
+  return renderElement("div", mergeProps(own, props), render);
+}
+
 export function SettingsRow({
   variant = "columns",
   stackValue,

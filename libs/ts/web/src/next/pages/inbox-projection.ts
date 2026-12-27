@@ -6,6 +6,7 @@ import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 
 import {
+  approvedRemovals,
   inboxKnowledgeProposals,
   requiresInboxHandoff,
   type InboxDecision,
@@ -34,6 +35,7 @@ import type {
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { knowledgeReceipt } from "../../views/spaces/knowledge/review/receipt";
+import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
 import {
   spaceOnlyTarget,
   type Outcome,
@@ -278,6 +280,48 @@ export function ifNoAnswerBy(
     : `${format.date(at, now)}, ${time}`;
 }
 
+function removedKnowledgeFromRow(
+  row: InboxRequest,
+  scoped?: { namespace: string; space: string },
+  focus?: Extract<InboxDetail, { kind: "request" }>,
+): Request["removedKnowledge"] {
+  const removals = approvedRemovals(row);
+  if (!removals.length) return;
+  const words = row.words;
+  return removals.map((proposal) => {
+    const item =
+      words && "proposals" in words
+        ? words.proposals.find((entry) => entry.id === proposal.id)
+        : undefined;
+    const difference =
+      item && "difference" in item && Array.isArray(item.difference)
+        ? item.difference
+        : [];
+    const rule = difference.includes("Takes off Rule") || undefined;
+    const body = difference
+      .map((line) => markedRevision(line))
+      .filter((part) => part.marked)
+      .map((part) => part.before)
+      .join("\n\n");
+    const live = focus?.removedKnowledge?.targets[proposal.id];
+    const href =
+      scoped && live
+        ? routePath("knowledge", {
+            ...scoped,
+            path: `${live.path}/history`,
+          })
+        : undefined;
+    return {
+      id: proposal.id,
+      ...(proposal.target.key ? { key: proposal.target.key } : {}),
+      title: live?.title ?? (proposal.target.title || proposal.proposed_title),
+      ...(href ? { href } : {}),
+      ...(rule ? { rule } : {}),
+      ...(body ? { body } : {}),
+    };
+  });
+}
+
 export function requestView(
   t: Translate,
   locale: string,
@@ -313,10 +357,17 @@ export function requestView(
   const focusTarget = focus?.target;
   const space = row.space;
   const scoped = space && { namespace: scope.namespace, space: space.slug };
+  const history =
+    focusTarget?.kind === "knowledge" &&
+    "history" in focusTarget &&
+    focusTarget.history;
   const href =
     scoped && focusTarget
       ? focusTarget.kind === "knowledge"
-        ? routePath("knowledge", { ...scoped, path: focusTarget.path })
+        ? routePath("knowledge", {
+            ...scoped,
+            path: history ? `${focusTarget.path}/history` : focusTarget.path,
+          })
         : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
       : undefined;
   const section =
@@ -351,6 +402,7 @@ export function requestView(
           title: shownTitle(t, row, reader) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
+          ...(history ? { history: true } : {}),
         };
   return {
     id: row.id,
@@ -405,6 +457,10 @@ export function requestView(
       focus?.review && "detail" in focus.review
         ? refusalText(t, focus.review)
         : undefined,
+    removedKnowledge: removedKnowledgeFromRow(row, scoped ?? undefined, focus),
+    ...(focus?.removedKnowledge?.entries
+      ? { knowledgeEntries: focus.removedKnowledge.entries }
+      : {}),
     goalAction:
       "proposals" in words && section === "goals"
         ? "proposal"
