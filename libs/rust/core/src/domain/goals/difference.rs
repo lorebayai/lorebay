@@ -79,11 +79,7 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
             a.deadline.as_deref().unwrap_or_default(),
             b.deadline.as_deref().unwrap_or_default(),
         ),
-        if b.deadline > a.deadline {
-            Tag::Easier
-        } else {
-            Tag::Harder
-        },
+        deadline_tag(a.deadline.as_deref(), b.deadline.as_deref()),
     );
     let cadence = |value: &str| {
         ["daily", "weekly", "two_weeks", "monthly"]
@@ -100,15 +96,43 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
             Tag::Harder
         },
     );
-    let tag = if a.budget_unit != b.budget_unit {
-        Tag::Neutral
-    } else if b.budget_amount > a.budget_amount {
-        Tag::Easier
-    } else {
-        Tag::Harder
-    };
-    changed(&mut lines, &label("budget"), (&budget(a), &budget(b)), tag);
+    changed(
+        &mut lines,
+        &label("budget"),
+        (&budget(a), &budget(b)),
+        budget_tag(a, b),
+    );
     lines
+}
+
+fn deadline_tag(before: Option<&str>, after: Option<&str>) -> Tag {
+    match (before, after) {
+        (None, Some(_)) => Tag::Harder,
+        (Some(_), None) => Tag::Easier,
+        (Some(a), Some(b)) if b > a => Tag::Easier,
+        (Some(a), Some(b)) if b < a => Tag::Harder,
+        _ => Tag::Neutral,
+    }
+}
+
+fn budget_tag(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Tag {
+    match (
+        a.budget_amount.zip(a.budget_unit.as_deref()),
+        b.budget_amount.zip(b.budget_unit.as_deref()),
+    ) {
+        (None, Some(_)) => Tag::Harder,
+        (Some(_), None) => Tag::Easier,
+        (Some((before, before_unit)), Some((after, after_unit))) => {
+            if before_unit != after_unit {
+                Tag::Neutral
+            } else if after > before {
+                Tag::Easier
+            } else {
+                Tag::Harder
+            }
+        }
+        (None, None) => Tag::Neutral,
+    }
 }
 
 fn check_lines(
@@ -268,4 +292,67 @@ fn label(field: &str) -> String {
         _ => message!(messages, "goal-change-field-gate"),
     }
     .english()
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::DateTime;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::{space_goal_terms, terms_lines};
+
+    fn terms(deadline: Option<&str>, budget: Option<(f64, &str)>) -> space_goal_terms::Model {
+        let now = DateTime::UNIX_EPOCH.fixed_offset();
+        space_goal_terms::Model {
+            id: Uuid::nil(),
+            tenant_id: Uuid::nil(),
+            goal_id: Uuid::nil(),
+            version: 1,
+            title: "Launch".into(),
+            outcome: json!({"parts":[]}),
+            constraints: None,
+            deadline: deadline.map(str::to_owned),
+            period: None,
+            cadence: "weekly".into(),
+            budget_amount: budget.map(|(amount, _)| amount),
+            budget_unit: budget.map(|(_, unit)| unit.to_owned()),
+            budget_words: None,
+            gates: json!([]),
+            reopened_from_achieved: false,
+            made_by_person_id: Uuid::nil(),
+            decision_id: None,
+            takes_back_decision_id: None,
+            made_channel: "cli".into(),
+            made_at: now,
+            created_at: now,
+        }
+    }
+
+    #[test]
+    fn tags_deadline_and_budget_add_clear_and_unit_changes() {
+        let cases = [
+            ((None, None), (Some("2099-12-31"), None), "makes it harder"),
+            ((Some("2099-12-31"), None), (None, None), "makes it easier"),
+            (
+                (Some("2099-12-31"), None),
+                (Some("2099-12-31"), Some((400.0, "USD"))),
+                "makes it harder",
+            ),
+            (
+                (Some("2099-12-31"), Some((400.0, "USD"))),
+                (Some("2099-12-31"), None),
+                "makes it easier",
+            ),
+        ];
+        for ((d1, b1), (d2, b2), expected) in cases {
+            let lines = terms_lines(&terms(d1, b1), &terms(d2, b2));
+            assert!(lines.iter().any(|l| l.contains(expected)), "{lines:?}");
+        }
+        let cross_unit = terms_lines(
+            &terms(None, Some((400.0, "USD"))),
+            &terms(None, Some((400.0, "EUR"))),
+        );
+        assert_eq!(cross_unit, vec!["Budget: 400 USD → 400 EUR"]);
+    }
 }
