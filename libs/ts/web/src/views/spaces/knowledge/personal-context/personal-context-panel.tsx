@@ -18,8 +18,15 @@ import { SidePanel, SidePanelActions } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useContext, useEffect, useRef, useState, type RefObject } from "react";
-import { HoldMove } from "../../../../shell/hold-move";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { HoldMove, RegisterLeaveGuard } from "../../../../shell/hold-move";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import {
@@ -314,6 +321,7 @@ function EditStep({
   access,
   start,
   agents,
+  onDirtyChange,
   onDone,
   onCancel,
 }: {
@@ -322,6 +330,7 @@ function EditStep({
   access: PersonalContextAccess;
   start: PersonalContextDocument;
   agents: LinkToAgents;
+  onDirtyChange: (dirty: boolean) => void;
   onDone: (removed: readonly PersonalContextRemoval[]) => void;
   onCancel: () => void;
 }) {
@@ -370,6 +379,10 @@ function EditStep({
   useEffect(() => {
     field.current?.focus();
   }, []);
+
+  useEffect(() => {
+    onDirtyChange(draft !== (start.text ?? ""));
+  }, [draft, onDirtyChange, start.text]);
 
   function readLatestAgain() {
     readAgain();
@@ -531,9 +544,46 @@ export function PersonalContextPanel({
     effect: string;
   }>();
   const holdMove = useContext(HoldMove);
+  const registerLeaveGuard = useContext(RegisterLeaveGuard);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [pendingLeave, setPendingLeave] = useState<{
+    href: string;
+    proceed: () => void;
+  }>();
+  const skipUnloadRef = useRef(false);
+  const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
+  const reportDirty = useCallback((dirty: boolean) => {
+    setDraftDirty(dirty);
+  }, []);
   const holdDraft =
     step.kind === "edit" || step.kind === "share" || step.kind === "preview";
   useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
+  useEffect(() => {
+    if (!draftDirty) return;
+    skipUnloadRef.current = false;
+    const ask = (event: BeforeUnloadEvent) => {
+      if (skipUnloadRef.current) return;
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [draftDirty]);
+  useEffect(() => {
+    if (!draftDirty) return;
+    const release = registerLeaveGuard((href, proceed) => {
+      setPendingLeave({ href, proceed });
+      return true;
+    });
+    leaveGuardReleaseRef.current = release;
+    return () => {
+      release();
+      if (leaveGuardReleaseRef.current === release) {
+        leaveGuardReleaseRef.current = undefined;
+      }
+    };
+  }, [draftDirty, registerLeaveGuard]);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
@@ -545,6 +595,7 @@ export function PersonalContextPanel({
   const agents = { href: myAgentsHref, onNavigate };
 
   function go(next: Step) {
+    if (next.kind === "read" || next.kind === "sent") setDraftDirty(false);
     setView((view) => ({ step: next, moves: view.moves + 1 }));
   }
   function showSaved(removed: readonly PersonalContextRemoval[] = []) {
@@ -633,6 +684,7 @@ export function PersonalContextPanel({
           access={access}
           start={step.start}
           agents={agents}
+          onDirtyChange={reportDirty}
           onDone={showSaved}
           onCancel={() => {
             clearOutcome();
@@ -648,6 +700,7 @@ export function PersonalContextPanel({
           start={step.start}
           initial={step.draft}
           moved={moves > 0}
+          onDirtyChange={reportDirty}
           onPreview={(preview, share, from) => {
             go({ kind: "preview", start: from, share, preview });
           }}
@@ -666,6 +719,7 @@ export function PersonalContextPanel({
           share={step.share}
           preview={step.preview}
           moved={moves > 0}
+          onDirtyChange={reportDirty}
           onSent={(from) => {
             go({ kind: "sent", start: from, share: step.share });
           }}
@@ -763,6 +817,30 @@ export function PersonalContextPanel({
           </ConfirmDialog>
         )}
       </OverlayPresence>
+      {pendingLeave && (
+        <ConfirmDialog
+          open
+          tone="danger"
+          title={t("web.library.confirm.discardTitle")}
+          description={t("web.library.confirm.discardDescription")}
+          cancelLabel={t("web.library.personalContext.cancel")}
+          confirmLabel={t("web.library.confirm.discardVerb")}
+          onOpenChange={(open) => {
+            if (!open) setPendingLeave(undefined);
+          }}
+          onConfirm={() => {
+            const leave = pendingLeave;
+            setPendingLeave(undefined);
+            leaveGuardReleaseRef.current?.();
+            leaveGuardReleaseRef.current = undefined;
+            skipUnloadRef.current = true;
+            setDraftDirty(false);
+            end();
+            onClose();
+            leave.proceed();
+          }}
+        />
+      )}
     </SidePanel>
   );
 }

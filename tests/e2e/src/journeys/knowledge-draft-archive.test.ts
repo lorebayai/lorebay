@@ -43,6 +43,14 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
     return;
   }
   const hasLive = test.needs("surface.live");
+  const liveRequests: string[] = [];
+  if (!hasLive) {
+    session.page.on("request", (request) => {
+      if (new URL(request.url()).pathname.endsWith("/web/live")) {
+        liveRequests.push(request.url());
+      }
+    });
+  }
 
   await createEntry(
     session,
@@ -81,6 +89,9 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
         { exact: true },
       ),
     ).toBeVisible();
+    await expect(
+      session.page.getByText("This space is read-only.", { exact: true }),
+    ).toHaveCount(0);
     await expect(body).toHaveValue(draft);
     await expect(
       session.page.getByRole("button", { name: "Publish", exact: true }),
@@ -106,4 +117,5 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   // The confirmation diff also shows the draft; only the entry page has its menu.
   await expect(knowledge.entryMoreButton("Refund Policy")).toBeVisible();
   await knowledge.expectEntryText(draft);
+  if (!hasLive) expect(liveRequests).toEqual([]);
 });

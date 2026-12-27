@@ -886,16 +886,20 @@ export function ComposerForm({
           )}
         </Button>
         {docked && !error && secondaryAction}
-        {status === "failed" && !error && !hasOutcome && !isBlocked && (
-          <Button
-            type="submit"
-            size={variant === "docked" ? "page-action" : "sm"}
-            variant="ghost"
-            className={styles.retry}
-          >
-            {t("ui.comments.composer.retry")}
-          </Button>
-        )}
+        {status === "failed" &&
+          !error &&
+          !hasOutcome &&
+          !isBlocked &&
+          Boolean(onSend) && (
+            <Button
+              type="submit"
+              size={variant === "docked" ? "page-action" : "sm"}
+              variant="ghost"
+              className={styles.retry}
+            >
+              {t("ui.comments.composer.retry")}
+            </Button>
+          )}
       </div>
       <VisuallyHidden role="status">
         {status === "sent"

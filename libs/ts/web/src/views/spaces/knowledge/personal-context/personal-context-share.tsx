@@ -47,6 +47,7 @@ export function ShareStep({
   start,
   initial,
   moved,
+  onDirtyChange,
   onPreview,
   onCancel,
 }: {
@@ -56,6 +57,7 @@ export function ShareStep({
   start: PersonalContextDocument;
   initial?: Partial<ShareDraft>;
   moved: boolean;
+  onDirtyChange: (dirty: boolean) => void;
   onPreview: (
     preview: PersonalContextSharePreview,
     share: PersonalContextShare,
@@ -124,6 +126,14 @@ export function ShareStep({
     }
     wasChanged.current = changed;
   }, [changed]);
+
+  const dirty =
+    range !== null ||
+    path !== (initial?.path ?? "") ||
+    summary !== (initial?.summary ?? "");
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
 
   function readLinesAgain() {
     readAgain();
@@ -281,6 +291,7 @@ export function SharePreview({
   share,
   preview,
   moved,
+  onDirtyChange,
   onSent,
   onCancel,
   onReadAgain,
@@ -293,6 +304,7 @@ export function SharePreview({
   share: PersonalContextShare;
   preview: PersonalContextSharePreview;
   moved: boolean;
+  onDirtyChange: (dirty: boolean) => void;
   onSent: (from: PersonalContextDocument) => void;
   onCancel: () => void;
   onReadAgain: () => void;
@@ -306,6 +318,10 @@ export function SharePreview({
   const busy = Boolean(pending);
   const sending = pending === "share";
   const uncertain = outcome?.kind === "unknown" || shareUncertain;
+
+  useEffect(() => {
+    onDirtyChange(true);
+  }, [onDirtyChange]);
 
   return (
     <PanelStep
