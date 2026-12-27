@@ -73,9 +73,7 @@ export function latestResultOrderOptions(t: Translate) {
 
 export type LatestResult = {
   id: string;
-  taskId?: string;
   taskKey: string;
-  resultVersion?: number;
   title: string;
   href: string;
   space: { id: string; name: string };

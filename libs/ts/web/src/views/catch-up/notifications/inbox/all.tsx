@@ -50,11 +50,21 @@ function requestObject(t: Translate, item: Activity): string {
   return item.object ?? "";
 }
 
-function taskRequestParts(t: Translate, item: Activity, actor: string) {
+function taskRequestParts(
+  t: Translate,
+  item: Activity,
+  actor: string,
+  phone?: boolean,
+) {
   const task = item.taskRequest;
   const request = item.request;
   if (!task || !request) return [];
-  const words = task.words !== task.title ? task.words : undefined;
+  const words =
+    phone && request.question && task.words === request.question
+      ? task.title
+      : task.words !== task.title
+        ? task.words
+        : undefined;
   if (!item.receipt) {
     const note =
       actor &&
@@ -310,7 +320,7 @@ export function ActivityRow({
         : taskActivity || item.note;
   const subline = [
     ...(taskRequest
-      ? taskRequestParts(t, item, actor)
+      ? taskRequestParts(t, item, actor, phone)
       : verdict
         ? [
             verdict.decision,
@@ -478,24 +488,21 @@ export function ActivityRow({
           {t("web.catchUp.inbox.undo")}
         </Button>
       )}
-      {mark &&
-        item.updateId &&
-        !isOpenRequest(item) &&
-        !(phone && choose && !href) && (
-          <IconButton
-            icon={unread ? MailOpen : BellRing}
-            label={
-              unread
-                ? t("web.catchUp.inbox.markAsRead")
-                : t("web.catchUp.inbox.markAsUnread")
-            }
-            className={css.activityRead}
-            disabled={readPending.has(`read:${item.updateId}`)}
-            onClick={() => {
-              mark(item, unread);
-            }}
-          />
-        )}
+      {mark && item.updateId && !isOpenRequest(item) && (
+        <IconButton
+          icon={unread ? MailOpen : BellRing}
+          label={
+            unread
+              ? t("web.catchUp.inbox.markAsRead")
+              : t("web.catchUp.inbox.markAsUnread")
+          }
+          className={css.activityRead}
+          disabled={readPending.has(`read:${item.updateId}`)}
+          onClick={() => {
+            mark(item, unread);
+          }}
+        />
+      )}
     </li>
   );
 }

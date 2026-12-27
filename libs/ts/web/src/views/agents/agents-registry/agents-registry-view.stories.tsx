@@ -234,8 +234,8 @@ export const FailedAndBlockedPhone: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     await expect(canvas.getByText("Failed", { exact: true })).toBeVisible();
     await expect(
-      canvas.getByText("Blocked by a task", { exact: true }),
-    ).toBeVisible();
+      canvas.getAllByText("Blocked by a task", { exact: true }),
+    ).toHaveLength(2);
     await expect(
       canvas.queryByRole("link", { name: blockingAgentTask.key }),
     ).toBeNull();

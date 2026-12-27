@@ -132,7 +132,18 @@ export const FailedAndBlocked: Story = {
 export const FailedAndBlockedPhone: Story = {
   ...story("failed-and-blocked", true),
   name: "Failed and blocked agents on a phone",
-  play: FailedAndBlocked.play,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: failedAgentTask.title }),
+    ).toHaveAttribute("href", failedAgentTask.href);
+    await expect(canvas.getByText(failedAgentTask.reason)).toBeVisible();
+    await expect(
+      canvas.queryByRole("link", { name: blockingAgentTask.key }),
+    ).toBeNull();
+    await expect(
+      canvas.getByRole("button", { name: "Copy a prompt to retry" }),
+    ).toBeVisible();
+  },
 };
 export const ListAndWaitingOnPhone: Story = {
   ...story("default", true),

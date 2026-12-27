@@ -161,7 +161,6 @@ export type FilesPageViewProps = SceneNavigation & {
   widgets: Readonly<Record<string, FilesWidget | undefined>>;
   reviewQueue?: Pick<FileReviewQueueProps, "summary" | "cards" | "rows"> & {
     taskByFile: Readonly<Record<string, string>>;
-    taskIdByFile?: Readonly<Record<string, string>>;
     waitMinutesByFile?: Readonly<Record<string, number>>;
   };
   latest?: Pick<
@@ -441,15 +440,11 @@ function FilesPage(
       )
     : nonDeniedReviewCards;
   const reviewIdentity = (fileId: string) => {
-    const taskId = props.reviewQueue?.taskIdByFile?.[fileId];
-    if (taskId) return `${spaceId}:id:${taskId}`;
     const taskKey = props.reviewQueue?.taskByFile[fileId];
-    return taskKey ? `${spaceId}:key:${taskKey}` : undefined;
+    return taskKey ? `${spaceId}:${taskKey}` : undefined;
   };
   const resultIdentity = (result: (typeof latestResults)[number]) =>
-    result.taskId
-      ? `${result.space.id}:id:${result.taskId}`
-      : `${result.space.id}:key:${result.taskKey}`;
+    `${result.space.id}:${result.taskKey}`;
   const readerId = props.latest?.readerId;
   const sortedLatest = activeLatestOrder
     ? latestResults.toSorted((a, b) => {
@@ -496,8 +491,9 @@ function FilesPage(
       ids.add(kind + ":" + entry.id);
     }
     if (kind === "latest") {
-      const pickedIds = new Set(picked.map(({ id }) => id));
-      latest = sortedLatest.filter((result) => pickedIds.has(result.id));
+      latest = sortedLatest.filter((result) =>
+        eligible.some(({ id }) => id === result.id),
+      );
       latestLimit = count;
     }
   }

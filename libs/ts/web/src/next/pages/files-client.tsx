@@ -364,9 +364,7 @@ export function FilesClient({
     return [
       {
         id: chosen.id,
-        taskId: task.task_id,
         taskKey: task.key,
-        resultVersion: chosen.version,
         title: task.title,
         href,
         space: { id: result.space.id, name: space.name },
