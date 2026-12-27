@@ -139,6 +139,7 @@ export function RegistryAgentFacts({
   status,
   seen,
   spaces,
+  compact,
 }: {
   agent: AgentIdentity;
   vendor: string;
@@ -146,24 +147,33 @@ export function RegistryAgentFacts({
   status: ReactNode;
   seen?: ReactNode;
   spaces?: ReactNode;
+  compact?: boolean;
 }) {
   return (
-    <span className={css.rowLayout}>
+    <span className={css.rowLayout} data-compact={compact || undefined}>
       <span className={css.mark}>
         <AgentFace agent={agent} />
       </span>
       <span className={css.primary}>
         <strong dir="auto">{agent.name}</strong>
         <small>{`\u00a0· ${vendor}`}</small>
+        {compact && (
+          <small>
+            {" · "}
+            <bdi>{sponsor}</bdi>
+          </small>
+        )}
       </span>
-      <span className={css.sponsor}>
-        <bdi>{sponsor}</bdi>
-      </span>
+      {!compact && (
+        <span className={css.sponsor}>
+          <bdi>{sponsor}</bdi>
+        </span>
+      )}
       <span className={css.state}>
         {status}
-        {seen && <small className={css.seen}>{seen}</small>}
+        {!compact && seen && <small className={css.seen}>{seen}</small>}
       </span>
-      {spaces && <small className={css.spaces}>{spaces}</small>}
+      {!compact && spaces && <small className={css.spaces}>{spaces}</small>}
     </span>
   );
 }

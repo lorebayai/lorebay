@@ -1,3 +1,4 @@
+import { EnlargedText } from "@lorebay/ui/story-data";
 import { formats } from "@lorebay/ui/format";
 import { refuseClipboard } from "../../../sample/story-clipboard";
 import {
@@ -191,9 +192,21 @@ export const Registry: Story = {
 };
 
 export const RegistryOnAPhone: Story = {
+  tags: ["rtl"],
   name: "Agents registry on a phone",
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LargeTextOnAPhone: Story = {
+  name: "Large text on a phone",
+  args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: (args) => (
+    <EnlargedText>
+      <RegistryStory {...args} />
+    </EnlargedText>
+  ),
 };
 
 export const FailedAndBlocked: Story = {
@@ -218,6 +231,22 @@ export const FailedAndBlockedPhone: Story = {
   name: "Failed and blocked agents on a phone",
   args: { ...FailedAndBlocked.args, phone: true },
   globals: RegistryOnAPhone.globals,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await expect(canvas.getByText("Failed", { exact: true })).toBeVisible();
+    await expect(
+      canvas.getAllByText("Blocked by a task", { exact: true }),
+    ).toHaveLength(2);
+    await expect(
+      canvas.queryByRole("link", { name: blockingAgentTask.key }),
+    ).toBeNull();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Quill, Blocked by a task" }),
+    );
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("link", { name: blockingAgentTask.key }),
+    ).toHaveAttribute("href", blockingAgentTask.href);
+  },
 };
 
 export const RegistryNarrowedOnAPhone: Story = {

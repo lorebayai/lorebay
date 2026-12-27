@@ -352,25 +352,31 @@
   gap: var(--space-sm);
 }
 
-.workspace[data-phone][data-grouped-roster] .header {
-  align-items: start;
-  flex-wrap: nowrap;
+.workspace[data-phone] .header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
 }
 
-.workspace[data-phone][data-grouped-roster] .titleLine {
-  flex: 1;
-  flex-direction: column;
-  align-items: start;
+.workspace[data-phone] .titleLine {
+  display: contents;
 }
 
-.workspace[data-phone][data-grouped-roster] .titleLine h1 {
+.workspace[data-phone] .titleLine h1 {
+  grid-area: 1 / 1;
   min-block-size: var(--space-target-touch);
   align-content: center;
 }
 
-.workspace[data-phone][data-grouped-roster] .headerActions {
+.workspace[data-phone] .titleLine > span {
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.workspace[data-phone] .headerActions {
   --icon-button-size: var(--space-target-touch);
 
+  grid-area: 1 / 2;
   flex: none;
   flex-wrap: nowrap;
 }

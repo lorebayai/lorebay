@@ -49,6 +49,7 @@
   },
   "fileReviewQueue": {
     "title": "To review",
+    "titleWithCount": "To review {count, number}",
     "seeAll": "See all",
     "seeAllLabel": "See all · To review",
     "empty": "Nothing waiting for review",
