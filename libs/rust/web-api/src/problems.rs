@@ -728,6 +728,9 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
             }
+            KnowledgeError::Unsupported => {
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
+            }
             KnowledgeError::VersionChanged { .. } => {
                 Self::new(KNOWLEDGE_VERSION_CHANGED, error.message())
             }

@@ -509,6 +509,7 @@ pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
 pub const STEP_UP_SURFACE: Surface = Surface("step_up");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
+pub const KNOWLEDGE_SEARCH_SURFACE: Surface = Surface("knowledge_search");
 pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");

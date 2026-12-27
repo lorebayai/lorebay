@@ -457,6 +457,7 @@ mod knowledge_not_me;
 mod knowledge_part5;
 mod knowledge_proposals;
 mod knowledge_provenance;
+mod knowledge_snippet;
 pub use knowledge_not_me::*;
 mod knowledge_rebase;
 mod knowledge_rules;
