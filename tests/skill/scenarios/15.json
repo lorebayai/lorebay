@@ -1,7 +1,7 @@
 {
   "number": 15,
   "name": "Worktrees, specific folder override, and lost connection",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

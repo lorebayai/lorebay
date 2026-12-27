@@ -1,3 +1,4 @@
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -143,10 +144,18 @@ class Harness:
         self._seen_codex_hook_items = set()
         self._turn_stream_hook_prompts = {}
         self._turn_stream_hook_prompt_events = {}
+        self._seen_antigravity_steps = set()
+        self._antigravity_tools_captured = False
+        self._antigravity_tool_calls = {}
+        self._antigravity_stream_error = None
+        self._pending_antigravity_timing = None
 
     def environment(self):
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith(("CLAUDE", "CODEX", "ANTHROPIC", "OPENAI", "LOREBAY"))}
+        environment = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("CLAUDE", "CODEX", "ANTHROPIC", "OPENAI", "LOREBAY", "ANTIGRAVITY"))
+            and key not in {"PLUGIN_DATA", "PLUGIN_ROOT"}
+        }
         environment.update(self.home["environment"])
         if self.lock_fd is not None:
             environment["LOREBAY_TEST_HOME_LOCK_FD"] = str(self.lock_fd)
@@ -155,24 +164,101 @@ class Harness:
     def inherited_fds(self):
         return (self.lock_fd,) if self.lock_fd is not None else ()
 
-    def _run_claude_stream(self, command, text):
+    def _antigravity_command(self, text):
+        command = list(self.home["command"]) + [
+            "--no-server", "--output-format", "stream-json",
+            "--dangerously-skip-permissions",
+        ]
+        if self.session:
+            command += ["--conversation", self.session]
+        command.append(f"--print={text}")
+        return command
+
+    def _read_stream_with_timestamps(self, child):
+        timed_lines = []
+        stderr_chunks = []
+
+        def drain_stdout():
+            for line in child.stdout:
+                timed_lines.append((time.monotonic(), line))
+
+        def drain_stderr():
+            stderr_chunks.append(child.stderr.read())
+
+        t_out = threading.Thread(target=drain_stdout, daemon=True)
+        t_err = threading.Thread(target=drain_stderr, daemon=True)
+        t_out.start()
+        t_err.start()
+        try:
+            child.wait(timeout=self.timeout)
+        except (subprocess.TimeoutExpired, RunInterrupted):
+            stop(child)
+            t_out.join(timeout=5)
+            t_err.join(timeout=5)
+            raise
+        t_out.join(timeout=5)
+        t_err.join(timeout=5)
+        return timed_lines, "".join(stderr_chunks)
+
+    @staticmethod
+    def _record_stream_hook_timing(timed_events):
+        user_ts = None
+        pre_turn_system_seconds = None
+        last_step_done_ts = None
+        result_ts = None
+        for ts, event in timed_events:
+            kind = event.get("event")
+            if kind == "step_update" and isinstance(event.get("step_update"), dict):
+                su = event["step_update"]
+                step_type = su.get("step_type")
+                state = su.get("state")
+                if step_type == "user_input" and state == "DONE":
+                    user_ts = ts
+                    pre_turn_system_seconds = None
+                    last_step_done_ts = None
+                elif user_ts is not None and step_type == "system_message" and pre_turn_system_seconds is None:
+                    pre_turn_system_seconds = round(ts - user_ts, 3)
+                elif user_ts is not None and state == "DONE" and step_type in {"agent_response", "tool"}:
+                    last_step_done_ts = ts
+            elif kind == "result" and user_ts is not None:
+                result_ts = ts
+        record = {}
+        if pre_turn_system_seconds is not None:
+            record["pre_turn_system_seconds"] = pre_turn_system_seconds
+        if last_step_done_ts is not None and result_ts is not None:
+            record["stop_hook_seconds"] = round(result_ts - last_step_done_ts, 3)
+        return record
+
+    def _run_stream(self, command, text, *, stdin_text=True, hook_timing=False):
         previous = self.session
+        self._antigravity_stream_error = None
+        self._pending_antigravity_timing = None
         child = subprocess.Popen(
             command, cwd=self.project, env=self.environment(), start_new_session=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             pass_fds=self.inherited_fds(),
         )
+        timed_lines = []
         stdout = stderr = ""
         parsed_events = []
         try:
             try:
-                stdout, stderr = child.communicate(text, timeout=self.timeout)
+                if hook_timing and self.home["harness"] == "antigravity":
+                    timed_lines, stderr = self._read_stream_with_timestamps(child)
+                    stdout = "".join(line for _, line in timed_lines)
+                else:
+                    stdout, stderr = child.communicate(text if stdin_text else None, timeout=self.timeout)
             except (subprocess.TimeoutExpired, RunInterrupted):
-                stop(child)
-                stdout, stderr = child.communicate(timeout=5)
+                if not timed_lines:
+                    stop(child)
+                    stdout, stderr = child.communicate(timeout=5)
                 raise
             finally:
-                for line in stdout.splitlines():
+                raw_lines = timed_lines if timed_lines else [(None, line) for line in stdout.splitlines()]
+                timed_events = []
+                for ts, raw_line in raw_lines:
+                    line = raw_line.rstrip("\r\n")
                     try:
                         event = json.loads(line)
                     except ValueError:
@@ -180,6 +266,8 @@ class Harness:
                     if not isinstance(event, dict):
                         event = {"diagnostic": line}
                     parsed_events.append(event)
+                    if ts is not None:
+                        timed_events.append((ts, event))
                     item = event.get("item") if isinstance(event.get("item"), dict) else {}
                     raw_id = item.get("id")
                     is_hp = event.get("type") == "item.completed" and item.get("type") == "hook_prompt"
@@ -189,7 +277,13 @@ class Harness:
                         event_entry = scrub(event, self.clean)
                         self.events.append(event_entry)
                     self.inspect(event, event_entry=event_entry)
+                if timed_events:
+                    self._pending_antigravity_timing = self._record_stream_hook_timing(timed_events)
             require(child.returncode == 0, "Harness failed: " + self.clean(stderr))
+            require(
+                not self._antigravity_stream_error,
+                "Harness failed: " + self.clean(self._antigravity_stream_error or ""),
+            )
             require(self.session, "Harness did not identify its continuing session")
             if previous:
                 require(self.session == previous, "Harness changed session ID on resume")
@@ -199,6 +293,9 @@ class Harness:
             for stream in (child.stdin, child.stdout, child.stderr):
                 if stream:
                     stream.close()
+
+    def _run_claude_stream(self, command, text):
+        return self._run_stream(command, text)
 
     def _run_codex_app_turn(self, text):
         """Run a new thread's first turn where hook runs are reported: `exec --json` and rollouts drop them."""
@@ -234,6 +331,136 @@ class Harness:
         if exit_code == 0 and self.skill in (command or "") and "# Lorebay" in (output or ""):
             self.loaded = True
 
+    def _note_antigravity_skill_read(self, entry):
+        if entry.get("type") != "GENERIC" or entry.get("status") != "DONE":
+            return
+        content = entry.get("content") or ""
+        if "# Lorebay" not in content:
+            return
+        call = self._antigravity_tool_calls.get(entry.get("step_index"))
+        if not isinstance(call, dict):
+            return
+        tool_name = call.get("tool_name")
+        params = call.get("parameters") if isinstance(call.get("parameters"), dict) else {}
+        skill_real = os.path.realpath(self.skill)
+        if tool_name in {"read_file", "view_file"}:
+            raw_target = params.get("Path") or params.get("AbsolutePath") or params.get("path")
+            if not isinstance(raw_target, str) or not raw_target.strip():
+                return
+            candidate = raw_target if os.path.isabs(raw_target) else os.path.join(self.project, raw_target)
+            if os.path.realpath(candidate) == skill_real:
+                self.loaded = True
+        elif tool_name == "run_command" and entry.get("exit_code") == 0:
+            cmd = params.get("CommandLine")
+            if not isinstance(cmd, str) or not cmd:
+                return
+            targets = {self.skill, skill_real}
+            if any(re.search(rf"(?<![\w./-]){re.escape(target)}(?![\w./-])", cmd) for target in targets):
+                self.loaded = True
+
+    def _capture_antigravity_tools(self, invoked_at_ns):
+        raw_home = (self.home.get("environment") or {}).get("HOME")
+        if not raw_home:
+            return
+        mcp_dir = Path(raw_home) / ".gemini" / "antigravity-cli" / "mcp" / "lorebay"
+        if not mcp_dir.is_dir():
+            return
+        files = sorted(mcp_dir.glob("*.json"))
+        if not files:
+            return
+        discovered = set()
+        for path in files:
+            try:
+                if path.stat().st_mtime_ns < invoked_at_ns:
+                    return
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return
+            name = doc.get("name") if isinstance(doc, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                return
+            discovered.add(name.strip())
+        if discovered:
+            self.tools = discovered
+            self._antigravity_tools_captured = True
+
+    def _collect_antigravity_transcript(self, *, hook_timing=False):
+        raw_home = (self.home.get("environment") or {}).get("HOME")
+        if not raw_home or not self.session:
+            return []
+        transcript = (
+            Path(raw_home) / ".gemini" / "antigravity-cli" / "brain" / self.session
+            / ".system_generated" / "logs" / "transcript_full.jsonl"
+        )
+        if not transcript.is_file():
+            return []
+        try:
+            lines = transcript.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        new_steps = []
+        input_created = None
+        first_post_input_created = None
+        for line_no, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            step_key = entry.get("step_index") if isinstance(entry.get("step_index"), int) else f"line:{line_no}"
+            if step_key in self._seen_antigravity_steps:
+                continue
+            self._seen_antigravity_steps.add(step_key)
+            new_steps.append(entry)
+            self.events.append(scrub(entry, self.clean))
+            self._note_antigravity_skill_read(entry)
+            etype = entry.get("type")
+            if etype == "USER_INPUT" and isinstance(entry.get("created_at"), str):
+                input_created = entry["created_at"]
+                first_post_input_created = None
+            elif (
+                input_created is not None
+                and first_post_input_created is None
+                and etype in {"SYSTEM_MESSAGE", "PLANNER_RESPONSE"}
+                and isinstance(entry.get("created_at"), str)
+            ):
+                first_post_input_created = entry["created_at"]
+            if etype == "SYSTEM_MESSAGE":
+                content = entry.get("content") or ""
+                source = entry.get("source")
+                if source == "SYSTEM_SDK":
+                    if "SessionStart hook" in content or (
+                        "Lorebay session_id:" in content and "PreInvocation hook" not in content
+                    ):
+                        self.hook_sessions.append(self.session)
+                    elif "PreInvocation hook" in content:
+                        self.prompt_hooks.append({
+                            "turn": self.turn_count, "session_id": self.session, "text": self.clean(content),
+                        })
+                elif source == "SYSTEM" and "Stop hook blocked termination:" in content:
+                    self.stop_hooks.append({
+                        "turn": self.turn_count, "session_id": self.session, "text": self.clean(content),
+                    })
+        if hook_timing or self._pending_antigravity_timing:
+            timing = dict(self._pending_antigravity_timing or {})
+            if input_created and first_post_input_created:
+                try:
+                    t0 = datetime.fromisoformat(input_created.replace("Z", "+00:00"))
+                    t1 = datetime.fromisoformat(first_post_input_created.replace("Z", "+00:00"))
+                    timing["transcript_pre_model_seconds"] = round((t1 - t0).total_seconds(), 3)
+                except ValueError:
+                    pass
+            if timing:
+                self.events.append(scrub({
+                    "type": "antigravity_hook_timing", "turn": self.turn_count,
+                    "session_id": self.session, **timing,
+                }, self.clean))
+            self._pending_antigravity_timing = None
+        return new_steps
+
     def turn(self, text, hook_timing=False):
         self.turn_count += 1
         self._turn_stream_hook_prompts = {}
@@ -244,33 +471,47 @@ class Harness:
         require(self.digest == hashlib.sha256((WORKSPACE / "skill/skills/lorebay/SKILL.md").read_bytes()).hexdigest(),
                 "Installed skill differs from this checkout")
         app_server = hook_timing and self.home["harness"] == "codex" and not self.session
-        command = list(self.home["command"])
-        if self.home["harness"] == "claude":
-            command += [
-                "--print", "--verbose", "--output-format", "stream-json",
-                "--include-hook-events", "--permission-mode", "auto",
-            ]
-            if self.session:
-                command += ["--resume", self.session]
-        else:
-            command += ["--no-daemon", "exec"]
-            if self.session:
-                command += ["resume", self.session]
-            command += [
-                "--dangerously-bypass-hook-trust",
-                "-c", 'sandbox_mode="workspace-write"',
-                "-c", "sandbox_workspace_write.network_access=true",
-                "-c", 'mcp_servers.lorebay.default_tools_approval_mode="approve"',
-                "--skip-git-repo-check", "--json", "-",
-            ]
+        invoked_at_ns = time.time_ns()
+        turn_succeeded = False
         try:
             if app_server:
                 self._run_codex_app_turn(text)
+            elif self.home["harness"] == "antigravity":
+                self._run_stream(self._antigravity_command(text), None, stdin_text=False, hook_timing=hook_timing)
             else:
-                self._run_claude_stream(command, text)
+                command = list(self.home["command"])
+                if self.home["harness"] == "claude":
+                    command += [
+                        "--print", "--verbose", "--output-format", "stream-json",
+                        "--include-hook-events", "--permission-mode", "auto",
+                    ]
+                    if self.session:
+                        command += ["--resume", self.session]
+                else:
+                    command += ["--no-daemon", "exec"]
+                    if self.session:
+                        command += ["resume", self.session]
+                    command += [
+                        "--dangerously-bypass-hook-trust",
+                        "-c", 'sandbox_mode="workspace-write"',
+                        "-c", "sandbox_workspace_write.network_access=true",
+                        "-c", 'mcp_servers.lorebay.default_tools_approval_mode="approve"',
+                        "--skip-git-repo-check", "--json", "-",
+                    ]
+                self._run_stream(command, text)
+            turn_succeeded = True
         finally:
             if self.home["harness"] == "codex" and self.session:
                 self._collect_codex_hook_context()
+            if self.home["harness"] == "antigravity" and self.session:
+                self._collect_antigravity_transcript(hook_timing=hook_timing)
+            if (
+                turn_succeeded
+                and self.home["harness"] == "antigravity"
+                and not hook_timing
+                and not self._antigravity_tools_captured
+            ):
+                self._capture_antigravity_tools(invoked_at_ns)
 
     def _collect_codex_hook_context(self):
         env = self.home["environment"]
@@ -377,6 +618,22 @@ class Harness:
             )
             require(compacted, "Claude session did not emit compact_boundary")
             return
+        if self.home["harness"] == "antigravity":
+            compacted = False
+            # `agy --no-server` hydrates `/compact` asynchronously; retry once if the first attempt races startup.
+            for _ in range(2):
+                events = self._run_stream(self._antigravity_command("/compact summarize"), None, stdin_text=False)
+                new_steps = self._collect_antigravity_transcript()
+                compacted = any(
+                    ev.get("event") == "step_update"
+                    and isinstance(ev.get("step_update"), dict)
+                    and ev["step_update"].get("step_type") == "checkpoint"
+                    for ev in events
+                ) or any(step.get("type") == "CHECKPOINT" for step in new_steps)
+                if compacted:
+                    break
+            require(compacted, "Antigravity session did not emit checkpoint compaction")
+            return
         with _CodexAppSession(
             self.home["command"], self.environment(), self.project, pass_fds=self.inherited_fds()
         ) as app:
@@ -458,8 +715,37 @@ class Harness:
     def inspect(self, event, event_entry=None):
         if event.get("session_id"):
             self.session = event["session_id"]
+        if event.get("conversation_id"):
+            self.session = event["conversation_id"]
+        if isinstance(event.get("result"), dict) and event["result"].get("conversation_id"):
+            self.session = event["result"]["conversation_id"]
+        if isinstance(event.get("step_update"), dict) and event["step_update"].get("conversation_id"):
+            self.session = event["step_update"]["conversation_id"]
         if event.get("type") == "thread.started":
             self.session = event["thread_id"]
+        if self.home["harness"] == "antigravity":
+            if event.get("event") == "result" and isinstance(event.get("result"), dict):
+                res = event["result"]
+                if str(res.get("status") or "").lower() == "error" or res.get("error"):
+                    self._antigravity_stream_error = str(res.get("error") or res.get("status"))
+            if (
+                not self._antigravity_tools_captured
+                and event.get("event") == "init"
+                and isinstance(event.get("init"), dict)
+            ):
+                matches = (re.match(r"mcp_lorebay_(.+)", name) for name in event["init"].get("tools", []))
+                discovered = {match[1] for match in matches if match}
+                if discovered:
+                    self.tools = discovered
+                    self._antigravity_tools_captured = True
+            if event.get("event") == "step_update" and isinstance(event.get("step_update"), dict):
+                su = event["step_update"]
+                if su.get("step_type") == "tool" and isinstance(su.get("step_index"), int):
+                    info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+                    self._antigravity_tool_calls[su["step_index"]] = {
+                        "tool_name": su.get("tool_name"),
+                        "parameters": info.get("parameters"),
+                    }
         if event.get("type") == "system" and event.get("subtype") == "hook_response":
             sid = event.get("session_id")
             hook_event = event.get("hook_event")
