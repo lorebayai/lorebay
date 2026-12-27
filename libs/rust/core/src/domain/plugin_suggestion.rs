@@ -77,7 +77,7 @@ If Claude Code's safety check refuses the command, don't try again or another wa
         )
     };
     let when = if tool == "codex" {
-        "in the reply that delivers this job's result, once any other requested work is done. Relay any `say` text first"
+        "in the reply that delivers this job's result, after any `say` text and once any other requested work is done"
     } else {
         "after any job they gave you and never in the middle of one"
     };

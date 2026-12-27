@@ -11,7 +11,7 @@ use lorebay_core::{
     ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
     DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonalContextAccess,
     PersonalContextAgentWriter, PersonalContextVendor, RequestAudience, ServerWords,
-    VendorStrength, VerifiedDeliveryCaller,
+    TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -377,7 +377,14 @@ pub(crate) async fn authenticate(
     if surface == MCP_SURFACE && verified.method != AGENT_SIGN_IN_METHOD {
         return Ok(None);
     }
-    match load_verified_caller(access, extensions.get::<TargetNamespace>(), verified).await {
+    match load_verified_caller(
+        access,
+        extensions.get::<TargetNamespace>(),
+        verified,
+        extensions.get::<TaskPluginOfferHint>(),
+    )
+    .await
+    {
         Ok(mut caller) => {
             match &mut caller {
                 VerifiedCaller::Agent(agent) => {

@@ -226,8 +226,22 @@ impl Caller {
 /// Active person IDs mapped to account IDs and their namespace roles.
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
+/// Carries the authenticated sign-in's offer eligibility to the MCP tool handler.
+#[derive(Clone, Default)]
+pub struct TaskPluginOfferHint(Arc<AtomicBool>);
+
+impl TaskPluginOfferHint {
+    pub fn mark_pending(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 pub trait CallerResolver: Send + Sync {
-    /// Claims a pending Codex offer in the caller's successful task write.
+    /// Claims a pending Codex offer after the caller's task write commits.
     fn take_task_plugin_offer<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -819,6 +833,41 @@ impl LibraryState {
 
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
+    }
+
+    /// Claims a pending offer in a separate, best-effort write after the job commits.
+    pub async fn take_task_plugin_offer(
+        &self,
+        caller: &Caller,
+        space: &str,
+    ) -> Option<crate::PluginSuggestion> {
+        let claim = self.claim_task_plugin_offer(caller);
+        match tokio::time::timeout(self.settings().core.quick_request_timeout, claim).await {
+            Ok(Ok(true)) => Some(crate::plugin_suggestion(
+                "codex",
+                &self.settings().source_ref,
+                space,
+            )),
+            Ok(Ok(false)) | Err(_) => None,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "Could not take task plugin offer");
+                None
+            }
+        }
+    }
+
+    async fn claim_task_plugin_offer(&self, caller: &Caller) -> InterfaceResult<bool> {
+        let transaction = self.database.begin_write().await?;
+        let claimed = self
+            .caller
+            .take_task_plugin_offer(&transaction, caller)
+            .await;
+        if matches!(claimed, Ok(true)) {
+            self.finish_write(transaction, &[], None).await?;
+        } else {
+            self.abandon_on_error(transaction).await;
+        }
+        claimed
     }
 
     /// This state for a request the agent may not read: no read delivers its departure notice.
@@ -1813,30 +1862,6 @@ impl<'a> Write<'a> {
 
     pub fn transaction(&self) -> &DatabaseTransaction {
         self.transaction
-    }
-
-    pub(crate) async fn take_task_plugin_offer(
-        &self,
-        caller: &Caller,
-        space: &str,
-    ) -> Option<crate::PluginSuggestion> {
-        match self
-            .state
-            .caller
-            .take_task_plugin_offer(self.transaction, caller)
-            .await
-        {
-            Ok(false) => None,
-            Ok(true) => Some(crate::plugin_suggestion(
-                "codex",
-                &self.state.settings().source_ref,
-                space,
-            )),
-            Err(error) => {
-                tracing::warn!(%error, "Could not take task plugin offer");
-                None
-            }
-        }
     }
 
     /// Asks the caller policy alone, with no call target, before a server-layer write takes its own locks; the next `begin_operation` for the same caller and operation, with no target, then asks only Entitlements.

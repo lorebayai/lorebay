@@ -182,17 +182,7 @@ async fn finish_task_suggests_plugin_once_after_codex_creates_space() {
     let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
     let public = public.unwrap();
     let alice = browser_session(internal, "alice").await;
-    let spaces = "/v1/namespaces/team/spaces";
-    json_call(
-        internal,
-        ("POST", spaces),
-        &alice,
-        json!({"name":"Team"}),
-        201,
-    )
-    .await;
-    let path = format!("{spaces}/team/join-prompt?tool=codex");
-    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let prompt = codex_join_prompt(internal, &alice).await;
     let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
 
     let named = json!({"name":"Annual plans","agent_name":"Codex"});
@@ -209,13 +199,15 @@ async fn finish_task_suggests_plugin_once_after_codex_creates_space() {
     let answer = &result["structuredContent"];
     let offer = answer["plugin_suggestion"]["message"].as_str().unwrap();
     assert!(offer.contains("Shall I install it?"), "{offer}");
-    assert!(
-        result["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|block| block["text"] == offer)
-    );
+    let mut text_copies = result["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .filter(|text| text.contains("Shall I install it?"));
+    let text: Value = serde_json::from_str(text_copies.next().unwrap()).unwrap();
+    assert_eq!(text["plugin_suggestion"]["message"], offer);
+    assert!(text_copies.next().is_none());
 
     let next = finish_codex_job(public, &tool, space, "Check the release notes").await;
     assert!(
@@ -226,6 +218,67 @@ async fn finish_task_suggests_plugin_once_after_codex_creates_space() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn finish_task_suggests_plugin_after_codex_reconnects_before_work() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let prompt = codex_join_prompt(internal, &alice).await;
+    oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let sign_ins = "/v1/namespaces/team/sign-ins";
+    let listed = json_call(internal, ("GET", sign_ins), &alice, Value::Null, 200).await;
+    let first = listed["items"][0]["id"].as_str().unwrap();
+    let disconnect = format!("{sign_ins}/{first}/disconnect");
+    json_call(
+        internal,
+        ("POST", &disconnect),
+        &alice,
+        json!({"confirm":true}),
+        200,
+    )
+    .await;
+    let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
+    let joined = mcp_tool_call(
+        public,
+        &tool,
+        "join_space",
+        json!({
+            "name":"Codex","code":prompt["join_code"]
+        }),
+    )
+    .await;
+    let joined = mounted_body(&joined, 200);
+    let space = &joined["result"]["structuredContent"]["space"]["id"];
+
+    let result = finish_codex_job(public, &tool, space, "Check the launch dates").await;
+    assert!(
+        result["structuredContent"]["plugin_suggestion"].is_object(),
+        "{result}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn codex_join_prompt(internal: SocketAddr, alice: &str) -> Value {
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let path = format!("{spaces}/team/join-prompt?tool=codex");
+    json_call(internal, ("GET", &path), alice, Value::Null, 200).await
 }
 
 async fn finish_codex_job(public: SocketAddr, tool: &str, space: &Value, title: &str) -> Value {

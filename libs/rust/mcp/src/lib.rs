@@ -26,8 +26,8 @@ use url::Url;
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
     DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news, deliver_session,
-    find_matching_repeat, resolve_agent_space,
+    TaskPluginOfferHint, deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news,
+    deliver_session, find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::{IdempotencyKey, ProblemResponse, malformed};
 use lorebay_problem::InvalidField;
@@ -300,7 +300,15 @@ impl McpServer {
             &mut Option<catalog::OwnedCallTarget>,
         ),
     ) -> Result<CallToolResult, CallToolResult> {
-        match self.run(tool, caller, request, target).await {
+        let offer_pending = context
+            .extensions
+            .get::<Parts>()
+            .and_then(|parts| parts.extensions.get::<TaskPluginOfferHint>())
+            .is_some_and(TaskPluginOfferHint::is_pending);
+        match self
+            .run(tool, caller, request, (target, offer_pending))
+            .await
+        {
             Ok(result) => Ok(result),
             Err(error) => {
                 let timed_out = error.is_timeout();
@@ -427,7 +435,7 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
-        target: &mut Option<catalog::OwnedCallTarget>,
+        (target, offer_pending): (&mut Option<catalog::OwnedCallTarget>, bool),
     ) -> Result<CallToolResult, ToolError> {
         let named = self.tools.unknown_fields_named();
         let (agent, session) = selectors(tool, (caller, named), request.arguments.as_ref())?;
@@ -452,7 +460,9 @@ impl McpServer {
         let origin = tool_origin(tool);
         let notice = self.departure_notice(caller, &request, origin).await?;
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
-        let mut result = self.run_selected(tool, caller, request, target).await;
+        let mut result = self
+            .run_selected(tool, caller, request, (target, offer_pending))
+            .await;
         if session.is_none()
             && origin == ToolOrigin::ServerBuiltIn
             && let Ok(result) = &mut result
@@ -621,7 +631,7 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &Caller,
         request: CallToolRequestParams,
-        target: &mut Option<catalog::OwnedCallTarget>,
+        (target, offer_pending): (&mut Option<catalog::OwnedCallTarget>, bool),
     ) -> Result<CallToolResult, ToolError> {
         match &tool.handler {
             ToolHandler::Core(name) => {
@@ -644,7 +654,14 @@ impl McpServer {
                         settings.core.write_replay,
                     ),
                 )?;
-                tools::call(&self.state, &self.streams, caller, *name, arguments).await
+                tools::call(
+                    &self.state,
+                    (&self.streams, offer_pending),
+                    caller,
+                    *name,
+                    arguments,
+                )
+                .await
             }
             ToolHandler::Host(host) => {
                 let mut values = request.arguments.unwrap_or_default();

@@ -33,7 +33,7 @@ use crate::StoredReason;
 use crate::entity::space_task as task;
 use crate::operation::boxed;
 use crate::repository::TaskRepository;
-use crate::{Caller, PluginSuggestion, TextSanitizer, Write, WriteOperation, messages};
+use crate::{Caller, TextSanitizer, Write, WriteOperation, messages};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskEnding {
@@ -153,25 +153,8 @@ pub async fn finish_task(
     Ok(task)
 }
 
-/// Finishes an agent's task and includes any plugin offer in the same committed answer.
-pub async fn finish_task_with_plugin_offer(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target: TaskTarget<'_>,
-    input: TaskFinishInput,
-) -> Result<(TaskWrite, Option<PluginSuggestion>), TaskError> {
-    let (task, changed) = finish_task_transition(write, caller, target, input).await?;
-    let offer = if changed && task.read.task.state == TaskState::Done && caller.agent.is_some() {
-        write
-            .take_task_plugin_offer(caller, &task.read.space.name)
-            .await
-    } else {
-        None
-    };
-    Ok((task, offer))
-}
-
-async fn finish_task_transition(
+/// Finishes a task and reports whether it made a new transition.
+pub async fn finish_task_transition(
     write: &mut Write<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,

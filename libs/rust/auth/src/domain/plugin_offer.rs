@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{Caller, PluginSuggestion, has_plugin};
-use sea_orm::{DatabaseTransaction, DbErr, TransactionTrait};
+use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use super::access::AgentCaller;
@@ -131,6 +131,13 @@ fn sign_in_is_kept(row: &agent_sign_in::Model, cutoff: i64) -> bool {
     row.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
 }
 
+pub(super) fn codex_offer_is_pending(row: &agent_sign_in::Model) -> bool {
+    row.plugin_offer_pending
+        && sign_in_tool(row) == Some("codex")
+        && is_personal_tool(row)
+        && awaits_plugin(row)
+}
+
 pub(super) async fn mark_codex_offer_pending(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -144,12 +151,20 @@ pub(super) async fn mark_codex_offer_pending(
         .build();
     let rows = repository.for_account(connection.account_id).await?;
     let cutoff = retention_cutoff(state)?;
-    let earlier_codex = rows.iter().any(|row| {
+    let earlier = rows.into_iter().filter(|row| {
         row.id != connection.id
             && sign_in_tool(row) == Some("codex")
             && sign_in_is_kept(row, cutoff)
     });
-    if !earlier_codex {
+    let mut earlier = earlier.peekable();
+    let first = earlier.peek().is_none();
+    let carried = earlier.find(|row| row.ended_at.is_some() && codex_offer_is_pending(row));
+    let pending = first || carried.is_some();
+    if let Some(ended) = carried {
+        // Exchange serializes Codex sign-ins by account, so the pending offer can move just once.
+        repository.set_plugin_offer_pending(ended, false).await?;
+    }
+    if pending {
         repository
             .set_plugin_offer_pending(connection, true)
             .await?;
@@ -165,26 +180,6 @@ pub(crate) async fn take_codex_offer(
     let Some(id) = caller.agent_sign_in_id.as_deref().and_then(stored_id) else {
         return Ok(false);
     };
-    let savepoint = transaction.begin().await?;
-    let result = consume_codex_offer(&savepoint, caller, id, now).await;
-    match result {
-        Ok(taken) => {
-            savepoint.commit().await?;
-            Ok(taken)
-        }
-        Err(error) => {
-            savepoint.rollback().await?;
-            Err(error)
-        }
-    }
-}
-
-async fn consume_codex_offer(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    id: Uuid,
-    now: i64,
-) -> Result<bool, DbErr> {
     let repository = AgentSignInRepository::builder()
         .connection(transaction)
         .build();
@@ -195,10 +190,8 @@ async fn consume_codex_offer(
             Some(row.account_id) == caller.account_id.as_deref().and_then(stored_id)
                 && Some(row.tenant_id) == stored_id(&caller.tenant_id)
                 && Some(row.sponsor_person_id) == stored_id(caller.person_id())
-                && sign_in_tool(row) == Some("codex")
-                && is_personal_tool(row)
                 && is_live_connection(row, now)
-                && awaits_plugin(row)
+                && codex_offer_is_pending(row)
         })
     else {
         return Ok(false);

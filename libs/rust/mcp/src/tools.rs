@@ -1,14 +1,14 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
     ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
-    SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome,
-    TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task, change_task,
-    claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task_with_plugin_offer, goals_to_file_under, list_arrivals_with_news,
-    list_directory_people, list_space_members, list_spaces_filtered, list_task_groups, plan_task,
-    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
-    read_task_outline_text, read_task_verdict, read_verified_item, resolve_result_passages,
-    resolve_verified_item_id, return_task, review_task, take_over_task, verify_task,
+    SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskState, TaskTarget, TaskTitle,
+    TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
+    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
+    finish_task_transition, goals_to_file_under, list_arrivals_with_news, list_directory_people,
+    list_space_members, list_spaces_filtered, list_task_groups, plan_task, read_checkpoint,
+    read_review_outcome, read_space, read_task_by_id, read_task_history, read_task_outline_text,
+    read_task_verdict, read_verified_item, resolve_result_passages, resolve_verified_item_id,
+    return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -37,7 +37,7 @@ mod personal_context;
 )]
 pub(super) async fn call(
     state: &LibraryState,
-    streams: &FileStreams,
+    (streams, offer_pending): (&FileStreams, bool),
     caller: &Caller,
     name: ToolName,
     arguments: Arguments,
@@ -71,7 +71,9 @@ pub(super) async fn call(
         ToolName::StartTask => Box::pin(start(state, caller, &arguments)).await,
         ToolName::CreateTask => Box::pin(create(state, caller, &arguments)).await,
         ToolName::ChangeTask => Box::pin(change(state, streams, caller, &arguments)).await,
-        ToolName::FinishTask => return Box::pin(finish(state, streams, caller, &arguments)).await,
+        ToolName::FinishTask => {
+            return Box::pin(finish(state, streams, caller, (&arguments, offer_pending))).await;
+        }
         ToolName::CancelTask => Box::pin(cancel(state, caller, &arguments)).await,
         ToolName::ClaimTask => return Box::pin(hold(state, caller, &arguments)).await,
         ToolName::ReviewTask => Box::pin(review(state, caller, &arguments)).await,
@@ -414,7 +416,7 @@ async fn finish(
     state: &LibraryState,
     streams: &FileStreams,
     caller: &Caller,
-    arguments: &Arguments,
+    (arguments, offer_pending): (&Arguments, bool),
 ) -> Result<CallToolResult, ToolError> {
     let mut input = arguments.finish_task()?;
     input.validate()?;
@@ -422,8 +424,8 @@ async fn finish(
     resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, WriteOperation::FinishTask, target(&task_id));
-    let (read, offer) = match write_once(state, call, async |write| {
-        let (read, offer) = Box::pin(finish_task_with_plugin_offer(
+    let (read, changed) = match write_once(state, call, async |write| {
+        let (read, changed) = Box::pin(finish_task_transition(
             write,
             caller,
             target(&task_id),
@@ -431,17 +433,23 @@ async fn finish(
         ))
         .await?;
         let id = task_record(read.read.task.task_id.expose())?;
-        Ok::<_, ToolError>(((read, offer), recorded(id)))
+        Ok::<_, ToolError>(((read, changed), recorded(id)))
     })
     .await?
     {
         Written::First(result) => result,
-        Written::Repeated(_) => (repeated_task_write(state, caller, &task_id).await?, None),
+        Written::Repeated(_) => (repeated_task_write(state, caller, &task_id).await?, false),
     };
+    let offer_space = (offer_pending
+        && changed
+        && read.read.task.state == TaskState::Done
+        && caller.agent.is_some())
+    .then(|| read.read.space.name.clone());
     let mut answer = CallToolResult::structured(task_write_response(read)?);
-    if let Some(offer) = offer {
+    if let Some(space) = offer_space
+        && let Some(offer) = state.take_task_plugin_offer(caller, &space).await
+    {
         attach_field(&mut answer, "plugin_suggestion", value(&offer)?);
-        answer.content.push(ContentBlock::text(offer.message));
     }
     Ok(answer)
 }
