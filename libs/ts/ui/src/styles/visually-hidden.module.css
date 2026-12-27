@@ -1,6 +1,8 @@
 .visuallyHidden {
   position: absolute;
   width: var(--visually-hidden-size);
+  /* A parent that stretches its children would otherwise widen this and overflow. */
+  max-width: var(--visually-hidden-size);
   height: var(--visually-hidden-size);
   margin: calc(var(--visually-hidden-size) * -1);
   border: 0;

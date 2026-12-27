@@ -197,16 +197,7 @@
   visibility: hidden;
 }
 
-.dialogActions {
-  display: flex;
-  flex-shrink: 0;
-  justify-content: flex-end;
-  gap: var(--space-xs);
-}
-
 .wrapButton[data-slot] {
-  flex: 0 1 auto;
-  min-inline-size: 0;
   padding-block: 6px;
   overflow-wrap: anywhere;
 }
@@ -228,10 +219,6 @@
 @media (width <= 640px) {
   .typedDialog[data-presentation="dialog"] {
     padding: var(--space-md);
-  }
-
-  .wrapButton[data-slot] {
-    flex: 1 1 0;
   }
 }
 
