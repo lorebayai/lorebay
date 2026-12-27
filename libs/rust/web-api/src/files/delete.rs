@@ -20,7 +20,7 @@ use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::person_requests::WaitingApprovalResponse;
-use crate::person_requests_actions::ask_for_member_change;
+use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 
 const ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}";
@@ -73,14 +73,15 @@ pub(crate) async fn delete<S: WebApiState>(
         if let Some(confirm) = body.confirm {
             arguments["confirm"] = json!(confirm);
         }
-        return ask_for_member_change(
-            &state,
+        return ask_for_change(
+            state.library(),
             &caller,
-            ("DELETE", &space, key, ROUTE),
+            ("DELETE", Some(&space), key, ROUTE),
             Vec::new(),
             ("delete_file", arguments),
         )
-        .await;
+        .await
+        .map_err(ApiProblem::from);
     }
     let path = VersionPath {
         space,
