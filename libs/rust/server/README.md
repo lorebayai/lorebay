@@ -25,11 +25,10 @@ URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal rou
 `.request_kinds(kinds)` registers kinds distinct from Core's and each other; one may change people and show details to the request's parties alone.
 Auth adds disconnects to `LibrarySettings.control_operations` at startup.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
-`.server_words(ServerWords)` overrides or suppresses Core's words at each
-`ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.
-An `AccountJoinPrompt` entry enables `org_join_prompt`; empty words leave
-the prompt null. `entry_with_surface` gates account words on that surface.
-`RouteAsk.space` is optional: an org join routes with none.
+`.server_words(ServerWords)` overrides or suppresses Core's `ServerWordPlace`
+words; missing entries use Core's words. `AccountJoinPrompt` entries enable
+`org_join_prompt`; empty words give null. `entry_with_surface` gates account
+words on its surface. `RouteAsk.space` is optional: org joins route with none.
 Register a host migrator with `.migrations(HostMigrations::of::<M>())` from
 `lorebay-database`. `OssMigrator` applies every numbered migration into
 `lorebay_migration`; the host's migrator uses its own prefixed history table.
