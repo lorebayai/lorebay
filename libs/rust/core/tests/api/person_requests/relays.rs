@@ -576,6 +576,7 @@ async fn take_back_approval(
                     version,
                     confirm: true,
                     quote: None,
+                    preview: None,
                 },
             )
             .await
@@ -1039,6 +1040,7 @@ async fn take_back_restored_entry(fixture: &Fixture) {
         version: 3,
         confirm: false,
         quote: None,
+        preview: None,
     };
     let preview = state
         .run_write(async |write| {

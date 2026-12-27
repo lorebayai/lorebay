@@ -472,6 +472,56 @@ async fn not_me_knowledge_opens_reversing_proposal_when_later_version_followed()
     assert_eq!(original["resolution"]["not_me"]["state"], "voided");
 }
 
+#[tokio::test]
+async fn not_me_knowledge_returns_preview_changed_when_later_version_arrives() {
+    let (server, sam, juno, _, pending) = setup_approval().await;
+    web_approval(&server, &juno, &pending).await;
+    let first = assert_problem(
+        take_back(&server, &sam, &pending, json!({"version":2})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    change_entry(
+        &server,
+        &sam,
+        pending["target"]["key"].as_str().unwrap(),
+        json!({"version":2,"summary":"A later summary"}),
+    )
+    .await;
+    let changed = assert_problem(
+        take_back(
+            &server,
+            &sam,
+            &pending,
+            json!({"version":2,"confirm":true,"preview":first["preview"]}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.preview_changed",
+    )
+    .await;
+    assert_eq!(
+        changed["preview"],
+        json!(["Keeps v3 of Harbor guide and opens a Proposal reversing v2's change"])
+    );
+    let original = read(&server, &sam, pending["id"].as_str().unwrap()).await;
+    assert_eq!(original["resolution"]["not_me"]["state"], "available");
+    let result = body(
+        take_back(
+            &server,
+            &sam,
+            &pending,
+            json!({"version":2,"confirm":true,"preview":changed["preview"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["entry"]["version"], 3);
+    assert_reversing_request(&result["request"]);
+}
+
 fn assert_reversing_request(request: &Value) {
     assert_eq!(request["waits_on"]["name"], "alice");
     assert_eq!(

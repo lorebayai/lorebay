@@ -1129,7 +1129,7 @@ function KnowledgeWorkspace({
         return;
       }
       const confirmKey = idempotencyKeyFor(
-        `not-me|${entryId}|${String(version)}`,
+        `not-me|${entryId}|${String(version)}|${JSON.stringify(result.value.items)}`,
       );
       setTakeBackDialog({
         namespace: scene.namespaceId,
@@ -1166,6 +1166,7 @@ function KnowledgeWorkspace({
         reader: current.reader,
         version: current.version,
         phase: "confirm",
+        preview: [...current.effects],
         idempotencyKey: current.confirmKey,
       });
       if (!result.ok) {
@@ -1189,6 +1190,38 @@ function KnowledgeWorkspace({
           value: { tone: "warning", title: message },
         };
         setReceipt({ tone: "warning", title: message });
+        router.refresh();
+        return;
+      }
+      if (result.value.kind === "preview-changed") {
+        if (result.value.items) {
+          const items = result.value.items;
+          const confirmKey = idempotencyKeyFor(
+            `not-me|${current.entryId}|${String(current.version)}|${JSON.stringify(items)}`,
+          );
+          setTakeBackDialog((state) =>
+            state?.confirmKey === current.confirmKey
+              ? {
+                  ...state,
+                  effects: items,
+                  confirmKey,
+                  pending: false,
+                  outcome: {
+                    kind: "refused",
+                    message: notMeMessages.previewChanged,
+                  },
+                }
+              : state,
+          );
+          return;
+        }
+        attemptRef.current = undefined;
+        setTakeBackDialog(undefined);
+        pendingReceipt = {
+          target: currentReceiptTarget,
+          value: { tone: "warning", title: notMeMessages.previewChanged },
+        };
+        setReceipt({ tone: "warning", title: notMeMessages.previewChanged });
         router.refresh();
         return;
       }

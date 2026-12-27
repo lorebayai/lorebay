@@ -90,15 +90,24 @@ const removeSchema = z.strictObject(entryVersionTarget);
 const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
-const notMeKnowledgeSchema = z.strictObject({
-  namespace: z.uuidv7(),
-  space: z.uuidv7(),
-  entry: z.uuidv7(),
-  reader,
-  version: positive,
-  phase: z.enum(["preview", "confirm"]),
-  idempotencyKey: z.uuidv7(),
-});
+const notMeKnowledgeSchema = z
+  .strictObject({
+    namespace: z.uuidv7(),
+    space: z.uuidv7(),
+    entry: z.uuidv7(),
+    reader,
+    version: positive,
+    phase: z.enum(["preview", "confirm"]),
+    preview: z
+      .array(z.string().refine((item) => item.trim().length > 0))
+      .min(1)
+      .optional(),
+    idempotencyKey: z.uuidv7(),
+  })
+  .refine(
+    ({ phase, preview }) => phase !== "confirm" || preview !== undefined,
+    { error: "Preview is required before confirming." },
+  );
 const declineSchema = z.strictObject({
   ...proposalTarget,
   // The request page declines without one.
@@ -596,6 +605,7 @@ export async function dismissProposalAction(
 
 export type NotMeKnowledgeAnswer =
   | { kind: "preview"; items: string[] }
+  | { kind: "preview-changed"; items: string[] | undefined }
   | { kind: "done"; id: string; path: string };
 
 function isPreviewLines(items: unknown): items is string[] {
@@ -624,12 +634,13 @@ export async function notMeKnowledgeAction(
       entry,
       version,
       phase,
+      preview,
     }): Promise<NotMeKnowledgeAnswer> => {
       try {
         const answer = await call(
           notMeKnowledge,
           phase === "confirm"
-            ? { namespace, space, entry, version, confirm: true }
+            ? { namespace, space, entry, version, confirm: true, preview }
             : { namespace, space, entry, version },
           { idempotencyKey },
         );
@@ -660,6 +671,18 @@ export async function notMeKnowledgeAction(
             );
           }
           return { kind: "preview", items: error.preview };
+        }
+        if (
+          phase === "confirm" &&
+          error instanceof WebApiError &&
+          error.kind === "problem" &&
+          error.status === 409 &&
+          error.code === "request.preview_changed"
+        ) {
+          return {
+            kind: "preview-changed",
+            items: isPreviewLines(error.preview) ? error.preview : undefined,
+          };
         }
         throw error;
       }
