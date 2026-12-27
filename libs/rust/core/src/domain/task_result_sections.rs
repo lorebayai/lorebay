@@ -910,8 +910,10 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
     };
     let mut map = HashMap::<_, Vec<_>>::new();
     for file in files.into_iter().filter(|file| versions.deliverable(file)) {
-        if let Some(result_id) = draft_ids.get(&file.task_id) {
-            let number = task_number(task_numbers, file.task_id)?;
+        if let Some(task_id) = file.task_id
+            && let Some(result_id) = draft_ids.get(&task_id)
+        {
+            let number = task_number(task_numbers, task_id)?;
             let version = versions.version(file.id);
             note_file(*result_id, file.id, version.map(|row| row.id));
             let id = file.id;
@@ -1074,8 +1076,11 @@ fn covered_deliverable(
     let mut values = erased_values(version, erased_at);
     let name = if code == FILE_GONE_DELETED {
         if let Some(row) = version_row {
-            if let Some(by) = row.deleted_by.and_then(|id| people.get(&id.to_string())) {
-                values.insert("by".into(), Value::String(by.clone()));
+            if let Some(by_id) = row.deleted_by {
+                values.insert("by_id".into(), Value::String(by_id.to_string()));
+                if let Some(by) = people.get(&by_id.to_string()) {
+                    values.insert("by".into(), Value::String(by.clone()));
+                }
             }
             if let Some(reason) = &row.delete_reason {
                 values.insert("reason".into(), Value::String(reason.clone()));

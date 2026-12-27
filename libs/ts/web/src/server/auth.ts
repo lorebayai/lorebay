@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   changeAppearance,
   changePassword,
+  confirmEmailChange,
   createAccount,
   createSession,
   createRecoveryLink,
@@ -191,7 +192,9 @@ export type AuthAnswer =
 
 /** A recovery's answer, which alone may end on the new password page. */
 export type RecoveryAnswer =
-  AuthAnswer | { kind: "password_saved"; changes?: CookieChanges };
+  | AuthAnswer
+  | { kind: "email_confirmed"; changes?: CookieChanges }
+  | { kind: "password_saved"; changes?: CookieChanges };
 
 /** The account's second step, its remaining backup codes and unmet namespace rules. */
 export interface SecondStepState {
@@ -536,6 +539,18 @@ export const ossAuth: WebAuth = {
           address: webAddress(getConfig().bases, routePath("forgot_password"))
             .href,
         };
+      } catch (error) {
+        return recoveryRefusal(error);
+      }
+    }
+    if (form.step === "confirm_link" && form.kind === "email_change") {
+      try {
+        await call(
+          confirmEmailChange,
+          { code: form.code },
+          { token: null, idempotencyKey: newIdempotencyKey() },
+        );
+        return { kind: "email_confirmed" };
       } catch (error) {
         return recoveryRefusal(error);
       }

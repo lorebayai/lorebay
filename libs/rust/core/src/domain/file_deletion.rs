@@ -66,10 +66,11 @@ pub async fn delete_file_version(
     caller.person()?;
     // TODO(#720): Refuse personal tokens for the DeleteFile control operation.
     let observed = space_file_at(write.handle(), caller, at.clone()).await?;
+    let task_id = observed.task_id.ok_or(AgentFileError::NotFound)?;
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(&observed.task_id.to_string())
+        .by_id(&task_id.to_string())
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let task = format_key(KeyKind::Task, task.number);
@@ -78,7 +79,7 @@ pub async fn delete_file_version(
         task_id: &task,
     };
     if lock_task_pins_and_comments(write, caller, target.check(TaskAction::File)).await?
-        != Some(observed.task_id)
+        != Some(task_id)
     {
         return Err(AgentFileError::NotFound);
     }
@@ -108,6 +109,7 @@ pub(super) async fn delete_file_version_locked(
     let file = files
         .lock_by_id(id)
         .await?
+        .filter(|file| file.task_id.is_some())
         .ok_or(AgentFileError::NotFound)?;
     let row = deletion_version(write.transaction(), &file, input.version).await?;
     let versions = AgentFileVersionRepository::builder()
@@ -240,10 +242,11 @@ async fn record_deletion_event(
     file: &file::Model,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
+    let task_id = file.task_id.ok_or(AgentFileError::NotFound)?;
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(&file.task_id.to_string())
+        .by_id(&task_id.to_string())
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let mut refs = agent_file_refs(file);

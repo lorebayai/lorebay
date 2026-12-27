@@ -76,7 +76,12 @@ export function personName(t: Translate, { name, former }: AuditPerson) {
 
 function auditAgentName(t: Translate, agent: AuditAgent, reader?: string) {
   const { sponsor } = agent;
-  const name = agentName(t, peopleText(t, agent.name), sponsor, reader);
+  const name = agentName(
+    t,
+    peopleText(t, agent.name),
+    { id: sponsor.id, name: sponsor.name },
+    reader,
+  );
   return sponsor.former || !sponsor.name
     ? t("web.audit.identity.formerSponsor", { name: isolate(t, name) })
     : name;

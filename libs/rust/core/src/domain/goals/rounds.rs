@@ -552,6 +552,8 @@ async fn record_findings(
                 item.finding.evidence.as_deref(),
             )
             .await?,
+            evidence_file_id: None,
+            has_file: false,
             number,
             check,
             input: item.finding,

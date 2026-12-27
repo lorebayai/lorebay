@@ -30,6 +30,7 @@ pub(in crate::domain) struct Target {
     pub kind: PinTargetKind,
     pub id: Uuid,
     pub outer: Uuid,
+    pub outer_kind: Option<&'static str>,
     pub version: Option<Uuid>,
     pub name: String,
 }
@@ -357,7 +358,7 @@ impl Resolver<'_> {
         let current = match version {
             Some(number) => Some(number),
             None => versions
-                .latest_live_version(file.id)
+                .latest_pin_visible_version(file.id)
                 .await?
                 .map(|(_, number)| number),
         };
@@ -409,6 +410,7 @@ impl Resolver<'_> {
             kind: PinTargetKind::Entry,
             id: entry.id,
             outer: entry.id,
+            outer_kind: None,
             version: None,
             name: resolved_display_name(&entry),
         })
@@ -577,6 +579,7 @@ fn live_view_target(task: &space_task::Model) -> Target {
         kind: PinTargetKind::LiveView,
         id: task.id,
         outer: task.id,
+        outer_kind: Some("task"),
         version: None,
         name: task.title.clone(),
     }
@@ -588,10 +591,16 @@ fn file_target(file: &space_agent_file::Model, version: Option<Uuid>) -> Target 
     } else {
         PinTargetKind::File
     };
+    let outer_kind = match (file.task_id, file.goal_id) {
+        (Some(_), None) => Some("task"),
+        (None, Some(_)) => Some("goal"),
+        _ => None,
+    };
     Target {
         kind,
         id: file.id,
-        outer: file.task_id,
+        outer: file.task_id.or(file.goal_id).unwrap_or(file.id),
+        outer_kind,
         version,
         name: file_display_name(file),
     }

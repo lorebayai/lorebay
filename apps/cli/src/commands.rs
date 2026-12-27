@@ -37,6 +37,7 @@ mod spaces;
 mod spend;
 mod status;
 mod tasks;
+mod uploads;
 mod users;
 
 pub(super) use pages::{

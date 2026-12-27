@@ -365,31 +365,36 @@ async fn read_file_by_id_returns_not_found_after_name_is_reused() {
         let fixture = &store.fixture;
         fixture.space().await;
         let task = fixture.task("Publish report").await;
-        let read = |file| {
+        let read = |file, version| {
             read_space_file(
                 &fixture.state,
                 &store.streams,
                 &fixture.person,
                 FileAt { space: SPACE, file },
-                Some(1),
+                version,
             )
         };
 
         let name = "report.md";
         let first = uploaded_named(store, &task, name, b"original report").await;
-        let original = read(&first.file_id).await.unwrap();
+        let original = read(&first.file_id, Some(1)).await.unwrap();
         assert_eq!(live(original.detail).file.file.id, first.file_id);
         delete(&fixture.state, &fixture.person, target(&task), &first.key)
             .await
             .unwrap();
         let replacement = uploaded_named(store, &task, name, b"new report").await;
+        assert_eq!(replacement.file_id, first.file_id);
 
         let path = format!("{}/{name}", task.key);
-        let by_name = read(&path).await.unwrap();
-        assert_eq!(live(by_name.detail).file.file.id, replacement.file_id);
+        let by_name = read(&path, None).await.unwrap();
+        let by_name_detail = live(by_name.detail);
+        assert_eq!(by_name_detail.file.file.id, replacement.file_id);
+        assert_eq!(by_name_detail.file.file.version, Some(2));
+        let deleted = read(&first.file_id, Some(1)).await.unwrap();
         assert!(matches!(
-            read(&first.file_id).await,
-            Err(AgentFileError::NotFound)
+            deleted.detail,
+            lorebay_core::FileDetailBody::Erased(ref erased)
+                if erased.number == 1 && erased.tombstone_code == "file_gone.deleted"
         ));
     })
     .await;

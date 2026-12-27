@@ -141,6 +141,15 @@ pub(crate) enum AgentFileCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Remove a file attached to a check.
+    Remove {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(long, help = "Skip the confirmation prompt")]
+        yes: bool,
+    },
     /// Show a file's record and versions.
     Show {
         #[arg(long, help = "Space containing the file")]
@@ -446,6 +455,8 @@ pub(crate) struct GoalCheck {
     pub evidence: Option<String>,
     #[arg(long, help = "What you saw; from a person only")]
     pub note: Option<String>,
+    #[arg(long, help = "File to attach as evidence; from a person only")]
+    pub file: Option<PathBuf>,
     #[arg(long, help = "Wording version of the check you read")]
     pub wording_version: Option<i64>,
 }

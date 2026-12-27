@@ -33,7 +33,6 @@
   },
   "focusedReview": {
     "changeKind": "{kind, select, new {New entry} move {Move} rename {Rename} remove {Removal} other {Becomes a Rule}}",
-    "receipt": "{hasApproved, select, yes {{approved, plural, other {# approved}}} other {}}{sep1, select, yes { · } other {}}{hasDeclined, select, yes {{declined, plural, other {# declined}}} other {}}{sep2, select, yes { · } other {}}{hasWithdrawn, select, yes {{withdrawn, plural, other {# withdrawn}}} other {}}{sep3, select, yes { · } other {}}{hasStale, select, yes {{stale, plural, other {# needs redoing}}} other {}}",
     "receiptBy": "{hasApproved, select, yes {{approved, plural, other {# approved}}} other {}}{sep1, select, yes { · } other {}}{hasDeclined, select, yes {{declined, plural, other {# declined}}} other {}}{sep2, select, yes { · } other {}}{hasWithdrawn, select, yes {{withdrawn, plural, other {# withdrawn}}} other {}}{sep3, select, yes { · } other {}}{hasStale, select, yes {{stale, plural, other {# needs redoing}}} other {}} by <actor></actor>",
     "viewedOf": "{viewed} of {total} viewed",
     "approveAll": "Approve all {count}",

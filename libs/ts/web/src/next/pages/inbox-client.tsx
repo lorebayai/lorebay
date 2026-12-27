@@ -50,6 +50,7 @@ import {
 import type {
   InboxDecisionBinding,
   InboxDecisionResult,
+  InboxRequestActions,
   InboxSelection,
   InboxSubject,
   InboxWriteReceipt,
@@ -285,6 +286,8 @@ function appendAlsoDecide(base: InboxData, page: InboxPageData): InboxData {
   };
 }
 
+type HoldClock = { deadline: string; until: number };
+
 function deadlineOf(
   hold: { deadline: string; server_time: string },
   receivedAt = Date.now(),
@@ -293,6 +296,56 @@ function deadlineOf(
     receivedAt +
     Math.max(0, Date.parse(hold.deadline) - Date.parse(hold.server_time))
   );
+}
+
+function requestRowsOf(source: {
+  waiting: {
+    items: readonly InboxRequest[];
+    also_decide?: readonly InboxRequest[];
+  } | null;
+  items: readonly InboxItem[];
+  alsoDecide?: readonly InboxRequest[];
+}): InboxRequest[] {
+  return [
+    ...(source.waiting?.items ?? []),
+    ...(source.waiting?.also_decide ?? []),
+    ...(source.alsoDecide ?? []),
+    ...source.items.flatMap((item) => ("row" in item ? [item.row] : [])),
+  ];
+}
+
+function recordHoldClocks(
+  base: Readonly<Record<string, HoldClock>>,
+  rows: readonly InboxRequest[],
+  receivedAt: number,
+  replace = false,
+): Readonly<Record<string, HoldClock>> {
+  const next = new Map<string, HoldClock>(
+    replace ? undefined : Object.entries(base),
+  );
+  let changed = false;
+  for (const row of rows) {
+    if (
+      row.state === "open" &&
+      row.hold?.kind === "pick" &&
+      row.hold.state === "held"
+    ) {
+      const prior = Object.hasOwn(base, row.id) ? base[row.id] : undefined;
+      if (prior?.deadline === row.hold.deadline) {
+        next.set(row.id, prior);
+      } else {
+        next.set(row.id, {
+          deadline: row.hold.deadline,
+          until: deadlineOf(row.hold, receivedAt),
+        });
+        changed = true;
+      }
+    } else if (!replace && next.delete(row.id)) {
+      changed = true;
+    }
+  }
+  if (replace && next.size !== Object.keys(base).length) changed = true;
+  return changed ? Object.fromEntries(next) : base;
 }
 
 type Accepted = {
@@ -517,10 +570,12 @@ export function InboxClient({
     missing?: boolean;
   }>();
   const [focusAttempt, setFocusAttempt] = useState(0);
-  const [expiredPick, setExpiredPick] = useState<{
-    row: string;
-    deadline: string;
-  }>();
+  const [holdClocks, setHoldClocks] = useState<
+    Readonly<Record<string, HoldClock>>
+  >(() => recordHoldClocks({}, requestRowsOf(data), Date.now(), true));
+  const [expiredPicks, setExpiredPicks] = useState<
+    Readonly<Record<string, string>>
+  >({});
   const [errorRows, setErrors] = useState<Readonly<Record<string, ClientText>>>(
     {},
   );
@@ -745,6 +800,9 @@ export function InboxClient({
       return;
     }
     setFocusError(undefined);
+    setHoldClocks((before) =>
+      recordHoldClocks(before, requestRowsOf(result.value), Date.now(), true),
+    );
     publishWindow({ origin, data: result.value, filters: next, matches: true });
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
@@ -784,6 +842,9 @@ export function InboxClient({
     setOlder(data.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
+    setHoldClocks((before) =>
+      recordHoldClocks(before, requestRowsOf(data), Date.now(), true),
+    );
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -797,19 +858,74 @@ export function InboxClient({
         : undefined,
     [detail, settledProposals],
   );
-  const currentHold = focusedRequest?.row.hold;
-  const activeClock = currentHold?.state === "held" ? currentHold : undefined;
+  const canDecide = focusedRequest?.canDecide;
+  const decisionPolicy =
+    canDecide && focusedRequest.row.state === "open"
+      ? decisionActions(
+          focusedRequest.row,
+          focusedRequest.review && "value" in focusedRequest.review
+            ? focusedRequest.review.value
+            : undefined,
+        )
+      : undefined;
+  const rowRequests = useMemo(() => {
+    const byId = new Map<string, InboxRequest>();
+    for (const raw of waiting?.items ?? []) byId.set(raw.id, raw);
+    for (const raw of waiting?.also_decide ?? []) byId.set(raw.id, raw);
+    for (const item of allRows)
+      if ("row" in item) byId.set(item.row.id, item.row);
+    if (focusedRequest) byId.set(focusedRequest.row.id, focusedRequest.row);
+    return [...byId.values()];
+  }, [allRows, focusedRequest, waiting]);
+  const [expiredHoldAt, setExpiredHoldAt] = useState(0);
   const clockRow = focusedRequest?.row.id;
-  const activeDeadline = activeClock?.deadline;
-  const pickExpired =
-    expiredPick?.row === clockRow && expiredPick?.deadline === activeDeadline;
-  const localClock = focusedRequest
-    ? localDecision[focusedRequest.row.id]?.held?.until
-    : undefined;
-  const clockExpiry =
-    activeClock && !pickExpired
-      ? (localClock ?? deadlineOf(activeClock, focus?.receivedAt))
-      : localClock;
+  const heldEntries = new Map<
+    string,
+    {
+      outcome: Outcome;
+      until: number;
+      undo: InboxDecisionBinding;
+      deadline?: string;
+    }
+  >();
+  for (const row of rowRequests) {
+    if (row.state !== "open") continue;
+    const isFocused = focusedRequest?.row.id === row.id;
+    const local = localDecision[row.id];
+    const serverHold =
+      row.hold?.kind === "pick" && row.hold.state === "held"
+        ? row.hold
+        : undefined;
+    if (row.hold && !serverHold) continue;
+    if (!serverHold && !local?.held) continue;
+    if (serverHold && expiredPicks[row.id] === serverHold.deadline) continue;
+    const holdClock = Object.hasOwn(holdClocks, row.id)
+      ? holdClocks[row.id]
+      : undefined;
+    const until =
+      local?.held?.until ??
+      (serverHold
+        ? holdClock?.deadline === serverHold.deadline
+          ? holdClock.until
+          : isFocused && focus
+            ? deadlineOf(serverHold, focus.receivedAt)
+            : undefined
+        : undefined);
+    if (until === undefined || until <= expiredHoldAt) continue;
+    const binding = (isFocused ? decisionPolicy : decisionActions(row))?.inline
+      ?.Answered;
+    if (!binding) continue;
+    const outcome: Outcome | undefined = serverHold
+      ? { verb: "Answered", answer: serverHold.option.label }
+      : local?.outcome;
+    if (!outcome) continue;
+    heldEntries.set(row.id, {
+      outcome,
+      until,
+      undo: binding,
+      deadline: serverHold?.deadline,
+    });
+  }
 
   const clearFocus = () => {
     focusSequence.current++;
@@ -848,27 +964,36 @@ export function InboxClient({
     void refresh(latest.current.filters);
   });
 
-  useEffect(() => {
-    if (!clockExpiry || !clockRow) return;
-    const generation = focusSequence.current;
-    const timer = setTimeout(
-      () => {
-        if (generation !== focusSequence.current) return;
-        if (activeDeadline)
-          setExpiredPick({ row: clockRow, deadline: activeDeadline });
-        setLocalDecision((before) =>
-          Object.fromEntries(
-            Object.entries(before).filter(([id]) => id !== clockRow),
-          ),
-        );
-        refreshAtDeadline();
-      },
-      Math.max(0, clockExpiry - Date.now()),
+  const expireHolds = useEffectEvent((now: number) => {
+    const expired = [...heldEntries.entries()].filter(
+      ([, entry]) => entry.until <= now,
     );
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [activeDeadline, clockExpiry, clockRow, focusAttempt]);
+    const expiredLocalIds = Object.entries(localDecision)
+      .filter(([, entry]) => entry.held && entry.held.until <= now)
+      .map(([id]) => id);
+    const expiredIds = new Set([
+      ...expired.map(([id]) => id),
+      ...expiredLocalIds,
+    ]);
+    setExpiredHoldAt(now);
+    const deadlines = expired.flatMap(([id, entry]) =>
+      entry.deadline ? ([[id, entry.deadline]] as const) : [],
+    );
+    if (deadlines.length)
+      setExpiredPicks((before) => ({
+        ...before,
+        ...Object.fromEntries(deadlines),
+      }));
+    if (expiredLocalIds.length)
+      setLocalDecision((before) =>
+        Object.fromEntries(
+          Object.entries(before).filter(([id]) => !expiredIds.has(id)),
+        ),
+      );
+    if (!expiredIds.size || !latest.current.matches) return;
+    if (clockRow && expiredIds.has(clockRow)) refreshAtDeadline();
+    else void refresh(latest.current.filters);
+  });
 
   const focusedUpdate = detail?.kind === "update" ? detail : undefined;
   const shownTarget =
@@ -917,9 +1042,8 @@ export function InboxClient({
     expiredReversal.deadline === timedReversal.deadline &&
     sameReversal(expiredReversal.target, timedReversal.target);
   const activeReversal = reversalExpired ? undefined : timedReversal;
-  const [expiredHoldAt, setExpiredHoldAt] = useState(0);
   const holdDeadlines = [
-    ...(clockExpiry !== undefined ? [clockExpiry] : []),
+    ...[...heldEntries.values()].map(({ until }) => until),
     ...Object.values(localDecision).flatMap(({ held }) =>
       held ? [held.until] : [],
     ),
@@ -937,7 +1061,7 @@ export function InboxClient({
     if (nextHoldUntil === undefined) return;
     const timer = setTimeout(
       () => {
-        setExpiredHoldAt(Math.max(Date.now(), nextHoldUntil));
+        expireHolds(Math.max(Date.now(), nextHoldUntil));
       },
       Math.max(0, nextHoldUntil - Date.now()),
     );
@@ -1021,6 +1145,9 @@ export function InboxClient({
       return;
     }
     const current = latest.current;
+    setHoldClocks((before) =>
+      recordHoldClocks(before, requestRowsOf(result.value), Date.now()),
+    );
     publishWindow({ ...current, data: merge(current.data, result.value) });
     setState(
       result.value.cursor ||
@@ -1211,12 +1338,16 @@ export function InboxClient({
     fields: Extract<InboxIntent, { kind: "decision" }>["fields"],
     undo?: boolean,
   ) {
-    const row =
-      focusedRequest?.row ??
-      (undo && selected && "row" in selected ? selected.row : undefined);
+    const focusedMatches = focusedRequest?.row.id === subject.id;
+    const row = focusedMatches
+      ? focusedRequest.row
+      : undo
+        ? (rowRequests.find((candidate) => candidate.id === subject.id) ??
+          (selected && "row" in selected ? selected.row : undefined))
+        : focusedRequest?.row;
     if (
       !row ||
-      (focusedRequest && !focusedRequest.canDecide) ||
+      (focusedMatches && !focusedRequest.canDecide) ||
       !scoped(subject, row.id, row.space?.id)
     )
       return;
@@ -1730,30 +1861,18 @@ export function InboxClient({
     focusedRequest?.row.id === raw.id ? focusedRequest.row : raw;
   const outcomes: Record<string, Outcome | undefined> = {};
   const heldPicks: Record<string, HeldPick | undefined> = {};
-  const canDecide = focusedRequest?.canDecide;
-  const decisionPolicy =
-    canDecide && focusedRequest.row.state === "open"
-      ? decisionActions(
-          focusedRequest.row,
-          focusedRequest.review && "value" in focusedRequest.review
-            ? focusedRequest.review.value
-            : undefined,
-        )
-      : undefined;
+  for (const [id, entry] of heldEntries) {
+    outcomes[id] = entry.outcome;
+    heldPicks[id] = { until: entry.until };
+  }
+  const decisions: Record<string, InboxRequestActions> = {};
+  for (const [id, entry] of heldEntries)
+    decisions[id] = { inline: {}, changes: {}, undo: entry.undo };
   if (focusedRequest && decisionPolicy) {
-    const hold =
-      activeClock?.kind === "pick" && !pickExpired ? activeClock : undefined;
-    const binding = decisionPolicy.inline?.Answered;
-    if (hold && binding) {
-      decisionPolicy.undo = binding;
-      outcomes[focusedRequest.row.id] = {
-        verb: "Answered",
-        answer: hold.option.label,
-      };
-      heldPicks[focusedRequest.row.id] = {
-        until: localClock ?? deadlineOf(hold, focus?.receivedAt),
-      };
-    }
+    const held = heldEntries.get(focusedRequest.row.id);
+    decisions[focusedRequest.row.id] = held
+      ? { ...decisionPolicy, undo: held.undo }
+      : decisionPolicy;
   }
 
   const spaces = Object.fromEntries(
@@ -2419,11 +2538,7 @@ export function InboxClient({
           throw new Error("Inbox write refused");
       }}
       takenBack={activeReversal?.row}
-      decisions={
-        focusedRequest && decisionPolicy
-          ? { [focusedRequest.row.id]: decisionPolicy }
-          : empty
-      }
+      decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
       initiallyOpen={Boolean(addressed && selection)}
       initiallyResolved={waitingRows.length === 0 && resolved.length > 0}

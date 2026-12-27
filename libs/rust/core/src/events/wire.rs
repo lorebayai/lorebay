@@ -254,6 +254,11 @@ pub const FILE_BYTES_FREED: EventKind = EventKind {
     name: "file.bytes_freed",
     version: 1,
 };
+/// `RemoveFile`: a person removed a check file version.
+pub const FILE_REMOVED: EventKind = EventKind {
+    name: "file.removed",
+    version: 1,
+};
 /// `CompleteAgentFile`: a file committed.
 pub const FILE_UPLOADED: EventKind = EventKind {
     name: "file.uploaded",
@@ -282,6 +287,11 @@ pub const KNOWLEDGE_EDITED: EventKind = EventKind {
 /// A new version left an open proposal that no longer applies.
 pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
+    version: 1,
+};
+/// An open Knowledge proposal ended when its entry was removed.
+pub const KNOWLEDGE_PROPOSAL_ENDED: EventKind = EventKind {
+    name: "knowledge.proposal_ended",
     version: 1,
 };
 /// `SubmitPersonRequest`: proposals opened on a new parent or appended to an already open parent.
@@ -566,6 +576,7 @@ const CORE_KINDS: &[EventKind] = &[
     COMMENT_REMOVED,
     FILE_BYTES_FREED,
     FILE_LINKED,
+    FILE_REMOVED,
     FILE_STORE_ENDED,
     FILE_VERSION_PREVIEW_CHANGED,
     FILE_UPLOADED,
@@ -574,6 +585,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_OUT_OF_DATE,
+    KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
@@ -710,6 +722,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeTenant => "ChangeTenant",
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
+        WriteOperation::RemoveFile => "RemoveFile",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
@@ -862,6 +875,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeTenant => Some(TENANT_CHANGED),
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
+        WriteOperation::RemoveFile => Some(FILE_REMOVED),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
@@ -1126,6 +1140,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeTenant
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
+        | WriteOperation::RemoveFile
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
@@ -1285,7 +1300,8 @@ async fn complete(
         | GOAL_HEALTH_CHANGED
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
-        | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
+        | KNOWLEDGE_OUT_OF_DATE
+        | KNOWLEDGE_PROPOSAL_ENDED => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
@@ -1524,7 +1540,11 @@ fn keep_names(
         keep_reference_name(rows.0, outermost, scopes, &mut names);
     }
     // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
-    let notice = [KNOWLEDGE_APPROVED.name, KNOWLEDGE_OUT_OF_DATE.name];
+    let notice = [
+        KNOWLEDGE_APPROVED.name,
+        KNOWLEDGE_OUT_OF_DATE.name,
+        KNOWLEDGE_PROPOSAL_ENDED.name,
+    ];
     if let Some(record) = &event.refs.record
         && !notice.contains(&event.kind.as_str())
     {

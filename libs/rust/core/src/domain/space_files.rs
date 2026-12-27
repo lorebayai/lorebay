@@ -14,7 +14,7 @@ use super::AgentMark;
 use super::agent_file_stores::{file_scopes, read_file_detail, read_file_text, version_scopes};
 use super::agent_files::{file_adder, file_person_names, path_file};
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::file_gone::{erased_values, gone_code, gone_line, tombstone_rank};
+use super::file_gone::{erased_values_with_by, gone_code, gone_line, tombstone_rank};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
@@ -32,8 +32,9 @@ use crate::events::tombstone_read_error;
 use crate::operation::OperationAccess;
 use crate::repository::agent_file_version::FileVersionHistoryRow;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, SpaceFileAfter,
-    SpaceFileListRequest, TaskFileAfter, TaskRepository, task_file_rank,
+    AgentFileRepository, AgentFileVersionRepository, GoalCheckRepository, GoalFindingRepository,
+    GoalRepository, RESULT_BATCH, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
+    TaskRepository, task_file_rank,
 };
 use crate::{
     AgentFile, AgentFileError, AgentFileRead, AgentVendorMark, CallTarget, Caller, FileAt,
@@ -91,6 +92,39 @@ pub struct TaskFileGroup {
     pub files: Vec<SpaceFileSummary>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentKind {
+    Check,
+}
+
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AttachmentGoal {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub key: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AttachmentCheck {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub key: String,
+}
+
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FileAttachment {
+    pub kind: AttachmentKind,
+    pub goal: AttachmentGoal,
+    pub check: AttachmentCheck,
+    pub attached_by: super::FileAdder,
+    pub attached_at: lorebay_http::ApiTime,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentFileDetail {
@@ -98,7 +132,7 @@ pub struct AgentFileDetail {
     pub file: SpaceFileSummary,
     pub space: SpaceIdentity,
     pub task: Option<FileTaskIdentity>,
-    pub attached_to: Option<serde_json::Value>,
+    pub attached_to: Option<FileAttachment>,
     pub versions: Vec<FileVersion>,
 }
 
@@ -369,10 +403,14 @@ pub(super) async fn file_detail(
         &file.space_id.to_string(),
     )
     .await?;
+    if let Some(goal_id) = file.goal_id {
+        return check_file_detail(state, tx, caller, (file, version, identity, goal_id)).await;
+    }
+    let task_id = file.task_id.ok_or(AgentFileError::NotFound)?;
     let task = TaskRepository::builder()
         .connection(tx)
         .build()
-        .by_id(&file.task_id.to_string())
+        .by_id(&task_id.to_string())
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let people = file_person_names(tx, &caller.tenant_id, from_ref(&file), version).await?;
@@ -400,6 +438,100 @@ pub(super) async fn file_detail(
         attached_to: None,
         versions,
     })
+}
+
+async fn check_file_detail(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (file, version, identity, goal_id): (
+        space_agent_file::Model,
+        Option<&space_agent_file_version::Model>,
+        SpaceIdentity,
+        Uuid,
+    ),
+) -> Result<AgentFileDetail, AgentFileError> {
+    let (attached_to, people) =
+        load_check_attachment(tx, caller, (&file, version, goal_id)).await?;
+    let names = HashMap::new();
+    let (versions, _) = file_history(state, tx, (&file, None), &names).await?;
+    let name = file
+        .check_name
+        .clone()
+        .or_else(|| file.file_name.clone())
+        .ok_or_else(|| DbErr::Type("Missing check file name".into()))?;
+    let kind = classify_file_kind(&name).to_owned();
+    let summary = SpaceFileSummary {
+        space: None,
+        name: name.clone(),
+        title: name,
+        kind,
+        file: AgentFile::from_row(file, version, &names, &people, state.settings())?,
+    };
+    Ok(AgentFileDetail {
+        file: summary,
+        space: identity,
+        task: None,
+        attached_to: Some(attached_to),
+        versions,
+    })
+}
+
+async fn load_check_attachment(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (file, version, goal_id): (
+        &space_agent_file::Model,
+        Option<&space_agent_file_version::Model>,
+        Uuid,
+    ),
+) -> Result<(FileAttachment, HashMap<String, String>), AgentFileError> {
+    let goal = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&goal_id.to_string())
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    let check_id = file.check_id.ok_or(AgentFileError::NotFound)?;
+    let check_number = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal.id)
+        .await?
+        .into_iter()
+        .find(|row| row.id == check_id)
+        .ok_or(AgentFileError::NotFound)?
+        .number;
+    let finding = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .by_evidence_file(file.tenant_id, file.id)
+        .await?;
+    let attacher_id = version
+        .and_then(|v| v.person_id)
+        .or_else(|| finding.as_ref().map(|f| f.person_id))
+        .ok_or(AgentFileError::NotFound)?;
+    let attached_at = version
+        .and_then(|v| v.completed_at)
+        .or_else(|| finding.as_ref().map(|f| f.created_at))
+        .ok_or(AgentFileError::NotFound)?;
+    let people = people_names(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
+    let attached_by = file_adder(Some(attacher_id), &people)?;
+    let attachment = FileAttachment {
+        kind: AttachmentKind::Check,
+        goal: AttachmentGoal {
+            id: goal.id,
+            key: format_key(KeyKind::Goal, goal.number),
+            title: goal.title,
+        },
+        check: AttachmentCheck {
+            id: check_id,
+            key: format_key(KeyKind::Check, check_number),
+        },
+        attached_by,
+        attached_at: lorebay_http::ApiTime(attached_at.to_utc()),
+    };
+    Ok((attachment, people))
 }
 
 /// The file's versions, and the mark of the agent it is shown under, read with theirs.
@@ -450,7 +582,8 @@ async fn file_history(
     let shown_mark = shown.and_then(|id| marks.get(&id));
     let people: Vec<_> = live
         .filter_map(|row| row.person_id)
-        .chain(rows.iter().filter_map(|row| row.deleted_by))
+        .chain(versions.iter().filter_map(|(row, _)| row.deleted_by))
+        .chain(versions.iter().filter_map(|(row, _)| row.removed_by))
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
@@ -521,10 +654,11 @@ impl FileVersion {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
-            let mut tombstone_values = erased_values(Some(number), erased_at);
-            if let Some(by) = row.deleted_by.and_then(|id| people.get(&id.to_string())) {
-                tombstone_values.insert("by".into(), Value::String(by.clone()));
-            }
+            let by = row
+                .deleted_by
+                .or(row.removed_by)
+                .and_then(|id| people.get(&id.to_string()).map(String::as_str));
+            let mut tombstone_values = erased_values_with_by(Some(number), erased_at, by);
             if let Some(reason) = &row.delete_reason {
                 tombstone_values.insert("reason".into(), Value::String(reason.clone()));
             }
@@ -784,7 +918,7 @@ fn task_file_group(
 ) -> Result<TaskFileGroup, AgentFileError> {
     let files = files
         .iter()
-        .filter(|file| file.task_id == task.id && versions.visible(file))
+        .filter(|file| file.task_id == Some(task.id) && versions.visible(file))
         .map(|file| {
             let mut summary = file_summary(
                 file.clone(),

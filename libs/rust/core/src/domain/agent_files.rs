@@ -59,6 +59,8 @@ pub enum AgentFileError {
     DeleteConfirm(Box<super::FileVersionDeletePreview>),
     #[error("{}", self.message().english())]
     FileTooLarge { name: String, size: u64, limit: u64 },
+    #[error("{}", detail.english())]
+    GoalRefused { code: String, detail: Message },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
@@ -72,6 +74,8 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     LargerThanDeclared,
     #[error("{}", self.message().english())]
+    NotCheckFile,
+    #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
     NotUploaded,
@@ -81,6 +85,10 @@ pub enum AgentFileError {
     PartMisaligned,
     #[error("{}", self.message().english())]
     PartTooLarge { limit: u64 },
+    #[error("{}", self.message().english())]
+    RemovePreview {
+        preview: Vec<lorebay_problem::PreviewItem>,
+    },
     #[error("{}", detail.english())]
     ScanUnfinished { detail: Message },
     #[error("{}", detail.english())]
@@ -385,7 +393,9 @@ impl AgentFileError {
             }
             Self::DeleteConfirm(_) | Self::InvalidReason => "validation.failed",
             Self::FileTooLarge { .. } => "file.too_large",
+            Self::GoalRefused { .. } => "validation.failed",
             Self::LargerThanDeclared => "file.larger_than_declared",
+            Self::NotCheckFile | Self::RemovePreview { .. } => "validation.failed",
             Self::PartChanged { .. } => "file.part_changed",
             Self::PartMisaligned => "file.part_misaligned",
             Self::PartTooLarge { .. } => "validation.payload_too_large",
@@ -424,6 +434,7 @@ impl AgentFileError {
                 size = MessageValue::Text(format_decimal_mb(*size)),
                 limit = MessageValue::Size(*limit)
             ),
+            Self::GoalRefused { detail, .. } => detail.clone(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter(field) => match *field {
                 "task" => message!(messages, "core-validation-failed-file-filter-task"),
@@ -433,6 +444,10 @@ impl AgentFileError {
             },
             Self::InvalidPageSize(error) => error.message(),
             Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
+            Self::NotCheckFile => message!(messages, "core-validation-failed-file-not-check"),
+            Self::RemovePreview { .. } => {
+                message!(messages, "core-validation-failed-file-remove-preview")
+            }
             Self::NotFound => message!(messages, "agent-file-not-found"),
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),
@@ -543,7 +558,8 @@ pub(super) async fn insert_registration(
         .insert(version::ActiveModel {
             tenant_id: Set(task.tenant_id),
             space_id: Set(task.space_id),
-            task_id: Set(task.id),
+            task_id: Set(Some(task.id)),
+            goal_id: Set(None),
             file_id: Set(file.id),
             agent_id: Set(agent),
             person_id: Set(Some(require_stored_id(caller.person_id())?)),
@@ -679,7 +695,10 @@ async fn create_file_parent(
             id: Set(Uuid::now_v7()),
             tenant_id: Set(task.tenant_id),
             space_id: Set(task.space_id),
-            task_id: Set(task.id),
+            task_id: Set(Some(task.id)),
+            goal_id: Set(None),
+            check_id: Set(None),
+            check_name: Set(None),
             number: Set(number),
             link_token: Set(link_token),
             file_name: Set(Some(name)),
@@ -780,10 +799,121 @@ pub(crate) fn file_display_name(model: &agent_file::Model) -> String {
         .unwrap_or_default()
 }
 
+pub(super) fn version_record_id(row: &version::Model) -> Result<Uuid, DbErr> {
+    match (row.task_id, row.goal_id) {
+        (Some(id), None) | (None, Some(id)) => Ok(id),
+        _ => Err(DbErr::Type(
+            "File version record owner is inconsistent".into(),
+        )),
+    }
+}
+
 pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
     let mut refs = object_refs("file", file.id, Some(file.space_id));
-    refs.outermost = Some(object_ref("task", file.task_id));
+    refs.outermost = match (file.task_id, file.goal_id) {
+        (Some(task_id), None) => Some(object_ref("task", task_id)),
+        (None, Some(goal_id)) => Some(object_ref("goal", goal_id)),
+        _ => None,
+    };
     refs
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(in crate::domain) struct GoalFileRegistration {
+    pub(in crate::domain) tenant_id: Uuid,
+    pub(in crate::domain) space_id: Uuid,
+    pub(in crate::domain) goal_id: Uuid,
+    pub(in crate::domain) check_id: Uuid,
+    pub(in crate::domain) file_name: AgentFileName,
+    pub(in crate::domain) store: version::ActiveModel,
+    pub(in crate::domain) attach_call: serde_json::Value,
+}
+
+pub(in crate::domain) async fn insert_goal_file_registration(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    registration: GoalFileRegistration,
+) -> Result<(agent_file::Model, version::Model), AgentFileError> {
+    let transaction = write.transaction();
+    let link_token = reserve_link_token(transaction, LinkKind::File).await?;
+    let number = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .take_number(
+            &registration.space_id.to_string(),
+            space::Column::NextAgentFileNumber,
+        )
+        .await?;
+    let file = insert_goal_file_row(transaction, &registration, number, link_token).await?;
+    let version = insert_goal_version_row(transaction, caller, file.id, registration).await?;
+    write.record(
+        WriteOperation::RegisterAgentFile,
+        &caller.tenant_id,
+        vec![agent_file_refs(&file)],
+    );
+    Ok((file, version))
+}
+
+async fn insert_goal_file_row(
+    transaction: &DatabaseTransaction,
+    registration: &GoalFileRegistration,
+    number: i64,
+    link_token: String,
+) -> Result<agent_file::Model, AgentFileError> {
+    Ok(AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(agent_file::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            tenant_id: Set(registration.tenant_id),
+            space_id: Set(registration.space_id),
+            task_id: Set(None),
+            goal_id: Set(Some(registration.goal_id)),
+            check_id: Set(Some(registration.check_id)),
+            check_name: Set(None),
+            number: Set(number),
+            link_token: Set(link_token),
+            file_name: Set(Some(String::from(registration.file_name.clone()))),
+            created_at: Set(stored_time(now_millis()?)?),
+            ..Default::default()
+        })
+        .await?)
+}
+
+async fn insert_goal_version_row(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    file_id: Uuid,
+    registration: GoalFileRegistration,
+) -> Result<version::Model, AgentFileError> {
+    Ok(AgentFileVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(version::ActiveModel {
+            tenant_id: Set(registration.tenant_id),
+            space_id: Set(registration.space_id),
+            task_id: Set(None),
+            goal_id: Set(Some(registration.goal_id)),
+            file_id: Set(file_id),
+            agent_id: Set(None),
+            person_id: Set(Some(require_stored_id(caller.person_id())?)),
+            summary: Set(None),
+            role: Set(Some(AgentFileRole::Supporting.as_str().to_owned())),
+            text: Set(None),
+            created_at: Set(Some(stored_time(now_millis()?)?)),
+            scanned: Set(Some(false)),
+            attach_call: Set(Some(registration.attach_call)),
+            ..registration.store
+        })
+        .await?)
+}
+
+pub(in crate::domain) fn numbered_file_name(
+    names: &HashSet<String>,
+    name: String,
+) -> Result<String, AgentFileError> {
+    available_file_name(names, name)
 }
 
 pub(super) async fn path_file(

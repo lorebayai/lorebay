@@ -63,9 +63,12 @@ pub(super) enum SpacePerson {
 #[derive(DeriveIden)]
 pub(super) enum SpaceAgentFile {
     AgentId,
+    CheckId,
+    CheckName,
     CompletedAt,
     CreatedAt,
     FileName,
+    GoalId,
     Id,
     LatestVersion,
     LinkAddress,
@@ -91,6 +94,7 @@ pub(super) enum SpaceAgentFile {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceAgentFileVersion {
     AgentId,
+    AttachCall,
     CompletedAt,
     ContentHash,
     CreatedAt,
@@ -102,6 +106,7 @@ pub(super) enum SpaceAgentFileVersion {
     ErasedAt,
     ExpiresAt,
     FileId,
+    GoalId,
     HiddenRuns,
     Id,
     Multipart,
@@ -109,6 +114,7 @@ pub(super) enum SpaceAgentFileVersion {
     PersonSignInId,
     Received,
     RefusedAt,
+    RemovedBy,
     Role,
     Scanned,
     Size,
@@ -381,6 +387,7 @@ pub(super) enum SpacePersonRequest {
     SpaceId,
     Status,
     Table,
+    TakeEndedAt,
     TakeOptionId,
     TargetVersion,
     TenantId,
@@ -1036,6 +1043,7 @@ pub(super) enum SpaceGoalFinding {
     CheckId,
     CreatedAt,
     EvidenceAgentId,
+    EvidenceFileId,
     EvidenceLink,
     EvidenceNote,
     EvidenceVersionId,

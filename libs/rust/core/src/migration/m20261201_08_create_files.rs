@@ -1,8 +1,8 @@
-use lorebay_types::{LINE_CEILING, LINK_CEILING};
+use lorebay_types::{LINE_CEILING, LINK_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean_null, json_binary_null, text, text_null, text_uniq,
-    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
+    big_integer, big_integer_null, boolean, boolean_null, double_null, json_binary_null, text,
+    text_null, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::SpaceAgentFileVersion as Version;
@@ -16,56 +16,114 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(agent_file()).await?;
-        manager
-            .create_index(index(
-                "space_agent_file_task",
-                SpaceAgentFile::Table,
-                [SpaceAgentFile::TaskId],
-            ))
-            .await?;
+        create_agent_file_indexes(manager).await?;
         manager.create_table(agent_file_version()).await?;
-        for (name, columns) in [
-            (
-                "space_agent_file_version_task_id_idx",
-                vec![Version::TaskId],
-            ),
-            (
-                "space_agent_file_version_file_id_idx",
-                vec![Version::FileId],
-            ),
-            (
-                "space_agent_file_version_space_id_id_idx",
-                vec![Version::SpaceId, Version::Id],
-            ),
-            (
-                "space_agent_file_version_completed_at_id_idx",
-                vec![Version::CompletedAt, Version::Id],
-            ),
-        ] {
-            manager
-                .create_index(index(name, Version::Table, columns))
-                .await?;
-        }
+        create_version_indexes(manager).await?;
         manager.create_table(task_result_deliverable()).await?;
-        manager
-            .create_index(index(
-                "space_task_result_deliverable_file_id_idx",
-                SpaceTaskResultDeliverable::Table,
-                [SpaceTaskResultDeliverable::FileId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_task_result_deliverable_tenant_id_file_id_idx",
-                SpaceTaskResultDeliverable::Table,
-                [
-                    SpaceTaskResultDeliverable::TenantId,
-                    SpaceTaskResultDeliverable::FileId,
-                ],
-            ))
-            .await?;
+        create_deliverable_indexes(manager).await?;
+        manager.create_table(finding()).await?;
+        create_finding_indexes(manager).await?;
         Ok(())
     }
+}
+
+async fn create_agent_file_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        ("space_agent_file_task", vec![SpaceAgentFile::TaskId]),
+        (
+            "space_agent_file_tenant_id_goal_id_idx",
+            vec![SpaceAgentFile::TenantId, SpaceAgentFile::GoalId],
+        ),
+        (
+            "space_agent_file_tenant_id_check_id_idx",
+            vec![SpaceAgentFile::TenantId, SpaceAgentFile::CheckId],
+        ),
+    ] {
+        manager
+            .create_index(index(name, SpaceAgentFile::Table, columns))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn create_version_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        (
+            "space_agent_file_version_task_id_idx",
+            vec![Version::TaskId],
+        ),
+        (
+            "space_agent_file_version_tenant_id_goal_id_idx",
+            vec![Version::TenantId, Version::GoalId],
+        ),
+        (
+            "space_agent_file_version_file_id_idx",
+            vec![Version::FileId],
+        ),
+        (
+            "space_agent_file_version_space_id_id_idx",
+            vec![Version::SpaceId, Version::Id],
+        ),
+        (
+            "space_agent_file_version_completed_at_id_idx",
+            vec![Version::CompletedAt, Version::Id],
+        ),
+    ] {
+        manager
+            .create_index(index(name, Version::Table, columns))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn create_deliverable_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        (
+            "space_task_result_deliverable_file_id_idx",
+            vec![SpaceTaskResultDeliverable::FileId],
+        ),
+        (
+            "space_task_result_deliverable_tenant_id_file_id_idx",
+            vec![
+                SpaceTaskResultDeliverable::TenantId,
+                SpaceTaskResultDeliverable::FileId,
+            ],
+        ),
+    ] {
+        manager
+            .create_index(index(name, SpaceTaskResultDeliverable::Table, columns))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn create_finding_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (name, columns) in [
+        (
+            "space_goal_finding_goal_id_idx",
+            vec![SpaceGoalFinding::GoalId],
+        ),
+        (
+            "space_goal_finding_round_id_idx",
+            vec![SpaceGoalFinding::RoundId],
+        ),
+        (
+            "space_goal_finding_tenant_id_evidence_file_id_idx",
+            vec![SpaceGoalFinding::TenantId, SpaceGoalFinding::EvidenceFileId],
+        ),
+        (
+            "space_goal_finding_tenant_id_evidence_version_id_idx",
+            vec![
+                SpaceGoalFinding::TenantId,
+                SpaceGoalFinding::EvidenceVersionId,
+            ],
+        ),
+    ] {
+        manager
+            .create_index(index(name, SpaceGoalFinding::Table, columns))
+            .await?;
+    }
+    Ok(())
 }
 
 fn agent_file() -> TableCreateStatement {
@@ -74,7 +132,10 @@ fn agent_file() -> TableCreateStatement {
         .col(uuid(SpaceAgentFile::Id).primary_key())
         .col(uuid(SpaceAgentFile::TenantId))
         .col(uuid(SpaceAgentFile::SpaceId))
-        .col(uuid(SpaceAgentFile::TaskId))
+        .col(uuid_null(SpaceAgentFile::TaskId))
+        .col(uuid_null(SpaceAgentFile::GoalId))
+        .col(uuid_null(SpaceAgentFile::CheckId))
+        .col(text_null(SpaceAgentFile::CheckName))
         .col(uuid_null(SpaceAgentFile::AgentId))
         .col(uuid_null(SpaceAgentFile::RecordedForPersonId))
         .col(big_integer(SpaceAgentFile::Number))
@@ -100,6 +161,11 @@ fn agent_file() -> TableCreateStatement {
 }
 
 fn agent_file_keys(table: &mut TableCreateStatement) {
+    agent_file_indexes(table);
+    agent_file_fks(table);
+}
+
+fn agent_file_indexes(table: &mut TableCreateStatement) {
     table
         .index(
             Index::create()
@@ -131,6 +197,27 @@ fn agent_file_keys(table: &mut TableCreateStatement) {
                 .col(SpaceAgentFile::TaskId)
                 .col(SpaceAgentFile::Id),
         )
+        .index(
+            Index::create()
+                .name("space_agent_file_tenant_id_space_id_goal_id_id_key")
+                .unique()
+                .col(SpaceAgentFile::TenantId)
+                .col(SpaceAgentFile::SpaceId)
+                .col(SpaceAgentFile::GoalId)
+                .col(SpaceAgentFile::Id),
+        )
+        .index(
+            Index::create()
+                .name("space_agent_file_check_id_check_name_key")
+                .unique()
+                .col(SpaceAgentFile::TenantId)
+                .col(SpaceAgentFile::CheckId)
+                .col(SpaceAgentFile::CheckName),
+        );
+}
+
+fn agent_file_fks(table: &mut TableCreateStatement) {
+    table
         .foreign_key(&mut composite_fk(
             "space_agent_file_tenant_id_space_id_fkey",
             SpaceAgentFile::Table,
@@ -148,6 +235,32 @@ fn agent_file_keys(table: &mut TableCreateStatement) {
             ),
             SpaceTask::Table,
             (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_tenant_id_space_id_goal_id_fkey",
+            SpaceAgentFile::Table,
+            (
+                SpaceAgentFile::TenantId,
+                SpaceAgentFile::SpaceId,
+                SpaceAgentFile::GoalId,
+            ),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_tenant_id_goal_id_check_id_fkey",
+            SpaceAgentFile::Table,
+            (
+                SpaceAgentFile::TenantId,
+                SpaceAgentFile::GoalId,
+                SpaceAgentFile::CheckId,
+            ),
+            SpaceGoalCheck::Table,
+            (
+                SpaceGoalCheck::TenantId,
+                SpaceGoalCheck::GoalId,
+                SpaceGoalCheck::Id,
+            ),
         ))
         .foreign_key(&mut composite_fk(
             "space_agent_file_tenant_id_recorded_for_person_id_fkey",
@@ -174,10 +287,47 @@ fn file_checks(table: &mut TableCreateStatement) {
                 .or(length(SpaceAgentFile::FileName).between(1, 255)),
         ))
         .check((
+            "space_agent_file_check_name_check",
+            Expr::col(SpaceAgentFile::CheckName)
+                .is_null()
+                .or(length(SpaceAgentFile::CheckName).between(1, 255)),
+        ))
+        .check((
             "space_agent_file_summary_check",
             Expr::col(SpaceAgentFile::Summary)
                 .is_null()
                 .or(length(SpaceAgentFile::Summary).between(1, LINE_CEILING)),
+        ));
+    record_and_role_checks(table);
+}
+
+fn record_and_role_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_agent_file_record_check",
+            Expr::col(SpaceAgentFile::TaskId)
+                .is_not_null()
+                .ne(Expr::col(SpaceAgentFile::GoalId).is_not_null())
+                .and(
+                    Expr::col(SpaceAgentFile::CheckId)
+                        .is_not_null()
+                        .eq(Expr::col(SpaceAgentFile::GoalId).is_not_null()),
+                )
+                .and(
+                    Expr::col(SpaceAgentFile::CheckName)
+                        .is_null()
+                        .or(Expr::col(SpaceAgentFile::CheckId).is_not_null()),
+                )
+                .and(
+                    Expr::col(SpaceAgentFile::LinkAddress)
+                        .is_null()
+                        .or(Expr::col(SpaceAgentFile::TaskId).is_not_null()),
+                )
+                .and(
+                    Expr::col(SpaceAgentFile::AgentId)
+                        .is_null()
+                        .or(Expr::col(SpaceAgentFile::TaskId).is_not_null()),
+                ),
         ))
         .check((
             "space_agent_file_role_check",
@@ -322,16 +472,19 @@ fn agent_file_version() -> TableCreateStatement {
         .col(uuid(Version::Id).primary_key())
         .col(uuid(Version::TenantId))
         .col(uuid(Version::SpaceId))
-        .col(uuid(Version::TaskId))
+        .col(uuid_null(Version::TaskId))
+        .col(uuid_null(Version::GoalId))
         .col(uuid(Version::FileId))
         .col(big_integer_null(Version::VersionNumber))
         .col(timestamp_with_time_zone_null(Version::ErasedAt))
         .col(text_null(Version::TombstoneCode))
         .col(uuid_null(Version::DeletedBy))
         .col(text_null(Version::DeleteReason))
+        .col(uuid_null(Version::RemovedBy))
         .col(uuid_null(Version::AgentId))
         .col(uuid_null(Version::PersonId))
         .col(uuid_null(Version::PersonSignInId))
+        .col(json_binary_null(Version::AttachCall))
         .col(text_null(Version::Summary))
         .col(text_null(Version::Role))
         .col(text_null(Version::Text))
@@ -351,13 +504,6 @@ fn agent_file_version() -> TableCreateStatement {
 
 fn version_keys(table: &mut TableCreateStatement) {
     table
-        .foreign_key(&mut composite_fk(
-            "space_agent_file_version_tenant_id_deleted_by_fkey",
-            Version::Table,
-            (Version::TenantId, Version::DeletedBy),
-            SpacePerson::Table,
-            (SpacePerson::TenantId, SpacePerson::Id),
-        ))
         .index(
             Index::create()
                 .name("space_agent_file_version_file_id_version_number_key")
@@ -387,45 +533,61 @@ fn version_keys(table: &mut TableCreateStatement) {
             .from_col(Version::FileId)
             .to_col(SpaceAgentFile::Id),
         )
-        .foreign_key(&mut composite_fk(
+        .foreign_key(
+            composite_fk(
+                "space_agent_file_version_goal_parent_fkey",
+                Version::Table,
+                (Version::TenantId, Version::SpaceId, Version::GoalId),
+                SpaceAgentFile::Table,
+                (
+                    SpaceAgentFile::TenantId,
+                    SpaceAgentFile::SpaceId,
+                    SpaceAgentFile::GoalId,
+                ),
+            )
+            .from_col(Version::FileId)
+            .to_col(SpaceAgentFile::Id),
+        );
+    version_actor_keys(table);
+}
+
+fn version_actor_keys(table: &mut TableCreateStatement) {
+    for (fk_name, col) in [
+        (
+            "space_agent_file_version_tenant_id_deleted_by_fkey",
+            Version::DeletedBy,
+        ),
+        (
             "space_agent_file_version_tenant_id_person_id_fkey",
+            Version::PersonId,
+        ),
+        (
+            "space_agent_file_version_tenant_id_removed_by_fkey",
+            Version::RemovedBy,
+        ),
+    ] {
+        table.foreign_key(&mut composite_fk(
+            fk_name,
             Version::Table,
-            (Version::TenantId, Version::PersonId),
+            (Version::TenantId, col),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
         ));
+    }
 }
 
 fn version_checks(table: &mut TableCreateStatement) {
-    table.check((
-        "space_agent_file_version_delete_reason_check",
-        Expr::col(Version::DeleteReason)
-            .is_null()
-            .or(length(Version::DeleteReason).between(1, crate::TASK_REASON_MAX_CHARACTERS as u32)),
-    ));
-    let completed = Expr::col(Version::CompletedAt).is_not_null();
     table
         .check((
+            "space_agent_file_version_delete_reason_check",
+            Expr::col(Version::DeleteReason)
+                .is_null()
+                .or(length(Version::DeleteReason)
+                    .between(1, crate::TASK_REASON_MAX_CHARACTERS as u32)),
+        ))
+        .check((
             "space_agent_file_version_completed_check",
-            completed
-                .clone()
-                .eq(Expr::col(Version::Size).is_not_null())
-                .and(
-                    completed
-                        .clone()
-                        .eq(Expr::col(Version::ContentHash).is_not_null()),
-                )
-                .and(
-                    Expr::col(Version::ErasedAt).is_not_null().or(completed
-                        .clone()
-                        .eq(Expr::col(Version::VersionNumber).is_not_null())),
-                )
-                .and(
-                    completed
-                        .clone()
-                        .eq(Expr::col(Version::State).is_not_null()),
-                )
-                .and(Expr::col(Version::RefusedAt).is_null().or(completed.not())),
+            version_completed_check(),
         ))
         .check(Expr::col(Version::State).is_in(["draft", "final", "superseded"]))
         .check(
@@ -449,9 +611,38 @@ fn version_checks(table: &mut TableCreateStatement) {
                 .or(Expr::col(Version::Role).is_in(["requested", "supporting"])),
         )
         .check((
+            "space_agent_file_version_record_check",
+            Expr::col(Version::TaskId)
+                .is_not_null()
+                .ne(Expr::col(Version::GoalId).is_not_null()),
+        ))
+        .check((
             "space_agent_file_version_erased_check",
             erased_version_check(),
         ));
+}
+
+fn version_completed_check() -> SimpleExpr {
+    let completed = Expr::col(Version::CompletedAt).is_not_null();
+    completed
+        .clone()
+        .eq(Expr::col(Version::Size).is_not_null())
+        .and(
+            completed
+                .clone()
+                .eq(Expr::col(Version::ContentHash).is_not_null()),
+        )
+        .and(
+            Expr::col(Version::ErasedAt).is_not_null().or(completed
+                .clone()
+                .eq(Expr::col(Version::VersionNumber).is_not_null())),
+        )
+        .and(
+            completed
+                .clone()
+                .eq(Expr::col(Version::State).is_not_null()),
+        )
+        .and(Expr::col(Version::RefusedAt).is_null().or(completed.not()))
 }
 
 fn erased_version_check() -> Condition {
@@ -483,6 +674,7 @@ fn erased_version_check() -> Condition {
         RefusedAt,
         EndCode,
         EndValues,
+        AttachCall,
     ];
     let live = required.iter().fold(
         Condition::all()
@@ -490,6 +682,7 @@ fn erased_version_check() -> Condition {
             .add(Expr::col(TombstoneCode).is_null())
             .add(Expr::col(DeletedBy).is_null())
             .add(Expr::col(DeleteReason).is_null())
+            .add(Expr::col(RemovedBy).is_null())
             .add(version_author_check()),
         |condition, column| condition.add(Expr::col(*column).is_not_null()),
     );
@@ -568,6 +761,14 @@ fn store_columns(table: &mut TableCreateStatement) {
                     "file.store_ended",
                     "file.secret_found",
                     "file.scan_unfinished",
+                    "goal.check_changed",
+                    "goal.check_wording_removed",
+                    "goal.state_invalid",
+                    "validation.failed",
+                    "access.role_not_allowed",
+                    "space.archived",
+                    "space.held",
+                    "not_found.generic",
                 ])),
         ))
         .check((
@@ -742,5 +943,125 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
                         .is_null()
                         .or(Expr::col(SpaceTaskResultDeliverable::FileId).is_null()),
                 ),
+        ));
+}
+
+fn finding() -> TableCreateStatement {
+    use SpaceGoalFinding::*;
+    use sea_orm_migration::prelude::Table as TableBuilder;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(GoalId))
+        .col(uuid(CheckId))
+        .col(big_integer(Number))
+        .col(big_integer(WordingVersion))
+        .col(uuid(PersonId))
+        .col(uuid_null(AgentId))
+        .col(uuid_null(EvidenceAgentId))
+        .col(uuid_null(EvidenceVersionId))
+        .col(boolean(Independent))
+        .col(boolean(SetsState))
+        .col(text(Verdict))
+        .col(double_null(ReadingValue))
+        .col(text_null(ReadingUnit))
+        .col(text_null(EvidenceLink))
+        .col(text_null(EvidenceNote))
+        .col(uuid_null(EvidenceFileId))
+        .col(text(State))
+        // No foreign key: the space purge deletes in batches that may split a finding from its setter.
+        .col(uuid_null(StateFindingId))
+        .col(big_integer(Failures))
+        .col(timestamp_with_time_zone_null(FailingSince))
+        .col(uuid_null(RoundId))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .to_owned();
+    finding_constraints(&mut table);
+    finding_checks(&mut table);
+    table
+}
+
+fn finding_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoalFinding::*;
+    table
+        .index(
+            Index::create()
+                .name("space_goal_finding_check_id_number_key")
+                .unique()
+                .col(CheckId)
+                .col(Number),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_finding_tenant_id_goal_id_fkey",
+            SpaceGoalFinding::Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_finding_tenant_id_check_id_fkey",
+            SpaceGoalFinding::Table,
+            (TenantId, CheckId),
+            SpaceGoalCheck::Table,
+            (SpaceGoalCheck::TenantId, SpaceGoalCheck::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_finding_tenant_id_person_id_fkey",
+            SpaceGoalFinding::Table,
+            (TenantId, PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_finding_tenant_id_round_id_fkey",
+            SpaceGoalFinding::Table,
+            (TenantId, RoundId),
+            SpaceGoalRound::Table,
+            (SpaceGoalRound::TenantId, SpaceGoalRound::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_finding_tenant_id_evidence_file_id_fkey",
+            SpaceGoalFinding::Table,
+            (TenantId, EvidenceFileId),
+            SpaceAgentFile::Table,
+            (SpaceAgentFile::TenantId, SpaceAgentFile::Id),
+        ));
+}
+
+fn finding_checks(table: &mut TableCreateStatement) {
+    use SpaceGoalFinding::*;
+    table.check((
+        "space_goal_finding_evidence_agent_check",
+        Cond::any()
+            .add(Expr::col(EvidenceAgentId).is_null())
+            .add(Expr::col(AgentId).is_null()),
+    ));
+    table
+        .check((
+            "space_goal_finding_verdict_check",
+            Expr::col(Verdict).is_in(["passed", "failed"]),
+        ))
+        .check((
+            "space_goal_finding_state_check",
+            Expr::col(State).is_in(["claimed_pass", "failed", "not_checked", "passed"]),
+        ))
+        .check((
+            "space_goal_finding_reading_check",
+            Expr::col(ReadingValue)
+                .is_null()
+                .eq(Expr::col(ReadingUnit).is_null()),
+        ))
+        .check((
+            "space_goal_finding_reading_unit_check",
+            length(ReadingUnit).between(1, LINE_CEILING),
+        ))
+        .check((
+            "space_goal_finding_evidence_link_check",
+            byte_length(EvidenceLink).between(1, LINK_CEILING),
+        ))
+        .check((
+            "space_goal_finding_evidence_note_check",
+            length(EvidenceNote).between(1, TEXT_CEILING),
         ));
 }

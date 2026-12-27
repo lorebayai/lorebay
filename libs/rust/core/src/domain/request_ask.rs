@@ -347,12 +347,14 @@ pub async fn offer_task(
     end_offers(write, caller, &task, ("offered_again", &offered_again)).await?;
     let space_id = authorized.space.id.to_string();
     let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
+    // A different server may have recorded the task's last state change.
+    let offered_at = stored_time(write.now_millis()?)?.max(task.state_changed_at);
     let mut row = new_request(
         caller,
         (Some(authorized.space.id), Some(number), link_token),
         ("question", Some(&task)),
         recipient,
-        stored_time(write.now_millis()?)?.with_timezone(&Utc),
+        offered_at.to_utc(),
     )?;
     let ask = offer_question(&task_key, recipient, note);
     prepare_question_with(&mut row, ask, &mut cleaner, "note")?;
@@ -1626,6 +1628,7 @@ fn new_request(
         resolution_decision: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,

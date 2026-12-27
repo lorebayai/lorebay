@@ -1,21 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
+use lorebay_storage::{Scope, ScopeKind, non_removal_tombstones, scope_has_tombstone};
+use sea_orm::sea_query::{Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
-    RelationTrait, Select,
+    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::outside_erased_scopes;
 use crate::FileVersionState;
 use crate::entity::{
     space_agent_file as file,
-    space_agent_file_version::{ActiveModel, Column, Entity, Model, Relation},
+    space_agent_file_version::{ActiveModel, Column, Entity, Model},
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -30,6 +28,7 @@ pub(crate) struct FileVersionHistoryRow {
     pub version_number: i64,
     pub erased_at: Option<DateTime<FixedOffset>>,
     pub tombstone_code: Option<String>,
+    pub removed_by: Option<Uuid>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
     pub deleted_by: Option<Uuid>,
@@ -77,16 +76,16 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         before: Option<(DateTime<FixedOffset>, Uuid)>,
         limit: u64,
     ) -> Result<Vec<NamedVersion>, DbErr> {
-        let mut query = outside_erased_scopes(
-            live_versions(),
-            [
-                Column::TenantId,
-                Column::SpaceId,
-                Column::TaskId,
-                Column::FileId,
-                Column::Id,
-            ],
-        );
+        let record_id = Func::coalesce([
+            Expr::col((Entity, Column::TaskId)),
+            Expr::col((Entity, Column::GoalId)),
+        ]);
+        let mut query = live_versions()
+            .filter(scope_has_tombstone(ScopeKind::Tenant, Column::TenantId.into_expr()).not())
+            .filter(scope_has_tombstone(ScopeKind::Space, Column::SpaceId.into_expr()).not())
+            .filter(scope_has_tombstone(ScopeKind::Record, record_id.into()).not())
+            .filter(scope_has_tombstone(ScopeKind::File, Column::FileId.into_expr()).not())
+            .filter(scope_has_tombstone(ScopeKind::Version, Column::Id.into_expr()).not());
         if let Some((completed_at, id)) = before {
             query = query.filter(
                 Expr::tuple([
@@ -96,8 +95,17 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 .lt(Expr::tuple([Expr::val(completed_at), Expr::val(id)])),
             );
         }
+        let file_rel = Entity::belongs_to(file::Entity)
+            .from(Column::FileId)
+            .to(file::Column::Id)
+            .on_condition(|left, right| {
+                Expr::col((left, Column::TenantId))
+                    .equals((right, file::Column::TenantId))
+                    .into_condition()
+            })
+            .into();
         query
-            .join(JoinType::InnerJoin, Relation::SpaceAgentFile.def())
+            .join(JoinType::InnerJoin, file_rel)
             .filter(file::Column::FileName.is_not_null())
             .select_only()
             .columns([
@@ -156,6 +164,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 Column::VersionNumber,
                 Column::ErasedAt,
                 Column::TombstoneCode,
+                Column::RemovedBy,
                 Column::AgentId,
                 Column::PersonId,
                 Column::DeletedBy,
@@ -318,7 +327,30 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn latest_live_version(&self, file: Uuid) -> Result<Option<(Uuid, i64)>, DbErr> {
-        live_file_versions(file)
+        self.latest_version_matching(live_file_versions(file)).await
+    }
+
+    /// Newest kept version visible to pins (which keep `Removal` tombstones until scrubbed).
+    pub async fn latest_pin_visible_version(
+        &self,
+        file: Uuid,
+    ) -> Result<Option<(Uuid, i64)>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::FileId.eq(file))
+            .filter(Column::CompletedAt.is_not_null())
+            .filter(Column::ErasedAt.is_null())
+            .filter(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Version,
+                Expr::col((Entity, Column::Id)),
+            )));
+        self.latest_version_matching(query).await
+    }
+
+    async fn latest_version_matching(
+        &self,
+        query: Select<Entity>,
+    ) -> Result<Option<(Uuid, i64)>, DbErr> {
+        query
             .select_only()
             .columns([Column::Id, Column::VersionNumber])
             .order_by_desc(Column::VersionNumber)
@@ -374,16 +406,20 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         to: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<(Uuid, Uuid, Uuid, Uuid)>, DbErr> {
-        let column = match scope.kind {
-            ScopeKind::Tenant => Column::TenantId,
-            ScopeKind::Space => Column::SpaceId,
-            ScopeKind::Record => Column::TaskId,
-            ScopeKind::File => Column::FileId,
-            ScopeKind::Version => Column::Id,
+        let mut query = Entity::find();
+        query = match scope.kind {
+            ScopeKind::Tenant => query.filter(Column::TenantId.eq(scope.id)),
+            ScopeKind::Space => query.filter(Column::SpaceId.eq(scope.id)),
+            ScopeKind::Record => query.filter(
+                Condition::any()
+                    .add(Column::TaskId.eq(scope.id))
+                    .add(Column::GoalId.eq(scope.id)),
+            ),
+            ScopeKind::File => query.filter(Column::FileId.eq(scope.id)),
+            ScopeKind::Version => query.filter(Column::Id.eq(scope.id)),
             _ => return Ok(Vec::new()),
         };
-        let mut query = Entity::find()
-            .filter(column.eq(scope.id))
+        query = query
             .apply_if(from, |query, id| query.filter(Column::Id.gt(id)))
             .apply_if(to, |query, id| query.filter(Column::Id.lte(id)));
         if scope.kind == ScopeKind::Version {
@@ -423,6 +459,17 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         at: DateTime<FixedOffset>,
         tombstone_code: String,
     ) -> Result<(), DbErr> {
+        self.scrub_erased_with_actor(row, at, tombstone_code, None)
+            .await
+    }
+
+    pub async fn scrub_erased_with_actor(
+        &self,
+        row: Model,
+        at: DateTime<FixedOffset>,
+        tombstone_code: String,
+        removed_by: Option<Uuid>,
+    ) -> Result<(), DbErr> {
         let deleted_by = row.deleted_by;
         let delete_reason = row.delete_reason.clone();
         let mut row = row.into_active_model();
@@ -430,6 +477,8 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.delete_reason = sea_orm::Set(delete_reason);
         row.erased_at = sea_orm::Set(Some(at));
         row.tombstone_code = sea_orm::Set(Some(tombstone_code));
+        row.removed_by = sea_orm::Set(removed_by);
+        row.attach_call = sea_orm::Set(None);
         row.agent_id = sea_orm::Set(None);
         row.person_id = sea_orm::Set(None);
         row.person_sign_in_id = sea_orm::Set(None);

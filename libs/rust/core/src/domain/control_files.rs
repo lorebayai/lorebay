@@ -62,7 +62,7 @@ impl ControlOperation for DeleteFile {
                 .build()
                 .by_id(arguments.file)
                 .await?
-                .filter(|file| file.space_id == space)
+                .filter(|file| file.space_id == space && file.task_id.is_some())
                 .ok_or(PersonRequestError::NotFound)?;
             let row = deletion_version(write.transaction(), &file, arguments.version).await?;
             let preview = deletion_preview(write, &row).await?;
@@ -107,7 +107,9 @@ impl ControlOperation for DeleteFile {
                 PinLockRepository(write.transaction())
                     .lock(file.tenant_id, space)
                     .await?;
-                lock_comments(write.transaction(), file.tenant_id, file.task_id).await?;
+                if let Some(task_id) = file.task_id {
+                    lock_comments(write.transaction(), file.tenant_id, task_id).await?;
+                }
             }
             MemberRepository::builder()
                 .connection(write.transaction())

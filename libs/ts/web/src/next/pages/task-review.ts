@@ -22,7 +22,7 @@ import {
   type TaskSpaceAccess,
 } from "./task-projection";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
-import { taskAgent } from "./tasks-data";
+import { taskAgent, taskOwnerSponsor } from "./tasks-data";
 
 export function returnTagLabel(t: Translate, tag: TaskReturnTag): string {
   return t("web.tasks.taskReview.returnTag", { tag });
@@ -298,7 +298,10 @@ export function projectCompletedReview(
   const attempt = selected ? selected.version : task.attempt;
   const latest = taskAgent(task);
   const name = selected ? selected.agent_name : latest.name;
-  const sponsor = selected ? selected.agent_sponsor : latest.sponsor;
+  const sponsor = taskOwnerSponsor(
+    task,
+    selected ? selected.agent_sponsor : latest.sponsor,
+  );
   const maker = name ? agentName(t, name, sponsor, reader) : task.person;
   const makerHarness = selected ? selected.agent_vendor?.name : latest.harness;
   const result = selected ? selected.result : task.result;
