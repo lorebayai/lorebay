@@ -679,3 +679,18 @@ async fn relayed_not_me_opens_reversing_change_without_agent() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn approval_refuses_demoted_check_decider_or_gate_person() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        let proposed = propose(&f.state, &f.agent, change(1, json!({"checks":[{"kind":"judgment","decider":dana.person_id(),"wording":{"parts":[{"quoted":"Approved by Dana"}]}}],"gate":{"wording":{"parts":[{"quoted":"Before shipping"}]},"person":dana.person_id()}}))).await;
+        let key = request(&proposed);
+        crate::helpers::change_space_member_role(&f.state, &f.person, SPACE, "dana", SpaceRole::Viewer).await.unwrap();
+        let err = approve(&f.state, &f.person, &key, 1, None).await.unwrap_err();
+        assert_eq!(err.problem().unwrap().code.code, "goal.decider_not_allowed");
+    })
+    .await;
+}

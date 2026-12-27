@@ -461,6 +461,15 @@ async fn recheck_people(
             .flatten()
             .filter_map(|gate| gate["person_id"].as_str().and_then(stored_id)),
     );
+    check_decider_ids(write, caller, space, ids).await
+}
+
+async fn check_decider_ids(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    ids: BTreeSet<uuid::Uuid>,
+) -> Result<(), GoalError> {
     if ids.is_empty() {
         return Ok(());
     }
@@ -626,11 +635,7 @@ async fn recheck_draft_people(
             })
         })
         .filter_map(|g| g["person_id"].as_str().and_then(stored_id));
-    for id in checks.chain(gates).collect::<BTreeSet<_>>() {
-        super::input::deciding_person(write.transaction(), caller, space, Some(&id.to_string()))
-            .await?;
-    }
-    Ok(())
+    check_decider_ids(write, caller, space, checks.chain(gates).collect()).await
 }
 
 async fn change_wait(
