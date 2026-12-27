@@ -18,7 +18,7 @@ export function WithdrawnOutcome({
   if (cause) {
     return (
       <span>
-        {t.rich("web.knowledge.withdrawn.cause", {
+        {t.rich("web.knowledgeReview.withdrawn.cause", {
           hasPrefix: showPrefix ? "yes" : "no",
           cause,
           hasTold: told ? "yes" : "no",
@@ -32,7 +32,7 @@ export function WithdrawnOutcome({
   const whenKind = clock ? (date ? "dateTime" : "time") : "none";
   return (
     <span>
-      {t.rich("web.knowledge.withdrawn.manual", {
+      {t.rich("web.knowledgeReview.withdrawn.manual", {
         hasPrefix: showPrefix ? "yes" : "no",
         actor,
         hasKey: requestKey ? "yes" : "no",
@@ -64,12 +64,12 @@ export function WithdrawnMeta({
   if (!by && !clock) return null;
   const formattedWhen = clock
     ? date
-      ? t("web.knowledge.withdrawn.dateTime", { date, clock })
+      ? t("web.knowledgeReview.withdrawn.dateTime", { date, clock })
       : clock
     : "";
   return (
     <p className={className}>
-      {t.rich("web.knowledge.withdrawn.meta", {
+      {t.rich("web.knowledgeReview.withdrawn.meta", {
         hasBy: by ? "yes" : "no",
         by: by ?? "",
         both: by && formattedWhen ? "yes" : "no",

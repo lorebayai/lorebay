@@ -36,6 +36,7 @@
     "recordsKeep": "<v>{name}</v>’s records keep their agent and sponsor.",
     "allRecordsKeep": "Existing records keep their agent and sponsor.",
     "bringBack": "To bring <v>{name}</v> back, paste a join prompt into chat after reconnecting the tool if needed.",
+    "bringBackToSpace": "It can come back only with an owner's or admin's OK.",
     "bringBackAll": "To bring your agents back, paste a join prompt into chat after reconnecting the tool if needed.",
     "failed": "Couldn’t disconnect. Try again.",
     "removeFailed": "Couldn’t remove. Try again.",

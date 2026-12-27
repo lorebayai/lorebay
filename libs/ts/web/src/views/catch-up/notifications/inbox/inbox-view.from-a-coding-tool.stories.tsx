@@ -262,8 +262,7 @@ async function checkRefusal(
 ) {
   const alert = await canvas.findByRole("alert");
   await expect(alert).toHaveTextContent(staleCreationMessage);
-  const region = canvas.getByRole("region", { name: "Selected record" });
-  await expect(region).toContainElement(alert);
+  await expect(canvas.getByRole("main")).toContainElement(alert);
   await expect(
     Boolean(
       alert.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING,

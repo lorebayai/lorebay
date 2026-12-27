@@ -72,7 +72,11 @@ pub struct KnowledgeEntry {
     pub rule_notice: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(serialize_with = "serialize_moved_notice")]
+    #[serde(serialize_with = "serialize_notice")]
+    pub not_kept_notice: Option<Message>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_notice")]
     pub moved_notice: Option<Message>,
     pub id: String,
     pub key: String,
@@ -696,6 +700,7 @@ fn assemble_named_entry(
         space: Some(space.clone()),
         rule: version.rule,
         rule_notice,
+        not_kept_notice: None,
         moved_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
@@ -758,6 +763,7 @@ pub(super) async fn named_entry(
         space: Some(space),
         rule: version.rule,
         rule_notice,
+        not_kept_notice: None,
         moved_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
@@ -1503,6 +1509,7 @@ async fn proposed_entry(
         space: Some(space.identity(handle).await?),
         rule: false,
         rule_notice: None,
+        not_kept_notice: None,
         moved_notice: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
@@ -1597,7 +1604,7 @@ pub(super) fn with_moved_notice(
     entry
 }
 
-fn serialize_moved_notice<S: Serializer>(
+fn serialize_notice<S: Serializer>(
     notice: &Option<Message>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {

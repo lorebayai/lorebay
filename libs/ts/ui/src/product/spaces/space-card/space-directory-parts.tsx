@@ -385,38 +385,35 @@ export function PortfolioFigure({ spaces }: { spaces: readonly Space[] }) {
   return (
     <section
       className={css.overview}
-      data-overview="ledger"
       aria-label={t("ui.spaces.directory.portfolioLabel")}
     >
-      <div>
-        <p
-          className={css.takeaway}
-          data-quiet={(!total && spaces.length > 0) || undefined}
-        >
-          {spaces.length === 0
-            ? t("ui.spaces.directory.noSpacesJoined")
-            : !total
-              ? t("ui.spaces.directory.noGoalsYet")
-              : !goals.length
-                ? t("ui.spaces.directory.noRatedGoals")
-                : needsAttention
-                  ? t.rich("ui.spaces.directory.spacesNeedAttention", {
-                      count: needsAttention,
-                      muted: (chunks) => <span>{chunks}</span>,
-                    })
-                  : total > goals.length
-                    ? t("ui.spaces.directory.noRatedNeedAttention")
-                    : t("ui.spaces.directory.allOnTrack")}
+      <p
+        className={css.takeaway}
+        data-quiet={(!total && spaces.length > 0) || undefined}
+      >
+        {spaces.length === 0
+          ? t("ui.spaces.directory.noSpacesJoined")
+          : !total
+            ? t("ui.spaces.directory.noGoalsYet")
+            : !goals.length
+              ? t("ui.spaces.directory.noRatedGoals")
+              : needsAttention
+                ? t.rich("ui.spaces.directory.spacesNeedAttention", {
+                    count: needsAttention,
+                    muted: (chunks) => <span>{chunks}</span>,
+                  })
+                : total > goals.length
+                  ? t("ui.spaces.directory.noRatedNeedAttention")
+                  : t("ui.spaces.directory.allOnTrack")}
+      </p>
+      {total > 0 && (
+        <p className={css.scope}>
+          {t("ui.spaces.directory.portfolioScope", {
+            goals: total,
+            spaces: spaces.length,
+          })}
         </p>
-        {total > 0 && (
-          <p className={css.scope}>
-            {t("ui.spaces.directory.portfolioScope", {
-              goals: total,
-              spaces: spaces.length,
-            })}
-          </p>
-        )}
-      </div>
+      )}
       {goals.length > 0 && <HealthFigure goals={goals} mode="counts" />}
     </section>
   );

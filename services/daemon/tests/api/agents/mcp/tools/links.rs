@@ -383,6 +383,25 @@ async fn call_get_link_opens_and_reopens_slash_file() {
 }
 
 #[tokio::test]
+async fn call_get_link_returns_current_entry_when_version_not_kept() {
+    let (server, alice, agent, _, web, ns) = team_setup().await;
+    let entry = create_knowledge(&server, &alice, "Guide", "Summary", "Body").await;
+    let address = format!("{web}/{ns}/{SPACE}/knowledge/Guide?r=99");
+    let short = format!("{}?r=99", entry["short_link"].as_str().unwrap());
+    for link in [&address, &short] {
+        let opened = call(&server, &agent, "get_link", json!({"link":link})).await;
+        assert_eq!(opened["id"], entry["id"]);
+        assert_eq!(opened["version"], 99);
+        assert_eq!(opened["latest_version"], 1);
+        assert_eq!(
+            opened["notice"],
+            "Version 99 isn't kept. This is version 1."
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn call_get_link_follows_left_path_and_prefers_live_parent_over_left_history() {
     let (server, alice, agent, _space, web, ns) = team_setup().await;
     let base = format!("{web}/{ns}/{SPACE}/knowledge");
@@ -457,4 +476,22 @@ async fn assert_left_parent_history_link(
     assert_eq!(left_history["id"], left_parent["id"]);
     assert_eq!(left_history["address"], format!("{base}/MovedParent"));
     assert_eq!(left_history["notice"], "This entry moved to MovedParent.");
+}
+
+#[tokio::test]
+async fn call_get_link_keeps_moved_notice_for_version_not_kept() {
+    let (server, alice, agent, _, web, ns) = team_setup().await;
+    let entry = create_knowledge(&server, &alice, "Guide", "Summary", "Body").await;
+    let path = format!("{}/knowledge/Guide", namespace_space_path(SPACE));
+    change_knowledge(&server, &alice, &path, json!({"path":"Archive/guide"})).await;
+    let address = format!("{web}/{ns}/{SPACE}/knowledge/Guide?r=99");
+    let opened = call(&server, &agent, "get_link", json!({"link":address})).await;
+    assert_eq!(opened["id"], entry["id"]);
+    assert_eq!(opened["version"], 99);
+    assert_eq!(opened["latest_version"], 2);
+    assert_eq!(
+        opened["notice"],
+        "This entry moved to Archive/guide. Version 99 isn't kept. This is version 2."
+    );
+    server.stop().await;
 }

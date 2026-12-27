@@ -44,7 +44,8 @@ export function PathBar({
   onStep,
 }: {
   levels: readonly PathPart[];
-  count: number;
+  /** Left out where the page states the folder's entries under the bar. */
+  count?: number;
   onStep: (depth: number, keyboard: boolean) => void;
 }) {
   const t = useTranslations();
@@ -80,7 +81,7 @@ export function PathBar({
             <span className={styles.label} dir="auto">
               {folder.name}
             </span>
-            <small>{formats.number(count)}</small>
+            {count !== undefined && <small>{formats.number(count)}</small>}
           </span>
         ) : (
           <button

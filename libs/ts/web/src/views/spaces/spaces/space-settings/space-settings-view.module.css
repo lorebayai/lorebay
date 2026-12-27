@@ -52,6 +52,13 @@
   justify-content: end;
 }
 
+/* Stacked under the value, the actions start on its edge. */
+@container settings-row (width <= 280px) or (width <= 17rem) {
+  .rowActions {
+    justify-content: start;
+  }
+}
+
 .rowActions [data-copy-state] [data-label] {
   justify-self: end;
 }

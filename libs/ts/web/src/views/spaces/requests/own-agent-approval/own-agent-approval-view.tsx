@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
+import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldDescription, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
 import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
@@ -11,13 +12,22 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import { RequestPane } from "@lorebay/ui/request-pane";
 import { Textarea } from "@lorebay/ui/textarea";
 import { Check } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import {
   OverlayPresence,
   type OverlayLifecycle,
 } from "../../../../shell/overlay-presence";
+import { SheetActions } from "../step-up/step-up-shell";
 import { usePressHold } from "../use-press-hold";
+import { ActionRow } from "../waiting-on-you/action-row";
 import { ownAgentApprovalSettled, type OwnAgentApproval } from "./model";
 import css from "./own-agent-approval.module.css";
 
@@ -40,68 +50,45 @@ export type OwnAgentApprovalViewProps = {
   back?: ReactNode;
   afterActions?: ReactNode;
   details?: ReactNode;
+  /** The step-up sheet's own heading, where focus lands once it's decided. */
+  headingRef?: RefObject<HTMLElement | null>;
   onApprove?: () => void;
   onDecline?: (reason?: string) => void;
 };
 
-function Heading({
-  approval,
-  presentation,
-}: Pick<OwnAgentApprovalViewProps, "approval" | "presentation">) {
-  const Tag = presentation === "step-up" ? "h1" : "h2";
-  return (
-    <Tag className={css.title} tabIndex={-1} data-pane-heading dir="auto">
-      {isolateValues(approval.title)}
-    </Tag>
-  );
-}
-
-function Block({
-  approval,
-  presentation,
-  contextLabel,
-  details,
-}: Pick<
-  OwnAgentApprovalViewProps,
-  "approval" | "presentation" | "contextLabel" | "details"
->) {
+export function OwnAgentByline({ approval }: { approval: OwnAgentApproval }) {
   const t = useTranslations();
   const { asker } = approval;
   return (
-    <div className={css.block}>
-      {contextLabel && <p className={css.context}>{contextLabel}</p>}
-      <Heading approval={approval} presentation={presentation} />
-      <p className={css.byline}>
-        <AgentMark
-          name={asker.name}
-          harness={asker.harness}
-          tone={asker.tone}
-        />
-        <span dir="auto">
-          {t.rich("web.requests.ownAgent.forSponsor", {
-            sponsor: asker.sponsor,
-            bdi: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </span>
-        <span>
-          {t.rich("web.requests.ownAgent.meta", {
-            age: () => <bdi>{approval.age}</bdi>,
-            key: () => <LtrValue>{approval.requestKey}</LtrValue>,
-          })}
-        </span>
-      </p>
-      {approval.facts.length > 0 && (
-        <dl className={css.facts}>
-          {approval.facts.map(({ label, value }) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd dir="auto">{isolateValues(value)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {details}
-    </div>
+    <p className={css.byline}>
+      <AgentMark name={asker.name} harness={asker.harness} tone={asker.tone} />
+      <span dir="auto">
+        {t.rich("web.requests.ownAgent.forSponsor", {
+          sponsor: asker.sponsor,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </span>
+      <span>
+        {t.rich("web.requests.ownAgent.meta", {
+          age: () => <bdi>{approval.age}</bdi>,
+          key: () => <LtrValue>{approval.requestKey}</LtrValue>,
+        })}
+      </span>
+    </p>
+  );
+}
+
+function Facts({ approval }: { approval: OwnAgentApproval }) {
+  if (!approval.facts.length) return null;
+  return (
+    <FactList
+      variant="sheet"
+      facts={approval.facts.map(({ label, value }) => ({
+        id: label,
+        label,
+        value: <span dir="auto">{isolateValues(value)}</span>,
+      }))}
+    />
   );
 }
 
@@ -236,6 +223,7 @@ export function OwnAgentApprovalView({
   back,
   afterActions,
   details,
+  headingRef,
   onApprove,
   onDecline,
 }: OwnAgentApprovalViewProps) {
@@ -247,118 +235,142 @@ export function OwnAgentApprovalView({
   const declineButton = useRef<HTMLButtonElement>(null);
   const settled = ownAgentApprovalSettled(approval);
   const closed = settled || Boolean(resolution);
+  const stepUp = presentation === "step-up";
+  const heading = useCallback(
+    () =>
+      headingRef?.current ??
+      pane.current?.querySelector<HTMLElement>("[data-pane-heading]") ??
+      null,
+    [headingRef],
+  );
 
   useLayoutEffect(() => {
     if (!closed || !decided.current) return;
     const frame = requestAnimationFrame(() => {
-      pane.current?.querySelector<HTMLElement>("[data-pane-heading]")?.focus();
+      heading()?.focus();
     });
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [closed]);
+  }, [closed, heading]);
+
+  const Actions = stepUp ? SheetActions : ActionRow;
+  const actions = (onApprove || onDecline) && (
+    <Actions>
+      {onApprove && (
+        <Button
+          size="page-action"
+          variant="primary"
+          disabled={disabled || deciding || !!approveBlocked}
+          focusableWhenDisabled={deciding}
+          aria-label={approveAccessibleName}
+          onClick={(event) => {
+            if (tooSoon(event.detail > 0)) return;
+            decided.current = true;
+            onApprove();
+          }}
+        >
+          {approveLabel ??
+            approval.verb.charAt(0).toUpperCase() + approval.verb.slice(1)}
+        </Button>
+      )}
+      {onDecline && (
+        <Button
+          ref={declineButton}
+          size="page-action"
+          variant="ghost"
+          disabled={disabled || deciding}
+          focusableWhenDisabled={deciding}
+          onClick={() => {
+            setDeclining(true);
+          }}
+        >
+          {t("web.requests.ownAgent.declineEllipsis")}
+        </Button>
+      )}
+    </Actions>
+  );
+  const footer = (
+    <>
+      {!settled && error && (
+        <Notice key={errorKey} tone="danger" role="alert">
+          {error}
+        </Notice>
+      )}
+      {settled ? <Receipt approval={approval} /> : (resolution ?? actions)}
+      <OverlayPresence
+        selection={
+          declining && !closed && onDecline
+            ? { approval, onDecline }
+            : undefined
+        }
+      >
+        {(shown, lifecycle) => (
+          <DeclineDialog
+            lifecycle={lifecycle}
+            approval={shown.approval}
+            phone={phone}
+            finalFocus={() =>
+              declineButton.current?.isConnected
+                ? declineButton.current
+                : heading()
+            }
+            onClose={() => {
+              setDeclining(false);
+            }}
+            onDecline={(reason) => {
+              if (!lifecycle.open) return;
+              decided.current = true;
+              setDeclining(false);
+              shown.onDecline(reason);
+            }}
+          />
+        )}
+      </OverlayPresence>
+    </>
+  );
+  const blocked = !closed && approveBlocked && (
+    <Notice tone="danger" role="alert">
+      {approveBlocked}
+    </Notice>
+  );
+
+  if (stepUp)
+    return (
+      <>
+        <Facts approval={approval} />
+        {details}
+        {blocked}
+        <div className={css.foot} data-phone={phone || undefined}>
+          {footer}
+        </div>
+        {afterActions}
+      </>
+    );
 
   return (
     <RequestPane
       ref={pane}
-      className={presentation === "step-up" ? css.stepUp : undefined}
       data-phone={phone || undefined}
       footer={
         <>
-          {!settled && error && (
-            <Notice key={errorKey} tone="danger" role="alert">
-              {error}
-            </Notice>
-          )}
-          {settled ? (
-            <Receipt approval={approval} />
-          ) : (
-            (resolution ??
-            ((onApprove || onDecline) && (
-              <div className={css.actions} data-phone={phone || undefined}>
-                {onApprove && (
-                  <Button
-                    size="page-action"
-                    variant="primary"
-                    disabled={disabled || deciding || !!approveBlocked}
-                    focusableWhenDisabled={deciding}
-                    aria-label={approveAccessibleName}
-                    onClick={(event) => {
-                      if (tooSoon(event.detail > 0)) return;
-                      decided.current = true;
-                      onApprove();
-                    }}
-                  >
-                    {approveLabel ??
-                      approval.verb.charAt(0).toUpperCase() +
-                        approval.verb.slice(1)}
-                  </Button>
-                )}
-                {onDecline && (
-                  <Button
-                    ref={declineButton}
-                    size="page-action"
-                    variant="ghost"
-                    disabled={disabled || deciding}
-                    focusableWhenDisabled={deciding}
-                    onClick={() => {
-                      setDeclining(true);
-                    }}
-                  >
-                    {t("web.requests.ownAgent.declineEllipsis")}
-                  </Button>
-                )}
-              </div>
-            )))
-          )}
-          <OverlayPresence
-            selection={
-              declining && !closed && onDecline
-                ? { approval, onDecline }
-                : undefined
-            }
-          >
-            {(shown, lifecycle) => (
-              <DeclineDialog
-                lifecycle={lifecycle}
-                approval={shown.approval}
-                phone={phone}
-                finalFocus={() =>
-                  declineButton.current?.isConnected
-                    ? declineButton.current
-                    : (pane.current?.querySelector<HTMLElement>(
-                        "[data-pane-heading]",
-                      ) ?? null)
-                }
-                onClose={() => {
-                  setDeclining(false);
-                }}
-                onDecline={(reason) => {
-                  if (!lifecycle.open) return;
-                  decided.current = true;
-                  setDeclining(false);
-                  shown.onDecline(reason);
-                }}
-              />
-            )}
-          </OverlayPresence>
+          {footer}
           {afterActions}
         </>
       }
     >
       {back}
-      {presentation === "inbox" && <RequestChip kind="Approval" />}
-      <Block
-        approval={approval}
-        presentation={presentation}
-        contextLabel={contextLabel}
-        details={details}
-      />
-      {!closed && approveBlocked && (
-        <Notice tone="danger" role="alert">
-          {approveBlocked}
-        </Notice>
-      )}
+      <RequestChip kind="Approval" />
+      <div className={css.block}>
+        {contextLabel && <p className={css.context}>{contextLabel}</p>}
+        <h2 className={css.title} tabIndex={-1} data-pane-heading dir="auto">
+          {isolateValues(approval.title)}
+        </h2>
+        <OwnAgentByline approval={approval} />
+        <Facts approval={approval} />
+        {details}
+      </div>
+      {blocked}
     </RequestPane>
   );
 }

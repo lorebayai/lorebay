@@ -71,32 +71,7 @@ async fn knowledge_moved_notice_follows_request_for_current_and_past_versions() 
     fixture.config.users_file = Some(users);
     let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
     let alice = browser_session(internal, "alice").await;
-    let spaces = "/v1/namespaces/team/spaces";
-    json_call(
-        internal,
-        ("POST", spaces),
-        &alice,
-        json!({"name":"Team"}),
-        201,
-    )
-    .await;
-    let knowledge = format!("{spaces}/team/knowledge");
-    json_call(
-        internal,
-        ("POST", &knowledge),
-        &alice,
-        json!({"path":"Guide", "summary":"Team guide", "content":"Welcome"}),
-        201,
-    )
-    .await;
-    json_call(
-        internal,
-        ("POST", &format!("{knowledge}/Guide/move")),
-        &alice,
-        json!({"version":1,"to":"docs/Guide"}),
-        200,
-    )
-    .await;
+    let knowledge = moved_knowledge(internal, &alice).await;
     for (language, notice) in [
         ("en", "This entry moved to docs/Guide."),
         ("qaa", "[qaa] This entry moved to docs/Guide."),
@@ -117,6 +92,58 @@ async fn knowledge_moved_notice_follows_request_for_current_and_past_versions() 
                 notice,
                 "{response}"
             );
+        }
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn knowledge_not_kept_notices_follow_request_with_and_without_move() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let knowledge = moved_knowledge(internal, &alice).await;
+    for (language, not_kept, moved) in [
+        (
+            "qaa",
+            "«Version 99 isn't kept. This is version 2.»",
+            "[qaa] This entry moved to docs/Guide.",
+        ),
+        (
+            "en",
+            "Version 99 isn't kept. This is version 2.",
+            "This entry moved to docs/Guide.",
+        ),
+    ] {
+        for (path, moved_notice) in [("Guide", Some(moved)), ("docs/Guide", None)] {
+            let path = format!("{knowledge}/{path}?r=99");
+            let headers = format!("Accept-Language: {language}\r\n");
+            let target = (
+                "GET",
+                path.as_str(),
+                Some(alice.as_str()),
+                headers.as_str(),
+                "",
+            );
+            let response = mounted_request(internal, target).await;
+            let entry = mounted_body(&response, 200);
+            assert_eq!(entry["version"], 2, "{response}");
+            assert_eq!(entry["content"], "Welcome", "{response}");
+            assert_eq!(entry["not_kept_notice"], not_kept, "{response}");
+            assert_eq!(entry["moved_notice"].as_str(), moved_notice, "{response}");
+            assert!(
+                response.contains(&format!("content-language: {language}\r\n")),
+                "{response}"
+            );
+            assert!(response.contains("vary: Accept-Language\r\n"), "{response}");
         }
     }
     serving.abort();
@@ -580,4 +607,34 @@ async fn gone() -> ProblemResponse {
 fn body(response: &str) -> Value {
     let (_, body) = response.split_once("\r\n\r\n").unwrap();
     serde_json::from_str(body).unwrap()
+}
+
+async fn moved_knowledge(internal: SocketAddr, alice: &str) -> String {
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let knowledge = format!("{spaces}/team/knowledge");
+    json_call(
+        internal,
+        ("POST", &knowledge),
+        alice,
+        json!({"path":"Guide", "summary":"Team guide", "content":"Welcome"}),
+        201,
+    )
+    .await;
+    json_call(
+        internal,
+        ("POST", &format!("{knowledge}/Guide/move")),
+        alice,
+        json!({"version":1,"to":"docs/Guide"}),
+        200,
+    )
+    .await;
+    knowledge
 }

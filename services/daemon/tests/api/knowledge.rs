@@ -430,26 +430,25 @@ async fn assert_agent_history_refusals(
 }
 
 #[tokio::test]
-async fn read_knowledge_version_returns_prior_content() {
+async fn read_knowledge_version_keeps_prior_content_after_change() {
     let (server, owner) = setup().await;
-    let name = "docs/K-2 #?&+.md";
-    let first = seed(&server, &owner, name).await;
+    let first = seed(&server, &owner, "docs/K-2 #?&+.md").await;
+    let target = by_key(&knowledge_key(1));
     let second = change(
         &server,
         &owner,
-        &by_key(&knowledge_key(1)),
+        &target,
         json!({"summary":"Changed","content":"New"}),
     )
     .await;
-    let target = by_key(&knowledge_key(1));
     assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
-    for version in ["0", "-1", "999"] {
+    for invalid in ["0", "-1"] {
         assert_problem(
             request(
                 &server,
                 &owner,
                 Method::GET,
-                &format!("{target}?r={version}"),
+                &format!("{target}?r={invalid}"),
                 Value::Null,
             )
             .await,

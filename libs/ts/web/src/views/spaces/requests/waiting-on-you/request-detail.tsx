@@ -5,6 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
+import { FactList } from "@lorebay/ui/fact-list";
 import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import {
@@ -279,8 +280,12 @@ export function RequestDetail({
         afterActions={
           <>
             {recovery}
-            {!resolved && <WaitingHint>{chatHint}</WaitingHint>}
             {afterActions}
+            {!resolved && chatHint && (
+              <div className={css.chat}>
+                <WaitingHint>{chatHint}</WaitingHint>
+              </div>
+            )}
           </>
         }
         onApprove={
@@ -339,7 +344,6 @@ export function RequestDetail({
                 bareName: request.asker,
                 tint: actor.tint,
               }}
-              className={css.answerOptions}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
               canSendWrittenAnswer={
@@ -444,8 +448,15 @@ export function RequestDetail({
         </div>
       )
     ));
-  const chat = !actionOverride && !currentReceipt && !outcome && (
-    <WaitingHint>{chatHint}</WaitingHint>
+  const why = request.why && (
+    <p className={css.subdued} dir="auto">
+      {isolateValues(request.why)}
+    </p>
+  );
+  const chat = !actionOverride && !currentReceipt && !outcome && chatHint && (
+    <div className={css.chat}>
+      <WaitingHint>{chatHint}</WaitingHint>
+    </div>
   );
   const shownActions =
     keptAnswer && !actionOverride ? (
@@ -477,8 +488,8 @@ export function RequestDetail({
         )}
         {keptDecline && resolved}
         {shownActions}
-        {chat}
         {afterActions}
+        {chat}
       </>
     ) : undefined;
   return (
@@ -538,42 +549,10 @@ export function RequestDetail({
           </>
         )}
       </h2>
-      {request.why && (
-        <p className={css.subdued} dir="auto">
-          {isolateValues(request.why)}
-        </p>
-      )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
-      {request.approval && (
-        <>
-          {request.approval.values.length > 0 && (
-            <dl className={css.approvalValues}>
-              {request.approval.values.map(({ name, value }, index) => (
-                <div key={index}>
-                  <dt>{name}</dt>
-                  <dd dir="auto">{isolateValues(value)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {request.approval.gate && (
-            <p className={css.subdued} dir="auto">
-              {isolateValues(request.approval.gate)}
-            </p>
-          )}
-          {!!request.approval.preview?.length && (
-            <ul>
-              {request.approval.preview.map((line, index) => (
-                <li key={index}>
-                  <bdi>{isolateValues(line)}</bdi>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
       {outcome?.knowledgeDecisions ? (
         <>
+          {why}
           <strong>{outcome.message}</strong>
           <ul className={css.knowledgeDecisions}>
             {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
@@ -591,34 +570,67 @@ export function RequestDetail({
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
           headShown
+          sheet={{ why }}
         />
       ) : changes ? (
-        <div ref={evidence}>
-          <KnowledgeReview
-            changes={changes}
-            entries={request.knowledgeEntries}
-            targetTitle={request.target.title}
-            asker={request.askerLabel ?? actor.name}
-            phone={phone}
-            openChange={openChange}
-            setOpenChange={setOpenChange}
-            viewed={viewed}
-            view={(id) => {
-              onView([id]);
-            }}
-            settled={settled}
-            approve={changesDecisions?.approve ?? (() => undefined)}
-            decline={changesDecisions?.decline ?? (() => undefined)}
-            declining={declining}
-            setDeclining={setDeclining}
-            locked={!canAct || stepUp || !changesDecisions}
-          />
-        </div>
+        <>
+          {why}
+          <div ref={evidence}>
+            <KnowledgeReview
+              changes={changes}
+              entries={request.knowledgeEntries}
+              targetTitle={request.target.title}
+              asker={request.askerLabel ?? actor.name}
+              phone={phone}
+              openChange={openChange}
+              setOpenChange={setOpenChange}
+              viewed={viewed}
+              view={(id) => {
+                onView([id]);
+              }}
+              settled={settled}
+              approve={changesDecisions?.approve ?? (() => undefined)}
+              decline={changesDecisions?.decline ?? (() => undefined)}
+              declining={declining}
+              setDeclining={setDeclining}
+              locked={!canAct || stepUp || !changesDecisions}
+            />
+          </div>
+        </>
       ) : (
-        <DecisionEvidence request={request} navigation={navigation} />
+        <DecisionEvidence
+          request={request}
+          navigation={navigation}
+          sheet={{ why }}
+        />
       )}
-      {!footer && !declining && chatHint && (
-        <div className={css.chat}>{chat}</div>
+      {request.approval && (
+        <>
+          {request.approval.values.length > 0 && (
+            <FactList
+              variant="sheet"
+              facts={request.approval.values.map(({ name, value }, index) => ({
+                id: String(index),
+                label: name,
+                value: <span dir="auto">{isolateValues(value)}</span>,
+              }))}
+            />
+          )}
+          {request.approval.gate && (
+            <p className={css.subdued} dir="auto">
+              {isolateValues(request.approval.gate)}
+            </p>
+          )}
+          {!!request.approval.preview?.length && (
+            <ul>
+              {request.approval.preview.map((line, index) => (
+                <li key={index}>
+                  <bdi>{isolateValues(line)}</bdi>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
       {receipt?.trail && (
         <ol
@@ -686,6 +698,7 @@ export function RequestDetail({
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
+      {!footer && !declining && chat}
     </RequestPane>
   );
 }
