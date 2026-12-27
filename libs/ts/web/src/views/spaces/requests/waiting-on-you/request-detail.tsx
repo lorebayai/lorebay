@@ -55,6 +55,7 @@ import type {
   Settled,
 } from "../request";
 import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
+import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
 export function RequestDetail({
@@ -162,6 +163,7 @@ export function RequestDetail({
     undefined,
     { spaceId: request.target.spaceId || undefined },
   );
+  const tooSoon = usePressHold(request.id);
   const [openChange, setOpenChange] = useState(request.changes?.[0]?.id ?? "");
   const [declining, setDeclining] = useState(
     initialKnowledgeDecline ? (request.changes?.[0]?.id ?? "") : "",
@@ -349,8 +351,8 @@ export function RequestDetail({
               variant="ghost"
               className={css.dismissAction}
               disabled={actionsSuspended}
-              onClick={() => {
-                if (actionsSuspended) return;
+              onClick={(event) => {
+                if (actionsSuspended || tooSoon(event.detail > 0)) return;
                 onDecision("Dismissed", request.question);
               }}
             >

@@ -26,6 +26,7 @@ import {
   type Request,
 } from "../request";
 import { requestTargetHref } from "../request-target";
+import { usePressHold } from "../use-press-hold";
 import {
   ActionRow,
   type DialogPlacement,
@@ -588,7 +589,7 @@ export function DecisionActions({
   initialForm,
   stacked,
   presentation,
-  decide,
+  decide: send,
   onConfirmGoal,
   confirmationWords,
   paymentWords,
@@ -622,6 +623,10 @@ export function DecisionActions({
   const { number } = useFormats();
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
+  const tooSoon = usePressHold(request.id);
+  const decide = (...details: Parameters<Decide>) => {
+    if (!tooSoon(details[2])) send(...details);
+  };
   const buttons = useRef<HTMLElement>(null);
   const opened = useRef(initialForm ?? -1);
   const size = presentation
@@ -890,9 +895,10 @@ export function DecisionActions({
           density={density}
           data-decision-verb={verb}
           onClick={(event) => {
-            if (request.goalAction === "confirm" && onConfirmGoal)
-              onConfirmGoal();
-            else decide(verb, answer, event.detail > 0);
+            const pointer = event.detail > 0;
+            if (request.goalAction !== "confirm" || !onConfirmGoal)
+              decide(verb, answer, pointer);
+            else if (!tooSoon(pointer)) onConfirmGoal();
           }}
         >
           {yes}
