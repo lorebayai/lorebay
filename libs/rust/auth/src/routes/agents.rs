@@ -2549,6 +2549,7 @@ fn task_access_problem(error: TaskAccessError) -> AuthProblem {
         TaskAccessError::Space(error) => return space_access_problem(error),
         TaskAccessError::StateInvalid(_)
         | TaskAccessError::StateOperationInvalid { .. }
+        | TaskAccessError::StateRefused(_)
         | TaskAccessError::Waiting { .. } => TASK_STATE_INVALID,
         error @ (TaskAccessError::Database(_) | TaskAccessError::Internal(_)) => {
             return internal_problem(&error, "task access failed").into();

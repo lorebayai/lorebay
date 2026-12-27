@@ -14,6 +14,7 @@ import {
 import { TaskNavigation } from "../../tasks/task-page/frame";
 import { fileRoutes, filesAddress } from "../file-view/file-record";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { resultReadKey } from "../../requests/read-first-keys";
 import {
   TaskResultReview,
   TaskReviewActions,
@@ -600,6 +601,11 @@ function FilesPage(
     !verdictAction.pending ? (
       <TaskReviewActions
         key={verdictKey}
+        textKey={resultReadKey(
+          spaceId,
+          review.id ?? review.key,
+          review.version,
+        )}
         phone={props.phone}
         asker={review.asker}
         version={review.version}
@@ -680,6 +686,11 @@ function FilesPage(
     <TaskNavigation.Provider value={scope}>
       <TaskResultReview
         presentation="files-record"
+        textKey={resultReadKey(
+          spaceId,
+          review.id ?? review.key,
+          review.version,
+        )}
         review={{
           ...review,
           onVerdict: undefined,

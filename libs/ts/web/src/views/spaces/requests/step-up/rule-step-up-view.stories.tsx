@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -290,4 +290,30 @@ export const LongTextPhone: Story = {
   tags: ["rtl"],
   globals: phoneViewport,
   args: { model: sampleRuleStepUp.longText, phone: true },
+};
+
+const longPasswordCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleStepUp.longText.changes[0]?.id ?? sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    mode: "confirming",
+    needsPassword: true,
+  },
+};
+
+export const PasswordEnterBlocked: Story = {
+  globals: phoneViewport,
+  args: {
+    model: sampleRuleStepUp.longText,
+    cards: longPasswordCard,
+    phone: true,
+    onApprove: fn(),
+  },
+  async play({ canvasElement, args }) {
+    const canvas = within(canvasElement);
+    const input = await canvas.findByLabelText(/password/i, {
+      selector: "input",
+    });
+    await userEvent.type(input, "example-pass{Enter}");
+    await expect(args.onApprove).not.toHaveBeenCalled();
+  },
 };

@@ -590,6 +590,30 @@ export const reviewRequests = {
     review: oneChange,
   },
   severalChanges: { changes: undefined, review: severalChanges },
+  longBatch: {
+    question: "Review two Knowledge changes.",
+    changes: undefined,
+    review: {
+      kind: "knowledge",
+      proposals: [
+        requiredFixture(severalChanges.proposals[0], "first proposal"),
+        {
+          ...ruleChange,
+          id: "long-second",
+          title: "Update the Crew plan policy",
+          rule_change: false,
+          change: {
+            ...ruleChange.change,
+            hash: "long-second-hash",
+            difference: [
+              plan.before,
+              ...Array.from({ length: 16 }, () => plan.before),
+            ],
+          },
+        },
+      ],
+    },
+  },
   terms: {
     ...goalRequest,
     question: "Approve the goal I wrote from our chat?",

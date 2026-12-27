@@ -105,6 +105,30 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn effective_holding_parties(
+        &self,
+        task_ids: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = self.holding_query(task_ids);
+        let picks = self.picks(&query, now).await?;
+        let recipient = effective_waits_on(now, &picks);
+        query
+            .filter(effective_request_status(now, &picks).eq("pending"))
+            .filter(Column::RequesterAgentId.is_not_null())
+            .filter(Expr::expr(recipient.clone()).is_not_null())
+            .select_only()
+            .column(Column::FromTaskId)
+            .column(Column::RequesterAgentId)
+            .expr_as(recipient, "waits_on")
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn effective_open_for_tasks(
         &self,
         task_ids: &[Uuid],
@@ -913,21 +937,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(Column::Id.in_subquery(pending_approvals(person))),
             )
             .filter(Column::Status.eq("pending"))
-            .all(self.connection)
-            .await
-    }
-
-    pub async fn effective_waiting_on(
-        &self,
-        spaces: &[Uuid],
-        person: Uuid,
-        now: DateTime<Utc>,
-    ) -> Result<Vec<Model>, DbErr> {
-        if spaces.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.effectively_waiting(self.waiting_on_query(spaces), person, now)
-            .await?
             .all(self.connection)
             .await
     }
