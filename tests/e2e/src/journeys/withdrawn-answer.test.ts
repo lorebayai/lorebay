@@ -69,7 +69,7 @@ test("core/requests: Typed answer stays as unsent text when the request is withd
     session.page.getByText("Request withdrawn", { exact: true }),
   ).toBeVisible();
   await expect(
-    session.page.getByText("Not sent", { exact: true }),
+    session.page.getByText("Not sent from this page", { exact: true }),
   ).toBeVisible();
   await expect(session.page.getByText(draft, { exact: true })).toBeVisible();
   await expect(
