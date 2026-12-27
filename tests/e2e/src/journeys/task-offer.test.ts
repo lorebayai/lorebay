@@ -69,6 +69,9 @@ test("core/spaces/tasks: Give a planned task to a teammate on the web", async ({
     recipient.page.getByRole("button", { name: "No thanks", exact: true }),
   ).toBeVisible();
   await inbox.decide("Take it");
+  await expect(
+    recipient.page.getByRole("button", { name: "Take it", exact: true }),
+  ).toBeHidden();
   await new TaskPage(recipient.page, web).open(org.slug, space.slug, key);
   await expect(
     recipient.page.getByText("Taken by", { exact: true }),
