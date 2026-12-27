@@ -413,10 +413,10 @@ export const listAlsoDecide = {
     view: z.literal("also_decide"),
     cursor: z.string().min(1).optional(),
   }),
-  answer: waiting.extend({
-    also_decide_count: count.optional(),
-    also_decide: z.never().optional(),
-    resolved: z.never().optional(),
+  answer: waiting.pick({
+    server_time: true,
+    items: true,
+    next_cursor: true,
   }),
   surface: "inbox",
 } as const;

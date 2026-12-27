@@ -683,10 +683,10 @@ function PagedRows({
       )}
     </>
   );
-  return reviewFold && rows.length > 2 ? (
+  return reviewFold && Math.min(pageRows, rows.length) > 2 ? (
     <ReviewTaskFold
       defaultOpen={reviewFold.defaultOpen}
-      more={rows.length - 2}
+      more={count - 2}
       oldestFirst={reviewFold.oldestFirst}
       onOpenChange={(open) => {
         if (!open) show([0]);
