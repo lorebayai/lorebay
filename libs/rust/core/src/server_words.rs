@@ -93,6 +93,7 @@ impl ServerWords {
         self
     }
 
+    /// The surface gates account join prompts; other places render regardless of release.
     pub fn entry_with_surface(
         mut self,
         place: ServerWordPlace,
