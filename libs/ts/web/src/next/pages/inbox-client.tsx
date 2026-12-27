@@ -286,6 +286,8 @@ function appendAlsoDecide(base: InboxData, page: InboxPageData): InboxData {
   };
 }
 
+type HoldClock = { deadline: string; until: number };
+
 function deadlineOf(
   hold: { deadline: string; server_time: string },
   receivedAt = Date.now(),
@@ -294,6 +296,56 @@ function deadlineOf(
     receivedAt +
     Math.max(0, Date.parse(hold.deadline) - Date.parse(hold.server_time))
   );
+}
+
+function requestRowsOf(source: {
+  waiting: {
+    items: readonly InboxRequest[];
+    also_decide?: readonly InboxRequest[];
+  } | null;
+  items: readonly InboxItem[];
+  alsoDecide?: readonly InboxRequest[];
+}): InboxRequest[] {
+  return [
+    ...(source.waiting?.items ?? []),
+    ...(source.waiting?.also_decide ?? []),
+    ...(source.alsoDecide ?? []),
+    ...source.items.flatMap((item) => ("row" in item ? [item.row] : [])),
+  ];
+}
+
+function recordHoldClocks(
+  base: Readonly<Record<string, HoldClock>>,
+  rows: readonly InboxRequest[],
+  receivedAt: number,
+  replace = false,
+): Readonly<Record<string, HoldClock>> {
+  const next = new Map<string, HoldClock>(
+    replace ? undefined : Object.entries(base),
+  );
+  let changed = false;
+  for (const row of rows) {
+    if (
+      row.state === "open" &&
+      row.hold?.kind === "pick" &&
+      row.hold.state === "held"
+    ) {
+      const prior = Object.hasOwn(base, row.id) ? base[row.id] : undefined;
+      if (prior?.deadline === row.hold.deadline) {
+        next.set(row.id, prior);
+      } else {
+        next.set(row.id, {
+          deadline: row.hold.deadline,
+          until: deadlineOf(row.hold, receivedAt),
+        });
+        changed = true;
+      }
+    } else if (!replace && next.delete(row.id)) {
+      changed = true;
+    }
+  }
+  if (replace && next.size !== Object.keys(base).length) changed = true;
+  return changed ? Object.fromEntries(next) : base;
 }
 
 type Accepted = {
@@ -518,6 +570,9 @@ export function InboxClient({
     missing?: boolean;
   }>();
   const [focusAttempt, setFocusAttempt] = useState(0);
+  const [holdClocks, setHoldClocks] = useState<
+    Readonly<Record<string, HoldClock>>
+  >(() => recordHoldClocks({}, requestRowsOf(data), Date.now(), true));
   const [expiredPicks, setExpiredPicks] = useState<
     Readonly<Record<string, string>>
   >({});
@@ -745,6 +800,9 @@ export function InboxClient({
       return;
     }
     setFocusError(undefined);
+    setHoldClocks((before) =>
+      recordHoldClocks(before, requestRowsOf(result.value), Date.now(), true),
+    );
     publishWindow({ origin, data: result.value, filters: next, matches: true });
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
@@ -784,6 +842,9 @@ export function InboxClient({
     setOlder(data.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
+    setHoldClocks((before) =>
+      recordHoldClocks(before, requestRowsOf(data), Date.now(), true),
+    );
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -838,10 +899,17 @@ export function InboxClient({
     if (row.hold && !serverHold) continue;
     if (!serverHold && !local?.held) continue;
     if (serverHold && expiredPicks[row.id] === serverHold.deadline) continue;
+    const holdClock = Object.hasOwn(holdClocks, row.id)
+      ? holdClocks[row.id]
+      : undefined;
     const until =
       local?.held?.until ??
       (serverHold
-        ? deadlineOf(serverHold, isFocused ? focus?.receivedAt : current.readAt)
+        ? holdClock?.deadline === serverHold.deadline
+          ? holdClock.until
+          : isFocused && focus
+            ? deadlineOf(serverHold, focus.receivedAt)
+            : undefined
         : undefined);
     if (until === undefined || until <= expiredHoldAt) continue;
     const binding = (isFocused ? decisionPolicy : decisionActions(row))?.inline
@@ -1077,6 +1145,9 @@ export function InboxClient({
       return;
     }
     const current = latest.current;
+    setHoldClocks((before) =>
+      recordHoldClocks(before, requestRowsOf(result.value), Date.now()),
+    );
     publishWindow({ ...current, data: merge(current.data, result.value) });
     setState(
       result.value.cursor ||
