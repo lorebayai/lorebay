@@ -145,8 +145,8 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
   const person = personAt(org, 0);
   const owner = await signIn(org, person);
   const space = await spaceWith(owner, "Workshop handouts");
-  const agent = await connect(org, person, "Workshop coordinator");
-  await joinSpace(owner, agent, space, "Workshop coordinator");
+  const agent = await connect(org, person, "Workshop planner");
+  await joinSpace(owner, agent, space, "Workshop planner");
   const task = await startTask(agent, space, "Prepare the workshop");
   const approval = await askToPrint(agent, space, task);
   const web = org.web ?? discovery.bases.web;
