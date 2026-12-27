@@ -3223,6 +3223,7 @@ async fn join_space_renames_self_without_code_and_reports_both_names() {
 async fn start_task_and_schema_use_configured_title_length() {
     let server = Server::executable_configured(None, |config| {
         config["texts"]["title"] = json!(400);
+        config["texts"]["note"] = json!(30000);
     })
     .await;
     let (server, person, agent) = tasks::setup_on(server).await;
@@ -3267,6 +3268,18 @@ async fn start_task_and_schema_use_configured_title_length() {
     assert_eq!(
         schema["inputSchema"]["properties"]["title"]["maxLength"],
         400
+    );
+    let checkpoint = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "add_checkpoint")
+        .unwrap();
+    assert!(
+        checkpoint["description"]
+            .as_str()
+            .unwrap()
+            .contains("30000")
     );
     server.stop().await;
 }
