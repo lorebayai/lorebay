@@ -719,6 +719,80 @@ async fn cancel_task_delivers_cancellation_to_holding_session() {
 }
 
 #[tokio::test]
+async fn archive_cancellation_reaches_a_fresh_agent_session() {
+    let (server, owner, agent) = fixture().await;
+    let task = session_task(&server, &agent, "working").await;
+    post_json(
+        &server,
+        &owner,
+        &format!("{}/archive", namespace_space_path(server.space_id())),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    let ended = list_page(
+        &server,
+        &owner,
+        task_path(&task, "").trim_end_matches('/'),
+        &[],
+    )
+    .await;
+    assert_eq!(ended["state_reason"], "Team was archived");
+    let refusal = call_error(
+        &server,
+        &agent,
+        "list_tasks",
+        json!({"space_id":server.space_id(),"session_id":"fresh"}),
+    )
+    .await;
+    assert_eq!(refusal["code"], "space.archived");
+    let start = call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"session_id":"fresh"}),
+    )
+    .await;
+    let items = start["arrived"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["kind"], "cancellation");
+    assert_eq!(items[0]["task_id"], task["task_id"]);
+    assert!(
+        items[0]["words"]
+            .as_str()
+            .unwrap()
+            .ends_with("Team was archived")
+    );
+    let next = list_arrivals_mcp(&server, &agent, "another", None).await;
+    assert_eq!(next["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn archive_cancellation_requires_current_sponsor_membership() {
+    let (server, owner, _) = fixture().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob helper").await;
+    session_task(&server, &agent, "working").await;
+    let space = namespace_space_path(server.space_id());
+    for action in ["archive", "restore"] {
+        post_json(
+            &server,
+            &owner,
+            &format!("{space}/{action}"),
+            json!({"confirm":true}),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    space_member(&server, &owner, Method::DELETE, "").await;
+    let items = list_arrivals_mcp(&server, &agent, "fresh", None).await;
+    assert_eq!(items["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_counts_requests_in_unreadable_spaces() {
     let (server, owner, agent) = fixture().await;
     let bob = login(&server, "bob").await;
