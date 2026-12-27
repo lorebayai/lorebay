@@ -37,4 +37,5 @@ largest page a server allows.
 | `WEB__FORMS__TOAST` | `10s` | `1s` to `10m` | Duration for the planned 10-second toast messages, including Undo toasts and ordinary long messages. Separate inline decision windows and default 5-second toasts stay unchanged. |
 | `WEB__FORMS__BOT_CHECK_WAIT` | `15s` | `1s` to `5m` | Wait for bot-check script loading and challenge responses. |
 | `WEB__FORMS__SEEN_DELAY` | `55ms` | `1ms` to `10s` | Batching delay before sending Feed seen marks. |
+| `WEB__FORMS__DECISION_PRESS_DELAY` | `600ms` | `0ms` to `5s` | How long a decision button that has just appeared takes no pointer press, so a second press can't decide the next request. |
 | `WEB__FORMS__DIFF_CELLS` | `250000` | `1` to `10000000` | Alignment-cell budget before diff views fall back to ordered anchors. |

@@ -76,7 +76,6 @@ import {
   changeStatusCode,
   decisionStatusCode,
   isRuleChange,
-  previewApprovals,
   reviewLeftToDecide,
   proposalDecisions,
   reversalApplies,
@@ -259,14 +258,8 @@ export function FocusedReview({
       return draft === undefined ? [] : [[id, draft]];
     }),
   );
-  const preview = context.preview(
-    proposal,
-    reversalBlocked
-      ? decisions
-      : previewApprovals(proposal, decisions, ruleDrafts),
-  );
   const { markdown: links } = knowledgeLinks(
-    preview,
+    context.preview(proposal, {}),
     context.baseHref,
     undefined,
     { base, navigation },

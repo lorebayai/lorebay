@@ -40,6 +40,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const phoneViewport = { viewport: { value: "phone", isRotated: false } };
+
 const passwordCard: Record<string, RuleStepUpCardState> = {
   [sampleRuleOpenChange.id]: {
     ...initialCardState,
@@ -86,6 +88,7 @@ const revisedCard: Record<string, RuleStepUpCardState> = {
 export const OneChange: Story = {};
 
 export const OneChangePhone: Story = {
+  globals: phoneViewport,
   args: { phone: true },
 };
 
@@ -94,6 +97,7 @@ export const PasswordStep: Story = {
 };
 
 export const PasswordStepPhone: Story = {
+  globals: phoneViewport,
   args: { cards: passwordCard, phone: true },
 };
 
@@ -102,6 +106,7 @@ export const WrongPassword: Story = {
 };
 
 export const WrongPasswordPhone: Story = {
+  globals: phoneViewport,
   args: { cards: wrongPasswordCard, phone: true },
 };
 
@@ -110,6 +115,7 @@ export const Locked: Story = {
 };
 
 export const LockedPhone: Story = {
+  globals: phoneViewport,
   args: { cards: lockedCard, phone: true },
 };
 
@@ -118,6 +124,7 @@ export const SignInCannotApprove: Story = {
 };
 
 export const SignInCannotApprovePhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "cant_approve", phone: true },
 };
 
@@ -126,6 +133,7 @@ export const SignInOtherAccount: Story = {
 };
 
 export const SignInOtherAccountPhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "other_account", phone: true },
 };
 
@@ -134,6 +142,7 @@ export const SignInUnfinished: Story = {
 };
 
 export const SignInUnfinishedPhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "unfinished", phone: true },
 };
 
@@ -142,6 +151,7 @@ export const SignInTooLong: Story = {
 };
 
 export const SignInTooLongPhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "too_long", phone: true },
 };
 
@@ -150,6 +160,7 @@ export const SignInCheckRequest: Story = {
 };
 
 export const SignInCheckRequestPhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "check_request", phone: true },
 };
 
@@ -158,6 +169,7 @@ export const SignInCheckRequestExpired: Story = {
 };
 
 export const SignInCheckRequestExpiredPhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "check_request_expired", phone: true },
 };
 
@@ -166,6 +178,7 @@ export const SignInOtherAccountSent: Story = {
 };
 
 export const SignInOtherAccountSentPhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "other_account_sent", phone: true },
 };
 
@@ -174,6 +187,7 @@ export const SignInMissing: Story = {
 };
 
 export const SignInMissingPhone: Story = {
+  globals: phoneViewport,
   args: { signInNotice: "missing", phone: true },
 };
 
@@ -182,6 +196,7 @@ export const TwoChanges: Story = {
 };
 
 export const TwoChangesPhone: Story = {
+  globals: phoneViewport,
   args: { model: sampleRuleStepUp.twoChanges, phone: true },
 };
 
@@ -194,6 +209,7 @@ export const Receipt: Story = {
 };
 
 export const ReceiptPhone: Story = {
+  globals: phoneViewport,
   args: { model: sampleRuleStepUp.receipt, phone: true },
 };
 
@@ -214,6 +230,7 @@ export const NoLongerARule: Story = {
 };
 
 export const NoLongerARulePhone: Story = {
+  globals: phoneViewport,
   args: { model: sampleRuleStepUp.noLongerARule, phone: true },
 };
 
@@ -222,6 +239,7 @@ export const RefreshFailed: Story = {
 };
 
 export const RefreshFailedPhone: Story = {
+  globals: phoneViewport,
   args: {
     model: sampleRuleStepUp.twoChanges,
     refreshFailed: true,
@@ -246,5 +264,21 @@ export const CardRefreshFailed: Story = {
 };
 
 export const CardRefreshFailedPhone: Story = {
+  globals: phoneViewport,
   args: { cards: cardRefreshFailedCard, phone: true },
+};
+
+export const Blocked: Story = {
+  args: { online: false },
+};
+
+export const LongText: Story = {
+  tags: ["rtl"],
+  args: { model: sampleRuleStepUp.longText },
+};
+
+export const LongTextPhone: Story = {
+  tags: ["rtl"],
+  globals: phoneViewport,
+  args: { model: sampleRuleStepUp.longText, phone: true },
 };

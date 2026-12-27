@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{TimeDelta, Utc};
 use lorebay_http::ApiTime;
-use lorebay_messages::message;
+use lorebay_messages::{Value, message};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use super::{
     LayoutWidget, OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_lead,
     require_space_layouts,
 };
-use crate::domain::home::{MAX_WIDGETS, offers};
+use crate::domain::home::offers;
 use crate::domain::id::primary_key;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_caller_namespace, check_space,
@@ -26,7 +26,7 @@ use crate::entity::{space, space_layout as layout};
 use crate::repository::MemberRepository;
 use crate::{
     CallTarget, Caller, Hint, HomeFilters, OperationAccess, Scope, SpaceAccessError, SpaceEntry,
-    WidgetKinds, Write, WriteOperation, lock_tenant_for_write, messages, open_space,
+    SpaceLimits, WidgetKinds, Write, WriteOperation, lock_tenant_for_write, messages, open_space,
 };
 
 /// Edit layout's whole save: the widgets in order, from the revision it was opened at.
@@ -59,7 +59,8 @@ pub async fn change_space_layout(
         None => open.template(),
     };
     open.check_revision(write, caller, save.revision).await?;
-    let widgets = kept(&open.widgets()?, save.widgets)?;
+    let limits = write.state().settings().core.spaces;
+    let widgets = kept(&open.widgets()?, save.widgets, &limits)?;
     open.save(write, caller, (template, widgets)).await
 }
 
@@ -333,11 +334,17 @@ fn numbered(widgets: Vec<LayoutWidget>) -> Vec<LayoutWidget> {
 fn kept(
     saved: &[LayoutWidget],
     sent: Vec<LayoutWidget>,
+    limits: &SpaceLimits,
 ) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
-    if sent.len() > MAX_WIDGETS {
+    if sent.len() > limits.home_widgets {
+        let count = Value::Count(i64::try_from(limits.home_widgets).unwrap_or(i64::MAX));
         return Err(invalid(
             "widgets",
-            message!(messages, "core-validation-failed-layout-widgets-limit"),
+            message!(
+                messages,
+                "core-validation-failed-layout-widgets-limit",
+                count = count
+            ),
         ));
     }
     let mut saved: HashMap<Uuid, &LayoutWidget> = saved
@@ -364,7 +371,7 @@ fn kept(
             if before
                 .is_none_or(|before| before.size != widget.size || before.filters != widget.filters)
             {
-                offered(&widget)?;
+                offered(&widget, limits.home_filter_values)?;
             }
             widget.instance_id.get_or_insert_with(primary_key);
             Ok(widget)
@@ -372,7 +379,7 @@ fn kept(
         .collect()
 }
 
-fn offered(widget: &LayoutWidget) -> Result<(), SpaceLayoutError> {
+fn offered(widget: &LayoutWidget, most_values: usize) -> Result<(), SpaceLayoutError> {
     if !widget.filters.is_empty() {
         return Err(invalid(
             "filters",
@@ -380,7 +387,8 @@ fn offered(widget: &LayoutWidget) -> Result<(), SpaceLayoutError> {
         ));
     }
     let host = WidgetKinds::default();
-    offers(&host, (&widget.kind, &widget.size, true), &widget.filters).map_err(|field| {
+    let shape = (widget.kind.as_str(), widget.size.as_str(), true);
+    offers(&host, shape, (&widget.filters, most_values)).map_err(|field| {
         invalid(
             field,
             message!(messages, "core-validation-failed-layout-widget-offered"),

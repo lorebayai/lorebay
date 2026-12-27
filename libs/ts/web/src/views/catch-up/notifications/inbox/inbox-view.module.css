@@ -559,3 +559,8 @@
   font: var(--type-headline-md);
   overflow-wrap: anywhere;
 }
+
+.unsentBlock {
+  display: grid;
+  gap: var(--space-xs);
+}

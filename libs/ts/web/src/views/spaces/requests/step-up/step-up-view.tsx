@@ -10,6 +10,7 @@ import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Logo } from "@lorebay/ui/logo";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft } from "lucide-react";
@@ -54,8 +55,10 @@ import {
   Evidence,
   goalProofAccessKey,
   Provenance,
+  SheetDetails,
   TargetLink,
 } from "./evidence";
+import { SheetActions } from "./step-up-shell";
 import {
   claimedChecks,
   canDecideKnowledge,
@@ -143,28 +146,41 @@ export type DecisionCapture = ReturnType<typeof useDecisionCapture>;
 export function Frame({
   title,
   heading,
+  headingId,
   status,
-  wide,
+  back,
+  who,
+  closing,
   children,
 }: {
   title: string;
   heading?: RefObject<HTMLHeadingElement | null>;
+  headingId?: string;
   status?: string;
-  wide?: boolean;
+  back?: ReactNode;
+  /** Who asks, above the title. */
+  who?: ReactNode;
+  closing?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <FocusedPage
       fullScreen
-      appearance="decision"
-      className={css.frame}
-      width={wide ? "wide" : "standard"}
-      brand={<Logo size="lg" />}
+      appearance="sheet"
+      brand={<Logo />}
+      back={back}
+      trust={who}
       title={
-        <h1 ref={heading} tabIndex={heading ? -1 : undefined} dir="auto">
+        <h1
+          id={headingId}
+          ref={heading}
+          tabIndex={heading ? -1 : undefined}
+          dir="auto"
+        >
           {isolateValues(title)}
         </h1>
       }
+      footer={closing}
       status={status}
     >
       <div className={css.content}>{children}</div>
@@ -172,31 +188,40 @@ export function Frame({
   );
 }
 
-export function InboxLink({
+export function BackLink({
   href,
-  phone,
   onNavigate,
+  task,
 }: {
   href?: string;
-  phone?: boolean;
   onNavigate?: (href: string) => void;
+  /** A task's own pane goes back to the task, not to the Inbox. */
+  task?: { label: string; onBack: () => void };
 }) {
   const t = useTranslations();
+  const look = {
+    variant: "ghost",
+    size: "page-action",
+    className: css.back,
+    leadingIcon: ArrowLeft,
+  } as const;
+  if (task)
+    return (
+      <Button {...look} onClick={task.onBack}>
+        {task.label}
+      </Button>
+    );
   if (!href) return null;
   return (
-    <div className={css.inboxLink}>
-      <Button
-        render={<a href={href} />}
-        variant="ghost"
-        size={phone ? "touch" : "lg"}
-        leadingIcon={ArrowLeft}
-        onClick={(event) => {
-          followRouteLink(event, href, onNavigate);
-        }}
-      >
-        {t("web.requestReview.shared.backToInbox")}
-      </Button>
-    </div>
+    <Button
+      {...look}
+      render={<a href={href} />}
+      onClick={(event) => {
+        followRouteLink(event, href, onNavigate);
+      }}
+    >
+      {t("web.requestReview.shared.backToInbox")}
+    </Button>
   );
 }
 
@@ -400,7 +425,6 @@ function DecisionScreen({
   const [passed, setPassed] = useState<ReadonlySet<string>>(() => new Set());
   const decline = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const size = phone ? "touch" : "lg";
   const submitted = decisionAccepted || !!goalSubmission?.pending;
   const disabled = !canDecide || !online || submitted;
   const passes =
@@ -522,32 +546,37 @@ function DecisionScreen({
   }
 
   return (
-    <Frame title={title} heading={heading} status={receipt?.title} wide>
-      <Provenance
-        request={request}
-        showOpening={!receipt}
-        navigation={navigation}
-        showTargetKey={subject.kind !== "gate"}
-      />
+    <Frame
+      title={title}
+      heading={heading}
+      status={receipt?.title}
+      back={
+        <BackLink
+          href={inboxHref}
+          onNavigate={navigation.onNavigate}
+          task={
+            onBackToTask && {
+              label: t("web.stepUpView.stepUpView.backToTask"),
+              onBack: onBackToTask,
+            }
+          }
+        />
+      }
+      who={
+        <Provenance
+          request={request}
+          navigation={navigation}
+          showTargetKey={subject.kind !== "gate"}
+        />
+      }
+    >
       {!online && canDecide && !receipt && (
         <OfflineNotice onRetry={onRecovery}>
           {t("web.stepUpView.stepUpView.offlineDecide")}
         </OfflineNotice>
       )}
-      {request.claim && (
-        <figure className={css.claim}>
-          <figcaption>
-            {t("web.stepUpView.stepUpView.claim", {
-              name: `\u2068${request.asker.name}\u2069`,
-            })}
-          </figcaption>
-          <blockquote>
-            <q dir="auto">{isolateValues(request.claim)}</q>
-          </blockquote>
-        </figure>
-      )}
       <section
-        className={css.evidence}
+        className={css.decision}
         aria-label={t("web.stepUpView.stepUpView.decidingLabel")}
       >
         <Evidence
@@ -566,17 +595,33 @@ function DecisionScreen({
               return next;
             });
           }}
+          why={
+            request.claim && (
+              <figure className={css.claim}>
+                <figcaption>
+                  {t("web.stepUpView.stepUpView.claim", {
+                    name: `\u2068${request.asker.name}\u2069`,
+                  })}
+                </figcaption>
+                <blockquote>
+                  <q dir="auto">{isolateValues(request.claim)}</q>
+                </blockquote>
+              </figure>
+            )
+          }
+          details={
+            request.openedFrom && (
+              <p>
+                {t("web.requestReview.shared.openedFrom", {
+                  from: request.openedFrom,
+                })}
+              </p>
+            )
+          }
         />
       </section>
       {receipt ? (
-        <>
-          <Receipt receipt={receipt} />
-          <InboxLink
-            href={inboxHref}
-            phone={phone}
-            onNavigate={navigation.onNavigate}
-          />
-        </>
+        <Receipt receipt={receipt} />
       ) : !(canDecide && (mayConfirm || mayReturn || mayDecline)) ? (
         <p className={css.next}>{t("web.stepUpView.stepUpView.readOnly")}</p>
       ) : (
@@ -596,7 +641,8 @@ function DecisionScreen({
             <ResultVerdictActions
               asker={request.asker.name}
               phone={phone}
-              stacked={phone}
+              actionSize="page-action"
+              footer={SheetActions}
               focused={{
                 disabled,
                 currentTaskKey: request.target.objectKey,
@@ -625,8 +671,8 @@ function DecisionScreen({
             <ReasonForm
               form={reasonFor(t, request)}
               phone={phone}
-              stacked={phone}
-              actionSize={size}
+              actionSize="page-action"
+              footer={SheetActions}
               focused={{ disabled, focusOnOpen: editor?.focusOnOpen }}
               send={(reason, choice) => {
                 decide(
@@ -646,56 +692,48 @@ function DecisionScreen({
               }}
             />
           ) : (
-            <div className={css.actions} data-phone={phone || undefined}>
-              {mayConfirm && (
-                <Button
-                  variant="primary"
-                  size={size}
-                  disabled={disabled || outstanding > 0}
-                  onClick={() => {
-                    decide("confirm");
-                  }}
-                >
-                  {outstanding > 0
-                    ? t("web.stepUpView.stepUpView.confirmToCheck", {
-                        label: subject.confirm,
-                        count: outstanding,
-                      })
-                    : subject.confirm}
-                </Button>
+            <>
+              {mayConfirm && outstanding > 0 && (
+                <p className={css.count}>
+                  {t("web.stepUpView.stepUpView.toCheck", {
+                    count: outstanding,
+                  })}
+                </p>
               )}
-              {mayDecline && (
-                <Button
-                  ref={decline}
-                  variant="ghost"
-                  size={size}
-                  disabled={disabled}
-                  onClick={() => {
-                    setForm("decline");
-                  }}
-                >
-                  {t(
-                    subject.kind === "goal"
-                      ? "web.stepUpView.stepUpView.notYet"
-                      : "web.stepUpView.stepUpView.decline",
-                  )}
-                </Button>
-              )}
-            </div>
+              <SheetActions>
+                {mayConfirm && (
+                  <Button
+                    variant="primary"
+                    size="page-action"
+                    disabled={disabled || outstanding > 0}
+                    onClick={() => {
+                      decide("confirm");
+                    }}
+                  >
+                    {subject.confirm}
+                  </Button>
+                )}
+                {mayDecline && (
+                  <Button
+                    ref={decline}
+                    variant="secondary"
+                    size="page-action"
+                    disabled={disabled}
+                    onClick={() => {
+                      setForm("decline");
+                    }}
+                  >
+                    {t(
+                      subject.kind === "goal"
+                        ? "web.stepUpView.stepUpView.notYet"
+                        : "web.stepUpView.stepUpView.decline",
+                    )}
+                  </Button>
+                )}
+              </SheetActions>
+            </>
           )}
         </>
-      )}
-      {onBackToTask && (
-        <div className={css.inboxLink}>
-          <Button
-            variant="ghost"
-            size={size}
-            leadingIcon={ArrowLeft}
-            onClick={onBackToTask}
-          >
-            {t("web.stepUpView.stepUpView.backToTask")}
-          </Button>
-        </div>
       )}
     </Frame>
   );
@@ -820,7 +858,6 @@ function OwnAgentScreen({
 function RelayScreen({
   view,
   navigation,
-  phone,
   inboxHref,
   online,
   canDecide,
@@ -832,7 +869,6 @@ function RelayScreen({
   submitted,
 }: Pick<
   StepUpViewProps,
-  | "phone"
   | "inboxHref"
   | "online"
   | "navigation"
@@ -859,15 +895,21 @@ function RelayScreen({
       run();
     });
   }
-  const size = phone ? "touch" : "lg";
 
   useLayoutEffect(() => {
     if (acted.current) action.current?.focus();
   }, [state]);
 
   return (
-    <Frame title={question.title} wide>
-      <Provenance request={question} navigation={navigation} />
+    <Frame
+      title={question.title}
+      back={
+        state !== "taken-back" && (
+          <BackLink href={inboxHref} onNavigate={navigation.onNavigate} />
+        )
+      }
+      who={<Provenance request={question} navigation={navigation} />}
+    >
       {!online && canDecide && state !== "answered" && (
         <OfflineNotice onRetry={onRecovery}>
           {t("web.stepUpView.stepUpView.offlineAnswer")}
@@ -876,8 +918,8 @@ function RelayScreen({
       {view.state === "answered" ? (
         <Receipt receipt={view.receipt} focusWhenOpened={acted} />
       ) : (
-        <section
-          className={css.evidence}
+        <SheetBand
+          role="region"
           aria-label={t("web.stepUpView.stepUpView.answerLabel")}
         >
           {state === "relayed" ? (
@@ -902,7 +944,7 @@ function RelayScreen({
                 })}
                 <time dateTime={relay.dateTime}>{relay.time}</time>
               </p>
-              <dl className={css.facts}>
+              <dl className={css.replies}>
                 <div>
                   <dt>
                     {t("web.stepUpView.stepUpView.replyBy", {
@@ -934,13 +976,22 @@ function RelayScreen({
               )}
             </p>
           )}
-        </section>
+        </SheetBand>
       )}
+      <SheetDetails>
+        {question.openedFrom && (
+          <p>
+            {t("web.requestReview.shared.openedFrom", {
+              from: question.openedFrom,
+            })}
+          </p>
+        )}
+      </SheetDetails>
       {canDecide && state === "relayed" && (
-        <div className={css.actions} data-phone={phone || undefined}>
+        <SheetActions>
           <Button
             ref={action}
-            size={size}
+            size="page-action"
             disabled={disabled}
             onClick={() => {
               submit(() => {
@@ -950,13 +1001,13 @@ function RelayScreen({
           >
             {t("web.stepUpView.stepUpView.notMe")}
           </Button>
-        </div>
+        </SheetActions>
       )}
       {canDecide && state === "taken-back" && (
-        <div className={css.actions} data-phone={phone || undefined}>
+        <SheetActions>
           <Button
             ref={action}
-            size={size}
+            size="page-action"
             disabled={disabled}
             onClick={() => {
               submit(() => {
@@ -966,7 +1017,7 @@ function RelayScreen({
           >
             {t("web.stepUpView.stepUpView.undo")}
           </Button>
-        </div>
+        </SheetActions>
       )}
       {canDecide && state === "reopened" && (
         <OpenQuestionActions
@@ -975,7 +1026,6 @@ function RelayScreen({
             ...question.options.map(({ id, label }) => viewStateKey(id, label)),
           )}
           question={question}
-          size={size}
           disabled={disabled}
           focusOnOpen={acted}
           send={(answer) => {
@@ -991,26 +1041,17 @@ function RelayScreen({
           }}
         />
       )}
-      {state !== "taken-back" && (
-        <InboxLink
-          href={inboxHref}
-          phone={phone}
-          onNavigate={navigation.onNavigate}
-        />
-      )}
     </Frame>
   );
 }
 
 function OpenQuestionActions({
   question,
-  size,
   disabled,
   focusOnOpen,
   send,
 }: {
   question: RelayState["question"];
-  size: "lg" | "touch";
   disabled: boolean;
   focusOnOpen: RefObject<boolean>;
   send: (
@@ -1051,34 +1092,36 @@ function OpenQuestionActions({
 
   if (picked)
     return (
-      <div className={css.actions} data-phone={size === "touch" || undefined}>
-        <p>
+      <>
+        <p className={css.next}>
           {t("web.stepUpView.stepUpView.sendQuestion", {
             label: `\u2068${picked.label}\u2069`,
           })}
         </p>
-        <Button
-          ref={confirm}
-          size={size}
-          variant="primary"
-          disabled={disabled}
-          onClick={() => {
-            if (!disabled) send({ optionId: picked.id });
-          }}
-        >
-          {t("web.stepUpView.stepUpView.confirmAnswer")}
-        </Button>
-        <Button
-          size={size}
-          variant="ghost"
-          onClick={() => {
-            returningTo.current = picked.id;
-            setSelection(undefined);
-          }}
-        >
-          {t("web.stepUpView.stepUpView.back")}
-        </Button>
-      </div>
+        <SheetActions>
+          <Button
+            ref={confirm}
+            size="page-action"
+            variant="primary"
+            disabled={disabled}
+            onClick={() => {
+              if (!disabled) send({ optionId: picked.id });
+            }}
+          >
+            {t("web.stepUpView.stepUpView.confirmAnswer")}
+          </Button>
+          <Button
+            size="page-action"
+            variant="secondary"
+            onClick={() => {
+              returningTo.current = picked.id;
+              setSelection(undefined);
+            }}
+          >
+            {t("web.stepUpView.stepUpView.back")}
+          </Button>
+        </SheetActions>
+      </>
     );
 
   return (
@@ -1404,17 +1447,19 @@ export function CapturedStepUpView({
               ? "web.stepUpView.stepUpView.withdrawnTitle"
               : "web.stepUpView.stepUpView.staleTitle",
           )}
+          back={
+            <BackLink href={inboxHref} onNavigate={navigation.onNavigate} />
+          }
+          who={
+            <p className={css.who}>
+              <TargetLink
+                target={{ ...view.target, href: targetHref }}
+                navigation={navigation}
+              />
+            </p>
+          }
         >
-          <TargetLink
-            target={{ ...view.target, href: targetHref }}
-            navigation={navigation}
-          />
           <Notice tone="stale">{view.detail}</Notice>
-          <InboxLink
-            href={inboxHref}
-            phone={phone}
-            onNavigate={navigation.onNavigate}
-          />
         </Frame>
       );
     case "pending":

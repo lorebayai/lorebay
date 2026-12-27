@@ -17,6 +17,7 @@ import {
   OverlayPresence,
   type OverlayLifecycle,
 } from "../../../../shell/overlay-presence";
+import { usePressHold } from "../use-press-hold";
 import { ownAgentApprovalSettled, type OwnAgentApproval } from "./model";
 import css from "./own-agent-approval.module.css";
 
@@ -241,6 +242,7 @@ export function OwnAgentApprovalView({
   const t = useTranslations();
   const [declining, setDeclining] = useState(false);
   const decided = useRef(false);
+  const tooSoon = usePressHold(approval.id);
   const pane = useRef<HTMLElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
   const settled = ownAgentApprovalSettled(approval);
@@ -281,7 +283,8 @@ export function OwnAgentApprovalView({
                     disabled={disabled || deciding || !!approveBlocked}
                     focusableWhenDisabled={deciding}
                     aria-label={approveAccessibleName}
-                    onClick={() => {
+                    onClick={(event) => {
+                      if (tooSoon(event.detail > 0)) return;
                       decided.current = true;
                       onApprove();
                     }}

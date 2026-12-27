@@ -901,10 +901,18 @@ export function useTask(
         ]),
       ),
     );
+  const [draftScope, setDraftScope] = useState(
+    `${props.spaceId}:${props.taskId}`,
+  );
+  const currentDraftScope = `${props.spaceId}:${props.taskId}`;
+  if (draftScope !== currentDraftScope) {
+    setDraftScope(currentDraftScope);
+    setRequestDrafts({});
+  }
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
-      draft.text &&
-      draft.wasReadOnly &&
+      draft.text.trim() &&
+      (draft.kind === "answer" || draft.wasReadOnly) &&
       !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
         ? [{ id, ...draft }]
         : [],

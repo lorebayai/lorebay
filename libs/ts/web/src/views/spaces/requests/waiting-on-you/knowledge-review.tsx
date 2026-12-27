@@ -20,6 +20,7 @@ import {
   type Ref,
 } from "react";
 import type { Changes, Request, Settled } from "../request";
+import { usePressHold } from "../use-press-hold";
 import { ActionRow, type DialogPlacement } from "./action-row";
 import { ReasonForm, declineKnowledge } from "./decision-reason";
 import css from "./decision-view.module.css";
@@ -59,6 +60,7 @@ export function KnowledgeReview({
 }) {
   const t = useTranslations();
   const body = useRef<HTMLDivElement>(null);
+  const tooSoon = usePressHold(openChange);
   const startOfDiff = useRef<HTMLSpanElement>(null);
   const endOfDiff = useRef<HTMLSpanElement>(null);
   const markViewed = useEffectEvent(view);
@@ -180,7 +182,12 @@ export function KnowledgeReview({
                   ) : (
                     <div className={css.actions} data-change>
                       {accept && (
-                        <Button size="sm" onClick={accept}>
+                        <Button
+                          size="sm"
+                          onClick={(event) => {
+                            if (!tooSoon(event.detail > 0)) accept();
+                          }}
+                        >
                           {t("web.requests.knowledgeReview.approve")}
                         </Button>
                       )}
@@ -257,6 +264,10 @@ export function ChangeActions({
   const seen = changes.filter(({ id }) => viewed.includes(id)).length;
   const viewedAll = open.every(({ id }) => viewed.includes(id));
   const ready = canApprove && viewedAll && !!approveRemaining;
+  // Also from when Next change turns into Approve on the same button.
+  const tooSoon = usePressHold(
+    `${String(ready)}:${open.map(({ id }) => id).join()}`,
+  );
 
   useLayoutEffect(() => {
     if (!ready || !keyboardReview.current) return;
@@ -303,7 +314,7 @@ export function ChangeActions({
               nextChange();
               return;
             }
-            approveRemaining();
+            if (!tooSoon(pointer)) approveRemaining();
           }}
         >
           {ready

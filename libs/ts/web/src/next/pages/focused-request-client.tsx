@@ -221,6 +221,7 @@ export function FocusedRequestClient({
   const [optimisticOutcome, setOptimisticOutcome] = useState<
     OptimisticOutcome | undefined
   >();
+  const [acceptedSend, setAcceptedSend] = useState<string>();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
   const failedDecline =
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
@@ -236,6 +237,7 @@ export function FocusedRequestClient({
     if (tracked?.id !== model?.id) {
       setError(undefined);
       setErrorCode(undefined);
+      setAcceptedSend(undefined);
       setFailedWrite(undefined);
       setSettled({});
     } else if (model?.status !== "pending" && !failedDecline) {
@@ -388,11 +390,13 @@ export function FocusedRequestClient({
             });
             return;
           }
+          setAcceptedSend(currentModel.id);
           setOptimisticOutcome({ verb: "Answered", answer: intent.label });
           router.refresh();
           return;
         }
         case "text":
+          setAcceptedSend(currentModel.id);
           setOptimisticOutcome({ verb: "Answered", answer: intent.text });
           router.refresh();
           return;
@@ -673,6 +677,7 @@ export function FocusedRequestClient({
       }
       actionsSuspended={busy || Boolean(closed)}
       writesClosed={Boolean(closed)}
+      answerSent={acceptedSend === currentModel.id}
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
       error={displayedError}

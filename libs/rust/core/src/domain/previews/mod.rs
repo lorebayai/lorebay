@@ -2,7 +2,6 @@ pub(crate) use backfill::PreviewBackfillJob;
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use image_process::run_image_child;
-pub use kinds::PREVIEW_SIZE_LIMIT;
 pub use lorebay_renderer::{
     ArchiveListing, Block, BlockKind, Cut, CutUnit, EntryKind, LinesText, ListedEntry, Mark,
     MarkdownText, PreviewText, Span, TableSheet, TableText, Token,

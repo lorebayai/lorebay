@@ -3,7 +3,9 @@ use std::ops::Range;
 
 use csv_core::{ReadFieldResult, Reader};
 use futures_util::StreamExt;
-use lorebay_renderer::{Facts, PreviewText, TABLE_MAX_BYTES, TABLE_MAX_ROWS, TableSheet, table};
+use lorebay_renderer::{
+    Facts, PreviewText, RenditionKind, TABLE_MAX_BYTES, TABLE_MAX_ROWS, TableSheet, table,
+};
 use lorebay_storage::StorageError;
 use tokio::task::spawn_blocking;
 
@@ -11,18 +13,19 @@ use super::super::agent_file_stores::{read_texts_stream, scanned_text_ref};
 use super::super::file_scan::merged_hidden_spans;
 use super::dispatch::AttemptFailure;
 use super::renditions::{Rendition, pack_text};
-use crate::FileStreams;
 use crate::entity::space_agent_file_version as version;
+use crate::{FileStreams, PreviewWork};
 
 /// The `text` rendition of a CSV version: its first 200 rows as a `table`, with hidden runs cut out and counted.
 pub(super) async fn convert(
     streams: &FileStreams,
     row: &version::Model,
+    work: PreviewWork,
 ) -> Result<Rendition, AttemptFailure> {
     let (location, size, chain) = scanned_text_ref(row)?.ok_or(StorageError::Corrupt)?;
     let key = streams.keys.for_read(&chain).await?;
     let mut texts = read_texts_stream(streams, &key, (&location, size), None).await?;
-    let mut parser = CsvParser::new();
+    let mut parser = CsvParser::new(work.table_cells);
     let mut runs = Vec::new();
     let mut received = 0_u64;
     while let Some(chunk) = texts.bytes.next().await {
@@ -41,15 +44,14 @@ pub(super) async fn convert(
         return Err(StorageError::Corrupt.into());
     }
     let (text, facts) = parser.finish(&merged_hidden_spans(&runs, texts.len)?)?;
-    spawn_blocking(move || pack_text(&text, facts))
+    let bound = work.rendition_bound(RenditionKind::Text);
+    spawn_blocking(move || pack_text(&text, facts, bound))
         .await
         .map_err(|error| AttemptFailure::Failed(error.into()))?
 }
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 const FIELD_BUF_LEN: usize = 8 * 1024;
-// Four concurrent jobs at 100,000 cells each stay within the serving process's 32 MiB render budget and the 8 MB bound.
-const MAX_CELLS: u64 = 100_000;
 
 struct CsvParser {
     reader: Reader,
@@ -66,6 +68,7 @@ struct CsvParser {
     row_bytes: u64,
     shown_bytes: u64,
     shown_cells: u64,
+    max_cells: u64,
     showing_row: bool,
     row_cells: u64,
     rows_total: u64,
@@ -73,7 +76,7 @@ struct CsvParser {
 }
 
 impl CsvParser {
-    fn new() -> Self {
+    fn new(max_cells: u64) -> Self {
         let mut reader = Reader::new();
         // Mark the reader as having read before any real data, so a second BOM right after a stripped leading one is not eaten too.
         let _ = reader.read_field(&[0], &mut []);
@@ -92,6 +95,7 @@ impl CsvParser {
             row_bytes: 0,
             shown_bytes: 0,
             shown_cells: 0,
+            max_cells,
             showing_row: true,
             row_cells: 0,
             rows_total: 0,
@@ -173,7 +177,7 @@ impl CsvParser {
     ) -> Result<(), AttemptFailure> {
         if self.showing_row && !self.cell_counted {
             let total_cells = self.shown_cells.saturating_add(self.row_cells);
-            if total_cells >= MAX_CELLS {
+            if total_cells >= self.max_cells {
                 self.stop_showing();
             } else {
                 self.cell_counted = true;

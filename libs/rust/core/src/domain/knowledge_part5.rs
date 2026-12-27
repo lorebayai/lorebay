@@ -77,7 +77,7 @@ pub struct SpacePart5 {
     pub other_agent_tasks: Option<OtherAgentTasks>,
 }
 
-/// Reads part 5 (live Rules in path order and the 200-line collapsed Knowledge map) for a space.
+/// Reads part 5 (live Rules in path order and the collapsed Knowledge map) for a space.
 pub async fn read_space_knowledge_part5(
     state: &LibraryState,
     caller: &Caller,
@@ -181,10 +181,12 @@ async fn read_part5_rules_and_map(
             rule: row.rule,
         })
         .collect::<Vec<_>>();
-    Ok((rules, build_knowledge_map(&entries, MAP_LINE_LIMIT)))
+    Ok((
+        rules,
+        build_knowledge_map(&entries, settings.core.spaces.knowledge_map_lines),
+    ))
 }
 
-const MAP_LINE_LIMIT: usize = 200;
 const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a person asks you, ask that person before acting.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -467,6 +469,7 @@ mod tests {
     use std::iter::once;
 
     use super::*;
+    use crate::SpaceLimits;
 
     struct MapCase {
         name: &'static str,
@@ -603,13 +606,10 @@ mod tests {
 
     #[test]
     fn build_knowledge_map_covers_folder_collapse_and_top_level_cap_cases() {
+        let lines = SpaceLimits::default().knowledge_map_lines;
         for case in map_cases().into_iter().chain(multiline_map_cases()) {
-            let map = build_knowledge_map(&case.entries, MAP_LINE_LIMIT);
-            assert!(
-                map.text.lines().count() <= MAP_LINE_LIMIT,
-                "case: {}",
-                case.name
-            );
+            let map = build_knowledge_map(&case.entries, lines);
+            assert!(map.text.lines().count() <= lines, "case: {}", case.name);
             let expected_text = case.expected_lines.join("\n");
             assert_eq!(map.text, expected_text, "case: {}", case.name);
             assert_eq!(map.more, case.expected_more, "case: {}", case.name);

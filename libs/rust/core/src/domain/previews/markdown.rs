@@ -11,22 +11,24 @@ use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use super::dispatch::AttemptFailure;
 use super::plain_text::StoredText;
-
-// Each block takes two levels of JSON and readers stop at 128; deeper content joins the block at this depth.
-const MAX_DEPTH: usize = 32;
+use crate::PreviewWork;
 
 // The JSON a block, and a table's row or cell, takes besides its own text, counted before it is built.
 const BLOCK_COST: usize = 40;
 const CELL_COST: usize = 3;
 
-pub(super) fn blocks(text: &StoredText) -> Result<MarkdownText, AttemptFailure> {
+pub(super) fn blocks(
+    text: &StoredText,
+    work: &PreviewWork,
+) -> Result<MarkdownText, AttemptFailure> {
     let (shown, cut) = shown_text(&text.kept, (text.lines, text.bytes), Breaks::Terminator);
-    let left = usize::try_from(RenditionKind::Text.bound_limit()).unwrap_or(usize::MAX);
+    let left = usize::try_from(work.rendition_bound(RenditionKind::Text)).unwrap_or(usize::MAX);
     let runs = merged_runs(&text.runs);
     let mut builder = Builder {
         source: shown,
         runs: &runs,
         left,
+        depth: work.markdown_depth,
         ..Builder::default()
     };
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
@@ -59,6 +61,8 @@ struct Builder<'a> {
     left: usize,
     done: Vec<Block>,
     open: Vec<Open>,
+    /// The deepest nesting of blocks.
+    depth: usize,
     /// The quotes, lists and items past the depth limit, which no block stands for.
     skipped: usize,
     emphasis: usize,
@@ -224,7 +228,8 @@ impl<'a> Builder<'a> {
 
     fn nest(&mut self, block: Block) -> Result<(), AttemptFailure> {
         self.end_piece();
-        if self.open.len() >= MAX_DEPTH {
+        // Deeper content joins the block at this depth.
+        if self.open.len() >= self.depth {
             self.skipped += 1;
             return Ok(());
         }

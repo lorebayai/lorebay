@@ -1,3 +1,4 @@
+use lorebay_database::one_unless_held;
 use lorebay_types::{HashKey, Secret};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, JoinType, LockType, Query};
@@ -49,9 +50,9 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         hash_key: &HashKey,
     ) -> Result<Option<LoginRow>, DbErr> {
         let filter = match login {
-            Login::Address(address) => Expr::col((Entity, Column::EmailKey))
-                .eq(address_key(hash_key, address))
-                .and(Expr::col((Entity, Column::EmailVerifiedAt)).is_not_null()),
+            Login::Address(address) => {
+                Expr::col((Entity, Column::EmailKey)).eq(address_key(hash_key, address))
+            }
             Login::Username(username) => {
                 Expr::col((SpaceTenant::Table, SpaceTenant::Slug)).eq(username.as_str())
             }
@@ -136,6 +137,22 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .await
     }
 
+    pub async fn by_email_key(&self, key: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::EmailKey.eq(key))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn unverified_by_email(&self, email: &str) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Email.eq(email))
+            .filter(Column::EmailVerifiedAt.is_null())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_verified_email_key(&self, key: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::EmailKey.eq(key))
@@ -154,6 +171,23 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
 
     pub async fn lock_for_no_key_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         self.lock_with(id, LockType::NoKeyUpdate).await
+    }
+
+    pub async fn lock_for_no_key_update_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+
+    pub async fn lock_unless_held(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        one_unless_held(self.connection, Entity::find_by_id(id)).await
     }
 
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {

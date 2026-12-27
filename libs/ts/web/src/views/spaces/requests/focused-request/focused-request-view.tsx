@@ -50,6 +50,7 @@ export interface FocusedRequestViewProps {
   isDecisionAllowed: (verb: string) => boolean;
   actionsSuspended?: boolean;
   writesClosed?: boolean;
+  answerSent?: boolean;
   navigation: RouteNavigation;
   phone: boolean;
   offline?: boolean;
@@ -255,6 +256,7 @@ export function FocusedRequestView({
   isDecisionAllowed,
   actionsSuspended = false,
   writesClosed,
+  answerSent,
   navigation,
   phone,
   offline = false,
@@ -297,6 +299,7 @@ export function FocusedRequestView({
       isDecisionAllowed={isDecisionAllowed}
       actionsSuspended={actionsSuspended}
       writesClosed={writesClosed}
+      answerSent={answerSent}
       navigation={navigation}
       viewed={viewed}
       onView={(changes) => {

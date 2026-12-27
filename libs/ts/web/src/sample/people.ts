@@ -87,7 +87,7 @@ export const firstSpace = {
       `Please connect ${label} to Lorebay and make my first space. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, https://${agentServer}.`,
       "1. Add the connection. This step installs no program.",
       `2. When I've signed in, ask me what I want to work on and call create_space. ${keep}`,
-      "Do only these steps. If Lorebay's answer has a question for me, ask it; asking installs nothing.",
+      "These are the steps for connecting.",
     ].join("\n\n"),
 };
 
@@ -109,14 +109,15 @@ function messageTool(
       : `claude mcp add --transport http --scope user ${connection} ${quoted}`;
   const before = antigravity
     ? "This replaces any other organization in Lorebay that agy is connected to. This step installs no program. Run it in a terminal:"
-    : codex
-      ? "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:"
-      : "This adds Lorebay's address to your Claude Code settings, for all your folders, and leaves other organizations as they are. This step installs no program. Start a new chat, paste this and press Enter:";
+    : "This adds Lorebay's address to your Claude Code settings, for all your folders, and leaves other organizations as they are. This step installs no program. Start a new chat, paste this and press Enter:";
   const then = antigravity
     ? "Then start a new conversation in agy and type /mcp. Choose lorebay, then Authenticate, sign in and paste the code back into agy. Then paste the message above."
-    : codex
-      ? "Then start a new chat in Codex and paste the message above."
-      : `Type /reload-plugins, then /mcp. Choose ${connection}, then Authenticate, and sign in. Then paste the message above.`;
+    : `Type /reload-plugins, then /mcp. Choose ${connection}, then Authenticate, and sign in. Then paste the message above.`;
+  const codexByHand = [
+    "This replaces any other organization in Lorebay that Codex is connected to. Open Settings in the Codex desktop app or the gear menu in the IDE extension, then select MCP servers. Select Add server, name it `lorebay`, choose Streamable HTTP and paste this address.",
+    `\`\`\`url\n${address}\n\`\`\``,
+    "Save and select Restart (Restart extension in the IDE). Select Authenticate and sign in when your browser opens. Then start a new chat in Codex and paste the message above.",
+  ].join("\n");
   return {
     id,
     label,
@@ -125,9 +126,11 @@ function messageTool(
       `Please connect ${label} to Lorebay and join my space "${crew.id}". Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${origin}.`,
       `1. Add the connection. This step installs no program.\n${add}`,
       `2. When I've signed in, call join_space with code ${codes.crew}.`,
-      "Do only these steps. If Lorebay's answer has a question for me, ask it; asking installs nothing. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop.",
+      "These are the steps for connecting. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop.",
     ].join("\n\n"),
-    byHand: `${before}\n\`\`\`bash\n${codex || antigravity ? "" : "! "}${add}\n\`\`\`\n${then}`,
+    byHand: codex
+      ? codexByHand
+      : `${before}\n\`\`\`bash\n${antigravity ? "" : "! "}${add}\n\`\`\`\n${then}`,
   };
 }
 

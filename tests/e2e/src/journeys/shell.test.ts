@@ -113,6 +113,8 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         "Agents",
       ],
     ] as const;
+    // A personal address is completed with the namespace this browser drew last.
+    const completed = (address: string) => `${address}?namespace=${org.slug}`;
     for (const [path, surface, permission, servedHeading] of rows) {
       const released = discovery.surfaces.includes(surface);
       const languageOffered =
@@ -122,7 +124,9 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       }
       const address = discovery.bases.web + path;
       await signedIn.goto(address);
-      await expect(signedIn).toHaveURL(address);
+      await expect(signedIn).toHaveURL(
+        path.startsWith("/settings") ? completed(address) : address,
+      );
       await expect(signedIn.getByRole("main")).toHaveCount(1);
       if (released && permission && !permissions?.has(permission))
         await expectGenericPage(signedIn);
@@ -169,9 +173,9 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       const settings = `${discovery.bases.web}/settings`;
       await signedIn.goto(address);
       if (discovery.surfaces.includes("profile"))
-        await expect(signedIn).toHaveURL(settings);
+        await expect(signedIn).toHaveURL(completed(settings));
       else {
-        await expect(signedIn).toHaveURL(address);
+        await expect(signedIn).toHaveURL(completed(address));
         await expectLinkNotice(signedIn);
       }
     }

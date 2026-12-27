@@ -112,7 +112,7 @@ async fn tab_page_follows_its_browser_hints() {
 async fn tab_page_renews_as_often_as_configured() {
     let server = Server::configured(|settings| {
         settings["previews"]["grant_key"] = json!(KEY_1);
-        settings["previews"]["tab_renewed_every"] = json!("10s");
+        settings["files"]["advanced"]["preview_link"]["renewed_every"] = json!("10s");
         settings["bases"]["previews"] = json!(PREVIEW_BASE);
     })
     .await;
