@@ -1,3 +1,4 @@
+import { EnlargedText } from "@lorebay/ui/story-data";
 import { expect, userEvent, waitFor } from "storybook/test";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
@@ -30,9 +31,21 @@ export const Default: Story = {
 };
 
 export const DefaultPhone: Story = {
+  tags: ["rtl"],
   name: "Tasks list on a phone",
   args: { state: "default", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LargeTextPhone: Story = {
+  name: "Large text on a phone",
+  args: { state: "default", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: (args) => (
+    <EnlargedText>
+      <TasksListStory {...args} />
+    </EnlargedText>
+  ),
 };
 
 export const Unopened: Story = {

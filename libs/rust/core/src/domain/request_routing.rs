@@ -239,6 +239,7 @@ pub(crate) async fn pass_ineligible_requests(
     // read there.
     take_back_lost_holds(write, &mut pending, person, (&rosters, &rule_requests)).await?;
     let approvals = join_approvals(write.transaction(), pending.iter()).await?;
+    let goal_owners = proposal_goal_owners(write.transaction(), &pending).await?;
     let mut holds = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
@@ -256,12 +257,13 @@ pub(crate) async fn pass_ineligible_requests(
         if row.status != "pending" || !(waiting.contains(&row.id) || row.waits_on == Some(person)) {
             continue;
         }
+        let goal_owner = row.goal_id.and_then(|id| goal_owners.get(&id)).copied();
         let Some((from, to, waiter)) = next_waiter(
             write,
             &row,
             roster,
             (person, removing_lead),
-            (rule_change, approvals.get(&row.id)),
+            (rule_change, approvals.get(&row.id), goal_owner),
         )
         .await?
         else {
@@ -357,7 +359,7 @@ pub(super) async fn pass_rule_requests(
             row,
             &roster,
             (person, None),
-            (true, approvals.get(&row.id)),
+            (true, approvals.get(&row.id), None),
         )
         .await?
         else {
@@ -448,7 +450,9 @@ fn handoff_record(
             ("after".to_owned(), json!({"waits_on": waiter})),
             ("cause".to_owned(), json!(cause)),
         ]
-        .into(),
+        .into_iter()
+        .chain(row.goal_id.map(|id| ("goal_id".into(), json!(id))))
+        .collect(),
     )
 }
 
@@ -457,7 +461,11 @@ async fn next_waiter(
     row: &space_person_request::Model,
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
-    (rule_change, approvals): (bool, Option<&Vec<space_agent_approval::Model>>),
+    (rule_change, approvals, goal_owner): (
+        bool,
+        Option<&Vec<space_agent_approval::Model>>,
+        Option<Uuid>,
+    ),
 ) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>, Option<Uuid>)>> {
     if row.kind == "agent_join" {
         return Ok(super::agent_approval_departure::pass_join_lead(
@@ -470,8 +478,13 @@ async fn next_waiter(
         .await?
         .map(|(owner, waiter)| (Some(person), owner, waiter)));
     }
-    let Some(successor) = planned_pass(row, roster, (person, removing_lead), &[], rule_change)
-    else {
+    let Some(successor) = planned_pass(
+        row,
+        roster,
+        (person, removing_lead),
+        &[],
+        (rule_change, goal_owner),
+    ) else {
         return Ok(None);
     };
     Ok(Some((row.waits_on, successor, successor)))
@@ -504,7 +517,7 @@ fn planned_pass(
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
     approvals: &[space_agent_approval::Model],
-    rule_change: bool,
+    (rule_change, goal_recipient): (bool, Option<Uuid>),
 ) -> Option<Option<Uuid>> {
     if row.kind == "agent_join" {
         return super::agent_approval_departure::plan_join_lead_pass(approvals, person, roster)
@@ -518,6 +531,12 @@ fn planned_pass(
         || eligible(row, roster, rule_change)
     {
         return None;
+    }
+    if row.kind == "goal_proposal" {
+        return Some(goal_recipient.or_else(|| {
+            row.space_id
+                .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
+        }));
     }
     if let Some(preferred) = removing_lead {
         let mut candidate = row.clone();
@@ -549,7 +568,11 @@ pub(crate) async fn preview_passing_requests(
     tenant: &str,
     space: Uuid,
     departing: (Uuid, Option<Uuid>),
-    (withdrawn, change): (&BTreeSet<Uuid>, PlannedRoster<'_>),
+    (withdrawn, change, goals): (
+        &BTreeSet<Uuid>,
+        PlannedRoster<'_>,
+        &[crate::PassingGoalPreview],
+    ),
 ) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
     let transaction = write.transaction();
     let departed = (departing.0, withdrawn, now);
@@ -563,7 +586,16 @@ pub(crate) async fn preview_passing_requests(
         .active_in_space(tenant, &space.to_string())
         .await?;
     apply_planned_roster(&mut roster, departing.0, change);
-    let routing = PreviewRouting::read(transaction, &pending).await?;
+    let mut routing = PreviewRouting::read(transaction, &pending).await?;
+    routing.goal_recipients = goals
+        .iter()
+        .map(|goal| {
+            Ok((
+                require_stored_id(&goal.goal_id)?,
+                require_stored_id(&goal.recipient.id)?,
+            ))
+        })
+        .collect::<Result<_, sea_orm::DbErr>>()?;
     let mut counts = SpacePassingCounts::default();
     for row in &pending {
         if let Some(pass) = routing.plan(row, &roster, departing) {
@@ -590,6 +622,7 @@ impl SpacePassingCounts {
 }
 
 struct PreviewRouting {
+    goal_recipients: BTreeMap<Uuid, Uuid>,
     approvals: BTreeMap<Uuid, Vec<space_agent_approval::Model>>,
     rule_requests: HashSet<Uuid>,
 }
@@ -600,6 +633,7 @@ impl PreviewRouting {
         pending: &[space_person_request::Model],
     ) -> anyhow::Result<Self> {
         Ok(Self {
+            goal_recipients: BTreeMap::new(),
             approvals: join_approvals(transaction, pending.iter()).await?,
             rule_requests: pending_rule_requests(transaction, pending).await?,
         })
@@ -616,7 +650,11 @@ impl PreviewRouting {
             roster,
             departing,
             self.approvals.get(&row.id).map_or(&[], Vec::as_slice),
-            self.rule_requests.contains(&row.id),
+            (
+                self.rule_requests.contains(&row.id),
+                row.goal_id
+                    .and_then(|id| self.goal_recipients.get(&id).copied()),
+            ),
         )?;
         // An offer that would pass back to its maker is withdrawn instead of handed over.
         if row.take_option_id.is_some() && pass == Some(row.requested_by) {
@@ -969,8 +1007,27 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement" | "approval" | "question"
+                            "achievement" | "goal_proposal" | "approval" | "question"
                         ) || request.reverses_decision.is_some()
                             || member.account_id != request.requested_by)))
         })
+}
+
+async fn proposal_goal_owners(
+    tx: &DatabaseTransaction,
+    pending: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, Uuid>, DbErr> {
+    let ids: Vec<_> = pending
+        .iter()
+        .filter(|r| r.kind == "goal_proposal")
+        .filter_map(|r| r.goal_id)
+        .collect();
+    Ok(GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|goal| (goal.id, goal.owner_person_id))
+        .collect())
 }

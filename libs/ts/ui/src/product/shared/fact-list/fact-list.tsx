@@ -26,7 +26,8 @@ export interface FactListProps {
     | "detail"
     | "record"
     | "participant"
-    | "credential";
+    | "credential"
+    | "sheet";
   valueStyle?: "plain";
   className?: string;
 }

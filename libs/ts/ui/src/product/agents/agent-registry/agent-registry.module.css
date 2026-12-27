@@ -184,6 +184,33 @@
   gap: var(--space-sm);
 }
 
+.rowLayout[data-compact] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: var(--space-3xs) var(--space-sm);
+  align-items: start;
+}
+
+.rowLayout[data-compact] .mark {
+  grid-area: 1 / 1 / span 2;
+}
+
+.rowLayout[data-compact] .primary {
+  grid-area: 1 / 2;
+  overflow-wrap: anywhere;
+}
+
+.rowLayout[data-compact] .state {
+  display: block;
+  grid-area: 2 / 2;
+}
+
+.rowLayout[data-compact] .status {
+  grid-row: auto;
+  grid-column: auto;
+}
+
 .rowLayout > svg {
   flex: none;
   color: var(--color-on-surface-muted);
@@ -294,7 +321,7 @@
     display: none;
   }
 
-  .rowLayout:not([data-view="history"]) {
+  .rowLayout:not([data-view="history"]):not([data-compact]) {
     grid-template: auto 1fr auto / auto minmax(0, 1fr) minmax(0, 1fr);
   }
 
@@ -328,7 +355,7 @@
 }
 
 @container settings-page (width < 30rem) {
-  .rowLayout:not([data-view="history"]) {
+  .rowLayout:not([data-view="history"]):not([data-compact]) {
     grid-template: none / auto minmax(0, 1fr);
   }
 

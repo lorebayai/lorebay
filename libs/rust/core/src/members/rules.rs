@@ -2363,6 +2363,7 @@ pub(super) async fn removal_preview_with_targets(
                 },
                 AgentMembershipEffect::Remove => PlannedRoster::Departs,
             },
+            &goals,
         ),
     )
     .await?;

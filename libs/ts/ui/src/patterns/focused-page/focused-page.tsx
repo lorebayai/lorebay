@@ -17,7 +17,9 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   title: ReactNode;
   description?: ReactNode;
   fullScreen?: boolean;
-  appearance?: "default" | "decision" | "record" | "outcome";
+  appearance?: "default" | "decision" | "record" | "outcome" | "sheet";
+  /** The way back, at the start of the line above a sheet; `brand` ends that line. */
+  back?: ReactNode;
   width?: "standard" | "wide";
   variant?: "centered" | "leading";
   titleSize?: "headline" | "section";
@@ -39,6 +41,7 @@ export function FocusedPage({
   description,
   fullScreen = false,
   appearance = "default",
+  back,
   width = "standard",
   variant = "centered",
   titleSize = variant === "leading" ? "section" : "headline",
@@ -52,6 +55,7 @@ export function FocusedPage({
   ...props
 }: FocusedPageProps) {
   const decision = appearance === "decision";
+  const sheet = appearance === "sheet";
   return renderElement(
     "main",
     mergeProps(
@@ -64,7 +68,14 @@ export function FocusedPage({
         "data-appearance": appearance === "default" ? undefined : appearance,
         children: (
           <div className={styles.layout}>
-            {!decision && <div className={styles.brand}>{brand}</div>}
+            {sheet ? (
+              <div className={styles.head}>
+                {back}
+                <div className={styles.headBrand}>{brand}</div>
+              </div>
+            ) : (
+              !decision && <div className={styles.brand}>{brand}</div>
+            )}
             <div className={styles.center}>
               <Tray className={styles.tray}>
                 <Card className={styles.card}>

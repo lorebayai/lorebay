@@ -11,7 +11,9 @@ use super::confirmation::{self, Touched};
 use super::health;
 use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
 use super::read::render;
-use super::words::{goal_achieved_reason, goal_dropped_reason, queue_goal_task_notices};
+use super::words::{
+    goal_achieved_reason, goal_dropped_reason, goal_returned_reason, queue_goal_task_notices,
+};
 use super::{GoalDrop, GoalError, GoalWrite};
 use crate::StoredReason;
 use crate::domain::key::{KeyKind, format_key};
@@ -40,6 +42,7 @@ pub(super) enum Ending {
     Achieved,
     /// Dropped for its owner's one-line reason.
     Dropped(String),
+    ReturnedToProposed,
 }
 
 impl Ending {
@@ -47,6 +50,7 @@ impl Ending {
         match self {
             Self::Achieved => "achieved",
             Self::Dropped(_) => "dropped",
+            Self::ReturnedToProposed => "proposed",
         }
     }
 
@@ -54,6 +58,7 @@ impl Ending {
         match self {
             Self::Achieved => WriteOperation::ConfirmGoal,
             Self::Dropped(_) => WriteOperation::DropGoal,
+            Self::ReturnedToProposed => WriteOperation::NotMeRequest,
         }
     }
 
@@ -62,12 +67,13 @@ impl Ending {
         match self {
             Self::Achieved => "goal_achieved",
             Self::Dropped(_) => "goal_dropped",
+            Self::ReturnedToProposed => "goal_returned",
         }
     }
 
     fn drop_reason(&self) -> Option<String> {
         match self {
-            Self::Achieved => None,
+            Self::Achieved | Self::ReturnedToProposed => None,
             Self::Dropped(reason) => Some(reason.clone()),
         }
     }
@@ -181,16 +187,18 @@ pub(super) async fn end_goal(
     let pursuer = pursuer_name(write, caller, row.id).await?;
     let now = health::now(write)?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
-    let metadata = match ending {
-        Ending::Dropped(_) => [("recipients".into(), json!([row.owner_person_id]))].into(),
-        Ending::Achieved => BTreeMap::new(),
-    };
-    write.record_metadata(
-        ending.operation(),
-        &caller.tenant_id,
-        vec![object_refs("goal", row.id, Some(row.space_id))],
-        metadata,
-    );
+    if !matches!(ending, Ending::ReturnedToProposed) {
+        let metadata = match ending {
+            Ending::Dropped(_) => [("recipients".into(), json!([row.owner_person_id]))].into(),
+            Ending::Achieved | Ending::ReturnedToProposed => BTreeMap::new(),
+        };
+        write.record_metadata(
+            ending.operation(),
+            &caller.tenant_id,
+            vec![object_refs("goal", row.id, Some(row.space_id))],
+            metadata,
+        );
+    }
     let reason = ending_reason(write, caller, row, &ending).await?;
     if let Some((_, pursuit)) = &pursuer {
         let groups = BTreeMap::from([(&reason, vec![pursuit])]);
@@ -211,8 +219,10 @@ async fn update_ended_goal(
 ) -> Result<space_goal::Model, GoalError> {
     let mut active = row.clone().into_active_model();
     active.state = Set(ending.state().into());
-    active.finished_at = Set(Some(now.fixed_offset()));
-    active.finished_by_person_id = Set(Some(require_stored_id(caller.person_id())?));
+    active.finished_at =
+        Set((!matches!(ending, Ending::ReturnedToProposed)).then_some(now.fixed_offset()));
+    active.finished_by_person_id = Set((!matches!(ending, Ending::ReturnedToProposed))
+        .then_some(require_stored_id(caller.person_id())?));
     active.drop_reason = Set(ending.drop_reason());
     active.revision = Set(row.revision + 1);
     active.updated_at = Set(now.fixed_offset());
@@ -239,6 +249,9 @@ async fn ending_reason(
     goal: &space_goal::Model,
     ending: &Ending,
 ) -> Result<StoredReason, GoalError> {
+    if matches!(ending, Ending::ReturnedToProposed) {
+        return Ok(goal_returned_reason(&goal_key(goal)));
+    }
     if matches!(ending, Ending::Achieved) {
         return Ok(goal_achieved_reason(&goal_key(goal)));
     }

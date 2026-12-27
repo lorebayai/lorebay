@@ -546,14 +546,26 @@ export function FeedView(props: FeedViewProps) {
     returnFocus: opener,
     footer,
   };
+  // A filter with no match keeps the normal layout; a notice of arrivals ends the empty one.
+  const emptyPage =
+    (props.listState === "empty" || props.listState === "caught-up") &&
+    !hasCards &&
+    !props.overflow &&
+    !related?.length &&
+    !props.more &&
+    !pending &&
+    !selected;
   return (
-    <div className={css.page}>
+    <div
+      className={css.page}
+      data-page-column={emptyPage ? "reading" : undefined}
+      data-empty={emptyPage || undefined}
+    >
       <PageHeader
         className={css.header}
         title={feedTitle(t)}
         actions={
-          props.phone &&
-          markAll && (
+          props.phone && markAll ? (
             <Button
               variant="ghost"
               size="page-action"
@@ -562,7 +574,7 @@ export function FeedView(props: FeedViewProps) {
             >
               {t("web.catchUp.feed.markAllSeen")}
             </Button>
-          )
+          ) : undefined
         }
       />
       {props.spaceBanner}
@@ -612,9 +624,9 @@ export function FeedView(props: FeedViewProps) {
             {muted.label}
           </Button>
         )}
-        {(arrivals || (!props.phone && markAll)) && (
+        {((arrivals && !emptyPage) || (!props.phone && markAll)) && (
           <div className={css.readingActions}>
-            {arrivals && (
+            {arrivals && !emptyPage && (
               <div className={css.arrivalSlot}>
                 {pending && (
                   <Button

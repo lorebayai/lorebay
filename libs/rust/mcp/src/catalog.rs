@@ -29,6 +29,7 @@ pub(crate) enum ToolName {
     AddRound,
     AddSpendReport,
     AnswerRequest,
+    ApproveGoal,
     ApproveKnowledge,
     AskApproval,
     AskQuestion,
@@ -38,6 +39,7 @@ pub(crate) enum ToolName {
     ClaimTask,
     ConfirmGoal,
     CreateTask,
+    DeclineGoal,
     DeclineKnowledge,
     DeclineRequest,
     DeclineTask,
@@ -71,6 +73,7 @@ pub(crate) enum ToolName {
     NotMeRequest,
     NotYetGoal,
     OfferTask,
+    ProposeGoal,
     ProposeKnowledge,
     ProposePersonalContext,
     PursueGoal,
@@ -107,6 +110,9 @@ impl ToolName {
             Self::CancelTask => "cancel_task",
             Self::ChangeTask => "change_task",
             Self::ClaimTask => "claim_task",
+            Self::ApproveGoal => "approve_goal",
+            Self::DeclineGoal => "decline_goal",
+            Self::ProposeGoal => "propose_goal",
             Self::ConfirmGoal => "confirm_goal",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
@@ -191,6 +197,8 @@ pub(crate) fn tool_target(
         ToolName::AddFinding
         | ToolName::AddRound
         | ToolName::AddSpendReport
+        | ToolName::ApproveGoal
+        | ToolName::DeclineGoal
         | ToolName::ConfirmGoal
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
@@ -223,6 +231,7 @@ pub(crate) fn tool_target(
         | ToolName::ListTasks
         | ToolName::ProposePersonalContext
         | ToolName::SetPersonalContext
+        | ToolName::ProposeGoal
         | ToolName::StartTask => arg("space_id").map(OwnedCallTarget::Space),
         ToolName::GetKnowledge => arg("entry_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))

@@ -16,15 +16,19 @@ name also show their usernames.
 
 On a phone, the Tasks title takes its own row. When view choices are
 available, they fill the next row in equal segments. The selected choice is
-raised.
+raised. Each openable row shows its title, one line naming the agent and
+reason, and state with its age, with no leading agent tile. Folded result
+rows drop the tile and checked count; both are on the task page.
 
 Stories in Storybook
 
 - Tasks list
 - Every group
 - Tasks list on a phone
+- Large text on a phone
 - Read-only space
 - Worst case
+- Worst case on a phone
 - Live now Tasks panel
 - Live now Tasks panel on a phone
 

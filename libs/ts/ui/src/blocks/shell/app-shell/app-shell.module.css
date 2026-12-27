@@ -708,6 +708,52 @@ a:is(.area, .tab, .section) {
   .phoneHeader {
     display: none;
   }
+
+  .workspace:has([data-page-column]:not(aside *)) > header:has(.search:empty) {
+    column-gap: 0;
+    padding-left: var(--shell-inset-left);
+    padding-right: var(--shell-inset-right);
+  }
+
+  /* The pinned pane shares the row only above 860px of page; the path then moves over with the column. */
+  .workspace:has([data-variant="push"][data-pinned][data-open]):has(
+      [data-page-column]:not(aside *)
+    )
+    > header:has(.search:empty) {
+    padding-inline-end: calc(
+      var(--space-gutter) +
+        clamp(
+          0px,
+          (100% - 884px) * 9999,
+          var(--side-panel-pinned-width) + var(--space-border)
+        )
+    );
+  }
+
+  .workspace:has([data-page-column]:not(aside *))
+    > header:has(.search:empty)
+    .topStart {
+    display: grid;
+    grid-template-columns:
+      minmax(max-content, 1fr) minmax(0, var(--page-column))
+      minmax(0, 1fr);
+    column-gap: 0;
+  }
+
+  .workspace:has([data-page-column]:not(aside *))
+    > header:has(.search:empty)
+    .topStart
+    > :not(.breadcrumb) {
+    grid-column: 1;
+    justify-self: end;
+    margin-inline-end: var(--space-2xs);
+  }
+
+  .workspace:has([data-page-column]:not(aside *))
+    > header:has(.search:empty)
+    .breadcrumb {
+    grid-column: 2;
+  }
 }
 
 @container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {

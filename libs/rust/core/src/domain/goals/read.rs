@@ -341,39 +341,39 @@ async fn goal_work_counts(
 }
 
 pub(super) async fn render(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    context @ (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     row: space_goal::Model,
     space: &AuthorizedSpace,
     version: Option<i64>,
 ) -> Result<Goal, GoalError> {
     let terms = terms_at(tx, row.id, version.unwrap_or(row.terms_version)).await?;
-    let (checks, identities, board, mut names) =
-        goal_board((tx, state, caller), (&row, space, &terms)).await?;
+    let (checks, identities, board, mut names) = goal_board(context, (&row, space, &terms)).await?;
     let answers = confirmation::answers(tx, &caller.tenant_id, &[row.id], &mut names).await?;
     let reader = (&names, caller.person_id());
-    let (confirmation, waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
+    let owner = words::person(&names, row.owner_person_id)?;
+    let (confirmation, mut waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
+    let proposed = proposal_view((tx, state, caller), &row, owner.clone(), &mut waiting).await?;
     let finished = words::finished(&row, &names)?;
     let title = terms.title.clone();
     let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
-    let spend = super::spend_words::read(
-        (tx, state, caller),
-        &row,
-        &terms,
-        (&names, pursuer.as_ref()),
-    )
-    .await?;
-    let health =
+    let spend = super::spend_words::read(context, &row, &terms, (&names, pursuer.as_ref())).await?;
+    let mut health =
         render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
+    if let Some(proposed) = &proposed {
+        health.reason = proposed.reason();
+    }
     let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
-    let terms = words::terms(&terms, checks, &names)?;
+    let relayed = terms_relayer((tx, state, caller), &row, &terms).await?;
+    let mut terms = words::terms(&terms, checks, &names)?;
+    terms.made.relayed = relayed;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
     Ok(Goal {
         id: row.id,
         key: format_key(KeyKind::Goal, row.number),
-        short_link: short_link_address(&state.settings().web_base, LinkKind::Goal, &row.link_token),
+        short_link: goal_link(state, &row),
         space: GoalSpace {
             id: row.space_id,
             slug: space.slug.clone(),
@@ -381,7 +381,7 @@ pub(super) async fn render(
         title,
         state: enum_value(&row.state)?,
         kind: enum_value(&row.kind)?,
-        owner: words::person(&names, row.owner_person_id)?,
+        owner,
         checks_passed: checks_passed(passed.count(), terms.checks.len()),
         spend,
         terms,
@@ -393,6 +393,7 @@ pub(super) async fn render(
         verifiers,
         next_update_due: None,
         waiting,
+        proposed,
         changes_waiting: None,
         confirmation,
         finished,
@@ -711,8 +712,9 @@ async fn owner_filter(
 
 fn states(query: &GoalQuery) -> Vec<&str> {
     let allowed = match query.view.as_deref() {
-        Some("active") => vec!["active", "proposed"],
+        Some("active") => vec!["active"],
         Some("finished") => vec!["achieved", "dropped"],
+        _ if query.state.as_deref() == Some("declined") => vec!["declined"],
         _ => vec!["active", "proposed", "achieved", "dropped"],
     };
     match query.state.as_deref() {
@@ -753,27 +755,31 @@ pub(in crate::domain) async fn summaries(
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
+    let proposals = super::proposal::views((tx, state, caller), &rows).await?;
     let mut spends =
         super::spend_words::reads((tx, state, caller), &rows, &terms, (&names, &pursuers)).await?;
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
-    let web_base = &state.settings().web_base;
     rows.into_iter()
         .map(|row| {
             let terms = terms
                 .get(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
             let pursuer = pursuers.remove(&row.id);
+            let goal_checks = checks.iter().filter(|check| check.goal_id == row.id);
             let spend = spends
                 .remove(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing goal spend"))?;
             let reader = (&names, caller.person_id());
             let (confirmation, _) = confirmation::view(&row, answers.get(&row.id), reader)?;
             let finished = words::finished(&row, &names)?;
-            let instead = said_instead(&confirmation, finished.as_ref(), &row.state);
+            let instead = proposals
+                .get(&row.id)
+                .map(GoalProposed::reason)
+                .or_else(|| said_instead(&confirmation, finished.as_ref(), &row.state));
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
-                short_link: short_link_address(web_base, LinkKind::Goal, &row.link_token),
+                short_link: goal_link(state, &row),
                 space: summary_space(&row, &slugs)?,
                 title: row.title.clone(),
                 state: enum_value(&row.state)?,
@@ -788,10 +794,7 @@ pub(in crate::domain) async fn summaries(
                 )?,
                 checks_passed: checks_passed(
                     passed.get(&row.id).copied().unwrap_or(0),
-                    checks
-                        .iter()
-                        .filter(|check| check.goal_id == row.id)
-                        .count(),
+                    goal_checks.count(),
                 ),
                 spend,
                 pursuer,
@@ -976,4 +979,64 @@ fn summary_space(
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Missing goal space slug"))?,
     })
+}
+
+async fn terms_relayer(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+    terms: &space_goal_terms::Model,
+) -> Result<Option<GoalRelayed>, GoalError> {
+    let Some(id) = terms.decision_id else {
+        return Ok(None);
+    };
+    let Some(relay) = crate::repository::RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&[id])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    if relay.voided_at.is_some() {
+        return Ok(None);
+    }
+    let mut agents = super::pursuit::named_agents(
+        (tx, state),
+        &caller.tenant_id,
+        &[goal.space_id],
+        &[relay.agent_id],
+        None,
+    )
+    .await?;
+    let by = agents.remove(&relay.agent_id).ok_or(GoalError::NotFound)?;
+    Ok(Some(GoalRelayed {
+        by,
+        reply: relay.quote,
+    }))
+}
+
+async fn proposal_view(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+    owner: PersonRef,
+    waiting: &mut Vec<GoalWaiting>,
+) -> Result<Option<GoalProposed>, GoalError> {
+    let requests = super::proposal::requests(tx, &[goal.id]).await?;
+    waiting.extend(
+        requests
+            .iter()
+            .filter(|r| r.status == "pending")
+            .map(|r| super::proposal::waiting(r, owner.clone())),
+    );
+    Ok(
+        super::proposal::views_for_requests((tx, state, caller), from_ref(goal), &requests)
+            .await?
+            .remove(&goal.id),
+    )
+}
+
+fn goal_link(state: &LibraryState, goal: &space_goal::Model) -> String {
+    short_link_address(&state.settings().web_base, LinkKind::Goal, &goal.link_token)
 }

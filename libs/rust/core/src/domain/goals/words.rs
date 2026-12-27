@@ -147,7 +147,7 @@ pub(super) fn health(
         )
     };
     Ok(GoalHealth {
-        health: row.health.as_deref().map(enum_value).transpose()?,
+        health: health_value(row)?,
         reason,
         stated: None,
         fired: rules
@@ -187,6 +187,13 @@ pub(super) fn finished(
         }
         _ => Ok(None),
     }
+}
+
+fn health_value(row: &goal::Model) -> Result<Option<GoalHealthValue>, GoalError> {
+    if row.state == "proposed" {
+        return Ok(Some(GoalHealthValue::Proposed));
+    }
+    row.health.as_deref().map(enum_value).transpose()
 }
 
 fn dropped(row: &goal::Model) -> String {
@@ -415,6 +422,17 @@ pub(in crate::domain) fn goal_achieved_reason(goal_key: &str) -> StoredReason {
     )
 }
 
+pub(in crate::domain) fn goal_returned_reason(goal_key: &str) -> StoredReason {
+    StoredReason::coded(
+        "work_end.goal_returned_to_proposed",
+        message!(
+            messages,
+            "work-end-goal-returned-to-proposed",
+            goal = MessageValue::Text(goal_key.to_owned())
+        ),
+    )
+}
+
 pub(in crate::domain) fn plan_dropped_reason(agent: String) -> StoredReason {
     StoredReason::coded(
         "work_end.dropped_from_plan",
@@ -475,7 +493,9 @@ pub(super) fn api_time(time: DateTimeWithTimeZone) -> ApiTime {
 }
 
 fn ended_notice(goal: &goal::Model) -> &'static str {
-    if goal.state == "achieved" {
+    if goal.state == "proposed" {
+        "goal_returned"
+    } else if goal.state == "achieved" {
         "goal_achieved"
     } else {
         "goal_dropped"

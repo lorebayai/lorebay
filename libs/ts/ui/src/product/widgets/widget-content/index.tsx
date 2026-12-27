@@ -26,6 +26,7 @@ export type HomeSpace = {
 export type HomeAgent = {
   id: string;
   name: string;
+  href?: string;
   space: string;
   /** Every space the agent works in, for filters; `space` is the one its row shows. */
   spaceIds?: readonly string[];
@@ -61,6 +62,7 @@ export type HomeGoal = {
 
 export type HomeContributor = {
   name: string;
+  href?: string;
   initial?: string;
   harness?: HomeAgent["harness"];
   tint?: HomeAgent["tint"];

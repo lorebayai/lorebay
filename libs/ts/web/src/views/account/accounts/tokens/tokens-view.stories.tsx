@@ -60,6 +60,17 @@ export const NoneYetPhone: Story = {
   name: "None yet on a phone",
 };
 
+export const NothingYet: Story = {
+  ...story("nothing-yet"),
+  name: "Nothing yet",
+  tags: ["rtl"],
+};
+export const NothingYetPhone: Story = {
+  ...story("nothing-yet", true),
+  name: "Nothing yet on a phone",
+  tags: ["rtl"],
+};
+
 export const NewToken: Story = { ...story("new-token"), name: "New token" };
 export const NewTokenPhone: Story = {
   ...story("new-token", true),

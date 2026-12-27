@@ -215,19 +215,8 @@ pub(super) async fn require_state(
     }
     let key = goal_key(row);
     let detail = if row.state == "proposed" {
-        let owner = PersonRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .by_id(&row.tenant_id.to_string(), &row.owner_person_id.to_string())
+        super::proposal::proposed_refusal((write.transaction(), write.state().settings()), row)
             .await?
-            .ok_or(GoalError::NotFound)?
-            .name;
-        message!(
-            messages,
-            "goal-state-invalid-proposed",
-            goal = MessageValue::Text(key),
-            owner = MessageValue::Text(owner)
-        )
     } else {
         state_invalid_message(&key, &row.state, op)?
     };
@@ -718,6 +707,7 @@ pub(super) async fn next_version(
     draft.terms.id = primary_key();
     draft.terms.version = version;
     draft.terms.made_by_person_id = require_stored_id(caller.person_id())?;
+    draft.terms.decision_id = None;
     draft.terms.made_channel = channel(caller).into();
     draft.terms.made_at = now;
     draft.terms.created_at = now;

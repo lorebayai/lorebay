@@ -60,6 +60,16 @@ pub fn by_key(key: &str) -> String {
     format!("{}/{key}", knowledge_path())
 }
 
+/// Drops current-version person health fields when comparing a GET against a write response.
+pub fn without_health_fields(mut value: Value) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        object.remove("flags");
+        object.remove("review_date");
+        object.remove("can_mark");
+    }
+    value
+}
+
 pub fn resource(path: &str, suffix: &str) -> String {
     format!("{path}/{suffix}")
 }
