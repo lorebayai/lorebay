@@ -67,6 +67,7 @@ import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
+import { useTaskUploads } from "./use-task-uploads";
 import { usePhone } from "./use-phone";
 import { useReadOnReturn } from "./use-read-on-return";
 import { taskOfferFact } from "./task-offer";
@@ -121,6 +122,7 @@ function applyVerdictOverride(
 export function TaskClient({
   layout,
   namespaceId,
+  accountId,
   scene,
   webBase,
   reader,
@@ -138,6 +140,7 @@ export function TaskClient({
 }: {
   layout: "page" | "panel";
   namespaceId: string;
+  accountId?: string;
   scene: SceneNavigation;
   webBase: string;
   reader: string | undefined;
@@ -243,6 +246,7 @@ export function TaskClient({
   const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
   const {
     version,
+    isCurrentVersion,
     selectedChoice,
     resultChoices,
     selectedRow,
@@ -290,9 +294,31 @@ export function TaskClient({
         })
       : undefined;
   const permissions = scene.navigation.permissions;
-  const writable = permissions?.has("write_content") ?? false;
+  const writable =
+    !space.closed && (permissions?.has("write_content") ?? false);
   const canAct = writable && canActInSpace(space);
-  const offer = useTaskOffer(source, refresh);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const canAdd =
+    layout === "page" &&
+    Boolean(accountId) &&
+    canAct &&
+    isCurrentVersion &&
+    task.state !== "failed" &&
+    task.state !== "canceled" &&
+    isReleased("web", scene.navigation.released) &&
+    isReleased("web_uploads", scene.navigation.released) &&
+    isReleased("uploads", scene.navigation.released) &&
+    isReleased("space_pages", scene.navigation.released);
+  const uploads = useTaskUploads({
+    webBase,
+    namespaceId,
+    spaceId: scene.spaceId,
+    taskId: task.task_id,
+    accountId,
+    canAdd,
+    onRefresh: refresh,
+  });
+  const offer = useTaskOffer(source, refresh, canAct);
   const allowCheck =
     writable &&
     reader !== undefined &&
@@ -367,10 +393,15 @@ export function TaskClient({
     }
     return items;
   }, [t, task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
-  const cancel = useTaskCancel(source, canCancel, (canceled) => {
-    if (canceled) setAnswered(canceled);
-    refresh();
-  });
+  const cancel = useTaskCancel(
+    source,
+    canCancel,
+    Boolean(space.closed),
+    (canceled) => {
+      if (canceled) setAnswered(canceled);
+      refresh();
+    },
+  );
   const filing = useTaskFiling(source, canFile, (updated) => {
     if (updated) {
       setGoalOverride({
@@ -473,12 +504,42 @@ export function TaskClient({
           path,
         }),
     },
-    fileHref: (name, version) => spaceFileHref(webBase, scene, name, version),
+    fileHref: (fileId, version) =>
+      spaceFileHref(webBase, scene, fileId, version),
     fileThumbnail: (file) => downloadUrl(file.id, file.version)?.url,
     downloadUrl,
     placedNotes: read?.placed,
     documents: read?.documents,
   });
+  const visibleFileIds = new Set(projected.files.map(({ id }) => id));
+  const retireUploads = uploads.retire;
+  useEffect(() => {
+    if (!fileData?.files.length) return;
+    retireUploads(new Set(fileData.files.map(({ id }) => id)));
+  }, [fileData, retireUploads, uploads.rows]);
+  const uploadRows = uploads.rows.filter(
+    (row) =>
+      !(row.phase === "sent" && row.fileId && visibleFileIds.has(row.fileId)),
+  );
+  const adding =
+    isCurrentVersion && (canAdd || uploadRows.length > 0)
+      ? {
+          onChoose: canAdd
+            ? () => {
+                fileInputRef.current?.click();
+              }
+            : undefined,
+          onDrop: canAdd
+            ? (files: File[]) => {
+                uploads.add(files);
+              }
+            : undefined,
+          rows: uploadRows,
+          onRetry: canAdd ? uploads.retry : undefined,
+          onDismiss: uploads.dismiss,
+          onRefresh: refresh,
+        }
+      : undefined;
   const review = useTaskReview(
     source,
     allowCheck,
@@ -538,7 +599,7 @@ export function TaskClient({
     task.agent_id !== null &&
     isTaskSponsor(task, reader);
   const activeVerdictNotMe =
-    verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
+    writable && verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
       ? verdictNotMe
       : undefined;
   const notMeTarget = activeVerdictNotMe
@@ -728,9 +789,25 @@ export function TaskClient({
           )}
         </>
       )}
+      {canAdd && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            const picked = event.currentTarget.files
+              ? Array.from(event.currentTarget.files)
+              : [];
+            event.currentTarget.value = "";
+            if (picked.length) uploads.add(picked);
+          }}
+        />
+      )}
       <TaskPageView
         {...scene}
         {...projected}
+        adding={adding}
         navigation={navigation}
         webBase={webBase}
         taskId={task.task_id}
@@ -772,7 +849,8 @@ export function TaskClient({
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
-        canCancelTask={canCancel || cancel.held}
+        readOnly={Boolean(space.closed)}
+        canCancelTask={canCancel || (!space.closed && cancel.held)}
         offer={{
           ...offer,
           people: offerPeople,
@@ -906,10 +984,11 @@ export function TaskClient({
       <FocusedRequestClient
         variant="drawer"
         model={focusedRequest}
+        closed={space.closed}
         navigation={navigation}
         phone={phone}
       />
-      {notMePreview && (
+      {activeVerdictNotMe && notMePreview && (
         <TakeBackDialog
           effects={notMePreview.items.filter(
             (item): item is string => typeof item === "string",

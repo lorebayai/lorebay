@@ -24,6 +24,7 @@ pub struct Model {
     pub first_used_at: Option<DateTimeWithTimeZone>,
     pub last_used_at: Option<DateTimeWithTimeZone>,
     pub unused_notified_at: Option<DateTimeWithTimeZone>,
+    pub plugin_offer_pending: bool,
     pub ended_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub end_reason: Option<String>,

@@ -4,10 +4,7 @@ use std::sync::Arc;
 use lorebay_storage::{BlobStore, Root, ScopeKeys};
 use typed_builder::TypedBuilder;
 
-pub const INLINE_STORE_LIMIT: u64 = 1024 * 1024;
 pub const PART_MIN_SIZE: u64 = 5 * 1024 * 1024;
-pub const PART_SIZE_LIMIT: u64 = 8 * 1024 * 1024;
-pub const STORE_SIZE_LIMIT: u64 = 100_000_000;
 
 /// The blob store, scope keys and root used by Core's file streams.
 #[derive(Clone, TypedBuilder)]

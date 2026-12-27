@@ -6,15 +6,13 @@ import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useTranslations } from "#translator";
-import { FrameWebBase } from "../../../../shell/app-frame";
 import { keepTogether } from "../../space-words";
 import {
   entriesIn,
   entryAddress,
   knowledgeFolderOptions,
-  knowledgeLinks,
 } from "../library/model";
 import {
   folderLabel,
@@ -43,23 +41,20 @@ function ResultPreview({
   drafts,
   selected,
   context,
+  links,
 }: {
   context: ReviewContext;
   proposal: Proposal;
   decisions: Decisions;
   drafts: ReviewDrafts;
   selected: Change;
+  links: Readonly<Record<string, MarkdownEntryLink>>;
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const inheritedBase = useContext(FrameWebBase);
   const approved = previewApprovals(proposal, decisions, drafts, selected.id);
   const root = context.preview(proposal, approved);
   const entries = entriesIn(root);
-  const { markdown } = knowledgeLinks(root, context.baseHref, entries, {
-    base: context.webBase ?? inheritedBase,
-    navigation: context.navigation,
-  });
   const location = entryAddress(root, selected.entryId);
   const folder =
     (location &&
@@ -100,7 +95,7 @@ function ResultPreview({
             {entry.summary && <p className={css.meta}>{entry.summary}</p>}
             <MarkdownView
               markdown={entry.body}
-              entries={markdown}
+              entries={links}
               headingLevel={4}
               variant="compact"
             />
@@ -263,6 +258,7 @@ export function ChangeEvidence({
               selected={change}
               decisions={decisions}
               drafts={drafts}
+              links={links}
             />
           </>
         }

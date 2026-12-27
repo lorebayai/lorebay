@@ -37,7 +37,7 @@ use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
 use super::pins::remove_entry_pins;
-use super::request_decide::{HoldAction, settle_held_voids};
+use super::request_decide::{HoldAction, decision_name, settle_held_voids};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
 use super::request_routing::lock_request_space_with_lock;
 use super::short_links::request_short_link;
@@ -175,6 +175,9 @@ fn record_approval(
             &caller.tenant_id,
             (vec![refs.clone()], metadata.clone()),
         );
+    }
+    if relayed {
+        metadata.insert("recorded_for".into(), json!(caller.person_id()));
     }
     if action == "change" {
         metadata.insert("before".into(), json!({"rule": before_rule}));
@@ -349,19 +352,19 @@ async fn finish_decision(
             decided.insert("reason".into(), json!(reason.as_str()));
         }
     }
+    let resolved_relay = relayed
+        && decline
+            .as_ref()
+            .is_some_and(|decline| resolved && decline.proposer.to_string() == caller.person_id());
+    if relayed && decline.is_some() && !resolved_relay {
+        decided.insert("recorded_for".into(), json!(caller.person_id()));
+    }
     if let Some(decline) = decline {
         let declined = (decided.clone(), decline);
         record_decline(write, caller, (operation, &parent), declined, resolved);
     }
     if resolved {
-        let mut metadata = request_event_metadata(&parent, REQUEST_RESOLVED, false);
-        metadata.extend(decided);
-        if relayed {
-            metadata.insert("recipients".into(), json!([caller.person_id()]));
-        }
-        let refs = object_refs("request", parent.id, Some(parent_space_id));
-        let kind = (vec![refs], metadata);
-        write.record_kind_metadata(operation, REQUEST_RESOLVED, &caller.tenant_id, kind);
+        record_resolved_decision(write, caller, &parent, decided, (operation, resolved_relay));
     }
     if let Some(agent_id) = parent.requester_agent_id {
         write.queue_arrival(
@@ -376,6 +379,29 @@ async fn finish_decision(
         );
     }
     Ok(result)
+}
+
+fn record_resolved_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    decided: BTreeMap<String, Value>,
+    (operation, relayed): (WriteOperation, bool),
+) {
+    let mut metadata = request_event_metadata(parent, REQUEST_RESOLVED, false);
+    metadata.extend(decided);
+    metadata.remove("recorded_for");
+    if relayed {
+        metadata.insert("recorded_for".into(), json!(caller.person_id()));
+    }
+    let mut refs = object_refs("request", parent.id, parent.space_id);
+    if let Some(record) = &mut refs.record {
+        record.key = parent
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
+    }
+    let kind = (vec![refs], metadata);
+    write.record_kind_metadata(operation, REQUEST_RESOLVED, &caller.tenant_id, kind);
 }
 
 /// The proposer hears of each decline, the one that closes the request too.
@@ -851,7 +877,7 @@ async fn check_parent_child_state(
         );
     }
     if parent.status != "pending" || child.status != "pending" {
-        return Err(PersonRequestError::Decided);
+        return Err(proposal_decided_error(write, child, operation).await?);
     }
     if operation == WriteOperation::RejectPersonRequest && parent.reverses_decision.is_some() {
         let number = parent.number.ok_or(PersonRequestError::NotFound)?;
@@ -865,6 +891,24 @@ async fn check_parent_child_state(
         ));
     }
     Ok(())
+}
+
+async fn proposal_decided_error(
+    write: &Write<'_>,
+    child: &proposal::Model,
+    operation: WriteOperation,
+) -> Result<PersonRequestError, PersonRequestError> {
+    if operation == WriteOperation::RevisePersonRequest
+        || !matches!(child.status.as_str(), "approved" | "rejected" | "dismissed")
+    {
+        return Ok(PersonRequestError::Decided);
+    }
+    Ok(PersonRequestError::AlreadyDecided(message!(
+        messages,
+        "request-already-decided-proposal",
+        decision = MessageValue::Text(child.status.clone()),
+        decider = decision_name(write, child.decided_by).await?
+    )))
 }
 
 async fn save_decision(

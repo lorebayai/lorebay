@@ -41,6 +41,9 @@ export const memberSpace = z.object({
   visibility: spaceVisibility.nullable(),
   about: z.string().nullable(),
   joined_at: z.string().nullish(),
+  archived_at: z.iso.datetime({ offset: true }).nullish(),
+  archived_by: z.string().nullish(),
+  held: z.boolean().optional(),
   counts: memberCounts,
   member_preview: memberPreview,
 });

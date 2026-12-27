@@ -108,6 +108,7 @@ export type Request = {
   };
   why?: string;
   ifNoAnswer?: string;
+  ifNoAnswerBy?: string;
   amount?: string;
   payee?: string;
   approvalPeriod?: string;
@@ -175,6 +176,13 @@ export type Outcome = {
   message?: string;
   /** `message` with its quoted values isolated, for drawing. */
   rich?: ReactNode;
+  closingKnowledgeDecision?: string;
+  knowledgeDecisions?: readonly {
+    id: string;
+    words: string;
+    actor: string | null;
+    reason: string | null;
+  }[];
 };
 
 export type HeldPick = { until: number };

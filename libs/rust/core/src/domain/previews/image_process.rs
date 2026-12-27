@@ -21,14 +21,22 @@ use typed_builder::TypedBuilder;
 
 use super::super::agent_file_stores::version_bytes;
 use super::dispatch::AttemptFailure;
-use super::kinds::{PREVIEW_SIZE_LIMIT, PreviewFileKind, rendition_name};
+use super::kinds::{PreviewFileKind, rendition_name};
 use super::renditions::{Rendition, RenditionStream};
 use super::{image, svg, text_still};
-use crate::FileStreams;
 use crate::entity::space_agent_file_version as version;
+use crate::{FileSettings, FileStreams, PreviewWork};
 
-/// What one conversion's process may write to.
-pub(super) const MEMORY_LIMIT: u64 = 512_000_000;
+/// What the child converts by, as the server that starts it was set.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct ChildLimits {
+    /// What one conversion's process may write to.
+    pub memory: u64,
+    pub cpu_seconds: u64,
+    pub largest_source: u64,
+    pub work: PreviewWork,
+}
 
 /// Runs the image converter when this process was started as Core's converter child, and answers `None` otherwise.
 /// A Host calls it first in `main`, before it parses arguments, loads configuration or starts Tokio, and returns the
@@ -43,10 +51,18 @@ pub(super) async fn convert(
     streams: &FileStreams,
     row: &version::Model,
     (kind, rendition): (PreviewFileKind, RenditionKind),
+    files: &FileSettings,
 ) -> Result<RenditionStream, AttemptFailure> {
     let source = version_bytes(streams, row).await?;
+    let limits = ChildLimits::builder()
+        .memory(files.preview_memory)
+        .cpu_seconds(files.preview_time.as_secs())
+        .largest_source(files.largest_preview)
+        .work(files.preview_work)
+        .build();
     let mut child = Command::new(program().map_err(failed)?)
         .args([CHILD_ARGUMENT, kind.as_str(), rendition_name(rendition)])
+        .arg(serde_json::to_string(&limits).map_err(failed)?)
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -90,13 +106,10 @@ struct Head {
 
 // No Host takes an argument of this name, and a test harness refuses it.
 const CHILD_ARGUMENT: &str = "--lorebay-image-child";
-const CPU_SECONDS: u64 = 50;
 const HEAD_LIMIT: u64 = 4_096;
 const OUTPUT_CHUNK: usize = 65_536;
-const STACK_LIMIT: u64 = 8 << 20;
 
 fn run_child(mut arguments: Skip<ArgsOs>) -> Result<()> {
-    limit_resources()?;
     let kind = arguments
         .next()
         .and_then(|kind| PreviewFileKind::parse(kind.to_str()?))
@@ -104,23 +117,28 @@ fn run_child(mut arguments: Skip<ArgsOs>) -> Result<()> {
     let rendition = arguments
         .next()
         .context("the image child takes a rendition")?;
+    let limits: ChildLimits = arguments
+        .next()
+        .and_then(|limits| serde_json::from_str(limits.to_str()?).ok())
+        .context("the image child takes its limits")?;
+    limit_resources(&limits)?;
     let mut source = Vec::new();
     io::stdin()
         .lock()
-        .take(PREVIEW_SIZE_LIMIT)
+        .take(limits.largest_source)
         .read_to_end(&mut source)?;
     let converted = match (kind, rendition.to_str()) {
-        (PreviewFileKind::Image, Some("display")) => image::display(&source),
-        (PreviewFileKind::Image, Some("still")) => image::still(&source),
-        (PreviewFileKind::Svg, Some("display")) => svg::display(&source),
-        (PreviewFileKind::Svg, Some("still")) => svg::still(&source),
+        (PreviewFileKind::Image, Some("display")) => image::display(&source, &limits),
+        (PreviewFileKind::Image, Some("still")) => image::still(&source, &limits),
+        (PreviewFileKind::Svg, Some("display")) => svg::display(&source, &limits.work),
+        (PreviewFileKind::Svg, Some("still")) => svg::still(&source, &limits.work),
         (
             PreviewFileKind::Code
             | PreviewFileKind::Json
             | PreviewFileKind::Markdown
             | PreviewFileKind::PlainText,
             Some("still"),
-        ) => text_still::still(&source, kind),
+        ) => text_still::still(&source, kind, &limits.work),
         _ => Err(anyhow!("no image converter for this job")),
     }?;
     answer(converted)
@@ -144,13 +162,13 @@ fn answer(converted: Option<Rendition>) -> Result<()> {
 }
 
 /// Lowers only the current limits, never past a hard limit a container set lower: raising one is refused.
-fn limit_resources() -> Result<()> {
+fn limit_resources(set: &ChildLimits) -> Result<()> {
     let limits = [
         // Counts what the process writes, not its executable or reserved addresses; macOS doesn't apply it to `mmap`.
-        (Resource::Data, MEMORY_LIMIT),
+        (Resource::Data, set.memory),
         // `Data` leaves the stack out, and a container can start with an unlimited one.
-        (Resource::Stack, STACK_LIMIT),
-        (Resource::Cpu, CPU_SECONDS),
+        (Resource::Stack, set.work.stack),
+        (Resource::Cpu, set.cpu_seconds),
         // A crash must not copy the file's content out of the sealed storage into a core dump.
         (Resource::Core, 0),
     ];

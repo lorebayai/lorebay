@@ -38,8 +38,7 @@ pub enum SpaceAccessError {
     AgentJoinWithdrawn {
         agent: String,
         space: String,
-        /// Why a server withdrew the request, ending in punctuation.
-        reason: Option<String>,
+        reason: Option<Message>,
     },
     #[error("{}", self.message().english())]
     Archived { space: String },
@@ -130,7 +129,7 @@ impl SpaceAccessError {
                 agent,
                 space,
                 reason,
-            } => agent_join_withdrawn_words(text(agent), text(space), reason.as_deref()),
+            } => agent_join_withdrawn_words(text(agent), text(space), reason.as_ref()),
             Self::AgentDisconnected { agent, space } => message!(
                 messages,
                 "agent-disconnected",
@@ -308,15 +307,27 @@ fn goal_edit_owner(goal: &str, owner: &str) -> Message {
     )
 }
 
-fn agent_join_withdrawn_words(agent: Value, space: Value, reason: Option<&str>) -> Message {
+fn agent_join_withdrawn_words(agent: Value, space: Value, reason: Option<&Message>) -> Message {
     match reason {
-        Some(reason) => message!(
-            messages,
-            "agent-declined-withdrawn-reason",
-            agent = agent,
-            space = space,
-            reason = Value::Text(reason.to_owned())
-        ),
+        Some(reason) => {
+            if reason.english().ends_with(['.', '!', '?']) {
+                message!(
+                    messages,
+                    "agent-declined-withdrawn-reason",
+                    agent = agent,
+                    space = space,
+                    reason = Value::Message(reason.clone())
+                )
+            } else {
+                message!(
+                    messages,
+                    "agent-declined-withdrawn-reason-period",
+                    agent = agent,
+                    space = space,
+                    reason = Value::Message(reason.clone())
+                )
+            }
+        }
         None => message!(
             messages,
             "agent-declined-withdrawn",

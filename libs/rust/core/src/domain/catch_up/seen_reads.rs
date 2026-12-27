@@ -197,7 +197,7 @@ impl SeenRead {
                 kinds,
                 bars,
             } if space.is_none() || spaces.is_empty() => {
-                if !(1..=8).contains(&bars.unwrap_or(5)) {
+                if bars.is_some_and(|bars| !(1..=8).contains(&bars)) {
                     return Err(FeedError::Invalid(
                         "bars",
                         message!(messages, "core-validation-failed-seen-bars"),
@@ -404,7 +404,8 @@ impl Reader<'_> {
             } => self.unseen_cards(mutes, limit, cursor, coverage).await,
             SeenRead::CardStates { mutes, .. } => self.card_states(mutes, coverage).await,
             SeenRead::Counts { spaces, bars, .. } => {
-                self.counts(spaces.is_empty(), bars.unwrap_or(5)).await
+                let shown = usize::from(self.access.state.settings().core.spaces.change_bars);
+                self.counts(spaces.is_empty(), bars.unwrap_or(shown)).await
             }
             SeenRead::Halos { ids } => self.halos(ids).await,
             SeenRead::LiveView {

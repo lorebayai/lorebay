@@ -59,6 +59,7 @@ import {
 } from "../../comments/comments-panel";
 import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
 import { knowledgeLinks } from "../library/model";
+import { knowledgeReceipt, knowledgeReceiptValues } from "./receipt";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,
@@ -75,7 +76,6 @@ import {
   changeStatusCode,
   decisionStatusCode,
   isRuleChange,
-  previewApprovals,
   reviewLeftToDecide,
   proposalDecisions,
   reversalApplies,
@@ -144,6 +144,8 @@ export function FocusedReview({
   editOnApprove = true,
   approveAll = true,
   outcome,
+  writesClosed = false,
+  onDeclineDraftChange,
 }: {
   proposal: Proposal;
   decisions: Decisions;
@@ -166,6 +168,8 @@ export function FocusedReview({
   editOnApprove?: boolean;
   approveAll?: boolean;
   outcome?: WriteOutcome;
+  writesClosed?: boolean;
+  onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -252,14 +256,8 @@ export function FocusedReview({
       return draft === undefined ? [] : [[id, draft]];
     }),
   );
-  const preview = context.preview(
-    proposal,
-    reversalBlocked
-      ? decisions
-      : previewApprovals(proposal, decisions, ruleDrafts),
-  );
   const { markdown: links } = knowledgeLinks(
-    preview,
+    context.preview(proposal, {}),
     context.baseHref,
     undefined,
     { base, navigation },
@@ -274,6 +272,7 @@ export function FocusedReview({
       : null;
   });
   const [formDraft, setFormDraft] = useState<FormDraft>({ focus: true });
+  const [keptDecline, setKeptDecline] = useState(false);
   const activeHeading = useRef<HTMLHeadingElement>(null);
   const paneBody = useRef<HTMLDivElement>(null);
   const itemTriggers = useRef(new Map<string, HTMLButtonElement>());
@@ -309,9 +308,23 @@ export function FocusedReview({
       (formChange.stale
         ? reviewChangeKey(proposal.id, formChange)
         : undefined));
-  const form =
-    formState?.revision === formRevision ? (formState?.mode ?? null) : null;
+  const typedDecline = Boolean(
+    formState?.mode === "decline" && formDraft.decline?.text,
+  );
+  if (writesClosed && typedDecline && !keptDecline) setKeptDecline(true);
+  if (!typedDecline && keptDecline) setKeptDecline(false);
+  const readOnlyDecline =
+    typedDecline &&
+    (writesClosed || (keptDecline && proposal.condition === "decided"));
+  const form = readOnlyDecline
+    ? "decline"
+    : formState?.revision === formRevision
+      ? (formState?.mode ?? null)
+      : null;
   if (formState && !form) setForm(null);
+  useLayoutEffect(() => {
+    onDeclineDraftChange?.(form === "decline" && typedDecline);
+  }, [form, typedDecline, onDeclineDraftChange]);
   const actionSize = phone ? "touch" : "lg";
   const ownParty = proposal.condition === "own-party";
   const decidedElsewhere = proposal.condition === "decided";
@@ -387,20 +400,11 @@ export function FocusedReview({
         : [];
     }),
   );
-  const withdrawnCount = withdrawnChanges.length;
-  const staleCount = stale.length;
-  const receiptValues = {
-    hasApproved: approved ? "yes" : "no",
+  const counts = {
     approved,
-    sep1: approved && (declined || withdrawnCount || staleCount) ? "yes" : "no",
-    hasDeclined: declined ? "yes" : "no",
     declined,
-    sep2: declined && (withdrawnCount || staleCount) ? "yes" : "no",
-    hasWithdrawn: withdrawnCount ? "yes" : "no",
-    withdrawn: withdrawnCount,
-    sep3: withdrawnCount && staleCount ? "yes" : "no",
-    hasStale: staleCount ? "yes" : "no",
-    stale: staleCount,
+    withdrawn: withdrawnChanges.length,
+    stale: stale.length,
   };
   const hasRecordedReviewer = reviewable.some(
     ({ id }) => decisions[id]?.recordedBy,
@@ -412,10 +416,10 @@ export function FocusedReview({
       })
     : (approved || declined) && !hasRecordedReviewer
       ? t.rich("web.knowledge.focusedReview.receiptBy", {
-          ...receiptValues,
+          ...knowledgeReceiptValues(counts),
           actor: () => <ActorMark actor={reviewer} />,
         })
-      : t("web.knowledge.focusedReview.receipt", receiptValues);
+      : knowledgeReceipt(t, counts);
 
   const latest = useRef<{
     revisions: ReadonlyMap<string, string>;
@@ -437,7 +441,7 @@ export function FocusedReview({
       batchReady,
       pending,
       approvalAllowed: !ownParty && !reversalBlocked,
-      decisionAllowed: !viewer && !decidedElsewhere,
+      decisionAllowed: !writesClosed && !viewer && !decidedElsewhere,
     };
     if (lostViewed) onViewedChange?.([...seen.keys()]);
   });
@@ -656,6 +660,7 @@ export function FocusedReview({
       }),
     decidedElsewhere,
     form,
+    readOnlyDecline,
     draft: formDraft,
     reviewer,
     agent: proposal.agent,
@@ -1010,7 +1015,8 @@ export function FocusedReview({
     return viewer &&
       !decisions[change.id] &&
       !change.stale &&
-      !change.withdrawn ? (
+      !change.withdrawn &&
+      !readOnlyDecline ? (
       viewerFoot
     ) : (
       <ReviewChangeActions change={change} {...actions} />
@@ -1401,6 +1407,9 @@ export function FocusedReview({
           </>
         )}
       </>,
+      readOnlyDecline && formChange && (
+        <ReviewChangeActions change={formChange} {...actions} />
+      ),
     );
   }
 

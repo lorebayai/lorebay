@@ -18,11 +18,14 @@ use lorebay_core::{
     remove_agent, remove_space_member,
 };
 use lorebay_http::PageSizes;
+use lorebay_messages::{Message, Value as MessageValue};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+use crate::helpers::messages as host_messages;
 
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
@@ -39,6 +42,10 @@ pub(super) enum OneMore {
 }
 
 impl Entitlements for OneMore {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -79,7 +86,7 @@ impl Entitlements for OneMore {
                 Refusal::builder()
                     .kind(RefusalKind::Limit)
                     .code(code)
-                    .sentence(sentence)
+                    .sentence(Message::verbatim(sentence))
                     .build(),
             ))
         }
@@ -248,7 +255,11 @@ async fn server_refuses_change(fixture: &Fixture) -> anyhow::Result<()> {
         .run_retrying_write(async |write| {
             let reason = HostReason {
                 code: "plan_covers",
-                words: "Acme covers it.".into(),
+                words: lorebay_messages::message!(
+                    host_messages,
+                    "plan-covers",
+                    words = MessageValue::Text("Acme covers it.".into())
+                ),
             };
             approve_host_request(write, tenant, asked, reason).await
         })
@@ -680,7 +691,7 @@ pub(super) async fn ask_on(
     let input = json!({"operation": operation, "arguments": arguments});
     let input: AskControlOperation = serde_json::from_value(input).map_err(anyhow::Error::from)?;
     state
-        .run_write(async |write| ask_control_operation(write, agent, space, input).await)
+        .run_write(async |write| ask_control_operation(write, agent, Some(space), input).await)
         .await
 }
 

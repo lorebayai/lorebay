@@ -4,7 +4,9 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler, RecordRef, Refs, States};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, LogHandler, ProposalFacts, RecordRef, Refs, States,
+};
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{Message, Value as MessageValue};
 use lorebay_notifications::{
@@ -402,6 +404,40 @@ async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Resu
         Ok(())
     })
     .await
+}
+
+#[test]
+fn knowledge_approved_links_the_entry_path() -> Result<()> {
+    let key = "knowledge.approved";
+    let entry = Uuid::now_v7();
+    let mut event = moment(
+        key,
+        "LandKnowledge",
+        metadata(json!({"request": Uuid::now_v7()}))?,
+    )?;
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("knowledge", entry, Some("K-1"))))
+        .build();
+    let registry = TypeRegistry::new(core_types())?;
+    let fields = registry
+        .get(key)
+        .and_then(|notice| notice.handler.fields(&event))
+        .context("missing approved fields")?;
+    let mut context = context(&BTreeMap::from([(entry, named("Shipping policy"))]))?;
+    context.space_paths.insert(SPACE, "launch".into());
+    context.proposal = Some(ProposalFacts::Approved {
+        path: "Guides/Shipping".into(),
+    });
+
+    let words = registry
+        .render(key, &fields, &context)
+        .context("missing approved notice")?;
+    assert_eq!(
+        link(&words).as_deref(),
+        Some("https://lorebay.example.com/team/launch/knowledge/Guides/Shipping")
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -1057,6 +1093,7 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     context.request = Some(Box::new(request_facts()?));
     context.decision = Some(Box::new(
         DecisionFacts::builder()
+            .agent_id(Some(HARBOR))
             .decider_id(Some(SAM))
             .decision(Some("answer_request".to_owned()))
             .request_kind("question")
@@ -1156,6 +1193,11 @@ fn unreadable_required_cases() -> &'static [(
             &["kind", "at"],
         ),
         ("requests.answered", &["request_id", "tenant_id"], &["kind"]),
+        (
+            "decisions.recorded",
+            &["tenant_id", "space_id", "agent_id"],
+            &[],
+        ),
     ]
 }
 
@@ -1256,6 +1298,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     let mut fields = match key {
         "spaces.added" | "spaces.archived" | "spaces.removed" => ids(&["space_id"]),
         "goals.changed" => ids(&["space_id", "goal_id"]),
+        "decisions.recorded" => ids(&["space_id", "tenant_id", "agent_id"]),
         "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),

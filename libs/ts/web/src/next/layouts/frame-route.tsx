@@ -32,6 +32,7 @@ import {
   pageSearchTargets,
 } from "../../routes/page-navigation";
 import { FrameContext } from "../../shell/frame-context";
+import { takesNamespaceQuery } from "../../routes/namespace";
 import { settingsRouteScope } from "../../routes/settings";
 import {
   navigationTarget,
@@ -115,7 +116,11 @@ import {
   useSessionWatch,
   useSignOutListener,
 } from "../../shell/sign-out-signal";
-import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
+import {
+  CurrentLiveView,
+  CurrentNamespace,
+  CurrentSpace,
+} from "./current-namespace";
 
 const railAreas = {
   home: "home",
@@ -335,12 +340,30 @@ export default function FrameRoute({
   const listed = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
     : undefined;
+  const [drawnSpace, setDrawnSpace] = useState<{
+    namespace: string;
+    space: FrameData["spaces"][number];
+  }>();
+  const drawSpace = useCallback(
+    (namespace: string, space: FrameData["spaces"][number]) => {
+      const page = { namespace, space };
+      setDrawnSpace(page);
+      return () => {
+        setDrawnSpace((current) => (current === page ? undefined : current));
+      };
+    },
+    [],
+  );
   // A tab can outlast its space's address; losing the space remounts the page and drops typed text.
   const [kept, setKept] = useState<{ href: string; id: string }>();
   if (listed && (kept?.href !== listed.href || kept.id !== listed.id))
     setKept({ href: listed.href, id: listed.id });
   const currentSpace =
     listed ??
+    (drawnSpace?.namespace === namespace.id &&
+    drawnSpace.space.href === spaceAddress
+      ? drawnSpace.space
+      : undefined) ??
     (kept?.href === spaceAddress
       ? frame.spaces.find(({ id }) => id === kept?.id)
       : undefined);
@@ -523,7 +546,6 @@ export default function FrameRoute({
   }, []);
   const [singleKeyShortcutsRefused, setSingleKeyShortcutsRefused] =
     useState(false);
-  const postedNamespace = useRef<string | undefined>(undefined);
   const drawnNamespace = useRef<string | undefined>(undefined);
   const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
@@ -587,15 +609,15 @@ export default function FrameRoute({
         leavingNamespace.current = undefined;
       let active = true;
       if (id !== namespaceId) {
+        // The address names the page's namespace, so this never follows another tab's.
         void pendingPost.current.then(() => {
           if (active && !signingOut.current) refresh();
         });
       } else {
         pendingPost.current = pendingPost.current
           .then(async () => {
-            if (!active || signingOut.current || postedNamespace.current === id)
-              return;
-            const response = await fetch(currentTenantAddress, {
+            if (!active || signingOut.current) return;
+            await fetch(currentTenantAddress, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -603,7 +625,6 @@ export default function FrameRoute({
               },
               body: await Response.json({ id }).text(),
             });
-            if (response.ok) postedNamespace.current = id;
           })
           .catch(() => undefined);
       }
@@ -627,14 +648,26 @@ export default function FrameRoute({
           : null;
       const slug =
         destination?.params.namespace ?? target.searchParams.get("namespace");
+      // Without one, the page would open in the namespace another tab drew last.
+      if (
+        slug === null &&
+        destination &&
+        (destination.id === "start" ||
+          takesNamespaceQuery(destination, pages) ||
+          pageRoute(destination.id, pages)?.surface === "short_links")
+      )
+        target.searchParams.set("namespace", namespace.slug);
       const withinNamespace =
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug || slug === namespaceId);
       // Next.js also intercepts a push from another space's page, and draws the record as missing.
+      // A short link may redirect to such a page, in any space or organization.
       const opensAlone =
-        (destination?.id === "task" || destination?.id === "file") &&
-        destination.params.space !== openSpace;
+        (destination != null &&
+          pageRoute(destination.id, pages)?.surface === "short_links") ||
+        ((destination?.id === "task" || destination?.id === "file") &&
+          destination.params.space !== openSpace);
       // Held from the click, so a field emptied for this navigation can't set off a reload first.
       setFollowing((count) => count + 1);
       const letGo = () => {
@@ -880,7 +913,13 @@ export default function FrameRoute({
         !resync &&
         ((!consumed && shows(kind, entry, match)) ||
           shows(kind, panelEntry, panelMatch));
+      // The space layout reads access and archive state separately from the outline.
+      const spaceLayoutResync =
+        resync &&
+        (hint.scopes.length === 0 ||
+          scopes.some(({ scope }) => scope === "space" || scope === "tenant"));
       const refreshAfterCounts =
+        spaceLayoutResync ||
         ((!consumed || panelOpen) &&
           (accessChanged || resync || reconcileSeen)) ||
         pageShowsHint ||
@@ -1291,9 +1330,7 @@ export default function FrameRoute({
           outline: liveOutline,
         }}
       >
-        <FrameSpaceScope.Provider value={currentSpace}>
-          {children}
-        </FrameSpaceScope.Provider>
+        {children}
       </CurrentLiveView.Provider>
       <noscript>
         <SignOutForm action={signOut} />
@@ -1302,34 +1339,38 @@ export default function FrameRoute({
   );
   const shell = (
     <CurrentNamespace.Provider value={draw}>
-      <FrameWebBase.Provider value={base}>
-        <FrameContext
-          value={{
-            frame: frameProps,
-            pageBanner: scope ? pageBanner : undefined,
-            path: routedPath,
-            scope,
-            lastSpace,
-            navigate: follow,
-            leave,
-          }}
-        >
-          <CountOfflineNotice value={countNotice}>
-            <FrameOfflineRetry value={offline ? refresh : null}>
-              <AgentPanel panel={panel}>
-                {scope ? (
-                  content
-                ) : (
-                  <AppFrame {...frameProps}>
-                    {pageBanner}
-                    {content}
-                  </AppFrame>
-                )}
-              </AgentPanel>
-            </FrameOfflineRetry>
-          </CountOfflineNotice>
-        </FrameContext>
-      </FrameWebBase.Provider>
+      <CurrentSpace.Provider value={drawSpace}>
+        <FrameSpaceScope.Provider value={currentSpace}>
+          <FrameWebBase.Provider value={base}>
+            <FrameContext
+              value={{
+                frame: frameProps,
+                pageBanner: scope ? pageBanner : undefined,
+                path: routedPath,
+                scope,
+                lastSpace,
+                navigate: follow,
+                leave,
+              }}
+            >
+              <CountOfflineNotice value={countNotice}>
+                <FrameOfflineRetry value={offline ? refresh : null}>
+                  <AgentPanel panel={panel}>
+                    {scope ? (
+                      content
+                    ) : (
+                      <AppFrame {...frameProps}>
+                        {pageBanner}
+                        {content}
+                      </AppFrame>
+                    )}
+                  </AgentPanel>
+                </FrameOfflineRetry>
+              </CountOfflineNotice>
+            </FrameContext>
+          </FrameWebBase.Provider>
+        </FrameSpaceScope.Provider>
+      </CurrentSpace.Provider>
     </CurrentNamespace.Provider>
   );
   if (endingSession) return null;

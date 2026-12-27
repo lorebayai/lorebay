@@ -6,11 +6,19 @@ import { localeGlobalType, withLocale } from "../../ui/.storybook/locale";
 import { uiMessages } from "@lorebay/ui/messages";
 import { webMessages } from "../messages";
 import { drawUnbuiltPages } from "../src/shell/route-navigation";
+import { WebSettingsProvider } from "../src/shell/web-settings";
+import { defaultWebSettings } from "../src/web-settings";
 import type { Preview } from "@storybook/react-vite";
 import { useEffect, type ReactNode } from "react";
 import "@lorebay/ui/styles.css";
 
 drawUnbuiltPages();
+
+// Story plays press a decision as soon as it shows.
+const storySettings = {
+  ...defaultWebSettings,
+  forms: { ...defaultWebSettings.forms, decisionPressDelayMs: 0 },
+};
 
 function FoundationGlobals({
   theme,
@@ -78,6 +86,11 @@ const preview = {
     motion: "system",
   },
   decorators: [
+    (Story) => (
+      <WebSettingsProvider value={storySettings}>
+        <Story />
+      </WebSettingsProvider>
+    ),
     (Story, context) => (
       <FoundationGlobals
         theme={context.globals.theme as unknown}

@@ -409,6 +409,12 @@
   font: var(--type-body-sm);
 }
 
+.knowledgeReceipt {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .resolved {
   scroll-margin-block-end: var(--space-lg);
 }
@@ -552,4 +558,9 @@
   margin: 0;
   font: var(--type-headline-md);
   overflow-wrap: anywhere;
+}
+
+.unsentBlock {
+  display: grid;
+  gap: var(--space-xs);
 }

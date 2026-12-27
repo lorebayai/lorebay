@@ -25,11 +25,11 @@ core-server-feature-unsupported-rule-step-up = Rule changes can't be approved he
 core-offer-question = Will you take { $task }?
 core-offer-take = Take it
 core-offer-decline = No thanks
-core-offer-reason-claimed = { $task } was claimed by { $agent }
-core-offer-reason-deleted = the task was deleted
-core-offer-reason-not-me = taken back by { $name } (Not me)
-core-offer-reason-offered-again = { $task } was offered again
-core-offer-reason-offerer-next = it would have passed back to { $name }, who offered it
+request-withdrawn-task-claimed = { $task } was claimed by { $agent }
+request-withdrawn-task-deleted = the task was deleted
+request-withdrawn-not-me = taken back by { $name } (Not me)
+request-withdrawn-offered-again = { $task } was offered again
+request-withdrawn-offerer-is-next-owner = it would have passed back to { $name }, who offered it
 core-validation-failed-offer-self = Offer it to someone else. Your own agent claims it with claim_task.
 core-validation-failed-offer-text = An offer takes only one of its two options.
 core-validation-failed-note-line = note must be a single line.
@@ -115,6 +115,11 @@ request-already-decided-at = Nothing new was recorded. { $request } was already 
     [dismiss_question] dismissed
    *[declined] declined
 } by { $decider } { $channel } at { $time }: '{ $words }'.
+request-already-decided-proposal = Nothing new was recorded. This change was already { $decision ->
+    [approved] approved
+    [dismissed] dismissed
+   *[rejected] declined
+} by { $decider }.
 request-already-decided-closed = Nothing new was recorded. { $request } is already closed.
 request-already-decided-taken-back = Nothing new was recorded. { $person } took back { $request }'s { $noun } (Not me) on the web at { $time }.
 request-already-stale =
@@ -125,7 +130,6 @@ request-already-withdrawn =
     .title = Already withdrawn
 request-already-withdrawn-by = Nothing was recorded. { $actor } withdrew { $request } at { $time }.
 request-already-withdrawn-reason = Nothing was recorded. { $request } was withdrawn: { $reason }
-request-already-withdrawn-task-ended = Nothing was recorded. { $request } was withdrawn: { $task } ended.
 request-approval-rule-step-up = { $request } changes a Rule, so it steps up. Approve it on the step-up page: { $link }
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
@@ -236,4 +240,13 @@ request-version-changed =
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
 
 work-end-space-archived = { $space } was archived
-work-end-target-gone = What this would change is no longer there.
+work-end-target-gone = The member is no longer in this space.
+work-end-agent-gone = The agent no longer exists.
+work-end-control-target-gone = The target no longer exists.
+
+request-stale-goal-dropped = { $goal } was dropped
+request-stale-check-lost-pass = { $goal }'s { $check } lost its pass
+request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
+core-request-already-stale-reason = Nothing was recorded. { $request } went stale: { $reason }.
+request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
+work-end-task-ended = { $task } ended

@@ -6,6 +6,7 @@ pub use builder::*;
 pub use capacity::*;
 pub use command::*;
 pub use config::*;
+pub use files::*;
 pub use history::*;
 pub use host_route::*;
 pub use listeners::*;
@@ -38,6 +39,7 @@ mod discovery;
 )]
 mod entity;
 mod fallback;
+mod files;
 mod health;
 mod history;
 mod host_route;

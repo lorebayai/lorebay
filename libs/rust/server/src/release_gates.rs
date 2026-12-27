@@ -97,4 +97,5 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (OPENED_SIGNAL_SURFACE, true),
     (ACHIEVEMENT_REQUESTS_SURFACE, true),
     (STEP_UP_SURFACE, true),
+    (Surface("web_uploads"), true),
 ];

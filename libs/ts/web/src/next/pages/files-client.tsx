@@ -45,7 +45,6 @@ import { widgetName, widgets } from "../../widgets";
 import {
   countFileItems,
   countFilesSummary,
-  duplicateStoredFileNames,
   fileBasename,
   fileKindLabel,
   filesSearchParams,
@@ -53,7 +52,6 @@ import {
   spaceActor,
   spaceFileDownloadHref,
   spaceFileHref,
-  spaceFileTargetPath,
   spaceFilesHref,
   spaceFileRoleLabel,
   type FilesAnswer,
@@ -207,7 +205,7 @@ export function FilesClient({
   };
   webBase: string;
   reader: string;
-  space: { name: string; role: TaskSpaceAccess["role"] };
+  space: TaskSpaceAccess & { name: string };
   query: FilesQuery;
   readAt: number;
   timeZone: string;
@@ -349,7 +347,7 @@ export function FilesClient({
     const { task } = result;
     const chosen = result.files.find((file) => !file.link);
     const href =
-      chosen && spaceFileHref(webBase, scene, chosen.key, chosen.version);
+      chosen && spaceFileHref(webBase, scene, chosen.id, chosen.version);
     if (!chosen || !href) return [];
     const minutes = Math.max(
       0,
@@ -564,23 +562,13 @@ export function FilesClient({
         groups: filteredGroups.map(({ task, files }) => {
           const shownAll = Boolean(expanded[task.task_id]);
           const visible = shownAll ? files : files.slice(0, 5);
-          const duplicateNames = duplicateStoredFileNames(
-            current.groups.find((group) => group.task.task_id === task.task_id)
-              ?.files ?? files,
-          );
           return {
             id: task.task_id,
             title: `${task.key} · ${task.title}`,
             summary:
               countFileItems(t, files) || t("web.files.filesClient.zeroFiles"),
             rows: visible.map((file) => {
-              const targetPath = spaceFileTargetPath(file, duplicateNames);
-              const href = spaceFileHref(
-                webBase,
-                scene,
-                targetPath,
-                file.version,
-              );
+              const href = spaceFileHref(webBase, scene, file.id, file.version);
               const coverKind = file.link
                 ? ("link" as const)
                 : fileNameKind(file.title);
@@ -639,8 +627,7 @@ export function FilesClient({
                 selected:
                   activeFileId !== undefined
                     ? activeFileId === file.id
-                    : activeFilePath !== undefined &&
-                      activeFilePath === targetPath,
+                    : activeFilePath === file.id,
                 onOpen: href
                   ? () => {
                       openFileRoute(href);
@@ -705,10 +692,8 @@ export function FilesClient({
       ),
     );
     const rows = current.groups.flatMap(({ task, files }) => {
-      const duplicateNames = duplicateStoredFileNames(files);
       return files.map((file) => {
-        const targetPath = spaceFileTargetPath(file, duplicateNames);
-        const href = spaceFileHref(webBase, scene, targetPath, file.version);
+        const href = spaceFileHref(webBase, scene, file.id, file.version);
         const coverKind = file.link
           ? ("link" as const)
           : fileNameKind(file.title);
@@ -748,7 +733,7 @@ export function FilesClient({
           selected:
             activeFileId !== undefined
               ? activeFileId === file.id
-              : activeFilePath !== undefined && activeFilePath === targetPath,
+              : activeFilePath === file.id,
           onOpen: href
             ? () => {
                 openFileRoute(href);

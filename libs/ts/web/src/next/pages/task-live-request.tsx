@@ -9,7 +9,10 @@ import { WaitingCard, type WaitingAction } from "@lorebay/ui/waiting-card";
 import { PageLink } from "../../views/spaces/outlines/task-live-view/panel-frame";
 import { useDecisionCapture } from "../../views/spaces/requests/step-up/step-up-view";
 import { Mark } from "../../views/spaces/tasks/task-page/frame";
-import { TaskRequestPager } from "../../views/spaces/tasks/task-page/task-request-controls";
+import {
+  ReadOnlyRequestDrafts,
+  TaskRequestPager,
+} from "../../views/spaces/tasks/task-page/task-request-controls";
 import {
   currentAction,
   decisionReceipt,
@@ -73,6 +76,10 @@ export function LiveRequest({
   const view = useTask({ ...unused, ...props }, useDecisionCapture());
   const t = useTranslations();
   const receipt = decisionReceipt(view);
+  const draft =
+    view.readOnlyRequestDrafts.length > 0 ? (
+      <ReadOnlyRequestDrafts view={view} hideQuestion />
+    ) : null;
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
   if (closed && !view.requestPending && !view.answerRecord && !receipt) {
@@ -96,12 +103,16 @@ export function LiveRequest({
       // The sheet shows no heading, so it says it here too.
       hint: variant === "dock" ? said : undefined,
       openLabel: t("web.tasks.taskPage.viewAction"),
-      actions:
-        variant === "dock" ? (
-          <Button size="touch" onClick={closed.close}>
-            {t("web.tasks.taskPage.closeAction")}
-          </Button>
-        ) : null,
+      actions: (
+        <>
+          {draft}
+          {variant === "dock" && (
+            <Button size="touch" onClick={closed.close}>
+              {t("web.tasks.taskPage.closeAction")}
+            </Button>
+          )}
+        </>
+      ),
     };
     return variant === "dock" ? (
       <Dock
@@ -120,7 +131,19 @@ export function LiveRequest({
     );
   }
   const action = currentAction(view, t);
-  const waiting = action ?? (receipt ? undefined : readOnlyRequest(view, t));
+  const readOnly = !action && !receipt ? readOnlyRequest(view, t) : undefined;
+  const waiting =
+    readOnly && draft
+      ? {
+          ...readOnly,
+          actions: (
+            <>
+              {readOnly.actions}
+              {draft}
+            </>
+          ),
+        }
+      : (action ?? readOnly);
   const pager =
     waiting && view.requestPager ? (
       <TaskRequestPager {...view.requestPager} phone={view.phone} />

@@ -1,4 +1,5 @@
 use lorebay_core::StorageOrigin;
+use lorebay_messages::Message;
 use lorebay_storage::Settings as StorageSettings;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, StreamExt, TryStream, TryStreamExt, future::BoxFuture, stream};
 use lorebay_core::{
     AgentFileCompleted, AgentFileDetail, ByteRange, CreatedTask, Event, EventLog, EventWake,
-    FILE_UPLOADED, FileAt, FileDetailBody, comment_purge_functions, consumers,
+    FILE_UPLOADED, FileAt, FileDetailBody, FileSettings, comment_purge_functions, consumers,
     file_location_owners, file_purge_functions, render_job_location_owners,
     render_job_purge_functions,
 };
@@ -98,6 +99,10 @@ impl StoresRecorded {
 }
 
 impl Entitlements for StoresRecorded {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -108,7 +113,7 @@ impl Entitlements for StoresRecorded {
                 Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Limit,
                     code: "test.refused",
-                    sentence: "The report limit was reached.".into(),
+                    sentence: Message::verbatim("The report limit was reached."),
                     members: Default::default(),
                 }))
             }
@@ -165,6 +170,10 @@ impl Entitlements for StoresRecorded {
     ) -> BoxFuture<'a, anyhow::Result<Preview>> {
         AllowAll.preview(db, ask)
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn check_store<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
@@ -179,7 +188,7 @@ impl Entitlements for StoresRecorded {
                 Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Limit,
                     code: "store.limit_reached",
-                    sentence: "The storage limit was reached.".into(),
+                    sentence: Message::verbatim("The storage limit was reached."),
                     members: Default::default(),
                 }))
             }
@@ -508,7 +517,8 @@ pub async fn make_render_jobs_for(
         .into_iter()
         .find(uploaded)
         .unwrap();
-    let consumers = consumers(kinds);
+    let largest = FileSettings::default().largest_preview;
+    let consumers = consumers(kinds, largest);
     let previews = consumers
         .iter()
         .find(|consumer| consumer.name() == "previews")

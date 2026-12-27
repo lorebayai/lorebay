@@ -26,8 +26,8 @@ use crate::helpers::{
 };
 use crate::preview_grants::KEY_1;
 use crate::previews::{
-    assert_preview_namespaces, internal_get, preview, preview_path, preview_text, ready_state,
-    store_inline,
+    assert_preview_namespaces, internal_get, large_image, preview, preview_path, preview_text,
+    ready_state, store_inline,
 };
 use crate::previews_route::{get_rendition, ready_grant};
 
@@ -244,6 +244,33 @@ async fn backfill_makes_missing_previews_when_renderer_is_added() {
     );
     let body = ready_state(&server, &browser, &ids[1]).await;
     assert_eq!(body["state"], "ready");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn render_preview_reads_ready_for_presentation_when_largest_preview_is_raised() {
+    let mut renderer = Renderer::start().await;
+    let server = Server::configured(|settings| {
+        renderer.configure(settings);
+        settings["files"]["largest_preview"] = json!("60MB");
+    })
+    .await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let deck = large_image(&server, &agent, &task, ("deck.pptx", 50_000_000)).await;
+
+    for _ in 0..2 {
+        let call = renderer.call().await;
+        assert_eq!(call.request["size"], 50_000_000);
+        let parts = match call.request["rendition_kind"].as_str().unwrap() {
+            "pages" => PAGES,
+            _ => STILL,
+        };
+        call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
+    }
+
+    let body = ready_state(&server, &browser, deck["file"]["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "ready", "{body}");
     server.stop().await;
 }
 

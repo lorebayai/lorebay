@@ -60,6 +60,8 @@ export function webEnvironment(at: Addresses) {
     WEB__BASES__MCP: `${at.web}/mcp`,
     WEB__API__URL: `http://${at.internal}`,
     WEB__PROXY__TRUSTED_HOPS: "0",
+    // Journeys press a decision as soon as it shows.
+    WEB__FORMS__DECISION_PRESS_DELAY: "0ms",
     WEB__LOCALE__FIXTURE: String(localeFixture),
   };
 }

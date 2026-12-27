@@ -166,7 +166,7 @@ fn reversal() -> Cond {
         )
 }
 
-// A control operation's Approval, which only an agent's own ask in a space opens.
+// A control operation's Approval, which only an agent's own ask opens.
 fn control_operation() -> Cond {
     Cond::any()
         .add(

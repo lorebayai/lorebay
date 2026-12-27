@@ -629,7 +629,12 @@ async fn record_deletion_start(
     change_id: Uuid,
     changes: &[account_change::Model],
 ) -> Result<DateTime<FixedOffset>, AccountDeletionError> {
-    super::account_link::end_in(transaction, account_id, &[super::account_link::RECOVERY]).await?;
+    super::account_link::end_in(
+        transaction,
+        account_id,
+        &[super::account_link::RECOVERY, super::account_link::SIGN_UP],
+    )
+    .await?;
     let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
     let change_repo = AccountChangeRepository::builder()
         .connection(transaction)
@@ -890,7 +895,7 @@ async fn prepare_final_deletion(
     Ok(Some(PreparedWrite::records(record, vec![op_record])))
 }
 
-async fn delete_account_rows(
+pub(super) async fn delete_account_rows(
     transaction: &DatabaseTransaction,
     accounts: &AccountRepository<'_, DatabaseTransaction>,
     account_id: Uuid,
@@ -935,7 +940,12 @@ async fn delete_account_rows(
         .build()
         .delete_by_account(account_id)
         .await?;
-    super::account_link::end_in(transaction, account_id, &[super::account_link::RECOVERY]).await?;
+    super::account_link::end_in(
+        transaction,
+        account_id,
+        &[super::account_link::RECOVERY, super::account_link::SIGN_UP],
+    )
+    .await?;
     HandOffRepository::builder()
         .connection(transaction)
         .build()

@@ -170,6 +170,7 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(AgentSignIn::FirstUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::LastUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::UnusedNotifiedAt))
+        .col(boolean(AgentSignIn::PluginOfferPending).default(false))
         .col(timestamp_with_time_zone_null(AgentSignIn::EndedAt))
         .col(text_null(AgentSignIn::EndReason))
         .col(uuid_null(AgentSignIn::EndActorId))

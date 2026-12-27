@@ -6,6 +6,7 @@ import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { HealthFigure, type DirectorySpace } from "@lorebay/ui/space-card";
+import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
 import { personInitials } from "@lorebay/ui/person-initials";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -16,8 +17,18 @@ import {
   type OpenRecord,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
+import {
+  Check,
+  CircleDashed,
+  CircleHelp,
+  Pause,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Translate } from "../../../../messages";
+import { Icon } from "../../../icon";
 import css from "../widget-content/records.module.css";
 
 type CheckState = CheckPipState;
@@ -60,6 +71,30 @@ const healths = new Map<string, DirectorySpace["goals"][number]>([
   ["on", "on-track"],
   ["proposed", "proposed"],
 ]);
+
+const phoneStates = new Map<string, [StateChipTone, LucideIcon]>([
+  ["off", ["off", X]],
+  ["blocked", ["off", Pause]],
+  ["risk", ["risk", TriangleAlert]],
+  ["missing", ["risk", CircleHelp]],
+  ["on", ["on", Check]],
+  ["achieved", ["on", Check]],
+  ["proposed", ["neutral", CircleDashed]],
+  ["noagent", ["neutral", CircleDashed]],
+]);
+
+function PhoneState({ state, word }: { state: string; word: string }) {
+  const [tone, icon] = phoneStates.get(state) ?? [];
+  return (
+    <StateChip
+      appearance="plain"
+      tone={tone}
+      leading={icon && <Icon icon={icon} />}
+    >
+      {word}
+    </StateChip>
+  );
+}
 
 function DateLeft({ due, day }: { due?: string; day: string }) {
   const t = useTranslations();
@@ -217,9 +252,23 @@ export function HomeGoals({
         );
         const showWord = variant === "check-progress" && Boolean(word);
         const showChecks = total > 0;
-        const body = (
+        const phoneLine = goal.reason ? (
+          <span dir="auto">{goal.reason}</span>
+        ) : (
+          variant !== "check-progress" &&
+          goal.due && <DateLeft due={goal.due} day={day} />
+        );
+        const body = phone ? (
           <>
-            {variant === "check-progress" && detail && !phone && goal.owner && (
+            <span className={css.goalText}>
+              <strong dir="auto">{goal.name}</strong>
+              {phoneLine && <span className={css.goalFacts}>{phoneLine}</span>}
+            </span>
+            {word && <PhoneState state={goal.state} word={word} />}
+          </>
+        ) : (
+          <>
+            {variant === "check-progress" && detail && goal.owner && (
               <span className={css.goalOwner} title={goal.owner}>
                 <Avatar size="md" aria-hidden="true">
                   <AvatarFallback>
@@ -362,10 +411,10 @@ export function HomeGoals({
             ) : (
               control
             )}
-            {detail && !goal.agent && goal.joinPrompt && onOpen && (
+            {detail && !phone && !goal.agent && goal.joinPrompt && onOpen && (
               <CopyGoalPrompt key={goal.joinPrompt} prompt={goal.joinPrompt} />
             )}
-            {detail && pending && onOpen && (
+            {detail && !phone && pending && onOpen && (
               <button
                 type="button"
                 className={css.goalRequest}

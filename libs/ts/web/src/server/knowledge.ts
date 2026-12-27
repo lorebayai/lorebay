@@ -137,6 +137,7 @@ function entryFromListItem(item: KnowledgeListItem): Entry | undefined {
   if (!slug) return undefined;
   return {
     id: item.id,
+    key: item.key,
     slug,
     canonicalPath: segments.slice(0, -1),
     name: item.name,
@@ -236,6 +237,7 @@ export function projectEntry(
   const slug = segments.at(-1) ?? entry.key;
   return {
     id: entry.id,
+    key: entry.key,
     slug,
     canonicalPath: segments.slice(0, -1),
     changedAt: entry.provenance?.put_back?.at ?? entry.provenance?.at,
@@ -287,10 +289,12 @@ function approvalNote(t: Translate, provenance: KnowledgeProvenance) {
     capitalizeCustom: true,
   });
   const how =
-    args.channel === "none" ? undefined : t("web.knowledge.channel.note", args);
+    args.channel === "none"
+      ? undefined
+      : t("web.knowledgeServer.channel.note", args);
   const mark = provenance.mark || undefined;
   if (how && mark)
-    return t("web.knowledge.channel.noteWithMark", { how, mark });
+    return t("web.knowledgeServer.channel.noteWithMark", { how, mark });
   return how ?? mark;
 }
 

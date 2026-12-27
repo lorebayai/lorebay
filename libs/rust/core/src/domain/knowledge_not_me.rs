@@ -4,6 +4,7 @@ use lorebay_messages::{Message, Value, message};
 use sea_orm::{Set, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -579,7 +580,13 @@ async fn open_reversal(
     ));
     let (proposal, before) = reversal_proposal(context, parent.id)?;
     let after = EntrySnapshot::read(write.transaction(), &context.locked.entry).await?;
-    let proposal = rebased(proposal.clone(), &before, &after).unwrap_or(proposal);
+    let merge_words = write.state().settings().core.spaces.merge_words;
+    // Merging long texts takes CPU for longer than an async worker may be held.
+    let proposal = spawn_blocking(move || {
+        rebased(proposal.clone(), (&before, &after), merge_words).unwrap_or(proposal)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
     persist_batches(
         write,
         &[PreparedBatch {
