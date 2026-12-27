@@ -213,26 +213,58 @@ async fn later_decision_suppresses_earlier_reply_quote() -> Result<()> {
     call(&server, &juno, "answer_request", relay).await;
     let sam_bearer = sam["access_token"].as_str().context("sam token")?;
     let first = wait_for_inbox_update(&server, sam_bearer, REPLY_INBOX, |item| {
-        item["text"].as_str().is_some_and(|t| t.contains("First words"))
+        item["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("First words"))
     })
     .await
     .context("Sam's first Reply update")?;
-    let first_id = first["items"][0]["id"].as_str().context("first id")?.to_owned();
+    let first_id = first["items"][0]["id"]
+        .as_str()
+        .context("first id")?
+        .to_owned();
     let req_path = format!("{}/requests/{req_id}", namespace_space_path(slug));
-    let current: Value = request(&server, &dana, Method::GET, &req_path, Value::Null).await.json().await?;
+    let current: Value = request(&server, &dana, Method::GET, &req_path, Value::Null)
+        .await
+        .json()
+        .await?;
     let not_me = json!({"decision": current["resolution"]["not_me"]["decision"]});
-    let taken = request(&server, &dana, Method::POST, &format!("{req_path}/not-me"), not_me).await;
-    ensure!(taken.status() == StatusCode::OK, "not-me failed: {}", taken.text().await?);
+    let taken = request(
+        &server,
+        &dana,
+        Method::POST,
+        &format!("{req_path}/not-me"),
+        not_me,
+    )
+    .await;
+    ensure!(
+        taken.status() == StatusCode::OK,
+        "not-me failed: {}",
+        taken.text().await?
+    );
     answer_with(&server, &dana, slug, req_id, "Second words").await?;
     wait_for_inbox_update(&server, sam_bearer, REPLY_INBOX, |item| {
-        item["text"].as_str().is_some_and(|t| t.contains("Second words"))
+        item["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Second words"))
     })
     .await
     .context("Sam's second Reply update")?;
-    let items = get_inbox(&server, sam_bearer, REPLY_INBOX).await?["items"].as_array().cloned().context("items")?;
-    let stale = items.iter().find(|item| item["id"] == first_id).context("missing first item")?;
+    let items = get_inbox(&server, sam_bearer, REPLY_INBOX).await?["items"]
+        .as_array()
+        .cloned()
+        .context("items")?;
+    let stale = items
+        .iter()
+        .find(|item| item["id"] == first_id)
+        .context("missing first item")?;
     let stale_text = stale["text"].as_str().context("stale text")?;
-    ensure!(items.len() == 2 && !stale_text.contains("First words") && !stale_text.contains("Second words"), "{items:?}");
+    ensure!(
+        items.len() == 2
+            && !stale_text.contains("First words")
+            && !stale_text.contains("Second words"),
+        "{items:?}"
+    );
     server.stop().await;
     Ok(())
 }
