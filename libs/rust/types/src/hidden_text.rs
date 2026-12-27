@@ -109,45 +109,59 @@ pub fn character_hidden_runs(text: &str) -> Vec<TextHiddenRun> {
     let mut runs = class_runs(text);
     let comments = comment_runs(text);
     if !comments.is_empty() {
-        let (stripped, orig) = strip_byte_ranges(text, &comments);
+        let (stripped, pieces) = strip_byte_ranges(text, &comments);
+        let mut extra = Vec::new();
+        let (mut piece_idx, mut run_idx) = (0, 0);
         for (range, kind) in hidden_chars(&stripped) {
-            let kind = match kind {
-                HiddenTextKind::BidiControl => TextHiddenKind::BidiControl,
-                HiddenTextKind::ZeroWidth => TextHiddenKind::ZeroWidth,
-            };
-            let start = byte_offset(orig[range.start]);
-            let end = byte_offset(orig[range.end - 1]) + 1;
-            if !runs
-                .iter()
-                .any(|run| run.kind == kind && run.start <= start && end <= run.end)
-            {
-                runs.push(TextHiddenRun { start, end, kind });
+            while piece_idx + 1 < pieces.len() && pieces[piece_idx + 1].0 <= range.start {
+                piece_idx += 1;
+            }
+            let (stripped_base, orig_base) = pieces[piece_idx];
+            let start = byte_offset(orig_base + (range.start - stripped_base));
+            let end = byte_offset(orig_base + (range.end - stripped_base));
+            let kind = hidden_text_kind(kind);
+            while run_idx < runs.len() && runs[run_idx].end <= start {
+                run_idx += 1;
+            }
+            let covered = runs
+                .get(run_idx)
+                .is_some_and(|run| run.kind == kind && run.start <= start && end <= run.end);
+            if !covered {
+                extra.push(TextHiddenRun { start, end, kind });
             }
         }
+        runs.extend(extra);
         runs.extend(comments);
     }
     runs.sort_by_key(|run| (run.start, run.end));
     runs
 }
 
-fn strip_byte_ranges(text: &str, runs: &[TextHiddenRun]) -> (String, Vec<usize>) {
+fn hidden_text_kind(kind: HiddenTextKind) -> TextHiddenKind {
+    match kind {
+        HiddenTextKind::BidiControl => TextHiddenKind::BidiControl,
+        HiddenTextKind::ZeroWidth => TextHiddenKind::ZeroWidth,
+    }
+}
+
+fn strip_byte_ranges(text: &str, runs: &[TextHiddenRun]) -> (String, Vec<(usize, usize)>) {
     let mut stripped = String::with_capacity(text.len());
-    let mut orig = Vec::with_capacity(text.len());
+    let mut pieces = Vec::with_capacity(runs.len() + 1);
     let mut cursor = 0;
     for run in runs {
         let start = usize::try_from(run.start).unwrap_or(text.len());
         let end = usize::try_from(run.end).unwrap_or(text.len());
         if start > cursor {
+            pieces.push((stripped.len(), cursor));
             stripped.push_str(&text[cursor..start]);
-            orig.extend(cursor..start);
         }
         cursor = cursor.max(end);
     }
     if cursor < text.len() {
+        pieces.push((stripped.len(), cursor));
         stripped.push_str(&text[cursor..]);
-        orig.extend(cursor..text.len());
     }
-    (stripped, orig)
+    (stripped, pieces)
 }
 
 // Fillers that print as empty space but count as letters, marks or symbols.
