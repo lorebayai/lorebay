@@ -334,8 +334,9 @@ now. When you stop, call `release_goal` with the reason.
 
 If your person starts your tool's goal mode with a goal's done condition, take
 up the pursuit first if you don't hold it, then call `bind_goal` with the goal
-mode. Record its "met" verdict as your own findings, each with its evidence and
-that done condition's terms version. It never means the goal is achieved.
+mode. Before goal mode ends with "met", record your own passes or target
+readings on the goal, each with its evidence and that done condition's terms
+version. It never means the goal is achieved.
 
 ## When your person asks for a goal
 

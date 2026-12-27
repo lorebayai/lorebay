@@ -54,7 +54,10 @@ import type {
   InboxSubject,
   InboxWriteReceipt,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
+import {
+  InboxView,
+  inboxEmptyTitle,
+} from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
 import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
@@ -260,6 +263,24 @@ function appendNewWork(base: InboxData, page: InboxPageData): InboxData {
       ...(base.newWork ?? []),
       ...(page.newWork ?? []).filter(({ id }) => !ids.has(id)),
     ],
+  };
+}
+
+function appendAlsoDecide(base: InboxData, page: InboxPageData): InboxData {
+  if (!base.waiting) return base;
+  const ids = new Set(base.waiting.also_decide.map(({ id }) => id));
+  return {
+    ...base,
+    readAt: page.readAt,
+    alsoDecideCursor: page.alsoDecideCursor,
+    alsoDecideHasMore: page.alsoDecideHasMore,
+    waiting: {
+      ...base.waiting,
+      also_decide: [
+        ...base.waiting.also_decide,
+        ...(page.alsoDecide ?? []).filter(({ id }) => !ids.has(id)),
+      ],
+    },
   };
 }
 
@@ -506,6 +527,7 @@ export function InboxClient({
   const [loading, setLoading] = useState(false);
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
   const [newOlder, setNewOlder] = useState<Older>("idle");
+  const [alsoOlder, setAlsoOlder] = useState<Older>("idle");
   const [failedWrites, setFailedWrites] = useState<
     { accepted: Accepted; detail: ClientText }[]
   >([]);
@@ -696,6 +718,7 @@ export function InboxClient({
       setLoading(true);
       setOlder("idle");
       setNewOlder("idle");
+      setAlsoOlder("idle");
       publishWindow({
         ...latest.current,
         origin,
@@ -717,6 +740,7 @@ export function InboxClient({
       });
       setOlder((before) => (before === "loading" ? "idle" : before));
       setNewOlder((before) => (before === "loading" ? "idle" : before));
+      setAlsoOlder((before) => (before === "loading" ? "idle" : before));
       return;
     }
     setFocusError(undefined);
@@ -724,6 +748,7 @@ export function InboxClient({
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
     setNewOlder("idle");
+    setAlsoOlder("idle");
   }
 
   const replaceOrigin = useEffectEvent(() => {
@@ -757,6 +782,7 @@ export function InboxClient({
     setLoading(false);
     setOlder(data.cursor ? "idle" : "done");
     setNewOlder("idle");
+    setAlsoOlder("idle");
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -996,8 +1022,13 @@ export function InboxClient({
     const current = latest.current;
     publishWindow({ ...current, data: merge(current.data, result.value) });
     setState(
-      result.value.cursor || result.value.newWorkCursor ? "idle" : "done",
+      result.value.cursor ||
+        result.value.newWorkCursor ||
+        result.value.alsoDecideHasMore
+        ? "idle"
+        : "done",
     );
+    return result.value;
   }
 
   function loadOlder() {
@@ -1011,6 +1042,24 @@ export function InboxClient({
       setNewOlder,
       appendNewWork,
     );
+  }
+
+  async function loadAlsoDecide() {
+    let cursor = latest.current.data.alsoDecideCursor;
+    const before = new Set(
+      latest.current.data.waiting?.also_decide.map(({ id }) => id),
+    );
+    while (latest.current.data.alsoDecideHasMore || cursor) {
+      const next = await loadPage(
+        { tab: "also", cursor },
+        setAlsoOlder,
+        appendAlsoDecide,
+      );
+      if (!next) return;
+      if (next.alsoDecide?.some(({ id }) => !before.has(id))) return;
+      cursor = next.alsoDecideCursor;
+      if (!cursor) return;
+    }
   }
 
   function recordError(row: string, detail?: ClientText) {
@@ -2256,6 +2305,7 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
+            emptyTitle={inboxEmptyTitle(t, frame.namespace.name)}
             line={inboxEmpty}
             secondary={hasOpenBanner}
           />
@@ -2428,6 +2478,17 @@ export function InboxClient({
           : undefined
       }
       onLoadNewWork={loadNewWork}
+      alsoDecideOlder={
+        windowState.matches &&
+        (current.alsoDecideHasMore ||
+          current.alsoDecideCursor ||
+          alsoOlder === "done")
+          ? alsoOlder
+          : undefined
+      }
+      onLoadAlsoDecide={() => {
+        void loadAlsoDecide();
+      }}
       onRetry={() => {
         if (
           readError ||

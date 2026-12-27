@@ -111,7 +111,7 @@ export function NewPasswordClient({
     hydrated && recovery ? submitRecovery : action,
     { stripCode: true },
   );
-  const errors = useFieldWords(result?.fields);
+  const errors = useFieldWords(result?.fields, passwordRule);
   if (result?.ok === false && result.code === "setup_link.ended")
     return (
       <SetupLinkRefused

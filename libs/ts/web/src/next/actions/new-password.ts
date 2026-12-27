@@ -21,6 +21,7 @@ import {
   recoveryCookie,
   type CookieChange,
 } from "../../server/session-cookie";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   hostedPassword,
   newPasswordInput,
@@ -155,10 +156,12 @@ async function openRecoveryLink(
 ): Promise<
   { opened: readonly CookieChange[] } | { failure: NewPasswordResult }
 > {
+  const languages = await signInLanguages();
   const confirm: RecoveryForm = {
     step: "confirm_link",
     code,
     kind: "recovery",
+    ...(languages && { languages }),
   };
   try {
     const { result, change } = await startDevice(() =>

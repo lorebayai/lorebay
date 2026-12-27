@@ -14,6 +14,7 @@ import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { PinUndoScope } from "../../shell/pin-undo";
@@ -100,7 +101,7 @@ async function readTaskLivePage(
     call(readTaskOutline, {
       ...scope,
       order: choice.twin_order,
-      limit: "20",
+      limit: String(getConfig().lists.rows),
     }),
     pinPromise,
   ]);
@@ -214,6 +215,7 @@ export default withAreas(
     "web.goals",
     "web.knowledge",
     "web.outlines",
+    "web.requestReview",
     "requests",
     "spaces",
     "tasks",

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RunMode, every};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_types::Clock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query, SelectStatement, UnionType};
 use sea_orm::{
@@ -96,12 +96,11 @@ async fn sweep(context: &JobContext, clock: &dyn Clock, settings: &Settings) -> 
         .fixed_offset();
     let database = context.database();
     while !context.is_stopping() {
-        let progress =
-            context
-                .step(database.write(async |transaction| {
-                    delete_batch(transaction, cutoff, held_before).await
-                }))
-                .await?;
+        let progress = context
+            .step(database.write(async |transaction| {
+                delete_batch(transaction, cutoff, held_before, context.clean_up_batch()).await
+            }))
+            .await?;
         if let SweepProgress::Complete { blocked_by } = progress {
             if let Some(consumer) = blocked_by {
                 error!(
@@ -119,6 +118,7 @@ async fn delete_batch(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<FixedOffset>,
     held_before: DateTime<FixedOffset>,
+    limit: u64,
 ) -> Result<SweepProgress, DbErr> {
     // A new consumer's first position and this run never cross: both take the event retention lock.
     lock_retention(transaction).await?;
@@ -128,9 +128,10 @@ async fn delete_batch(
         cutoff,
         held_before,
         floor.as_ref().map(|(_, at)| *at),
+        limit,
     )
     .await?;
-    let released = released_fact_ids(transaction, held_before).await?;
+    let released = released_fact_ids(transaction, held_before, limit).await?;
     let facts = released.len() as u64;
     fact_ids.extend(released);
     delete_moment_facts(transaction, &fact_ids).await?;
@@ -143,8 +144,8 @@ async fn delete_batch(
             .await?
             .rows_affected
     };
-    let parked = delete_completed_parks(transaction, cutoff).await?;
-    if events == RETENTION_BATCH || parked == RETENTION_BATCH || facts == RETENTION_BATCH {
+    let parked = delete_completed_parks(transaction, cutoff, limit).await?;
+    if events == limit || parked == limit || facts == limit {
         return Ok(SweepProgress::More);
     }
 
@@ -235,6 +236,7 @@ async fn expired_event_batch(
     cutoff: DateTime<FixedOffset>,
     held_before: DateTime<FixedOffset>,
     floor: Option<Position>,
+    limit: u64,
 ) -> Result<(Vec<i64>, Vec<Uuid>), DbErr> {
     let mut expired = expired_events(transaction, cutoff);
     if let Some(at) = floor {
@@ -244,7 +246,7 @@ async fn expired_event_batch(
         .column(EventColumn::Id)
         .order_by_asc(EventColumn::Xid)
         .order_by_asc(EventColumn::Seq)
-        .limit(RETENTION_BATCH)
+        .limit(limit)
         .into_tuple::<(i64, Uuid)>()
         .all(transaction)
         .await?;
@@ -266,6 +268,7 @@ async fn expired_event_batch(
 async fn released_fact_ids(
     transaction: &DatabaseTransaction,
     held_before: DateTime<FixedOffset>,
+    limit: u64,
 ) -> Result<Vec<Uuid>, DbErr> {
     let event_remains = Query::select()
         .expr(Expr::val(1))
@@ -277,13 +280,14 @@ async fn released_fact_ids(
         .column(FactColumn::EventId)
         .filter(FactColumn::HeldUntil.lt(held_before))
         .filter(Expr::exists(event_remains).not())
-        .limit(RETENTION_BATCH);
+        .limit(limit);
     batch.into_tuple::<Uuid>().all(transaction).await
 }
 
 async fn delete_completed_parks(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<FixedOffset>,
+    limit: u64,
 ) -> Result<u64, DbErr> {
     let batch = ParkedEvents::find()
         .select_only()
@@ -293,7 +297,7 @@ async fn delete_completed_parks(
         .order_by_asc(ParkedColumn::AppliedAt)
         .order_by_asc(ParkedColumn::Consumer)
         .order_by_asc(ParkedColumn::EventId)
-        .limit(RETENTION_BATCH);
+        .limit(limit);
     let key = Expr::tuple([
         Expr::col(ParkedColumn::Consumer),
         Expr::col(ParkedColumn::EventId),

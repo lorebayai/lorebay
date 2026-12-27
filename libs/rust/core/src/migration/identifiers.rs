@@ -104,6 +104,7 @@ pub(super) enum SpaceAgentFileVersion {
     Id,
     Multipart,
     PersonId,
+    PersonSignInId,
     Received,
     RefusedAt,
     Role,

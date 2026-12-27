@@ -798,8 +798,16 @@ fn assert_mcp_revision_record(
     expected["was_outdated"] = json!(was_outdated);
     expected["proposal_id"] = web_record["proposals"][0]["id"].clone();
     expected["decisions"] = json!([]);
+    assert!(expected["target"]["short_link"].is_string());
+    expected["target"]["short_link"] = Value::Null;
     for child in expected["proposals"].as_array_mut().unwrap() {
         child["decisions"] = json!([]);
+        assert!(child["target"]["short_link"].is_string());
+        child["target"]["short_link"] = Value::Null;
+    }
+    for word in expected["words"]["proposals"].as_array_mut().unwrap() {
+        assert!(word["target"]["short_link"].is_string());
+        word["target"]["short_link"] = Value::Null;
     }
     assert_eq!(&expected, mcp_record);
 }

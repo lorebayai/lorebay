@@ -2181,6 +2181,9 @@ fn repeat_roles(
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
+        CompleteAgentFile | RegisterAgentFile if !caller.is_agent() => {
+            Ok(RepeatAccess::Roles(WRITE_ROLES))
+        }
         AddCheckpoint | AskApproval | ClaimTask | CompleteAgentFile | CreateTask | FinishTask
         | LinkFile | RegisterAgentFile | StartTask => {
             caller.agent()?;

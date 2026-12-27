@@ -1833,5 +1833,15 @@ async fn goal_context_and_binding_from_the_terminal() {
         get(&server, &format!("{}/goals/G-1", space_path(&space))).await["pursuer"]["goal_mode"]
     );
     let human = goal_command(&server, &space, "done-condition", &[]).await;
-    assert!(String::from_utf8_lossy(&human.stdout).contains("\nDone when each check holds:\n"));
+    assert_success(&human);
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout).trim_end_matches('\n'),
+        get(
+            &server,
+            &format!("{}/goals/G-1/done-condition", space_path(&space))
+        )
+        .await["text"]
+            .as_str()
+            .unwrap()
+    );
 }

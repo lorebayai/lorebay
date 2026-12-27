@@ -67,7 +67,6 @@ use crate::{
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
 const BATCH: u64 = 100;
 const INDEX_BATCH: usize = 200;
-const RETRY_DELAY: Duration = Duration::from_secs(60);
 
 /// Builds export ZIPs and schedules expired bytes for deletion.
 pub struct BuildExportsJob;
@@ -128,7 +127,7 @@ struct Schedule<'a> {
 impl Schedule<'_> {
     async fn run(mut self) {
         let context = self.context;
-        let mut ticks = interval(Duration::from_secs(1));
+        let mut ticks = interval(self.state.settings().core.paces.export_build);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             select! {
@@ -169,7 +168,7 @@ impl Schedule<'_> {
             Ok(false) => context.clean_up_every(),
             Err(error) => {
                 tracing::warn!(%error, "could not clean up expired exports");
-                RETRY_DELAY
+                self.state.settings().core.paces.export_retry
             }
         };
         self.next_expiry = Instant::now() + delay;
@@ -195,7 +194,8 @@ impl Schedule<'_> {
     }
 
     async fn next_waiting(&mut self) -> Option<export::Model> {
-        self.attempted.retain(|_, at| at.elapsed() < RETRY_DELAY);
+        self.attempted
+            .retain(|_, at| at.elapsed() < self.state.settings().core.paces.export_retry);
         let skipped = self.attempted.keys().copied().collect();
         let busy = self.building.iter().copied().collect();
         let (context, state) = (self.context, self.state);

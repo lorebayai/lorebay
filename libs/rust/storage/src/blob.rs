@@ -151,10 +151,10 @@ pub struct Upload {
 }
 
 /// Selects local disk or S3 from `storage.blob_store`; an unopenable store refuses startup.
-/// S3 gives each journal call `storage_timeout`.
+/// S3 uses the storage settings for journal calls and retries.
 pub async fn default_blob_store(
     config: &Config,
-    storage_timeout: Duration,
+    settings: &crate::Settings,
 ) -> Result<Arc<dyn BlobStore>, StorageError> {
     match config.blob_store {
         BlobStoreKind::Local => Ok(Arc::new(
@@ -167,9 +167,7 @@ pub async fn default_blob_store(
             )
             .await?,
         )),
-        BlobStoreKind::S3 => Ok(Arc::new(
-            S3BlobStore::connect(&config.s3, storage_timeout).await?,
-        )),
+        BlobStoreKind::S3 => Ok(Arc::new(S3BlobStore::connect(&config.s3, settings).await?)),
     }
 }
 

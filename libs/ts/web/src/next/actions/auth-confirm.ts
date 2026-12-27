@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { ConfirmationKind, RecoveryForm } from "../../server/auth";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   emailInput,
   newAccountInput,
@@ -45,8 +46,14 @@ export async function confirmAuthAction(
   if (!read || read.access.kind === "notice")
     return { ok: false, code: "unavailable", draft };
   const confirm = { step: "confirm_link", ...input.data } as const;
-  if (!hostedSignUpLink(input.data.kind, read.discovery))
-    return localAuthAction(() => host.auth.recover(confirm), { device: true });
+  if (!hostedSignUpLink(input.data.kind, read.discovery)) {
+    const languages =
+      input.data.kind === "email_change" ? undefined : await signInLanguages();
+    return localAuthAction(
+      () => host.auth.recover({ ...confirm, ...(languages && { languages }) }),
+      { device: true },
+    );
+  }
 
   const email = emailInput.safeParse(link.email);
   if (!email.success) return { ok: false, code: "link.invalid" };
@@ -56,8 +63,15 @@ export async function confirmAuthAction(
     password: formText(form, "password") ?? "",
   });
   if (!account.success) return { ...validationFailure(account.error), draft };
+  const languages = await signInLanguages();
   const result = await localAuthAction(
-    () => recoverAccount({ ...confirm, email: email.data, ...account.data }),
+    () =>
+      recoverAccount({
+        ...confirm,
+        email: email.data,
+        ...account.data,
+        ...(languages && { languages }),
+      }),
     { device: true },
   );
   return result.ok

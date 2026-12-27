@@ -270,6 +270,7 @@ const workChapters: Chapter[] = [
 const primaryQuestion: Question = {
   ...workScope,
   id: "R-19",
+  kind: "question",
   version: 1,
   title: "Should I publish the Crew and Fleet answers together?",
   short: "Publish the answers together?",
@@ -297,6 +298,7 @@ const helpCenterQuestionChat = {
 const amountQuestion: Question = {
   ...workScope,
   id: "R-20",
+  kind: "question",
   version: 1,
   title: "Should I keep the US price out of the Help Center?",
   short: "Keep the US price out?",
@@ -948,6 +950,12 @@ export function taskLiveFromRecord(
             spaceId: ask.spaceId,
             id: ask.id,
             recordId: ask.recordId,
+            kind:
+              ask.kind === "approval"
+                ? "approval"
+                : ask.kind === "answer"
+                  ? "question"
+                  : "request",
             title: ask.title,
             short: ask.short,
             asker: ask.who,

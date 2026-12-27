@@ -42,7 +42,15 @@ pub(super) struct Changes {
 }
 
 impl Changes {
-    pub fn check_visibility(&self, records: &Records) -> Result<(), TaskError> {
+    pub fn filter_records(
+        &self,
+        records: &mut Records,
+        first_new: Option<i64>,
+    ) -> Result<(), TaskError> {
+        // A new chapter can take any record whose timestamp follows its checkpoint.
+        records.retain(|key, content| {
+            first_new.is_some_and(|first| key.0 >= first) || self.includes(key.3, content)
+        });
         let children = records
             .iter()
             .filter_map(|(key, content)| matches!(content, Content::Child(_)).then_some(key.3))
@@ -84,7 +92,7 @@ impl Changes {
             .collect()
     }
 
-    pub fn includes(&self, id: Uuid, content: &Content) -> bool {
+    fn includes(&self, id: Uuid, content: &Content) -> bool {
         match content {
             Content::Child(_) => self.children.contains(&id),
             Content::Request(_) | Content::RequestLink(_) | Content::Outcome(_) => {

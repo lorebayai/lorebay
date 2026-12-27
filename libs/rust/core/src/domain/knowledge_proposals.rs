@@ -908,7 +908,8 @@ async fn load_lookups(
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
-    let linkable_entries = review_entry_links((transaction, state), caller, &entries).await?;
+    let linkable_entries =
+        review_entry_links((transaction, state), Some(caller), entries.values()).await?;
     let pairs = collect_version_pairs(&proposals, &entries);
     let versions = KnowledgeVersionRepository::builder()
         .connection(transaction)
@@ -941,10 +942,10 @@ async fn load_lookups(
     })
 }
 
-async fn review_entry_links(
+pub(super) async fn review_entry_links<'a>(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
-    caller: &Caller,
-    entries: &HashMap<Uuid, entry::Model>,
+    caller: Option<&Caller>,
+    entries: impl IntoIterator<Item = &'a entry::Model>,
 ) -> anyhow::Result<HashSet<Uuid>> {
     if !state
         .settings()
@@ -953,18 +954,17 @@ async fn review_entry_links(
     {
         return Ok(HashSet::new());
     }
-    let live_entries = entries
-        .values()
-        .filter(|entry| entry.deleted_at.is_none())
+    let mut seen = HashSet::new();
+    let live_entries: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| entry.deleted_at.is_none() && seen.insert(entry.id))
         .cloned()
         .collect();
-    Ok(
-        readable_entries(state, transaction, Some(caller), live_entries)
-            .await?
-            .into_iter()
-            .map(|entry| entry.id)
-            .collect(),
-    )
+    Ok(readable_entries(state, transaction, caller, live_entries)
+        .await?
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect())
 }
 
 fn collect_version_pairs(

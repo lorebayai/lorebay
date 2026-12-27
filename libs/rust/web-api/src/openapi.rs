@@ -152,6 +152,7 @@ use crate::{
     exports::by_id,
     exports::content,
     figures::read,
+    figures::read_returned,
     files::latest,
     files::list,
     files::read,

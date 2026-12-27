@@ -31,6 +31,230 @@ async fn upload_file_stores_parts_and_downloads_attachment() {
 }
 
 #[tokio::test]
+async fn upload_file_adds_separate_file_named_for_contributor() {
+    let (server, owner, agent) = setup().await;
+    task_helpers::space_member(&server, &owner, Method::POST, "contributor").await;
+    let contributor =
+        api_helpers::create_password_session_for(&server, "bob", api_helpers::DEVICE_A).await;
+    let task = create(&server, &agent, SPACE, "Reference notes").await;
+    let existing = register(&server, &agent, &task, 1).await;
+    let path = person_task_upload_path(&server, &task).await;
+    let key = uuid::Uuid::now_v7().to_string();
+    let start = idempotency::send(
+        &server,
+        &contributor,
+        (Method::POST, &path, &key),
+        json!({"name":"report.txt", "size":4}),
+    )
+    .await;
+    assert_eq!(start.status(), StatusCode::CREATED);
+    let store = start.json::<Value>().await.unwrap();
+    assert_ne!(store["file"]["id"], existing["file"]["id"]);
+    let path = person_store_path(&server, &store).await;
+    let part = server
+        .internal(Method::POST, &format!("{path}&offset=0"), "127.0.0.1")
+        .bearer_auth(contributor["access_token"].as_str().unwrap())
+        .header("content-type", "application/octet-stream")
+        .body("note")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(part.status(), StatusCode::OK);
+    assert_eq!(part.json::<Value>().await.unwrap()["received"], 4);
+    let response = person_report(&server, &contributor, &path, 4).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let file = response.json::<Value>().await.unwrap();
+    assert_eq!(file["name"], "report-2.txt");
+    assert_eq!(
+        content(&server, &agent, &store)
+            .await
+            .bytes()
+            .await
+            .unwrap(),
+        "note"
+    );
+    let seen = api_helpers::call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    let added = &seen["files"][0];
+    assert_eq!(added["id"], file["id"]);
+    assert_eq!(added["added_by"]["name"], "bob");
+    assert!(added.get("agent_id").is_none());
+    assert_eq!(
+        read(&server, &owner, task["key"].as_str().unwrap()).await["files"][0]["added_by"],
+        added["added_by"]
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_refuses_viewer() {
+    let (server, owner, agent) = setup().await;
+    task_helpers::space_member(&server, &owner, Method::POST, "viewer").await;
+    let viewer =
+        api_helpers::create_password_session_for(&server, "bob", api_helpers::DEVICE_A).await;
+    let task = create(&server, &agent, SPACE, "Reference notes").await;
+    let path = person_task_upload_path(&server, &task).await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &viewer,
+            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+            json!({"name":"report.txt", "size":4}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_replays_completed_person_store_after_task_ends() {
+    let (server, _, agent) = setup().await;
+    let session = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
+    for ending in [
+        (
+            "finish",
+            json!({"state":"failed","reason":"Reference work paused"}),
+        ),
+        (
+            "cancel",
+            json!({"reason":{"code":"stopped","words":"Reference work stopped"}}),
+        ),
+    ] {
+        assert_person_report_replays(&server, &session, &agent, ending).await;
+    }
+    server.stop().await;
+}
+
+async fn assert_person_report_replays(
+    server: &Server,
+    session: &Value,
+    agent: &Value,
+    (action, ending): (&str, Value),
+) {
+    let task = create(server, agent, SPACE, "Reference notes").await;
+    let path = person_task_upload_path(server, &task).await;
+    let upload = idempotency::send(
+        server,
+        session,
+        (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+        json!({"name":"notes.txt","content":"note","encoding":"utf-8"}),
+    )
+    .await;
+    assert_eq!(upload.status(), StatusCode::CREATED);
+    let file = upload.json::<Value>().await.unwrap();
+    let ended = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{}/tasks/{}/{action}",
+            namespace_space_path(SPACE),
+            task["key"].as_str().unwrap()
+        ),
+        ending,
+    )
+    .await;
+    assert_eq!(ended.status(), StatusCode::OK);
+    let path = format!(
+        "/v1/namespaces/{}/spaces/{}/files/{}/upload?store={}&sent=4",
+        server.team_id().await,
+        server.space_id(),
+        file["id"].as_str().unwrap(),
+        file["store_id"].as_str().unwrap()
+    );
+    let replay = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert_eq!(replay.json::<Value>().await.unwrap(), file);
+}
+
+#[tokio::test]
+async fn upload_file_hides_store_from_another_sign_in() {
+    let (server, _, agent) = setup().await;
+    let first = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
+    let second = api_helpers::create_password_session_ok(
+        &server,
+        "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    )
+    .await;
+    let task = create(&server, &agent, SPACE, "Reference notes").await;
+    let path = person_task_upload_path(&server, &task).await;
+    let key = uuid::Uuid::now_v7().to_string();
+    let body = json!({"name":"person.txt", "size":4});
+    let first_answer =
+        idempotency::send(&server, &first, (Method::POST, &path, &key), body.clone()).await;
+    assert_eq!(first_answer.status(), StatusCode::CREATED);
+    let store = first_answer.json::<Value>().await.unwrap();
+    assert_problem(
+        idempotency::send(&server, &second, (Method::POST, &path, &key), body).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let path = person_store_path(&server, &store).await;
+    let progress = server
+        .internal(Method::POST, &format!("{path}&offset=0"), "127.0.0.1")
+        .bearer_auth(second["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_problem(progress, StatusCode::NOT_FOUND, "not_found.generic").await;
+    assert_problem(
+        person_report(&server, &second, &path, 4).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn person_task_upload_path(server: &Server, task: &Value) -> String {
+    format!(
+        "/v1/namespaces/{}/spaces/{}/tasks/{}/upload",
+        server.team_id().await,
+        server.space_id(),
+        task["task_id"].as_str().unwrap()
+    )
+}
+
+async fn person_store_path(server: &Server, store: &Value) -> String {
+    format!(
+        "/v1/namespaces/{}/spaces/{}/files/{}/upload?store={}",
+        server.team_id().await,
+        server.space_id(),
+        store["file"]["id"].as_str().unwrap(),
+        store["id"].as_str().unwrap()
+    )
+}
+
+async fn person_report(
+    server: &Server,
+    session: &Value,
+    path: &str,
+    size: usize,
+) -> reqwest::Response {
+    server
+        .internal(Method::POST, &format!("{path}&sent={size}"), "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one inline upload flow includes replay and refused-key reuse"
@@ -38,32 +262,20 @@ async fn upload_file_stores_parts_and_downloads_attachment() {
 async fn upload_file_stores_inline_content() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Inline files").await;
-    let mut observed = Vec::new();
-    let mut expected = Vec::new();
-    for suffix in [
-        "/tasks/T-999/upload",
-        "/tasks/T-999/link",
-        "/files/F-999/upload?store=01900000-0000-7000-8000-000000000000&sent=0",
-    ] {
-        let path = format!("{}{suffix}", namespace_space_path("missing"));
-        let response = server
+    let path = format!("{}/tasks/T-999/link", namespace_space_path("missing"));
+    assert_problem(
+        server
             .internal(Method::POST, &path, "127.0.0.1")
             .bearer_auth(person["access_token"].as_str().unwrap())
-            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string());
-        let response = if suffix.ends_with("/upload") && suffix.starts_with("/tasks") {
-            response.json(&json!({"name":"file.txt","size":0,"description":"File"}))
-        } else if suffix.ends_with("/link") {
-            response.json(&json!({"address":"https://example.com/human"}))
-        } else {
-            response
-        };
-        let response = response.send().await.unwrap();
-        let status = response.status();
-        let problem = response.json::<Value>().await.unwrap();
-        observed.push((path.clone(), status, problem["code"].clone()));
-        expected.push((path, StatusCode::FORBIDDEN, json!("task.agent_only")));
-    }
-    assert_eq!(observed, expected);
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+            .json(&json!({"address":"https://example.com/human"}))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::FORBIDDEN,
+        "task.agent_only",
+    )
+    .await;
     assert_inline_files(&server, &agent, &task).await;
     assert_escaped_inline_file(&server, &agent, &task).await;
     assert_inline_refusals(&server, &agent, &task).await;
@@ -427,6 +639,8 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
         assert_eq!(response.status(), StatusCode::OK);
         let progress = response.json::<Value>().await.unwrap();
         assert_eq!(progress["outcome"], "done");
+        assert_eq!(progress["file_id"], store["file"]["id"]);
+        assert_eq!(progress["store_id"], store["id"]);
         assert_eq!(progress["received"], end);
     }
     let report_path = format!("{}&sent={}", store["upload"].as_str().unwrap(), bytes.len());

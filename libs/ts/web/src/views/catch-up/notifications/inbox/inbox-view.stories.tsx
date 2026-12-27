@@ -248,7 +248,10 @@ export const ServedRelayedAnswer: Story = {
       ),
     ).not.toHaveLength(0);
     await expect(
-      canvas.getAllByText(/relayed by Lark, which raised R-58/),
+      canvas.getAllByText(
+        /in chat, relayed by Lark \(Claude\), which raised R-58/,
+        { normalizer: (text) => text.replace(/[\u2068\u2069]/gu, "") },
+      ),
     ).not.toHaveLength(0);
     await expect(canvas.queryByText(/you said/i)).toBeNull();
   },

@@ -25,6 +25,7 @@ import {
 } from "../../server/fresh-challenge";
 import { gate, withEndedNotice } from "../../server/gate";
 import { forgetRecovery } from "../../server/held-recovery";
+import { languageCookie } from "../../server/locale";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
@@ -461,7 +462,14 @@ export async function localAuthAction(
     // Next.js controls cache headers on POST action responses.
     for (const cookie of mergeCookieChanges(replaced, result.changes, change))
       store.set(cookie);
+    const finishesSignIn =
+      (result.kind === "signed_in" && !result.keepLanguage) ||
+      (result.kind === "next_page" &&
+        setsSession(result) &&
+        result.page !== "second_step");
     if (result.kind === "signed_in") store.set(clearFreshChallenge());
+    if (finishesSignIn || result.kind === "password_saved")
+      store.set(cookieChange(languageCookie, "", 0));
     answer = result;
   } catch (error) {
     return refused(error);

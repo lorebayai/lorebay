@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{DatabaseError, WriteError, is_database_timeout};
@@ -28,11 +28,11 @@ use super::parked::{ParkedPass, Parking, park, process_parked, record_parking};
 use super::positions::{Progress, Taken, advance, holds_position, publish_position, take};
 use super::{
     APPLY_FAILED, Applied, BATCH_SIZE, ChangeConsumer, Event, EventError, EventWake,
-    HandlerFailure, LogHandler, POLL_INTERVAL, TRIES, TRY_INTERVAL, UNSUPPORTED_VERSION,
-    event_scopes, head_position, read_events,
+    HandlerFailure, LogHandler, UNSUPPORTED_VERSION, event_scopes, head_position, read_events,
 };
 
 /// Takes a log consumer under its lease, recovers publication and parked events, then advances the log.
+/// The runner's parts must include Core `Settings`.
 /// An idle run returns once another holder takes the consumer's position or it is retired or removed.
 pub struct LogConsumerJob {
     consumer: Arc<dyn ChangeConsumer>,
@@ -83,6 +83,10 @@ impl Job for LogConsumerJob {
             let name = self.consumer.name();
             let runtime = ConsumerRun {
                 context,
+                settings: context
+                    .parts()
+                    .get::<crate::Settings>()
+                    .context("missing Core Settings")?,
                 handler,
                 clock: &*self.clock,
                 needs_resync: AtomicBool::new(false),
@@ -135,15 +139,16 @@ pub fn log_jobs(
 
 const TIMEOUT_BACKOFF_MULTIPLIER: u32 = 4;
 
-fn delay_after(timed_out: &AtomicBool) -> Duration {
+fn delay_after(timed_out: &AtomicBool, poll: Duration) -> Duration {
     if timed_out.swap(false, Ordering::Relaxed) {
-        POLL_INTERVAL * TIMEOUT_BACKOFF_MULTIPLIER
+        poll * TIMEOUT_BACKOFF_MULTIPLIER
     } else {
-        POLL_INTERVAL
+        poll
     }
 }
 
 pub(super) struct ConsumerRun<'a> {
+    settings: crate::Settings,
     pub context: &'a JobContext,
     pub handler: &'a dyn LogHandler,
     clock: &'a dyn Clock,
@@ -158,20 +163,22 @@ impl ConsumerRun<'_> {
 
     async fn process_log(&self, taken: &mut Taken, wake: &EventWake) -> Result<()> {
         let mut parked_pending = process_parked(self, taken, ParkedPass::Replay).await?;
-        let mut recover_after = Instant::now() + POLL_INTERVAL;
+        let mut recover_after = Instant::now() + self.settings.paces.event_poll;
         while !self.context.is_stopping() {
             let pending_before = parked_pending || taken.published != taken.applied;
             if pending_before && Instant::now() >= recover_after {
                 self.recover_live(taken).await?;
                 // A partial fan-out can carry its publication gap into a new park.
                 parked_pending = process_parked(self, taken, ParkedPass::Recover).await?;
-                recover_after = Instant::now() + delay_after(&self.timed_out);
+                recover_after =
+                    Instant::now() + delay_after(&self.timed_out, self.settings.paces.event_poll);
             }
             if !self.step_log(taken, wake).await? {
                 break;
             }
             if !pending_before && taken.published != taken.applied {
-                recover_after = Instant::now() + delay_after(&self.timed_out);
+                recover_after =
+                    Instant::now() + delay_after(&self.timed_out, self.settings.paces.event_poll);
             }
         }
         Ok(())
@@ -189,7 +196,7 @@ impl ConsumerRun<'_> {
                 tokio::select! {
                     biased;
                     () = self.context.stopped() => Ok(false),
-                    () = sleep(POLL_INTERVAL * TIMEOUT_BACKOFF_MULTIPLIER) => Ok(true),
+                    () = sleep(self.settings.paces.event_poll * TIMEOUT_BACKOFF_MULTIPLIER) => Ok(true),
                 }
             }
             Err(error) => Err(error),
@@ -216,7 +223,7 @@ impl ConsumerRun<'_> {
             tokio::select! {
                 biased;
                 () = self.context.stopped() => break,
-                () = sleep(delay_after(&self.timed_out)) => {}
+                () = sleep(delay_after(&self.timed_out, self.settings.paces.event_poll)) => {}
             }
         }
         Ok(())
@@ -333,7 +340,7 @@ impl ConsumerRun<'_> {
             biased;
             () = self.context.stopped() => Ok(false),
             () = wake.woken() => Ok(true),
-            () = sleep(POLL_INTERVAL) => Ok(true),
+            () = sleep(self.settings.paces.event_poll) => Ok(true),
         }
     }
 
@@ -471,7 +478,7 @@ impl ConsumerRun<'_> {
     }
 
     async fn apply_one(&self, taken: &mut Taken, event: &Event) -> Result<bool> {
-        for attempt in 1..=TRIES {
+        for attempt in 1..=self.settings.event_tries {
             match self.attempt(taken, from_ref(event)).await {
                 Ok(Some(commit)) => {
                     let done = commit.progress.fan_out.is_none();
@@ -479,7 +486,7 @@ impl ConsumerRun<'_> {
                     return Ok(done);
                 }
                 Ok(None) => return Ok(true),
-                Err(StepError::Handler(error)) if attempt == TRIES => {
+                Err(StepError::Handler(error)) if attempt == self.settings.event_tries => {
                     if !self.context.is_stopping() {
                         self.park_failure(taken, event, &error).await?;
                     }
@@ -488,7 +495,7 @@ impl ConsumerRun<'_> {
                     tokio::select! {
                         biased;
                         () = self.context.stopped() => return Ok(true),
-                        () = sleep(TRY_INTERVAL * 2_u32.pow(attempt - 1)) => {}
+                        () = sleep(self.settings.paces.event_retry * 2_u32.pow(attempt - 1)) => {}
                     }
                 }
                 Err(StepError::Runtime(error)) => return Err(error),
@@ -503,7 +510,12 @@ impl ConsumerRun<'_> {
         event: &Event,
         error: &anyhow::Error,
     ) -> Result<()> {
-        let parking = Parking::for_event(event, failure_code(error), TRIES as i32, self.now());
+        let parking = Parking::for_event(
+            event,
+            failure_code(error),
+            self.settings.event_tries as i32,
+            self.now(),
+        );
         let database = self.context.database();
         let progress = self
             .context

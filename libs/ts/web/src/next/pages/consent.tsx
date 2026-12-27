@@ -25,6 +25,7 @@ import {
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { ConsentClient, ConsentWrongAccount } from "./consent-client";
 
@@ -118,13 +119,23 @@ async function consentPageContent({ token }: { token?: string }) {
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
   const request = token ?? readArguments(url.searchParams);
-  if (!request) return <ConsentView state="lapsed" />;
+  if (!request)
+    return (
+      <SignedOutLanguage show={!access.viewer}>
+        <ConsentView state="lapsed" />
+      </SignedOutLanguage>
+    );
   const args = getSignInRequest.input.safeParse(
     typeof request === "string"
       ? { request }
       : { request: "authorize", ...request },
   );
-  if (!args.success) return <ConsentView state="lapsed" />;
+  if (!args.success)
+    return (
+      <SignedOutLanguage show={!access.viewer}>
+        <ConsentView state="lapsed" />
+      </SignedOutLanguage>
+    );
   if (!access.viewer)
     redirect((await withEndedNotice(signInAddress(path))).href);
   const switchAccount = signOutAction.bind(null, path);

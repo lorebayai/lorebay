@@ -1468,7 +1468,7 @@ async fn person_short_links_open_across_namespaces_and_hide_foreign_objects() {
     server.stop().await;
 }
 
-async fn seed_cross_ns_items(server: &Server, alice: &Value) -> (Value, Value, Value) {
+pub(crate) async fn seed_cross_ns_items(server: &Server, alice: &Value) -> (Value, Value, Value) {
     create_space(server, alice, "Team").await;
     let agent = authorize_for(server, alice, "Link agent").await;
     let task = call(

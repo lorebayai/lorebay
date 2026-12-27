@@ -73,3 +73,12 @@
 .alternatives:empty {
   display: none;
 }
+
+.languageFooter {
+  padding-block-start: var(--space-md);
+  text-align: start;
+}
+
+.languageFooter:first-child {
+  padding-block-start: 0;
+}

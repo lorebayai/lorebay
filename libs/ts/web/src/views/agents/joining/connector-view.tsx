@@ -8,6 +8,8 @@ import {
 import { FocusedPage, FocusedPageLoading } from "@lorebay/ui/focused-page";
 import { Link } from "@lorebay/ui/link";
 import { Logo } from "@lorebay/ui/logo";
+import { useContext } from "react";
+import { LanguageSlotContext } from "../../account/accounts/language-slot";
 import { CopyValue } from "../join-prompt/copy-value";
 import styles from "./connector-view.module.css";
 
@@ -25,6 +27,7 @@ export type ConnectorViewProps =
 
 export function ConnectorView(props: ConnectorViewProps) {
   const t = useTranslations();
+  const language = useContext(LanguageSlotContext);
   if (props.state === "loading")
     return (
       <FocusedPageLoading
@@ -40,11 +43,12 @@ export function ConnectorView(props: ConnectorViewProps) {
       width="wide"
       brand={<Logo />}
       title={<h1>{title}</h1>}
+      footer={language ?? undefined}
     >
       <dl className={styles.values}>
         <dt>{diagrams.nameLabel}</dt>
         <dd>
-          <CopyValue value={name} label={t("web.agents.join.copyName")} />
+          <CopyValue value={name} label={t("web.connectAi.join.copyName")} />
         </dd>
         {address !== undefined && (
           <>
@@ -52,7 +56,7 @@ export function ConnectorView(props: ConnectorViewProps) {
             <dd>
               <CopyValue
                 value={address}
-                label={t("web.agents.join.copyAddress")}
+                label={t("web.connectAi.join.copyAddress")}
                 defaultState={addressCopied ? "copied" : "idle"}
               />
             </dd>

@@ -10,6 +10,7 @@ import {
   authPageMetadata,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { AccountDeletedClient } from "./account-deleted-client";
 
@@ -25,12 +26,14 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
   const signUpHref = releasedEntryAddress("sign_up", released);
   const completedAccountId = store.get(accountDeletedCookie)?.value;
   return (
-    <AccountDeletedClient
-      webBase={host.bases.web}
-      completedAccountId={completedAccountId || undefined}
-      signUpHref={signUpHref}
-      action={continueAfterDeletionAction}
-    />
+    <SignedOutLanguage show={!access.viewer}>
+      <AccountDeletedClient
+        webBase={host.bases.web}
+        completedAccountId={completedAccountId || undefined}
+        signUpHref={signUpHref}
+        action={continueAfterDeletionAction}
+      />
+    </SignedOutLanguage>
   );
 });
 

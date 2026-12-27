@@ -8,6 +8,7 @@ import {
   useNamedOrderMotion,
 } from "../../../../shell/list-motion";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { useWebSettings } from "../../../../shell/web-settings";
 import {
   allowedSourceHref,
   viewStateKey,
@@ -185,7 +186,6 @@ const sortKeys = {
   "Worst first": "web.goalPages.words.sortWorstFirst",
   "Nearest deadline": "web.goalPages.words.sortNearestDeadline",
 } as const;
-const pageSize = 20;
 
 function GoalListFold({
   label,
@@ -428,6 +428,7 @@ function ScopedGoalsList({
 }: GoalsListViewProps) {
   const t = useTranslations();
   const format = useFormats();
+  const pageSize = useWebSettings().lists.rows;
   const [localFolded, setFoldedOpen] = useState(false);
   const foldedOpen = finishedOpen ?? localFolded;
   const [openedCheck, setOpenedCheck] = useState<{
