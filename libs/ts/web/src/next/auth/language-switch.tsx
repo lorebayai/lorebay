@@ -20,11 +20,13 @@ import { signedOutLanguageAction } from "../actions/sign-in-language";
 import { stripCodeFromAddress } from "./use-auth-submission";
 
 export function LanguageSwitch({
+  show = true,
   options,
   selected,
   holdsCode = false,
   children,
 }: {
+  show?: boolean;
   options: readonly LanguageOption[];
   selected: string;
   holdsCode?: boolean;
@@ -52,7 +54,7 @@ export function LanguageSwitch({
   }, [holdsCode, locale, pending, state]);
 
   const refusal = state && !state.ok ? state : undefined;
-  const picker = (
+  const picker = show ? (
     <LanguageForm
       options={options}
       selected={refusal?.submitted ?? selected}
@@ -66,7 +68,7 @@ export function LanguageSwitch({
           : undefined
       }
     />
-  );
+  ) : null;
 
   return (
     <LanguageSlotContext.Provider value={picker}>
