@@ -220,9 +220,24 @@ type Said = ReturnType<typeof decisionChannel> & {
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
+type StaleDecisionRequest = {
+  key: string | null;
+  kind: string;
+  resolution: {
+    by: { id: string; name: string } | null;
+    resolved_at: string;
+    channel: string;
+    channel_code?: string | null;
+    channel_values?: Record<string, unknown>;
+    decision: string;
+    outcome: string;
+    outcome_bare?: boolean;
+  } | null;
+};
+
 function buildStaleDecisionText(
   t: Translate,
-  req: PersonRequestDetail,
+  req: StaleDecisionRequest,
   said: Said,
 ): string | undefined {
   const res = req.resolution;
@@ -251,6 +266,24 @@ function buildStaleDecisionText(
   return said.actor === "you"
     ? t("web.requests.stale.decidedByYou", decided)
     : t("web.requests.stale.decidedBy", decided);
+}
+
+/** Says who decided a request, where, when, and with what, for a stale write refusal. */
+export function staleDecisionText(
+  t: Translate,
+  req: StaleDecisionRequest,
+  ctx: Times & { reader?: string },
+): string | undefined {
+  const res = req.resolution;
+  if (!res?.by) return undefined;
+  const isReader = Boolean(ctx.reader && res.by.id === ctx.reader);
+  const said: Said = {
+    ...decisionChannel(res),
+    actor: isReader ? "you" : res.by.name.trim() ? "named" : "someone",
+    name: res.by.name,
+    when: clockAt(res.resolved_at, ctx),
+  };
+  return buildStaleDecisionText(t, req, said);
 }
 
 function buildResolvedState(
