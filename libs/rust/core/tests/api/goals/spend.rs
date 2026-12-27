@@ -166,6 +166,57 @@ async fn agent_spend_preserves_a_small_correction_when_goal_amounts_cancel() {
 }
 
 #[tokio::test]
+async fn agent_spend_leaves_other_goals_unchanged_when_a_report_repeats() {
+    databases(async |f| {
+        f.space().await;
+        let (state, _) = clocked(f);
+        let mut goals = Vec::new();
+        for _ in 0..4 {
+            let goal = state
+                .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
+                .await
+                .unwrap();
+            pursue(&state, &f.agent, &goal.key).await.unwrap();
+            goals.push(goal);
+        }
+        goals.sort_unstable_by_key(|goal| goal.id);
+        let report = async |key: &str, amount, time: &str| {
+            report_at(&state, &f.agent, key, (amount, "credits", "metered", time)).await;
+        };
+        for (goal, (baseline, closing)) in goals.iter().zip([
+            (40_000_000_000.0, Some(0.0000005)),
+            (0.000003, None),
+            (0.0000005, Some(40_000_000_000.0)),
+            (0.0, Some(0.0000005)),
+        ]) {
+            report(&goal.key, baseline, "2026-11-30T11:00:00Z").await;
+            if let Some(amount) = closing {
+                report(&goal.key, baseline, "2026-12-01T09:00:00Z").await;
+                report(&goal.key, amount, "2026-12-01T11:00:00Z").await;
+            }
+        }
+        let today = async || {
+            let figure = read_agent_spend(
+                &state,
+                &f.person,
+                NamedSpace {
+                    slug_or_id: Some(SPACE),
+                    id: None,
+                },
+                (Some("UTC"), page()),
+            )
+            .await
+            .unwrap();
+            figure.page.items[0].points[13].amount
+        };
+        assert_eq!(today().await, 0.000001);
+        report(&goals[1].key, 0.000003, "2026-12-01T09:00:00Z").await;
+        assert_eq!(today().await, 0.000001);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn agent_spend_keeps_small_differences_in_intervals() {
     databases(async |f| {
         let state = setup(f, 400.0).await;

@@ -220,14 +220,15 @@ fn window(now: ApiTime, zone: Option<&str>) -> anyhow::Result<(String, Vec<Spend
 type SeriesKey = (Uuid, String);
 type Goals = HashMap<Uuid, goal::Model>;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct SpendDay {
     start: ApiTime,
     amount: SpendSum,
     incomplete: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct SpendSum {
     sum: f64,
     correction: f64,
@@ -333,10 +334,12 @@ impl Series<'_> {
                     self.add_interval((start, end), first_amount - amount, (from, to));
                     first_amount
                 };
-                let sum = &mut self.points[end - 1].amount;
-                // Subtracting before summing can erase a small correction across goals.
-                sum.add(-baseline);
-                sum.add(last.amount);
+                if last.amount != baseline {
+                    let sum = &mut self.points[end - 1].amount;
+                    // Subtracting before summing can erase a small correction across goals.
+                    sum.add(-baseline);
+                    sum.add(last.amount);
+                }
             }
             previous = (end, last.amount, at(last));
         }
