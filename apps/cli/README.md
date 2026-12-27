@@ -12,7 +12,7 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status # or: profile show --json
 cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York --email sam@example.com
-cargo run -p lorebay-cli -- namespace join-prompt acme --tool codex --prompt-only # or: namespace list
+cargo run -p lorebay-cli -- namespace join-prompt acme --tool codex --prompt-only
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
@@ -82,7 +82,7 @@ agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
 cover the namespace. Request IDs need no space; `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
-`namespace join-prompt <namespace> --tool <tool>` connects an agent before its first space where the server offers it; otherwise it asks for the first space. `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
+`space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.

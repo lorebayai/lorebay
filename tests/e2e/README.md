@@ -32,7 +32,9 @@ moon run tests/e2e:install-chromium
 The launcher and app use `WEB__LOCALE__FIXTURE=true`, and the servers listen on loopback.
 The ordinary daemon in `target/debug` offers English only. Leave `CARGO_TARGET_DIR` unset so the launcher can find the CLI.
 
-The host-page journeys build `@lorebay/host-pages` and start its standalone server on loopback for each fixture variant. Nightly runs the suites sequentially, with separate Postgres databases for `lorebayd` and `root:journeys-reference-host`. The latter runs the org-join journey against the real `reference_host` example and a Node identity provider.
+`root:journeys-reference-host` runs org joining on `reference_host` with a Node
+identity provider. Nightly runs it after `root:journeys`, on its own database.
+The host-page journeys build `@lorebay/host-pages` and start it on loopback.
 
 Run on SQLite with `DATABASE_URL` unset.
 

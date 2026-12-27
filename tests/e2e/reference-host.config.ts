@@ -7,6 +7,6 @@ export default {
   globalSetup: "./src/reference-host/start.ts",
   projects: config.projects?.map((project) => ({
     ...project,
-    testMatch: ["org-join.test.ts"],
+    testMatch: ["**/org-join.test.ts"],
   })),
 };
