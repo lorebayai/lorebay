@@ -81,7 +81,7 @@ async fn ask_as_agent(
         None => {
             let name = person.unwrap_or_default();
             only_one(
-                &people_named(&Http::new()?, &session, &name).await?,
+                &people_named(&Http::new()?, session, &name).await?,
                 &name,
                 mode,
             )?
@@ -89,9 +89,9 @@ async fn ask_as_agent(
     };
     let body = Http::new()?
         .authorized(
-            &session,
+            session,
             Method::DELETE,
-            &person_path(&session, &id)?,
+            &person_path(session, &id)?,
             Some(&json!({})),
         )
         .await?;
