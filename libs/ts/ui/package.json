@@ -237,6 +237,7 @@
     "./file-stack-card": "./src/product/files/file-stack-card/index.ts",
     "./link-card": "./src/product/files/link-card/index.ts",
     "./file-preview": "./src/product/files/file-preview/index.ts",
+    "./file-tombstone": "./src/product/files/file-preview/file-tombstone.ts",
     "./cover": "./src/product/knowledge/cover/index.ts",
     "./cover-numbers": "./src/product/knowledge/cover-numbers/index.ts",
     "./spine": "./src/product/knowledge/spine/index.ts",

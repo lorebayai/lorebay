@@ -918,7 +918,12 @@ fn format_check(
         check.state_line.as_str().into()
     };
     let ver_label = ver.map_or_else(|| "so far".to_owned(), |v| format!("v{v}"));
-    let evidence = check.evidence.as_deref().unwrap_or("no evidence linked");
+    let evidence = check
+        .evidence_tombstone
+        .as_ref()
+        .map(|tombstone| tombstone.tombstone.as_str())
+        .or(check.evidence.as_deref())
+        .unwrap_or("no evidence linked");
     Marked::from(format!("- {} ({ver_label}): {} · ", check.key, check.what))
         .then(state_line)
         .then(format!(" · {evidence}"))

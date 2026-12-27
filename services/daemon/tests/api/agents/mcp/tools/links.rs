@@ -7,7 +7,7 @@ use crate::helpers::{
     create_password_session_for, create_space, invoke, invoke_at, namespace_space_path, request,
     two_people_with_personal_spaces,
 };
-use crate::knowledge::helpers::create as create_knowledge;
+use crate::knowledge::helpers::{change as change_knowledge, create as create_knowledge};
 use crate::requests::person_requests::helpers::{body, creation, submit_in};
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE};
@@ -380,4 +380,81 @@ async fn call_get_link_opens_and_reopens_slash_file() {
         "v9 isn't kept. You're reading v1, the current version."
     );
     server.stop().await;
+}
+
+#[tokio::test]
+async fn call_get_link_follows_left_path_and_prefers_live_parent_over_left_history() {
+    let (server, alice, agent, _space, web, ns) = team_setup().await;
+    let base = format!("{web}/{ns}/{SPACE}/knowledge");
+    let guide = create_knowledge(&server, &alice, "Guide/history", "Summary", "Moved").await;
+    let moved = change_knowledge(
+        &server,
+        &alice,
+        &format!("{}/knowledge/Guide/history", namespace_space_path(SPACE)),
+        json!({"path":"Archive/guide"}),
+    )
+    .await;
+    let old_read = call(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": format!("{base}/Guide/history")}),
+    )
+    .await;
+    assert_eq!(old_read["id"], guide["id"]);
+    assert_eq!(old_read["address"], format!("{base}/Archive/guide"));
+    assert_eq!(old_read["notice"], "This entry moved to Archive/guide.");
+    let old_rev = call(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": format!("{base}/Guide/history?r=1")}),
+    )
+    .await;
+    assert_eq!(
+        old_rev["notice"],
+        format!(
+            "This entry moved to Archive/guide. A later version exists: version {}.",
+            moved["version"]
+        )
+    );
+    let parent = create_knowledge(&server, &alice, "Guide", "Summary", "Parent").await;
+    let live_parent = call(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": format!("{base}/Guide/history")}),
+    )
+    .await;
+    assert_eq!(live_parent["id"], parent["id"]);
+    assert_eq!(live_parent["address"], format!("{base}/Guide"));
+    assert_eq!(live_parent["notice"], Value::Null);
+    assert_left_parent_history_link(&server, &alice, &agent, &base).await;
+    server.stop().await;
+}
+
+async fn assert_left_parent_history_link(
+    server: &Server,
+    alice: &Value,
+    agent: &Value,
+    base: &str,
+) {
+    let left_parent = create_knowledge(server, alice, "LeftParent", "Summary", "Body").await;
+    change_knowledge(
+        server,
+        alice,
+        &format!("{}/knowledge/LeftParent", namespace_space_path(SPACE)),
+        json!({"path":"MovedParent"}),
+    )
+    .await;
+    let left_history = call(
+        server,
+        agent,
+        "get_link",
+        json!({"link": format!("{base}/LeftParent/history")}),
+    )
+    .await;
+    assert_eq!(left_history["id"], left_parent["id"]);
+    assert_eq!(left_history["address"], format!("{base}/MovedParent"));
+    assert_eq!(left_history["notice"], "This entry moved to MovedParent.");
 }

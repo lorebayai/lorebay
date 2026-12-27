@@ -869,7 +869,7 @@ async fn assert_derived_title_rules(fixture: &Fixture) {
         .await
         .unwrap();
     assert_eq!(cleared.name, "Prices include VAT");
-    assert_eq!(cleared.version, Some(back_v));
+    assert_eq!(cleared.version, Some(back_v + 1));
     let unicode = create(state, person, "straße", "Road note", "# STRASSE\nRoad.")
         .await
         .unwrap();

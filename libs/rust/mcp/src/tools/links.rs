@@ -4,7 +4,8 @@ use lorebay_core::{
     SpaceNamespace, decode_task_id, file_link_value, get_goal, goal_link_error, goal_link_value,
     knowledge_link_value, read_knowledge_entry, read_linked_file, read_namespace,
     read_person_request, read_person_request_in_namespace, read_space, read_space_link, read_task,
-    request_link_value, resolve_short_link, space_link_json, space_link_value, task_link_value,
+    request_link_value, resolve_knowledge_target_id, resolve_short_link, space_link_json,
+    space_link_value, task_link_value,
 };
 use lorebay_http::SERVER_INTERNAL;
 use lorebay_types::{
@@ -344,22 +345,7 @@ async fn resolve_knowledge(
     (parts, revision): (&[String], Option<i64>),
 ) -> Result<Value, ToolError> {
     let full = parts.join("/");
-    let entry = match read_knowledge_target(state, caller, space_ref.slug, &full).await {
-        Ok(entry) => entry,
-        Err(error) if error.code() != SERVER_INTERNAL.code => {
-            let [parent @ .., last] = parts else {
-                return Err(ToolError::link_not_found());
-            };
-            if parent.is_empty() || last != "history" {
-                return Err(ToolError::link_not_found());
-            }
-            let parent_path = parent.join("/");
-            read_knowledge_target(state, caller, space_ref.slug, &parent_path)
-                .await
-                .map_err(|error| ToolError::link_error(error.code(), error.into()))?
-        }
-        Err(error) => return Err(ToolError::link_error(error.code(), error.into())),
-    };
+    let entry = resolve_knowledge_entry(state, caller, space_ref.slug, parts, &full).await?;
     if let Some(requested) = revision
         && entry.version.is_none_or(|latest| requested > latest)
     {
@@ -373,6 +359,60 @@ async fn resolve_knowledge(
         entry.short_link.as_deref(),
     )
     .map_err(ToolError::from)
+}
+
+async fn resolve_knowledge_entry(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    parts: &[String],
+    full: &str,
+) -> Result<KnowledgeEntry, ToolError> {
+    if let [parent @ .., last] = parts
+        && !parent.is_empty()
+        && last == "history"
+    {
+        let parent_path = parent.join("/");
+        if is_live_knowledge_target(state, caller, space, full).await? {
+            return read_knowledge_target(state, caller, space, full)
+                .await
+                .map_err(|error| ToolError::link_error(error.code(), error.into()));
+        }
+        if is_live_knowledge_target(state, caller, space, &parent_path).await? {
+            return read_knowledge_target(state, caller, space, &parent_path)
+                .await
+                .map_err(|error| ToolError::link_error(error.code(), error.into()));
+        }
+        return match read_knowledge_target(state, caller, space, full).await {
+            Ok(entry) => Ok(entry),
+            Err(error) if error.code() != SERVER_INTERNAL.code => {
+                read_knowledge_target(state, caller, space, &parent_path)
+                    .await
+                    .map_err(|error| ToolError::link_error(error.code(), error.into()))
+            }
+            Err(error) => Err(ToolError::link_error(error.code(), error.into())),
+        };
+    }
+    read_knowledge_target(state, caller, space, full)
+        .await
+        .map_err(|error| ToolError::link_error(error.code(), error.into()))
+}
+
+async fn is_live_knowledge_target(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    path: &str,
+) -> Result<bool, ToolError> {
+    let Ok(target) = KnowledgeTarget::from_reference(path.to_owned()) else {
+        return Ok(false);
+    };
+    match resolve_knowledge_target_id(state, caller, space, "get_knowledge", &target).await {
+        Ok(Some(_)) => Ok(true),
+        Ok(None) => Ok(false),
+        Err(error) if error.code() != SERVER_INTERNAL.code => Ok(false),
+        Err(error) => Err(ToolError::link_error(error.code(), error.into())),
+    }
 }
 
 async fn read_knowledge_target(

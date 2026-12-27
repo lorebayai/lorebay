@@ -140,6 +140,8 @@ notifications-agent-ok-given = { $actor } gave { $agent }'s OK, so { $agent } ca
 # Space notices.
 notifications-space-added = You were added to { $spaces }
 notifications-space-added-by = You were added to { $spaces } by { $actor }
+notifications-space-archived = { $actor } archived { $space }
+notifications-space-archived-at = The archive took effect at { $time }.
 notifications-space-removed = You were removed from { $space }
 notifications-space-removed-by = You were removed from { $space } by { $actor }
 notifications-space-viewer = You were made a Viewer of { $space }

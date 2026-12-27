@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DescriptionList } from "@lorebay/ui/description-list";
 import {
   Field,
@@ -19,6 +20,7 @@ import {
   hasText,
   linesOf,
   withoutLines,
+  type PersonalContextAccess,
   type PersonalContextDocument,
   type PersonalContextRemoval,
   type PersonalContextShare,
@@ -41,17 +43,21 @@ type ShareDraft = Omit<PersonalContextShare, "revision">;
 export function ShareStep({
   session,
   source,
+  access,
   start,
   initial,
   moved,
+  onDirtyChange,
   onPreview,
   onCancel,
 }: {
   session: PersonalContextSession;
   source: PersonalContextSource;
+  access: PersonalContextAccess;
   start: PersonalContextDocument;
   initial?: Partial<ShareDraft>;
   moved: boolean;
+  onDirtyChange: (dirty: boolean) => void;
   onPreview: (
     preview: PersonalContextSharePreview,
     share: PersonalContextShare,
@@ -108,6 +114,7 @@ export function ShareStep({
   const pathError = pathMissing ?? pathServerError;
   const summaryError = summaryMissing ?? summaryServerError;
   const hasFieldErrors = Boolean(serverFields?.path || serverFields?.summary);
+  const writable = access.kind === "write";
   const busy = Boolean(pending);
   const previewing = pending === "preview-share";
   const wasChanged = useRef(changed);
@@ -120,6 +127,11 @@ export function ShareStep({
     wasChanged.current = changed;
   }, [changed]);
 
+  const dirty = range !== null || hasText(path) || hasText(summary);
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
+
   function readLinesAgain() {
     readAgain();
     const target =
@@ -130,7 +142,7 @@ export function ShareStep({
   }
 
   function preview() {
-    if (current.text === null) return;
+    if (!writable || current.text === null) return;
     if (!range || !hasText(path) || !hasText(summary)) {
       setTried(true);
       if (!range) {
@@ -172,7 +184,8 @@ export function ShareStep({
         <StepOutcome
           session={session}
           hideOutcome={hasFieldErrors}
-          onRetry={preview}
+          canRetry={writable}
+          onRetry={writable ? preview : undefined}
           onReadAgain={readLinesAgain}
         />
       )}
@@ -230,11 +243,15 @@ export function ShareStep({
         />
         {summaryError && <FieldError match>{summaryError}</FieldError>}
       </Field>
+      {!writable && (
+        <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
+      )}
       {!changed && (
         <StepOutcome
           session={session}
           hideOutcome={hasFieldErrors}
-          onRetry={preview}
+          canRetry={writable}
+          onRetry={writable ? preview : undefined}
           onReadAgain={readLinesAgain}
         />
       )}
@@ -249,7 +266,8 @@ export function ShareStep({
             <Button
               size="page-action"
               variant="primary"
-              disabled={!range || (busy && !previewing)}
+              disabled={!writable || !range || (busy && !previewing)}
+              focusableWhenDisabled={!writable}
               loading={previewing}
               onClick={preview}
             >
@@ -265,10 +283,12 @@ export function ShareStep({
 export function SharePreview({
   session,
   source,
+  access,
   start,
   share,
   preview,
   moved,
+  onDirtyChange,
   onSent,
   onCancel,
   onReadAgain,
@@ -276,10 +296,12 @@ export function SharePreview({
 }: {
   session: PersonalContextSession;
   source: PersonalContextSource;
+  access: PersonalContextAccess;
   start: PersonalContextDocument;
   share: PersonalContextShare;
   preview: PersonalContextSharePreview;
   moved: boolean;
+  onDirtyChange: (dirty: boolean) => void;
   onSent: (from: PersonalContextDocument) => void;
   onCancel: () => void;
   onReadAgain: () => void;
@@ -289,9 +311,14 @@ export function SharePreview({
   const { document, pending, outcome, shareUncertain, run } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
+  const writable = access.kind === "write";
   const busy = Boolean(pending);
   const sending = pending === "share";
   const uncertain = outcome?.kind === "unknown" || shareUncertain;
+
+  useEffect(() => {
+    onDirtyChange(true);
+  }, [onDirtyChange]);
 
   return (
     <PanelStep
@@ -322,9 +349,13 @@ export function SharePreview({
       <Notice tone="info" variant="boxed">
         {preview.audience}
       </Notice>
+      {!writable && (
+        <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
+      )}
       {outcome || !shareUncertain ? (
         <StepOutcome
           session={session}
+          canRetry={writable}
           onReadAgain={onReadAgain}
           onReload={onReload}
         />
@@ -352,10 +383,11 @@ export function SharePreview({
           <Button
             size="page-action"
             variant="primary"
-            disabled={busy || uncertain || changed}
-            focusableWhenDisabled={uncertain || changed}
+            disabled={!writable || busy || uncertain || changed}
+            focusableWhenDisabled={!writable || uncertain || changed}
             loading={sending}
             onClick={() => {
+              if (!writable) return;
               void run(
                 "share",
                 () => source.share({ ...share, revision: start.revision }),
