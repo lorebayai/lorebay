@@ -1,11 +1,10 @@
 import { host } from "@host";
 import { cookies } from "next/headers";
-import { isReleased } from "../../capabilities";
-import { routePath } from "../../routes";
 import { accountDeletedCookie } from "../../server/address";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { continueAfterDeletionAction } from "../actions/account-deleted";
+import { releasedEntryAddress } from "../auth/account-entry";
 import {
   AuthLinkNotice,
   authPageMetadata,
@@ -23,9 +22,7 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
     cookies(),
   ]);
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
-  const signUpHref = isReleased("sign_up", released)
-    ? routePath("sign_up")
-    : undefined;
+  const signUpHref = releasedEntryAddress("sign_up", released);
   const completedAccountId = store.get(accountDeletedCookie)?.value;
   return (
     <AccountDeletedClient
