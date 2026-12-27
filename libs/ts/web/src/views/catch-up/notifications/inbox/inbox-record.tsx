@@ -419,7 +419,7 @@ export function InboxRecord({
                 actor={requestActor(child, actors)}
                 phone={phone}
                 when={child.age}
-                words={requestWords(t, child)}
+                words={requestWords(t, child, undefined, phone)}
                 detail={
                   error ??
                   (outcome ? (
@@ -428,7 +428,7 @@ export function InboxRecord({
                       answer: outcome.answer,
                     })
                   ) : (
-                    <RequestByline request={child} />
+                    <RequestByline request={child} wrap={phone} />
                   ))
                 }
                 detailError={!!error}
@@ -437,7 +437,7 @@ export function InboxRecord({
                 choose={() => {
                   openFoldChild(child.id);
                 }}
-                onUndo={undo(child)}
+                onUndo={phone ? undefined : undo(child)}
               />
             );
           })}

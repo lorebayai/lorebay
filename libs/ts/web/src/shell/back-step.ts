@@ -5,8 +5,13 @@ import { useEffect, useEffectEvent, useReducer, useState } from "react";
 const mark = "__lorebayBackStep";
 // The address whose entry the mounted step pushed; any other mark is left from a reload or an earlier visit.
 let steppedAt: string | undefined;
-let leaving: Promise<void> | undefined;
+let leaving: Promise<boolean> | undefined;
+let pendingTarget: string | undefined;
 const activeSteps = new Set<symbol>();
+
+function getNavigation(): Navigation | undefined {
+  return "navigation" in window ? window.navigation : undefined;
+}
 
 function marked(state: unknown) {
   return Boolean((state as Record<string, unknown> | null)?.[mark]);
@@ -35,26 +40,60 @@ function unmark() {
   );
 }
 
-/** Leaves the step's history entry. Await it before a refresh or navigation, which going back would cancel. */
-export function leaveBackStep(): Promise<void> {
+/** Drops any held multi-page Back destination when the user stays. */
+export function clearBackTarget() {
+  pendingTarget = undefined;
+}
+
+function traverseBack(target: string): Promise<boolean> | undefined {
+  const nav = getNavigation();
+  if (!nav?.entries().some((entry) => entry.key === target)) return undefined;
+  try {
+    const promise = (nav.traverseTo(target).finished ?? Promise.resolve()).then(
+      () => true,
+      () => true,
+    );
+    void promise.finally(() => {
+      leaving = undefined;
+    });
+    return promise;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Leaves the step's history entry. Await it before a refresh or navigation, which going back would cancel.
+ * Pass `followTarget` only when discarding from a Back prompt; returns whether it jumped to a chosen entry.
+ */
+export function leaveBackStep(followTarget = false): Promise<boolean> {
+  const target = followTarget ? pendingTarget : undefined;
+  pendingTarget = undefined;
   const owned = steppedAt === window.location.href;
   steppedAt = undefined;
-  if (!leaving && onStep()) {
-    if (!owned) unmark();
-    else
-      leaving = new Promise((resolve) => {
-        window.addEventListener(
-          "popstate",
-          () => {
-            leaving = undefined;
-            resolve();
-          },
-          { once: true },
-        );
-        window.history.back();
-      });
+  if (!leaving && (onStep() || target)) {
+    const jumped = target ? traverseBack(target) : undefined;
+    if (jumped) {
+      leaving = jumped;
+      return jumped;
+    }
+    if (onStep()) {
+      if (!owned) unmark();
+      else
+        leaving = new Promise((resolve) => {
+          window.addEventListener(
+            "popstate",
+            () => {
+              leaving = undefined;
+              resolve(false);
+            },
+            { once: true },
+          );
+          window.history.back();
+        });
+    }
   }
-  return leaving ?? Promise.resolve();
+  return leaving ?? Promise.resolve(false);
 }
 
 /** While `open`, adds a history entry so Back calls `back`, which returns whether it stays open. */
@@ -72,16 +111,43 @@ export function useBackStep(
     steppedAt = undefined;
     if (back()) step("pushState");
   });
+  const navigating = useEffectEvent((event: NavigateEvent) => {
+    if (!active || leaving || event.defaultPrevented) return;
+    if (event.navigationType !== "traverse") return;
+    const current = getNavigation()?.currentEntry;
+    if (
+      !event.cancelable ||
+      !current ||
+      current.index < 0 ||
+      event.destination.index < 0 ||
+      current.index - event.destination.index <= 1
+    ) {
+      pendingTarget = undefined;
+      return;
+    }
+    if (!onStep() || !back()) return;
+    pendingTarget = event.destination.key;
+    event.preventDefault();
+  });
   // Added once: a listener replaced while `popstate` is being dispatched never hears it.
   useEffect(() => {
     const pop = (event: PopStateEvent) => {
       popped(event);
     };
+    const navigate = (event: NavigateEvent) => {
+      navigating(event);
+    };
+    const nav = getNavigation();
     window.addEventListener("popstate", pop);
+    nav?.addEventListener("navigate", navigate);
     return () => {
       window.removeEventListener("popstate", pop);
+      nav?.removeEventListener("navigate", navigate);
       activeSteps.delete(stepId);
-      if (activeSteps.size === 0) steppedAt = undefined;
+      if (activeSteps.size === 0) {
+        steppedAt = undefined;
+        pendingTarget = undefined;
+      }
     };
   }, [stepId]);
   const [, renderAgain] = useReducer((count: number) => count + 1, 0);

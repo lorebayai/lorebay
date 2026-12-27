@@ -36,6 +36,9 @@ pub struct Model {
     )]
     pub path_key: Option<String>,
     pub latest_version: Option<i64>,
+    pub review_date: Option<Date>,
+    pub review_date_version: Option<i64>,
+    pub review_date_id: Option<Uuid>,
     pub rule: bool,
     pub deleted_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
@@ -52,6 +55,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_knowledge_mark::Entity")]
+    SpaceKnowledgeMark,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_request_relay::Entity")]
@@ -63,6 +68,12 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_knowledge_mark::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeMark.def()
     }
 }
 

@@ -1,8 +1,8 @@
 use lorebay_types::{INDEXED_LINE_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid, uuid_null,
+    big_integer, big_integer_null, boolean, date_null, integer, text, text_null, text_uniq,
+    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 use sea_orm_migration::sea_orm::DbBackend;
 
@@ -18,6 +18,10 @@ impl MigrationTrait for Migration {
         manager
             .create_table(knowledge(manager.get_database_backend()))
             .await?;
+        manager.create_table(knowledge_mark()).await?;
+        manager.create_index(knowledge_mark_index()).await?;
+        manager.create_table(knowledge_mark_outcome()).await?;
+        manager.create_index(knowledge_mark_outcome_index()).await?;
         manager.create_table(task_knowledge()).await?;
         manager.create_table(personal_context()).await?;
         for definition in personal_context_indexes() {
@@ -50,6 +54,9 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(text_null(SpaceKnowledge::TextFolded))
         .col(path_key)
         .col(big_integer_null(SpaceKnowledge::LatestVersion))
+        .col(date_null(SpaceKnowledge::ReviewDate))
+        .col(big_integer_null(SpaceKnowledge::ReviewDateVersion))
+        .col(uuid_null(SpaceKnowledge::ReviewDateId))
         .col(boolean(SpaceKnowledge::Rule).default(false))
         .col(timestamp_with_time_zone_null(SpaceKnowledge::DeletedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::CreatedAt))
@@ -87,6 +94,124 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
     knowledge_checks_and_keys(&mut table);
     knowledge_text_checks(&mut table);
     table
+}
+
+fn knowledge_mark() -> TableCreateStatement {
+    use SpaceKnowledgeMark as M;
+    Table::create()
+        .table(M::Table)
+        .col(uuid(M::Id).primary_key())
+        .col(uuid(M::TenantId))
+        .col(uuid(M::SpaceId))
+        .col(uuid(M::KnowledgeId))
+        .col(big_integer(M::Version))
+        .col(uuid(M::MarkedBy))
+        .col(boolean(M::OwnParty).default(false))
+        .col(date_null(M::ReviewDate))
+        .col(uuid_null(M::ReviewDateId))
+        .col(boolean(M::ClearedReviewDate).default(false))
+        .col(boolean(M::ClearedChanged).default(false))
+        .col(timestamp_with_time_zone(M::CreatedAt))
+        .check((
+            "space_knowledge_mark_version_check",
+            Expr::col(M::Version).gte(1),
+        ))
+        .check(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(M::ReviewDate).is_null())
+                        .add(Expr::col(M::ReviewDateId).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(M::ReviewDate).is_not_null())
+                        .add(Expr::col(M::ReviewDateId).is_not_null()),
+                ),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_mark_tenant_id_space_id_knowledge_id_fkey",
+            M::Table,
+            (M::TenantId, M::SpaceId, M::KnowledgeId),
+            SpaceKnowledge::Table,
+            (
+                SpaceKnowledge::TenantId,
+                SpaceKnowledge::SpaceId,
+                SpaceKnowledge::Id,
+            ),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_mark_tenant_id_marked_by_fkey",
+            M::Table,
+            (M::TenantId, M::MarkedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
+}
+
+fn knowledge_mark_index() -> IndexCreateStatement {
+    use SpaceKnowledgeMark as M;
+    index(
+        "space_knowledge_mark_tenant_id_knowledge_id_version_idx",
+        M::Table,
+        [M::TenantId, M::KnowledgeId, M::Version, M::CreatedAt],
+    )
+}
+
+fn knowledge_mark_outcome() -> TableCreateStatement {
+    use SpaceKnowledgeMarkOutcome as O;
+    Table::create()
+        .table(O::Table)
+        .col(uuid(O::Id).primary_key())
+        .col(uuid(O::TenantId))
+        .col(uuid(O::SpaceId))
+        .col(uuid(O::RunId))
+        .col(integer(O::Position))
+        .col(uuid_null(O::EntryId))
+        .col(uuid_null(O::MarkId))
+        .col(text_null(O::RefusalCode))
+        .col(timestamp_with_time_zone(O::CreatedAt))
+        .check((
+            "space_knowledge_mark_outcome_position_check",
+            Expr::col(O::Position).gte(0),
+        ))
+        .check((
+            "space_knowledge_mark_outcome_refusal_code_check",
+            Expr::col(O::RefusalCode)
+                .is_null()
+                .or(length(O::RefusalCode).between(1, INDEXED_LINE_CEILING)),
+        ))
+        .check(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(O::MarkId).is_not_null())
+                        .add(Expr::col(O::RefusalCode).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(O::MarkId).is_null())
+                        .add(Expr::col(O::RefusalCode).is_not_null()),
+                ),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_mark_outcome_tenant_id_space_id_fkey",
+            O::Table,
+            (O::TenantId, O::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .to_owned()
+}
+
+fn knowledge_mark_outcome_index() -> IndexCreateStatement {
+    use SpaceKnowledgeMarkOutcome as O;
+    index(
+        "space_knowledge_mark_outcome_tenant_id_run_id_position_idx",
+        O::Table,
+        [O::TenantId, O::RunId, O::Position],
+    )
 }
 
 fn task_knowledge() -> TableCreateStatement {
@@ -145,6 +270,21 @@ fn knowledge_checks_and_keys(table: &mut TableCreateStatement) {
                     Cond::all()
                         .add(Expr::col(SpaceKnowledge::LatestVersion).is_null())
                         .add(Expr::col(SpaceKnowledge::DeletedAt).is_not_null()),
+                ),
+        )
+        .check(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledge::ReviewDate).is_null())
+                        .add(Expr::col(SpaceKnowledge::ReviewDateVersion).is_null())
+                        .add(Expr::col(SpaceKnowledge::ReviewDateId).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledge::ReviewDate).is_not_null())
+                        .add(Expr::col(SpaceKnowledge::ReviewDateVersion).gte(1))
+                        .add(Expr::col(SpaceKnowledge::ReviewDateId).is_not_null()),
                 ),
         )
         .foreign_key(&mut composite_fk(

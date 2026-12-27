@@ -1,4 +1,4 @@
-use crate::knowledge::helpers::mark;
+use crate::knowledge::helpers::{mark, without_health_fields};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Method, StatusCode};
@@ -284,7 +284,10 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         .await;
         assert_eq!(listed["items"][0]["proposals"][0]["outdated"], true);
         refuse_outdated(&server, &person, &key).await;
-        assert_eq!(entry(&server, &person, &knowledge_key(1)).await, current);
+        assert_eq!(
+            without_health_fields(entry(&server, &person, &knowledge_key(1)).await),
+            current
+        );
         assert_eq!(read(&server, &person, &key).await, outdated);
         assert_eq!(call_error(&server, &agent, "revise_request", json!({"request_id":initial["id"],"proposal_id":initial["proposals"][0]["id"],"content":"Forbidden"})).await["code"], "access.role_not_allowed");
         let revised = revise(&server, &person, &key, json!({"content":"Reconciled"})).await;
@@ -648,7 +651,10 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
     assert_eq!(renamed["proposals"][0]["outdated"], false);
     let web_record = read(&server, &person, &request_key(1)).await;
     assert_mcp_revision_record(&server, &web_record, &renamed, false, &Value::Null);
-    assert_eq!(entry(&server, &person, &knowledge_key(2)).await, original);
+    assert_eq!(
+        without_health_fields(entry(&server, &person, &knowledge_key(2)).await),
+        original
+    );
     approve_revision(&server, &person, &request_key(1), 2).await;
     assert_eq!(
         entry(&server, &person, &knowledge_key(1)).await["path"],
@@ -685,7 +691,10 @@ async fn direct_knowledge_writes_refuse_prior_version_and_apply_nothing() {
             "knowledge.version_changed",
         )
         .await;
-        assert_eq!(entry(&server, &person, &knowledge_key(1)).await, current);
+        assert_eq!(
+            without_health_fields(entry(&server, &person, &knowledge_key(1)).await),
+            current
+        );
         assert_eq!(
             versions(&server, &person, &knowledge_key(1))
                 .await
