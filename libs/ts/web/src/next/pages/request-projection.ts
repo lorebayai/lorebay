@@ -215,6 +215,8 @@ type Said = ReturnType<typeof decisionChannel> & {
   when: string;
 };
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 function buildStaleDecisionText(
   t: Translate,
   req: PersonRequestDetail,
@@ -224,12 +226,13 @@ function buildStaleDecisionText(
   if (!res) return undefined;
   const values = {
     ...said,
+    name: said.name ? isolate(said.name) : "",
     keyed: req.key === null ? "no" : "yes",
     key: req.key ?? "",
     timed: said.when ? "yes" : "no",
   };
   if (req.kind === "question" && res.decision !== "decline_request") {
-    const answered = { ...values, outcome: res.outcome };
+    const answered = { ...values, outcome: isolate(res.outcome) };
     return said.actor === "you"
       ? t("web.requests.stale.answeredByYou", answered)
       : t("web.requests.stale.answeredBy", answered);
@@ -240,7 +243,7 @@ function buildStaleDecisionText(
     ...values,
     decision: decisionCodes[verb],
     reasoned: hasReason ? "yes" : "no",
-    reason: res.outcome,
+    reason: isolate(res.outcome),
   };
   return said.actor === "you"
     ? t("web.requests.stale.decidedByYou", decided)
@@ -285,7 +288,11 @@ function buildResolvedState(
     ? clockAt(req.receipts.picked_up_at, ctx)
     : undefined;
 
-  const values = { ...said, outcome: res.outcome };
+  const values = {
+    ...said,
+    name: said.name ? isolate(said.name) : "",
+    outcome: isolate(res.outcome),
+  };
   let words: string;
   if (req.kind === "question" && res.decision !== "decline_request") {
     words = t("web.requests.resolved.answered", values);
@@ -582,7 +589,7 @@ export function projectFocusedRequest(
         words: beatenByReader
           ? t("web.requests.notice.answeredByYou")
           : t("web.requests.notice.answeredBy", {
-              name: req.hold.beaten_by.by.name,
+              name: isolate(req.hold.beaten_by.by.name),
             }),
         detail:
           beatenWhere.channel === "none"

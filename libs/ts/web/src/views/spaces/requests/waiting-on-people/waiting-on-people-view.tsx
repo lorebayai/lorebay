@@ -418,7 +418,7 @@ export function PeoplePanel({
           <section key={key}>
             <div className={css.peopleGroupHead}>
               <h3>
-                {name}{" "}
+                <bdi>{name}</bdi>{" "}
                 <span>
                   {format.number(items.length, { useGrouping: false })}
                 </span>
@@ -427,7 +427,7 @@ export function PeoplePanel({
                 {phone && (
                   <StackedBar
                     name={t("web.requestPages.waitingOnPeople.stackedBarName", {
-                      name,
+                      name: `\u2068${name}\u2069`,
                     })}
                     parts={parts}
                     legend={false}
@@ -450,15 +450,21 @@ export function PeoplePanel({
                     ? peopleRequestHref(base, navigation, request, href)
                     : undefined;
                 const actor = actors[personId ?? person] ?? { name: person };
-                const words = t("web.requestPages.waitingOnPeople.quotedWords", {
-                  question: request.question,
-                });
-                const detail = t.rich("web.requestPages.waitingOnPeople.detail", {
-                  who: reader ? "you" : "other",
-                  name: person,
-                  target: request.target.title,
-                  bdi: (chunks) => <bdi>{chunks}</bdi>,
-                });
+                const words = t(
+                  "web.requestPages.waitingOnPeople.quotedWords",
+                  {
+                    question: request.question,
+                  },
+                );
+                const detail = t.rich(
+                  "web.requestPages.waitingOnPeople.detail",
+                  {
+                    who: reader ? "you" : "other",
+                    name: person,
+                    target: request.target.title,
+                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                  },
+                );
                 const key = `${request.target.spaceId}:${request.id}`;
                 if (!destination)
                   return (

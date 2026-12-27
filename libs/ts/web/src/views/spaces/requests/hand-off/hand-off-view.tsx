@@ -32,12 +32,6 @@ type DisplayChoice = PersonChoice & {
   displayName: string;
 };
 
-function choiceValue(choice: string | DisplayChoice): DisplayChoice {
-  return typeof choice === "string"
-    ? { id: choice, name: choice, displayName: choice }
-    : choice;
-}
-
 const isoDayPattern = /^\d{4}-\d{2}-\d{2}$/;
 
 function formatCalendarDay(format: Formats, day: string): string {
@@ -114,15 +108,14 @@ function Choice({
   onChange,
 }: {
   label: string;
-  options: readonly (string | DisplayChoice)[];
+  options: readonly DisplayChoice[];
   value: string;
   phone: boolean;
   fullWidth?: boolean;
   empty?: string;
   onChange: (value: string) => void;
 }) {
-  const choices = options.map(choiceValue);
-  const selected = choices.find(({ id }) => id === value);
+  const selected = options.find(({ id }) => id === value);
   return (
     <div className={css.field}>
       <Select
@@ -142,7 +135,7 @@ function Choice({
         </SelectTrigger>
         <SelectContent sheetTitle={label}>
           <SelectList>
-            {choices.map(({ id, displayName, originalName, description }) => (
+            {options.map(({ id, displayName, originalName, description }) => (
               <SelectItem
                 key={id}
                 value={id}
@@ -277,7 +270,9 @@ export function RequestManagementForm({
   const action = mode === "hand-off" ? transfer : undefined;
   const reassign = action?.intent === "reassign" ? action : undefined;
   const actionKind = reassign ? "reassign" : "handOff";
-  const label = t("web.requestPages.handOff.fieldLabel", { action: actionKind });
+  const label = t("web.requestPages.handOff.fieldLabel", {
+    action: actionKind,
+  });
   const dayOptions = days.map((value) => {
     const formatted = formatCalendarDay(format, value);
     return { id: value, name: formatted, displayName: formatted };

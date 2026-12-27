@@ -14,6 +14,7 @@ import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
+import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import { notMeRequestAction } from "../actions/request";
 import type {
   DecisionDetails,
@@ -46,6 +47,18 @@ import {
 } from "./request-decision";
 import type { FocusedRequestModel } from "./request-projection";
 import { usePhone } from "./use-phone";
+
+// TODO(#1778): drop once request.already_decided carries channel_code and channel_values.
+function normalizeAlreadyDecidedText(detail: string): string {
+  return detail
+    .replaceAll(` CLI, ${unnamedComputer} `, " via CLI ")
+    .replaceAll(" CLI, Lorebay CLI ", " via CLI ")
+    .replace(
+      / CLI, ([^:]+?) at (\d{1,2}:\d{2} [AP]M):/u,
+      " via CLI ($1) at $2:",
+    )
+    .replace(/ CLI at (\d{1,2}:\d{2} [AP]M):/u, " via CLI at $1:");
+}
 
 type ClientError = {
   messageKey?: Parameters<Translate>[0];
@@ -303,7 +316,7 @@ export function FocusedRequestClient({
           optimisticOutcome.reason !== undefined
             ? t("web.requestPages.focused.declineOutcome", {
                 verb: optimisticOutcome.verb,
-                reason: optimisticOutcome.reason,
+                reason: `\u2068${optimisticOutcome.reason}\u2069`,
               })
             : undefined,
       }
@@ -585,7 +598,10 @@ export function FocusedRequestClient({
   const renderedError = showClientError(t, error);
   const displayedError =
     errorCode === "request.already_decided"
-      ? (currentModel.staleDecisionText ?? renderedError)
+      ? (currentModel.staleDecisionText ??
+        (renderedError
+          ? normalizeAlreadyDecidedText(renderedError)
+          : undefined))
       : renderedError;
 
   const receipt = notMeHold
