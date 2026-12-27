@@ -52,8 +52,8 @@ export interface AddPeopleForm {
   readonly spaceRole: string;
   readonly availableRoles: readonly string[];
   readonly phone: boolean;
-  /** Selects a person by ID, as soon as the dialog lists them. */
-  readonly pick: (personId: string) => void;
+  /** Selects a person by ID once listed and shows one sentence beside Add. New text clears both and invalidates this callback. */
+  readonly pick: (personId: string, note?: string) => void;
   readonly close: () => void;
 }
 

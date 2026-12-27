@@ -158,8 +158,12 @@ export function AddPeople({
 }) {
   const t = useTranslations();
   const form = useId();
-  const [name, setName] = useState(initialName ?? "");
-  const [id, setId] = useState(initialId ?? "");
+  const [{ name, revision, id, note }, setPerson] = useState({
+    name: initialName ?? "",
+    revision: 0,
+    id: initialId ?? "",
+    note: undefined as string | undefined,
+  });
   const [role, setRole] = useState<SpaceRole>();
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [actionsTaken, setActionsTaken] = useState(0);
@@ -169,6 +173,16 @@ export function AddPeople({
       setActionsTaken((count) => count - 1);
     };
   }, []);
+  const pick = useCallback<AddPeopleForm["pick"]>(
+    (personId, note) => {
+      setPerson((current) =>
+        current.revision === revision
+          ? { ...current, id: personId, note }
+          : current,
+      );
+    },
+    [revision],
+  );
   const normalized = foldLetters(name).trim();
   const matched = candidates.filter(
     (person) =>
@@ -176,9 +190,11 @@ export function AddPeople({
       (foldLetters(person.name).includes(normalized) ||
         foldLetters(person.email) === normalized),
   );
-  const selected =
-    candidates.find((person) => person.id === id) ??
-    (matched.length === 1 ? matched[0] : undefined);
+  const selected = id
+    ? candidates.find((person) => person.id === id)
+    : matched.length === 1
+      ? matched[0]
+      : undefined;
   const already =
     selected && current.some((person) => person.id === selected.id);
   const cap = selected?.cap;
@@ -191,7 +207,8 @@ export function AddPeople({
   const roleLabel = t("web.spaceManage.addPeople.roleInSpace", {
     space: `\u2068${space}\u2069`,
   });
-  const outside = normalized && matched.length === 0 && !selected;
+  const outside =
+    normalized !== "" && !selected && (id !== "" || matched.length === 0);
   const hasFill =
     typeof addPeopleOutside === "function" || filled(addPeopleOutside);
   const canAdd = Boolean(selected && !already && effectiveRole);
@@ -202,7 +219,7 @@ export function AddPeople({
     spaceRole: effectiveRole ?? defaultRole,
     availableRoles,
     phone,
-    pick: setId,
+    pick,
     close: onClose,
   };
   const fill =
@@ -260,8 +277,15 @@ export function AddPeople({
             type="search"
             value={name}
             onChange={(event) => {
-              setName(event.target.value);
-              setId("");
+              const name = event.target.value;
+              setPerson((current) => ({
+                name,
+                revision:
+                  current.revision +
+                  Number(name.trim() !== current.name.trim()),
+                id: "",
+                note: undefined,
+              }));
               setRole(undefined);
             }}
             placeholder={
@@ -275,7 +299,11 @@ export function AddPeople({
             label={t("web.spaceManage.addPeople.personLabel")}
             value={id}
             onChange={(next) => {
-              setId(next);
+              setPerson((current) => ({
+                ...current,
+                id: next,
+                note: undefined,
+              }));
               setRole(undefined);
             }}
             phone={phone}
@@ -308,7 +336,7 @@ export function AddPeople({
             >
               {fill}
             </AddPeopleHostContext.Provider>
-          ) : (
+          ) : matched.length === 0 ? (
             <Notice>
               {t.rich("web.spaceManage.addPeople.notInOrg", {
                 name: name.trim(),
@@ -316,7 +344,7 @@ export function AddPeople({
                 bdi: (chunks) => <bdi>{chunks}</bdi>,
               })}
             </Notice>
-          ))}
+          ) : null)}
         {!already && selected && effectiveRole && (
           <>
             {available.length === 1 ? (
@@ -370,6 +398,9 @@ export function AddPeople({
               )}
           </>
         )}
+        <div role="status" className={css.pickNote}>
+          {note && selected?.id === id && !already && <Notice>{note}</Notice>}
+        </div>
       </form>
     </Modal>
   );

@@ -70,6 +70,7 @@ export type SpaceMembersPage = z.infer<typeof spaceMembersPage>;
 const memberWriteAnswer = z.object({
   outcome: writeOutcome,
   type: z.enum(["human", "agent"]),
+  person_id: z.uuid(),
   username: z.string(),
   name: z.string(),
   role: spaceRole,

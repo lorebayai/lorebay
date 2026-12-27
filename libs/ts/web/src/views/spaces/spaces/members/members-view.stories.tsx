@@ -17,7 +17,12 @@ import { useSpaceStorySession } from "../../../../sample/story-session";
 import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { MembersStory } from "../../../../sample/members-story";
+import {
+  FoundMemberFill,
+  MembersStory,
+  foundMember,
+  foundMemberNote,
+} from "../../../../sample/members-story";
 
 const meta = {
   title: "Spaces/Spaces/Members",
@@ -112,6 +117,41 @@ export const NotInOrg: Story = {
 export const NotInOrgPhone: Story = {
   name: "Not In Org Phone",
   args: { state: "not-in-org", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AddFound: Story = {
+  name: "Add people, a member found",
+  tags: ["rtl"],
+  args: { state: "add-found", addPeopleOutside: <FoundMemberFill /> },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    const find = () =>
+      dialog.findByRole("button", { name: "‹addPeopleOutside›" });
+    const hostAction = await find();
+    hostAction.focus();
+    await userEvent.keyboard("{Enter}");
+    const input = dialog.getByRole("searchbox");
+    await expect(await dialog.findByRole("status")).toHaveTextContent(
+      foundMemberNote,
+    );
+    await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
+    await userEvent.clear(input);
+    await expect(
+      dialog.queryByText(foundMember.name, { exact: true }),
+    ).not.toBeInTheDocument();
+    await expect(dialog.getByRole("status")).toBeEmptyDOMElement();
+    await userEvent.type(input, foundMember.email);
+    await userEvent.click(await find());
+    await expect(dialog.getByRole("status")).toHaveTextContent(foundMemberNote);
+  },
+};
+
+export const AddFoundPhone: Story = {
+  ...AddFound,
+  name: "Add people, a member found on a phone",
+  args: { ...AddFound.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

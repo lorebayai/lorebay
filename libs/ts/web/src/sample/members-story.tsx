@@ -150,7 +150,12 @@ import { OverlayPresence } from "../shell/overlay-presence";
 import { SpaceRecord } from "../views/spaces/spaces/org-spaces/space-record";
 import { SpaceMovedBanner } from "../views/spaces/spaces/space-notice";
 import { Notice } from "@lorebay/ui/notice";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { settingsStoryFrame } from "./settings";
+import {
+  AddPeopleAction,
+  useAddPeopleForm,
+} from "../views/spaces/spaces/members/add-people-form";
 
 const people = world.members.flatMap(({ id }) => {
   const who = person(id);
@@ -165,13 +170,34 @@ const readOnlyPeople = people.map((candidate) =>
     : candidate,
 );
 const addStates = ["add", "delegated-add", "add-read-only"];
+export const foundMember = world.worstCase.long;
+export const foundMemberNote = `${foundMember.name} is already in ${world.org.name}.`;
+
+export function FoundMemberFill() {
+  const { text, phone, pick } = useAddPeopleForm();
+  return (
+    <AddPeopleAction>
+      <Button
+        type="button"
+        size={phone ? "touch" : "lg"}
+        disabled={text !== foundMember.email}
+        onClick={() => {
+          pick(foundMember.id, foundMemberNote);
+        }}
+      >
+        <SlotPlaceholder name="addPeopleOutside" />
+      </Button>
+    </AddPeopleAction>
+  );
+}
 
 function answerReceipt(answer: NonNullable<MemberState["answers"][string]>) {
   return `Answered by ${answer.actorName} ${answer.channel} · ${answer.words}`;
 }
 
 function initialDialog(state: string): MemberDialog | undefined {
-  if (addStates.includes(state)) return { kind: "add" };
+  if (addStates.includes(state) || state === "add-found")
+    return { kind: "add" };
   if (state === "last-owner" || state === "leave")
     return { kind: "leave", id: "elena" };
   if (state === "viewer") return { kind: "viewer", id: "miles" };
@@ -1702,11 +1728,20 @@ function MembersScenario({
               canAdd
                 ? {
                     candidates:
-                      state === "add-read-only" ? readOnlyPeople : people,
+                      state === "add-found"
+                        ? [{ ...foundMember, email: foundMember.id }, ...people]
+                        : state === "add-read-only"
+                          ? readOnlyPeople
+                          : people,
                     availableRoles: addRoles,
                     defaultRole,
                     searchLabel: asServed ? "Name or username" : undefined,
-                    initialName: addStates.includes(state) ? "Alex" : undefined,
+                    initialName:
+                      state === "add-found"
+                        ? foundMember.email
+                        : addStates.includes(state)
+                          ? "Alex"
+                          : undefined,
                     initialId: addStates.includes(state) ? "alex" : undefined,
                   }
                 : undefined
