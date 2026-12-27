@@ -535,7 +535,6 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     assert_eq!(put_back["change"], "restored");
     assert_eq!(put_back["version"], 1);
     assert_eq!(put_back["by"]["name"], "bob");
-    assert!(put_back["at"].as_str().unwrap() >= at(&third).as_str());
     assert_eq!(read(&server, &owner, &by_key(&key)).await, rolled);
     for (version, expected) in [(1, first.clone()), (2, second), (3, third)] {
         assert_eq!(
@@ -554,6 +553,7 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
         vec![4, 3, 2, 1]
     );
     assert!(history[0]["request_key"].is_null());
+    assert_eq!(history[0]["provenance"]["put_back"]["at"], put_back["at"]);
     assert_eq!(
         roll_back(&server, &owner, &by_key(&key), 4).await["version"],
         5

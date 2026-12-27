@@ -432,6 +432,17 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     })
     .collect();
+    push_outcome_extras(&body, removed, &mut values);
+    let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
+    for field in ["effect", "rule_notice"] {
+        if let Some(line) = body[field].as_str() {
+            outcome = outcome.with_human_footer(line.to_owned());
+        }
+    }
+    outcome
+}
+
+fn push_outcome_extras(body: &Value, removed: bool, values: &mut Vec<Field>) {
     if let Some(put_back) = body["provenance"]["put_back"].as_object() {
         values.push(Field::SingleLine(
             "Change",
@@ -452,13 +463,6 @@ fn entry_outcome(body: Value) -> Outcome {
             display_time(&body["removed"]["at"]),
         ));
     }
-    let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
-    for field in ["effect", "rule_notice"] {
-        if let Some(line) = body[field].as_str() {
-            outcome = outcome.with_human_footer(line.to_owned());
-        }
-    }
-    outcome
 }
 
 /// Reads a field of an entry or a History version, whose writer and approver sit in `provenance`.

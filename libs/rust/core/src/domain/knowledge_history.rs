@@ -189,16 +189,6 @@ fn named_version(
     not_me: Option<NotMe>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     let taken_back = provenance.taken_back.take();
-    if taken_back
-        .as_ref()
-        .is_some_and(|mark| mark.version == row.version)
-    {
-        provenance.approved_by = None;
-        provenance.channel = None;
-        provenance.channel_code = None;
-        provenance.channel_values.clear();
-        provenance.mark = None;
-    }
     Ok(KnowledgeVersion {
         rule: row.rule,
         version: row.version,

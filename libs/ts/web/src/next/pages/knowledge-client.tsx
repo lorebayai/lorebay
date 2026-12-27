@@ -875,11 +875,7 @@ function KnowledgeWorkspace({
       ? resolved.versions.find((item) => item.n === resolved.selected)
       : undefined;
   const historyActions =
-    phone &&
-    resolved.mode === "history" &&
-    entryHref &&
-    !dialog &&
-    !takeBackDialog
+    phone && resolved.mode === "history" && entryHref && !dialog
       ? historyActionsFor(
           historySelection ?? resolved.versions[0],
           resolved.currentVersion,
@@ -902,12 +898,14 @@ function KnowledgeWorkspace({
     editor?.draft ?? historySelection?.draft ?? confirmationBaseDraft;
 
   function focusConfirmTrigger(kind: "publish" | "restore" | "not-me") {
-    if (!inlineConfirmation) return;
+    if (kind !== "not-me" && !inlineConfirmation) return;
+    const selector =
+      kind === "not-me"
+        ? 'button[data-confirm="not-me"]:not(:disabled)'
+        : `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`;
     requestAnimationFrame(() => {
       document
-        .querySelector<HTMLButtonElement>(
-          `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`,
-        )
+        .querySelector<HTMLButtonElement>(selector)
         ?.focus({ preventScroll: true });
     });
   }
@@ -1072,10 +1070,14 @@ function KnowledgeWorkspace({
           notMeMessages.unavailable,
           true,
         );
-        setReceipt({
-          tone: "warning",
-          title: failure?.message ?? notMeMessages.unavailable,
-        });
+        const message = failure?.message ?? notMeMessages.unavailable;
+        if (result.code !== "unavailable") {
+          pendingReceipt = {
+            target: currentReceiptTarget,
+            value: { tone: "warning", title: message },
+          };
+        }
+        setReceipt({ tone: "warning", title: message });
         return;
       }
       if (result.value.kind !== "preview") {
@@ -1138,6 +1140,10 @@ function KnowledgeWorkspace({
         }
         attemptRef.current = undefined;
         setTakeBackDialog(undefined);
+        pendingReceipt = {
+          target: currentReceiptTarget,
+          value: { tone: "warning", title: message },
+        };
         setReceipt({ tone: "warning", title: message });
         router.refresh();
         return;

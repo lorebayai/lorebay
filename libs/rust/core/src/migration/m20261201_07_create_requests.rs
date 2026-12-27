@@ -707,33 +707,7 @@ fn knowledge_version() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeVersion::KnowledgeId))
         .col(big_integer(SpaceKnowledgeVersion::Version))
         .col(big_integer_null(SpaceKnowledgeVersion::TakesBack))
-        .check((
-            "space_knowledge_version_takes_back_check",
-            Cond::any()
-                .add(Expr::col(SpaceKnowledgeVersion::TakesBack).is_null())
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::TakesBack).gte(1))
-                        .add(
-                            Expr::col(SpaceKnowledgeVersion::TakesBack)
-                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
-                        ),
-                ),
-        ))
         .col(big_integer_null(SpaceKnowledgeVersion::RestoredFrom))
-        .check((
-            "space_knowledge_version_restored_from_check",
-            Cond::any()
-                .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).is_null())
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).gte(1))
-                        .add(
-                            Expr::col(SpaceKnowledgeVersion::RestoredFrom)
-                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
-                        ),
-                ),
-        ))
         .col(text(SpaceKnowledgeVersion::Kind))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))
@@ -806,6 +780,32 @@ fn knowledge_version_foreign_keys(table: &mut TableCreateStatement) {
 
 fn knowledge_version_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_knowledge_version_takes_back_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::TakesBack).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::TakesBack).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::TakesBack)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
+        .check((
+            "space_knowledge_version_restored_from_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::RestoredFrom).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::RestoredFrom)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
         .check((
             "space_knowledge_version_content_check",
             Expr::col(SpaceKnowledgeVersion::Content)

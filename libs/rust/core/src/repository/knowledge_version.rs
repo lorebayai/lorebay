@@ -33,7 +33,8 @@ pub(crate) struct KnowledgeVersionRow {
     pub person_request_number: Option<i64>,
 }
 
-#[derive(Clone, Debug, FromQueryResult)]
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeVersionMark {
     pub knowledge_id: Uuid,
     pub version: i64,

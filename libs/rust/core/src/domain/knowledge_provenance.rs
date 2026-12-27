@@ -70,6 +70,9 @@ pub struct KnowledgeProvenance {
     #[builder(default = None)]
     #[serde(skip)]
     pub taken_back: Option<KnowledgeTakenBackVersion>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub removed_by: Option<PersonRequestPerson>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -260,13 +263,19 @@ impl Lookups {
         origin: &ProvenanceSource,
     ) -> Result<KnowledgeProvenance, PersonRequestError> {
         let mut provenance = self.origin_provenance(origin)?;
-        if !origin.deletion
-            && self
-                .relay(origin)
-                .is_some_and(|relay| relay.voided_at.is_some())
+        let removed_by = origin.deletion.then(|| {
+            provenance
+                .approved_by
+                .clone()
+                .or_else(|| provenance.written_by.as_ref().map(|w| w.person.clone()))
+        });
+        if self
+            .relay(origin)
+            .is_some_and(|relay| relay.voided_at.is_some())
         {
             clear_approval(&mut provenance);
         }
+        provenance.removed_by = removed_by.flatten();
         provenance.put_back = self.put_back(own, origin)?;
         provenance.taken_back = self.taken_back(own)?;
         Ok(provenance)
@@ -296,6 +305,7 @@ impl Lookups {
                 mark: None,
                 put_back: None,
                 taken_back: None,
+                removed_by: None,
             });
         };
         let applied = self.applied(request.id, source);
@@ -325,6 +335,7 @@ impl Lookups {
             mark,
             put_back: None,
             taken_back: None,
+            removed_by: None,
         })
     }
 

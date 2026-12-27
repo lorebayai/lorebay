@@ -229,6 +229,10 @@ export function Byline({
       }
     : (approver ?? provenance[0]);
   if (!visible && !activity && !actions) return null;
+  const onlyPutBack = Boolean(
+    putBack && !approver && !proposer && provenance.length === 1,
+  );
+  const soleRow = onlyPutBack ? provenance[0] : undefined;
   const identity = visible && (
     <>
       <span
@@ -239,7 +243,15 @@ export function Byline({
         {approver && !proposer && <Icon icon={Check} />}
       </span>
       <span className={styles.credit}>
-        <strong>{actorName(visible)}</strong>
+        <strong>
+          {soleRow ? (
+            <>
+              {soleRow.label} {actorName(visible)}
+            </>
+          ) : (
+            actorName(visible)
+          )}
+        </strong>
         <small className={approver && !proposer ? styles.approval : undefined}>
           {proposer
             ? t("ui.knowledge.byline.proposedAgo", { age: proposer.age })
@@ -247,7 +259,7 @@ export function Byline({
               ? t("ui.knowledge.byline.approvedOn", { date: approver.date })
               : provenance[0]?.date}
         </small>
-        {putBack && !proposer && (
+        {putBack && !proposer && !onlyPutBack && (
           <small className={styles.putBack}>{putBack}</small>
         )}
       </span>

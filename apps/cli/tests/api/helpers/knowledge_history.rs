@@ -72,10 +72,7 @@ pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, ver
                     "Version\tKind\tChange\tWritten by\tApproved by\tAt\tRequest\n".to_owned();
                 for row in chunk {
                     let provenance = &row["provenance"];
-                    let change = row["taken_back"]["line"]
-                        .as_str()
-                        .or_else(|| provenance["put_back"]["line"].as_str())
-                        .unwrap_or_default();
+                    let change = provenance["put_back"]["line"].as_str().unwrap_or_default();
                     let at = provenance["put_back"]["at"]
                         .as_str()
                         .map_or(&provenance["at"], |_| &provenance["put_back"]["at"]);

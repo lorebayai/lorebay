@@ -712,6 +712,11 @@ async fn not_me_knowledge_restores_entry_removed_by_relayed_approval() {
             ["version"],
         2
     );
+    let key = removal["target"]["key"].as_str().unwrap();
+    let withdrawn = entry(&server, &sam, &format!("{key}?r=2")).await;
+    assert_eq!(withdrawn["kind"], "deletion");
+    assert!(withdrawn["provenance"]["approved_by"].is_null());
+    assert!(withdrawn["provenance"]["channel"].is_null());
 }
 
 /// Harbor's change, approved by Juno with Sam's words, with Harbor listening.

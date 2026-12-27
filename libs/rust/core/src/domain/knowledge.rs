@@ -193,12 +193,12 @@ pub async fn change_knowledge_entry(
     let result = apply_direct_change(
         write,
         caller,
-        DirectChange {
-            operation: WriteOperation::ChangeKnowledgeEntry,
-            entry,
-            changes,
-            copy: None,
-        },
+        DirectChange::builder()
+            .operation(WriteOperation::ChangeKnowledgeEntry)
+            .entry(entry)
+            .changes(changes)
+            .copy(None)
+            .build(),
     )
     .await?;
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
@@ -331,20 +331,7 @@ pub async fn roll_back_knowledge_entry(
     .await?;
     require_rules_lock(write, &entry, lock)?;
     check_version(&entry, target.version)?;
-    let source = KnowledgeVersionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .find_by_number(&entry.id.to_string(), version)
-        .await?
-        .filter(|source| source.kind == "content")
-        .ok_or(KnowledgeInputError::RollbackVersion)?;
-    let changes = KnowledgeChanges::new(
-        None,
-        super::DisplayNameChange::Keep,
-        source.summary,
-        source.content,
-        None,
-    )?;
+    let changes = rollback_changes(write.transaction(), entry.id, version).await?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -360,18 +347,36 @@ pub async fn roll_back_knowledge_entry(
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
-    apply_direct_change(
-        write,
-        caller,
-        DirectChange {
-            operation: WriteOperation::RollBackKnowledgeEntry,
-            entry,
-            changes,
-            copy: Some(VersionCopy::RestoredFrom(version)),
-        },
-    )
-    .await
-    .map(KnowledgeWriteOutcome::Direct)
+    let change = DirectChange::builder()
+        .operation(WriteOperation::RollBackKnowledgeEntry)
+        .entry(entry)
+        .changes(changes)
+        .copy(Some(VersionCopy::RestoredFrom(version)))
+        .build();
+    apply_direct_change(write, caller, change)
+        .await
+        .map(KnowledgeWriteOutcome::Direct)
+}
+
+async fn rollback_changes(
+    transaction: &DatabaseTransaction,
+    entry_id: Uuid,
+    version: i64,
+) -> Result<KnowledgeChanges, KnowledgeError> {
+    let source = KnowledgeVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .find_by_number(&entry_id.to_string(), version)
+        .await?
+        .filter(|source| source.kind == "content")
+        .ok_or(KnowledgeInputError::RollbackVersion)?;
+    Ok(KnowledgeChanges::new(
+        None,
+        super::DisplayNameChange::Keep,
+        source.summary,
+        source.content,
+        None,
+    )?)
 }
 
 async fn rollback_entry(
@@ -439,12 +444,12 @@ pub async fn move_knowledge_entry(
     apply_direct_change(
         write,
         caller,
-        DirectChange {
-            operation: WriteOperation::ChangeKnowledgeEntry,
-            entry,
-            changes,
-            copy: None,
-        },
+        DirectChange::builder()
+            .operation(WriteOperation::ChangeKnowledgeEntry)
+            .entry(entry)
+            .changes(changes)
+            .copy(None)
+            .build(),
     )
     .await
     .map(KnowledgeWriteOutcome::Direct)
@@ -559,12 +564,16 @@ fn rule_notice_for(
 }
 
 fn removal_from_provenance(provenance: &KnowledgeProvenance) -> Option<KnowledgeRemoval> {
-    let by = provenance.approved_by.clone().or_else(|| {
-        provenance
-            .written_by
-            .as_ref()
-            .map(|writer| writer.person.clone())
-    })?;
+    let by = provenance
+        .removed_by
+        .clone()
+        .or_else(|| provenance.approved_by.clone())
+        .or_else(|| {
+            provenance
+                .written_by
+                .as_ref()
+                .map(|writer| writer.person.clone())
+        })?;
     Some(KnowledgeRemoval {
         by,
         at: provenance.at,
@@ -925,6 +934,8 @@ async fn propose_move(
     Ok(KnowledgeWriteOutcome::Proposed(Box::new(submitted)))
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct DirectChange {
     operation: WriteOperation,
     entry: entry::Model,
