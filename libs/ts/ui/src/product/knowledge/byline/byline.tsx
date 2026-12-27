@@ -56,6 +56,7 @@ export interface ProvenanceRow extends ProvenanceFact {
 export interface BylineProps {
   author?: ProvenanceFact;
   approver?: ProvenanceFact;
+  putBack?: string;
   provenance: readonly ProvenanceRow[];
   proposer?: {
     actor: string;
@@ -200,6 +201,7 @@ function ReadCount({
 export function Byline({
   author,
   approver,
+  putBack,
   provenance,
   proposer,
   activity,
@@ -245,6 +247,9 @@ export function Byline({
               ? t("ui.knowledge.byline.approvedOn", { date: approver.date })
               : provenance[0]?.date}
         </small>
+        {putBack && !proposer && (
+          <small className={styles.putBack}>{putBack}</small>
+        )}
       </span>
     </>
   );

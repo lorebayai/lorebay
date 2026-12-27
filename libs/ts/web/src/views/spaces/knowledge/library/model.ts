@@ -27,6 +27,7 @@ export interface Entry {
   approver?: ProvenanceFact;
   writtenBy?: ProvenanceFact;
   markedUpToDateBy?: ProvenanceFact;
+  putBack?: { change: "restored" | "taken_back"; name: string; date: string };
   removed?: { name: string; date: string };
   reviewBy?: string;
   attachment?: { name: string; href: string; by: string; date: string };
@@ -375,10 +376,19 @@ export function displayDate(locale: string, date: string) {
 }
 
 export function provenanceFor(t: Translate, locale: string, entry: Entry) {
+  const putBack: ProvenanceFact | undefined = entry.putBack
+    ? { name: entry.putBack.name, date: entry.putBack.date }
+    : undefined;
   const entries = [
     [t("web.library.provenance.writtenBy"), entry.writtenBy],
     [t("web.library.provenance.approvedBy"), entry.approver],
     [t("web.library.provenance.markedUpToDateBy"), entry.markedUpToDateBy],
+    [
+      entry.putBack?.change === "taken_back"
+        ? t("web.library.provenance.takenBackBy")
+        : t("web.library.provenance.restoredBy"),
+      putBack,
+    ],
   ] as const;
   return entries.flatMap(([label, fact]) =>
     fact

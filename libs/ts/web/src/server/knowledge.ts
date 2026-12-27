@@ -238,7 +238,7 @@ export function projectEntry(
     id: entry.id,
     slug,
     canonicalPath: segments.slice(0, -1),
-    changedAt: entry.provenance?.at,
+    changedAt: entry.provenance?.put_back?.at ?? entry.provenance?.at,
     name: entry.name,
     summary: entry.summary ?? "",
     body: entry.content ?? "",
@@ -295,16 +295,23 @@ function entryCredit(
   locale: string,
   { provenance, kind }: KnowledgeEntry,
   timeZone: string,
-): Pick<Entry, "approver" | "removed" | "writtenBy"> {
+): Pick<Entry, "approver" | "putBack" | "removed" | "writtenBy"> {
   if (!provenance) return {};
   const date = formats(locale, timeZone).date(provenance.at, Date.now());
   if (kind === "deletion")
     return { removed: { name: actedBy(provenance), date } };
-  const { written_by, approved_by } = provenance;
+  const { written_by, approved_by, put_back } = provenance;
   return {
     writtenBy: written_by ? writerFact(written_by, date) : undefined,
     approver: approved_by
       ? { name: approved_by.name, date, note: approvalNote(t, provenance) }
+      : undefined,
+    putBack: put_back
+      ? {
+          change: put_back.change,
+          name: put_back.by.name,
+          date: formats(locale, timeZone).date(put_back.at, Date.now()),
+        }
       : undefined,
   };
 }
@@ -397,6 +404,7 @@ async function readEntryIfPresent(
 
 function mapHistoryVersion(
   locale: string,
+  entryId: string,
   item: KnowledgeVersionItem,
   timeZone: string,
   folderLabel: string,
@@ -404,14 +412,29 @@ function mapHistoryVersion(
   deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
   const fetched = reads.get(item.version);
-  const { at, approved_by, written_by } = item.provenance;
+  const { at, approved_by, put_back, written_by } = item.provenance;
+  const takenBack = item.taken_back
+    ? { version: item.taken_back.version, person: item.taken_back.by.name }
+    : undefined;
+  const mayTakeBack =
+    item.not_me?.operation === "not_me_knowledge" &&
+    item.not_me.state === "available" &&
+    item.not_me.entry.id === entryId &&
+    item.not_me.version === item.version;
   const applied = {
     n: item.version,
-    person: actedBy(item.provenance),
-    date: formats(locale, timeZone).date(at, Date.now()),
+    person: takenBack
+      ? takenBack.person
+      : put_back
+        ? put_back.by.name
+        : actedBy(item.provenance),
+    date: formats(locale, timeZone).date(put_back?.at ?? at, Date.now()),
+    takenBack,
+    mayTakeBack,
   };
   if (fetched?.status === "erased") return { ...applied, kind: "erased" };
   const isDeletion = item.kind === "deletion";
+  const isRestored = !isDeletion && put_back?.change === "restored";
   return {
     ...applied,
     draft: isDeletion
@@ -419,7 +442,11 @@ function mapHistoryVersion(
       : fetched?.status === "ok"
         ? draftFromEntry(fetched.value, folderLabel)
         : undefined,
-    from: isDeletion ? deletionFallback?.from : undefined,
+    from: isDeletion
+      ? deletionFallback?.from
+      : isRestored
+        ? put_back.version
+        : undefined,
     writer: written_by
       ? {
           name: written_by.agent?.name ?? written_by.person.name,
@@ -427,7 +454,13 @@ function mapHistoryVersion(
         }
       : undefined,
     channel: provenanceChannel(item.provenance),
-    kind: isDeletion ? "removed" : approved_by ? "approved" : "written",
+    kind: isDeletion
+      ? "removed"
+      : isRestored
+        ? "restored"
+        : approved_by
+          ? "approved"
+          : "written",
   };
 }
 
@@ -506,7 +539,7 @@ async function resolveEntryAddress(
       const historyItems = await collectPages((cursor) =>
         call(readKnowledgeHistory, {
           ...scope,
-          entry: entryPath,
+          entry: current.id,
           limit: 100,
           cursor,
         }),
@@ -533,7 +566,7 @@ async function resolveEntryAddress(
           async (version) =>
             [
               version,
-              await readVersionSafely(scope, entryPath, version),
+              await readVersionSafely(scope, current.id, version),
             ] as const,
         ),
       );
@@ -574,6 +607,7 @@ async function resolveEntryAddress(
         versions: sorted.map((item) =>
           mapHistoryVersion(
             locale,
+            current.id,
             item,
             timeZone,
             folderLabel,

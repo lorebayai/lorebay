@@ -32,6 +32,7 @@
     "decline": "{brand} couldn’t record this decline. Try again.",
     "dismiss": "{brand} couldn’t dismiss this proposal. Try again.",
     "withdraw": "{brand} couldn’t take this change back. Try again.",
+    "notMe": "{brand} couldn’t take this approval back. Try again.",
     "invalidDuplicate": "Enter another entry’s key or path in this space.",
     "chooseSpace": "Choose a space. Personal context always belongs to you.",
     "personalContextUnavailable": "Personal context is unavailable."
