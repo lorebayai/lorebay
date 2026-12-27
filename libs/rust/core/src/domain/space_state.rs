@@ -61,8 +61,8 @@ impl HeldRequest {
         host_kind: Option<&str>,
     ) -> Option<Self> {
         match operation {
-            // Deleting is only a person's to ask, and nothing else on the list has an Approval.
-            Some("archive_space" | "remove_member") => Some(Self::Control),
+            // Deleting a space is only a person's to ask, and the other held-allowed operations have no Approval.
+            Some("archive_space" | "erase_knowledge" | "remove_member") => Some(Self::Control),
             Some("change_space") => only_opens(arguments?).then_some(Self::MakesOpen),
             Some(_) => None,
             None => settings

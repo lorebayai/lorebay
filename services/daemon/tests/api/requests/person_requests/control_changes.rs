@@ -473,3 +473,42 @@ async fn erase_knowledge_refuses_agent_whose_person_is_admin() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn erase_knowledge_waits_for_owner_approval_in_held_space() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let entry = knowledge::seed(&server, &owner, "Discounts").await;
+    let path = knowledge::by_key(entry["key"].as_str().unwrap());
+    let erase = format!("{path}/history");
+    let tenant_id = server.namespace_id(None, "team").await;
+    let space_id = Uuid::parse_str(server.space_id()).unwrap();
+    server
+        .set_test_space_hold(&tenant_id, Some(space_id), Some("review_required"))
+        .await
+        .unwrap();
+    let id = raise_at(
+        &server,
+        &agent,
+        (Method::DELETE, &erase),
+        json!({"confirm":true,"name":"Discounts"}),
+    )
+    .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    assert_eq!(
+        browser_request(&server, &browser, Method::POST, &approve_path(&id))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        request(&server, &owner, Method::GET, &path, Value::Null).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_eq!(read(&server, &owner, &id).await["status"], "resolved");
+    server.stop().await;
+}
