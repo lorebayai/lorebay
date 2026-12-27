@@ -163,17 +163,26 @@ async fn erase_knowledge_repeat_rechecks_owner_after_demotion() {
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
     let entry = seed(&server, &owner, "Discounts").await;
-    let path = format!("{}/history", by_key(entry["key"].as_str().unwrap()));
+    let path = format!("{}/history", by_key(entry["id"].as_str().unwrap()));
     space_member(&server, &owner, Method::POST, "owner").await;
     let bob = login(&server, "bob").await;
     let key = Uuid::now_v7().to_string();
-    let preview = send(&server, &owner, (Method::DELETE, &path, &key), json!({})).await;
-    assert_problem(
-        preview,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
+    let first = send(
+        &server,
+        &owner,
+        (Method::DELETE, &path, &key),
+        confirmed("Discounts"),
     )
     .await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let replay = send(
+        &server,
+        &owner,
+        (Method::DELETE, &path, &key),
+        confirmed("Discounts"),
+    )
+    .await;
+    assert_eq!(replay.status(), StatusCode::OK);
     let alice = format!("{}/members/alice", namespace_space_path("team"));
     assert_eq!(
         request(
@@ -187,12 +196,14 @@ async fn erase_knowledge_repeat_rechecks_owner_after_demotion() {
         .status(),
         StatusCode::OK
     );
-    let refused = send(&server, &owner, (Method::DELETE, &path, &key), json!({})).await;
+    let refused = send(
+        &server,
+        &owner,
+        (Method::DELETE, &path, &key),
+        confirmed("Discounts"),
+    )
+    .await;
     assert_problem(refused, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
-    assert_eq!(
-        without_health_fields(read(&server, &bob, &by_key(entry["key"].as_str().unwrap())).await),
-        entry
-    );
     server.stop().await;
 }
 

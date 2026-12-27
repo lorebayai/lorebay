@@ -1546,7 +1546,7 @@ async fn resolve_operation<S: WebApiState>(
         (state, caller),
         (method, has_version),
         (primary_action, secondary_action, primary_refusal.is_some()),
-        (primary.as_ref(), suffix, secondary.as_ref()),
+        (primary.as_ref(), suffix.clone(), secondary.as_ref()),
         &mut path,
     )
     .await?
@@ -1555,6 +1555,14 @@ async fn resolve_operation<S: WebApiState>(
     }
     if let Some(refusal) = primary_refusal {
         return Err(refusal.into());
+    }
+    if keyed
+        && matches!(secondary_action, Some(EntryAction::EraseEntry))
+        && let Some((prefix, operation)) = suffix
+        && Uuid::parse_str(&prefix).is_ok()
+    {
+        path.entry = prefix;
+        return Ok((path, operation));
     }
     if caller.is_agent()
         && matches!(*method, Method::GET | Method::HEAD)

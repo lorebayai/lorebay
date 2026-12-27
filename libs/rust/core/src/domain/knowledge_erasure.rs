@@ -145,7 +145,7 @@ impl KnowledgeErasure {
         &self,
         write: &mut Write<'_>,
         entry: &entry::Model,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Uuid> {
         let journal = write.personal_context_erasure()?;
         let scopes = self
             .proposals
@@ -174,8 +174,9 @@ impl KnowledgeErasure {
             .collect::<Vec<_>>();
         let parts = ErasureParts::from([(PART.into(), serde_json::to_value(self)?)]);
         let record = erase(write.transaction(), journal.registry(), &erasures, &parts).await?;
+        let entry_id = record.entry_id;
         write.record_erasure(record);
-        Ok(())
+        Ok(entry_id)
     }
 }
 

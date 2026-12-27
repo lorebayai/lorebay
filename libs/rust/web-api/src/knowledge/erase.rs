@@ -3,8 +3,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallOperation, CallTarget, Caller, EraseKnowledgeInput, KnowledgeError, WriteCall,
-    WriteOperation, authorize_repeat, erase_knowledge, read_space,
-    resolve_readable_knowledge_target_id, write_once,
+    WriteOperation, erase_knowledge, read_space, resolve_readable_knowledge_target_id, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome};
 use lorebay_problem::ProblemDocument;
@@ -74,15 +73,6 @@ pub(crate) async fn erase<S: WebApiState>(
         .await
         .map_err(Into::into);
     }
-    if key.is_some() {
-        authorize_repeat(
-            state.library(),
-            &caller,
-            WriteOperation::EraseKnowledge,
-            CallTarget::Space(&space),
-        )
-        .await?;
-    }
     let keyed = keyed_write(&caller, key, ("DELETE", ROUTE, ids), Some(&request))?;
     let call = WriteCall {
         caller: &caller,
@@ -91,7 +81,7 @@ pub(crate) async fn erase<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     write_once(state.library(), call, async |write| {
-        erase_knowledge(
+        let entry_id = erase_knowledge(
             write,
             &caller,
             &space,
@@ -107,7 +97,7 @@ pub(crate) async fn erase<S: WebApiState>(
             RecordedOutcome {
                 status: 200,
                 result_ids: Vec::new(),
-                erasure_entry_id: None,
+                erasure_entry_id: Some(entry_id),
             },
         ))
     })
@@ -125,23 +115,25 @@ async fn target_ids<S: WebApiState>(
 ) -> Result<(String, Vec<Uuid>), ApiProblem> {
     let target = path.target()?;
     let space = read_space(state.library(), caller, &path.space).await?.id;
+    let entry_id = match Uuid::parse_str(&path.entry) {
+        Ok(id) => id,
+        Err(_) => resolve_readable_knowledge_target_id(
+            state.library(),
+            caller,
+            &space,
+            CallOperation::Write(if caller.is_agent() {
+                WriteOperation::AskApproval
+            } else {
+                WriteOperation::EraseKnowledge
+            }),
+            &target,
+        )
+        .await?
+        .ok_or(KnowledgeError::NotFound)?,
+    };
     let ids = vec![
         Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-        Uuid::parse_str(&path.entry)
-            .ok()
-            .or(resolve_readable_knowledge_target_id(
-                state.library(),
-                caller,
-                &space,
-                CallOperation::Write(if caller.is_agent() {
-                    WriteOperation::AskApproval
-                } else {
-                    WriteOperation::EraseKnowledge
-                }),
-                &target,
-            )
-            .await?)
-            .ok_or(KnowledgeError::NotFound)?,
+        entry_id,
     ];
     Ok((space, ids))
 }

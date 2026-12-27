@@ -69,7 +69,7 @@ pub async fn erase_knowledge(
     caller: &Caller,
     space: &str,
     input: EraseKnowledgeInput,
-) -> Result<(), KnowledgeError> {
+) -> Result<Uuid, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -103,7 +103,8 @@ pub(super) async fn erase_knowledge_locked(
     let entry =
         lock_swept_entry(write.transaction(), space, &input.target, BatchTasks::Erase).await?;
     confirm_erase(write.transaction(), &entry, &input).await?;
-    erase_entry(write, caller, entry).await
+    erase_entry(write, caller, entry).await?;
+    Ok(())
 }
 
 pub(super) fn require_erase_owner(
@@ -186,7 +187,7 @@ async fn erase_entry(
     write: &mut Write<'_>,
     caller: &Caller,
     entry: entry::Model,
-) -> Result<(), KnowledgeError> {
+) -> Result<Uuid, KnowledgeError> {
     stale_open_proposals(
         write,
         caller,
@@ -203,12 +204,12 @@ async fn erase_entry(
     let rows = KnowledgeErasure::read(write.transaction(), &entry).await?;
     super::pins::remove_entry_pins(write.transaction(), &entry).await?;
     rows.remove(write.transaction()).await?;
-    rows.record(write, &entry).await?;
+    let entry_id = rows.record(write, &entry).await?;
     write.record_metadata(
         WriteOperation::EraseKnowledge,
         &caller.tenant_id,
         vec![object_refs("knowledge", entry.id, Some(entry.space_id))],
         [("short_link".into(), serde_json::json!(entry.link_token))].into(),
     );
-    Ok(())
+    Ok(entry_id)
 }
