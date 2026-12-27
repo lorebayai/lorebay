@@ -203,6 +203,7 @@ function ProfileContent({
     frame,
     exportHref: suppliedExportHref,
     deletionRefusal,
+    deletionRefusalOrgs,
     deletion,
     save,
     deleting,
@@ -620,8 +621,10 @@ function ProfileContent({
             includeWebhooks={hasWebhooks}
             exportHref={exportHref}
             onFollow={follow}
+            webBase={props.webBase}
             compact={compact}
             refusal={deletionRefusal}
+            refusalOrgs={deletionRefusalOrgs}
             error={offline ? offlineMessage : props.deleteError}
             deleting={deleting}
             onClose={close}
