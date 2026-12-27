@@ -10,6 +10,7 @@ import {
   DialogBackdrop,
   DialogClose,
   DialogContent,
+  DialogFooter,
   DialogDescription,
   DialogTitle,
   type DialogProps,
@@ -527,11 +528,11 @@ export function SignInMethods({
                   {t("ui.account.signInMethods.verifyError")}
                 </p>
               )}
-              <div className={styles.dialogFooter}>
+              <DialogFooter>
                 <DialogClose render={<Button variant="ghost" />}>
                   {t("ui.account.signInMethods.cancel")}
                 </DialogClose>
-              </div>
+              </DialogFooter>
             </>
           )}
         </DialogContent>
