@@ -11,6 +11,7 @@ import {
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
   getInboxRequest,
+  listAlsoDecide,
   listInboxRequests,
   listWaitingFirst,
   listWaitingNext,
@@ -60,6 +61,8 @@ export const inboxCursor = z.discriminatedUnion("tab", [
   z.object({ tab: z.literal("waiting"), cursor: filter }),
   /** A later page of New for you. */
   z.object({ tab: z.literal("new"), cursor: filter }),
+  /** A page of You can also decide. */
+  z.object({ tab: z.literal("also"), cursor: filter.optional() }),
   z.object({
     tab: z.literal("all"),
     requests: z
@@ -84,6 +87,10 @@ export type InboxData = {
   newWork?: Update[];
   newWorkTotal?: number;
   newWorkCursor?: string;
+  /** Additional You can also decide rows when the first read truncated them. */
+  alsoDecide?: Waiting["also_decide"];
+  alsoDecideCursor?: string;
+  alsoDecideHasMore?: boolean;
   unread: number;
   readAt: number;
   cursor?: InboxCursor;
@@ -276,6 +283,7 @@ export async function readInbox(
     items: [],
     ...finished,
     waiting,
+    alsoDecideHasMore: waiting.also_decide_count > waiting.also_decide.length,
     unread: count.unread,
     readAt: Date.parse(waiting.server_time),
     cursor: waitingCursor(waiting.next_cursor),
@@ -296,6 +304,24 @@ export async function readOlderInbox(
       unread: 0,
       readAt: Date.now(),
     };
+  if (cursor.tab === "also") {
+    const size = getConfig().lists.largeRows;
+    const page = await call(listAlsoDecide, {
+      ...waitingQuery(namespace, filter, size),
+      view: "also_decide",
+      cursor: cursor.cursor,
+    });
+    if (page.items.length > size) invalidProjection();
+    return {
+      items: [],
+      waiting: null,
+      alsoDecide: page.items,
+      alsoDecideCursor: page.next_cursor ?? undefined,
+      alsoDecideHasMore: page.next_cursor !== null,
+      unread: 0,
+      readAt: Date.parse(page.server_time),
+    };
+  }
   if (cursor.tab !== filter.tab) invalidProjection();
   if (cursor.tab === "all")
     return {

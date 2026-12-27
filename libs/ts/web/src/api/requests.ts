@@ -407,6 +407,20 @@ export const listWaitingNext = {
   }),
 } as const;
 
+export const listAlsoDecide = {
+  ...listRequests,
+  input: input.extend({
+    view: z.literal("also_decide"),
+    cursor: z.string().min(1).optional(),
+  }),
+  answer: waiting.extend({
+    also_decide_count: count.optional(),
+    also_decide: z.never().optional(),
+    resolved: z.never().optional(),
+  }),
+  surface: "inbox",
+} as const;
+
 // One unreadable row fails the read, so a count of a space's requests is never short.
 export const listSpaceRequestRows = {
   method: "GET",

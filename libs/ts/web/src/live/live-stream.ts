@@ -11,6 +11,8 @@ import { liveStreamAddress, type LiveScope } from "./scope";
 
 // These kinds stay within the one-second page budget even when HINT_GAP is higher.
 const timeSensitiveHints = new Set<LiveHint["kind"]>([
+  "inbox",
+  "display",
   "feed",
   "access",
   "members",

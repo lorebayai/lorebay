@@ -58,18 +58,18 @@ function parseDurationMs(value: string): number | undefined {
   return Number.isSafeInteger(ms) ? ms : undefined;
 }
 
-const durationField = (minMs: number, maxMs: number) =>
-  z.string().transform((value, ctx) => {
-    const ms = parseDurationMs(value);
-    if (ms === undefined || ms < minMs || ms > maxMs) {
-      ctx.addIssue({ code: "custom" });
-      return z.NEVER;
-    }
-    return ms;
-  });
-
 const duration = (minMs: number, maxMs: number, fallbackMs: number) =>
-  durationField(minMs, maxMs).default(fallbackMs);
+  z
+    .string()
+    .transform((value, ctx) => {
+      const ms = parseDurationMs(value);
+      if (ms === undefined || ms < minMs || ms > maxMs) {
+        ctx.addIssue({ code: "custom" });
+        return z.NEVER;
+      }
+      return ms;
+    })
+    .default(fallbackMs);
 
 const environment = z.object({
   WEB__BASES__WEB: base,
@@ -130,8 +130,11 @@ const environment = z.object({
     3_600_000,
     defaultWebSettings.live.reconnectFirstMs,
   ),
-  // Unset, derives max(30s, WEB__LIVE__RECONNECT_FIRST) so raising first alone stays valid.
-  WEB__LIVE__RECONNECT_LONGEST: durationField(100, 3_600_000).optional(),
+  WEB__LIVE__RECONNECT_LONGEST: duration(
+    100,
+    3_600_000,
+    defaultWebSettings.live.reconnectLongestMs,
+  ),
   // At least 1s so no hint kind refreshes more than once a second; time-sensitive hints cap at 1s.
   WEB__LIVE__HINT_GAP: duration(
     1_000,
@@ -207,6 +210,24 @@ function parseField<T extends z.ZodType>(
   return parsed.success ? { ok: true, value: parsed.data } : { ok: false };
 }
 
+function formatSchemaProblems(
+  issues: readonly z.core.$ZodIssue[],
+  fallbackNames: readonly string[],
+): string[] {
+  const wrong = new Set<string>();
+  let hasRootIssue = false;
+  for (const issue of issues) {
+    const name = issue.path.join(".");
+    if (name) wrong.add(name);
+    else hasRootIssue = true;
+  }
+  if (hasRootIssue) {
+    for (const name of fallbackNames) wrong.add(name);
+  }
+  if (wrong.size === 0) return ["wrong value for host environment"];
+  return [...wrong].sort().map((name) => `wrong value for ${name}`);
+}
+
 function collectShared(env: NodeJS.ProcessEnv): {
   values?: z.output<typeof environment>;
   problems: string[];
@@ -248,22 +269,9 @@ function collectShared(env: NodeJS.ProcessEnv): {
   if (
     reconnectFirst.ok &&
     reconnectLongest.ok &&
-    reconnectLongest.value !== undefined &&
     reconnectLongest.value < reconnectFirst.value
   ) {
     wrong.add("WEB__LIVE__RECONNECT_LONGEST");
-  }
-
-  const largeRows = parseField(
-    environment.shape.WEB__LISTS__LARGE_ROWS,
-    env.WEB__LISTS__LARGE_ROWS,
-  );
-  const auditRows = parseField(
-    environment.shape.WEB__LISTS__AUDIT_ROWS,
-    env.WEB__LISTS__AUDIT_ROWS,
-  );
-  if (largeRows.ok && auditRows.ok && auditRows.value < largeRows.value) {
-    wrong.add("WEB__LISTS__AUDIT_ROWS");
   }
 
   const problems = [...wrong].sort().map((name) => `wrong value for ${name}`);
@@ -274,12 +282,6 @@ function collectShared(env: NodeJS.ProcessEnv): {
 }
 
 function buildConfig(values: z.output<typeof environment>): Config {
-  const reconnectLongestMs =
-    values.WEB__LIVE__RECONNECT_LONGEST ??
-    Math.max(
-      defaultWebSettings.live.reconnectLongestMs,
-      values.WEB__LIVE__RECONNECT_FIRST,
-    );
   return Object.freeze({
     bases: Object.freeze({
       web: values.WEB__BASES__WEB,
@@ -310,7 +312,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
     }),
     live: Object.freeze({
       reconnectFirstMs: values.WEB__LIVE__RECONNECT_FIRST,
-      reconnectLongestMs,
+      reconnectLongestMs: values.WEB__LIVE__RECONNECT_LONGEST,
       hintGapMs: values.WEB__LIVE__HINT_GAP,
       recheckMs: values.WEB__LIVE__RECHECK,
       clockMs: values.WEB__LIVE__CLOCK,
@@ -337,17 +339,12 @@ export function checkConfig(hostSchema?: ZodObject): Config {
   const hostKeys = hostSchema ? Object.keys(hostSchema.shape) : [];
   const allowed = new Set([...knownKeys, ...hostKeys]);
   let parsedHost: Readonly<Record<string, unknown>> | undefined;
+  let hostFailed = false;
   if (hostSchema) {
     const result = hostSchema.safeParse(env);
     if (!result.success) {
-      const wrong = new Set<string>();
-      for (const issue of result.error.issues) {
-        const name = issue.path.join(".");
-        if (name) wrong.add(name);
-      }
-      for (const name of [...wrong].sort()) {
-        problems.push(`wrong value for ${name}`);
-      }
+      hostFailed = true;
+      problems.push(...formatSchemaProblems(result.error.issues, hostKeys));
     } else {
       parsedHost = Object.freeze(result.data);
     }
@@ -360,7 +357,7 @@ export function checkConfig(hostSchema?: ZodObject): Config {
     problems.push(`unknown key ${name}`);
   }
 
-  if (problems.length > 0 || !shared.values) {
+  if (problems.length > 0 || hostFailed || !shared.values) {
     throw new Error(problems.join("\n"));
   }
   config = buildConfig(shared.values);
@@ -393,14 +390,10 @@ export function getHostConfig<T extends ZodObject>(
   if (hostConfig) return hostConfig as Readonly<z.output<T>>;
   const parsed = schema.safeParse(process.env);
   if (!parsed.success) {
-    const names = new Set(
-      parsed.error.issues.map(({ path }) => path.join(".")).filter(Boolean),
-    );
     throw new Error(
-      [...names]
-        .sort()
-        .map((name) => `wrong value for ${name}`)
-        .join("\n"),
+      formatSchemaProblems(parsed.error.issues, Object.keys(schema.shape)).join(
+        "\n",
+      ),
     );
   }
   hostConfig = Object.freeze(parsed.data);

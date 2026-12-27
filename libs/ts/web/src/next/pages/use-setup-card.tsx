@@ -101,7 +101,7 @@ export function useSetupCard(
           message
         ),
         {
-          duration: undo ? 10_000 : longToastDuration,
+          duration: longToastDuration,
           ...(undo && {
             action: {
               label: t("web.spaceOverview.setupCard.undo"),
