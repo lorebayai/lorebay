@@ -158,8 +158,36 @@ pub(super) enum ReaderWrite {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum HoldAction {
+    /// The request stops waiting: a pick is taken back, and a held Not me still counts.
+    End,
+    /// The space takes no more writes: a pick is taken back, and a held Not me counts now.
+    Freeze,
     Keep,
     TakeBack,
+}
+
+impl HoldAction {
+    fn counts_now(
+        self,
+        row: &space_person_request::Model,
+        hold: &space_request_hold::Model,
+    ) -> bool {
+        // A withdrawn batch has no countdown to finish, so its Not me counts before it closes.
+        hold.kind == "not_me"
+            && match self {
+                Self::End => row.status == "pending",
+                Self::Freeze => true,
+                Self::Keep | Self::TakeBack => false,
+            }
+    }
+
+    fn takes_back(self, hold: &space_request_hold::Model) -> bool {
+        match self {
+            Self::End | Self::Freeze => hold.kind == "pick",
+            Self::Keep => false,
+            Self::TakeBack => true,
+        }
+    }
 }
 
 impl RequestAnswer {
@@ -787,19 +815,21 @@ pub(super) async fn settle_or_take_back_hold(
     else {
         return Ok(hold);
     };
-    if let Some(deadline) = can_settle_hold_now(write, row, &pick).await? {
+    let due = can_settle_hold_now(write, row, &pick).await?;
+    let mut ends_at = pick.effective.deadline();
+    if let Some(deadline) = due.or_else(|| action.counts_now(row, &hold).then_some(now)) {
+        ends_at = deadline;
         if hold.kind == "pick" {
             settle_hold(write, row, &hold, deadline, now).await?;
         } else {
             settle_void(write, row, &hold, deadline).await?;
         }
         hold.state = "settled".into();
-    } else if pick.effective.expired_at().is_some() && !pick.scope_held
-        || matches!(action, HoldAction::TakeBack)
+    } else if pick.effective.expired_at().is_some() && !pick.scope_held || action.takes_back(&hold)
     {
         hold.state = "taken_back".into();
     }
-    hold.deadline_at = pick.effective.deadline().fixed_offset();
+    hold.deadline_at = ends_at.fixed_offset();
     if hold.state != "held" {
         hold.updated_at = now.fixed_offset();
         RequestHoldRepository::builder()
@@ -920,7 +950,7 @@ pub(super) async fn withdraw_tasks_requests(
     if rows.is_empty() {
         return Ok(());
     }
-    take_back_task_request_holds(write, &mut rows, |row| {
+    end_request_holds(write, &mut rows, |row| {
         row.from_task_id.and_then(|id| ended_at.get(&id).copied())
     })
     .await?;
@@ -968,7 +998,7 @@ fn keep_finished_questions(
     cleared
 }
 
-async fn take_back_task_request_holds(
+async fn end_request_holds(
     write: &mut Write<'_>,
     rows: &mut [space_person_request::Model],
     time_of: impl Fn(&space_person_request::Model) -> Option<DateTime<Utc>>,
@@ -983,8 +1013,7 @@ async fn take_back_task_request_holds(
     for (row, hold) in holds_by_deadline(rows, &mut holds) {
         if let Some(now) = time_of(row) {
             let updated =
-                boxed(|| settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold))
-                    .await?;
+                boxed(|| settle_or_take_back_hold(write, row, now, HoldAction::End, hold)).await?;
             if updated.state == "settled" {
                 settled.insert(row.id, updated.id);
             }
@@ -1035,7 +1064,7 @@ pub(super) async fn end_offer_rows(
         return Ok(Vec::new());
     }
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
-    let settled_holds = take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
+    let settled_holds = end_request_holds(write, &mut rows, |_| Some(now)).await?;
     let mut outcomes = Vec::with_capacity(rows.len());
     for row in &rows {
         if row.status == "resolved"
@@ -1466,7 +1495,7 @@ pub(super) async fn stale_task_requests(
         rows.retain(|row| !(row.kind == "question" && row.host_kind.is_none()));
     }
     // Every hold ends before the task reconciles, which would settle a sibling still read here.
-    take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
+    end_request_holds(write, &mut rows, |_| Some(now)).await?;
     for mut row in rows {
         super::task_leases::reconcile_request(write, &row).await?;
         if row.status != "pending" {

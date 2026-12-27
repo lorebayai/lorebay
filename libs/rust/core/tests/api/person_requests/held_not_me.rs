@@ -4,14 +4,15 @@ use lorebay_core::{
     NewCheckpoint, NewKnowledgeEntry, NotMeRead, OfferTask, PageArgument, PageOptions,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestSource,
     PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline,
-    SpaceRole, TaskCancelCode, TaskCancelReason, TaskOutlineContent, TaskOutlineInput, TaskState,
-    TaskTarget, TaskTitle, VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint,
-    answer_request, approval_words, approve_person_request, approve_request, archive_space,
-    cancel_task, change_quiet_flags, claim_task, count_waiting_requests, create_knowledge_entry,
-    decline_request, delete_knowledge_entry, delete_task, list_agent_waiting_requests,
+    SpaceRole, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput, TaskOutlineContent,
+    TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskState, TaskTarget, TaskTitle,
+    VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint, answer_request,
+    approval_words, approve_person_request, approve_request, archive_space, cancel_task,
+    change_quiet_flags, claim_task, count_waiting_requests, create_knowledge_entry,
+    decline_request, delete_knowledge_entry, delete_task, finish_task, list_agent_waiting_requests,
     list_arrivals, list_waiting_requests, not_me_request, offer_task, read_knowledge_entry,
     read_not_me_states, read_person_request, read_submitted_person_requests, read_task_by_id,
-    read_task_outline, record_request_pickup, reject_person_request, rule_knowledge,
+    read_task_outline, record_request_pickup, reject_person_request, remove_agent, rule_knowledge,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
@@ -481,6 +482,122 @@ async fn not_me_after_deleted_task(fixture: &Fixture) {
     assert_eq!(error.code(), "person_request.not_found");
 }
 
+/// Finishes the relayed Question's task and returns its ID.
+async fn finish_asking_task(fixture: &Fixture, relayed: &Relayed) -> String {
+    let asked = read(&relayed.state, &relayed.web, &relayed.id).await;
+    let task_id = asked["task"]["task_id"].as_str().unwrap().to_owned();
+    let result = TaskResultDraft::builder().headline(Some("Done".to_owned()));
+    let done = TaskFinishInput {
+        spend: None,
+        title: None,
+        result: Some(TaskResultInput::try_new(result.build()).unwrap()),
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Done,
+    };
+    let target = TaskTarget {
+        path_space: None,
+        task_id: &task_id,
+    };
+    relayed
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target, done).await)
+        .await
+        .unwrap();
+    task_id
+}
+
+#[tokio::test]
+async fn held_not_me_closes_request_at_deadline_when_its_task_finished() {
+    with_sqlite(async |fixture, _| due_after_finish(fixture).await).await;
+    with_postgres(due_after_finish).await;
+}
+
+async fn due_after_finish(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    assert_eq!(taken_back(fixture, state, None).await, []);
+    hold(&relayed).await;
+    let task_id = finish_asking_task(fixture, &relayed).await;
+    questions::backdate(fixture, id).await.unwrap();
+    assert_eq!(read(state, web, id).await["state"], "withdrawn");
+    settle(fixture, state, 1).await;
+    assert_eq!(read(state, web, id).await["state"], "withdrawn");
+    let struck = not_me_state(fixture, id, relayed.decision).await;
+    assert_eq!(struck.as_deref(), Some("voided"));
+    assert_eq!(taken_back(fixture, state, None).await.len(), 1);
+    let task = read_task_by_id(&fixture.state, &fixture.agent, &task_id, None).await;
+    assert_eq!(task.unwrap().task.state, TaskState::Done);
+}
+
+#[tokio::test]
+async fn not_me_after_task_finished_closes_request_for_its_person_alone() {
+    with_sqlite(async |fixture, _| not_me_after_finish(fixture).await).await;
+    with_postgres(not_me_after_finish).await;
+}
+
+async fn not_me_after_finish(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    let dana = member(fixture, "dana", SpaceRole::Owner).await;
+    finish_asking_task(fixture, &relayed).await;
+    let input = json!({"decision":relayed.decision});
+    let error = not_me(state, &dana, id, input.clone()).await.unwrap_err();
+    assert_eq!(error.code(), "person_request.not_found");
+    let closed = not_me(state, web, id, input).await.unwrap();
+    assert_eq!(closed.details.status, PersonRequestStatus::Withdrawn);
+}
+
+#[tokio::test]
+async fn held_not_me_undo_after_task_finished_keeps_answer() {
+    with_sqlite(async |fixture, _| undo_after_finish(fixture).await).await;
+    with_postgres(undo_after_finish).await;
+}
+
+async fn undo_after_finish(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    hold(&relayed).await;
+    finish_asking_task(fixture, &relayed).await;
+    let input = json!({"decision":relayed.decision,"undo":true});
+    not_me(state, web, id, input).await.unwrap();
+    assert_eq!(read(state, web, id).await["state"], "resolved");
+    let kept = not_me_state(fixture, id, relayed.decision).await;
+    assert_eq!(kept.as_deref(), Some("available"));
+}
+
+#[tokio::test]
+async fn held_not_me_closes_request_when_its_agent_was_removed() {
+    with_sqlite(async |fixture, _| due_after_removal(fixture).await).await;
+    with_postgres(due_after_removal).await;
+}
+
+async fn due_after_removal(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    hold(&relayed).await;
+    let agent = fixture.agent.agent().unwrap();
+    remove_agent(state, web, SPACE, agent, true).await.unwrap();
+    questions::backdate(fixture, id).await.unwrap();
+    settle(fixture, state, 1).await;
+    assert_eq!(read(state, web, id).await["state"], "withdrawn");
+}
+
+#[tokio::test]
+async fn space_archive_counts_held_not_me_before_its_deadline() {
+    with_sqlite(async |fixture, _| archived_while_held(fixture).await).await;
+    with_postgres(archived_while_held).await;
+}
+
+async fn archived_while_held(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    hold(&relayed).await;
+    archive_space(&fixture.state, &fixture.person, SPACE, true)
+        .await
+        .unwrap();
+    events(fixture, "request.decision_voided", 1).await;
+}
+
 #[tokio::test]
 async fn arrival_omits_reason_of_decline_voided_by_due_not_me() {
     with_sqlite(async |fixture, _| due_decline_arrival(fixture).await).await;
@@ -858,7 +975,7 @@ async fn withdraw(relayed: &Relayed, proposal: Option<&str>) {
 }
 
 #[tokio::test]
-async fn held_not_me_on_batch_survives_partial_withdrawal_and_ends_with_whole() {
+async fn held_not_me_on_batch_survives_partial_withdrawal_and_counts_at_whole() {
     with_sqlite(async |fixture, _| batch_hold(fixture).await).await;
     with_postgres(batch_hold).await;
 }
@@ -901,17 +1018,17 @@ async fn batch_hold(fixture: &Fixture) {
         ["pending", "rejected", "approved", "pending"]
     );
     relayed.decision = second;
-    assert_withdrawals_end_hold(fixture, &relayed, &batch.details.proposals[3].id).await;
+    assert_withdrawals_settle_hold(fixture, &relayed, &batch.details.proposals[3].id).await;
 }
 
-async fn assert_withdrawals_end_hold(fixture: &Fixture, relayed: &Relayed, proposal: &str) {
+async fn assert_withdrawals_settle_hold(fixture: &Fixture, relayed: &Relayed, proposal: &str) {
     let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
     hold(relayed).await;
     withdraw(relayed, Some(proposal)).await;
     assert_eq!(read(state, web, id).await["hold"]["state"], "held");
     withdraw(relayed, None).await;
-    assert_eq!(read(state, web, id).await["hold"]["state"], "taken_back");
-    assert_eq!(not_me_state(fixture, id, relayed.decision).await, None);
+    let struck = not_me_state(fixture, id, relayed.decision).await;
+    assert_eq!(struck.as_deref(), Some("voided"));
 }
 
 async fn decision_of(fixture: &Fixture, id: &str, first: Uuid) -> Uuid {

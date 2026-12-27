@@ -4,7 +4,7 @@ use std::slice::from_ref;
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -91,9 +91,10 @@ struct Askers {
 }
 
 impl Askers {
-    /// A task must still wait on this result; without a task, the asking agent must still be in the space.
+    /// Nobody waits for a new answer: the asking agent left the space, or its task no longer waits
+    /// on this result. A Not me then closes the request instead of reopening it.
     fn gone(&self, row: &request::Model) -> bool {
-        // Offers close on Not me instead of reopening, so the answer can always be struck.
+        // Offers close on Not me whoever waits.
         if row.take_option_id.is_some() {
             return false;
         }
@@ -118,10 +119,12 @@ impl Askers {
                                 .zip(task.ended_at)
                                 .is_some_and(|(decided, ended)| decided > ended))
                 });
-            if !after_done {
-                return task.is_none_or(|task| {
+            if !after_done
+                && task.is_none_or(|task| {
                     task.ended_at.is_some() || row.target_version < task.result_revision
-                });
+                })
+            {
+                return true;
             }
         }
         row.space_id
@@ -132,12 +135,33 @@ impl Askers {
                     .is_none_or(|member| member.state != "active")
             })
     }
+
+    /// A deleted task's decisions stay closed to Not me once nobody waits.
+    fn refuses_not_me(&self, row: &request::Model) -> bool {
+        row.from_task_deleted && self.gone(row)
+    }
+}
+
+/// The IDs of `rows` that a Not me closes rather than reopens.
+pub(super) async fn closing_voids(
+    c: &impl ConnectionTrait,
+    rows: &[&request::Model],
+) -> Result<HashSet<Uuid>, DbErr> {
+    if rows.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let askers = askers(c, rows.iter().copied()).await?;
+    Ok(rows
+        .iter()
+        .filter(|row| askers.gone(row))
+        .map(|row| row.id)
+        .collect())
 }
 
 async fn askers<'a>(
     c: &impl ConnectionTrait,
     rows: impl IntoIterator<Item = &'a request::Model>,
-) -> Result<Askers, PersonRequestError> {
+) -> Result<Askers, DbErr> {
     let rows: Vec<_> = rows
         .into_iter()
         .filter(|row| matches!(row.kind.as_str(), "question" | "approval"))
@@ -407,7 +431,7 @@ impl NotMeReadContext {
             || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()
                 && (!matches!(request.status.as_str(), "pending" | "resolved")
-                    || self.askers.gone(request)))
+                    || self.askers.refuses_not_me(request)))
         {
             return Ok(NotMeRead::Hidden);
         }
@@ -888,7 +912,7 @@ async fn not_me_decision(
     }
     let relay = locked_relay(write, caller, row.id, recorded).await?;
     let asker = askers(write.transaction(), [&row]).await?;
-    if row.status != "resolved" || row.decision_id != Some(relay.id) || asker.gone(&row) {
+    if row.status != "resolved" || row.decision_id != Some(relay.id) || asker.refuses_not_me(&row) {
         return Err(PersonRequestError::NotFound);
     }
     if step == NotMeStep::Hold {
@@ -911,7 +935,7 @@ async fn not_me_decision(
     };
     super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
-    queue_offer_void_withdrawal(write, &parent, at)?;
+    queue_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
     not_me_result(write, caller, &parent, removed).await
@@ -1128,7 +1152,7 @@ pub(super) async fn settle_void(
         void_fact(&before, &parent, decision),
     );
     queue_taken_back(write, &parent, decision, holder, deadline.fixed_offset());
-    queue_offer_void_withdrawal(write, &parent, at)?;
+    queue_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
     if !knowledge {
         reconcile_request_at(write, &parent, at, DueVoids::Leave).await?;
@@ -1464,7 +1488,8 @@ pub(super) async fn reopen_parent(
         .await?)
 }
 
-/// Puts a Question or plain Approval back to its decider, or closes an offer with `not_me`.
+/// Puts a Question or plain Approval back to its decider, or closes it with `not_me`: an offer, or
+/// one nobody waits on.
 /// No `open_task_id`: only a Knowledge batch takes the task's later proposals.
 async fn reopen_request(
     write: &crate::Write<'_>,
@@ -1472,10 +1497,16 @@ async fn reopen_request(
     person: Uuid,
     at: i64,
 ) -> Result<request::Model, PersonRequestError> {
-    apply_due_void(&mut row, person);
-    if row.take_option_id.is_some() {
-        let holder = row.decided_by.unwrap_or(person);
-        let id = holder.to_string();
+    if closing_voids(write.transaction(), &[&row])
+        .await?
+        .contains(&row.id)
+    {
+        apply_closing_void(&mut row, person);
+    } else {
+        apply_due_void(&mut row, person);
+    }
+    if row.status == "withdrawn" {
+        let id = person.to_string();
         let name = people_names(
             write.transaction(),
             &row.tenant_id.to_string(),
@@ -1483,8 +1514,8 @@ async fn reopen_request(
         )
         .await?
         .remove(&id)
-        .ok_or_else(|| anyhow::anyhow!("Offer holder name is missing"))?;
-        apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
+        .ok_or_else(|| anyhow::anyhow!("Not me holder name is missing"))?;
+        apply_closed_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
     }
     if row.kind == "question" && row.blocking {
         let finished = row.from_task_deleted
@@ -1508,12 +1539,12 @@ async fn reopen_request(
         .await?)
 }
 
-fn queue_offer_void_withdrawal(
+fn queue_void_withdrawal(
     write: &mut crate::Write<'_>,
     parent: &request::Model,
     at: i64,
 ) -> Result<(), PersonRequestError> {
-    if parent.take_option_id.is_some() && parent.status == "withdrawn" {
+    if parent.status == "withdrawn" {
         queue_withdrawal(write, parent, stored_time(at)?);
     }
     Ok(())
@@ -1527,15 +1558,25 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
         return;
     }
     if row.take_option_id.is_some() {
-        row.status = "withdrawn".into();
-        row.cause = Some("not_me".into());
-        row.decided_by = Some(holder);
-    } else {
-        row.status = "pending".into();
-        row.waits_on = Some(holder);
-        row.decided_by = None;
-        row.decided_at = None;
+        apply_closing_void(row, holder);
+        return;
     }
+    row.status = "pending".into();
+    row.waits_on = Some(holder);
+    row.decided_by = None;
+    row.decided_at = None;
+    clear_resolution(row);
+}
+
+/// A decided row as a Not me by `holder` closes it: withdrawn with `not_me`.
+pub(super) fn apply_closing_void(row: &mut request::Model, holder: Uuid) {
+    row.status = "withdrawn".into();
+    row.cause = Some("not_me".into());
+    row.decided_by = Some(holder);
+    clear_resolution(row);
+}
+
+fn clear_resolution(row: &mut request::Model) {
     row.decided_channel = None;
     row.decided_device = None;
     row.decided_tool = None;
@@ -1546,15 +1587,12 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     row.picked_up_at = None;
 }
 
-pub(super) fn apply_offer_void_meta(
+pub(super) fn apply_closed_void_meta(
     row: &mut request::Model,
     at: DateTime<Utc>,
     holder_name: Option<&str>,
 ) {
-    if row.take_option_id.is_some()
-        && row.status == "withdrawn"
-        && row.cause.as_deref() == Some("not_me")
-    {
+    if row.status == "withdrawn" && row.cause.as_deref() == Some("not_me") {
         row.decided_at = Some(at.fixed_offset());
         if let Some(name) = holder_name {
             let reason = crate::StoredReason::coded(
