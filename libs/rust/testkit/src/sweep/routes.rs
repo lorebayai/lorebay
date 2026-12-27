@@ -763,6 +763,9 @@ pub async fn namespace_routes(
     };
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
+        if *template == RETURNED_FAILED {
+            path.push_str(&format!("?space_id={}", text(&target.space, "id")?));
+        }
         if *method == "GET" && template.ends_with("/exports") {
             path.push_str(&format!("?space={}", text(&target.space, "slug")?));
         }
@@ -861,8 +864,6 @@ fn namespace_payload(
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
-    } else if template == RETURNED_FAILED {
-        request.query(&[("space_id", &target.space["id"])])
     } else if *method == Method::POST && template.ends_with("/exports") {
         request.json(&json!({"space":target.space["slug"]}))
     } else if *method == Method::POST && template.ends_with("/people") {
