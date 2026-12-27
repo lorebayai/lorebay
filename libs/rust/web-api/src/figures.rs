@@ -300,9 +300,9 @@ fn subject(space: SpaceIdentity) -> FigureSubject {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SpaceFigureQuery {
-    /// A space's slug or ID.
+    /// A space's slug or ID. Supply this or `space_id`.
     space: Option<String>,
-    /// The space's ID; beside `space`, both must name the same space.
+    /// The space's ID. Supply this or `space`. When supplied together they must identify the same space.
     space_id: Option<String>,
     // `PageQuery` reads these two; naming them lets every other parameter be refused.
     #[param(ignore)]
@@ -311,10 +311,15 @@ pub(crate) struct SpaceFigureQuery {
     #[param(ignore)]
     #[serde(rename = "cursor")]
     _cursor: Option<String>,
+    #[param(ignore)]
     agent: Option<String>,
+    #[param(ignore)]
     agents: Option<String>,
+    #[param(ignore)]
     goal: Option<String>,
+    #[param(ignore)]
     check: Option<String>,
+    #[param(ignore)]
     goals: Option<String>,
 }
 
@@ -453,7 +458,8 @@ fn figure_space_error(error: AgentFileError) -> ApiProblem {
     }
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentSpendResponse {
     figure: &'static str,
     subject: FigureSubject,

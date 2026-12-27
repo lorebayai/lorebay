@@ -425,6 +425,18 @@ async fn get_agent_spend_serves_the_space_subject_and_refuses_agent_selectors() 
     assert_eq!(answer["subject"]["id"], id);
     assert_eq!(answer["window"]["unit"], "day");
     assert_eq!(answer["items"], json!([]));
+    let spec = body(get("/v1/openapi.json").await?, StatusCode::OK).await?;
+    let parameters =
+        spec["paths"]["/v1/namespaces/{namespace}/figures/agent-spend"]["get"]["parameters"]
+            .as_array()
+            .unwrap();
+    let mut query: Vec<_> = parameters
+        .iter()
+        .filter(|parameter| parameter["in"] == "query")
+        .map(|parameter| parameter["name"].as_str().unwrap())
+        .collect();
+    query.sort_unstable();
+    assert_eq!(query, ["cursor", "limit", "space", "space_id"]);
     for path in [
         route.clone(),
         format!("{route}?space_id={id}&agent=Scout"),
