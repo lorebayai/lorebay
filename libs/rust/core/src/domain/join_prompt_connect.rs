@@ -135,12 +135,12 @@ fn codex_steps(
     format!(
         r#"First run "codex mcp get lorebay".
 - It finds nothing: start at step 1.
-- It shows the expected address ({address}, which ends in {namespace_id}): go to step 2.
+- It matches {address} (the organization slug may differ, and it ends in {namespace_id}): go to step 2.
 - It shows another address: Codex is connected to another organization. Tell me which one, by the part of that address before its ID, and that new chats will work in {namespace_slug} instead; its sign-in stays. Then start at step 1.
 
 1. Add the connection to your Codex settings. This step installs no program.
 {add}
-2. Run "codex mcp list". At the expected address, if Auth isn't OAuth, run "codex mcp login lorebay" and wait for me to sign in and press Connect. If sign-in fails for lack of network access, retry it once with Codex's network approval prompt. Check the list again. If the address or OAuth check fails, tell me in one sentence to use "Do it by hand" on Lorebay's Agents page, and stop. If you just added the connection or lack its {needed} tool, stop and ask me to paste this message into a new chat.
+2. Run "codex mcp list". If the same server and ID show an Auth other than OAuth, use step 1 if needed to restore the exact address above, then run "codex mcp login lorebay" and wait for me to sign in and press Connect. If sign-in fails for lack of network access, retry it once with Codex's network approval prompt. Check the list again after sign-in. If the server, ID or OAuth check fails, tell me in one sentence to use "Do it by hand" on Lorebay's Agents page, and stop. If you just added the connection or lack its {needed} tool, stop and ask me to paste this message into a new chat.
 3. {last}"#
     )
 }
