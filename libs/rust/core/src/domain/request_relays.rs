@@ -1,3 +1,5 @@
+use std::slice::from_ref;
+
 use lorebay_messages::{Value, message};
 use sea_orm::{DatabaseTransaction, Set};
 use uuid::Uuid;
@@ -15,7 +17,7 @@ use super::short_links::request_short_link;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, agent_only, people_names,
 };
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_goal, space_knowledge, space_person_request, space_request_relay, space_task,
 };
@@ -227,17 +229,29 @@ pub(super) async fn relay_gate_at(
                 message!(messages, "core-validation-failed-quote-agent-only"),
             ));
         }
+        if act != RelayAct::TakeBack
+            && let Some(row) = target.request()
+            && let Some(refusal) = taken_back_for_click((state, tx), caller, row).await?
+        {
+            return Err(refusal);
+        }
         return Ok(None);
     }
     let sign_in = state
         .relay_sign_in(tx, caller)
         .await?
         .ok_or(CallerError::AgentNotFound)?;
-    if !sign_in.unattended && !sign_in.posts {
-        return Ok(Some(sign_in));
+    if sign_in.posts {
+        return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
     }
     if !sign_in.unattended {
-        return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
+        if act != RelayAct::TakeBack
+            && let Some(row) = target.request()
+            && let Some(refusal) = taken_back_for_click((state, tx), caller, row).await?
+        {
+            return Err(refusal);
+        }
+        return Ok(Some(sign_in));
     }
     let words = refusal_words_at((state, tx), caller, target, act).await?;
     Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
@@ -623,12 +637,71 @@ pub(super) async fn kept_for_web(
     Ok(PersonRequestError::RelayNotAllowed(agent_only(detail)))
 }
 
+/// Refuses a decision on a request this person's own Not me reopened, unless they clicked.
+pub(super) async fn taken_back_for_click(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<Option<PersonRequestError>, PersonRequestError> {
+    if row.status != "pending" {
+        return Ok(None);
+    }
+    let clicked = !caller.is_agent() && caller.channel == Some(ActorChannel::Web);
+    let Some(person_id) = stored_id(caller.person_id()).filter(|_| !clicked) else {
+        return Ok(None);
+    };
+    let voided = RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .voided_by_person((row.tenant_id, row.id), person_id)
+        .await?;
+    if !voided {
+        return Ok(None);
+    }
+    let page = approval_page((tx, state), &caller.tenant_id, row).await?;
+    let caller_id = caller.person_id().to_owned();
+    let names = people_names(tx, &caller.tenant_id, from_ref(&caller_id)).await?;
+    let person = names
+        .get(&caller_id)
+        .map_or("its decider", String::as_str)
+        .to_owned();
+    let detail = match &page {
+        Some(link) => message!(
+            messages,
+            "request-taken-back-click",
+            person = Value::Text(person.clone()),
+            link = Value::Text(link.clone())
+        ),
+        None => message!(
+            messages,
+            "request-taken-back-click-no-page",
+            person = Value::Text(person.clone())
+        ),
+    };
+    if caller.is_agent() {
+        return Ok(Some(PersonRequestError::RelayNotAllowed(detail)));
+    }
+    let wait = StepUpWait::builder()
+        .waiting_on(person)
+        .request_id(row.id.to_string())
+        .short_link(request_short_link(state.settings(), &row.link_token))
+        .detail(detail)
+        .destination(page)
+        .build();
+    Ok(Some(PersonRequestError::NeedsClick(wait)))
+}
+
 /// Refuses an approval that no browser click made, saying where its person clicks.
 pub(super) async fn needs_click(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<PersonRequestError, PersonRequestError> {
+    if let Some(refusal) =
+        taken_back_for_click((write.state(), write.transaction()), caller, row).await?
+    {
+        return Ok(refusal);
+    }
     let at = (write.transaction(), write.state());
     let page = approval_page(at, &caller.tenant_id, row).await?;
     let decider = waiting_person_name(write.transaction(), &caller.tenant_id, row, caller).await?;

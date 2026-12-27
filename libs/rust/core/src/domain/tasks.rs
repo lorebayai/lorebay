@@ -28,6 +28,7 @@ use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
 use super::people::{people_names, people_with_former, person_by_id, person_by_username};
+use super::person_request_apply::StepUpWait;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::request_reads::{conceals_request_details, waiting_notice};
@@ -120,6 +121,9 @@ pub enum TaskError {
     InvalidPageSize(#[from] PageSizeError),
     #[error(transparent)]
     NoChanges(#[from] TaskChangeError),
+    /// The person's own verdict over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", self.message().english())]
+    NeedsClick(StepUpWait),
     NotAbandoned(Message),
     NotFound,
     OtherSponsor(Message),
@@ -803,6 +807,7 @@ impl TaskError {
             Self::Goal(super::GoalError::Validation { .. }) => "validation.failed",
             Self::Goal(_) => "server.internal",
             Self::GoalNotInForce(_) => "task.goal_not_in_force",
+            Self::NeedsClick(_) => "caller.browser_only",
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
             Self::OtherSponsor(_) => "task.other_sponsor",
@@ -854,6 +859,7 @@ impl TaskError {
             Self::Filter(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
+            Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
             Self::Passage(error) => error.message(),

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::TaskState;
 use super::comments::PersonRef;
+use super::person_request_apply::StepUpWait;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError, messages};
 
@@ -1596,6 +1597,9 @@ pub enum GoalError {
     NotPursuer(Message),
     #[error("{}", .0.english())]
     NotReady(Message),
+    /// The person's own decision over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", .0.detail.english())]
+    NeedsClick(StepUpWait),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
     #[error("{}", self.message().english())]
@@ -1696,6 +1700,7 @@ impl GoalError {
             | Self::RoleNotAllowed(detail)
             | Self::StateInvalid(detail)
             | Self::Validation { detail, .. } => detail.clone(),
+            Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::PlanChanged {
                 goal,
