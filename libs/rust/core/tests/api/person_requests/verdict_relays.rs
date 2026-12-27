@@ -29,6 +29,8 @@ async fn returned_failed_keeps_superseded_returns_and_excludes_voided_returns() 
 async fn returned_history(fixture: &Fixture) {
     let (state, agent) = setup(fixture).await;
     let moss = moss(fixture, &agent).await;
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Owner).await.unwrap();
     let accepted = finish_reviewed(&state, &agent, "Accepted after revision", true).await;
     let accepted_task = accepted.read.task.task_id.expose();
     relay_return(&state, &moss, accepted_task, 0, Some(RETURN_WORDS)).await;
@@ -37,9 +39,7 @@ async fn returned_history(fixture: &Fixture) {
         .review_revision(1)
         .build();
     state
-        .run_write(async |write| {
-            accept_task(write, &fixture.person, task_target(accepted_task), input).await
-        })
+        .run_write(async |write| accept_task(write, &bob, task_target(accepted_task), input).await)
         .await
         .unwrap();
 

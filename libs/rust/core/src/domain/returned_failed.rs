@@ -158,7 +158,7 @@ struct Outcome {
     task_random_id: Option<Uuid>,
     agent: Option<Uuid>,
     outcome_kind: String,
-    reason: Option<String>,
+    reason_code: Option<String>,
     current: bool,
     total: i64,
 }
@@ -223,7 +223,7 @@ impl ScopeRead<'_> {
                     verdict::Column::ReturnTag.into_expr(),
                     verdict::Column::DeclineReason.into_expr(),
                 ])),
-                "reason",
+                "reason_code",
             )
             .join(
                 JoinType::InnerJoin,
@@ -256,7 +256,7 @@ impl ScopeRead<'_> {
                 "agent",
             )
             .column_as(task::Column::State, "outcome_kind")
-            .column_as(Into::<Expr>::into(reason), "reason")
+            .column_as(Into::<Expr>::into(reason), "reason_code")
             .filter(self.tasks())
             .filter(task::Column::State.eq("failed"))
     }
@@ -269,7 +269,7 @@ impl ScopeRead<'_> {
             .column_as(Expr::val(Option::<Uuid>::None), "task_random_id")
             .column_as(finding::Column::AgentId, "agent")
             .column_as(Expr::val("check_failed"), "outcome_kind")
-            .column_as(Expr::val(Option::<String>::None), "reason")
+            .column_as(Expr::val(Option::<String>::None), "reason_code")
             .join(JoinType::InnerJoin, finding::Relation::SpaceGoal.def())
             .filter(finding::Column::TenantId.eq(self.tenant))
             .filter(goal::Column::SpaceId.eq(self.space))
@@ -301,7 +301,7 @@ impl ScopeRead<'_> {
             "task_random_id",
             "agent",
             "outcome_kind",
-            "reason",
+            "reason_code",
             "current",
         ] {
             query = query.group_by(Expr::col(Alias::new(key)));
@@ -462,11 +462,11 @@ impl ReturnedFailedCounts {
         let reason = match row.outcome_kind.as_str() {
             "changes_requested" => {
                 self.results_returned += total;
-                row.reason
+                row.reason_code
             }
             "declined" => {
                 self.results_declined += total;
-                row.reason
+                row.reason_code
             }
             "check_failed" => {
                 self.checks_failed += total;
@@ -474,7 +474,7 @@ impl ReturnedFailedCounts {
             }
             "failed" => {
                 self.tasks_failed += total;
-                row.reason
+                row.reason_code
             }
             _ => anyhow::bail!("unexpected returned and failed outcome"),
         };
