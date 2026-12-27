@@ -1,4 +1,5 @@
 use super::*;
+use crate::{DecisionTarget, NotMe, NotMeRead, read_not_me_states};
 
 use super::super::agent_names::agent_names_by_space;
 use super::super::knowledge::display_name_or_derived;
@@ -25,21 +26,61 @@ pub(super) async fn read_relays(
     tx: &DatabaseTransaction,
     caller: &Caller,
     policy: &dyn CallerPolicy,
-    web_base: &Url,
+    (web_base, settings): (&Url, &LibrarySettings),
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, DecisionNotificationRead>> {
     let mut reads = HashMap::new();
     for chunk in ids.chunks(READ_BATCH) {
-        reads.extend(read_relay_batch(tx, caller, policy, web_base, chunk).await?);
+        reads.extend(read_relay_batch(tx, caller, policy, (web_base, settings), chunk).await?);
     }
     Ok(reads)
+}
+
+pub(super) async fn relay_not_me(
+    tx: &DatabaseTransaction,
+    (tenant, person): (Uuid, Uuid),
+    rows: &[relay::Model],
+    settings: &LibrarySettings,
+) -> Result<HashMap<Uuid, NotMe>> {
+    let targets: HashMap<_, _> = rows
+        .iter()
+        .filter_map(|row| {
+            let target = if row.operation == "approve_knowledge" {
+                DecisionTarget::Knowledge {
+                    entry_id: row.knowledge_id?,
+                    version: row.version?,
+                }
+            } else {
+                DecisionTarget::Request {
+                    request_id: row.request_id?,
+                    decision_id: row.id,
+                }
+            };
+            Some((row.id, target))
+        })
+        .collect();
+    let states = read_not_me_states(
+        tx,
+        tenant,
+        person,
+        &targets.values().copied().collect::<Vec<_>>(),
+        settings,
+    )
+    .await?;
+    Ok(targets
+        .into_iter()
+        .filter_map(|(id, target)| match states.get(&target) {
+            Some(NotMeRead::State(state)) => Some((id, state.clone())),
+            _ => None,
+        })
+        .collect())
 }
 
 async fn read_relay_batch(
     tx: &DatabaseTransaction,
     caller: &Caller,
     policy: &dyn CallerPolicy,
-    web_base: &Url,
+    (web_base, settings): (&Url, &LibrarySettings),
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, DecisionNotificationRead>> {
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -75,14 +116,15 @@ async fn read_relay_batch(
         row.request_id
             .is_none_or(|id| !targets.denied_requests.contains(&id))
     });
-    let agents = relay_agent_names(tx, &caller.tenant_id, &rows).await?;
+    let not_me = relay_not_me(tx, (tenant, person), &rows, settings).await?;
+    let agents = relay_agent_names(tx, &caller.tenant_id, &rows, &targets.requests).await?;
     let rows: HashMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
     Ok(events
         .into_iter()
         .filter_map(|(event, decision)| {
             let row = rows.get(&decision)?;
             let read = relay_read(
-                row,
+                (row, not_me.get(&decision)),
                 &targets,
                 &places,
                 &agents,
@@ -172,6 +214,9 @@ async fn relay_targets(
         .await?
         .remove(&tenant)
         .unwrap_or_default();
+    let people_ids: Vec<_> = requests.iter().map(|row| row.requested_by).collect();
+    let erased_people = erased_people_ids(tx, &people_ids).await?;
+    let people = load_people(tx, tenant, &people_ids, &erased_people).await?;
     Ok(RelayTargets {
         requests: requests.into_iter().map(|row| (row.id, row)).collect(),
         denied_requests,
@@ -181,7 +226,7 @@ async fn relay_targets(
         names: ReadTargets {
             tasks: task_names,
             goals: goal_names,
-            people: HashMap::new(),
+            people,
             tenant_name: None,
             namespace,
         },
@@ -193,8 +238,13 @@ async fn relay_agent_names(
     tx: &DatabaseTransaction,
     tenant: &str,
     rows: &[relay::Model],
+    requests: &HashMap<Uuid, request::Model>,
 ) -> Result<HashMap<(Uuid, Uuid), String>> {
-    let ids: Vec<_> = rows.iter().map(|row| row.agent_id).collect();
+    let ids: Vec<_> = rows
+        .iter()
+        .map(|row| row.agent_id)
+        .chain(requests.values().filter_map(|row| row.requester_agent_id))
+        .collect();
     let erased = erased_people_ids(tx, &ids).await?;
     let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
     let mut names = agent_names_by_space(tx, tenant, &spaces, None).await?;
@@ -203,7 +253,7 @@ async fn relay_agent_names(
 }
 
 fn relay_read(
-    row: &relay::Model,
+    (row, not_me): (&relay::Model, Option<&NotMe>),
     targets: &RelayTargets,
     places: &HashMap<Uuid, InboxSpace>,
     agents: &HashMap<(Uuid, Uuid), String>,
@@ -211,13 +261,7 @@ fn relay_read(
 ) -> DecisionNotificationRead {
     let request = row.request_id.and_then(|id| targets.requests.get(&id));
     let (key, title) = relay_target(row, targets, request);
-    let mut names = BTreeMap::new();
-    if let Some(place) = places.get(&row.space_id) {
-        names.insert(row.space_id, place.name.clone());
-    }
-    if let Some(name) = agents.get(&(row.space_id, row.agent_id)) {
-        names.insert(row.agent_id, name.clone());
-    }
+    let names = relay_names(row, targets, places, agents, request);
     let link = request
         .and_then(|request| {
             decision_link(
@@ -251,11 +295,13 @@ fn relay_read(
         space_id: Some(row.space_id),
         decided_at: Some(row.created_at.to_utc()),
         link,
+        asker_id: request.map(|request| request.requester_agent_id.unwrap_or(request.requested_by)),
+        can_not_me: not_me.is_some_and(|state| state.state == "available"),
         agent_id: Some(row.agent_id),
         vendor_name: Some(row.vendor_name.clone()),
         option_label: request
             .and_then(|request| option_label(request, &row.mapped_option_id?.to_string())),
-        voided: row.voided_at.is_some(),
+        voided: row.voided_at.is_some() || not_me.is_some_and(|state| state.state == "voided"),
     }
 }
 
@@ -377,4 +423,30 @@ async fn relay_knowledge(
         .all(tx)
         .await?;
     Ok((proposals, entries))
+}
+
+fn relay_names(
+    row: &relay::Model,
+    targets: &RelayTargets,
+    places: &HashMap<Uuid, InboxSpace>,
+    agents: &HashMap<(Uuid, Uuid), String>,
+    request: Option<&request::Model>,
+) -> BTreeMap<Uuid, String> {
+    let mut names = BTreeMap::new();
+    if let Some(place) = places.get(&row.space_id) {
+        names.insert(row.space_id, place.name.clone());
+    }
+    if let Some(name) = agents.get(&(row.space_id, row.agent_id)) {
+        names.insert(row.agent_id, name.clone());
+    }
+    if let Some(request) = request {
+        if let Some(agent) = request.requester_agent_id {
+            if let Some(name) = agents.get(&(row.space_id, agent)) {
+                names.insert(agent, name.clone());
+            }
+        } else if let Some(name) = targets.names.people.get(&request.requested_by) {
+            names.insert(request.requested_by, name.clone());
+        }
+    }
+    names
 }

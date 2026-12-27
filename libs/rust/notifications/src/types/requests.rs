@@ -60,7 +60,6 @@ pub fn email_quote(words: &str, limit: usize) -> Option<String> {
     (!words.is_empty()).then(|| format_email_quote(&words, limit))
 }
 
-// TODO(#447): register request.resolved for the relay copy.
 pub(super) fn types() -> [NotificationType; 3] {
     let class = NotificationClass::Activity {
         category: Some(Category::WaitingOnYou),

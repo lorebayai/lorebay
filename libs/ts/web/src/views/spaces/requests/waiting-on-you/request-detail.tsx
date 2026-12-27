@@ -2,6 +2,7 @@
 
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -67,6 +68,7 @@ import {
   type KnowledgeDeclineDrafts,
   type KnowledgeReviewActions,
 } from "./review-evidence";
+import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
@@ -274,6 +276,15 @@ export function RequestDetail({
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
+  const readKey = requestReadKey(request);
+  const changeKeys = changes
+    ? Object.fromEntries(
+        changes.map((change) => [
+          change.id,
+          knowledgeChangeReadKey(request.recordId ?? request.id, change),
+        ]),
+      )
+    : undefined;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
     <OutcomeLine
@@ -362,9 +373,10 @@ export function RequestDetail({
       />
     );
   function nextChange() {
-    const next = changes?.find(
-      ({ id }) => !settled[id] && !viewed.includes(id),
-    );
+    const next =
+      changes?.find(
+        ({ id }) => !settled[id] && !isTextRead(changeKeys?.[id]),
+      ) ?? changes?.find(({ id }) => !settled[id] && !viewed.includes(id));
     if (!next) return;
     setOpenChange(next.id);
     requestAnimationFrame(() => {
@@ -464,6 +476,8 @@ export function RequestDetail({
         changes={changes}
         viewed={viewed}
         settled={settled}
+        textKeys={changeKeys}
+        openKey={changeKeys?.[openChange]}
         nextChange={nextChange}
         onReviewReady={focusChange}
         approveRemaining={
@@ -483,6 +497,7 @@ export function RequestDetail({
         <div inert={actionsSuspended && !keptDecline}>
           <DecisionActions
             request={request}
+            textKey={readKey}
             phone={phone}
             initialForm={initialDecisionForm}
             decide={actionsSuspended ? () => undefined : onDecision}
@@ -704,6 +719,7 @@ export function RequestDetail({
                 onView([id]);
               }}
               settled={settled}
+              textKeys={changeKeys}
               approve={changesDecisions?.approve ?? (() => undefined)}
               decline={changesDecisions?.decline ?? (() => undefined)}
               declining={declining}
@@ -824,6 +840,21 @@ export function RequestDetail({
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
+      {!changes &&
+        waiting &&
+        canAct &&
+        !stepUp &&
+        request.kind !== "Question" &&
+        !request.reviewError &&
+        (request.kind !== "Review" || Boolean(request.review)) &&
+        hasDecisionActions({
+          t,
+          request,
+          navigation,
+          isDecisionAllowed,
+          presentation: proposal ? "proposal" : undefined,
+          base,
+        }) && <TextEnd textKey={readKey} />}
       {!footer && !declining && chat}
     </RequestPane>
   );
