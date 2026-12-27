@@ -1975,8 +1975,11 @@ here.
   for shortcuts and show a full name only when the visible name is cut off.
 - **Action placement.** Dialogs, popovers and sheets end with their actions,
   and so do FocusedPage cards that confirm the reader's own step. On desktop
-  the other action comes first and the submitting action last. Dialogs align
-  them to the right, and FocusedPage cards give them equal widths.
+  the other action comes first and the submitting action last. In dialogs and
+  FocusedPage cards two actions share the content's width equally, and a
+  lone action takes all of it. A dialog stacks them, main action first, when
+  a label is wider than its half, below `breakpoint-sm` and in its sheet
+  form. Three or more actions, or a tool beside them, keep their own row.
   Decision blocks and inline editors in a page align their actions to the
   content's start edge, main action first. They include a request in chat,
   in the Inbox, in a record pane or on step-up, and a settings row's field
@@ -1990,7 +1993,8 @@ here.
   border and `shadow-float`. Alert dialogs use `surface-raised`, with the
   description 6px below the title and the buttons 16px below it. Opening
   by keyboard focuses the first control; the dialog itself never shows a
-  focus ring.
+  focus ring. In a pair of actions the other choice is outlined. Stacked
+  actions are 48px tall below `breakpoint-sm` and in sheets.
   When a long form has a validation count needed to submit, keep it
   visible with the action as the form content scrolls. The divided 600px
   layout puts the close control on the title line, with rules below the

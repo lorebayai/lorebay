@@ -201,6 +201,10 @@
   max-inline-size: none;
 }
 
+.footer[data-measuring] :is(button, a) {
+  flex: none;
+}
+
 .description[role="region"] {
   color: var(--color-on-surface);
 }
@@ -419,8 +423,16 @@
   )[data-presentation="sheet"]
   > .footer:not([data-measuring])
   > *,
-.content[data-layout="full"] > .footer:not([data-measuring]) > * {
+.content[data-layout="full"] > .footer:not([data-measuring]) > *,
+.content[data-presentation="sheet"]
+  .footer[data-actions]:not([data-measuring])
+  > * {
   inline-size: 100%;
+}
+
+.content[data-presentation="sheet"]
+  .footer[data-actions]:not([data-measuring]) {
+  flex-direction: column;
 }
 
 .content[data-layout="form"] {
@@ -455,10 +467,12 @@
   min-block-size: var(--space-target-touch);
 }
 
+/* The padding keeps focus rings unclipped; the margin keeps fields level with the actions. */
 .content[data-layout="form"] > .body {
   display: grid;
   align-content: start;
   gap: var(--space-md);
+  margin-inline: calc(-1 * var(--space-3xs));
   padding-inline: var(--space-3xs);
 }
 
@@ -475,4 +489,33 @@
   > .footer:not([data-measuring])
   > * {
   inline-size: 100%;
+}
+
+/* A pair shares the width and a lone action takes it. `:is` reaches buttons
+   inside a `display: contents` wrapper. */
+.footer[data-actions][data-row]:not([data-measuring]) :is(button, a) {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.footer[data-actions]:not([data-measuring]) :is(button, a) {
+  --button-label-wrap: anywhere;
+}
+
+/* The other choice is outlined, however the caller drew it. */
+.footer[data-actions="2"]
+  :is(button, a)[data-variant="ghost"]:where(:not([data-disabled])) {
+  background: var(--button-secondary-background-color);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-button-outline);
+  color: var(--button-secondary-text-color);
+}
+
+@media (width < 640px) {
+  .footer[data-actions] :is(button, a) {
+    min-block-size: var(--space-2xl);
+  }
+}
+
+.content[data-presentation="sheet"] .footer[data-actions] :is(button, a) {
+  min-block-size: var(--space-2xl);
 }

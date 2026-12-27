@@ -3,17 +3,64 @@
 import { useCallback } from "react";
 import styles from "./dialog.module.css";
 
+/** The footer's buttons, or null when anything else is drawn beside them. */
+function actionsIn(element: Element): Element[] | null {
+  const actions: Element[] = [];
+  for (const child of element.children) {
+    const { display, position } = getComputedStyle(child);
+    if (display === "none" || position === "absolute") continue;
+    if (display === "contents") {
+      const nested = actionsIn(child);
+      if (!nested) return null;
+      actions.push(...nested);
+    } else if (child.matches("button, a[href]") && child.textContent.trim()) {
+      actions.push(child);
+    } else {
+      return null;
+    }
+  }
+  return actions;
+}
+
+function halvesTooNarrow(footer: HTMLElement, actions: Element[]) {
+  const { columnGap, paddingLeft, paddingRight } = getComputedStyle(footer);
+  const widest = Math.max(
+    ...actions.map((action) => action.getBoundingClientRect().width),
+  );
+  const room =
+    footer.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+  return 2 * widest + parseFloat(columnGap) > room + 0.5;
+}
+
 function observeFooter(
   footer: HTMLElement,
-  onStackChange: (stacked: boolean) => void,
+  onStackChange: (stacked: boolean, focused: HTMLElement | null) => void,
 ) {
   function measure() {
+    const inDialog = footer.closest(
+      '[role="dialog"], [role="alertdialog"], [data-ends-as-dialog]',
+    );
+    const found = inDialog ? actionsIn(footer) : null;
+    const actions = found && found.length <= 2 ? found : [];
     // The stacked layout still needs the combined unwrapped width of its actions.
     footer.setAttribute("data-measuring", "");
-    const stacked = footer.scrollWidth > footer.clientWidth;
+    const stacked =
+      footer.scrollWidth > footer.clientWidth ||
+      (actions.length === 2 && halvesTooNarrow(footer, actions));
     footer.removeAttribute("data-measuring");
     footer.toggleAttribute("data-stacked", stacked);
-    onStackChange(getComputedStyle(footer).flexDirection === "column");
+    if (actions.length) {
+      footer.setAttribute("data-actions", String(actions.length));
+    } else {
+      footer.removeAttribute("data-actions");
+    }
+    const column = getComputedStyle(footer).flexDirection === "column";
+    footer.toggleAttribute("data-row", !column);
+    const active = footer.ownerDocument.activeElement;
+    onStackChange(
+      column,
+      active instanceof HTMLElement && footer.contains(active) ? active : null,
+    );
   }
 
   let frame = 0;
@@ -48,7 +95,7 @@ function observeFooter(
 
 function observePreviousFooter(
   marker: HTMLSpanElement | null,
-  onStackChange: (stacked: boolean) => void,
+  onStackChange: (stacked: boolean, focused: HTMLElement | null) => void,
 ) {
   const container = marker?.parentElement;
   const footerClass = styles.footer;
@@ -85,7 +132,7 @@ function observePreviousFooter(
 export function DialogFooterLayout({
   onStackChange,
 }: {
-  onStackChange: (stacked: boolean) => void;
+  onStackChange: (stacked: boolean, focused: HTMLElement | null) => void;
 }) {
   const observe = useCallback(
     (marker: HTMLSpanElement | null) =>

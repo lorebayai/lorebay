@@ -10,7 +10,10 @@ import {
   Fragment,
   createContext,
   isValidElement,
+  useCallback,
   useContext,
+  useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -103,6 +106,24 @@ export function DialogFooter({
   ...props
 }: DialogFooterProps) {
   const [stacked, setStacked] = useState(false);
+  const focusedAction = useRef<HTMLElement | null>(null);
+  const changeStacked = useCallback(
+    (next: boolean, focused: HTMLElement | null) => {
+      focusedAction.current = focused;
+      setStacked(next);
+    },
+    [],
+  );
+  // Moving a focused button to its new place in the DOM can drop its focus.
+  useLayoutEffect(() => {
+    const focused = focusedAction.current;
+    focusedAction.current = null;
+    if (!focused?.isConnected) return;
+    const active = focused.ownerDocument.activeElement;
+    if (active !== focused && (!active || active.contains(focused))) {
+      focused.focus({ preventScroll: true });
+    }
+  }, [stacked]);
   const content = typeof children === "function" ? children({}) : children;
   const ordered = arrangeActions(content, stacked);
   const own = {
@@ -115,7 +136,7 @@ export function DialogFooter({
   return (
     <DialogFooterStack.Provider value={stacked}>
       {renderElement("div", mergeProps(own, props), render, {})}
-      <DialogFooterLayout onStackChange={setStacked} />
+      <DialogFooterLayout onStackChange={changeStacked} />
     </DialogFooterStack.Provider>
   );
 }

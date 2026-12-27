@@ -18,6 +18,7 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogTitle,
   DialogTrigger,
   type DialogContentProps,
@@ -365,7 +366,7 @@ function TypedConfirmation({
             </ConfirmationError>
           )}
         </div>
-        <div className={styles.dialogActions}>
+        <DialogFooter>
           <DialogClose className={styles.wrapButton} render={<Button />}>
             {cancelLabel}
           </DialogClose>
@@ -386,7 +387,7 @@ function TypedConfirmation({
               confirmLabel
             )}
           </DialogClose>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
