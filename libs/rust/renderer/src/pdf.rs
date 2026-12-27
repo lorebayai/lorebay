@@ -115,7 +115,8 @@ fn run_pdf_worker(
         && let Some(budget) = text_byte_budget(base_len, job.bound)
         && Instant::now() < deadline
     {
-        let _ = text_tx.send(page_texts(&document, budget, Some(deadline)));
+        let min_font_pt = job.limits.output.min_visible_font_pt as f32;
+        let _ = text_tx.send(page_texts(&document, (budget, min_font_pt), Some(deadline)));
     }
 }
 
@@ -209,7 +210,7 @@ fn attach_received_text(
 
 fn page_texts(
     document: &PdfDocument<'_>,
-    budget: usize,
+    (budget, min_font_pt): (usize, f32),
     deadline: Option<Instant>,
 ) -> Option<Vec<u8>> {
     let pages = document.pages();
@@ -221,7 +222,11 @@ fn page_texts(
             return None;
         }
         let page = match pages.get(index) {
-            Ok(page) => extract_page_text(&page, budget.saturating_sub(estimated), deadline)?,
+            Ok(page) => extract_page_text(
+                &page,
+                (budget.saturating_sub(estimated), min_font_pt),
+                deadline,
+            )?,
             Err(_) => PageText::builder().text(String::new()).unread(true).build(),
         };
         estimated = estimated
@@ -244,7 +249,7 @@ fn page_texts(
 
 fn extract_page_text(
     page: &PdfPage<'_>,
-    text_budget: usize,
+    (text_budget, min_font_pt): (usize, f32),
     deadline: Option<Instant>,
 ) -> Option<PageText> {
     if deadline.is_some_and(|limit| Instant::now() >= limit) {
@@ -275,7 +280,7 @@ fn extract_page_text(
             unread: &mut unread,
             pending_high: &mut pending_high,
         };
-        push_pdf_char(&ch, visible_box, &mut state);
+        push_pdf_char(&ch, (visible_box, min_font_pt), &mut state);
         if text.len() > text_budget {
             return Some(PageText::builder().text(String::new()).unread(true).build());
         }
@@ -301,7 +306,7 @@ struct TextState<'a> {
 
 fn push_pdf_char(
     ch: &PdfPageTextChar<'_>,
-    visible_box: Option<PdfRect>,
+    (visible_box, min_font_pt): (Option<PdfRect>, f32),
     state: &mut TextState<'_>,
 ) {
     // pdfium-render 0.9.7 inverts FPDFText_HasUnicodeMapError: Ok(false) is an error, Ok(true) is valid.
@@ -311,7 +316,7 @@ fn push_pdf_char(
         return;
     }
     let raw = ch.unicode_value();
-    let hidden = hidden_kind(ch, visible_box);
+    let hidden = hidden_kind(ch, visible_box, min_font_pt);
     if (0xD800..=0xDBFF).contains(&raw) {
         if state.pending_high.replace((raw as u16, hidden)).is_some() {
             *state.unread = true;
@@ -360,7 +365,11 @@ fn push_mapped(
     }
 }
 
-fn hidden_kind(ch: &PdfPageTextChar<'_>, visible_box: Option<PdfRect>) -> Option<HiddenKind> {
+fn hidden_kind(
+    ch: &PdfPageTextChar<'_>,
+    visible_box: Option<PdfRect>,
+    min_font_pt: f32,
+) -> Option<HiddenKind> {
     let fill_hidden = ch.fill_color().is_ok_and(|color| color.alpha() == 0);
     let stroke_hidden = ch.stroke_color().is_ok_and(|color| color.alpha() == 0);
     let invisible = match ch.render_mode() {
@@ -377,7 +386,7 @@ fn hidden_kind(ch: &PdfPageTextChar<'_>, visible_box: Option<PdfRect>) -> Option
     if invisible {
         return Some(HiddenKind::HiddenStyle);
     }
-    if ch.scaled_font_size().value < MIN_VISIBLE_POINTS {
+    if ch.scaled_font_size().value < min_font_pt {
         return Some(HiddenKind::TinyFont);
     }
     if let (Some(page_box), Ok(bounds)) = (visible_box, ch.loose_bounds())
@@ -474,6 +483,5 @@ const MAX_PAGE_TEXT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SLIDE_HASHES: u32 = 500;
 const MIN_PAGE_JSON_BYTES: usize = 25;
 const MIN_RUN_BYTES: usize = 37;
-const MIN_VISIBLE_POINTS: f32 = 3.0;
 // Room for the `text` part's JSON entry in the pack index.
 const TEXT_INDEX_RESERVE: u64 = 128;

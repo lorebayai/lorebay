@@ -84,6 +84,7 @@ unknown key and wrong value. Startup logs the numbers set.
 | `output.page_side`, `small_page_side`, `strip_side`, `jpeg_quality` | `1600`, `1000`, `160`, `82` | 320 to 4,096, the second at most the first; 80 to 480; 1 to 100 | Long sides of a page, a page over the bound and its strip; each JPEG |
 | `output.video_width`, `video_height` | `1280`, `720` | 320 to 3,840; 240 to 2,160 | Largest transcoded video |
 | `output.poster_at`, `sprite_every`, `sprite_frames` | `1s`, `1s`, `200` | `0s` to `60s`; `100ms` to `60s`; 1 to 200 | The poster's frame; a video's sheet of frames |
+| `output.min_visible_font_pt` | `3` | 1 to 12 | Smallest PDF font size treated as visible text, in points |
 
 `output` covers what the renderer converts; the server shows CSV and plain text
 itself, at 200 rows or 5,000 lines. A source over its limit is refused with 422

@@ -633,7 +633,7 @@ fn filter_unmapped_operations(
                     .and_then(|obj| obj.as_name().ok())
                     .is_some_and(|name| unmapped.contains(name));
             }
-            "Tj" | "TJ" | "'" | "\"" if current_unmapped => {
+            "Tj" | "TJ" | "'" | "\"" if current_unmapped && has_text_bytes(op) => {
                 removed_any = true;
                 continue;
             }
@@ -642,6 +642,27 @@ fn filter_unmapped_operations(
         kept.push(op.clone());
     }
     (kept, removed_any)
+}
+
+fn has_text_bytes(op: &Operation) -> bool {
+    match op.operator.as_str() {
+        "Tj" | "'" => matches!(
+            op.operands.first(),
+            Some(Object::String(bytes, _)) if !bytes.is_empty()
+        ),
+        "\"" => matches!(
+            op.operands.get(2),
+            Some(Object::String(bytes, _)) if !bytes.is_empty()
+        ),
+        "TJ" => matches!(
+            op.operands.first(),
+            Some(Object::Array(items))
+                if items
+                    .iter()
+                    .any(|item| matches!(item, Object::String(bytes, _) if !bytes.is_empty()))
+        ),
+        _ => false,
+    }
 }
 
 fn finish_page_gap(
@@ -1082,6 +1103,17 @@ mod tests {
         assert!(apply_rendered_page(&mut partial, &recovered));
         assert_eq!(partial.text, "日本語");
         assert_eq!(partial.gap, Gap::None);
+
+        use super::filter_unmapped_operations;
+        use lopdf::content::Content;
+        use std::collections::BTreeSet;
+        let content = Content::decode(b"BT /F1 12 Tf () Tj [100 -200 ()] TJ ET").unwrap();
+        let unmapped = BTreeSet::from([b"F1".to_vec()]);
+        let (_, removed) = filter_unmapped_operations(&content.operations, &unmapped);
+        assert!(!removed);
+        let nonempty = Content::decode(b"BT /F1 12 Tf <0041> Tj ET").unwrap();
+        let (_, removed) = filter_unmapped_operations(&nonempty.operations, &unmapped);
+        assert!(removed);
     }
 
     fn shared_content_pdf() -> Vec<u8> {
