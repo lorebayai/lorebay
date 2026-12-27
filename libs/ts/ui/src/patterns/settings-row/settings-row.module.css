@@ -332,6 +332,12 @@
     margin-block-start: var(--space-xs);
   }
 
+  /* A borderless button starts its words on the value's edge. */
+  .action > [data-variant="ghost"],
+  .action > div > [data-variant="ghost"]:first-child {
+    margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+  }
+
   .row[data-leading] .action {
     padding-inline-start: calc(
       var(--settings-row-leading-size) + var(--space-sm)
@@ -466,7 +472,7 @@
   contain: inline-size;
 }
 
-@container settings-row (width > 440px) and (width > 17rem) {
+@container settings-row (width > 440px) and (width > 27rem) {
   :where(.rows) [data-slot="settings-row-group"],
   :where(.rows) .row:is([data-variant="profile"], [data-variant="sign-in"]),
   :where(.rows)
@@ -485,7 +491,7 @@
   }
 }
 
-@container settings-row (width > 560px) and (width > 17rem) {
+@container settings-row (width > 560px) and (width > 27rem) {
   :where(.rows) .row[data-variant="columns"],
   :where(.rows) .row[data-variant="columns"] .content {
     display: grid;
