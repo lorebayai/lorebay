@@ -609,7 +609,7 @@ async fn assert_deleted_link_answers(
         assert_eq!(got["version"], asked);
         assert_eq!(got["latest_version"], current);
         if asked == current {
-            assert!(got.get("notice").is_none());
+            assert!(got["notice"].is_null());
         } else {
             assert_eq!(
                 got["notice"],
