@@ -37,7 +37,7 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
 use crate::domain::stored::wire_time;
-use crate::entity::consent_hand_off;
+use crate::entity::hand_off;
 use crate::entity::{agent, agent_sign_in, oauth_client};
 use crate::messages;
 use crate::oauth::no_store_headers;
@@ -534,7 +534,7 @@ pub(crate) async fn get_hand_off_request(
 
 async fn hand_off_response(
     state: &AuthState,
-    row: &consent_hand_off::Model,
+    row: &hand_off::Model,
 ) -> Result<SignInRequestResponse, AuthProblem> {
     let transaction = state
         .database
@@ -591,7 +591,7 @@ async fn hand_off_response(
 
 async fn hand_off_sign_in(
     transaction: &sea_orm::DatabaseTransaction,
-    row: &consent_hand_off::Model,
+    row: &hand_off::Model,
 ) -> Result<(agent_sign_in::Model, Option<oauth_client::Model>), AuthProblem> {
     let found = crate::repository::agent_sign_in::AgentSignInRepository::builder()
         .connection(transaction)
@@ -608,7 +608,7 @@ async fn hand_off_sign_in(
 async fn hand_off_existing_tool(
     state: &AuthState,
     transaction: &sea_orm::DatabaseTransaction,
-    row: &consent_hand_off::Model,
+    row: &hand_off::Model,
     named: &agent::Model,
     connection: uuid::Uuid,
 ) -> Result<Option<PersonResponse>, AuthProblem> {
@@ -652,7 +652,7 @@ async fn hand_off_existing_tool(
 async fn hand_off_agent(
     state: &AuthState,
     transaction: &sea_orm::DatabaseTransaction,
-    row: &consent_hand_off::Model,
+    row: &hand_off::Model,
     named: agent::Model,
 ) -> Result<AgentResponse, AuthProblem> {
     let vendor = if row.kind == "second_sign_in" {
@@ -675,7 +675,7 @@ async fn hand_off_agent(
 }
 
 fn hand_off_details(
-    row: &consent_hand_off::Model,
+    row: &hand_off::Model,
     (sign_in, client): (agent_sign_in::Model, Option<oauth_client::Model>),
     (tenant, person): (NamespaceIdentity, lorebay_core::Person),
     agent: AgentResponse,

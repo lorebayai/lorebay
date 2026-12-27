@@ -2119,8 +2119,8 @@ fn repeat_roles(
         CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks, DeleteExpiredAuthorizationCodes,
-        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
-        DeleteFile, DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs, DeleteExpiredSignIns, DeleteFile,
+        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
         EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
@@ -2270,7 +2270,7 @@ fn repeat_roles(
         | DeclineRequest
         | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
-        | DeleteExpiredConsentHandOffs
+        | DeleteExpiredHandOffs
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
         | DeleteReplacedRefreshTokens
