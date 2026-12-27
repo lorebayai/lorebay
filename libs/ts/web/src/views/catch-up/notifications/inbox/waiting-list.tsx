@@ -215,8 +215,8 @@ export function WaitingList({
                 const request = item.request;
                 if (!request) return [];
                 const snapshot = receipt(item);
-                const knowledgeDecisions =
-                  outcomes[item.id]?.knowledgeDecisions;
+                const outcome = outcomes[item.id];
+                const knowledgeDecisions = outcome?.knowledgeDecisions;
                 return (
                   <QueueRow
                     key={item.id}
@@ -240,14 +240,17 @@ export function WaitingList({
                           <DotValues
                             leads
                             values={[
-                              snapshot.words,
+                              knowledgeDecisions
+                                ? outcome.message
+                                : snapshot.words,
                               ...(knowledgeDecisions?.map(
                                 ({ words }) => words,
                               ) ?? []),
-                              item.receipt?.channelCode === "web"
-                                ? t("web.catchUp.inbox.onTheWeb")
-                                : item.receipt?.channel &&
-                                  lowerInitial(item.receipt.channel),
+                              !knowledgeDecisions &&
+                                (item.receipt?.channelCode === "web"
+                                  ? t("web.catchUp.inbox.onTheWeb")
+                                  : item.receipt?.channel &&
+                                    lowerInitial(item.receipt.channel)),
                             ]}
                           />
                         </span>

@@ -219,6 +219,7 @@ export function RequestDetail({
   ) : outcome ? (
     <OutcomeLine
       words={
+        outcome.closingKnowledgeDecision ??
         outcome.rich ??
         outcome.message ??
         t.rich("web.requests.decisionView.receiptLine", {
@@ -547,13 +548,16 @@ export function RequestDetail({
         </>
       )}
       {outcome?.knowledgeDecisions ? (
-        <ul className={css.knowledgeDecisions}>
-          {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
-            <li key={id} dir="auto">
-              <DotValues leads values={[words, actor, reason]} />
-            </li>
-          ))}
-        </ul>
+        <>
+          <strong>{outcome.message}</strong>
+          <ul className={css.knowledgeDecisions}>
+            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
+              <li key={id} dir="auto">
+                <DotValues leads values={[words, actor, reason]} />
+              </li>
+            ))}
+          </ul>
+        </>
       ) : request.review || request.reviewError ? (
         <SelectedReview
           request={request}

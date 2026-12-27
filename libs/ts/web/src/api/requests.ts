@@ -601,6 +601,7 @@ export const inboxKnowledgeProposals = z.array(
     status: true,
     proposed_title: true,
     decided_by: true,
+    decided_at: true,
     reject_reason: true,
   }),
 );

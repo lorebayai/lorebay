@@ -175,6 +175,7 @@ export type Outcome = {
   message?: string;
   /** `message` with its quoted values isolated, for drawing. */
   rich?: ReactNode;
+  closingKnowledgeDecision?: string;
   knowledgeDecisions?: readonly {
     id: string;
     words: string;
