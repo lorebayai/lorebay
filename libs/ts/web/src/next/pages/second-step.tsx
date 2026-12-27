@@ -24,6 +24,7 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { SecondStepClient } from "./second-step-client";
 
@@ -44,8 +45,11 @@ const Page = withAuthPageRetry(async function SecondStepPage() {
   const onward =
     step === "next" ? await signedInAddress(next) : returnAddress(next);
   // A finished setup renders here with its backup codes, which a redirect would lose.
-  if (step === "next" && !(await answeredWithBackupCodes()))
-    redirect(onward.href);
+  if (step === "next" && !(await answeredWithBackupCodes())) {
+    const done = new URL(`${entryAddress("second_step")}/done`);
+    if (next !== undefined) done.searchParams.set("next", next);
+    redirect(done.href);
+  }
   if (step === "setup") {
     try {
       // The setup's own read: a session no longer admitted to it loads again and resumes.
@@ -68,23 +72,25 @@ const Page = withAuthPageRetry(async function SecondStepPage() {
   if (method === "authenticator") methodUrl.searchParams.set("view", "backup");
   const { userId } = access.viewer;
   return (
-    <SecondStepClient
-      key={`${userId}:${view}`}
-      webBase={host.bases.web}
-      userId={userId}
-      returnPath={next ?? path}
-      step={view}
-      action={secondStepAction.bind(null, userId, next)}
-      method={method}
-      methodHref={methodUrl.href}
-      backHref={releasedEntryAddress(
-        "sign_in",
-        await readReleasedSurfaces(),
-        next,
-      )}
-      nextHref={onward.href}
-      codeRules={host.secondStepCodeRules?.(await getLocale())}
-    />
+    <SignedOutLanguage show>
+      <SecondStepClient
+        key={`${userId}:${view}`}
+        webBase={host.bases.web}
+        userId={userId}
+        returnPath={next ?? path}
+        step={view}
+        action={secondStepAction.bind(null, userId, next)}
+        method={method}
+        methodHref={methodUrl.href}
+        backHref={releasedEntryAddress(
+          "sign_in",
+          await readReleasedSurfaces(),
+          next,
+        )}
+        nextHref={onward.href}
+        codeRules={host.secondStepCodeRules?.(await getLocale())}
+      />
+    </SignedOutLanguage>
   );
 });
 

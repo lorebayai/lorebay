@@ -6,6 +6,7 @@ import {
   authPageMetadata,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { AccountDeletedClient } from "./account-deleted-client";
 
@@ -15,10 +16,12 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
   const access = await gate("account_deleted");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   return (
-    <AccountDeletedClient
-      webBase={host.bases.web}
-      action={continueAfterDeletionAction}
-    />
+    <SignedOutLanguage show={!access.viewer}>
+      <AccountDeletedClient
+        webBase={host.bases.web}
+        action={continueAfterDeletionAction}
+      />
+    </SignedOutLanguage>
   );
 });
 

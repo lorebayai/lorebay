@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import {
   useCallback,
   useEffect,
@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { Capabilities } from "../../api/discovery";
+import { languageVendorCodes } from "../../language-options";
 import {
   AccountAlert,
   type AuthChallenge,
@@ -24,6 +25,8 @@ export type BotCheckConfig = NonNullable<Capabilities["bot_check"]>;
 
 type WidgetOptions = {
   sitekey: string;
+  language?: string;
+  hl?: string;
   callback: (token: string) => void;
   "error-callback": () => void;
   "expired-callback": () => void;
@@ -97,15 +100,7 @@ function load(provider: Provider, nonce: string): Promise<Widget> {
   return promise;
 }
 
-export function BotCheck({
-  config,
-  delivery,
-  answer,
-  refused = false,
-  forms = [],
-  onChallenge,
-  onFail,
-}: {
+type BotCheckProps = {
   config: BotCheckConfig;
   delivery?: ChallengeDelivery;
   answer: unknown;
@@ -117,7 +112,24 @@ export function BotCheck({
   onChallenge: (challenge: AuthChallenge | undefined) => void;
   /** Gives `answer` once this check reports a failure or a refusal itself, so the answer's own sentence is out of date. */
   onFail: (answer: unknown) => void;
-}) {
+};
+
+export function BotCheck(props: BotCheckProps) {
+  const locale = useLocale();
+  // Remounting resets widget state, timers, and held presses when the page language changes.
+  return <BotCheckWidget key={locale} {...props} locale={locale} />;
+}
+
+function BotCheckWidget({
+  config,
+  delivery,
+  answer,
+  refused = false,
+  forms = [],
+  onChallenge,
+  onFail,
+  locale,
+}: BotCheckProps & { locale: string }) {
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -174,8 +186,12 @@ export function BotCheck({
     void load(provider, providerNonce)
       .then((sdk) => {
         if (!active) return;
+        const vendor = languageVendorCodes[locale];
         const id = sdk.render(node, {
           sitekey: siteKey,
+          ...(provider === "turnstile" &&
+            vendor && { language: vendor.turnstile }),
+          ...(provider === "hcaptcha" && vendor && { hl: vendor.hcaptcha }),
           callback: (value) => {
             if (!active) return;
             if (!value) drop();
@@ -215,6 +231,7 @@ export function BotCheck({
     answer,
     attempt,
     drop,
+    locale,
     nonce,
     provider,
     refused,

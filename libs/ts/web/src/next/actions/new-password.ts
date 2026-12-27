@@ -21,6 +21,7 @@ import {
   recoveryCookie,
   type CookieChange,
 } from "../../server/session-cookie";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   hostedPassword,
   newPasswordInput,
@@ -61,7 +62,10 @@ export async function newPasswordAction(
   if (!mode) return { ok: false, code: "unavailable", key: previous?.key };
   const input = await passwordPair(form, mode);
   if (!input.success)
-    return { ...validationFailure(input.error), key: previous?.key };
+    return {
+      ...validationFailure(input.error, await getLocale()),
+      key: previous?.key,
+    };
   const result = await savePassword(
     form,
     input.data.password,
@@ -88,7 +92,10 @@ export async function recoveryLinkAction(
     return { ok: false, code: "unavailable", key: previous?.key };
   const input = await passwordPair(form, mode);
   if (!input.success)
-    return { ...validationFailure(input.error), key: previous?.key };
+    return {
+      ...validationFailure(input.error, await getLocale()),
+      key: previous?.key,
+    };
 
   // A refused password leaves the link used, so an earlier press's session serves again.
   let opened: readonly CookieChange[] | undefined = heldRecovery(
@@ -155,10 +162,12 @@ async function openRecoveryLink(
 ): Promise<
   { opened: readonly CookieChange[] } | { failure: NewPasswordResult }
 > {
+  const languages = await signInLanguages();
   const confirm: RecoveryForm = {
     step: "confirm_link",
     code,
     kind: "recovery",
+    ...(languages && { languages }),
   };
   try {
     const { result, change } = await startDevice(() =>

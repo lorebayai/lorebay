@@ -28,6 +28,8 @@ import {
   RadioGroup,
   RadioOption,
 } from "@lorebay/ui/radio-group";
+import { useContext } from "react";
+import { LanguageSlotContext } from "../../account/accounts/language-slot";
 import { Seal } from "@lorebay/ui/seal";
 import { NativeSelect } from "@lorebay/ui/select";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
@@ -936,12 +938,14 @@ function Stopped({
   title: ReactNode;
   lead: readonly ReactNode[];
 }) {
+  const language = useContext(LanguageSlotContext);
   return (
     <FocusedPage
       fullScreen
       titleSize="section"
       brand={<Logo />}
       title={<h1 tabIndex={-1}>{title}</h1>}
+      footer={language ?? undefined}
     >
       <FocusedPageLead className={styles.breakable} lines={lead} />
     </FocusedPage>

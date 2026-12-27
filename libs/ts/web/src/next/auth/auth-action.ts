@@ -3,6 +3,7 @@ import "server-only";
 import { host } from "@host";
 import { cookies } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
+import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import { getProfile } from "../../api/accounts";
@@ -25,6 +26,7 @@ import {
 } from "../../server/fresh-challenge";
 import { gate, withEndedNotice } from "../../server/gate";
 import { forgetRecovery } from "../../server/held-recovery";
+import { languageCookie } from "../../server/locale";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
@@ -62,6 +64,7 @@ export type AuthState<
 > = ActionResult<Value> & {
   draft?: Draft;
   fields?: Readonly<Record<string, FieldRefusal>>;
+  locale?: string;
   suggestion?: string;
   retryAt?: string;
 };
@@ -109,16 +112,20 @@ export function formFields(form: FormData, names: readonly string[]) {
   return Object.fromEntries(names.map((name) => [name, formText(form, name)]));
 }
 
-export function validationFailure(error: z.ZodError): AuthState<never, never> {
+export function validationFailure(
+  error: z.ZodError,
+  locale?: string,
+): AuthState<never, never> {
   const fields: Record<string, FieldRefusal> = {};
   for (const issue of error.issues) {
     const name = issue.path[0];
     if (typeof name === "string") {
       const isRule = issue.code === "custom" && issue.params?.isRule === true;
-      fields[name === "time_zone" ? "timeZone" : name] ??= fieldRefusal(
-        issue.message,
-        isRule,
-      );
+      const refusal = fieldRefusal(issue.message, isRule);
+      fields[name === "time_zone" ? "timeZone" : name] ??=
+        refusal.detail && locale
+          ? { ...refusal, detailLocale: locale }
+          : refusal;
     }
   }
   return { ok: false, code: "validation.failed", fields };
@@ -426,17 +433,19 @@ export async function localAuthAction(
         result.field === "password" &&
         options.builtInPassword !== undefined &&
         Array.from(options.builtInPassword.normalize("NFKC")).length < 12;
+      const locale = result.messageKey ? undefined : await getLocale();
       return {
         ok: false,
         code: result.code,
         detail: result.sentence,
+        ...(locale !== undefined && { locale }),
         ...(result.messageKey && { messageKey: result.messageKey }),
         fields: result.field
           ? {
               [result.field === "time_zone" ? "timeZone" : result.field]: {
                 ...(result.messageKey
                   ? { messageKey: result.messageKey }
-                  : { detail: result.sentence }),
+                  : { detail: result.sentence, detailLocale: locale }),
                 ...(isPasswordRule && { isRule: true }),
               },
             }
@@ -461,7 +470,14 @@ export async function localAuthAction(
     // Next.js controls cache headers on POST action responses.
     for (const cookie of mergeCookieChanges(replaced, result.changes, change))
       store.set(cookie);
+    const finishesSignIn =
+      result.kind === "signed_in" ||
+      (result.kind === "next_page" &&
+        setsSession(result) &&
+        result.page !== "second_step");
     if (result.kind === "signed_in") store.set(clearFreshChallenge());
+    if (finishesSignIn || result.kind === "password_saved")
+      store.set(cookieChange(languageCookie, "", 0));
     answer = result;
   } catch (error) {
     return refused(error);

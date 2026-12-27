@@ -69,7 +69,7 @@ export function AuthConfirmClient({
   });
   const value = result?.ok ? result.value : undefined;
   const refusal = result?.ok === false ? result : undefined;
-  const errors = useFieldWords(refusal?.fields);
+  const errors = useFieldWords(refusal?.fields, newAccount?.rule);
   if (refusal?.code === "link.invalid") return <InvalidAuthLink />;
   if (refusal && deadLink.has(refusal.code))
     return (

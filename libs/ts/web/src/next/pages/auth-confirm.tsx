@@ -23,6 +23,7 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
 import { NewPasswordClient } from "./new-password-client";
@@ -37,7 +38,13 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   );
   const access = await gateConfirmation(kind.success ? kind.data : undefined);
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
-  if (!code.success || !kind.success) return <InvalidAuthLink />;
+  const showLanguage = !access.viewer;
+  if (!code.success || !kind.success)
+    return (
+      <SignedOutLanguage show={showLanguage}>
+        <InvalidAuthLink />
+      </SignedOutLanguage>
+    );
   const discovery = await readAccountDiscovery();
   const released = releasedSurfaces(discovery);
   const link = { code: code.data, kind: kind.data };
@@ -51,54 +58,65 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   ) {
     const locale = await getLocale();
     return (
-      <NewPasswordClient
-        action={recoveryLinkAction.bind(null, code.data)}
-        passwordRule={host.passwordRule?.(locale).sentence}
-        recovery={{
-          forgotPasswordHref: entryAddress("forgot_password"),
-          newerEmail: true,
-          webBase: host.bases.web,
-          replacesSession: true,
-        }}
-      />
+      <SignedOutLanguage show={showLanguage} holdsCode>
+        <NewPasswordClient
+          action={recoveryLinkAction.bind(null, code.data)}
+          passwordRule={host.passwordRule?.(locale).sentence}
+          recovery={{
+            forgotPasswordHref: entryAddress("forgot_password"),
+            newerEmail: true,
+            webBase: host.bases.web,
+            replacesSession: true,
+          }}
+        />
+      </SignedOutLanguage>
     );
   }
   if (!hostedSignUpLink(kind.data, discovery))
     return (
-      <AuthConfirmClient
-        action={confirmAuthAction.bind(null, link)}
-        kind={kind.data}
-        newLinkHref={
-          kind.data === "recovery"
-            ? forgotPassword
-            : releasedEntryAddress("sign_in", released)
-        }
-      />
+      <SignedOutLanguage show={showLanguage} holdsCode>
+        <AuthConfirmClient
+          action={confirmAuthAction.bind(null, link)}
+          kind={kind.data}
+          newLinkHref={
+            kind.data === "recovery"
+              ? forgotPassword
+              : releasedEntryAddress("sign_in", released)
+          }
+        />
+      </SignedOutLanguage>
     );
   const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));
-  if (!email.success) return <InvalidAuthLink />;
+  if (!email.success)
+    return (
+      <SignedOutLanguage show={showLanguage}>
+        <InvalidAuthLink />
+      </SignedOutLanguage>
+    );
   const signUpAgain =
     signUpOffered(discovery, false) && emailSignUpOffered(discovery)
       ? releasedEntryAddress("sign_up", released)
       : undefined;
   const locale = await getLocale();
   return (
-    <AuthConfirmClient
-      action={confirmAuthAction.bind(null, { ...link, email: email.data })}
-      kind={kind.data}
-      newLinkHref={signUpAgain}
-      newAccount={{
-        email: email.data,
-        notice: host.slots.newAccountNotice?.(
-          slotContext(await readDiscovery(), null, null, locale),
-        ),
-        rule: host.passwordRule?.(locale).sentence,
-        continueHref: entryAddress("start"),
-        signInHref: releasedEntryAddress("sign_in", released),
-        forgotPasswordHref: forgotPassword,
-        inviteOnly: discovery.capabilities.sign_up === "invite_only",
-      }}
-    />
+    <SignedOutLanguage show={showLanguage} holdsCode>
+      <AuthConfirmClient
+        action={confirmAuthAction.bind(null, { ...link, email: email.data })}
+        kind={kind.data}
+        newLinkHref={signUpAgain}
+        newAccount={{
+          email: email.data,
+          notice: host.slots.newAccountNotice?.(
+            slotContext(await readDiscovery(), null, null, locale),
+          ),
+          rule: host.passwordRule?.(locale).sentence,
+          continueHref: entryAddress("start"),
+          signInHref: releasedEntryAddress("sign_in", released),
+          forgotPasswordHref: forgotPassword,
+          inviteOnly: discovery.capabilities.sign_up === "invite_only",
+        }}
+      />
+    </SignedOutLanguage>
   );
 });
 

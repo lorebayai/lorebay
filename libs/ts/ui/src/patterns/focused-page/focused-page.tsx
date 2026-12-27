@@ -26,6 +26,7 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   primaryAction?: ReactNode;
   secondaryAction?: ReactNode;
   actionLayout?: "row" | "stack";
+  footer?: ReactNode;
   /** Announce a change without making page content or controls a live region. */
   status?: string;
 };
@@ -46,6 +47,7 @@ export function FocusedPage({
   primaryAction,
   secondaryAction,
   actionLayout = "row",
+  footer,
   status,
   ...props
 }: FocusedPageProps) {
@@ -83,6 +85,9 @@ export function FocusedPage({
                       primary={primaryAction}
                       secondary={secondaryAction}
                     />
+                  )}
+                  {footer != null && (
+                    <div className={styles.footer}>{footer}</div>
                   )}
                   <VisuallyHidden role="status">{status}</VisuallyHidden>
                 </Card>

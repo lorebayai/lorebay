@@ -28,6 +28,16 @@ import {
   type CookieChanges,
   type SessionCookies,
 } from "./session-cookie";
+import type { SignInLanguages } from "./sign-in-languages";
+
+function languageFields(languages: SignInLanguages | undefined) {
+  return {
+    ...(languages?.language !== undefined && { language: languages.language }),
+    ...(languages?.languageDetected !== undefined && {
+      language_detected: languages.languageDetected,
+    }),
+  };
+}
 
 /** Starts password, email link, or OIDC sign-in with a return path. Verify `botCheck`, where present, before anything else. */
 export type SignInForm = (
@@ -38,9 +48,17 @@ export type SignInForm = (
       next: string;
       botCheck?: string;
       requestLink?: string;
+      languages?: SignInLanguages;
     }
   | { method: "email_link"; email: string; next: string; botCheck?: string }
-  | { method: "oidc"; provider: string; next: string; botCheck?: string }
+  | {
+      method: "oidc";
+      provider: string;
+      next: string;
+      botCheck?: string;
+      /** Mapped provider language code for `ui_locales` or the provider's equivalent parameter. */
+      uiLocale?: string;
+    }
 ) & {
   /** Forward unchanged to session creation. */
   freshChallenge?: string;
@@ -54,6 +72,7 @@ export interface OidcCallback {
   state: string;
   cookies: SessionCookies;
   freshChallenge?: string;
+  languages?: SignInLanguages;
   error?: string;
   errorDescription?: string;
 }
@@ -68,6 +87,7 @@ type RunSignUpForm = {
   /** The `signUp` receipt of the pending sign-up this one replaces. */
   replaces?: string;
   next?: string;
+  languages?: SignInLanguages;
 };
 
 /** The account details for a sign-up run by this server, or the address alone for one the account store runs. */
@@ -80,6 +100,7 @@ export type SignUpForm =
       botCheck?: string;
       /** The `signUp` receipt of the pending sign-up this one replaces. */
       replaces?: string;
+      languages?: SignInLanguages;
     };
 
 /** Sends a confirmation link again, from the sign-up receipt or a refused sign-in. */
@@ -103,7 +124,12 @@ export type RecoveryForm =
       /** The form's idempotency key, repeated only by an unchanged form after an unsure save. */
       key?: string;
     }
-  | { step: "setup_password"; code: string; password: string }
+  | {
+      step: "setup_password";
+      code: string;
+      password: string;
+      languages?: SignInLanguages;
+    }
   | {
       step: "confirm_link";
       code: string;
@@ -112,6 +138,7 @@ export type RecoveryForm =
       email?: string;
       name?: string;
       password?: string;
+      languages?: SignInLanguages;
     };
 
 /** The purpose the issuer must include as kind on /auth/confirm?code=…&kind=…. */
@@ -174,12 +201,16 @@ export type SecondStepAnswer =
 
 /** Runs or hands off the browser's account flows as discovery directs. */
 export interface WebAuth {
-  /** Starts sign-in with the chosen method. */
+  /**
+   * Starts sign-in with the chosen method.
+   * - For `oidc`, put `uiLocale` (mapped through `languageVendorCodes`) in `ui_locales` or the provider's equivalent parameter.
+   */
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /**
    * Exchanges the authorization code in the browser that started OIDC sign-in.
    * - `code` and `state` are empty strings when absent from the callback.
    * - Match `state` before reading `error`.
+   * - Forward `languages` to `create_session` when opening a session.
    * - Answer `sign_in.not_finished` when both or neither of `code` and `error` are present, or when `error` is unknown.
    * - `errorDescription` is the provider's text; read it only to pick a code and never put it in a refusal's sentence.
    */
@@ -318,12 +349,13 @@ function recoveryRefusal(error: unknown): AuthRefusal {
 async function setUpPassword({
   code,
   password,
+  languages,
 }: Extract<RecoveryForm, { step: "setup_password" }>) {
   const { result, change } = await startDevice(async () => {
     try {
       return await call(
         changePassword,
-        { password, code },
+        { password, code, ...languageFields(languages) },
         {
           token: null,
           idempotencyKey: newIdempotencyKey(),
@@ -354,6 +386,7 @@ export const ossAuth: WebAuth = {
             fresh_challenge: form.freshChallenge,
             ...(form.botCheck ? { bot_check: form.botCheck } : {}),
             ...(form.requestLink ? { request_link: form.requestLink } : {}),
+            ...languageFields(form.languages),
           },
           { token: null, idempotencyKey: newIdempotencyKey() },
         );
@@ -393,6 +426,7 @@ export const ossAuth: WebAuth = {
             bot_check: form.botCheck,
             code: setup?.code,
             replaces: form.replaces,
+            ...languageFields(form.languages),
           },
           { token: null, idempotencyKey: newIdempotencyKey() },
         ),
@@ -475,7 +509,11 @@ export const ossAuth: WebAuth = {
         const { result, change } = await startDevice(() =>
           call(
             createSession,
-            { method: "recovery", code: form.code },
+            {
+              method: "recovery",
+              code: form.code,
+              ...languageFields(form.languages),
+            },
             { token: null, idempotencyKey: newIdempotencyKey() },
           ),
         );

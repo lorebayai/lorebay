@@ -117,6 +117,11 @@ export const changeAppearance = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const sessionLanguageFields = {
+  language: z.string().optional(),
+  language_detected: z.string().optional(),
+};
+
 /** Pass a null token for signed-out flows, or the issued bearer for hosted sign-in. */
 export const createSession = {
   method: "POST",
@@ -129,6 +134,7 @@ export const createSession = {
       bot_check: z.string().optional(),
       fresh_challenge: z.string().optional(),
       request_link: z.string().optional(),
+      ...sessionLanguageFields,
     }),
     z.object({
       method: z.literal("oidc"),
@@ -138,14 +144,24 @@ export const createSession = {
       code_verifier: z.string(),
       reauthenticate: z.boolean().optional(),
       fresh_challenge: z.string().optional(),
+      ...sessionLanguageFields,
     }),
-    z.object({ method: z.literal("email_link"), code: z.string() }),
-    z.object({ method: z.literal("recovery"), code: z.string() }),
+    z.object({
+      method: z.literal("email_link"),
+      code: z.string(),
+      ...sessionLanguageFields,
+    }),
+    z.object({
+      method: z.literal("recovery"),
+      code: z.string(),
+      ...sessionLanguageFields,
+    }),
     z.object({
       method: z.literal("hosted"),
       provider: z.string().min(1).optional(),
       fresh_challenge: z.string().optional(),
       recovery_expires_at: timestamp.optional(),
+      ...sessionLanguageFields,
     }),
   ]),
   answer: z.object({
@@ -229,6 +245,7 @@ export const createAccount = {
     bot_check: z.string().optional(),
     code: z.string().optional(),
     replaces: z.string().optional(),
+    ...sessionLanguageFields,
   }),
   answer: z.object({
     email: z.string(),
@@ -273,6 +290,7 @@ export const changePassword = {
     password: z.string(),
     code: z.string().optional(),
     recovery_reference: z.string().optional(),
+    ...sessionLanguageFields,
   }),
   answer: z.object({
     outcome: done,

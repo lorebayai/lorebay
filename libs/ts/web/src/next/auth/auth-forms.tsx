@@ -103,11 +103,19 @@ function LockedText({ at }: { at: string }) {
 function RefusalNoticeText({
   result,
 }: {
-  result: { code?: string; messageKey?: WebMessageKey; detail?: string };
+  result: {
+    code?: string;
+    messageKey?: WebMessageKey;
+    detail?: string;
+    locale?: string;
+  };
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const detail =
+    result.locale && result.locale !== locale ? undefined : result.detail;
   return (
-    refusalText(t, result) ??
+    refusalText(t, { messageKey: result.messageKey, detail }) ??
     t(
       result.code === "bot_check.failed"
         ? validation.securityCheck
@@ -150,17 +158,27 @@ export function refusalNotice(
 /** Translates structured field refusals at render, keeping object identity stable while typing. */
 export function useFieldWords(
   fields?: Readonly<Record<string, FieldRefusal>>,
+  passwordRule?: string,
 ): Record<string, string> | undefined {
   const t = useTranslations();
+  const locale = useLocale();
   return useMemo(() => {
     if (!fields) return undefined;
     const words: Record<string, string> = {};
     for (const [name, refusal] of Object.entries(fields)) {
-      const text = refusalText(t, refusal);
+      if (refusal.isRule && name === "password" && passwordRule) {
+        words[name] = passwordRule;
+        continue;
+      }
+      const detail =
+        refusal.detailLocale && refusal.detailLocale !== locale
+          ? undefined
+          : refusal.detail;
+      const text = refusalText(t, { messageKey: refusal.messageKey, detail });
       if (text !== undefined) words[name] = text;
     }
     return words;
-  }, [fields, t]);
+  }, [fields, locale, passwordRule, t]);
 }
 
 /** These ask for the same details again, so the typed password stays. */
