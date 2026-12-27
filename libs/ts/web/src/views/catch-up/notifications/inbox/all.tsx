@@ -50,11 +50,21 @@ function requestObject(t: Translate, item: Activity): string {
   return item.object ?? "";
 }
 
-function taskRequestParts(t: Translate, item: Activity, actor: string) {
+function taskRequestParts(
+  t: Translate,
+  item: Activity,
+  actor: string,
+  phone?: boolean,
+) {
   const task = item.taskRequest;
   const request = item.request;
   if (!task || !request) return [];
-  const words = task.words !== task.title ? task.words : undefined;
+  const words =
+    phone && request.question && task.words === request.question
+      ? task.title
+      : task.words !== task.title
+        ? task.words
+        : undefined;
   if (!item.receipt) {
     const note =
       actor &&
@@ -252,6 +262,7 @@ export function ActivityRow({
   href,
   onNavigate,
   titleTask,
+  phone,
 }: {
   item: Activity;
   actors: Readonly<Record<string, KindActor>>;
@@ -268,6 +279,7 @@ export function ActivityRow({
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
   titleTask?: boolean;
+  phone?: boolean;
 }) {
   const t = useTranslations();
   const time = readTime(item.minutes);
@@ -308,7 +320,7 @@ export function ActivityRow({
         : taskActivity || item.note;
   const subline = [
     ...(taskRequest
-      ? taskRequestParts(t, item, actor)
+      ? taskRequestParts(t, item, actor, phone)
       : verdict
         ? [
             verdict.decision,
@@ -336,13 +348,20 @@ export function ActivityRow({
   const rowState =
     (taskRequest && item.receipt) || verdict ? undefined : shownState;
   const heading =
-    taskTitle || (item.title ?? item.text ?? capital(requestObject(t, item)));
+    phone && item.request?.question
+      ? item.request.question
+      : taskTitle ||
+        (item.title ?? item.text ?? capital(requestObject(t, item)));
   const undoName = item.request?.question.trim() || heading.trim();
   const hasContext = Boolean(subline.length || rowState);
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
-      {taskTitle ? (
+      {phone && item.request?.question ? (
+        <>
+          <bdi>{isolateValues(item.request.question)}</bdi> ·{" "}
+        </>
+      ) : taskTitle ? (
         <>
           <bdi>{taskTitle}</bdi> ·{" "}
         </>
@@ -372,6 +391,7 @@ export function ActivityRow({
       data-selected={selected || undefined}
       data-task-title={taskTitle ? "" : undefined}
       data-task-request={taskRequest ? "" : undefined}
+      data-phone={phone || undefined}
       data-layout-columns
     >
       <span className={css.activityDot} aria-hidden="true" />
@@ -453,7 +473,7 @@ export function ActivityRow({
       ) : (
         words
       )}
-      {undo && (
+      {undo && !(phone && choose && !href) && (
         <Button
           className={css.allUndo}
           variant="ghost"
@@ -559,6 +579,7 @@ export function AllList({
                 href={rowHref?.(item)}
                 onNavigate={onNavigate}
                 titleTask
+                phone={phone}
               />
             ))}
           </ul>

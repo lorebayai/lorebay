@@ -303,7 +303,7 @@ export const ExportCsv: Story = {
     try {
       await userEvent.click(canvas.getByRole("button", { name: "Export CSV" }));
       const csv = await downloaded;
-      await expect(csv).toContain('"Quill for Priya Nair, former member"');
+      await expect(csv).toContain('"Quill · Sponsor is a former member"');
       await expect(csv).toContain('"Dana Brooks via token weekly-report"');
       await expect(csv).not.toContain("Changed access in an older month");
       await expect(csv?.split("\r\n")).toHaveLength(8);

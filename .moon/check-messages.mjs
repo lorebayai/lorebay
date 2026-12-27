@@ -16,7 +16,7 @@ const roots = ["libs/ts/ui/messages", "libs/ts/web/messages"];
 const locales = JSON.parse(readFileSync("locales.json", "utf8"));
 const read = (file) => readFileSync(file, "utf8");
 
-// The README's table of folders and areas: the first rule that matches a path under `src/` wins.
+// See libs/ts/web/messages/README.md: the first rule that matches a path under `src/` wins.
 const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
@@ -78,6 +78,7 @@ const owners = [
   [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/add-file\./, "taskFiles"],
   [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
+  [/^views\/spaces\/knowledge\/review\//, ["knowledge", "knowledgeReview"]],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
     "library",
@@ -99,7 +100,11 @@ const owners = [
   ],
   [/^views\/spaces\/tasks\/tasks-board\//, ["tasks", "taskBoard"]],
   [
-    /^views\/spaces\/requests\/(waiting-on-people|hand-off|focused-request)\//,
+    /^views\/spaces\/requests\/focused-request\//,
+    ["requests", "focusedRequest"],
+  ],
+  [
+    /^views\/spaces\/requests\/(waiting-on-people|hand-off)\//,
     ["requests", "requestPages"],
   ],
   [
@@ -108,7 +113,7 @@ const owners = [
   ],
   [
     /^views\/spaces\/requests\/step-up\/(step-up-view|evidence)\./,
-    ["requests", "requestPages", "requestReview"],
+    ["requests", "requestReview", "stepUpView"],
   ],
   [
     /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|step-up-shell)/,
@@ -128,18 +133,27 @@ const owners = [
     ["agents", "agentPages"],
   ],
   [byName("space-(settings|members)(?!-loading)"), "spaceManage"],
+  [
+    /^next\/(pages\/space-front|actions\/space-layout)\./,
+    ["spaces", "pageServer"],
+  ],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
-  [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],
+  [/^next\/pages\/(overview|use-setup-card)/, ["spaceOverview", "pageServer"]],
   [byName("member|people"), "people"],
   [/^next\/pages\/(file|task)-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task-offer"), "taskOffer"],
+  [/^next\/pages\/task\./, ["tasks", "pageServer"]],
   [byName("task|use-task"), "tasks"],
   [
     byName("request-step-up"),
     ["stepUp", "goalStepUp", "requestStepUp", "requests"],
   ],
   [/^next\/pages\/request-projection\./, ["requests", "requestProjection"]],
+  [
+    /^next\/pages\/(focused-request-client|request)\./,
+    ["requests", "focusedRequest"],
+  ],
   [
     byName("request|focused-request|review-decision|answer-action"),
     ["requests", "requestPages"],
@@ -148,6 +162,7 @@ const owners = [
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],
+  [/^next\/pages\/home\./, ["shell", "pageServer"]],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],
   [byName("cli-code|consent"), "accountAccess"],

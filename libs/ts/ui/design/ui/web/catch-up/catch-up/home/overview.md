@@ -14,5 +14,6 @@ Its states, in [the wireframes](wireframes.md):
 - [Home or a widget that can't load](wireframes.md#home-or-a-widget-that-cant-load)
 - [In no space yet](wireframes.md#in-no-space-yet)
 - [Invitation waiting](wireframes.md#invitation-waiting)
+- [A personal namespace with no space](wireframes.md#a-personal-namespace-with-no-space)
 - [Phone, Home](wireframes.md#phone-home)
 - [Home’s Pinned widget](wireframes.md#homes-pinned-widget)

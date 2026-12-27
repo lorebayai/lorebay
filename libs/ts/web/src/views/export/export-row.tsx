@@ -9,6 +9,7 @@ import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Download } from "lucide-react";
 import {
   Children,
+  cloneElement,
   Fragment,
   isValidElement,
   useLayoutEffect,
@@ -87,13 +88,30 @@ export function isExportReady(
   return record?.state === "ready" && !isExportExpired(record, now);
 }
 
-export function exportActions(action: ReactNode, stacked: boolean): ReactNode {
-  if (!stacked || !isValidElement<{ children?: ReactNode }>(action)) {
-    return action;
-  }
-  const items =
-    action.type === Fragment ? Children.toArray(action.props.children) : [];
-  return items.length === 2 ? [items[1], items[0]] : action;
+type ActionProps = {
+  children?: ReactNode;
+  variant?: "ghost";
+  size?: "touch";
+};
+
+export function exportActions(
+  action: ReactNode,
+  stacked: boolean,
+  compact: boolean,
+): ReactNode {
+  if (!isValidElement<ActionProps>(action)) return action;
+  const many = action.type === Fragment;
+  const items = many ? Children.toArray(action.props.children) : [action];
+  // A phone's row actions are all text buttons.
+  const shown = compact
+    ? items.map((item) =>
+        isValidElement<ActionProps>(item)
+          ? cloneElement(item, { variant: "ghost", size: "touch" })
+          : item,
+      )
+    : items;
+  if (!many) return shown[0];
+  return stacked && shown.length === 2 ? [shown[1], shown[0]] : shown;
 }
 
 export function ExportRowFrame({
@@ -137,7 +155,7 @@ export function ExportRowFrame({
       action={
         showAction && row.action ? (
           <div className={css.rowActions}>
-            {exportActions(row.action, stacked)}
+            {exportActions(row.action, stacked, compact)}
           </div>
         ) : undefined
       }

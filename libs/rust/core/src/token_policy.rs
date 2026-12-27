@@ -125,8 +125,8 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
-        | WriteOperation::DeleteExpiredConsentHandOffs
         | WriteOperation::DeleteExpiredDeviceSignInRequests
+        | WriteOperation::DeleteExpiredHandOffs
         | WriteOperation::DeleteExpiredSignIns
         | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteReadyExports
@@ -168,6 +168,7 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         | WriteOperation::AddRound
         | WriteOperation::AddSpendReport
         | WriteOperation::AnswerRequest
+        | WriteOperation::ApproveGoal
         | WriteOperation::ApprovePersonRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::AskApproval
@@ -183,6 +184,7 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         | WriteOperation::ConfirmGoal
         | WriteOperation::CreateKnowledgeEntry
         | WriteOperation::CreateTask
+        | WriteOperation::DeclineGoal
         | WriteOperation::DeclineRequest
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteComment
@@ -202,6 +204,7 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         | WriteOperation::NotMeRequest
         | WriteOperation::NotYetGoal
         | WriteOperation::PassPersonRequest
+        | WriteOperation::ProposeGoal
         | WriteOperation::PursueGoal
         | WriteOperation::RecordRequestPickup
         | WriteOperation::RejectPersonRequest
@@ -209,6 +212,7 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         | WriteOperation::RemovePin
         | WriteOperation::ReopenGoal
         | WriteOperation::ReturnTask
+        | WriteOperation::ReviewDateKnowledge
         | WriteOperation::ReviewTask
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RevisePlan
@@ -217,6 +221,7 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         | WriteOperation::SetGoal
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest
+        | WriteOperation::UpToDateKnowledge
         | WriteOperation::VerifyTask
         | WriteOperation::WithdrawPersonRequest
         | WriteOperation::WithdrawRequest => false,

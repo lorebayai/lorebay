@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::sea_query::{
     Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
@@ -110,6 +110,59 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
+    pub async fn by_link_tokens(&self, tokens: &[String]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in tokens.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::LinkToken.is_in(chunk.iter().cloned()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn live_in_space(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::LatestVersion.is_not_null())
+            .filter(Column::DeletedAt.is_null())
+            .order_by_asc(Column::PathKey)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    /// Returns `(space_id, path_key)` for every entry occupying a path (live, removed, or proposed).
+    pub async fn occupied_path_keys_in_spaces(
+        &self,
+        tenant_id: Uuid,
+        space_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in super::unique_uuids(space_ids).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::SpaceId)
+                    .column(Column::PathKey)
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(Column::SpaceId.is_in(chunk.iter().copied()))
+                    .filter(Column::PathKey.is_not_null())
+                    .into_tuple::<(Uuid, String)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn by_path_keys(&self, space: &str, keys: &[String]) -> Result<Vec<Model>, DbErr> {
         if keys.is_empty() {
             return Ok(Vec::new());
@@ -119,6 +172,70 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .filter(Column::PathKey.is_in(keys))
             .all(self.connection)
             .await
+    }
+
+    /// Returns entries in `space_id` matching any of the given entry `numbers`.
+    pub async fn by_numbers_in_space(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        numbers: &[i64],
+    ) -> Result<Vec<Model>, DbErr> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::Number.is_in(numbers.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
+    /// Returns `(path_key, model)` pairs for historical paths occupied by prior versions in `space_id`.
+    pub async fn left_paths_in_space_for_keys(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        keys: &[String],
+    ) -> Result<Vec<(String, Model)>, DbErr> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = Entity::find()
+            .select_only()
+            .column(VersionColumn::PathKey)
+            .column(Column::Id)
+            .join(JoinType::InnerJoin, Relation::SpaceKnowledgeVersion.def())
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(VersionColumn::TenantId.eq(tenant_id))
+            .filter(VersionColumn::PathKey.is_in(keys))
+            .order_by_desc(VersionColumn::CreatedAt)
+            .order_by_desc(VersionColumn::Id)
+            .into_tuple::<(String, Uuid)>()
+            .all(self.connection)
+            .await?;
+        let mut seen = HashSet::new();
+        let mut chosen = Vec::new();
+        for (key, id) in rows {
+            if seen.insert(key.clone()) {
+                chosen.push((key, id));
+            }
+        }
+        let ids: Vec<Uuid> = chosen.iter().map(|(_, id)| *id).collect();
+        let entries: HashMap<Uuid, Model> = if ids.is_empty() {
+            HashMap::new()
+        } else {
+            self.by_ids(&ids)
+                .await?
+                .into_iter()
+                .map(|row| (row.id, row))
+                .collect()
+        };
+        Ok(chosen
+            .into_iter()
+            .filter_map(|(key, id)| Some((key, entries.get(&id)?.clone())))
+            .collect())
     }
 
     pub async fn rules(
@@ -296,6 +413,27 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .all(self.connection)
             .await?;
         Ok(())
+    }
+
+    /// Locks and returns the specified space entries in ascending ID order using `NO KEY UPDATE`.
+    pub async fn lock_space_ids(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        ids: &BTreeSet<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {

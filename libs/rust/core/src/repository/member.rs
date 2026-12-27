@@ -245,16 +245,30 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn end_agents_with_cause(
         &self,
         ids: &[Uuid],
-        cause: &str,
+        (cause, return_needs_ok): (&str, bool),
         actor: Option<String>,
         now: i64,
     ) -> Result<(), DbErr> {
-        Entity::update_many()
+        let actor = if return_needs_ok {
+            Expr::value(actor)
+        } else {
+            Expr::case(
+                Expr::col(Column::ReturnNeedsOk).eq(true),
+                Expr::col(Column::RemovedActorName),
+            )
+            .finally(Expr::value(actor))
+            .into()
+        };
+        let mut update = Entity::update_many()
             .col_expr(Column::State, Expr::value("removed"))
             .col_expr(Column::SessionStartDue, Expr::value(false))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .col_expr(Column::RemovedCause, Expr::value(cause))
-            .col_expr(Column::RemovedActorName, Expr::value(actor))
+            .col_expr(Column::RemovedActorName, actor)
+            .col_expr(
+                Column::ReturnNeedsOk,
+                Expr::col(Column::ReturnNeedsOk).or(Expr::value(return_needs_ok)),
+            )
             .col_expr(
                 Column::RemovedAt,
                 // A waiting rejoin keeps its admission date, so no leave date lists it as former.
@@ -267,9 +281,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(Column::AgentId.is_not_null())
-            .filter(Column::State.is_in(["active", "pending"]))
-            .exec(self.connection)
-            .await?;
+            .filter(Column::State.is_in(["active", "pending"]));
+        if return_needs_ok {
+            update = update.col_expr(Column::OwnRole, Expr::col(Column::Role));
+        }
+        update.exec(self.connection).await?;
         Ok(())
     }
 

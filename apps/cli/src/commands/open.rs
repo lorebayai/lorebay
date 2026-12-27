@@ -143,6 +143,9 @@ async fn knowledge_entry(space: &Space, path: &str, revision: Option<i64>) -> Re
     let Some(revision) = revision else {
         return Ok(entry);
     };
+    if let Some(notice) = entry.body["not_kept_notice"].as_str().map(str::to_owned) {
+        return Ok(entry.with_notice(&notice));
+    }
     if entry.body["removed"].is_object() {
         return Ok(entry);
     }

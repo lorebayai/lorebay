@@ -487,7 +487,7 @@ fn not_me_state(
             short_link: request_short_link(settings, &request.link_token),
         }));
         state.decision = Some(relay.id.to_string());
-        state.mode = Some(not_me_mode(&relay.operation).into());
+        state.mode = Some(not_me_mode(&request.kind, &relay.operation).into());
     }
     Ok(state)
 }
@@ -510,11 +510,13 @@ fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry 
     }
 }
 
-fn not_me_mode(operation: &str) -> &'static str {
-    if matches!(
-        operation,
-        "accept_task" | "return_task" | "decline_task" | "confirm_goal"
-    ) {
+fn not_me_mode(kind: &str, operation: &str) -> &'static str {
+    if kind == "goal_proposal"
+        || matches!(
+            operation,
+            "accept_task" | "return_task" | "decline_task" | "confirm_goal"
+        )
+    {
         "preview"
     } else {
         "hold"
@@ -612,6 +614,16 @@ pub async fn not_me_request(
         None if step == NotMeStep::Undo => latest_hold_relay(write, caller, &observed).await?,
         None => latest_relay_for_void(write, caller, &observed).await?,
     };
+    if observed.kind == "goal_proposal"
+        && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
+    {
+        return Box::pin(super::goals::not_me_goal_proposal(
+            write,
+            caller,
+            (&observed, &relay, step, input),
+        ))
+        .await;
+    }
     if observed.kind == "result" {
         return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
             .await;
@@ -918,6 +930,15 @@ pub(super) async fn prepare_preview_not_me(
     let (row, _) =
         lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
     let relay = locked_relay(write, caller, row.id, recorded).await?;
+    check_preview_not_me(write, caller, (row, relay), (step, quote, kind)).await
+}
+
+pub(super) async fn check_preview_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    (row, relay): (request::Model, relay::Model),
+    (step, quote, kind): (NotMeStep, Option<&str>, &str),
+) -> Result<PreviewedNotMe, PersonRequestError> {
     if step != NotMeStep::Void {
         let field = if step == NotMeStep::Hold {
             "hold"

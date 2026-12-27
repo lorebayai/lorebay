@@ -371,19 +371,9 @@ function Preferences({
                       </SelectList>
                     </SelectContent>
                   </Select>
-                </div>
-              }
-            />
-            <SettingsRow
-              empty
-              value={
-                <div className={styles.schedule}>
-                  <div>
-                    <span id={timeId}>
-                      {t("web.catchUp.notificationSettings.time")}
-                    </span>
-                    <p id={zoneId}>{digest.timeZone}</p>
-                  </div>
+                  <span id={timeId}>
+                    {t("web.catchUp.notificationSettings.time")}
+                  </span>
                   <Select
                     value={String(digest.time)}
                     disabled={disabled}
@@ -411,6 +401,7 @@ function Preferences({
                       </SelectList>
                     </SelectContent>
                   </Select>
+                  <p id={zoneId}>{digest.timeZone}</p>
                 </div>
               }
             />

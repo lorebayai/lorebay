@@ -44,7 +44,9 @@ use crate::domain::created_join_waiting;
 use crate::domain::live_database_now;
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
-use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
+use crate::domain::{
+    ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
+};
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::{AgentArrivalRepository, PersonRequestRepository, TaskRepository};
@@ -1486,11 +1488,20 @@ impl LibraryState {
     }
 
     /// Reads the server's preview in the supplied snapshot, including for operations it always allows.
+    /// A restore preview requires a live archived space in the caller's tenant.
     pub async fn preview_entitlements(
         &self,
         transaction: &DatabaseTransaction,
         ask: &WriteAsk<'_>,
     ) -> InterfaceResult<Preview> {
+        if ask.operation == WriteOperation::RestoreSpace {
+            let Some(caller) = ask.caller else {
+                return Ok(Preview::default());
+            };
+            if !live_archived_space(transaction, &caller.tenant_id, ask.space_id).await? {
+                return Ok(Preview::default());
+            }
+        }
         self.entitlements.preview(&transaction.into(), ask).await
     }
 
@@ -2120,7 +2131,7 @@ impl<'a> Write<'a> {
         };
         self.begin_operation(&sponsor, WriteOperation::CreateSpace, CallTarget::None)
             .await??;
-        self.allow_space_creation(&sponsor, visibility).await?;
+        self.allow_space_creation(caller, visibility).await?;
         self.caller = Some(caller.clone());
         Ok(())
     }
@@ -3406,6 +3417,7 @@ pub enum WriteOperation {
     AddRun,
     AddSpendReport,
     AnswerRequest,
+    ApproveGoal,
     ApprovePersonRequest,
     ApprovePersonalContextProposal,
     ApproveRequest,
@@ -3460,6 +3472,7 @@ pub enum WriteOperation {
     CreateTenant,
     CreateToken,
     DeclineAgent,
+    DeclineGoal,
     DeclinePersonalContextProposal,
     DeclineRequest,
     DeclineTask,
@@ -3469,8 +3482,8 @@ pub enum WriteOperation {
     DeleteComment,
     DeleteExpiredAccountLinks,
     DeleteExpiredAuthorizationCodes,
-    DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,
+    DeleteExpiredHandOffs,
     DeleteExpiredSignIns,
     DeleteKnowledgeEntry,
     DeletePersonalContext,
@@ -3506,6 +3519,7 @@ pub enum WriteOperation {
     NotYetGoal,
     OkAgent,
     PassPersonRequest,
+    ProposeGoal,
     ProposePersonalContext,
     PursueGoal,
     RecordRequestPickup,
@@ -3525,6 +3539,7 @@ pub enum WriteOperation {
     RestoreSpace,
     RestoreSpaceLayout,
     ReturnTask,
+    ReviewDateKnowledge,
     ReviewTask,
     RevisePersonRequest,
     RevisePlan,
@@ -3537,6 +3552,7 @@ pub enum WriteOperation {
     SetPersonalContext,
     StartTask,
     SubmitPersonRequest,
+    UpToDateKnowledge,
     VerifyTask,
     WithdrawPersonRequest,
     WithdrawRequest,

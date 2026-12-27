@@ -283,17 +283,6 @@
   margin-block-start: calc((1lh - 6px) / 2);
 }
 
-[data-phone]
-  .activityList
-  .activityRow:not([data-task-title])
-  > .activitySentence {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .activityList .activityRow[data-task-request] .activitySpace,
 [data-phone] .activityList .activityRow[data-task-title] .activitySpace {
   white-space: normal;
@@ -387,7 +376,27 @@
 }
 
 [data-phone] .activityRow {
+  block-size: auto;
+  padding-block: var(--space-xs);
   padding-inline: var(--space-2xs);
+}
+
+[data-phone] .activityRow .activitySentence {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+[data-phone] .activityRow .activityContext {
+  flex-wrap: wrap;
+}
+
+[data-phone] .activityRow .activitySpace {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 [data-phone] .activityRead {

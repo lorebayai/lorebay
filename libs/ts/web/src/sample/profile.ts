@@ -1,6 +1,7 @@
 import { routePath } from "../routes";
 import type {
   DeleteAccount,
+  DeletionRefusalOrg,
   EmailChange,
   ProfileAccount,
 } from "../views/account/accounts/profile/model";
@@ -40,6 +41,19 @@ export const onlyOwnerOf = [
     id: world.org.slug,
     name: world.org.name,
     membersHref: routePath("members", { namespace: world.org.slug }),
+  },
+];
+
+export const onlyOwnerOrgs: readonly DeletionRefusalOrg[] = [
+  {
+    id: world.org.id,
+    slug: world.org.slug,
+    name: world.org.name,
+  },
+  {
+    id: "org-demo-northwind",
+    slug: world.worstCase.org.slug,
+    name: world.worstCase.org.name,
   },
 ];
 

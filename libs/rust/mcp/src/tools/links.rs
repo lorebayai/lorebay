@@ -2,10 +2,10 @@ use lorebay_core::{
     Caller, FileAt, FileDetailBody, GoalError, GoalLink, KnowledgeEntry, KnowledgeError,
     KnowledgeTarget, LibraryState, LinkReadError, LinkedSpace, RequestLink, SpaceIdentity,
     SpaceNamespace, decode_task_id, file_link_value, get_goal, goal_link_error, goal_link_value,
-    knowledge_link_value, read_knowledge_entry, read_linked_file, read_namespace,
-    read_person_request, read_person_request_in_namespace, read_space, read_space_link, read_task,
-    request_link_value, resolve_knowledge_target_id, resolve_short_link, space_link_json,
-    space_link_value, task_link_value,
+    knowledge_link_value, knowledge_version_kept, read_knowledge_entry, read_linked_file,
+    read_namespace, read_person_request, read_person_request_in_namespace, read_space,
+    read_space_link, read_task, request_link_value, resolve_knowledge_target_id,
+    resolve_short_link, space_link_json, space_link_value, task_link_value,
 };
 use lorebay_http::SERVER_INTERNAL;
 use lorebay_types::{
@@ -346,16 +346,12 @@ async fn resolve_knowledge(
 ) -> Result<Value, ToolError> {
     let full = parts.join("/");
     let entry = resolve_knowledge_entry(state, caller, space_ref.slug, parts, &full).await?;
-    if let Some(requested) = revision
-        && entry.version.is_none_or(|latest| requested > latest)
-    {
-        return Err(ToolError::link_not_found());
-    }
+    let kept = revision.is_none_or(|requested| knowledge_version_kept(&entry, requested));
     knowledge_link_value(
         &state.settings().web_base,
         space_ref.namespace,
         &entry,
-        revision,
+        (revision, kept),
         entry.short_link.as_deref(),
     )
     .map_err(ToolError::from)

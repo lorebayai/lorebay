@@ -1,0 +1,14 @@
+{
+  "focused": {
+    "tryAgain": "Try again",
+    "unsent": "{hasLabel, select, yes {{label}: } other {}}“<bdi>{text}</bdi>”",
+    "back": "Back",
+    "backToSpace": "Back to {name}",
+    "close": "Close",
+    "request": "Request",
+    "requestWithId": "Request {id}",
+    "unsentAnswer": "Unsent answer",
+    "unsentReason": "Unsent reason",
+    "declineOutcome": "{verb, select, Dismissed {Dismissed} other {Declined}} · {reason}"
+  }
+}

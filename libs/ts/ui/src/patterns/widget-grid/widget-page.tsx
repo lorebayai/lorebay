@@ -76,6 +76,7 @@ export type WidgetPageProps = {
   name: (kind: string) => string;
   renderWidget: (item: PageWidget, editing: boolean) => ReactNode;
   onEdit?: () => void;
+  editTrigger?: RefObject<HTMLButtonElement | null>;
   edit?: WidgetPageEdit;
   phone?: boolean;
   variant: "configurable" | "reorder-only";
@@ -273,6 +274,7 @@ export function WidgetPage({
   name,
   renderWidget,
   onEdit,
+  editTrigger,
   edit,
   phone,
   variant,
@@ -307,12 +309,16 @@ export function WidgetPage({
   useEffect(() => {
     if (saving.current && !isEditing) {
       saving.current = false;
-      returnFocus();
+      requestAnimationFrame(() =>
+        (editTrigger?.current ?? trigger.current)?.focus({
+          preventScroll: true,
+        }),
+      );
     }
-  }, [isEditing]);
+  }, [isEditing, editTrigger]);
   function returnFocus() {
     requestAnimationFrame(() =>
-      trigger.current?.focus({ preventScroll: true }),
+      (editTrigger?.current ?? trigger.current)?.focus({ preventScroll: true }),
     );
   }
   return (

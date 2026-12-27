@@ -1,0 +1,23 @@
+{
+  "overview": {
+    "recordGoal": "Goal",
+    "recordTask": "Task",
+    "recordKnowledge": "Knowledge",
+    "recordRequest": "Request",
+    "recordSpace": "Space",
+    "recordPerson": "Person",
+    "recordAgent": "Agent",
+    "returnedReason": "{code, select, incomplete {Incomplete} needs_evidence {Needs evidence} has_errors {Has errors} duplicate {Duplicate} not_needed {Not needed} wrong_approach {Wrong approach} failed_by_rule {Failed by rule} failed_by_agent {Failed by agent} other {Other reason}} · {count, number}",
+    "readOnly": "This space is read-only.",
+    "backToOverview": "Back to Overview"
+  },
+  "layout": {
+    "layoutChanged": "Somebody else changed the layout."
+  },
+  "task": {
+    "loadDecisionReviewFailed": "{brand} couldn’t load the decision’s review. Try again."
+  },
+  "home": {
+    "loadFailed": "Home couldn’t load."
+  }
+}

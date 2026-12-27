@@ -246,6 +246,18 @@ export const NoSpace: Story = {
     homeEmpty: <SlotPlaceholder name="homeEmpty" layout="block" />,
   },
 };
+export const NoSpaceAlone: Story = {
+  ...story("empty", "A personal namespace with no space and nothing else"),
+  tags: ["rtl"],
+};
+export const NoSpaceAlonePhone: Story = {
+  ...story(
+    "empty",
+    "A personal namespace with no space and nothing else",
+    true,
+  ),
+  tags: ["rtl"],
+};
 export const NoSpacePhone: Story = {
   ...story("empty", "A personal namespace with no space", true),
   name: "A personal namespace with no space on a phone",

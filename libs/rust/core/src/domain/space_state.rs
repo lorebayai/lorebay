@@ -334,7 +334,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DeleteAccount
         | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
-        | DeleteExpiredConsentHandOffs
+        | DeleteExpiredHandOffs
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
         | DeleteReadyExports
@@ -381,6 +381,9 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ApproveGoal
+        | DeclineGoal
+        | ProposeGoal
         | ConfirmGoal
         | NotYetGoal
         | AddFinding
@@ -449,12 +452,14 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | RemoveAgent
         | RemoveMember
         | ReturnTask
+        | ReviewDateKnowledge
         | ReviewTask
         | RevisePersonRequest
         | RollBackKnowledgeEntry
         | RotateJoinCode
         | RuleKnowledge
         | StartTask
+        | UpToDateKnowledge
         | VerifyTask
         | WithdrawPersonRequest
         | WithdrawRequest => ArchiveRule::Refuse,
@@ -511,7 +516,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DeleteAccount
         | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
-        | DeleteExpiredConsentHandOffs
+        | DeleteExpiredHandOffs
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
         | DeleteReadyExports
@@ -563,6 +568,9 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ApproveGoal
+        | DeclineGoal
+        | ProposeGoal
         | ConfirmGoal
         | NotYetGoal
         | AddFinding
@@ -628,12 +636,14 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DismissSetupCard
         | RestoreSpace
         | ReturnTask
+        | ReviewDateKnowledge
         | ReviewTask
         | RevisePersonRequest
         | RollBackKnowledgeEntry
         | RotateJoinCode
         | RuleKnowledge
         | StartTask
+        | UpToDateKnowledge
         | VerifyTask
         | WithdrawPersonRequest
         | WithdrawRequest => HoldRule::Refuse,

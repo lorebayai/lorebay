@@ -26,7 +26,11 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { leaveBackStep, useBackStep } from "../../../../shell/back-step";
+import {
+  clearBackTarget,
+  leaveBackStep,
+  useBackStep,
+} from "../../../../shell/back-step";
 import { HoldMove, RegisterLeaveGuard } from "../../../../shell/hold-move";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
@@ -830,8 +834,11 @@ export function PersonalContextPanel({
           description={t("web.library.confirm.discardDescription")}
           cancelLabel={t("web.library.personalContext.cancel")}
           confirmLabel={t("web.library.confirm.discardVerb")}
-          onOpenChange={(open) => {
-            if (!open) setPendingLeave(undefined);
+          onOpenChange={(open, details) => {
+            if (!open) {
+              if (details.reason !== "action") clearBackTarget();
+              setPendingLeave(undefined);
+            }
           }}
           onConfirm={() => {
             const leave = pendingLeave;
@@ -840,11 +847,11 @@ export function PersonalContextPanel({
             leaveGuardReleaseRef.current = undefined;
             skipUnloadRef.current = true;
             setDraftDirty(false);
-            void leaveBackStep().then(() => {
+            void leaveBackStep(leave.kind === "back").then((jumped) => {
               end();
               onClose();
               if (leave.kind === "navigate") leave.proceed();
-              else window.history.back();
+              else if (!jumped) window.history.back();
             });
           }}
         />

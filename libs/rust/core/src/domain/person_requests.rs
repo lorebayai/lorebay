@@ -354,6 +354,27 @@ async fn add_kind_details(
     request: &mut PersonRequest,
 ) -> Result<(), PersonRequestError> {
     let details = &mut *request.details;
+    if details.kind == "proposal"
+        && details
+            .target
+            .as_ref()
+            .is_some_and(|target| target.kind == "goal")
+    {
+        return Box::pin(super::goals::goal_proposal_detail(
+            (handle, state, caller),
+            details,
+        ))
+        .await;
+    }
+    add_approval_details((handle, state), caller, request).await
+}
+
+async fn add_approval_details(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    request: &mut PersonRequest,
+) -> Result<(), PersonRequestError> {
+    let details = &mut *request.details;
     let Some(RequestWords::Approval(words)) = details.words.as_mut() else {
         return Ok(());
     };

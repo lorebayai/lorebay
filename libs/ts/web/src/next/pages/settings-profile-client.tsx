@@ -21,6 +21,7 @@ import {
   mergeEmailChange,
   toEmailChange,
   type DeleteAccount,
+  type DeletionRefusalOrg,
   type DownloadRefusal,
   type EmailChange,
   type ProfileAccount,
@@ -193,6 +194,7 @@ export function SettingsProfileClient({
   exportHref,
   initialDeletion,
   initialDeletionRefusal,
+  initialDeletionRefusalOrgs,
 }: {
   viewerId: string;
   title: string;
@@ -206,6 +208,7 @@ export function SettingsProfileClient({
   exportHref?: string;
   initialDeletion?: DeleteAccount;
   initialDeletionRefusal?: string;
+  initialDeletionRefusalOrgs?: readonly DeletionRefusalOrg[];
 }) {
   const t = useTranslations();
   const scope = useLocaleScope();
@@ -642,6 +645,7 @@ export function SettingsProfileClient({
             downloadRefusal={downloadRefusal}
             deletion={initialDeletion}
             deletionRefusal={initialDeletionRefusal}
+            deletionRefusalOrgs={initialDeletionRefusalOrgs}
             deleteError={deleteError}
             deleting={deleting}
             onDelete={guardChange((deletion: DeleteAccount, typed: string) => {

@@ -1921,7 +1921,10 @@ async fn refuse_before_settle(
         );
     }
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
-    if matches!(row.kind.as_str(), "achievement" | "knowledge" | "result") {
+    if matches!(
+        row.kind.as_str(),
+        "achievement" | "goal_proposal" | "knowledge" | "result"
+    ) {
         caller.person()?;
         if row.status == "pending" {
             validate_decider(write, caller, row, operation).await?;
@@ -2098,6 +2101,7 @@ fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonReq
 fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message> {
     let request = named_request(row, "this-start");
     Some(match row.kind.as_str() {
+        "goal_proposal" => message!(messages, "core-validation-failed-kind-goal-proposal"),
         "achievement" => message!(
             messages,
             "core-validation-failed-kind-achievement",
@@ -2131,6 +2135,10 @@ fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message>
 /// Which tools of an agent decide this request.
 fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
     agent_only(match row.kind.as_str() {
+        "goal_proposal" => {
+            "Use approve_goal or decline_goal with the proposal version to decide a goal proposal."
+                .to_owned()
+        }
         "achievement" => {
             "Use confirm_goal or not_yet_goal to decide an Achievement request.".to_owned()
         }
@@ -2283,7 +2291,7 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
 
 pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
     own_words(row).unwrap_or_else(|| match row.resolution_decision.as_deref() {
-        Some("approve_request" | "ok_agent") => "Approved".into(),
+        Some("approve_goal" | "approve_request" | "ok_agent") => "Approved".into(),
         Some("accept_task") => "Accepted".into(),
         Some("confirm_goal") => "Confirmed".into(),
         Some("not_yet_goal") => "Not yet".into(),
@@ -3054,6 +3062,10 @@ pub(super) fn event_parts(
             .map(|map| {
                 map.iter()
                     .map(|(key, value)| (key.clone(), value.clone()))
+                    .chain(
+                        row.goal_id
+                            .map(|id| ("goal_id".into(), serde_json::json!(id))),
+                    )
                     .collect()
             })
             .unwrap_or_default(),

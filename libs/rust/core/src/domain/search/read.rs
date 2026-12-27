@@ -742,7 +742,10 @@ impl<'a> Search<'a> {
                 Some(RequestWords::Question(words)) => words.question,
                 Some(RequestWords::Approval(words)) => words.action,
                 Some(RequestWords::Result(words)) => words.headline,
-                Some(RequestWords::Proposal(words)) => words.note.unwrap_or_default(),
+                Some(RequestWords::Proposal(words)) => words
+                    .note
+                    .or_else(|| details.target.as_ref().map(|target| target.title.clone()))
+                    .unwrap_or_default(),
                 None => String::new(),
             };
             records.push(Record {

@@ -205,7 +205,7 @@ async function readTaskPage(
               return {
                 detail:
                   error.detail ??
-                  t("web.tasks.taskPage.loadDecisionReviewFailed", {
+                  t("web.pageServer.task.loadDecisionReviewFailed", {
                     brand: t("brand"),
                   }),
               };
@@ -392,7 +392,7 @@ export default withAreas(
     "ui.diffView",
     "ui.files",
     "knowledge",
-    "web.requestPages",
+    "web.focusedRequest",
     "web.requestReview",
     "requests",
     "web.spaces",

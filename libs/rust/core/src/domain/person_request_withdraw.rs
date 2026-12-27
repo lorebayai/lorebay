@@ -262,7 +262,7 @@ async fn end_withdrawn_joins(
     }
     let millis = now.timestamp_millis();
     members
-        .end_agents_with_cause(&pending, JOIN_WITHDRAWN_CAUSE, None, millis)
+        .end_agents_with_cause(&pending, (JOIN_WITHDRAWN_CAUSE, false), None, millis)
         .await?;
     close_sibling_join_requests(write, (tenant, actor, None), request_id, &pending, now).await
 }
@@ -404,7 +404,9 @@ async fn finish_person_request_withdrawal(
 
 fn check_withdrawable(parent: &request::Model) -> Result<(), PersonRequestError> {
     let detail = match parent.kind.as_str() {
-        "achievement" => message!(messages, "core-validation-failed-withdraw-achievement"),
+        "achievement" | "goal_proposal" => {
+            message!(messages, "core-validation-failed-withdraw-achievement")
+        }
         "result" => message!(messages, "core-validation-failed-withdraw-result"),
         _ => return Ok(()),
     };
@@ -820,7 +822,7 @@ async fn withdraw_join_approvals_on_withdraw(
                 .build();
             if held {
                 members
-                    .end_agents_with_cause(&[member.id], JOIN_WITHDRAWN_CAUSE, None, now)
+                    .end_agents_with_cause(&[member.id], (JOIN_WITHDRAWN_CAUSE, false), None, now)
                     .await?;
             } else {
                 members.end_agents(&[member.id], now).await?;

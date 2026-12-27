@@ -6,12 +6,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::{FutureExt, future::BoxFuture, stream};
 use lorebay_auth::{
     AgentCaller, AuthState, JoinSpaceInput, NamedAgentError, OrgPersonChange, VerifiedCaller,
+    delete_account,
 };
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::StorageOrigin;
 use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, PageSizes, TargetNamespace};
 use lorebay_storage::Settings as StorageSettings;
-use lorebay_types::Parts;
+use lorebay_types::{Clock, Parts};
 use std::future::pending;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -29,7 +30,7 @@ use lorebay_core::{
     NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
     PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
     RouteAsk, SpaceAccessError, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
-    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
+    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
     approve_request_in_namespace, ask_request, create_knowledge_entry, create_space_as_owner,
     get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
     remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
@@ -47,14 +48,14 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED,
-    aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json, auth_request,
-    auth_request_with_headers, authorize_registered_client, change_space_member_role, cli_sign_in,
-    create_browser_session, hold_row, join_agent_setup, messages, past_org_id,
+    agent_sign_in, aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json,
+    auth_request, auth_request_with_headers, authorize_registered_client, change_space_member_role,
+    cli_sign_in, create_browser_session, hold_row, join_agent_setup, messages, past_org_id,
     read_sign_in_request, register_and_authorize, register_and_authorize_with, resolve_agent,
-    response_json, token, token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events,
-    with_database,
+    response_json, token, token_sid, until, verify_token, wait_for_database_lock_waiters,
+    wait_for_events, with_database,
 };
-use super::tokens::{exchange_code_response, token_caller};
+use super::tokens::{exchange_code_response, run_cleanup, token_caller};
 
 #[tokio::test]
 async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()> {
@@ -1317,6 +1318,32 @@ pub(super) async fn seed_joined_agent(
 }
 
 #[tokio::test]
+async fn create_space_returns_agent_entitlement_refusal() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let (_, tool) = agent_sign_in(&auth, token(&alice)?, "Helper").await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("agent")?;
+        let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit::CreateSpace))?;
+        let refused = lorebay_auth::create_space_for_agent(
+            &limited,
+            &agent,
+            NewSpace::new("New space".into(), None)?,
+            None,
+        )
+        .await
+        .unwrap_err();
+        let problem = Problem::from(refused);
+        assert_eq!(problem.code.code, "test.join_limit");
+        assert_eq!(problem.detail, "Ask your person about the space limit.");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn create_space_locks_tenant_before_sponsor_link() -> Result<()> {
     with_database(async |db| {
         let Some(observer) = &db.observer else {
@@ -1707,7 +1734,8 @@ async fn create_space_as_named_answers_departure_notice_after_refusing_other_cas
         assert!(refused.is_err());
         let (_, _, notice) = create_named(&auth, &unnamed, input, None).await?;
         let notice = notice.context("create notice")?;
-        assert!(notice.contains("disconnected Helper"), "{notice}");
+        assert!(notice.contains("Helper was removed from"), "{notice}");
+        assert!(notice.ends_with("can let it back in."), "{notice}");
         let after = start(&auth, token(&tool)?, "").await?;
         assert!(after.get("notice").is_none());
         Ok(())
@@ -4009,6 +4037,38 @@ async fn assert_departure_on_plugin_reads(
 }
 
 #[tokio::test]
+async fn person_join_returns_same_policy_refusal_for_open_private_and_unknown_spaces() -> Result<()>
+{
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "eve"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let open = team_prompt(&auth, &alice).await?.space.id;
+        let private =
+            NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let private = create_space_as_owner(&auth.library, &owner, private)
+            .await?
+            .id;
+        let eve = cli_sign_in(&auth, "eve").await?;
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::PersonJoin))?;
+        for space in [open, private, Uuid::now_v7().to_string()] {
+            let refused = join_body(
+                &limited,
+                token(&eve)?,
+                &space,
+                json!({}),
+                StatusCode::PAYMENT_REQUIRED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "test.join_limit");
+            assert_eq!(refused["detail"], "This Host limits joining.");
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn agent_join_refuses_nonmember_sponsor_in_private_space_before_host_check() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
@@ -5380,7 +5440,11 @@ impl CallerPolicy for JoinLimit {
                     );
                     join
                 }
-                Self::LockedRole(_) | Self::Members => false,
+                Self::PersonJoin => {
+                    !call.caller.is_agent()
+                        && call.operation == CallOperation::Write(WriteOperation::JoinSpace)
+                }
+                Self::CreateSpace | Self::LockedRole(_) | Self::Members => false,
                 Self::Observe(calls) => {
                     if join {
                         calls.fetch_add(1, Ordering::SeqCst);
@@ -5396,10 +5460,12 @@ impl CallerPolicy for JoinLimit {
 #[derive(Debug)]
 pub(super) enum JoinLimit {
     Admissions,
+    CreateSpace,
     Join,
     LockedRole(Uuid),
     Members,
     Observe(Arc<AtomicUsize>),
+    PersonJoin,
 }
 
 fn join_limit_answer(refuse: bool) -> Allowance {
@@ -5423,6 +5489,15 @@ impl lorebay_core::Entitlements for JoinLimit {
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if matches!(self, Self::CreateSpace) && ask.caller.is_some_and(Caller::is_agent) {
+                return Ok(Allowance::Refused(
+                    lorebay_core::Refusal::builder()
+                        .kind(lorebay_core::RefusalKind::Limit)
+                        .code("test.join_limit")
+                        .sentence("Ask your person about the space limit.")
+                        .build(),
+                ));
+            }
             if let Self::LockedRole(person) = self {
                 let hash = Func::cust(Alias::new("hashtextextended"))
                     .args([Expr::val(person.to_string()), Expr::val(0_i64)]);
@@ -5438,7 +5513,8 @@ impl lorebay_core::Entitlements for JoinLimit {
                 })));
             }
             Ok(join_limit_answer(
-                matches!(self, Self::Join) && ask.operation == WriteOperation::JoinSpace
+                matches!(self, Self::CreateSpace)
+                    || matches!(self, Self::Join) && ask.operation == WriteOperation::JoinSpace
                     || matches!(self, Self::Members) && ask.operation == WriteOperation::AddMember,
             ))
         })
@@ -5454,10 +5530,10 @@ impl lorebay_core::Entitlements for JoinLimit {
     }
 
     fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
-        let operations: &[WriteOperation] = if matches!(self, Self::Members) {
-            &[WriteOperation::AddMember]
-        } else {
-            &[WriteOperation::JoinSpace, WriteOperation::ChangePerson]
+        let operations: &[WriteOperation] = match self {
+            Self::CreateSpace => &[WriteOperation::CreateSpace],
+            Self::Members => &[WriteOperation::AddMember],
+            _ => &[WriteOperation::JoinSpace, WriteOperation::ChangePerson],
         };
         lorebay_core::EntitlementsCapabilities::builder()
             .limits_shown(false)
@@ -7482,7 +7558,7 @@ async fn count_tenant_table_rows(
 }
 
 #[tokio::test]
-async fn delete_space_purges_consent_hand_off_and_delivery() -> Result<()> {
+async fn delete_space_purges_hand_off_and_delivery() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
@@ -7496,14 +7572,14 @@ async fn delete_space_purges_consent_hand_off_and_delivery() -> Result<()> {
         let sign_in = connection(&auth, token(&person)?, "Team tool").await?;
         join_agent_id(&auth, &prompt, &sign_in, "Alpha").await?;
         pending_hand_off(&auth, &browser, &sign_in, &prompt, "Beta").await?;
-        for table in ["consent_hand_off", "space_agent_delivery"] {
+        for table in ["hand_off", "space_agent_delivery"] {
             assert!(count_tenant_table_rows(&db.database, table, org).await? > 0);
         }
 
         lorebay_core::archive_space(&auth.library, &owner, "team", true).await?;
         lorebay_core::delete_space(&auth.library, &owner, "team", true, Some("Team")).await?;
         purge_deleted_spaces(&harness, db).await?;
-        for table in ["consent_hand_off", "space_agent_delivery", "space"] {
+        for table in ["hand_off", "space_agent_delivery", "space"] {
             assert_eq!(
                 count_tenant_table_rows(&db.database, table, org).await?,
                 0,
@@ -9467,7 +9543,7 @@ async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
         let NamedAgentError::Departure { sentence, source } = err else {
             anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
         };
-        assert!(sentence.contains("disconnected Comet"), "{sentence}");
+        assert!(sentence.contains("Comet was removed from"), "{sentence}");
         assert!(matches!(
             *source,
             NamedAgentError::Validation {
@@ -9551,7 +9627,7 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
         let NamedAgentError::Departure { sentence, source } = err else {
             anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
         };
-        assert!(sentence.contains("disconnected Alpha"), "{sentence}");
+        assert!(sentence.contains("Alpha was removed from"), "{sentence}");
         assert!(matches!(
             *source,
             NamedAgentError::Validation {
@@ -9564,6 +9640,138 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
             "Alpha"
         );
         Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn expired_hand_offs_are_removed() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&browser)?;
+        let prompt = team_prompt(&auth, &browser).await?;
+        let tool = connection(&auth, bearer, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let mut links = Vec::new();
+        for name in ["Taken", "Untaken", "Fresh"] {
+            if name == "Fresh" {
+                let expired = harness.clock.now() + auth.settings.step + Duration::from_secs(1);
+                harness.clock.set(expired);
+            }
+            let (link, request) = pending_hand_off(&auth, &browser, &tool, &prompt, name).await?;
+            links.push(format!("/namespaces/org-a/links/{link}"));
+            if name == "Taken" {
+                auth_json(
+                    &auth,
+                    (Method::POST, "/namespaces/org-a/sign-ins"),
+                    json!({"request":request,"decision":"cancel"}),
+                    Some(bearer),
+                    StatusCode::OK,
+                )
+                .await?;
+            }
+        }
+        let personal = harness.personal_tenant("alice").await?;
+        let account = harness.account_id_from_records(&personal.id)?;
+        harness.take_records();
+        assert_eq!(run_cleanup(&auth).await?.hand_offs, 2);
+        let operation = WriteOperation::DeleteExpiredHandOffs;
+        let mut records = harness.take_records();
+        records.retain(|batch| batch.iter().any(|row| row.operation == operation));
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].len(), 2);
+        for record in &records[0] {
+            assert_eq!(record.operation, WriteOperation::DeleteExpiredHandOffs);
+            assert_eq!(record.scope, WriteScope::Account(account.to_string()));
+            assert_eq!(
+                record.refs[0].record.as_ref().context("hand-off ref")?.kind,
+                "hand_off"
+            );
+        }
+        for (index, link) in links.iter().enumerate() {
+            let status = if index == 2 {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            let query = (Method::GET, link.as_str());
+            let read = auth_json(&auth, query, Value::Null, Some(bearer), status).await?;
+            if index == 2 {
+                assert_eq!(read["kind"], "consent_hand_off");
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn expired_hand_off_of_deleted_account_is_removed() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &browser).await?;
+        let tool = connection(&auth, token(&browser)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        pending_hand_off(&auth, &browser, &tool, &prompt, "Beta").await?;
+        harness
+            .clock
+            .set(harness.clock.now() + auth.settings.step + Duration::from_secs(1));
+        // Account erasure removes hand-offs, so only a setup write can leave this orphan.
+        let tx = auth.database.begin_write().await?;
+        tx.execute(
+            Query::update()
+                .table(Alias::new("hand_off"))
+                .value(Alias::new("account_id"), Uuid::now_v7()),
+        )
+        .await?;
+        auth.database.commit_write(tx).await?;
+        harness.take_records();
+        assert_eq!(run_cleanup(&auth).await?.hand_offs, 1);
+        let operation = WriteOperation::DeleteExpiredHandOffs;
+        let mut records = harness.take_records();
+        records.retain(|batch| batch.iter().any(|row| row.operation == operation));
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].len(), 1);
+        let record = &records[0][0];
+        assert_eq!(record.operation, WriteOperation::DeleteExpiredHandOffs);
+        assert_eq!(record.scope, WriteScope::Server);
+        assert_eq!(
+            record.refs[0].record.as_ref().context("hand-off ref")?.kind,
+            "hand_off"
+        );
+        assert_eq!(run_cleanup(&auth).await?.hand_offs, 0);
+        assert!(harness.take_records().is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn account_deletion_removes_hand_offs() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &browser).await?;
+        let tool = connection(&auth, token(&browser)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        pending_hand_off(&auth, &browser, &tool, &prompt, "Beta").await?;
+        let personal = Uuid::parse_str(&harness.personal_tenant("alice").await?.id)?;
+        let account = harness.account_id_from_records(&personal.to_string())?;
+        let session = Uuid::parse_str(browser["session"]["id"].as_str().context("session")?)?;
+        delete_account(&auth, account).await?;
+        let runner = harness.start_job(db).await?;
+        let result = until(Duration::from_secs(60), || async {
+            let rows = harness
+                .count_account_rows(account, session, personal, ("issuer", "subject"))
+                .await?;
+            Ok((rows == 0).then_some(()))
+        })
+        .await
+        .context("account erasure left owned rows");
+        runner.stop().await;
+        result
     })
     .await
 }

@@ -42,15 +42,15 @@ slugs use the shared reserved list. A namespace keeps the slugs it has had, up t
 `HostMigrations::of::<M>()` on `ServerBuilder::migrations`, or call
 `lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
 
-A host that limits Private spaces enables Entitlements for `CreateSpace` and
-`ChangeSpace` and matches `WriteSubject::SpaceVisibility`. Creates carry the
-resolved org visibility. Edits carry the supplied visibility. Personal writes
-and edits without visibility omit the subject. For `CreateSpace`, take
-`lock_tenant_for_person_change` (`FOR NO KEY UPDATE`) before counting. For
-`ChangeSpace` with visibility, Core already holds `lock_tenant_for_space_state`
-(`FOR UPDATE`) when it asks. Call `count_private_spaces` on that transaction.
-The count includes archived Private spaces. Check the target's current
-visibility before charging for a transition to Private.
+A person's `JoinSpace` preflight and write ask `CallerPolicy` with the requested target before resolving the space.
+Direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.
+Core asks `Entitlements::preview` about `RestoreSpace` only for a live archived space in the caller's organization.
+
+A Host limiting Private spaces enables Entitlements for `CreateSpace` and `ChangeSpace` and matches `WriteSubject::SpaceVisibility`.
+Creates carry the resolved org visibility. Edits carry the supplied visibility. Personal writes and edits without visibility omit the subject.
+For `CreateSpace`, take `lock_tenant_for_person_change` (`FOR NO KEY UPDATE`) before counting.
+For `ChangeSpace` with visibility, Core holds `lock_tenant_for_space_state` (`FOR UPDATE`) when it asks.
+Call `count_private_spaces` on that transaction. It counts archived Private spaces too. Check the target's current visibility before charging for a transition to Private.
 
 `run_write` forwards ordered records. Handed transactions call `finish_write`
 with records and reservation, or empty records and `None` without Core changes.
@@ -86,11 +86,11 @@ historical names. Server registers Personal context purge.
 
 Core exports `VENDORS` and `derive_vendor_mark` for vendor marks; `Caller`
 carries an `AgentIdentity` stable across connections. An agent's space role is
-capped by its sponsor's current role. Names and attribution need no Auth tables;
-pending joins retain approvals. Owners and Admins decide pending joins; the
-assigned lead keeps waits and notices. Host approvals are independent; each
-person gives at most one OK. `approve_host_request` OKs a held join as the
-server; `withdraw_host_request` ends it. `ServerWords` replaces or suppresses
+capped by its sponsor's current role. Names and attribution need no Auth tables.
+Owners and Admins decide pending joins, including returns after removal. The
+assigned lead keeps waits and notices. Host approvals are independent, and
+each person gives at most one OK. `approve_host_request` OKs a held join as the
+server. `withdraw_host_request` ends it. `ServerWords` replaces or suppresses
 six Host instruction places. `create_space_for_agent` makes the sponsor Owner
 and admits the named agent. `remove_agent_for_sponsor`, for another sponsor's
 agent, requires `manage_agents`; apply `end_sponsored_agent_work` in its

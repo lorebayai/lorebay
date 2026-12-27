@@ -294,8 +294,18 @@ export function requestWaits(
   );
 }
 
-export function requestWords(t: Translate, request: Request, viewed = 0) {
-  if (request.fold || request.person || request.ownAgentApproval)
+export function requestWords(
+  t: Translate,
+  request: Request,
+  viewed = 0,
+  phone = false,
+) {
+  if (
+    request.fold ||
+    request.person ||
+    request.ownAgentApproval ||
+    (phone && request.changes)
+  )
     return request.question;
   if (request.changes)
     return t("web.catchUp.inbox.changesViewed", {
