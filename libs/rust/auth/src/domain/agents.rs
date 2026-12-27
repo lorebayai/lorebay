@@ -35,7 +35,7 @@ use super::agent_names::check_new_agent_name;
 use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::personal_context::is_personal_tool;
-use super::plugin_offer::{awaits_plugin, holds_second_organization};
+use super::plugin_offer::awaits_plugin;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
@@ -524,8 +524,6 @@ struct AgentFacts {
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
     links: Vec<agent_sign_in_agent::Model>,
     spaces: HashMap<Uuid, AgentTaskSpace>,
-    /// The reader's sign-ins in every organization, read only while one here awaits the plugin.
-    reader_sign_ins: Vec<agent_sign_in::Model>,
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -561,26 +559,12 @@ async fn facts_for_connections(
         .by_ids_by_name(tenant, &agent_ids)
         .await?;
     let spaces = run_spaces(transaction, (tenant, reader, sees_open), &connections).await?;
-    let reader_awaits_plugin = connections
-        .iter()
-        .find(|(row, _)| row.sponsor_person_id == reader && awaits_plugin(row));
-    let reader_sign_ins = match reader_awaits_plugin {
-        Some((row, _)) => {
-            AgentSignInRepository::builder()
-                .connection(transaction)
-                .build()
-                .for_account(row.account_id)
-                .await?
-        }
-        None => Vec::new(),
-    };
     Ok(AgentFacts {
         reader,
         agents,
         connections,
         links,
         spaces,
-        reader_sign_ins,
     })
 }
 
@@ -1923,7 +1907,6 @@ struct AgentFactsIndex<'a> {
     links_by_agent: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     links_by_connection: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     spaces: &'a HashMap<Uuid, AgentTaskSpace>,
-    reader_sign_ins: &'a [agent_sign_in::Model],
 }
 
 impl<'a> AgentFactsIndex<'a> {
@@ -1956,7 +1939,6 @@ impl<'a> AgentFactsIndex<'a> {
             .links_by_agent(links_by_agent)
             .links_by_connection(links_by_connection)
             .spaces(&facts.spaces)
-            .reader_sign_ins(facts.reader_sign_ins.as_slice())
             .build()
     }
 
@@ -2464,9 +2446,6 @@ fn project_connection(
             && awaits_plugin(row))
         .then(|| sign_in_tool(row))
         .flatten()
-        .filter(|tool| {
-            !holds_second_organization(index.reader_sign_ins, row.tenant_id, tool, time.now)
-        })
         .map(|tool| lorebay_core::plugin_request(tool, time.source_ref)),
     })
 }

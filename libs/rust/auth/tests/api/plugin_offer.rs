@@ -60,7 +60,7 @@ async fn join_space_suggests_no_plugin_when_claude_code_was_connected_before() -
 }
 
 #[tokio::test]
-async fn join_space_suggests_no_plugin_beside_second_organization() -> Result<()> {
+async fn join_space_suggests_plugin_on_first_connection_beside_second_organization() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let (first, other) = (past_org_id(1), past_org_id(2));
@@ -72,11 +72,30 @@ async fn join_space_suggests_no_plugin_beside_second_organization() -> Result<()
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = claude_code(&auth, &alice).await?;
         harness.clock.set(auth.clock.now() + Duration::from_secs(1));
-        claude_code(&elsewhere, &cli_sign_in(&elsewhere, "alice").await?).await?;
+        let other_alice = cli_sign_in(&elsewhere, "alice").await?;
+        let second = claude_code(&elsewhere, &other_alice).await?;
 
+        for (org, state, person, connection) in [
+            ("org-a", &auth, &alice, &tool),
+            ("org-b", &elsewhere, &other_alice, &second),
+        ] {
+            assert!(join_prompt_suggests(state, person, org, "claude-code").await?);
+            let path = format!("/namespaces/{org}/sign-ins/{}", token_sid(connection)?);
+            let sign_in = auth_json(
+                state,
+                (Method::GET, &path),
+                Value::Null,
+                Some(token(person)?),
+                StatusCode::OK,
+            )
+            .await?;
+            assert!(sign_in["plugin_request"].is_string(), "{sign_in}");
+        }
         let joined = join_team(&auth, &tool, &prompt).await?;
-
-        assert_eq!(joined.get("plugin_suggestion"), None);
+        assert!(joined["plugin_suggestion"].is_object(), "{joined}");
+        let later = token_caller(&elsewhere, token(&second)?, "org-b").await?;
+        let due = lorebay_auth::plugin_suggestion_due(&elsewhere, &later).await?;
+        assert!(due.is_none());
         Ok(())
     })
     .await
@@ -264,8 +283,8 @@ async fn plugin_request_is_withdrawn_once_plugin_asks_to_renew_claims() -> Resul
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = claude_code(&auth, &alice).await?;
         join_team(&auth, &tool, &prompt).await?;
-        assert!(join_prompt_suggests(&auth, &alice, "claude-code").await?);
-        assert!(!join_prompt_suggests(&auth, &alice, "codex").await?);
+        assert!(join_prompt_suggests(&auth, &alice, "org-a", "claude-code").await?);
+        assert!(!join_prompt_suggests(&auth, &alice, "org-a", "codex").await?);
 
         auth_json(
             &auth,
@@ -281,7 +300,7 @@ async fn plugin_request_is_withdrawn_once_plugin_asks_to_renew_claims() -> Resul
 
         let sign_in = connection_history(&auth, &alice, token_sid(&tool)?).await?;
         assert_eq!(sign_in.get("plugin_request"), None);
-        assert!(!join_prompt_suggests(&auth, &alice, "claude-code").await?);
+        assert!(!join_prompt_suggests(&auth, &alice, "org-a", "claude-code").await?);
         Ok(())
     })
     .await
@@ -341,8 +360,13 @@ async fn join_team(auth: &AuthState, tool: &Value, prompt: &SpaceJoinPrompt) -> 
     join(auth, token(tool)?, target, "Alpha", StatusCode::OK).await
 }
 
-async fn join_prompt_suggests(auth: &AuthState, person: &Value, tool: &str) -> Result<bool> {
-    let caller = token_caller(auth, token(person)?, "org-a").await?;
+async fn join_prompt_suggests(
+    auth: &AuthState,
+    person: &Value,
+    org: &str,
+    tool: &str,
+) -> Result<bool> {
+    let caller = token_caller(auth, token(person)?, org).await?;
     lorebay_auth::plugin_suggested(
         &auth.database,
         (&caller.tenant_id, caller.person_id.as_str(), tool),
