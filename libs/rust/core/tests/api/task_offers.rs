@@ -3,14 +3,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    ActorChannel, AskedRequest, Caller, CheckpointHeadline, CreatedTask, LibraryState,
-    NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RelaySignIn, RelayVendor,
-    RequestAnswer, RequestWords, SpaceRole, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskGroup, TaskGroupQuery, TaskOffering, TaskReason, TaskSettings, TaskState, TaskTitle,
-    add_checkpoint, add_space_member, answer_request, ask_question, claim_task, delete_task,
-    finish_task, list_task_groups, not_me_request, offer_task, plan_task, read_person_request,
-    read_task_by_id, remove_agent, submit_person_request, take_over_task,
+    ActorChannel, AskedRequest, Caller, CheckpointHeadline, CreatedTask, DecidedRequest,
+    LibraryState, NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask,
+    PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, RelaySignIn, RelayVendor, RequestAnswer, RequestWords, SpaceRole,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskGroup, TaskGroupQuery, TaskOffering,
+    TaskReason, TaskSettings, TaskState, TaskTitle, add_checkpoint, add_space_member,
+    answer_request, ask_question, claim_task, delete_task, finish_task, list_task_groups,
+    not_me_request, offer_task, plan_task, read_person_request, read_task_by_id, remove_agent,
+    submit_person_request, take_over_task,
 };
 use lorebay_types::Secret;
 use uuid::Uuid;
@@ -594,6 +595,42 @@ async fn relay_agent(fixture: &Fixture, sam: &Caller, name: &str) -> (LibrarySta
     (state, agent)
 }
 
+async fn call_not_me(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+    (hold, preview): (Option<bool>, Option<Vec<String>>),
+) -> Result<DecidedRequest, PersonRequestError> {
+    state
+        .run_write(async |w| {
+            let input = NotMeRequestInput {
+                decision: None,
+                quote: None,
+                hold,
+                undo: None,
+                confirm: preview.as_ref().map(|_| true),
+                preview,
+            };
+            not_me_request(w, caller, PersonRequestTarget::Id(request_id), input).await
+        })
+        .await
+}
+
+fn preview_text(result: Result<DecidedRequest, PersonRequestError>) -> Vec<String> {
+    let error = result.unwrap_err();
+    let note = format!("expected confirmation preview, got {error:?}");
+    let preview = match error {
+        PersonRequestError::ConfirmRequired { preview, .. } => Some(preview),
+        _ => None,
+    };
+    assert!(preview.is_some(), "{note}");
+    preview
+        .into_iter()
+        .flatten()
+        .map(|line| line.english())
+        .collect()
+}
+
 #[tokio::test]
 async fn not_me_after_claim_closes_offer_and_keeps_claim() {
     with_sqlite(async |fixture, _| {
@@ -618,19 +655,22 @@ async fn not_me_after_claim_closes_offer_and_keeps_claim() {
             .await
             .unwrap();
 
-        let voided = state
-            .run_write(async |w| {
-                let target = PersonRequestTarget::Id(&asked.request.details.id);
-                let input = NotMeRequestInput {
-                    decision: None,
-                    quote: None,
-                    hold: None,
-                    undo: None,
-                    confirm: None,
-                    preview: None,
-                };
-                not_me_request(w, &sam, target, input).await
-            })
+        let id = &asked.request.details.id;
+        let rendered = preview_text(call_not_me(&state, &sam, id, (None, None)).await);
+        let req_key = asked.request.details.key.as_deref().unwrap();
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line
+                    .starts_with(&format!("Withdraws {req_key} instead of reopening it")))
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line == &format!("Keeps the claim on {} (working)", task.key))
+        );
+
+        let voided = call_not_me(&state, &sam, id, (None, Some(rendered)))
             .await
             .unwrap();
         assert_eq!(
@@ -645,6 +685,73 @@ async fn not_me_after_claim_closes_offer_and_keeps_claim() {
             after.task.claim.as_ref().unwrap().lapses_at,
             before.task.claim.as_ref().unwrap().lapses_at
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_offer_previews_release_and_refuses_hold() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
+        let (state, sam_agent) = relay_agent(fixture, &sam, "Sam worker").await;
+        let task = new_task(&state, &fixture.agent, "Handed over").await;
+        let asked = offer_as(&state, &fixture.agent, &task, &sam_id).await;
+        let (take, _) = offer_option_ids(&asked);
+        state
+            .run_write(async |w| {
+                let answer = RequestAnswer::builder()
+                    .option(take)
+                    .quote(Some("Take it".to_owned()))
+                    .build();
+                answer_request(w, &sam_agent, SPACE, &asked.request.details.id, answer).await
+            })
+            .await
+            .unwrap();
+
+        let id = &asked.request.details.id;
+        let shown = read_person_request(&state, &sam, SPACE, id).await.unwrap();
+        let not_me = shown.details.resolution.as_ref().unwrap().not_me.as_ref();
+        assert_eq!(not_me.unwrap().mode.as_deref(), Some("preview"));
+
+        let mut sam_web = sam.clone();
+        sam_web.channel = Some(ActorChannel::Web);
+        let held = call_not_me(&state, &sam_web, id, (Some(true), None))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(held, PersonRequestError::Validation { field: "hold", .. }),
+            "expected preview-only refusal, got {held:?}"
+        );
+        assert!(held.to_string().contains("task offer"), "{held:?}");
+
+        let rendered = preview_text(call_not_me(&state, &sam, id, (None, None)).await);
+        let req_key = asked.request.details.key.as_deref().unwrap();
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line
+                    .starts_with(&format!("Withdraws {req_key} instead of reopening it")))
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line == &format!("Releases {}, so others can claim it", task.key))
+        );
+
+        let voided = call_not_me(&state, &sam, id, (None, Some(rendered)))
+            .await
+            .unwrap();
+        assert_eq!(
+            voided.request.details.status,
+            PersonRequestStatus::Withdrawn
+        );
+        assert_eq!(voided.request.details.cause.as_deref(), Some("not_me"));
+        let claimed = state
+            .run_write(async |w| claim_task(w, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap();
+        assert_eq!(claimed.task.state, TaskState::Working);
     })
     .await;
 }

@@ -125,6 +125,7 @@ import {
   type Decision,
   type Decisions,
   type ReviewContext,
+  type ReviewNotMeTarget,
   type ReviewProposal,
 } from "../../views/spaces/knowledge/review/review-model";
 import { ReviewView } from "../../views/spaces/knowledge/review/review-view";
@@ -205,11 +206,14 @@ type TakeBackSession = {
   space: string;
   entryId: string;
   entryPath: string;
+  inReview: boolean;
   reader: string;
   version: number;
   confirmKey: string;
   effects: readonly string[];
   pending: boolean;
+  confirmDisabled?: boolean;
+  closing?: boolean;
   outcome?: WriteOutcome;
 };
 
@@ -954,11 +958,11 @@ function KnowledgeWorkspace({
     editor?.draft ?? historySelection?.draft ?? confirmationBaseDraft;
 
   function focusConfirmTrigger(kind: "publish" | "restore" | "not-me") {
-    if (kind !== "not-me" && !inlineConfirmation) return;
-    const selector =
-      kind === "not-me"
-        ? 'button[data-confirm="not-me"]:not(:disabled)'
-        : `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`;
+    const takeBack = kind === "not-me";
+    if (!takeBack && !inlineConfirmation) return;
+    const selector = takeBack
+      ? `button[data-confirm="${kind}"]:not(:disabled)`
+      : `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`;
     requestAnimationFrame(() => {
       document
         .querySelector<HTMLButtonElement>(selector)
@@ -1095,20 +1099,12 @@ function KnowledgeWorkspace({
     }
   }
 
-  async function startNotMe() {
-    if (
-      takeBackRef.current ||
-      !currentEntry ||
-      !historySelection?.mayTakeBack
-    ) {
-      return;
-    }
-    const entryId = currentEntry.id;
-    const version = historySelection.n;
-    const entryPath = [
-      ...(currentEntry.canonicalPath ?? []),
-      currentEntry.slug ?? currentEntry.id,
-    ].join("/");
+  async function startNotMe(
+    { entryId, version }: ReviewNotMeTarget,
+    entryPath: string,
+    inReview = false,
+  ) {
+    if (takeBackRef.current) return undefined;
     takeBackRef.current = true;
     try {
       const result = await notMeKnowledgeAction({
@@ -1127,18 +1123,16 @@ function KnowledgeWorkspace({
           true,
         );
         const message = failure?.message ?? notMeMessages.unavailable;
-        if (result.code !== "unavailable") {
+        if (!inReview && result.code !== "unavailable") {
           pendingReceipt = {
             target: currentReceiptTarget,
             value: { tone: "warning", title: message },
           };
         }
-        setReceipt({ tone: "warning", title: message });
-        return;
+        return message;
       }
       if (result.value.kind !== "preview") {
-        setReceipt({ tone: "warning", title: notMeMessages.unavailable });
-        return;
+        return notMeMessages.unavailable;
       }
       const confirmKey = idempotencyKeyFor(
         `not-me|${entryId}|${String(version)}|${JSON.stringify(result.value.items)}`,
@@ -1148,6 +1142,7 @@ function KnowledgeWorkspace({
         space: scene.spaceId,
         entryId,
         entryPath,
+        inReview,
         reader,
         version,
         confirmKey,
@@ -1155,14 +1150,20 @@ function KnowledgeWorkspace({
         pending: false,
       });
     } catch {
-      setReceipt({ tone: "warning", title: notMeMessages.unavailable });
+      return notMeMessages.unavailable;
     } finally {
       takeBackRef.current = false;
     }
+    return undefined;
   }
 
   async function confirmNotMe() {
-    if (!takeBackDialog || takeBackRef.current) return;
+    if (
+      !takeBackDialog ||
+      takeBackDialog.confirmDisabled ||
+      takeBackRef.current
+    )
+      return;
     const current = takeBackDialog;
     takeBackRef.current = true;
     setTakeBackDialog((state) =>
@@ -1196,6 +1197,20 @@ function KnowledgeWorkspace({
           return;
         }
         attemptRef.current = undefined;
+        if (current.inReview) {
+          setTakeBackDialog((state) =>
+            state?.confirmKey === current.confirmKey
+              ? {
+                  ...state,
+                  pending: false,
+                  confirmDisabled: true,
+                  outcome: { kind: "refused", message },
+                }
+              : state,
+          );
+          router.refresh();
+          return;
+        }
         setTakeBackDialog(undefined);
         pendingReceipt = {
           target: currentReceiptTarget,
@@ -1252,7 +1267,10 @@ function KnowledgeWorkspace({
       attemptRef.current = undefined;
       setTakeBackDialog(undefined);
       const nextHistoryHref = `${entryRouteHref(result.value.path)}/history`;
-      if (result.value.path.toLowerCase() !== current.entryPath.toLowerCase()) {
+      if (
+        current.entryPath &&
+        result.value.path.toLowerCase() !== current.entryPath.toLowerCase()
+      ) {
         setLeaving("away");
         navigate(nextHistoryHref);
       } else {
@@ -1276,7 +1294,17 @@ function KnowledgeWorkspace({
 
   function handleHistoryDialog(next: EntryHistoryDialog) {
     if (next === "not-me") {
-      void startNotMe();
+      if (!currentEntry || !historySelection?.mayTakeBack) return;
+      const entryPath = [
+        ...(currentEntry.canonicalPath ?? []),
+        currentEntry.slug ?? currentEntry.id,
+      ].join("/");
+      void startNotMe(
+        { entryId: currentEntry.id, version: historySelection.n },
+        entryPath,
+      ).then((failure) => {
+        if (failure) setReceipt({ tone: "warning", title: failure });
+      });
       return;
     }
     setDialog(next);
@@ -2088,9 +2116,52 @@ function KnowledgeWorkspace({
     !reviewMode && focusedRequestKey
       ? mergedProposals.find((p) => p.id === focusedRequestKey)
       : undefined;
+  function reviewNotMe(target: ReviewNotMeTarget) {
+    const entry = availableEntries.find(({ id }) => id === target.entryId);
+    const path = entry?.slug
+      ? [...(entry.canonicalPath ?? []), entry.slug].join("/")
+      : "";
+    return startNotMe(target, path, true);
+  }
+
+  const notMeDialog = takeBackDialog && (
+    <TakeBackDialog
+      effects={takeBackDialog.effects}
+      phone={phone}
+      open={!takeBackDialog.closing}
+      pending={takeBackDialog.pending}
+      confirmDisabled={takeBackDialog.confirmDisabled}
+      outcome={takeBackDialog.outcome}
+      finalFocus={
+        takeBackDialog.inReview
+          ? () =>
+              (!takeBackDialog.confirmDisabled &&
+                document.querySelector<HTMLButtonElement>(
+                  'button[data-confirm="review-not-me"]:not(:disabled)',
+                )) ||
+              document.querySelector<HTMLElement>("[data-review-heading]")
+          : undefined
+      }
+      onOpenChangeComplete={(open) => {
+        if (!open)
+          setTakeBackDialog((state) => (state?.closing ? undefined : state));
+      }}
+      onConfirm={() => {
+        void confirmNotMe();
+      }}
+      onClose={() => {
+        if (takeBackDialog.inReview) {
+          setTakeBackDialog({ ...takeBackDialog, closing: true });
+          return;
+        }
+        setTakeBackDialog(undefined);
+        focusConfirmTrigger("not-me");
+      }}
+    />
+  );
 
   if (reviewMode && review) {
-    return (
+    const reviewView = (
       <ReviewView
         {...scene}
         navigation={reviewNavigation}
@@ -2124,7 +2195,14 @@ function KnowledgeWorkspace({
         }}
         onSettle={settleProposal}
         onTakeBack={canWrite ? takeBack : undefined}
+        onNotMe={canWrite ? reviewNotMe : undefined}
       />
+    );
+    return (
+      <>
+        {reviewView}
+        {notMeDialog}
+      </>
     );
   }
 
@@ -2151,9 +2229,9 @@ function KnowledgeWorkspace({
       editOnApprove={false}
       approveAll={false}
       outcome={phone ? focusOutcome : undefined}
-      backHref={entryHref}
+      backHref={currentUrlPath}
       onBack={() => {
-        if (entryHref) navigate(entryHref);
+        navigate(currentUrlPath);
       }}
       onEntry={(id) => {
         const href = entryUrlById.get(id);
@@ -2183,6 +2261,7 @@ function KnowledgeWorkspace({
           });
       }}
       onApproveAll={() => {}}
+      onNotMe={canWrite ? reviewNotMe : undefined}
       onTakeBack={
         canWrite
           ? async (proposal, changeId) => {
@@ -2474,7 +2553,7 @@ function KnowledgeWorkspace({
             side="end"
             open
             onOpenChange={(open) => {
-              if (!open && entryHref) navigate(entryHref);
+              if (!open) navigate(currentUrlPath);
             }}
           >
             <DrawerBackdrop />
@@ -2488,7 +2567,7 @@ function KnowledgeWorkspace({
                   icon={X}
                   label={t("web.library.client.close")}
                   onClick={() => {
-                    if (entryHref) navigate(entryHref);
+                    navigate(currentUrlPath);
                   }}
                 />
               </header>
@@ -2500,21 +2579,7 @@ function KnowledgeWorkspace({
           </Drawer>
         ))}
       {!(phone && editor) && confirmationPresence}
-      {takeBackDialog && (
-        <TakeBackDialog
-          effects={takeBackDialog.effects}
-          phone={phone}
-          pending={takeBackDialog.pending}
-          outcome={takeBackDialog.outcome}
-          onConfirm={() => {
-            void confirmNotMe();
-          }}
-          onClose={() => {
-            setTakeBackDialog(undefined);
-            focusConfirmTrigger("not-me");
-          }}
-        />
-      )}
+      {notMeDialog}
       {recordPin.toaster}
     </>
   );
