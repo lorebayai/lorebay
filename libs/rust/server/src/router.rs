@@ -9,7 +9,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Extension, Router};
-use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
+use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE, confirm_email_change_route};
 use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, FIGURES_SURFACE, HOME_SURFACE, LIVE_VIEW_SURFACE,
     OVERVIEW_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE,
@@ -113,6 +113,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/identities",
     "/v1/me/password",
     "/v1/me/recovery-links",
+    "/v1/me/email-changes",
     "/v1/me/sessions",
     "/v1/me/sign-in-attempts",
     "/v1/me/cli-steps",
@@ -794,6 +795,7 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
         )
         .route("/v1/me/password", lorebay_auth::password_route())
         .route("/v1/me/recovery-links", lorebay_auth::recovery_link_route())
+        .route("/v1/me/email-changes/confirm", confirm_email_change_route())
         .route(
             "/v1/me/account/confirmation-links",
             lorebay_auth::confirmation_link_route(),

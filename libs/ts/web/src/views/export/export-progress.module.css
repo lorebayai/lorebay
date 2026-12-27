@@ -64,6 +64,18 @@
   inline-size: 100%;
 }
 
+.exportRow[data-compact][data-stacked-actions]
+  .rowActions:has(> :nth-child(2)) {
+  align-items: flex-start;
+}
+
+.exportRow[data-compact][data-stacked-actions]
+  .rowActions:has(> :nth-child(2))
+  > [data-variant="ghost"] {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
 .rows.rows {
   gap: 0;
   padding-block: 0;

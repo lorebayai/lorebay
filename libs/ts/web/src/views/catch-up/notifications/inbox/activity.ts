@@ -138,8 +138,9 @@ export function requestActivity(
               .join(" ")
           : request.changes
             ? `${String(request.changes.length)} changes to ${target.title}`
-            : (request.result?.name ??
-              shownTarget(target)?.title ??
+            : // An Approval's words say what is done; its target only says to what.
+              (request.result?.name ??
+              (kind === "Approval" ? undefined : shownTarget(target)?.title) ??
               `“${request.question}”`),
     kind: kind,
     group: "Requests",

@@ -334,7 +334,6 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
         asker={scene.agent}
         phone={view.phone}
         stacked
-        fill
         stickyFooter={view.phone}
         overlayReasons
         actionSize="page-action"

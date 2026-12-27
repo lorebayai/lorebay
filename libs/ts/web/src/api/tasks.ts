@@ -422,6 +422,7 @@ const taskDetail = z.object({
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
   person_id: z.string(),
+  person_former: z.boolean().optional(),
   holder_id: z.string().nullable(),
   holder: z.string().nullable(),
   planner_agent_id: z.string().nullable(),

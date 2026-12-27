@@ -266,6 +266,7 @@ async fn call_get_knowledge_returns_approved_content_to_another_agent() {
         object.remove("flags");
         object.remove("review_date");
         object.remove("can_mark");
+        object.remove("linked_from");
     }
     expected["provenance"]["written_by"]["agent"]["name"] = json!("alice's Proposing agent");
     assert_eq!(entry, expected);

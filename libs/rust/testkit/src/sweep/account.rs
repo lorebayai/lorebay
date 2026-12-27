@@ -116,6 +116,8 @@ async fn signed_out_routes(
     record(ledger, "POST", "/v1/me/recovery-links");
     confirmation_link(server).await?;
     record(ledger, "POST", "/v1/me/account/confirmation-links");
+    email_change_confirmation(server).await?;
+    record(ledger, "POST", "/v1/me/email-changes/confirm");
     sign_in_attempts(server, ledger, advertised).await?;
     let response = server
         .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)
@@ -124,6 +126,21 @@ async fn signed_out_routes(
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
+    Ok(())
+}
+
+async fn email_change_confirmation(server: &RunningServer) -> Result<()> {
+    let response = server
+        .request(Method::POST, "/v1/me/email-changes/confirm", None)
+        .json(&json!({"code":"unknown"}))
+        .send()
+        .await?;
+    let (status, code) = if response.status() == StatusCode::NOT_IMPLEMENTED {
+        (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")
+    } else {
+        (StatusCode::NOT_FOUND, "not_found.generic")
+    };
+    problem(response, status, code).await?;
     Ok(())
 }
 

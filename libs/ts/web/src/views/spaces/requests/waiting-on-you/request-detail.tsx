@@ -3,8 +3,10 @@
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { DiffView } from "@lorebay/ui/diff-view";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
+import { FactList } from "@lorebay/ui/fact-list";
 import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import {
@@ -38,6 +40,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslations } from "#translator";
+import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
@@ -279,8 +282,12 @@ export function RequestDetail({
         afterActions={
           <>
             {recovery}
-            {!resolved && <WaitingHint>{chatHint}</WaitingHint>}
             {afterActions}
+            {!resolved && chatHint && (
+              <div className={css.chat}>
+                <WaitingHint>{chatHint}</WaitingHint>
+              </div>
+            )}
           </>
         }
         onApprove={
@@ -339,7 +346,6 @@ export function RequestDetail({
                 bareName: request.asker,
                 tint: actor.tint,
               }}
-              className={css.answerOptions}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
               canSendWrittenAnswer={
@@ -444,8 +450,15 @@ export function RequestDetail({
         </div>
       )
     ));
-  const chat = !actionOverride && !currentReceipt && !outcome && (
-    <WaitingHint>{chatHint}</WaitingHint>
+  const why = request.why && (
+    <p className={css.subdued} dir="auto">
+      {isolateValues(request.why)}
+    </p>
+  );
+  const chat = !actionOverride && !currentReceipt && !outcome && chatHint && (
+    <div className={css.chat}>
+      <WaitingHint>{chatHint}</WaitingHint>
+    </div>
   );
   const shownActions =
     keptAnswer && !actionOverride ? (
@@ -477,8 +490,8 @@ export function RequestDetail({
         )}
         {keptDecline && resolved}
         {shownActions}
-        {chat}
         {afterActions}
+        {chat}
       </>
     ) : undefined;
   return (
@@ -538,23 +551,88 @@ export function RequestDetail({
           </>
         )}
       </h2>
-      {request.why && (
-        <p className={css.subdued} dir="auto">
-          {isolateValues(request.why)}
-        </p>
-      )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
+      {outcome?.knowledgeDecisions ? (
+        <>
+          {why}
+          <strong>{outcome.message}</strong>
+          <ul className={css.knowledgeDecisions}>
+            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
+              <li key={id} dir="auto">
+                <DotValues leads values={[words, actor, reason]} />
+              </li>
+            ))}
+          </ul>
+          {!request.review &&
+            !request.reviewError &&
+            !!request.removedKnowledge?.length && (
+              <RemovedKnowledgeEvidence
+                request={request}
+                navigation={navigation}
+                showHeading
+              />
+            )}
+        </>
+      ) : request.review || request.reviewError ? (
+        <SelectedReview
+          request={request}
+          navigation={navigation}
+          phone={phone}
+          knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
+          knowledgeSuspended={actionsSuspended}
+          headShown
+          sheet={{ why }}
+        />
+      ) : request.removedKnowledge?.length ? (
+        <RemovedKnowledgeEvidence
+          request={request}
+          navigation={navigation}
+          why={why}
+          showHeading={!request.target.objectKey}
+        />
+      ) : changes ? (
+        <>
+          {why}
+          <div ref={evidence}>
+            <KnowledgeReview
+              changes={changes}
+              entries={request.knowledgeEntries}
+              targetTitle={request.target.title}
+              asker={request.askerLabel ?? actor.name}
+              phone={phone}
+              openChange={openChange}
+              setOpenChange={setOpenChange}
+              viewed={viewed}
+              view={(id) => {
+                onView([id]);
+              }}
+              settled={settled}
+              approve={changesDecisions?.approve ?? (() => undefined)}
+              decline={changesDecisions?.decline ?? (() => undefined)}
+              declining={declining}
+              setDeclining={setDeclining}
+              locked={!canAct || stepUp || !changesDecisions}
+            />
+          </div>
+        </>
+      ) : (
+        <DecisionEvidence
+          request={request}
+          navigation={navigation}
+          sheet={{ why }}
+        />
+      )}
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (
-            <dl className={css.approvalValues}>
-              {request.approval.values.map(({ name, value }, index) => (
-                <div key={index}>
-                  <dt>{name}</dt>
-                  <dd dir="auto">{isolateValues(value)}</dd>
-                </div>
-              ))}
-            </dl>
+            <FactList
+              variant="sheet"
+              facts={request.approval.values.map(({ name, value }, index) => ({
+                id: String(index),
+                label: name,
+                value: <span dir="auto">{isolateValues(value)}</span>,
+              }))}
+            />
           )}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
@@ -571,54 +649,6 @@ export function RequestDetail({
             </ul>
           )}
         </>
-      )}
-      {outcome?.knowledgeDecisions ? (
-        <>
-          <strong>{outcome.message}</strong>
-          <ul className={css.knowledgeDecisions}>
-            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
-              <li key={id} dir="auto">
-                <DotValues leads values={[words, actor, reason]} />
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : request.review || request.reviewError ? (
-        <SelectedReview
-          request={request}
-          navigation={navigation}
-          phone={phone}
-          knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
-          knowledgeSuspended={actionsSuspended}
-          headShown
-        />
-      ) : changes ? (
-        <div ref={evidence}>
-          <KnowledgeReview
-            changes={changes}
-            entries={request.knowledgeEntries}
-            targetTitle={request.target.title}
-            asker={request.askerLabel ?? actor.name}
-            phone={phone}
-            openChange={openChange}
-            setOpenChange={setOpenChange}
-            viewed={viewed}
-            view={(id) => {
-              onView([id]);
-            }}
-            settled={settled}
-            approve={changesDecisions?.approve ?? (() => undefined)}
-            decline={changesDecisions?.decline ?? (() => undefined)}
-            declining={declining}
-            setDeclining={setDeclining}
-            locked={!canAct || stepUp || !changesDecisions}
-          />
-        </div>
-      ) : (
-        <DecisionEvidence request={request} navigation={navigation} />
-      )}
-      {!footer && !declining && chatHint && (
-        <div className={css.chat}>{chat}</div>
       )}
       {receipt?.trail && (
         <ol
@@ -686,7 +716,88 @@ export function RequestDetail({
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
+      {!footer && !declining && chat}
     </RequestPane>
+  );
+}
+
+function RemovedKnowledgeEvidence({
+  request,
+  navigation,
+  why,
+  showHeading = false,
+}: {
+  request: Request;
+  navigation: RouteNavigation;
+  why?: ReactNode;
+  showHeading?: boolean;
+}) {
+  const t = useTranslations();
+  const base = useContext(FrameWebBase);
+  const removed = request.removedKnowledge;
+  if (!removed?.length) return null;
+  return (
+    <>
+      {removed.map((item, index) => {
+        const href = allowedRouteHref(
+          base,
+          navigation,
+          item.href,
+          ["knowledge", "request"],
+          { spaceId: request.target.spaceId },
+        );
+        const heading = showHeading && (
+          <p className={css.evidence} dir="auto">
+            {item.key && (
+              <>
+                <LtrValue>{item.key}</LtrValue>{" "}
+              </>
+            )}
+            <bdi>{item.title}</bdi>
+          </p>
+        );
+        return (
+          <ChangeToDecide
+            key={item.id}
+            sheet={{
+              heading: heading || undefined,
+              why: index === removed.length - 1 ? why : undefined,
+            }}
+            facts={{
+              rule: item.rule ? "stops" : undefined,
+              removes: true,
+            }}
+          >
+            {item.body && (
+              <DiffView
+                path=""
+                title=""
+                entries={request.knowledgeEntries}
+                changes={[
+                  { byline: null, body: { before: item.body, after: "" } },
+                ]}
+                surface="embedded"
+                context={item.rule ? "full" : "folded"}
+                header="legend"
+                headingLevel={2}
+              />
+            )}
+            {href && (
+              <p className={css.evidence}>
+                <Link
+                  href={href}
+                  onClick={(event) => {
+                    followRouteLink(event, href, navigation.onNavigate);
+                  }}
+                >
+                  {t("web.requests.resolved.viewHistory")}
+                </Link>
+              </p>
+            )}
+          </ChangeToDecide>
+        );
+      })}
+    </>
   );
 }
 
@@ -707,6 +818,7 @@ export function RequestReference({
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
+    !target.history &&
     request.targetRequestId &&
     isReleased("focused_view", navigation.released)
       ? requestHref({ ...request, target: { ...target, href: targetHref } })

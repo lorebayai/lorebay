@@ -5,8 +5,7 @@
 }
 
 .block p,
-.block dl,
-.block dd,
+.byline,
 .receipt {
   margin: 0;
 }
@@ -44,43 +43,6 @@
   font: var(--type-body-sm);
 }
 
-.facts {
-  display: grid;
-  gap: var(--space-sm);
-}
-
-.facts > div {
-  display: grid;
-  gap: var(--space-2xs);
-}
-
-.facts dt {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: var(--space-xs);
-}
-
-.actions > * {
-  min-inline-size: 0;
-  max-inline-size: 100%;
-}
-
-.actions[data-phone] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.actions[data-phone] > * {
-  inline-size: 100%;
-  min-block-size: var(--request-pane-action-phone-height);
-}
-
 .receipt {
   display: flex;
   align-items: start;
@@ -98,20 +60,29 @@
   gap: var(--space-xs);
 }
 
-.stepUp.stepUp {
-  max-block-size: none;
+.foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  min-inline-size: 0;
 }
 
-.stepUp.stepUp[data-phone] {
-  min-block-size: 0;
-  border-inline: 0;
-  border-radius: 0;
+/* A phone, held either way, keeps its decisions in reach below facts that scroll. */
+.foot[data-phone] {
+  position: sticky;
+  z-index: 1;
+  /* The sheet pads its scroll area, which sticky offsets start inside. */
+  inset-block-end: calc(-1 * var(--space-xl));
+  padding-block: var(--space-xs);
+  background: var(--color-surface-raised);
 }
 
-.stepUp[data-phone] > * {
-  padding: var(--space-md);
-}
+@container (width <= 640px) {
+  .foot {
+    margin-block-start: auto;
+  }
 
-.stepUp[data-phone] > :last-child:not(:first-child) {
-  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+  .foot[data-phone] {
+    inset-block-end: 0;
+  }
 }

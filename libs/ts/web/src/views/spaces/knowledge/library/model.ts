@@ -29,13 +29,19 @@ export interface Entry {
   approver?: ProvenanceFact;
   writtenBy?: ProvenanceFact;
   markedUpToDateBy?: ProvenanceFact;
-  putBack?: { change: "restored" | "taken_back"; name: string; date: string };
+  putBack?: {
+    change: "restored" | "taken_back";
+    name: string;
+    former?: boolean;
+    date: string;
+  };
   removed?: { name: string; date: string };
   reviewBy?: string;
   attachment?: { name: string; href: string; by: string; date: string };
   dailyReads: readonly number[];
   readsInTasks?: number;
   linkedFrom?: readonly string[];
+  brokenLinkCount?: number;
   linksTo?: readonly { name: string; entryId?: string }[];
 }
 
@@ -64,6 +70,24 @@ export function listedEntries(folder: Folder, canSeeProposed: boolean) {
   return folder.entries.filter(
     (entry) => !entry.removed && (!entry.proposed || canSeeProposed),
   );
+}
+
+export function knowledgeBacklinks(
+  entry: Entry,
+  entries: readonly Entry[],
+  compare: (first: string, second: string) => number,
+) {
+  const linkedFrom = new Set(entry.linkedFrom);
+  return entries
+    .filter(
+      (item) =>
+        item.id !== entry.id &&
+        !item.removed &&
+        !item.proposed &&
+        (linkedFrom.has(item.id) ||
+          item.linksTo?.some(({ entryId }) => entryId === entry.id)),
+    )
+    .sort((a, b) => compareNames(a, b, compare));
 }
 
 export function entriesIn(folder: Folder): Entry[] {
@@ -113,6 +137,11 @@ export function folderHue(segment: string): CoverHue {
 export function deriveFolderName(segment: string): string {
   const words = segment.replace(/[-_]+/g, " ");
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : segment;
+}
+
+export function entryPlace(space: string, path: string): string {
+  const folders = path.split("/").slice(0, -1);
+  return [space, ...folders.map(deriveFolderName)].join(" / ");
 }
 
 export function folderPathLabel(
@@ -397,7 +426,11 @@ export function displayDate(locale: string, date: string) {
 
 export function provenanceFor(t: Translate, locale: string, entry: Entry) {
   const putBack: ProvenanceFact | undefined = entry.putBack
-    ? { name: entry.putBack.name, date: entry.putBack.date }
+    ? {
+        name: entry.putBack.name,
+        former: entry.putBack.former,
+        date: entry.putBack.date,
+      }
     : undefined;
   const entries = [
     [t("web.library.provenance.writtenBy"), entry.writtenBy],

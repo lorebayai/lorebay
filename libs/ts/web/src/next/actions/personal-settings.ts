@@ -255,6 +255,10 @@ export async function updateProfileAction(
       } catch (error) {
         if (error instanceof WebApiError) {
           suggestion = error.suggestion;
+          if (email !== undefined) {
+            const challenge = freshChallengeCookie(error);
+            if (challenge) (await cookies()).set(challenge);
+          }
         }
         throw error;
       }
