@@ -31,6 +31,7 @@ impl MigrationTrait for Migration {
         manager.create_table(goal_plan_item_check()).await?;
         manager.create_table(goal_plan_drop()).await?;
         task_indexes(manager).await?;
+        task_verdict_indexes(manager).await?;
         manager.create_index(task_blocker_index()).await?;
         result_section_indexes(manager).await?;
         goal_plan_indexes(manager).await?;
@@ -82,10 +83,28 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .unique()
         .to_owned(),
+    ] {
+        manager.create_index(definition).await?;
+    }
+    Ok(())
+}
+
+async fn task_verdict_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
         index(
             "space_task_verdict_decline_of_task_id_space_id_idx",
             SpaceTaskVerdict::Table,
             [SpaceTaskVerdict::DeclineOfTaskId, SpaceTaskVerdict::SpaceId],
+        ),
+        index(
+            "space_task_verdict_tenant_id_space_id_verdict_created_at_idx",
+            SpaceTaskVerdict::Table,
+            [
+                SpaceTaskVerdict::TenantId,
+                SpaceTaskVerdict::SpaceId,
+                SpaceTaskVerdict::Verdict,
+                SpaceTaskVerdict::CreatedAt,
+            ],
         ),
     ] {
         manager.create_index(definition).await?;
@@ -856,6 +875,13 @@ fn task_verified_item() -> TableCreateStatement {
             Expr::col(SpaceTaskVerifiedItem::Evidence)
                 .is_null()
                 .or(length(SpaceTaskVerifiedItem::Evidence).between(1, TEXT_CEILING)),
+        ))
+        .col(big_integer_null(SpaceTaskVerifiedItem::EvidenceFileNumber))
+        .check((
+            "space_task_verified_item_evidence_file_number_check",
+            Expr::col(SpaceTaskVerifiedItem::EvidenceFileNumber)
+                .is_null()
+                .or(Expr::col(SpaceTaskVerifiedItem::EvidenceFileNumber).gte(1)),
         ))
         .col(text_null(SpaceTaskVerifiedItem::TextFolded))
         .col(uuid_null(SpaceTaskVerifiedItem::CheckpointId))

@@ -293,7 +293,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     sign_in sign_up recovery social_sign_in second_step sign_in_security account_deletion
     profile appearance single_key_shortcuts notifications unsubscribe server_settings inbox me_tab
     live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview suggestions previews rich_previews opened_signal
+    agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures returned_failed home overview suggestions previews rich_previews opened_signal
     achievement_requests step_up";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
@@ -304,7 +304,7 @@ const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quic
     goal_page goals_timeline goal_check_forms
     copy_done_condition template_suggestions
     mutes space_order admin_links tokens
-    board goal_map returned_failed target_readings";
+    board goal_map target_readings";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))
@@ -457,6 +457,58 @@ async fn server_settings_off_hides_setup_link_command_and_refuses_route() {
             .iter()
             .any(|command| { command["group"] == "server" && command["verb"] == "setup-link" })
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn returned_failed_off_refuses_the_matched_route_on_both_listeners() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture
+        .config
+        .release
+        .insert("returned_failed".into(), false);
+    let (serving, (public, internal, _)) = serve(Server::builder(fixture.config.clone())).await;
+    let path = "/v1/namespaces/team/figures/returned-failed?limit=invalid";
+    for (address, path) in [
+        (public.unwrap(), format!("/api{path}")),
+        (internal, path.to_owned()),
+    ] {
+        let response = mounted_request(address, ("POST", &path, None, "", "")).await;
+        assert!(response.starts_with("HTTP/1.1 501"), "{response}");
+        assert_preview_problem(&response, "returned_failed", Some(7));
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn returned_failed_refuses_invalid_paging_by_field() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "figure-users.json",
+        &["alice"],
+    ));
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let figure = "/v1/namespaces/team/figures/returned-failed?space=operations";
+    for (query, field) in [("limit=-1", "limit"), ("cursor=one&cursor=two", "cursor")] {
+        let refusal = json_call(
+            internal,
+            ("GET", &format!("{figure}&{query}")),
+            &alice,
+            Value::Null,
+            422,
+        )
+        .await;
+        assert_eq!(refusal["code"], "validation.failed");
+        assert_eq!(refusal["errors"][0]["field"], field);
+    }
+    serving.abort();
+    let _ = serving.await;
     fixture.close().await;
 }
 

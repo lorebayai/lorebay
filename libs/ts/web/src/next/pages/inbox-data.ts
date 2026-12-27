@@ -1,7 +1,11 @@
 import { z } from "zod";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { agentName } from "../../agent-name";
+import {
+  fileTombstoneText,
+  type GoneFileClock,
+} from "@lorebay/ui/file-tombstone";
 
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
@@ -21,6 +25,7 @@ import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
+import { readFrameTimeZone } from "../../server/frame";
 import { readSpace } from "../../server/space";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
@@ -469,6 +474,7 @@ function servedResultReview(
   task: TaskDetail,
   namespace: string,
   t: Translate,
+  clock: GoneFileClock,
   reader?: string,
 ): DecisionReview | undefined {
   const {
@@ -491,6 +497,8 @@ function servedResultReview(
       ),
     ),
     fileHref,
+    t,
+    clock,
   });
   const deliverables = files.flatMap((file, index) => {
     const item = result.deliverables[index];
@@ -506,6 +514,12 @@ function servedResultReview(
         hidden: [],
         ...(shortLink ? { short_link: shortLink } : {}),
         ...(file.tombstone ? { tombstone: file.tombstone } : {}),
+        ...("tombstone_code" in item && item.tombstone_code
+          ? { tombstone_code: item.tombstone_code }
+          : {}),
+        ...("tombstone_values" in item && item.tombstone_values
+          ? { tombstone_values: item.tombstone_values }
+          : {}),
       },
     ];
   });
@@ -528,7 +542,13 @@ function servedResultReview(
           key: item.key,
           what: item.what,
           outcome: item.outcome,
-          evidence: reviewEvidenceFromText(item.evidence),
+          evidence: item.evidence_tombstone
+            ? {
+                label: item.evidence_tombstone.name,
+                href: null,
+                attached: fileTombstoneText(t, item.evidence_tombstone, clock),
+              }
+            : reviewEvidenceFromText(item.evidence),
           outcomes: item.outcomes.map((outcome) => ({
             pass: outcome.pass,
             by: {
@@ -606,10 +626,16 @@ export async function readInboxReview(
         "problem",
         "This task result changed. Open the request again.",
       );
+    const [t, locale, timeZone] = await Promise.all([
+      getTranslations(),
+      getLocale(),
+      readFrameTimeZone(),
+    ]);
     return servedResultReview(
       task,
       namespace.slug,
-      await getTranslations(),
+      t,
+      { locale, timeZone, now: Date.now() },
       viewerPersonId,
     );
   }

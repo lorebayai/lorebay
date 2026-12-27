@@ -113,6 +113,7 @@ export function ReviewChangeActions({
   mine,
   decidedElsewhere,
   form,
+  readOnlyDecline,
   draft,
   reviewer,
   agent,
@@ -141,6 +142,7 @@ export function ReviewChangeActions({
   mine?: ReviewProposal["mine"];
   decidedElsewhere: boolean;
   form: FormMode | null;
+  readOnlyDecline?: boolean;
   draft: FormDraft;
   reviewer: ReviewContext["reviewer"];
   agent: string;
@@ -167,15 +169,15 @@ export function ReviewChangeActions({
   const decision = decisions[id];
   const actionSize = phone ? "touch" : "lg";
   const tooSoon = usePressHold(id);
-  if (decidedElsewhere) return null;
-  if (withdrawn) {
+  if (decidedElsewhere && !readOnlyDecline) return null;
+  if (withdrawn && !readOnlyDecline) {
     return (
       <p className={css.outcome} role="status">
         <WithdrawnOutcome withdrawal={withdrawn} itemKind="change" showPrefix />
       </p>
     );
   }
-  if (decision) {
+  if (decision && !readOnlyDecline) {
     const destination =
       decision.destinationPath &&
       folderLabel(folders, decision.destinationPath);
@@ -233,6 +235,7 @@ export function ReviewChangeActions({
       <div className={css.declineForm}>
         <ReasonForm
           key={id}
+          readOnly={readOnlyDecline}
           form={{
             label: t("web.knowledge.reviewActions.whyDecline"),
             variant: "optional",
@@ -253,7 +256,7 @@ export function ReviewChangeActions({
           submitVariant={ownParty ? "secondary" : "primary"}
           draft={{
             value: draft.decline ?? emptyReason,
-            focus: draft.focus,
+            focus: draft.focus && !readOnlyDecline,
             onValueChange: (decline) => {
               onDraftChange({ ...draft, decline });
             },

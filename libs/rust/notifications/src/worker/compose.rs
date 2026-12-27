@@ -85,6 +85,7 @@ impl DeliveryWorker {
         let identical = facts.identical_open_requests;
         let context = RenderContext {
             agent_person: facts.agent_person(row.person_id),
+            space_paths: reads.archive_path(row).await?.into_iter().collect(),
             ..self.render_context(zone, base, facts)
         };
         let mut content = match &policy {
@@ -182,6 +183,7 @@ impl DeliveryWorker {
             space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
+            decision: facts.decision,
             task_names: TaskNames::Keys,
             agent_person: None,
             quote: self.settings.emails.quote,

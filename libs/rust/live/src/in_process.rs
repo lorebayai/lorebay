@@ -16,21 +16,29 @@ use tokio::time::sleep;
 use lorebay_types::Secret;
 
 use crate::outbox::{drain_cutoff, has_rows, take_rows, write_hints};
-use crate::{Config, LiveBusBackend};
+use crate::{Config, LiveBusBackend, Settings};
 
 /// Serves one process: drained hints go to this process's subscribers.
 #[derive(Clone)]
 pub struct InProcessLiveBus {
     sender: broadcast::Sender<LiveMessage>,
     draining: Arc<Mutex<()>>,
+    drain_retry: Duration,
 }
 
 impl InProcessLiveBus {
+    /// Sets the wait between attempts to drain a locked local outbox.
+    pub fn with_drain_retry(mut self, drain_retry: Duration) -> Self {
+        self.drain_retry = drain_retry;
+        self
+    }
+
     /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
     pub fn new(queued_changes: usize) -> Self {
         Self {
             sender: broadcast::channel(bus_capacity(queued_changes)).0,
             draining: Arc::default(),
+            drain_retry: Settings::default().local_drain,
         }
     }
 }
@@ -72,7 +80,7 @@ impl LiveBus for InProcessLiveBus {
 
                 match progress {
                     DrainProgress::Complete => return Ok(()),
-                    DrainProgress::Locked => sleep(CLAIM_RETRY).await,
+                    DrainProgress::Locked => sleep(self.drain_retry).await,
                     DrainProgress::More => {}
                 }
             }
@@ -103,11 +111,13 @@ pub fn default_live_bus(
     config: &Config,
     database: Database,
     database_url: Option<Secret<String>>,
-    queued_changes: usize,
+    settings: &Settings,
 ) -> Result<Arc<dyn LiveBus>> {
     match config.bus {
-        LiveBusBackend::InProcess => Ok(Arc::new(InProcessLiveBus::new(queued_changes))),
-        LiveBusBackend::Postgres => postgres_bus(database, database_url, queued_changes),
+        LiveBusBackend::InProcess => Ok(Arc::new(
+            InProcessLiveBus::new(settings.queued_changes).with_drain_retry(settings.local_drain),
+        )),
+        LiveBusBackend::Postgres => postgres_bus(database, database_url, settings),
     }
 }
 
@@ -115,21 +125,20 @@ pub fn default_live_bus(
 fn postgres_bus(
     database: Database,
     url: Option<Secret<String>>,
-    queued_changes: usize,
+    settings: &Settings,
 ) -> Result<Arc<dyn LiveBus>> {
     let url = url.ok_or_else(|| anyhow::anyhow!("live.bus = postgres requires database_url"))?;
-    Ok(Arc::new(crate::PostgresLiveBus::new(
-        database,
-        url,
-        queued_changes,
-    )))
+    Ok(Arc::new(
+        crate::PostgresLiveBus::new(database, url, settings.queued_changes)
+            .with_paces(settings.outbox_drain, settings.bus_reconnect),
+    ))
 }
 
 #[cfg(not(feature = "postgres"))]
 fn postgres_bus(
     _database: Database,
     _url: Option<Secret<String>>,
-    _queued_changes: usize,
+    _settings: &Settings,
 ) -> Result<Arc<dyn LiveBus>> {
     anyhow::bail!("live.bus = postgres requires the postgres feature")
 }
@@ -155,8 +164,6 @@ pub(crate) fn message_stream(
     })
     .boxed()
 }
-
-const CLAIM_RETRY: Duration = Duration::from_millis(20);
 
 enum DrainBatch {
     Complete,

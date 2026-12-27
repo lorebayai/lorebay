@@ -212,10 +212,13 @@ export async function restoreSpaceAction(
   const checked = restoreSpaceSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...payload } = checked.data;
-  return spaceSettingsAnswer(async () => {
+  const result = await spaceSettingsAnswer(async () => {
     await ensureSettingsReleased();
     return call(restoreSpace, payload, { idempotencyKey });
   });
+  return !result.ok && result.messageKey === unavailableMessage.messageKey
+    ? { ok: false, code: result.code }
+    : result;
 }
 
 export async function deleteSpaceAction(

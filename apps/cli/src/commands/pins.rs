@@ -480,6 +480,7 @@ async fn entry_id(space: &Space, path: &str) -> Result<String> {
     };
     if entry["kind"] == "deletion"
         || entry["items"].is_array()
+        || entry.get("moved_notice").is_some()
         || (entry["state"] == "proposed" && entry["version"].is_null())
     {
         return Err(Failure::not_found());

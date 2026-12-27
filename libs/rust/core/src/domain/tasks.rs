@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::cleanup_file_versions;
-use super::agent_files::{agent_file_refs, file_agent, link_person_names};
+use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
@@ -1474,7 +1474,7 @@ pub async fn delete_task(
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
     }
-    let deleted_reason = message!(messages, "core-offer-reason-deleted").english();
+    let deleted_reason = super::request_decide::deleted_offer_reason();
     let offers = end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
         .await
         .map_err(anyhow::Error::from)?;
@@ -3128,19 +3128,15 @@ async fn completed_agent_files(
         return Ok(Vec::new());
     }
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
-    let people = link_person_names(transaction, &caller.tenant_id, &rows).await?;
     let versions = FileVisibility::load(transaction, &rows).await?;
+    let people = file_person_names(transaction, &caller.tenant_id, &rows, versions.rows()).await?;
     let turned_down = TurnedDown::load(transaction, &rows).await?;
     rows.into_iter()
         .filter(|row| versions.visible(row))
         .map(|row| {
             let id = row.id;
             let version = versions.version(id);
-            let name = agent_name(
-                &names,
-                file_agent(version.map_or(row.agent_id, |row| row.agent_id))?,
-            )?;
-            let mut file = AgentFile::from_row(row, version, name, &people, settings)?;
+            let mut file = AgentFile::from_row(row, version, &names, &people, settings)?;
             turned_down.mark(id, &mut file);
             Ok(file)
         })

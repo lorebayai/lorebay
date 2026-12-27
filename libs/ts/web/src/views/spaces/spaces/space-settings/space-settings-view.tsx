@@ -207,7 +207,7 @@ export type SpaceSettingsViewProps = {
   confirmation?: SpaceSettingsConfirmation;
   onCloseConfirmation: () => void;
   notice?: SpaceNoticeData;
-  archive?: { byline: ReactNode; detail?: ReactNode; restore?: () => void };
+  archive?: { byline?: ReactNode; detail?: ReactNode; restore?: () => void };
   receipt?: string;
   refusal?: string;
   spaceBanner?: ReactNode;
@@ -523,12 +523,14 @@ function Editor({
   confirmNotice,
   saveRef,
   locked = false,
+  readOnly = false,
 }: {
   edit: NonNullable<SpaceSetting["edit"]>;
   cancel: () => void;
   confirmNotice?: ReactNode;
   saveRef?: RefObject<HTMLButtonElement | null>;
   locked?: boolean;
+  readOnly?: boolean;
 }) {
   const t = useTranslations();
   const {
@@ -538,6 +540,7 @@ function Editor({
     pending = false,
   } = edit;
   const busy = pending || locked;
+  const changesBlocked = busy || readOnly;
   const [value, setValue] = useState(field.initial);
   const [dirty, setDirty] = useState(false);
   const [prevInitial, setPrevInitial] = useState(field.initial);
@@ -569,6 +572,7 @@ function Editor({
           value={value}
           maxLength={field.maxLength}
           disabled={busy}
+          readOnly={readOnly}
           onChange={(event) => {
             setValue(event.currentTarget.value);
             setDirty(true);
@@ -588,7 +592,7 @@ function Editor({
         </VisuallyHidden>
         <Select
           value={value || null}
-          disabled={busy}
+          disabled={changesBlocked}
           onValueChange={(next) => {
             setValue(next ?? "");
             setDirty(true);
@@ -651,7 +655,7 @@ function Editor({
                 label={label ?? value}
                 description={description}
                 icon={icon}
-                disabled={busy || disabled}
+                disabled={changesBlocked || disabled}
               />
             ),
           )}
@@ -672,7 +676,7 @@ function Editor({
       aria-label={edit.label}
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy || !canSave) return;
+        if (changesBlocked || !canSave) return;
         setError(onSave(value.trim()));
       }}
     >
@@ -689,7 +693,7 @@ function Editor({
           variant="primary"
           size="page-action"
           type="submit"
-          disabled={busy || !canSave}
+          disabled={changesBlocked || !canSave}
           loading={pending}
           loadingLabel={verb}
         >
@@ -835,7 +839,7 @@ function Section({
                 }
               />
             )}
-            {editable && row.edit && edit === row.id && (
+            {row.edit && edit === row.id && (
               <Editor
                 key={editorKey(row.id, row.edit)}
                 edit={row.edit}
@@ -844,6 +848,7 @@ function Section({
                   onEdit();
                 }}
                 locked={locked}
+                readOnly={!editable}
                 confirmNotice={
                   row.id === "visibility" ? visibilityConfirmNotice : undefined
                 }
@@ -1128,7 +1133,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         {props.spaceBanner}
         {!props.notice && <FrameOfflineNotice />}
         <SpaceNotice notice={props.notice} />
-        {props.archive && (
+        {props.archive?.byline && (
           <Banner
             tone="neutral"
             title={props.archive.byline}

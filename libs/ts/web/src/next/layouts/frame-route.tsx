@@ -48,7 +48,14 @@ import {
 import { usePhone } from "../pages/use-phone";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
-import { HoldMove, MoveHeld, StartMove } from "./moved-address";
+import {
+  HoldMove,
+  MoveHeld,
+  RegisterLeaveGuard,
+  StartMove,
+  WatchLiveSpace,
+} from "./moved-address";
+import type { LeaveGuard } from "../../shell/hold-move";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -109,7 +116,11 @@ import {
   useSessionWatch,
   useSignOutListener,
 } from "../../shell/sign-out-signal";
-import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
+import {
+  CurrentLiveView,
+  CurrentNamespace,
+  CurrentSpace,
+} from "./current-namespace";
 
 const railAreas = {
   home: "home",
@@ -329,12 +340,30 @@ export default function FrameRoute({
   const listed = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
     : undefined;
+  const [drawnSpace, setDrawnSpace] = useState<{
+    namespace: string;
+    space: FrameData["spaces"][number];
+  }>();
+  const drawSpace = useCallback(
+    (namespace: string, space: FrameData["spaces"][number]) => {
+      const page = { namespace, space };
+      setDrawnSpace(page);
+      return () => {
+        setDrawnSpace((current) => (current === page ? undefined : current));
+      };
+    },
+    [],
+  );
   // A tab can outlast its space's address; losing the space remounts the page and drops typed text.
   const [kept, setKept] = useState<{ href: string; id: string }>();
   if (listed && (kept?.href !== listed.href || kept.id !== listed.id))
     setKept({ href: listed.href, id: listed.id });
   const currentSpace =
     listed ??
+    (drawnSpace?.namespace === namespace.id &&
+    drawnSpace.space.href === spaceAddress
+      ? drawnSpace.space
+      : undefined) ??
     (kept?.href === spaceAddress
       ? frame.spaces.find(({ id }) => id === kept?.id)
       : undefined);
@@ -524,6 +553,20 @@ export default function FrameRoute({
   const [following, setFollowing] = useState(0);
   const [moving, startMove] = useTransition();
   const [heldMoves, setHeldMoves] = useState(0);
+  const [watchedSpace, setWatchedSpace] = useState<string>();
+  const watchSpace = useCallback((id: string) => {
+    setWatchedSpace(id);
+    return () => {
+      setWatchedSpace((current) => (current === id ? undefined : current));
+    };
+  }, []);
+  const leaveGuards = useRef(new Set<LeaveGuard>());
+  const registerLeaveGuard = useCallback((guard: LeaveGuard) => {
+    leaveGuards.current.add(guard);
+    return () => {
+      leaveGuards.current.delete(guard);
+    };
+  }, []);
   const holdMove = useCallback(() => {
     setHeldMoves((count) => count + 1);
     let active = true;
@@ -594,7 +637,7 @@ export default function FrameRoute({
     [currentTenantAddress, namespaceId, refresh],
   );
 
-  const follow = useCallback(
+  const performFollow = useCallback(
     (href: string) => {
       const target = navigationTarget(base, href, window.location.href);
       if (!target) return;
@@ -692,6 +735,21 @@ export default function FrameRoute({
     ],
   );
 
+  const follow = useCallback(
+    (href: string) => {
+      const target = navigationTarget(base, href, window.location.href);
+      if (!target) return;
+      const proceed = () => {
+        void performFollow(href);
+      };
+      for (const guard of [...leaveGuards.current]) {
+        if (guard(href, proceed)) return;
+      }
+      return performFollow(href);
+    },
+    [base, performFollow],
+  );
+
   const countsScope = useRef<CountsScope | null>(null);
   const navigate = useCallback(
     (href: string) => {
@@ -772,9 +830,14 @@ export default function FrameRoute({
     onRefused: onLiveRefused,
   });
 
+  const liveSpaceId =
+    spaceId ??
+    (spaceAddress && kept?.href === spaceAddress && watchedSpace === kept.id
+      ? kept.id
+      : undefined);
   const liveScope = {
     namespace: live ? namespaceId : "",
-    space: currentSpace ? spaceId : undefined,
+    space: liveSpaceId,
     liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
     switcher,
   };
@@ -848,7 +911,13 @@ export default function FrameRoute({
         !resync &&
         ((!consumed && shows(kind, entry, match)) ||
           shows(kind, panelEntry, panelMatch));
+      // The space layout reads access and archive state separately from the outline.
+      const spaceLayoutResync =
+        resync &&
+        (hint.scopes.length === 0 ||
+          scopes.some(({ scope }) => scope === "space" || scope === "tenant"));
       const refreshAfterCounts =
+        spaceLayoutResync ||
         ((!consumed || panelOpen) &&
           (accessChanged || resync || reconcileSeen)) ||
         pageShowsHint ||
@@ -991,6 +1060,7 @@ export default function FrameRoute({
     canCreate: canCreateSpace,
     takenSlugs: spaceSlugs,
     startMove,
+    onNavigate: navigate,
     onCreated: () => {
       setCreatingSpace(false);
     },
@@ -1258,9 +1328,7 @@ export default function FrameRoute({
           outline: liveOutline,
         }}
       >
-        <FrameSpaceScope.Provider value={currentSpace}>
-          {children}
-        </FrameSpaceScope.Provider>
+        {children}
       </CurrentLiveView.Provider>
       <noscript>
         <SignOutForm action={signOut} />
@@ -1269,34 +1337,38 @@ export default function FrameRoute({
   );
   const shell = (
     <CurrentNamespace.Provider value={draw}>
-      <FrameWebBase.Provider value={base}>
-        <FrameContext
-          value={{
-            frame: frameProps,
-            pageBanner: scope ? pageBanner : undefined,
-            path: routedPath,
-            scope,
-            lastSpace,
-            navigate: follow,
-            leave,
-          }}
-        >
-          <CountOfflineNotice value={countNotice}>
-            <FrameOfflineRetry value={offline ? refresh : null}>
-              <AgentPanel panel={panel}>
-                {scope ? (
-                  content
-                ) : (
-                  <AppFrame {...frameProps}>
-                    {pageBanner}
-                    {content}
-                  </AppFrame>
-                )}
-              </AgentPanel>
-            </FrameOfflineRetry>
-          </CountOfflineNotice>
-        </FrameContext>
-      </FrameWebBase.Provider>
+      <CurrentSpace.Provider value={drawSpace}>
+        <FrameSpaceScope.Provider value={currentSpace}>
+          <FrameWebBase.Provider value={base}>
+            <FrameContext
+              value={{
+                frame: frameProps,
+                pageBanner: scope ? pageBanner : undefined,
+                path: routedPath,
+                scope,
+                lastSpace,
+                navigate: follow,
+                leave,
+              }}
+            >
+              <CountOfflineNotice value={countNotice}>
+                <FrameOfflineRetry value={offline ? refresh : null}>
+                  <AgentPanel panel={panel}>
+                    {scope ? (
+                      content
+                    ) : (
+                      <AppFrame {...frameProps}>
+                        {pageBanner}
+                        {content}
+                      </AppFrame>
+                    )}
+                  </AgentPanel>
+                </FrameOfflineRetry>
+              </CountOfflineNotice>
+            </FrameContext>
+          </FrameWebBase.Provider>
+        </FrameSpaceScope.Provider>
+      </CurrentSpace.Provider>
     </CurrentNamespace.Provider>
   );
   if (endingSession) return null;
@@ -1314,19 +1386,25 @@ export default function FrameRoute({
           <AppNavigateScope.Provider value={navigate}>
             <AppRefreshScope.Provider value={refresh}>
               <StartMove value={startMove}>
-                <HoldMove value={holdMove}>
-                  <MoveHeld
-                    value={
-                      offline !== false ||
-                      following > 0 ||
-                      moving ||
-                      heldMoves > 0
-                    }
-                  >
-                    <DropMovedNotice />
-                    <ServerAway value={offline === "away"}>{shell}</ServerAway>
-                  </MoveHeld>
-                </HoldMove>
+                <WatchLiveSpace value={watchSpace}>
+                  <RegisterLeaveGuard value={registerLeaveGuard}>
+                    <HoldMove value={holdMove}>
+                      <MoveHeld
+                        value={
+                          offline !== false ||
+                          following > 0 ||
+                          moving ||
+                          heldMoves > 0
+                        }
+                      >
+                        <DropMovedNotice />
+                        <ServerAway value={offline === "away"}>
+                          {shell}
+                        </ServerAway>
+                      </MoveHeld>
+                    </HoldMove>
+                  </RegisterLeaveGuard>
+                </WatchLiveSpace>
               </StartMove>
             </AppRefreshScope.Provider>
           </AppNavigateScope.Provider>

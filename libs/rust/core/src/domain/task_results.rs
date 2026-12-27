@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter::once;
 use std::slice::from_ref;
 
@@ -17,14 +17,15 @@ use super::people::people_names;
 use super::task_marks::{add_agent_marks, result_slots};
 use super::task_passages::ResolvedPassage;
 use super::task_result_sections::{
-    ConfidenceLevel, PreparedResultSections, ResultConfidence, empty_sections_for,
-    insert_decisions, insert_open_notes, load_decisions_for_results, load_deliverables_for_results,
-    load_open_notes_for_results, place_passages, resolve_decision_checkpoints,
-    resolve_open_note_checkpoints, resolve_verified_checkpoints, snapshot_deliverables,
+    ConfidenceLevel, PreparedResultSections, ResultConfidence, ResultDeliverableTombstone,
+    empty_sections_for, insert_decisions, insert_open_notes, load_decisions_for_results,
+    load_deliverables_for_results, load_open_notes_for_results, place_passages,
+    resolve_decision_checkpoints, resolve_open_note_checkpoints, resolve_verified_checkpoints,
+    snapshot_deliverables,
 };
 use super::task_review::{TaskReviewState, append_used_by, unreviewed_to_review_words};
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
-use super::task_verified::{insert_verified_items, load_verified_for_results};
+use super::task_verified::{VerifiedItem, insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
 use super::{
     AgentMark, Checkpoint, CheckpointResult, CheckpointResultAdded, Page, PageOptions, TaskError,
@@ -278,13 +279,29 @@ pub(super) async fn promote_draft_to_done(
             .await?
             .id
     };
-    let versions = snapshot_deliverables(transaction, task, result_id, created_at).await?;
-    crate::repository::AgentFileVersionRepository::builder()
+    promote_done_files(transaction, task, result_id, created_at).await?;
+    Ok(result_id)
+}
+
+async fn promote_done_files(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+    result_id: Uuid,
+    created_at: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    let (versions, file_numbers) =
+        snapshot_deliverables(transaction, task, result_id, created_at).await?;
+    bind_verified_evidence(transaction, task.tenant_id, result_id, &file_numbers).await?;
+    let files = crate::repository::AgentFileVersionRepository::builder()
         .connection(transaction)
-        .build()
+        .build();
+    files
         .promote_task_drafts_to_final(task.id, &versions)
         .await?;
-    Ok(result_id)
+    files
+        .promote_person_task_drafts((task.tenant_id, task.space_id, task.id))
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn delete_results_for_task(
@@ -446,6 +463,7 @@ pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
         };
         let (verified_items, verified_count) = verified.remove(&row.id).unwrap_or_default();
         let row_deliverables = deliverables.remove(&row.id).unwrap_or_default();
+        let verified_items = attach_verified_tombstones(verified_items, &row_deliverables);
         let open = place_passages(
             open_notes.remove(&row.id).unwrap_or_default(),
             &row_deliverables,
@@ -601,8 +619,9 @@ pub(super) async fn snapshot_draft(
         })
         .await?;
     let draft_slice = from_ref(&draft.id);
-    copy_snapshot_sections(transaction, draft_slice, snapshot_id).await?;
-    snapshot_deliverables(transaction, task, snapshot_id, draft.created_at).await?;
+    let (_, file_numbers) =
+        snapshot_deliverables(transaction, task, snapshot_id, draft.created_at).await?;
+    copy_snapshot_sections(transaction, draft_slice, snapshot_id, &file_numbers).await?;
     Ok(())
 }
 
@@ -610,9 +629,10 @@ async fn copy_snapshot_sections(
     transaction: &DatabaseTransaction,
     draft_id: &[Uuid],
     snapshot_id: Uuid,
+    file_numbers: &HashMap<Uuid, i64>,
 ) -> Result<(), TaskError> {
     copy_snapshot_decisions(transaction, draft_id, snapshot_id).await?;
-    copy_snapshot_verified(transaction, draft_id, snapshot_id).await?;
+    copy_snapshot_verified(transaction, draft_id, snapshot_id, file_numbers).await?;
     copy_snapshot_open_notes(transaction, draft_id, snapshot_id).await?;
     Ok(())
 }
@@ -651,6 +671,7 @@ async fn copy_snapshot_verified(
     transaction: &DatabaseTransaction,
     draft_id: &[Uuid],
     snapshot_id: Uuid,
+    file_numbers: &HashMap<Uuid, i64>,
 ) -> Result<(), TaskError> {
     let repo = TaskVerifiedItemRepository::builder()
         .connection(transaction)
@@ -659,21 +680,80 @@ async fn copy_snapshot_verified(
         .for_results(draft_id)
         .await?
         .into_iter()
-        .map(|row| space_task_verified_item::ActiveModel {
-            id: Set(primary_key()),
-            tenant_id: Set(row.tenant_id),
-            task_result_id: Set(snapshot_id),
-            number: Set(row.number),
-            what: Set(row.what),
-            agent_outcome: Set(row.agent_outcome),
-            evidence: Set(row.evidence),
-            text_folded: Set(None),
-            checkpoint_id: Set(row.checkpoint_id),
-            created_at: Set(row.created_at),
+        .map(|row| {
+            let evidence_file_number = row
+                .evidence_file_number
+                .or_else(|| evidence_file_number(row.evidence.as_deref(), file_numbers));
+            space_task_verified_item::ActiveModel {
+                id: Set(primary_key()),
+                tenant_id: Set(row.tenant_id),
+                task_result_id: Set(snapshot_id),
+                number: Set(row.number),
+                what: Set(row.what),
+                agent_outcome: Set(row.agent_outcome),
+                evidence: Set(row.evidence),
+                evidence_file_number: Set(evidence_file_number),
+                text_folded: Set(None),
+                checkpoint_id: Set(row.checkpoint_id),
+                created_at: Set(row.created_at),
+            }
         })
         .collect();
     repo.insert_many(models).await?;
     Ok(())
+}
+
+async fn bind_verified_evidence(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    result_id: Uuid,
+    file_numbers: &HashMap<Uuid, i64>,
+) -> Result<(), TaskError> {
+    if file_numbers.is_empty() {
+        return Ok(());
+    }
+    let repo = TaskVerifiedItemRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut bindings: BTreeMap<i64, Vec<Uuid>> = BTreeMap::new();
+    for row in repo.for_results(from_ref(&result_id)).await? {
+        if row.evidence_file_number.is_some() {
+            continue;
+        }
+        if let Some(number) = evidence_file_number(row.evidence.as_deref(), file_numbers) {
+            bindings.entry(number).or_default().push(row.id);
+        }
+    }
+    if !bindings.is_empty() {
+        repo.set_evidence_file_numbers(tenant_id, bindings).await?;
+    }
+    Ok(())
+}
+
+fn evidence_file_number(evidence: Option<&str>, file_numbers: &HashMap<Uuid, i64>) -> Option<i64> {
+    let id = Uuid::parse_str(evidence?.trim()).ok()?;
+    file_numbers.get(&id).copied()
+}
+
+fn attach_verified_tombstones(
+    mut items: Vec<VerifiedItem>,
+    deliverables: &[ResultDeliverable],
+) -> Vec<VerifiedItem> {
+    let tombstones: HashMap<&str, &ResultDeliverableTombstone> = deliverables
+        .iter()
+        .filter_map(|item| match item {
+            ResultDeliverable::Tombstone(tombstone) => Some((tombstone.key.as_str(), tombstone)),
+            ResultDeliverable::File(_) => None,
+        })
+        .collect();
+    for item in &mut items {
+        if let Some(key) = item.evidence_file_key.as_deref()
+            && let Some(tombstone) = tombstones.get(key)
+        {
+            item.evidence_tombstone = Some((*tombstone).clone());
+        }
+    }
+    items
 }
 
 async fn copy_snapshot_open_notes(

@@ -3,13 +3,14 @@ use std::sync::Arc;
 use lorebay_core::{
     AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, InboxPlace, InboxRequestFilters,
     NewSpace, PageOptions, PersonDetails, PersonRequestFilters, PersonRequestListItem,
-    PersonRequestStatus, PersonRequestTarget, RemovalConfirmation, SpaceChanges, SpaceHoldScope,
-    SpaceMemberError, SpaceMemberFilters, SpaceRole, WaitingRequestFilters, WriteOperation,
-    add_space_member, ask_question, change_agent_member_role, change_person, change_space,
-    create_space_as_owner, get_goal, list_arrivals, list_inbox_requests, list_person_requests,
-    list_space_members, list_waiting_requests, read_person_request, read_person_request_by_id,
-    read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
-    resolve_tenant_person_id, set_goal, withdraw_person_request,
+    PersonRequestStatus, PersonRequestTarget, RemovalConfirmation, RequestDecline, SpaceChanges,
+    SpaceHoldScope, SpaceMemberError, SpaceMemberFilters, SpaceRole, WaitingRequestFilters,
+    WriteOperation, add_space_member, ask_question, change_agent_member_role, change_person,
+    change_space, create_space_as_owner, decline_request, get_goal, list_arrivals,
+    list_inbox_requests, list_person_requests, list_space_members, list_waiting_requests,
+    read_person_request, read_person_request_by_id, read_space, read_space_agent_member,
+    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id, set_goal,
+    withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ use super::super::helpers::{
     notification_reads, rm_person, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::pins::RefuseWrite;
+use super::super::space_hold::hold_for_review;
 use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
 use super::writes::{member, person};
 
@@ -252,7 +254,7 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
         panic!("{outcome:?}");
     };
     let reason = decided.request.details.reason.as_deref();
-    assert_eq!(reason, Some("What this would change is no longer there."));
+    assert_eq!(reason, Some("The member is no longer in this space."));
     Ok(())
 }
 
@@ -303,7 +305,7 @@ async fn withdraws_gone(fixture: &Fixture) -> anyhow::Result<()> {
     let request = decided.request;
     assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
     let reason = request.details.reason.as_deref();
-    assert_eq!(reason, Some("What this would change is no longer there."));
+    assert_eq!(reason, Some("The member is no longer in this space."));
     assert_eq!(request.decided_by.as_deref(), Some("alice"));
     let named = |event: &Event| event.metadata.get("request") == Some(&json!(id));
     assert!(
@@ -723,7 +725,7 @@ async fn leave_refusals(fixture: &Fixture) -> anyhow::Result<()> {
 
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
-    super::super::space_hold::hold_for_review(&fixture.state, TENANT_ID, scope).await?;
+    hold_for_review(&fixture.state, TENANT_ID, scope).await?;
     let held = ask_on(
         &fixture.state,
         &fixture.agent,
@@ -732,6 +734,75 @@ async fn leave_refusals(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await;
     assert_eq!(held.unwrap_err().code(), "space.held");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_approval_passes_hold_only_toward_lifting_it() {
+    with_postgres(async |fixture| asks_held(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| asks_held(fixture).await.unwrap()).await;
+}
+
+async fn asks_held(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    contributors(fixture, &["lee"]).await?;
+    let owner = browser(&fixture.person);
+    hold_as_private(fixture).await?;
+
+    for (operation, arguments, code) in [
+        ("change_space", json!({"name": "Crew"}), "space.held"),
+        ("remove_member", json!({"member": "alice"}), "space.held"),
+        ("delete_space", json!({}), "caller.person_only"),
+    ] {
+        let asked = (operation, arguments);
+        let refused = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await;
+        assert_eq!(refused.unwrap_err().code(), code, "{operation}");
+    }
+    for (operation, arguments) in [
+        ("change_space", json!({"visibility": "open"})),
+        ("remove_member", json!({"member": "lee"})),
+        ("archive_space", json!({})),
+    ] {
+        let id = ask(fixture, operation, arguments).await?;
+        let read = request(fixture, &id).await?.details;
+        assert_eq!(read.held_space_detail, None, "{operation}");
+        assert_eq!(read.decisions.len(), 2, "{operation}");
+        assert_resolved(&approve(&fixture.state, &owner, &id).await?);
+    }
+    Ok(())
+}
+
+async fn hold_as_private(fixture: &Fixture) -> anyhow::Result<()> {
+    let private = ask(fixture, "change_space", json!({"visibility": "private"})).await?;
+    approve(&fixture.state, &browser(&fixture.person), &private).await?;
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
+    hold_for_review(&fixture.state, TENANT_ID, scope).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn decline_request_is_refused_when_held_space_removal_is_own() {
+    with_postgres(async |fixture| keeps_own_removal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| keeps_own_removal(fixture).await.unwrap()).await;
+}
+
+async fn keeps_own_removal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    person(fixture, "eve").await?;
+    member(fixture, "eve", SpaceRole::Owner).await?;
+    let id = ask(fixture, "remove_member", json!({"member": "alice"})).await?;
+    hold_as_private(fixture).await?;
+
+    let read = request(fixture, &id).await?.details;
+    assert!(read.held_space_detail.is_some());
+    let owner = browser(&fixture.person);
+    let declined = RequestDecline::default();
+    let refused = fixture
+        .state
+        .run_write(async |w| decline_request(w, &owner, SPACE, &id, declined).await)
+        .await;
+    assert_eq!(refused.unwrap_err().code(), "space.held");
     Ok(())
 }
 

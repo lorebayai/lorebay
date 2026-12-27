@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useEffectEvent, useReducer } from "react";
+import { useEffect, useEffectEvent, useReducer, useState } from "react";
 
 const mark = "__lorebayBackStep";
 // The address whose entry the mounted step pushed; any other mark is left from a reload or an earlier visit.
 let steppedAt: string | undefined;
 let leaving: Promise<void> | undefined;
+const activeSteps = new Set<symbol>();
 
 function marked(state: unknown) {
   return Boolean((state as Record<string, unknown> | null)?.[mark]);
@@ -63,6 +64,7 @@ export function useBackStep(
   back: () => boolean,
 ) {
   const active = open && enabled;
+  const [stepId] = useState(() => Symbol());
   // The router's own listener may have rendered and marked the entry again; the event still says what was popped.
   const popped = useEffectEvent((event: PopStateEvent) => {
     if (!active || leaving || marked(event.state)) return;
@@ -78,21 +80,29 @@ export function useBackStep(
     window.addEventListener("popstate", pop);
     return () => {
       window.removeEventListener("popstate", pop);
-      steppedAt = undefined;
+      activeSteps.delete(stepId);
+      if (activeSteps.size === 0) steppedAt = undefined;
     };
-  }, []);
+  }, [stepId]);
   const [, renderAgain] = useReducer((count: number) => count + 1, 0);
   // Runs on every render: a router refresh rewrites the entry's state without the mark.
   useEffect(() => {
     if (leaving) {
       // Going back lands later, so a step opened meanwhile is taken on the render after it.
-      if (active) void leaving.then(renderAgain);
+      if (active) {
+        activeSteps.add(stepId);
+        void leaving.then(renderAgain);
+      } else {
+        activeSteps.delete(stepId);
+      }
       return;
     }
     if (!active) {
-      void leaveBackStep();
+      activeSteps.delete(stepId);
+      if (activeSteps.size === 0) void leaveBackStep();
       return;
     }
+    activeSteps.add(stepId);
     if (!onStep())
       step(steppedAt === window.location.href ? "replaceState" : "pushState");
   });

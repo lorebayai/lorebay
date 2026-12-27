@@ -15,6 +15,7 @@ import {
   Pin,
   Tag,
   Target,
+  Undo2,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -86,6 +87,7 @@ export type OverviewClientProps = {
   /** A new one for each server render, which reads every source again. */
   asOf: number;
   spaceBanner?: ReactNode;
+  readOnly?: boolean;
   /** A request stands beside the Overview, so no See all panel does. */
   requestOpen?: boolean;
 };
@@ -295,6 +297,7 @@ export function OverviewClient(props: OverviewClientProps) {
     namespace: props.namespaceId,
     space: space.id,
     released: navigation.released,
+    readOnly: props.readOnly,
     onEdit: () => {
       setPanel(undefined);
     },
@@ -357,6 +360,7 @@ export function OverviewClient(props: OverviewClientProps) {
   }
 
   const goals = answers.goals ?? [];
+  const returned = answers.returned ?? [];
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const only = own.length === 1 ? own[0] : undefined;
@@ -432,6 +436,18 @@ export function OverviewClient(props: OverviewClientProps) {
         },
       },
       empty: false,
+    }),
+    returned: widget(["returned"], {
+      title: t("web.spaceOverview.client.returnedAndFailed"),
+      icon: Undo2,
+      content: {
+        type: "returned",
+        data: {
+          records: returned,
+          seeAll: { href: routePath("tasks", params) },
+        },
+      },
+      empty: !returned.length,
     }),
     changes: widget(["seen"], {
       title: t("web.spaceOverview.client.sinceYouLooked"),
@@ -546,6 +562,7 @@ export function OverviewClient(props: OverviewClientProps) {
 
   // Drawn only in Edit layout, and kept for someone who loses the role there, to say why.
   const unpinList =
+    !props.readOnly &&
     navigation.released.has("pins") &&
     (answers.pins ? (
       <UnpinList
@@ -573,6 +590,7 @@ export function OverviewClient(props: OverviewClientProps) {
         spaceId={space.id}
         spaceSlug={space.slug}
         spaceRole={space.role}
+        readOnly={props.readOnly}
         phone={phone}
         state="ready"
         title={space.name}
@@ -612,7 +630,7 @@ export function OverviewClient(props: OverviewClientProps) {
           setPanel(undefined);
         }}
       />
-      {getStarted.aside}
+      {!props.readOnly && getStarted.aside}
     </>
   );
 }

@@ -16,6 +16,11 @@ import {
 } from "../../../primitives/menu";
 import { Notice } from "../../../primitives/notice";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../../primitives/popover";
+import {
   SegmentedControl,
   SegmentedControlItem,
 } from "../../../primitives/segmented-control";
@@ -422,6 +427,159 @@ function GoalHeading({
       setOutlined={setOutlined}
     />
   );
+  const pursuitContent = (
+    <>
+      {scene.pursuit === "unassigned" ? (
+        <p>{t("ui.goalLive.liveHeader.noAgent")}</p>
+      ) : (
+        <>
+          <p>
+            <CanvasActorTile actor={actorByName(scene.agent)} size={24} />{" "}
+            <span>
+              {t.rich("ui.goalLive.liveHeader.pursues", {
+                agent: scene.agent,
+                since: scene.since,
+                strong: (chunks) => <strong>{chunks}</strong>,
+                v: bdi,
+                harness: () => (
+                  <RecordHarness actor={actorByName(scene.agent)} />
+                ),
+              })}
+            </span>
+          </p>
+          <p>
+            <RecordMark actor={actorByName(scene.sponsor)} />{" "}
+            <span>
+              {t.rich("ui.goalLive.liveHeader.sponsors", {
+                sponsor: scene.sponsor,
+                agent: scene.agent,
+                v: bdi,
+                harness: () => (
+                  <RecordHarness actor={actorByName(scene.sponsor)} />
+                ),
+              })}
+            </span>
+          </p>
+        </>
+      )}
+      <p>
+        <RecordMark actor={actorByName(scene.owner ?? scene.reader)} />{" "}
+        <span>
+          {scene.readerPresence
+            ? t.rich("ui.goalLive.liveHeader.ownedByPresence", {
+                owner: scene.owner ?? scene.reader,
+                presence: scene.readerPresence,
+                v: bdi,
+                harness: () => (
+                  <RecordHarness
+                    actor={actorByName(scene.owner ?? scene.reader)}
+                  />
+                ),
+              })
+            : t.rich("ui.goalLive.liveHeader.ownedBy", {
+                owner: scene.owner ?? scene.reader,
+                v: bdi,
+                harness: () => (
+                  <RecordHarness
+                    actor={actorByName(scene.owner ?? scene.reader)}
+                  />
+                ),
+              })}
+        </span>
+      </p>
+      {scene.round && (
+        <p>
+          <span>
+            {scene.round.cap
+              ? t.rich("ui.goalLive.liveHeader.roundCapped", {
+                  round: String(scene.round.number),
+                  cap: String(scene.round.cap),
+                  agent: scene.agent,
+                  age: scene.round.age,
+                  due: scene.round.nextUpdate,
+                  v: bdi,
+                })
+              : t("ui.goalLive.liveHeader.round", {
+                  round: String(scene.round.number),
+                  age: scene.round.age,
+                  due: scene.round.nextUpdate,
+                })}
+          </span>
+        </p>
+      )}
+      {scene.plan && (
+        <div className={local.planSummary}>
+          <p>
+            <Link
+              variant={"ink"}
+              render={<button type="button" />}
+              className={local.planLink}
+              data-testid="live-open-plan"
+              onClick={() => {
+                setPursuitOpen(false);
+                onPlan();
+              }}
+            >
+              {t("ui.goalLive.liveHeader.planSummary", {
+                rev: String(scene.plan.number),
+                done: scene.plan.done,
+                total: scene.plan.total,
+                discovered: scene.plan.discovered,
+                hasSince: scene.plan.discoveredSince ? "yes" : "no",
+                since: scene.plan.discoveredSince
+                  ? String(scene.plan.discoveredSince)
+                  : "",
+              })}
+            </Link>
+          </p>
+          <div
+            className={local.planProgress}
+            role="img"
+            aria-label={t("ui.goalLive.liveHeader.planBarLabel", {
+              done: scene.plan.done,
+              total: scene.plan.total,
+            })}
+          >
+            <span
+              style={{
+                inlineSize:
+                  String(
+                    (scene.plan.done / Math.max(1, scene.plan.total)) * 100,
+                  ) + "%",
+              }}
+            />
+          </div>
+          {scene.plan.progress && (
+            <p>
+              {t("ui.goalLive.liveHeader.planProgress", {
+                underWay: scene.plan.progress.underWay,
+                planned: scene.plan.progress.planned,
+                failed: scene.plan.progress.failed,
+                canceled: scene.plan.progress.canceled,
+              })}
+            </p>
+          )}
+          {scene.plan.liveExceptions?.slice(0, 4).map((exception) => (
+            <p key={exception}>{exception}</p>
+          ))}
+          {scene.asks.length > 0 && (
+            <p>
+              {t("ui.goalLive.liveHeader.waitingOnYou", {
+                count: scene.asks.length,
+              })}
+            </p>
+          )}
+          {scene.otherAsks?.length ? (
+            <p>
+              {t("ui.goalLive.liveHeader.waitingOnOthers", {
+                count: scene.otherAsks.length,
+              })}
+            </p>
+          ) : null}
+        </div>
+      )}
+    </>
+  );
   return (
     <LiveHeaderFrame
       phone={phone}
@@ -470,180 +628,45 @@ function GoalHeading({
             <Icon icon={ChevronRight} />
           </Link>
           <div className={local.quickControls}>
-            <details
-              className={local.pursuit}
-              onToggle={(event) => {
-                setPursuitOpen(event.currentTarget.open);
-              }}
-            >
-              <summary data-testid="live-pursuit-plan">
-                {t("ui.goalLive.liveHeader.pursuitAndPlan")}{" "}
-                <Icon icon={ChevronDown} />
-              </summary>
-              {pursuitOpen && (
-                <div className={local.pursuitBody}>
-                  {scene.pursuit === "unassigned" ? (
-                    <p>{t("ui.goalLive.liveHeader.noAgent")}</p>
-                  ) : (
-                    <>
-                      <p>
-                        <CanvasActorTile
-                          actor={actorByName(scene.agent)}
-                          size={24}
-                        />{" "}
-                        <span>
-                          {t.rich("ui.goalLive.liveHeader.pursues", {
-                            agent: scene.agent,
-                            since: scene.since,
-                            strong: (chunks) => <strong>{chunks}</strong>,
-                            v: bdi,
-                            harness: () => (
-                              <RecordHarness actor={actorByName(scene.agent)} />
-                            ),
-                          })}
-                        </span>
-                      </p>
-                      <p>
-                        <RecordMark actor={actorByName(scene.sponsor)} />{" "}
-                        <span>
-                          {t.rich("ui.goalLive.liveHeader.sponsors", {
-                            sponsor: scene.sponsor,
-                            agent: scene.agent,
-                            v: bdi,
-                            harness: () => (
-                              <RecordHarness
-                                actor={actorByName(scene.sponsor)}
-                              />
-                            ),
-                          })}
-                        </span>
-                      </p>
-                    </>
-                  )}
-                  <p>
-                    <RecordMark
-                      actor={actorByName(scene.owner ?? scene.reader)}
-                    />{" "}
-                    <span>
-                      {scene.readerPresence
-                        ? t.rich("ui.goalLive.liveHeader.ownedByPresence", {
-                            owner: scene.owner ?? scene.reader,
-                            presence: scene.readerPresence,
-                            v: bdi,
-                            harness: () => (
-                              <RecordHarness
-                                actor={actorByName(scene.owner ?? scene.reader)}
-                              />
-                            ),
-                          })
-                        : t.rich("ui.goalLive.liveHeader.ownedBy", {
-                            owner: scene.owner ?? scene.reader,
-                            v: bdi,
-                            harness: () => (
-                              <RecordHarness
-                                actor={actorByName(scene.owner ?? scene.reader)}
-                              />
-                            ),
-                          })}
-                    </span>
-                  </p>
-                  {scene.round && (
-                    <p>
-                      <span>
-                        {scene.round.cap
-                          ? t.rich("ui.goalLive.liveHeader.roundCapped", {
-                              round: String(scene.round.number),
-                              cap: String(scene.round.cap),
-                              agent: scene.agent,
-                              age: scene.round.age,
-                              due: scene.round.nextUpdate,
-                              v: bdi,
-                            })
-                          : t("ui.goalLive.liveHeader.round", {
-                              round: String(scene.round.number),
-                              age: scene.round.age,
-                              due: scene.round.nextUpdate,
-                            })}
-                      </span>
-                    </p>
-                  )}
-                  {scene.plan && (
-                    <div className={local.planSummary}>
-                      <p>
-                        <Link
-                          variant={"ink"}
-                          render={<button type="button" />}
-                          className={local.planLink}
-                          data-testid="live-open-plan"
-                          onClick={() => {
-                            onPlan();
-                          }}
-                        >
-                          {t("ui.goalLive.liveHeader.planSummary", {
-                            rev: String(scene.plan.number),
-                            done: scene.plan.done,
-                            total: scene.plan.total,
-                            discovered: scene.plan.discovered,
-                            hasSince: scene.plan.discoveredSince ? "yes" : "no",
-                            since: scene.plan.discoveredSince
-                              ? String(scene.plan.discoveredSince)
-                              : "",
-                          })}
-                        </Link>
-                      </p>
-                      <div
-                        className={local.planProgress}
-                        role="img"
-                        aria-label={t("ui.goalLive.liveHeader.planBarLabel", {
-                          done: scene.plan.done,
-                          total: scene.plan.total,
-                        })}
-                      >
-                        <span
-                          style={{
-                            inlineSize:
-                              String(
-                                (scene.plan.done /
-                                  Math.max(1, scene.plan.total)) *
-                                  100,
-                              ) + "%",
-                          }}
-                        />
-                      </div>
-                      {scene.plan.progress && (
-                        <p>
-                          {t("ui.goalLive.liveHeader.planProgress", {
-                            underWay: scene.plan.progress.underWay,
-                            planned: scene.plan.progress.planned,
-                            failed: scene.plan.progress.failed,
-                            canceled: scene.plan.progress.canceled,
-                          })}
-                        </p>
-                      )}
-                      {scene.plan.liveExceptions
-                        ?.slice(0, 4)
-                        .map((exception) => (
-                          <p key={exception}>{exception}</p>
-                        ))}
-                      {scene.asks.length > 0 && (
-                        <p>
-                          {t("ui.goalLive.liveHeader.waitingOnYou", {
-                            count: scene.asks.length,
-                          })}
-                        </p>
-                      )}
-                      {scene.otherAsks?.length ? (
-                        <p>
-                          {t("ui.goalLive.liveHeader.waitingOnOthers", {
-                            count: scene.otherAsks.length,
-                          })}
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              )}
-            </details>
+            {enlargedText ? (
+              <details
+                className={local.pursuit}
+                open={pursuitOpen}
+                onToggle={(event) => {
+                  setPursuitOpen(event.currentTarget.open);
+                }}
+              >
+                <summary data-testid="live-pursuit-plan">
+                  {t("ui.goalLive.liveHeader.pursuitAndPlan")}{" "}
+                  <Icon icon={ChevronDown} />
+                </summary>
+                {pursuitOpen && (
+                  <div className={local.pursuitBody}>{pursuitContent}</div>
+                )}
+              </details>
+            ) : (
+              <Popover
+                presentation={phone ? "sheet" : "popover"}
+                open={pursuitOpen}
+                onOpenChange={setPursuitOpen}
+              >
+                <PopoverTrigger
+                  className={cx(local.detailTrigger, local.pursuitTrigger)}
+                  data-testid="live-pursuit-plan"
+                >
+                  {t("ui.goalLive.liveHeader.pursuitAndPlan")}{" "}
+                  <Icon icon={ChevronDown} />
+                </PopoverTrigger>
+                <PopoverContent
+                  aria-label={t("ui.goalLive.liveHeader.pursuitAndPlan")}
+                  sideOffset={10}
+                  initialFocus="content"
+                  className={local.detailPopoverContent}
+                >
+                  {pursuitContent}
+                </PopoverContent>
+              </Popover>
+            )}
             {phone && showControls && !grid && (
               <Button
                 variant="secondary"
@@ -805,13 +828,20 @@ function TaskHeading({
               </span>
             )}
           </p>
-          <details className={local.pursuit}>
-            <summary>
+          <Popover presentation={phone ? "sheet" : "popover"}>
+            <PopoverTrigger className={local.detailTrigger}>
               {t("ui.goalLive.liveHeader.taskDetails")}{" "}
               <Icon icon={ChevronDown} />
-            </summary>
-            <div className={local.pursuitBody}>{task.detail}</div>
-          </details>
+            </PopoverTrigger>
+            <PopoverContent
+              aria-label={t("ui.goalLive.liveHeader.taskDetails")}
+              sideOffset={10}
+              initialFocus="content"
+              className={local.detailPopoverContent}
+            >
+              {task.detail}
+            </PopoverContent>
+          </Popover>
           {Boolean(task.presence?.length) && (
             <AvatarStack
               people={task.presence ?? []}

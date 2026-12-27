@@ -12,11 +12,9 @@ use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 
 use super::{client, reader};
-use crate::{JOURNAL_ENTRY_MAX_BYTES, JournalEntry, JournalPage, StorageError};
+use crate::{JOURNAL_ENTRY_MAX_BYTES, JournalEntry, JournalPage, Settings, StorageError};
 
 const JOURNAL_PAGE_LIMIT: i32 = 32;
-const JOURNAL_WRITE_ATTEMPTS: u32 = 3;
-const JOURNAL_RETRY_BACKOFF: Duration = Duration::from_millis(100);
 const RETENTION_DAYS: u64 = 42;
 // S3 counts a year of default retention as 365 days.
 const YEAR_DAYS: i32 = 365;
@@ -136,6 +134,7 @@ pub(super) async fn append(
     bucket: &str,
     name: &str,
     entry: Bytes,
+    settings: &Settings,
 ) -> Result<(), StorageError> {
     if entry.len() as u64 > JOURNAL_ENTRY_MAX_BYTES {
         return Err(StorageError::TooLarge {
@@ -143,13 +142,13 @@ pub(super) async fn append(
         });
     }
     let mut attempt = 0;
-    let mut backoff = JOURNAL_RETRY_BACKOFF;
+    let mut backoff = settings.journal_retry;
     loop {
         attempt += 1;
         match client::create(client, bucket, name, entry.clone()).await {
             Ok(()) | Err(StorageError::AlreadyExists(_)) => return Ok(()),
             // S3 requires retrying 409 uploads: https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html
-            Err(StorageError::Conflict(_)) if attempt < JOURNAL_WRITE_ATTEMPTS => {
+            Err(StorageError::Conflict(_)) if attempt < settings.journal_tries => {
                 sleep(backoff).await;
                 backoff *= 2;
             }

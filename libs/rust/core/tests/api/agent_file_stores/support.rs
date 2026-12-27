@@ -1,4 +1,5 @@
 use lorebay_core::StorageOrigin;
+use lorebay_messages::Message;
 use lorebay_storage::Settings as StorageSettings;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -98,6 +99,10 @@ impl StoresRecorded {
 }
 
 impl Entitlements for StoresRecorded {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -108,7 +113,7 @@ impl Entitlements for StoresRecorded {
                 Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Limit,
                     code: "test.refused",
-                    sentence: "The report limit was reached.".into(),
+                    sentence: Message::verbatim("The report limit was reached."),
                     members: Default::default(),
                 }))
             }
@@ -165,6 +170,10 @@ impl Entitlements for StoresRecorded {
     ) -> BoxFuture<'a, anyhow::Result<Preview>> {
         AllowAll.preview(db, ask)
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn check_store<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
@@ -179,7 +188,7 @@ impl Entitlements for StoresRecorded {
                 Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Limit,
                     code: "store.limit_reached",
-                    sentence: "The storage limit was reached.".into(),
+                    sentence: Message::verbatim("The storage limit was reached."),
                     members: Default::default(),
                 }))
             }
@@ -636,7 +645,7 @@ pub async fn blob_streams(
             .secret_access_key(service.secret_access_key().to_owned())
             .build();
     }
-    let blobs = default_blob_store(&config, StorageSettings::default().storage_timeout)
+    let blobs = default_blob_store(&config, &StorageSettings::default())
         .await
         .unwrap();
     let keys = ScopeKeys::new(

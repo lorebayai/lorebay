@@ -32,7 +32,12 @@ import {
   type DialogPlacement,
   type SplitDecisionLayout,
 } from "./action-row";
-import { ReasonForm, type DecisionReason } from "./decision-reason";
+import {
+  emptyReason,
+  ReasonForm,
+  type DecisionReason,
+  type ReasonDraft,
+} from "./decision-reason";
 import { ResultCard } from "./result-card";
 import { TermWords } from "./review-evidence";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
@@ -598,6 +603,8 @@ export function DecisionActions({
   navigation,
   isDecisionAllowed = () => true,
   editorKeys,
+  declineDraft,
+  keepDecline,
   dialog,
   dialogShell,
   dialogCancel,
@@ -617,6 +624,8 @@ export function DecisionActions({
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
   editorKeys?: Readonly<Record<string, string>>;
+  declineDraft?: ReasonDraft;
+  keepDecline?: boolean;
   children?: SplitDecisionLayout;
 }) {
   const t = useTranslations();
@@ -834,12 +843,16 @@ export function DecisionActions({
   }
 
   const { yes, verb, answer, others } = decisions;
-  const form = others[writing];
-  if (form?.form && isDecisionAllowed(form.verb))
+  const form = keepDecline
+    ? others.find((option) => option.verb === "Declined")
+    : others[writing];
+  if (form?.form && (keepDecline || isDecisionAllowed(form.verb)))
     return (
       <ReasonForm
         key={editorKeys?.[form.verb] ?? form.verb}
         form={form.form}
+        draft={form.verb === "Declined" ? declineDraft : undefined}
+        readOnly={keepDecline}
         phone={phone}
         stacked={stacked}
         actionSize={presentation ? size : undefined}
@@ -860,6 +873,8 @@ export function DecisionActions({
           });
         }}
         cancel={() => {
+          if (form.verb === "Declined")
+            declineDraft?.onValueChange(emptyReason);
           setWriting(-1);
           requestAnimationFrame(() =>
             buttons.current

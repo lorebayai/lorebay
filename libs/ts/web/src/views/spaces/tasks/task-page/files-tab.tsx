@@ -11,6 +11,7 @@ import { fileDownload } from "./file-download";
 import {
   fileMarkLabel,
   fileMarkTone,
+  fileSummary,
   fileWarning,
   versionText,
   type FileRecord,
@@ -52,13 +53,14 @@ function fileLine(
   file: FileRecord,
   groupVersion: number | undefined,
 ) {
+  if (file.tombstone) return file.tombstone;
   return [
     file.preview === "none" ? t("web.tasks.taskPage.noPreview") : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
       ? versionText(t, file)
       : undefined,
     file.size === undefined ? undefined : formats(locale).size(file.size),
-    file.summary,
+    fileSummary(t, file),
   ]
     .filter(Boolean)
     .join(" · ");

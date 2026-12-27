@@ -5,9 +5,9 @@ use lorebay_messages::english_clock;
 use uuid::Uuid;
 
 use super::super::{Chapter, OutlineRead, TaskOutlineChapterState, TaskOutlineContent as Content};
-use super::fit::{ChapterItem, Section, WaitingMeta, WholeChapter};
+use super::fit::{ChapterItem, OUTLINE_TEXT_MAX_CHARS, Section, WaitingMeta, WholeChapter};
 use super::marked::Marked;
-use super::{LoadedOutline, TextQuery};
+use super::{LoadedOutline, Records, TextQuery};
 use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::format_count;
 use crate::domain::person_request_list::RequestWords;
@@ -918,7 +918,12 @@ fn format_check(
         check.state_line.as_str().into()
     };
     let ver_label = ver.map_or_else(|| "so far".to_owned(), |v| format!("v{v}"));
-    let evidence = check.evidence.as_deref().unwrap_or("no evidence linked");
+    let evidence = check
+        .evidence_tombstone
+        .as_ref()
+        .map(|tombstone| tombstone.tombstone.as_str())
+        .or(check.evidence.as_deref())
+        .unwrap_or("no evidence linked");
     Marked::from(format!("- {} ({ver_label}): {} · ", check.key, check.what))
         .then(state_line)
         .then(format!(" · {evidence}"))
@@ -944,10 +949,50 @@ fn format_check_outcome(
         .then(format!(" · {evidence}{note} · {}", format_utc_time(o.at)))
 }
 
+pub(super) fn pre_start_text(
+    task_line: Marked,
+    records: &Records,
+    agents: AgentForms<'_>,
+    newest: bool,
+) -> String {
+    let mut files: Vec<_> = records
+        .values()
+        .filter_map(|content| match content {
+            Content::File(file) if file.file.added_by.is_some() => Some(file.as_ref()),
+            _ => None,
+        })
+        .collect();
+    if files.is_empty() {
+        return task_line.written();
+    }
+    if newest {
+        files.reverse();
+    }
+    let heading = Marked::from("\nFiles and links:");
+    let omitted = Marked::from("More files are listed on the task.");
+    let mut used = task_line.chars() + heading.chars() + omitted.chars() + 2;
+    let mut lines = vec![task_line, heading];
+    for file in files {
+        let line = format_file_line(file, agents);
+        used += line.chars() + 1;
+        if used > OUTLINE_TEXT_MAX_CHARS {
+            lines.push(omitted);
+            break;
+        }
+        lines.push(line);
+    }
+    Marked::join(lines, "\n").written()
+}
+
 fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {
-    let author = mark_agent(
-        &summary.file.agent_name,
-        Some(&summary.file.agent_id),
+    let author = format_requester(
+        summary.file.agent_name.as_deref(),
+        summary.file.agent_id.as_deref(),
+        summary
+            .file
+            .added_by
+            .as_ref()
+            .map_or("", |person| &person.name),
         agents,
     );
     if let Some(link) = &summary.file.link {
@@ -984,8 +1029,8 @@ fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marke
 
 fn format_link_status_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {
     let author = mark_agent(
-        &summary.file.agent_name,
-        Some(&summary.file.agent_id),
+        summary.file.agent_name.as_deref().unwrap_or_default(),
+        summary.file.agent_id.as_deref(),
         agents,
     );
     let link = summary.file.link.as_ref();

@@ -30,7 +30,7 @@ pub(crate) fn pages(source: &[u8], job: &SandboxJob) -> Result<Converted, Conver
     let pdf = converted_pdf(source, job)?;
     match job.file_kind {
         FileKind::Slides => pdf::slide_pages(&pdf, job),
-        _ => pdf::pages(&pdf, job),
+        _ => pdf::pages(&pdf, job, None),
     }
 }
 
