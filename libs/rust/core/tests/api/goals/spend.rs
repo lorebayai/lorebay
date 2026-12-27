@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 
 use serde_json::json;
 
-use super::pursuit::{at, clocked, pursue, read};
+use super::pursuit::{at, clocked, drop_key, pursue, read};
 use super::tasks::{ask, start};
 use super::{databases, input, member};
 use crate::declined_duplicates::RefuseReadTarget;
@@ -85,6 +85,138 @@ async fn spend_figure(state: &LibraryState, person: &Caller) -> AgentSpend {
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn agent_spend_rounds_a_day_from_its_first_baseline_and_final_report() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        for (amount, time) in [
+            (100.0, "2026-12-01T10:00:00Z"),
+            (1.0000005, "2026-12-01T11:00:00Z"),
+        ] {
+            report_at(&state, &f.agent, "G-1", (amount, "USD", "metered", time)).await;
+        }
+        let figure = spend_figure(&state, &f.person).await;
+        let item = &figure.page.items[0];
+        assert_eq!(item.points[13].amount, 1.000001);
+        assert_eq!(item.total.amount, 1.000001);
+        assert!(item.intervals.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_spend_keeps_small_differences_in_intervals() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        for (amount, time) in [
+            (0.0, "2026-11-30T04:00:00Z"),
+            (0.0000004, "2026-11-30T06:00:00Z"),
+        ] {
+            report_at(&state, &f.agent, "G-1", (amount, "USD", "metered", time)).await;
+        }
+        let figure = spend_figure(&state, &f.person).await;
+        let item = &figure.page.items[0];
+        assert_eq!(item.intervals.len(), 1);
+        assert_eq!(item.intervals[0].amount, 0.0000004);
+        assert!(item.points[11].incomplete);
+        assert!(item.points[12].incomplete);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_spend_preserves_large_whole_amounts() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let bytes = 1_000_000_000_001.0;
+        report_at(
+            &state,
+            &f.agent,
+            "G-1",
+            (bytes, "bytes", "metered", "2026-12-01T11:00:00Z"),
+        )
+        .await;
+        let figure = spend_figure(&state, &f.person).await;
+        let item = &figure.page.items[0];
+        assert_eq!(item.points[13].amount, bytes);
+        assert_eq!(item.total.amount, bytes);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_spend_refuses_unrepresentable_sums() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        state.run_write(async |w| set_goal(w, &f.person, SPACE, input()).await).await.unwrap();
+        for key in ["G-1", "G-2"] {
+            pursue(&state, &f.agent, key).await.unwrap();
+            report_at(&state, &f.agent, key, (1e308, "bytes", "metered", "2026-12-01T11:00:00Z")).await;
+        }
+        let result = read_agent_spend(
+            &state, &f.person, NamedSpace { slug_or_id: Some(SPACE), id: None },
+            (None, page()),
+        ).await;
+        assert!(matches!(result, Err(AgentFileError::Internal(error)) if error.to_string() == "Reported spend sum is out of range"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_spend_keeps_stale_spend_when_a_contributing_goal_is_active() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        let dropped = state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
+            .await
+            .unwrap();
+        for (key, amount, time) in [
+            ("G-1", 10.0, "2026-11-17T16:00:00Z"),
+            ("G-2", 20.0, "2026-11-17T17:00:00Z"),
+        ] {
+            pursue(&state, &f.agent, key).await.unwrap();
+            report_at(&state, &f.agent, key, (amount, "USD", "metered", time)).await;
+        }
+        drop_key(&state, &f.person, "G-2").await;
+        let figure = spend_figure(&state, &f.person).await;
+        let item = &figure.page.items[0];
+        assert_eq!(item.total.amount, 30.0);
+        assert_eq!(item.latest.goal.id, dropped.id);
+        assert!(!item.reporting);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_spend_uses_the_winning_same_time_report_for_a_cross_day_interval() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = clocked(f);
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        for (amount, time) in [
+            (0.0, "2026-11-29T09:00:00Z"),
+            (100.0, "2026-12-01T09:00:00Z"),
+            (120.0, "2026-12-01T09:00:00Z"),
+        ] {
+            clock.advance(1);
+            report_at(&state, &f.agent, "G-1", (amount, "USD", "metered", time)).await;
+        }
+        let figure = spend_figure(&state, &f.person).await;
+        let item = &figure.page.items[0];
+        assert_eq!(item.intervals.len(), 1);
+        assert_eq!(item.intervals[0].amount, 120.0);
+        assert_eq!(item.points[13].amount, 0.0);
+    })
+    .await;
 }
 
 #[tokio::test]

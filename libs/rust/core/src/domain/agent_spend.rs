@@ -3,10 +3,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use lorebay_http::ApiTime;
+use lorebay_messages::{Value, message};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use serde::Serialize;
+use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -22,12 +24,14 @@ use crate::entity::space_goal_spend_report::Model as Report;
 use crate::repository::{GoalSpendReportRepository, RESULT_BATCH};
 use crate::{
     AgentFileError, CallTarget, Caller, LibraryState, NamedSpace, Page, PageOptions, PersonRef,
-    SpaceAccessError, SpaceIdentity,
+    SpaceAccessError, SpaceIdentity, messages,
 };
 
 // The figure contract gives one point for each of 14 local calendar days.
 const WINDOW_DAYS: i32 = 14;
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpend {
     pub space: SpaceIdentity,
     pub start: ApiTime,
@@ -36,7 +40,8 @@ pub struct AgentSpend {
     pub page: Page<AgentSpendItem>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpendItem {
     pub refs: [AgentSpendRef; 1],
     pub unit: String,
@@ -49,21 +54,24 @@ pub struct AgentSpendItem {
     pub lines: [String; 1],
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpendPoint {
     pub start: ApiTime,
     pub amount: f64,
     pub incomplete: bool,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpendInterval {
     pub amount: f64,
     pub from: ApiTime,
     pub to: ApiTime,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpendLatest {
     pub amount: f64,
     pub basis: String,
@@ -71,14 +79,16 @@ pub struct AgentSpendLatest {
     pub goal: AgentSpendRef,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpendRef {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpendTotal {
     pub amount: f64,
     pub bases: BTreeSet<String>,
@@ -212,6 +222,7 @@ type Goals = HashMap<Uuid, goal::Model>;
 
 struct Series<'a> {
     latest: &'a Report,
+    active: bool,
     points: Vec<AgentSpendPoint>,
     intervals: Vec<AgentSpendInterval>,
     total: AgentSpendTotal,
@@ -231,6 +242,7 @@ fn aggregate<'a>(
             .entry((latest.agent_id, latest.unit_key.clone()))
             .or_insert_with(|| Series {
                 latest,
+                active: false,
                 points: days.to_vec(),
                 intervals: Vec::new(),
                 total: AgentSpendTotal::default(),
@@ -241,32 +253,47 @@ fn aggregate<'a>(
         }
         series.total.amount += latest.amount;
         series.total.bases.insert(latest.basis.clone());
-        let mut previous = (0.0, goals[&latest.goal_id].created_at.min(group[0].as_of));
-        for row in group {
-            series.add(row, previous);
-            previous = (row.amount, row.as_of);
-        }
+        let goal = &goals[&latest.goal_id];
+        series.active |= goal.state == "active";
+        let start = ApiTime(goal.created_at.min(group[0].as_of).to_utc());
+        series.add_goal(days, group, start);
     }
     series
 }
 
 impl Series<'_> {
-    fn add(&mut self, row: &Report, (amount, from): (f64, chrono::DateTime<chrono::FixedOffset>)) {
-        let (from, to) = (ApiTime(from.to_utc()), ApiTime(row.as_of.to_utc()));
-        let start = self.points.partition_point(|point| point.start <= from);
-        let end = self.points.partition_point(|point| point.start <= to);
-        let delta = row.amount - amount;
-        if end == 0 {
-            return;
+    fn add_goal(&mut self, days: &[AgentSpendPoint], reports: &[Report], start: ApiTime) {
+        let at = |row: &Report| ApiTime(row.as_of.to_utc());
+        let day = |time| days.partition_point(|point| point.start <= time);
+        let mut previous = (day(start), 0.0, start);
+        for rows in reports.chunk_by(|a, b| day(at(a)) == day(at(b))) {
+            let last = &rows[rows.len() - 1];
+            let to = at(&rows[0]);
+            let end = day(to);
+            let (start, amount, from) = previous;
+            if end != 0 {
+                let baseline = if start == end {
+                    amount
+                } else {
+                    // Reports are ordered by as_of, then creation time and ID.
+                    let first = &rows[rows.partition_point(|row| at(row) == to) - 1];
+                    self.add_interval((start, end), first.amount - amount, (from, to));
+                    first.amount
+                };
+                self.points[end - 1].amount += last.amount - baseline;
+            }
+            previous = (end, last.amount, at(last));
         }
-        if start == end {
-            self.points[end - 1].amount += delta;
-        } else if delta != 0.0 {
-            self.intervals.push(AgentSpendInterval {
-                amount: rounded(delta),
-                from,
-                to,
-            });
+    }
+
+    fn add_interval(
+        &mut self,
+        (start, end): (usize, usize),
+        amount: f64,
+        (from, to): (ApiTime, ApiTime),
+    ) {
+        if amount != 0.0 {
+            self.intervals.push(AgentSpendInterval { amount, from, to });
             for point in &mut self.points[start.saturating_sub(1)..end] {
                 point.incomplete = true;
             }
@@ -279,7 +306,7 @@ impl Series<'_> {
         sponsor: PersonRef,
         goal: &goal::Model,
         end: ApiTime,
-    ) -> AgentSpendItem {
+    ) -> anyhow::Result<AgentSpendItem> {
         let latest = self.latest;
         let unit = latest.unit.clone();
         let as_of = ApiTime(latest.as_of.to_utc());
@@ -287,18 +314,23 @@ impl Series<'_> {
             .points
             .iter_mut()
             .map(|point| {
-                point.amount = rounded(point.amount);
-                spend_amount(point.amount, &unit)
+                point.amount = rounded(point.amount)?;
+                Ok(spend_amount(point.amount, &unit))
             })
-            .collect::<Vec<_>>();
-        self.total.amount = rounded(self.total.amount);
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        self.total.amount = rounded(self.total.amount)?;
         self.intervals
             .sort_by_key(|interval| (interval.from, interval.to));
-        AgentSpendItem {
-            lines: [format!(
-                "Agent spend · {name} · {WINDOW_DAYS} days · {} · today incomplete",
-                amounts.join(", ")
-            )],
+        let line = message!(
+            messages,
+            "agent-spend-series",
+            agent = Value::Text(name.clone()),
+            days = Value::Count(i64::from(WINDOW_DAYS)),
+            amounts = Value::Text(amounts.join(", "))
+        )
+        .english();
+        Ok(AgentSpendItem {
+            lines: [line],
             refs: [AgentSpendRef { id, name }],
             unit,
             sponsor,
@@ -315,17 +347,13 @@ impl Series<'_> {
             },
             total: self.total,
             reporting: end.0 - as_of.0 <= SPEND_REPORT_COVERAGE,
-        }
+        })
     }
 }
 
-fn rounded(amount: f64) -> f64 {
-    let scaled = amount * AMOUNT_PRECISION;
-    if scaled.is_finite() {
-        scaled.round() / AMOUNT_PRECISION
-    } else {
-        amount
-    }
+fn rounded(amount: f64) -> anyhow::Result<f64> {
+    anyhow::ensure!(amount.is_finite(), "Reported spend sum is out of range");
+    Ok(amount.trunc() + (amount.fract() * AMOUNT_PRECISION).round() / AMOUNT_PRECISION)
 }
 
 async fn series_page(
@@ -339,8 +367,7 @@ async fn series_page(
         .into_iter()
         .filter(|(key, series)| {
             after.as_ref().is_none_or(|after| key > after)
-                && (ApiTime(series.latest.as_of.to_utc()) >= start
-                    || goals[&series.latest.goal_id].state == "active")
+                && (ApiTime(series.latest.as_of.to_utc()) >= start || series.active)
         })
         .take(limit + 1)
         .collect();
@@ -369,12 +396,12 @@ async fn series_page(
                 id: by,
                 name: name.clone(),
             };
-            Ok(series.item(
+            series.item(
                 (id, agents[&id].clone()),
                 sponsor,
                 &goals[&latest.goal_id],
                 end,
-            ))
+            )
         })
         .collect::<anyhow::Result<_>>()?;
     Ok(Page { items, next_cursor })
