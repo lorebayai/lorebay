@@ -20,7 +20,7 @@ import {
   type TaskRecord,
 } from "../flows";
 
-import { InboxPage } from "../pages/inbox";
+import { InboxPage, revealAndClick } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
 import { KnowledgePage } from "../pages/knowledge";
 import { FocusedRequestPage } from "../pages/request";
@@ -192,12 +192,23 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     await expect
       .poll(read)
       .toMatchObject({ state: "working", waiting_requests: [] });
+    const longChecklist = [
+      "# Release",
+      "",
+      "Confirm before publishing.",
+      "",
+      ...Array.from(
+        { length: 60 },
+        (_, index) =>
+          `${String(index + 1)}. Verify release check ${String(index + 1)} passes before announcing the build.`,
+      ),
+    ].join("\n");
     const proposed = await proposeEntryChange(
       agent,
       task.task_id,
       entry.id,
       (await showEntry(session, space, entry.key)).version,
-      "# Release\n\nConfirm before publishing.",
+      longChecklist,
     );
     expect(await read()).toMatchObject({
       state: "working",
@@ -214,9 +225,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       await test.step("a lead approves from Review and declines from the request address", async () => {
         await knowledge.openReview(org.slug, space.slug);
         await knowledge.openReviewRow("1 change to \u2068Checklist.md\u2069");
-        await session.page
-          .getByRole("button", { name: "Approve", exact: true })
-          .click();
+        await revealAndClick(session.page, "Approve");
         await expect(session.page.getByText(/Approved by/i)).toBeVisible();
         await expect
           .poll(
@@ -255,7 +264,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         ).toBeVisible();
         expect(await showEntry(session, space, entry.key)).toMatchObject({
           version: 3,
-          content: "# Release\n\nConfirm before publishing.",
+          content: longChecklist,
         });
       });
 
@@ -420,7 +429,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     const inbox = new InboxPage(session.page, web);
     await inbox.open(org.slug);
     await inbox.select("Checklist.md");
-    await inbox.decide("Approve change");
+    await inbox.revealAndDecide("Approve change");
     await expect(
       session.page
         .locator("[data-queue-row]")
