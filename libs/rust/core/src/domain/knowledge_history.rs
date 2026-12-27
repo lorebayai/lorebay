@@ -49,6 +49,7 @@ pub struct KnowledgeVersion {
 pub struct KnowledgeTakenBackVersion {
     pub version: i64,
     pub by: PersonRequestPerson,
+    pub line: String,
 }
 
 /// Agents list versions only for live, decided entries.
@@ -189,6 +190,8 @@ fn row_source(knowledge_id: Uuid, row: &KnowledgeVersionRow) -> ProvenanceSource
         applied_by: row.applied_by,
         created_at: row.created_at,
         takes_back: row.takes_back,
+        restored_from: row.restored_from,
+        deletion: row.kind == "deletion",
         request_id: row.person_request_id,
     }
 }
@@ -228,19 +231,12 @@ fn shown_title(row: &KnowledgeVersionRow) -> String {
 }
 
 fn named_version(
-    (row, provenance): (KnowledgeVersionRow, KnowledgeProvenance),
+    (row, mut provenance): (KnowledgeVersionRow, KnowledgeProvenance),
     change: VersionChange,
     audience: RequestAudience,
     not_me: Option<NotMe>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
-    // Whoever took a change back is the one who wrote the version that does.
-    let taken_back = row
-        .takes_back
-        .zip(provenance.written_by.as_ref())
-        .map(|(version, writer)| KnowledgeTakenBackVersion {
-            version,
-            by: writer.person.clone(),
-        });
+    let taken_back = provenance.taken_back.take();
     Ok(KnowledgeVersion {
         rule: row.rule,
         version: row.version,
