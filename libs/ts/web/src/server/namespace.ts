@@ -297,11 +297,13 @@ export const readNamespaceResolution = cache(async () => {
   );
   // The address must name the namespace, or a later read of it could draw another tab's.
   if (candidate === null && result.kind === "current") {
-    const { pathname } = new URL(address, host.bases.web);
+    const { pathname, search } = new URL(address, host.bases.web);
     const path = relativeWebPath(host.bases.web, pathname);
     const pages = readPageRoutes();
     if (takesNamespaceQuery(matchRoute(path, pages), pages)) {
       const completed = webAddress(host.bases, path);
+      // Kept whole: the redirect drops some names that the address doesn't already hold.
+      completed.search = search;
       completed.searchParams.set("namespace", result.namespace.slug);
       return { kind: "move" as const, address: completed.href };
     }

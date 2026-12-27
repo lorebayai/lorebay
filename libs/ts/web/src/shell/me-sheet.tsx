@@ -16,8 +16,10 @@ import { EmailUs } from "./email-us";
 import {
   allowedRouteHref,
   basedRouteHref,
+  namespacedHref,
   routeIsVisible,
 } from "./route-navigation";
+import { usePageRoutes } from "./page-routes";
 import { SettingsSheet } from "./settings-sheet";
 
 const notificationSettingsSchema = z.object({
@@ -327,6 +329,7 @@ export function MeSheet({
   pluginCommandsHref,
   personalLinks,
   personalSettingsNavItems,
+  namespace,
   current,
   summaries,
   helpEmail,
@@ -350,6 +353,7 @@ export function MeSheet({
   pluginCommandsHref?: string;
   personalLinks: Partial<FramePersonalLinks>;
   personalSettingsNavItems?: readonly NavEntry[];
+  namespace?: string;
   current?: string;
   summaries?: Partial<Record<"agents" | "notifications" | "sessions", string>>;
   helpEmail?: string;
@@ -359,6 +363,7 @@ export function MeSheet({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const pageRoutes = usePageRoutes();
   const themes = {
     light: t("web.shell.account.themeLight"),
     dark: t("web.shell.account.themeDark"),
@@ -498,7 +503,7 @@ export function MeSheet({
     ({ id, label, href }) => ({
       id: `host:${id}`,
       label,
-      href,
+      href: namespacedHref(base, href, namespace, pageRoutes),
     }),
   );
 

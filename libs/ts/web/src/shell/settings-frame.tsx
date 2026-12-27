@@ -46,7 +46,9 @@ import {
   basedRouteHref,
   isPlainLinkClick,
   routeIsVisible,
+  namespacedHref,
 } from "./route-navigation";
+import { usePageRoutes } from "./page-routes";
 import { FrameContext } from "./frame-context";
 import { FrameOfflineNotice } from "./frame-offline-notice";
 import styles from "./settings-frame.module.css";
@@ -173,6 +175,7 @@ export function SettingsFrame({
 }: SettingsFrameProps) {
   const t = useTranslations();
   const webBase = useContext(FrameWebBase);
+  const pageRoutes = usePageRoutes();
   const controller = useContext(FrameContext);
   const frameRoot = useRef<HTMLDivElement>(null);
   const origin = useRef<HTMLElement | null>(null);
@@ -376,7 +379,7 @@ export function SettingsFrame({
         id: `host:${id}`,
         label,
         icon: SlidersHorizontal,
-        href,
+        href: namespacedHref(webBase, href, namespace.slug, pageRoutes),
       });
   const canOpenNamespace =
     !unavailable &&
@@ -512,6 +515,7 @@ export function SettingsFrame({
                       ? frame.personalSettingsNavItems
                       : (frame.personalSettingsNavItems ?? settingsNavItems)
                   }
+                  namespace={namespace.slug}
                   current={unavailable || inNamespace ? undefined : screen}
                   summaries={
                     phoneNotificationsSummary

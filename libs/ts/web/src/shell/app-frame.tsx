@@ -1743,6 +1743,7 @@ export function AppFrame({
                   restrictedTo={restrictedTo}
                   personalLinks={meLinks}
                   personalSettingsNavItems={personalSettingsNavItems}
+                  namespace={namespace.slug}
                   current={area === "agents" ? "agents" : undefined}
                   summaries={
                     phoneNotificationsSummary

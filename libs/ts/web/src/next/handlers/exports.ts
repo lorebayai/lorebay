@@ -17,7 +17,12 @@ import {
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 const querySchema = z
-  .object({ namespace: liveSlug, space: liveSlug.optional() })
+  .object({
+    namespace: liveSlug,
+    space: liveSlug.optional(),
+    // The namespace the tab shows, where it isn't the export's own.
+    shown: liveSlug.optional(),
+  })
   .strict();
 
 const refusalNotices = new Map([
@@ -59,7 +64,8 @@ export async function GET(
       id === ".." ||
       /[/\\\p{Cc}]/u.test(id) ||
       search.getAll("namespace").length > 1 ||
-      search.getAll("space").length > 1
+      search.getAll("space").length > 1 ||
+      search.getAll("shown").length > 1
     ) {
       return emptyResponse(400);
     }
@@ -69,6 +75,7 @@ export async function GET(
     const { namespace } = query.data;
     // A space's settings open to its leads only, so every refusal lands on the reader's own.
     refused = webAddress(host.bases, routePath("settings"));
+    refused.searchParams.set("namespace", query.data.shown ?? namespace);
 
     const upstream = await stream(
       getExportContent,

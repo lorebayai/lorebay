@@ -32,6 +32,7 @@ import {
   pageSearchTargets,
 } from "../../routes/page-navigation";
 import { FrameContext } from "../../shell/frame-context";
+import { takesNamespaceQuery } from "../../routes/namespace";
 import { settingsRouteScope } from "../../routes/settings";
 import {
   navigationTarget,
@@ -608,8 +609,7 @@ export default function FrameRoute({
       if (
         slug === null &&
         destination &&
-        (destination.id === "start" ||
-          pageRoute(destination.id, pages)?.frame === "shell")
+        (destination.id === "start" || takesNamespaceQuery(destination, pages))
       )
         target.searchParams.set("namespace", namespace.slug);
       const withinNamespace =

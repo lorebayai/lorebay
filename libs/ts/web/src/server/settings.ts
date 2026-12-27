@@ -13,7 +13,7 @@ import {
 } from "../routes";
 import { settingsRouteScope } from "../routes/settings";
 import { navigationTarget } from "../routes/web-address";
-import { routeIsVisible } from "../shell/route-navigation";
+import { namespacedHref, routeIsVisible } from "../shell/route-navigation";
 import type { SettingsLayoutData } from "../shell/settings-section";
 import { slotContext, type NavEntry } from "../slots";
 import { requestAddress, webAddress } from "./address";
@@ -58,7 +58,13 @@ export function namespaceSettingsStart(
   }
   for (const entry of entries) {
     const target = navigationTarget(host.bases.web, entry.href, host.bases.web);
-    if (target) return target.href;
+    if (target)
+      return namespacedHref(
+        host.bases.web,
+        target.href,
+        namespace.slug,
+        navigation.pageRoutes ?? readPageRoutes(),
+      );
   }
   return null;
 }
