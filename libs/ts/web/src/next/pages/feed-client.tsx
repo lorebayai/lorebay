@@ -314,12 +314,15 @@ function project(
   };
   const fmt = formats(locale, timeZone);
   const time = (at: string) => fmt.time(at);
-  function link(record: {
-    kind: string;
-    short_link: string | null;
-    key: string | null;
-    path?: string | null;
-  }) {
+  function link(
+    record: {
+      kind: string;
+      short_link: string | null;
+      key: string | null;
+      path?: string | null;
+    },
+    history = false,
+  ) {
     if (["space", "person", "agent"].includes(record.kind)) {
       const members = basedRouteHref(base, "space_members", scope);
       return allowedRouteHref(base, navigation, members, "space_members");
@@ -342,7 +345,10 @@ function project(
         : record.kind === "request" && record.key
           ? basedRouteHref(base, "request", keyed)
           : record.kind === "knowledge" && record.path
-            ? basedRouteHref(base, "knowledge", { ...scope, path: record.path })
+            ? basedRouteHref(base, "knowledge", {
+                ...scope,
+                path: history ? `${record.path}/history` : record.path,
+              })
             : undefined;
     return allowedRouteHref(base, navigation, href);
   }
@@ -350,9 +356,10 @@ function project(
   const task = card.record.kind === "task";
 
   function lineWords(line: FeedCard["lines"][number]) {
+    const history = Boolean(line.counts.knowledge_removed);
     const href = line.folded.length
       ? undefined
-      : line.records.map(link).find(Boolean);
+      : line.records.map((record) => link(record, history)).find(Boolean);
     const actor = line.actor;
     const requestKind = feedRequestKind(line.request);
     return {
