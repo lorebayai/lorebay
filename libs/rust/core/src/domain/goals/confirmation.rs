@@ -250,10 +250,10 @@ pub(super) fn claimants(checks: &[StandingCheck]) -> Vec<String> {
 }
 
 pub(super) fn claimant_kind(checks: &[StandingCheck]) -> &'static str {
-    if checks
-        .iter()
-        .any(|c| c.setter.as_ref().is_some_and(|f| f.source.token.is_some()))
-    {
+    if checks.iter().any(|c| {
+        c.check.state == CLAIMED_PASS
+            && c.setter.as_ref().is_some_and(|f| f.source.token.is_some())
+    }) {
         "sources"
     } else {
         "agents"
@@ -991,4 +991,73 @@ pub(super) async fn save(
     }
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::check_state::FAILED;
+    use super::super::{GoalCheck, GoalCheckKind, GoalFindingSource, GoalText};
+    use super::*;
+    use crate::PersonRef;
+    use chrono::Utc;
+    use lorebay_http::ApiTime;
+
+    fn standing(state: &str, token: Option<&str>) -> StandingCheck {
+        let id = Uuid::now_v7();
+        StandingCheck::builder()
+            .check(GoalCheck {
+                id,
+                key: "C-1".into(),
+                wording: GoalText { parts: Vec::new() },
+                wording_version: 1,
+                evidence_needed: None,
+                kind: GoalCheckKind::PassFail,
+                target: None,
+                decider: None,
+                state: state.into(),
+                state_line: String::new(),
+                reset: None,
+                findings: Vec::new(),
+            })
+            .setter(Some(GoalFinding {
+                id,
+                goal: id,
+                check: id,
+                wording_version: 1,
+                source: GoalFindingSource {
+                    by: PersonRef {
+                        id,
+                        name: "Agent".into(),
+                    },
+                    vendor: None,
+                    sponsor: None,
+                    token: token.map(|name| PersonRef {
+                        id,
+                        name: name.into(),
+                    }),
+                },
+                independent: false,
+                verdict: "passed".into(),
+                reading: None,
+                sets_state: true,
+                evidence: None,
+                recorded_at: ApiTime(Utc::now()),
+                words: String::new(),
+            }))
+            .corroboration(None)
+            .build()
+    }
+
+    #[test]
+    fn claimant_kind_counts_only_claimed_pass_token_checks() {
+        let checks = vec![
+            standing(CLAIMED_PASS, None),
+            standing(CLAIMED_PASS, None),
+            standing(CLAIMED_PASS, None),
+            standing(FAILED, Some("ci-bot")),
+        ];
+        assert_eq!(claimant_kind(&checks), "agents");
+        let with_token_claim = vec![standing(CLAIMED_PASS, None), standing(CLAIMED_PASS, Some("ci-bot"))];
+        assert_eq!(claimant_kind(&with_token_claim), "sources");
+    }
 }
