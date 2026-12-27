@@ -521,7 +521,7 @@
   min-block-size: var(--space-2xl);
 }
 
-/* A crowded dialog shrinks none of its parts and scrolls as one, over each layout's own rules. */
+/* Long names can crowd a confirmation: nothing shrinks and it scrolls as one, over its layout. */
 [data-crowded]:has(.footer) {
   overflow: auto !important;
 }

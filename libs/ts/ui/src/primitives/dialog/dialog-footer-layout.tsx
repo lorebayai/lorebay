@@ -36,17 +36,17 @@ function observeFooter(
   footer: HTMLElement,
   onStackChange: (stacked: boolean, focused: HTMLElement | null) => void,
 ) {
-  const dialog = footer.closest('[role="dialog"], [role="alertdialog"]');
-  // Wrapped names can grow the header and footer until nothing between them shows.
+  // Only confirmations: other dialogs rely on their own scroll areas and grid rows.
+  const confirmation = footer.closest('[role="alertdialog"]');
   function markCrowded() {
-    const header = Array.from(dialog?.children ?? []).find(
+    const header = Array.from(confirmation?.children ?? []).find(
       (child): child is HTMLElement =>
         child instanceof HTMLElement &&
         child.offsetHeight > 0 &&
         getComputedStyle(child).position !== "absolute",
     );
     if (!header || header.contains(footer)) return;
-    dialog?.toggleAttribute(
+    confirmation?.toggleAttribute(
       "data-crowded",
       header.offsetHeight + footer.offsetHeight > window.innerHeight / 2,
     );
@@ -109,7 +109,7 @@ function observeFooter(
     content.disconnect();
     fonts.removeEventListener("loadingdone", scheduleMeasurement);
     window.removeEventListener("resize", scheduleMeasurement);
-    dialog?.removeAttribute("data-crowded");
+    confirmation?.removeAttribute("data-crowded");
   };
 }
 
