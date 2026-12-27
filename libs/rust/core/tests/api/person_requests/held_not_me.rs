@@ -901,10 +901,11 @@ async fn previewed_while_held(fixture: &Fixture) {
     let relayed = relayed_answer(fixture, false).await;
     hold(&relayed).await;
     let refused = archive_space(&fixture.state, &fixture.person, SPACE, false).await;
-    let Err(SpaceError::ArchiveConfirm(preview)) = refused else {
-        panic!("expected an archive preview");
+    let withdrawn = match refused {
+        Err(SpaceError::ArchiveConfirm(preview)) => Some(preview.requests_withdrawn),
+        _ => None,
     };
-    assert_eq!(preview.requests_withdrawn, 1);
+    assert_eq!(withdrawn, Some(1));
 }
 
 #[tokio::test]

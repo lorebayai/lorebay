@@ -812,7 +812,7 @@ pub(crate) fn passing_request_groups(
 
 type SpaceRosters = HashMap<Uuid, Vec<member::Model>>;
 
-/// A holder who may no longer decide loses their Not me, whoever the request waits on.
+/// A holder who may no longer decide loses their Not me; one that closes its request counts now.
 async fn take_back_lost_holds(
     write: &mut Write<'_>,
     pending: &mut [space_person_request::Model],
@@ -824,7 +824,6 @@ async fn take_back_lost_holds(
         .filter(|row| row.status == "resolved" && row.goal_id.is_some())
         .map(|row| row.id)
         .collect();
-    // A Not me that closes its request asks nothing of its holder.
     let held: Vec<_> = pending
         .iter()
         .filter(|row| row.status == "resolved")
