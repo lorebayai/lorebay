@@ -596,7 +596,15 @@ export function ReviewSheet({ view }: { view: TaskView }) {
   return (
     <Popover
       open={anchor !== null}
-      onOpenChange={(next) => {
+      onOpenChange={(next, details) => {
+        // A side panel goes full screen and takes focus before this view hears of the phone width.
+        if (
+          details.reason === "focus-out" &&
+          document.querySelector("[data-side-panel-screen]")
+        ) {
+          details.cancel();
+          return;
+        }
         if (!next) view.closeVerdictDialog();
       }}
       presentation="popover"
