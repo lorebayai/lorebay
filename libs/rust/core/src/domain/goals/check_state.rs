@@ -7,15 +7,21 @@ use uuid::Uuid;
 use super::pursuit::named_agents;
 use super::words::{Names, api_time, person};
 use super::{
-    GoalAgent, GoalCheck, GoalDecider, GoalError, GoalEvidence, GoalFinding, GoalFindingSource,
-    GoalInPlace, GoalReading,
+    GoalAgent, GoalCheck, GoalDecider, GoalError, GoalEvidence, GoalEvidenceFile, GoalFinding,
+    GoalFindingSource, GoalInPlace, GoalReading,
 };
+use crate::domain::agent_file_stores::file_scopes;
 use crate::domain::agent_names::{agent_name, agent_names_for};
+use crate::domain::file_gone::{erased_values_with_by, gone_line};
+use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
+use crate::domain::people::people_names;
+use crate::domain::short_links::{LinkKind, short_link};
+use crate::domain::space_files::FileVisibility;
 use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
 use crate::repository::{
-    GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
-    unique_uuids,
+    AgentFileRepository, AgentFileVersionRepository, GoalFindingRepository,
+    GoalTermCheckRepository, GoalTermsRepository, MemberRepository, unique_uuids,
 };
 use crate::{Caller, LibraryState, PersonRef, SpaceRole};
 
@@ -45,6 +51,7 @@ pub(super) struct Board {
     /// The wording versions that reopening an achieved goal made.
     reopened: Vec<i64>,
     absent: HashMap<Uuid, Absence>,
+    evidence_files: HashMap<Uuid, GoalEvidenceFile>,
     owner: Uuid,
     space: String,
     today: NaiveDate,
@@ -103,6 +110,10 @@ impl Board {
         .await?;
         // A repeat may name the decider of an earlier wording.
         let absent = absent_deciders(tx, row.space_id, &[checks, &worded].concat()).await?;
+        let file_ids: Vec<_> = shown()
+            .filter_map(|finding| finding.evidence_file_id)
+            .collect();
+        let evidence_files = load_evidence_files(tx, state, &tenant, &file_ids).await?;
         Ok(Self {
             latest,
             recent,
@@ -111,6 +122,7 @@ impl Board {
             agents,
             reopened,
             absent,
+            evidence_files,
             owner: row.owner_person_id,
             space: space_name.to_owned(),
             today: state.read_time().date_naive(),
@@ -260,15 +272,19 @@ impl Board {
             })
             .transpose()?
             .unwrap_or_else(|| source.by.clone());
+        let file = row
+            .evidence_file_id
+            .and_then(|id| self.evidence_files.get(&id).cloned());
         let evidence = has_evidence(row).then(|| GoalEvidence {
             link: row.evidence_link.clone(),
             note: row.evidence_note.clone(),
-            file: None,
+            file,
             by: evidence_by,
             at: api_time(row.created_at),
         });
         Ok(GoalFinding {
             id: row.id,
+            goal: row.goal_id,
             check: row.check_id,
             wording_version: row.wording_version,
             source,
@@ -511,7 +527,79 @@ pub(super) fn advance(
 }
 
 pub(super) fn has_evidence(row: &space_goal_finding::Model) -> bool {
-    row.evidence_link.is_some() || row.evidence_note.is_some()
+    row.evidence_link.is_some() || row.evidence_note.is_some() || row.evidence_file_id.is_some()
+}
+
+async fn load_evidence_files(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    tenant: &str,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, GoalEvidenceFile>, DbErr> {
+    use lorebay_storage::{Scope, ScopeKind};
+    let unique = unique_uuids(ids);
+    if unique.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let files = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique)
+        .await?;
+    let versions = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for_files(&files)
+        .await?;
+    let scopes = files
+        .iter()
+        .flat_map(|file| file_scopes(file.tenant_id, file))
+        .chain(versions.values().map(|version| Scope {
+            kind: ScopeKind::Version,
+            id: version.id,
+        }));
+    let covered = FileVisibility::load_covered(tx, scopes).await?;
+    let remover_ids: Vec<_> = versions
+        .values()
+        .filter_map(|version| version.removed_by)
+        .map(|id| id.to_string())
+        .collect();
+    let removers = if remover_ids.is_empty() {
+        HashMap::new()
+    } else {
+        people_names(tx, tenant, &remover_ids).await?
+    };
+    let mut map = HashMap::with_capacity(files.len());
+    for file in files {
+        let version = versions.get(&file.id);
+        let removed = FileVisibility::tombstone_at(&file, version, &covered).map(|(code, at)| {
+            let by = version
+                .and_then(|v| v.removed_by)
+                .and_then(|id| removers.get(&id.to_string()).map(String::as_str));
+            let values = erased_values_with_by(None, at, by);
+            gone_line(code, &values).english()
+        });
+        let link = removed
+            .is_none()
+            .then(|| short_link(state.settings(), LinkKind::File, &file.link_token))
+            .flatten();
+        let name = file
+            .check_name
+            .clone()
+            .or_else(|| file.file_name.clone())
+            .unwrap_or_default();
+        map.insert(
+            file.id,
+            GoalEvidenceFile {
+                id: file.id,
+                key: format_key(KeyKind::File, file.number),
+                name,
+                short_link: link,
+                removed,
+            },
+        );
+    }
+    Ok(map)
 }
 
 /// A check's target, such as `at most 120 ms`.

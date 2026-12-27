@@ -581,7 +581,7 @@ fn file_target(file: &space_agent_file::Model, version: Option<Uuid>) -> Target 
     Target {
         kind,
         id: file.id,
-        outer: file.task_id,
+        outer: file.task_id.or(file.goal_id).unwrap_or(file.id),
         version,
         name: file_display_name(file),
     }

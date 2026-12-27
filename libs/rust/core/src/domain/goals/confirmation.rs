@@ -157,11 +157,24 @@ impl StandingCheck {
                 let day = format_month_day(evidence.at.0.fixed_offset());
                 format!("attached by {} · {day}", evidence.by.name)
             });
-        let link = evidence.link.iter().map(|link| (link, Some(link.clone())));
-        let note = evidence.note.iter().map(|note| (note, None));
+        let link = evidence
+            .link
+            .iter()
+            .map(|link| (link.clone(), Some(link.clone())));
+        let note = evidence.note.iter().map(|note| (note.clone(), None));
+        let file = evidence.file.iter().map(|file| {
+            let label = file.removed.clone().unwrap_or_else(|| file.name.clone());
+            let url = file
+                .removed
+                .is_none()
+                .then(|| file.short_link.clone())
+                .flatten();
+            (label, url)
+        });
         link.chain(note)
+            .chain(file)
             .map(|(label, url)| ConfirmEvidence {
-                label: label.clone(),
+                label,
                 url,
                 attached: attached.clone(),
             })
@@ -374,6 +387,25 @@ pub(super) async fn waiting_goals(
         .filter(|(_, row)| row.status == "pending")
         .map(|(goal, _)| goal)
         .collect())
+}
+
+/// Refreshes an open Achievement request for `goal` after an attached check file is removed.
+pub(in crate::domain) async fn refresh_goal_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    goal: &space_goal::Model,
+) -> Result<(), GoalError> {
+    let latest = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_latest_achievement(goal.id)
+        .await?;
+    let Some(open) = latest.filter(|row| row.status == "pending") else {
+        return Ok(());
+    };
+    let checks = standing_checks(write, goal, space).await?;
+    refresh(write, caller, open, &checks, None).await
 }
 
 /// Brings the goal's Achievement request up to date with its checks, and says whether it waits.

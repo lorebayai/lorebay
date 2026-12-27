@@ -291,6 +291,7 @@ macro_rules! isolation_sweep {
             ChangeTenant => $crate::IsolationWriteDriver::Http("POST", "/v1/me/username/accept"),
             ClaimTask => $crate::IsolationWriteDriver::Tool("claim_task"),
             CompleteAgentFile => $crate::IsolationWriteDriver::Case("complete_foreign_store"),
+            RemoveFile => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}"),
             CreateAccount => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             AddRun => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/agents/{agent}/runs"),
             CreateAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),

@@ -2131,10 +2131,11 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
         PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
-        RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
-        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
+        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
+        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2177,7 +2178,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | EditComment
         | OkAgent
         | RollBackKnowledgeEntry
-        | RuleKnowledge => {
+        | RuleKnowledge
+        | RemoveFile => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }

@@ -13,6 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::super::agent_file_stores::scope_chain;
+use super::super::agent_files::version_record_id;
 use super::kinds::{Planned, plan, rendition_name};
 use crate::entity::{render_job, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
@@ -35,12 +36,13 @@ pub(super) async fn create_jobs(
     };
     let size = u64::try_from(row.size.ok_or(StorageError::Corrupt)?)?;
     if let Planned::Jobs(kind, kinds) = plan(&name, size, renderer, row.scanned == Some(true)) {
+        let record_id = version_record_id(&row)?;
         let rows = kinds
             .into_iter()
             .filter(|&rendition| only.is_none_or(|one| one == rendition))
             .map(|rendition| {
                 let kinds = (kind.as_str(), rendition_name(rendition));
-                pending_job(&row, created_at, kinds)
+                pending_job(&row, record_id, created_at, kinds)
             })
             .collect();
         RenderJobRepository::builder()
@@ -130,6 +132,7 @@ impl LogHandler for PreviewsConsumer {
 
 fn pending_job(
     row: &version::Model,
+    record_id: Uuid,
     created_at: DateTime<Utc>,
     (file_kind, rendition_kind): (&str, &str),
 ) -> render_job::ActiveModel {
@@ -137,7 +140,7 @@ fn pending_job(
         id: Set(Uuid::now_v7()),
         tenant_id: Set(row.tenant_id),
         space_id: Set(row.space_id),
-        task_id: Set(row.task_id),
+        record_id: Set(record_id),
         file_id: Set(row.file_id),
         version_id: Set(row.id),
         rendition_kind: Set(rendition_kind.into()),

@@ -227,7 +227,7 @@ pub(super) async fn require_state(
     Err(GoalError::StateInvalid(detail))
 }
 
-fn state_invalid_message(
+pub(super) fn state_invalid_message(
     key: &str,
     state: &str,
     op: Option<WriteOperation>,

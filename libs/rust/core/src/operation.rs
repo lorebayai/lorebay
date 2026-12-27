@@ -3401,6 +3401,7 @@ pub enum WriteOperation {
     ReleaseGoal,
     RemoveAgent,
     RemoveComment,
+    RemoveFile,
     RemoveMember,
     RemovePerson,
     RemovePin,

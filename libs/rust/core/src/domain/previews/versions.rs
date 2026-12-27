@@ -25,7 +25,7 @@ use crate::{
 pub struct PreviewVersion {
     pub tenant_id: Uuid,
     pub space_id: Uuid,
-    pub task_id: Uuid,
+    pub record_id: Uuid,
     pub file_id: Uuid,
     pub version_id: Uuid,
     pub takes_frame: bool,
@@ -222,7 +222,10 @@ async fn build_results(
             PreviewVersion {
                 tenant_id: row.tenant_id,
                 space_id: row.space_id,
-                task_id: row.task_id,
+                record_id: row
+                    .task_id
+                    .or(row.goal_id)
+                    .ok_or_else(|| sea_orm::DbErr::Type("Missing version parent record".into()))?,
                 file_id: row.file_id,
                 version_id: row.id,
                 takes_frame: takes_frame(&name, renderer),
