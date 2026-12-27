@@ -723,19 +723,29 @@ function ScopedGoalsList({
 
   function row(goal: GoalListGoal) {
     const status = goal.finished ?? goal.health;
+    const canOpen = Boolean(sceneRouteHref(webBase, scope, "goal", goal.key));
+    const compact = phone && canOpen;
+    const latestUpdate =
+      compact && !goal.request && goal.updates?.updates.length
+        ? [...goal.updates.updates].sort(
+            (a, b) => Date.parse(b.date) - Date.parse(a.date),
+          )[0]
+        : undefined;
+    const line = latestUpdate ? latestUpdate.title : goal.reason;
     return (
       <Row
         key={goal.key}
         title={goal.title}
-        reason={keepTogether(goal.reason)}
+        reason={keepTogether(line)}
         wrapReason
-        leading={<Face name={goal.owner} />}
+        wholeReason={compact}
+        leading={compact ? null : <Face name={goal.owner} />}
         status={status ? healthLabel(t, status) : undefined}
         tone={healthTone(status)}
-        figure={<ChecksFigure checks={goal.checks} />}
+        figure={compact ? undefined : <ChecksFigure checks={goal.checks} />}
         selected={selected?.key === goal.key}
         onOpen={
-          sceneRouteHref(webBase, scope, "goal", goal.key)
+          canOpen
             ? () => {
                 returnFocus.current =
                   document.activeElement instanceof HTMLElement
