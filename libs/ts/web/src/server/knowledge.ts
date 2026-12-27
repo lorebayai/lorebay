@@ -299,7 +299,12 @@ function entryCredit(
   if (!provenance) return {};
   const date = formats(locale, timeZone).date(provenance.at, Date.now());
   if (kind === "deletion")
-    return { removed: { name: actedBy(provenance), date } };
+    return {
+      removed: {
+        name: provenance.removed_by?.name ?? actedBy(provenance),
+        date,
+      },
+    };
   const { written_by, approved_by, put_back } = provenance;
   return {
     writtenBy: written_by ? writerFact(written_by, date) : undefined,
@@ -427,7 +432,9 @@ function mapHistoryVersion(
       ? takenBack.person
       : put_back
         ? put_back.by.name
-        : actedBy(item.provenance),
+        : item.kind === "deletion"
+          ? (item.provenance.removed_by?.name ?? actedBy(item.provenance))
+          : actedBy(item.provenance),
     date: formats(locale, timeZone).date(put_back?.at ?? at, Date.now()),
     takenBack,
     mayTakeBack,

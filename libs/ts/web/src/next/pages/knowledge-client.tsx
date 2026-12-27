@@ -550,7 +550,7 @@ function KnowledgeWorkspace({
     if (pendingReceipt?.target === currentReceiptTarget) {
       pendingReceipt = undefined;
     }
-  }, [currentReceiptTarget]);
+  }, [currentReceiptTarget, receipt]);
 
   // Back during a slow navigation must not leave the old entry behind.
   useEffect(() => {

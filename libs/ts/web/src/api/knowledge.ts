@@ -59,6 +59,7 @@ export const knowledgeProvenance = z.object({
   channel_values: z.record(z.string(), z.unknown()),
   mark: z.string().nullable(),
   put_back: knowledgePutBack.optional(),
+  removed_by: named.optional(),
 });
 
 const knowledgeEntry = z.object({

@@ -279,10 +279,12 @@ export function Byline({
           >
             <PopoverTrigger className={styles.identity}>
               {identity}
-              <VisuallyHidden>
-                {" "}
-                · {provenanceLabel(t, provenance)}
-              </VisuallyHidden>
+              {!onlyPutBack && (
+                <VisuallyHidden>
+                  {" "}
+                  · {provenanceLabel(t, provenance)}
+                </VisuallyHidden>
+              )}
             </PopoverTrigger>
             <PopoverContent className={styles.provenance}>
               <div className={styles.provenanceHeader}>

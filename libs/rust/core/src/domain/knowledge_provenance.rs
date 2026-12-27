@@ -71,7 +71,7 @@ pub struct KnowledgeProvenance {
     #[serde(skip)]
     pub taken_back: Option<KnowledgeTakenBackVersion>,
     #[builder(default = None)]
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub removed_by: Option<PersonRequestPerson>,
 }
 

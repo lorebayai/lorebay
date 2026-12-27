@@ -178,6 +178,9 @@ pub(crate) struct KnowledgeProvenanceResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     put_back: Option<KnowledgePutBackResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    removed_by: Option<PersonRequestPerson>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -335,6 +338,7 @@ impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
                     .map(KnowledgePutBackResponse::try_from)
                     .transpose()?,
             )
+            .removed_by(provenance.removed_by)
             .build())
     }
 }

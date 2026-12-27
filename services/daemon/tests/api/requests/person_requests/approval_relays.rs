@@ -717,6 +717,7 @@ async fn not_me_knowledge_restores_entry_removed_by_relayed_approval() {
     assert_eq!(withdrawn["kind"], "deletion");
     assert!(withdrawn["provenance"]["approved_by"].is_null());
     assert!(withdrawn["provenance"]["channel"].is_null());
+    assert_eq!(withdrawn["provenance"]["removed_by"]["name"], "alice");
 }
 
 /// Harbor's change, approved by Juno with Sam's words, with Harbor listening.
