@@ -431,6 +431,7 @@ function PhoneConfirmation({
     >
       <PhoneSheetTrigger render={trigger} />
       <PhoneSheetContent
+        className={styles.phoneSheet}
         title={title}
         detail={
           <>

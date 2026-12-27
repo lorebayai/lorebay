@@ -18,6 +18,7 @@ pub(crate) mod authorization;
 pub(crate) mod caller;
 pub(crate) mod cli_step;
 pub(crate) mod client_document;
+pub(crate) mod confirmation;
 pub(crate) mod credential_cleanup;
 pub(crate) mod device_sign_in;
 pub(crate) mod email_change;
@@ -43,6 +44,8 @@ pub(crate) mod session;
 pub(crate) mod session_end;
 pub(crate) mod sign_in_attempts;
 pub(crate) mod sign_up;
+pub(crate) mod sign_up_discard;
+pub(crate) mod sign_up_email;
 pub(crate) mod step_up;
 pub(crate) mod stored;
 pub(crate) mod tenant_deletion;
@@ -56,3 +59,6 @@ pub(crate) mod agent_notices;
 pub(crate) mod agent_session_start;
 
 pub(crate) mod agent_lifecycle;
+
+mod control_operations;
+pub use control_operations::agent_control_operations;

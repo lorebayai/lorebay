@@ -109,6 +109,7 @@ function ShellSettingsLayout({
       {
         className: partClassName(styles.shell, className),
         "data-composition": composition,
+        "data-page-column": "settings",
         "data-compact": compact ? "" : undefined,
         "data-hide-heading": hideHeading ? "" : undefined,
         children: (

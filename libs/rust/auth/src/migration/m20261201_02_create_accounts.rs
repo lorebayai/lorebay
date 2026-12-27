@@ -15,6 +15,9 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(account()).await?;
+        manager
+            .create_index(index("account_email_idx", Account::Table, [Account::Email]))
+            .await?;
         manager.create_table(account_password()).await?;
         create_account_link_table(manager).await?;
         create_previous_email_table(manager).await?;
@@ -681,35 +684,42 @@ fn device() -> TableCreateStatement {
 }
 
 async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    manager
-        .create_table(
-            Table::create()
-                .table(AccountLink::Table)
-                .col(uuid(AccountLink::AccountId))
-                .col(text(AccountLink::Purpose))
-                .col(text_uniq(AccountLink::CodeHash))
-                .col(timestamp_with_time_zone(AccountLink::ExpiresAt))
-                .col(timestamp_with_time_zone(AccountLink::CreatedAt))
-                .col(timestamp_with_time_zone(AccountLink::UpdatedAt))
-                .primary_key(
-                    Index::create()
-                        .name("account_link_pkey")
-                        .col(AccountLink::AccountId)
-                        .col(AccountLink::Purpose),
-                )
-                .check((
-                    "account_link_purpose_check",
-                    Expr::col(AccountLink::Purpose).is_in(["recovery"]),
-                ))
-                .foreign_key(
-                    ForeignKey::create()
-                        .name("account_link_account_id_fkey")
-                        .from(AccountLink::Table, AccountLink::AccountId)
-                        .to(Account::Table, Account::Id),
-                )
-                .to_owned(),
+    let mut table = Table::create();
+    table
+        .table(AccountLink::Table)
+        .col(uuid(AccountLink::AccountId))
+        .col(text(AccountLink::Purpose))
+        .col(text_null(AccountLink::CodeHash))
+        .col(text_null(AccountLink::SignUpHash))
+        .col(timestamp_with_time_zone(AccountLink::ExpiresAt))
+        .col(timestamp_with_time_zone(AccountLink::CreatedAt))
+        .col(timestamp_with_time_zone(AccountLink::UpdatedAt))
+        .primary_key(
+            Index::create()
+                .name("account_link_pkey")
+                .col(AccountLink::AccountId)
+                .col(AccountLink::Purpose),
         )
-        .await?;
+        .index(
+            Index::create()
+                .name("account_link_code_hash_key")
+                .col(AccountLink::CodeHash)
+                .unique(),
+        )
+        .index(
+            Index::create()
+                .name("account_link_sign_up_hash_key")
+                .col(AccountLink::SignUpHash)
+                .unique(),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_link_account_id_fkey")
+                .from(AccountLink::Table, AccountLink::AccountId)
+                .to(Account::Table, Account::Id),
+        );
+    add_account_link_checks(&mut table);
+    manager.create_table(table).await?;
     manager
         .create_index(index(
             "account_link_expires_at_idx",
@@ -717,4 +727,26 @@ async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), Db
             [AccountLink::ExpiresAt],
         ))
         .await
+}
+
+fn add_account_link_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "account_link_purpose_check",
+            Expr::col(AccountLink::Purpose).is_in(["recovery", "sign_up"]),
+        ))
+        .check((
+            "account_link_sign_up_hash_check",
+            Expr::col(AccountLink::SignUpHash)
+                .is_null()
+                .or(Expr::col(AccountLink::Purpose).eq("sign_up")),
+        ))
+        .check((
+            "account_link_code_or_receipt_check",
+            Expr::col(AccountLink::CodeHash)
+                .is_not_null()
+                .or(Expr::col(AccountLink::Purpose)
+                    .eq("sign_up")
+                    .and(Expr::col(AccountLink::SignUpHash).is_not_null())),
+        ));
 }

@@ -2716,6 +2716,9 @@ fn build_library_state_with(
     if let Some(policy) = policy {
         interfaces.caller_policy = policy;
     }
+    let mut control_parts = Parts::default();
+    control_parts.insert(interfaces.clock.clone());
+    control_parts.insert(agent_timers());
     let mut settings = LibrarySettings::builder()
         .web_base("http://localhost")
         .public_url("http://127.0.0.1:8080")
@@ -2741,6 +2744,10 @@ fn build_library_state_with(
     settings.released = released.unwrap_or_else(|| Released::builder().surfaces(surfaces).build());
     settings.decision_pages.step_up = step_up;
     settings.core = core.unwrap_or_default();
+    settings
+        .control_operations
+        .0
+        .extend(lorebay_auth::agent_control_operations(&control_parts)?);
     LibraryState::new(settings, interfaces)
 }
 

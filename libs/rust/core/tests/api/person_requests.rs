@@ -683,6 +683,7 @@ fn recorded_task_id(events: &[lorebay_core::Event], task_id: &str) -> anyhow::Re
 )]
 mod writes;
 
+mod control_agents;
 #[expect(
     clippy::expect_used,
     clippy::panic,

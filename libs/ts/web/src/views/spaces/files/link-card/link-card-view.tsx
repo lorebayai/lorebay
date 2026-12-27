@@ -367,6 +367,7 @@ function LinkCard({
         .join(" ")}
       data-phone={phone || undefined}
       data-panel={panel || undefined}
+      data-page-column={panel ? undefined : "link"}
     >
       {!hideTitle && (
         <Header

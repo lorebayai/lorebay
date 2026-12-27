@@ -353,6 +353,7 @@ export function AppShell({
         <div
           className={styles.workspace}
           data-footer={phoneWorkspaceFooter != null || undefined}
+          data-page-frame=""
         >
           <TopBar
             className={hideDesktopHeader ? styles.phoneHeader : undefined}
