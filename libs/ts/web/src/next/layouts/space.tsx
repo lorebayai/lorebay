@@ -84,7 +84,12 @@ async function SpaceLayout({
     const settings = route === "space_settings";
     const access = await gate(route);
     if (access.kind === "open") {
-      const record = await readSpaceAddress(namespace, space, !settings);
+      const released = await readReleasedSurfaces();
+      const canJoin =
+        !settings &&
+        (isReleased("namespace_page", released) ||
+          isReleased("space_pages", released));
+      const record = await readSpaceAddress(namespace, space, canJoin);
       const member = "caller_person" in record;
       const lead =
         member && (record.role === "owner" || record.role === "admin");

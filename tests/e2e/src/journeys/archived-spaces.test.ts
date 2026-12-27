@@ -1,5 +1,7 @@
+import type { Page } from "@playwright/test";
+
 import { at } from "../address";
-import { expect, test } from "../fixtures";
+import { expect, test, type Session } from "../fixtures";
 import {
   cliRecord,
   needsWithRefusals,
@@ -8,6 +10,21 @@ import {
   spaceWith,
 } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
+
+async function archiveSpace(owner: Session, spaceId: string) {
+  cliRecord(await owner.cli.run("space", "archive", spaceId, "--yes"));
+}
+
+async function expectSpaceSections(page: Page, settings: boolean) {
+  const section = test.needs("surface.overview") ? "Overview" : "Tasks";
+  await expect(
+    page.getByRole("link", { name: section, exact: true }).first(),
+  ).toBeVisible();
+  if (settings)
+    await expect(
+      page.getByRole("link", { name: "Settings", exact: true }).first(),
+    ).toBeVisible();
+}
 
 test("web/spaces/spaces: Find and restore an archived space from the directory", async ({
   target,
@@ -28,7 +45,7 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   const owner = await signIn(org, personAt(org, 0));
   const name = "Launch checklist";
   const space = await spaceWith(owner, name);
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await archiveSpace(owner, space.id);
 
   const web = org.web ?? discovery.bases.web;
   await owner.page.goto(at(web, org.slug).href);
@@ -38,54 +55,41 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   }
   const select = (name: string) =>
     owner.page.getByRole("combobox", { name, exact: true });
-  await select("All visibility").click();
-  await owner.page
-    .getByRole("option", { name: "Archived", exact: true })
-    .click();
+  const choose = async (from: string, to: string) => {
+    await select(from).click();
+    await owner.page.getByRole("option", { name: to, exact: true }).click();
+  };
+  await choose("All visibility", "Archived");
   await expect(owner.page).toHaveURL(/visibility=archived/u);
   await owner.page.reload();
   await expect(select("Archived visibility")).toBeVisible();
   await owner.page.getByRole("searchbox", { name: "Search spaces" }).fill(name);
-  const row = () =>
-    owner.page.getByRole(
-      test.needs("surface.space_pages") ? "link" : "button",
-      { name: new RegExp(name) },
-    );
-  await row().click();
+  const pages = test.needs("surface.space_pages");
+  const settings = test.needs("surface.space_settings");
+  const row = owner.page.getByRole(pages ? "link" : "button", { name });
+  await row.click();
 
   const record = owner.page.getByRole("dialog", { name });
   await expect(record.getByText("Archived by")).toBeVisible();
   const openSpace = record.getByRole("link", { name: "Open space" });
-  if (test.needs("surface.space_pages")) {
+  if (pages) {
     const directory = owner.page.url();
     await openSpace.click();
-    const section = test.needs("surface.overview") ? "Overview" : "Tasks";
-    await expect(
-      owner.page.getByRole("link", { name: section, exact: true }).first(),
-    ).toBeVisible();
-    if (test.needs("surface.space_settings")) {
-      await expect(
-        owner.page.getByRole("link", { name: "Settings", exact: true }).first(),
-      ).toBeVisible();
-    }
+    await expectSpaceSections(owner.page, settings);
     await owner.page.goto(directory);
-    await row().click();
+    await row.click();
   } else {
     await expect(openSpace).toHaveCount(0);
   }
-  if (!test.needs("surface.space_settings")) {
-    await expect(record.getByRole("button", { name: "Restore" })).toHaveCount(
-      0,
-    );
+  const restore = record.getByRole("button", { name: "Restore", exact: true });
+  if (!settings) {
+    await expect(restore).toHaveCount(0);
     return;
   }
-  await record.getByRole("button", { name: "Restore", exact: true }).click();
+  await restore.click();
   await expect(record).toBeHidden();
-  await select("Archived visibility").click();
-  await owner.page
-    .getByRole("option", { name: "All visibility", exact: true })
-    .click();
-  await expect(row()).toBeVisible();
+  await choose("Archived visibility", "All visibility");
+  await expect(row).toBeVisible();
 });
 
 test("web/spaces/spaces: Restore again after a lost reply and a new archive", async ({
@@ -107,9 +111,7 @@ test("web/spaces/spaces: Restore again after a lost reply and a new archive", as
 
   const owner = await signIn(org, personAt(org, 0));
   const space = await spaceWith(owner, "Handoff notes");
-  const archiveSpace = async () =>
-    cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
-  await archiveSpace();
+  await archiveSpace(owner, space.id);
   const settings = at(
     org.web ?? discovery.bases.web,
     `${org.slug}/${space.slug}/settings`,
@@ -131,7 +133,7 @@ test("web/spaces/spaces: Restore again after a lost reply and a new archive", as
       if (submitted.length !== 1) return route.continue();
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
-      await archiveSpace();
+      await archiveSpace(owner, space.id);
       await route.abort("connectionreset");
     },
   );
@@ -168,7 +170,7 @@ test("web/spaces/spaces: Read Members and restore the space from its archive ban
   const space = await spaceWith(owner, "Planning notes", [
     [personAt(org, 1), "contributor"],
   ]);
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await archiveSpace(owner, space.id);
   const web = org.web ?? discovery.bases.web;
   const spacePath = `${org.slug}/${space.slug}`;
   await owner.page.goto(at(web, `${spacePath}/members`).href);
