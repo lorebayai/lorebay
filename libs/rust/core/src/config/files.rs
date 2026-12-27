@@ -174,6 +174,8 @@ impl FilesConfig {
         advanced.at_most(&inline, &largest_file);
         files.inline_upload = inline.value;
         self.check_reading(&mut advanced, files);
+        self.scanned_pdf
+            .check(&mut advanced.group("scanned_pdf"), files);
         self.check_previews(&mut advanced, files);
     }
 
@@ -217,30 +219,6 @@ impl FilesConfig {
                 LINK_PEOPLE_RANGE,
             )
             .value;
-        let mut pdf = advanced.group("scanned_pdf");
-        let size = pdf.size(
-            "size",
-            self.scanned_pdf.size.as_ref(),
-            files.scanned_pdf_size as u64,
-            SCANNED_PDF_SIZE_RANGE,
-        );
-        files.scanned_pdf_size = as_length(size.value);
-        files.scanned_pdf_pages = pdf
-            .count(
-                "pages",
-                self.scanned_pdf.pages,
-                files.scanned_pdf_pages,
-                SCANNED_PDF_PAGES_RANGE,
-            )
-            .value;
-        files.scanned_pdf_min_visible_font_pt = pdf
-            .count(
-                "min_visible_font_pt",
-                self.scanned_pdf.min_visible_font_pt,
-                files.scanned_pdf_min_visible_font_pt,
-                SCANNED_PDF_MIN_VISIBLE_FONT_PT_RANGE,
-            )
-            .value;
     }
 
     fn check_previews(&self, advanced: &mut Group<'_>, files: &mut FileSettings) {
@@ -269,6 +247,34 @@ impl FilesConfig {
         group.less_than(&highlight, &time);
         files.preview_work.highlight_time = highlight.value;
         self.preview_work.check(&mut group, &mut files.preview_work);
+    }
+}
+
+impl ScannedPdfConfig {
+    fn check(&self, pdf: &mut Group<'_>, files: &mut FileSettings) {
+        let size = pdf.size(
+            "size",
+            self.size.as_ref(),
+            files.scanned_pdf_size as u64,
+            SCANNED_PDF_SIZE_RANGE,
+        );
+        files.scanned_pdf_size = as_length(size.value);
+        files.scanned_pdf_pages = pdf
+            .count(
+                "pages",
+                self.pages,
+                files.scanned_pdf_pages,
+                SCANNED_PDF_PAGES_RANGE,
+            )
+            .value;
+        files.scanned_pdf_min_visible_font_pt = pdf
+            .count(
+                "min_visible_font_pt",
+                self.min_visible_font_pt,
+                files.scanned_pdf_min_visible_font_pt,
+                SCANNED_PDF_MIN_VISIBLE_FONT_PT_RANGE,
+            )
+            .value;
     }
 }
 
