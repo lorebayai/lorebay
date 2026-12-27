@@ -45,15 +45,16 @@ export interface SlotLimit {
   readonly set_by: string;
 }
 
-/** Add people's state while the typed name matches nobody in the namespace; `space` is the space's ID. */
+/** Add people's state for an outside lookup or a pending Host pick. `space` is the space's ID. */
 export interface AddPeopleForm {
   readonly text: string;
   readonly space: string;
   readonly spaceRole: string;
   readonly availableRoles: readonly string[];
   readonly phone: boolean;
-  /** Selects a person by ID, as soon as the dialog lists them. */
-  readonly pick: (personId: string) => void;
+  /** Selects by ID once listed and shows one sentence beside Add. Editing clears both.
+   * This callback applies only to the revision of trimmed `text` that supplied it. */
+  readonly pick: (personId: string, note?: string) => void;
   readonly close: () => void;
 }
 

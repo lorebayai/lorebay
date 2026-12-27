@@ -205,6 +205,11 @@
   min-inline-size: 0;
 }
 
+/* The live region stays mounted without taking a grid gap when empty. */
+.pickNote:empty {
+  position: absolute;
+}
+
 .page {
   display: flex;
   flex: 1;
