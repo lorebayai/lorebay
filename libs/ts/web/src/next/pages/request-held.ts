@@ -101,7 +101,15 @@ export function useHeldNotes() {
     },
     undo,
     /** A new read ends the doubt, and drops late words where it shows the Undo got there. */
-    read(answered: (key: string) => boolean) {
+    read(
+      answered: (key: string) => boolean,
+      open = (key: string) => !answered(key),
+    ) {
+      // A request read as still open never took the words that were sent.
+      setLost((before) => {
+        const kept = [...before].filter((key) => !open(key));
+        return kept.length === before.size ? before : new Set(kept);
+      });
       setNotes((before) => {
         const all = Object.entries(before);
         const kept = all.filter(

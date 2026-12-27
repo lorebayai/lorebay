@@ -420,6 +420,9 @@ export function TaskClient({
     clock.timeZone,
     reader,
     waitingRequests,
+    Object.values(waitingRequests ?? {}).flatMap(({ id, status }) =>
+      status === "pending" ? [id] : [],
+    ),
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref

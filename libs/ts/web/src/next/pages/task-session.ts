@@ -946,6 +946,7 @@ export function useTaskDecision(
   reader?: string,
   /** Changes with each read the server answers. */
   read?: unknown,
+  pendingIds: readonly string[] = [],
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -973,7 +974,10 @@ export function useTaskDecision(
           Object.entries(current).filter(([id]) => !undone.includes(id)),
         ),
       );
-    heldNotes.read((id) => held.has(id));
+    heldNotes.read(
+      (id) => held.has(id),
+      (id) => pendingIds.includes(id) && !held.has(id),
+    );
   }
 
   const refreshAtDeadline = useEffectEvent(() => {

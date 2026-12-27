@@ -370,6 +370,7 @@ export function TaskLiveClient({
     clock.timeZone,
     reader,
     snapshot?.status === "ready" ? snapshot : undefined,
+    own.flatMap(({ id, status }) => (status === "pending" ? [id] : [])),
   );
 
   const links = useMemo(() => {
