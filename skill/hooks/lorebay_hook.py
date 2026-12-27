@@ -4523,11 +4523,16 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
             return 0
         raise ValueError("tool_input is not an object")
 
-    claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
-    # Codex takes a changed call only with "allow", and Claude's auto mode can refuse one without it.
-    # The hook never approves a call, so it leaves these as they are.
-    if harness == "codex" or claude_auto:
+    # Codex takes a changed call only with "allow"; the hook never approves a call.
+    if harness == "codex":
         return 0
+    # Claude's auto mode can refuse a hook-rewritten call without "allow", so give the ID to retry with.
+    if harness == "claude" and payload.get("permission_mode") == "auto":
+        if tool in SIGN_IN_TOOLS or tool_input.get("session_id") == session_id:
+            return 0
+        return _refuse_call(
+            f"This Lorebay call did not run — retry it with session_id set to {json.dumps(session_id)}."
+        )
 
     updated = dict(tool_input)
     if updated.get("session_id") != session_id:

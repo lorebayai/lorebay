@@ -322,7 +322,7 @@ export function FocusedRequestClient({
         answer: optimisticOutcome.answer,
         message:
           optimisticOutcome.reason !== undefined
-            ? t("web.requestPages.focused.declineOutcome", {
+            ? t("web.focusedRequest.focused.declineOutcome", {
                 verb: optimisticOutcome.verb,
                 reason: `\u2068${optimisticOutcome.reason}\u2069`,
               })
@@ -592,9 +592,9 @@ export function FocusedRequestClient({
         }
         unsentLabel={
           failedWrite.intent.kind === "text"
-            ? t("web.requestPages.focused.unsentAnswer")
+            ? t("web.focusedRequest.focused.unsentAnswer")
             : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
-              ? t("web.requestPages.focused.unsentReason")
+              ? t("web.focusedRequest.focused.unsentReason")
               : undefined
         }
         unsentText={

@@ -22,7 +22,7 @@ export default withAreas(
     "ui.files",
     "ui.goals",
     "knowledge",
-    "web.requestPages",
+    "web.focusedRequest",
     "web.requestReview",
     "requests",
     "web.spaces",

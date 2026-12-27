@@ -71,7 +71,7 @@ export async function readOverview(
     readOnly: Boolean(closed),
     headline:
       closed === "held"
-        ? (space.hold?.sentence ?? t("web.spaceOverview.header.readOnly"))
+        ? (space.hold?.sentence ?? t("web.pageServer.overview.readOnly"))
         : undefined,
     today: formats(locale, timeZone).isoDay(asOf),
     asOf,

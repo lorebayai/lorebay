@@ -105,7 +105,7 @@ export async function saveLayoutAction(
           () => undefined,
         );
         if (!revision.success || !theirs) throw error;
-        const title = error.detail ?? t("web.spaces.spaceLayout.layoutChanged");
+        const title = error.detail ?? t("web.pageServer.layout.layoutChanged");
         return { conflict: { title, revision: revision.data, theirs } };
       }
     },
