@@ -81,8 +81,7 @@ function hitHref(base: string, namespace: string, hit: SearchHit) {
         path: hit.path ?? hit.id,
       });
     case "file":
-      // The file page takes a key and redirects to the name's address when that is unambiguous.
-      return basedRouteHref(base, "file", { ...scope, path: key });
+      return basedRouteHref(base, "file", { ...scope, path: hit.id });
     default:
       return basedRouteHref(base, hit.kind, { ...scope, key });
   }

@@ -450,7 +450,14 @@ async function shortNotice(
     link.kind === "file" ||
     link.kind === "knowledge"
   ) {
-    return redirectWithPageQuery(host.bases.web, link.address, query, [
+    const destination =
+      link.kind === "file"
+        ? webAddress(
+            host.bases,
+            routePath("file", { ...addressScope, path: link.id }),
+          ).href
+        : link.address;
+    return redirectWithPageQuery(host.bases.web, destination, query, [
       "namespace",
     ]);
   }

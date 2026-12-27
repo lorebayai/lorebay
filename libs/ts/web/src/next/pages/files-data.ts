@@ -1,7 +1,7 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { Formats } from "@lorebay/ui/format";
 import { notFound } from "next/navigation";
-import { z } from "zod";
+import type { z } from "zod";
 
 import type {
   FileGroup,
@@ -10,7 +10,7 @@ import type {
   listSpaceFiles,
   SpaceFileSummary,
 } from "../../api/files";
-import { matchRoute, routePath } from "../../routes";
+import { matchRoute } from "../../routes";
 import type { FileActor } from "../../views/spaces/files/file-view/file-record";
 import {
   allowedRouteHref,
@@ -130,13 +130,13 @@ export function spaceFileHref(
     SceneNavigation,
     "namespace" | "spaceId" | "spaceSlug" | "navigation"
   >,
-  path: string,
+  fileId: string,
   version?: number,
 ): string | undefined {
   const href = basedRouteHref(base, "file", {
     namespace: scene.namespace,
     space: scene.spaceSlug,
-    path,
+    path: fileId,
   });
   if (!href) return undefined;
   return allowedRouteHref(
@@ -199,64 +199,7 @@ export function resultState({
     : ("delivered" as const);
 }
 
-export function duplicateStoredFileNames(
-  files: readonly { readonly name: string; readonly link?: unknown }[],
-): Set<string> {
-  const counts = new Map<string, number>();
-  for (const file of files) {
-    if (file.link) continue;
-    counts.set(file.name, (counts.get(file.name) ?? 0) + 1);
-  }
-  const duplicates = new Set<string>();
-  for (const [name, count] of counts) {
-    if (count > 1) duplicates.add(name);
-  }
-  return duplicates;
-}
-
-const fileKeyPattern = /^F-[1-9][0-9]*$/iu;
 const probeOrigin = "https://lorebay.example.com";
-
-export function isFileKeyOrId(path: string): boolean {
-  return fileKeyPattern.test(path) || z.uuid().safeParse(path).success;
-}
-
-export function canRoundTripFilePath(name: string): boolean {
-  if (!name || isFileKeyOrId(name)) return false;
-  const parts = name.split("/");
-  if (parts.some((part) => !part || part === "." || part === "..")) {
-    return false;
-  }
-  try {
-    // Browser URL normalization collapses dot segments before FileRoute sees the path.
-    const path = routePath("file", {
-      namespace: "namespace",
-      space: "space",
-      path: name,
-    });
-    const normalized = URL.parse(path, probeOrigin);
-    if (!normalized || normalized.origin !== probeOrigin) return false;
-    const matched = matchRoute(normalized.pathname);
-    return matched?.id === "file" && matched.params.path === name;
-  } catch {
-    return false;
-  }
-}
-
-export function spaceFileTargetPath(
-  file: {
-    readonly key: string;
-    readonly name: string;
-    readonly link?: unknown;
-  },
-  duplicates: ReadonlySet<string>,
-): string {
-  return file.link ||
-    duplicates.has(file.name) ||
-    !canRoundTripFilePath(file.name)
-    ? file.key
-    : file.name;
-}
 
 export function countFileItems(
   t: Translate,
