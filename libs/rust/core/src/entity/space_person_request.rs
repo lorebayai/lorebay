@@ -66,6 +66,7 @@ pub struct Model {
     pub decision_id: Option<Uuid>,
     pub resolution_option_id: Option<Uuid>,
     pub take_option_id: Option<Uuid>,
+    pub take_ended_at: Option<DateTimeWithTimeZone>,
     pub picked_up_at: Option<DateTimeWithTimeZone>,
     pub reminded_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text")]

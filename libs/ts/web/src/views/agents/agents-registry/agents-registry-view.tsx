@@ -652,15 +652,8 @@ function RegistryRow({
   phone: boolean;
 }) {
   const t = useTranslations();
-  const {
-    seen,
-    placed,
-    spaces,
-    private_spaces,
-    blocked,
-    plainStatus,
-    statusText,
-  } = useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
+  const { seen, placed, spaces, private_spaces, blocked, plainStatus } =
+    useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
   const { disconnected } = agent;
   const facts = (
     <RegistryAgentFacts
@@ -717,7 +710,6 @@ function RegistryRow({
           type="button"
           data-registry-open=""
           className={styles.phoneRowButton}
-          aria-label={`${called}, ${statusText}`}
           onClick={onOpenDetails}
         >
           {facts}

@@ -32,7 +32,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import type { SplitDecisionLayout } from "./action-row";
+import { ActionRow, type SplitDecisionLayout } from "./action-row";
 import css from "./decision-view.module.css";
 
 export type DecisionReason = {
@@ -263,10 +263,10 @@ export function ReasonForm({
   send,
   cancel,
   stacked,
-  fill,
   actionSize,
   actionDensity,
   stickyFooter,
+  compact,
   submitVariant,
   actionClassName,
   confirmation,
@@ -290,10 +290,10 @@ export function ReasonForm({
   send: (reason: string, value: ReasonFieldValue) => void;
   cancel: () => void;
   stacked?: boolean;
-  fill?: boolean;
   actionSize?: ButtonProps["size"];
   actionDensity?: ButtonProps["density"];
   stickyFooter?: boolean;
+  compact?: boolean;
   submitVariant?: "primary" | "secondary";
   actionClassName?: string;
   confirmation?: { blockedLabel: string; tone?: "danger" };
@@ -433,16 +433,10 @@ export function ReasonForm({
       {safe}
     </DialogFooter>
   ) : (
-    <div
-      className={css.actions}
-      data-pair
-      data-stacked={stacked || undefined}
-      data-fill={fill || undefined}
-      data-sticky={stickyFooter || undefined}
-    >
+    <ActionRow compact={compact} sticky={stickyFooter}>
       {submit}
       {safe}
-    </div>
+    </ActionRow>
   );
   const fields = (
     <form

@@ -270,6 +270,9 @@
   "spend": {
     "totalToDate": "Total to date"
   },
+  "person": {
+    "formerName": "{name} · former member"
+  },
   "waitingCard": {
     "undo": "Undo"
   }

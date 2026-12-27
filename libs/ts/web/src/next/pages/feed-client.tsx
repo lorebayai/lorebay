@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { AgentMark } from "@lorebay/ui/agent-mark";
+import { personLabel } from "@lorebay/ui/person-label";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import type { FileStatusTone } from "@lorebay/ui/file-list-row";
 import { FileShelf } from "@lorebay/ui/file-shelf";
@@ -251,7 +252,15 @@ function actorOptions(
         add(
           actor.id,
           kind === "agent"
-            ? agentName(t, actor.name, actor.sponsor, reader)
+            ? agentName(
+                t,
+                actor.name,
+                actor.sponsor && {
+                  id: actor.sponsor.id,
+                  name: actor.sponsor.name,
+                },
+                reader,
+              )
             : actor.name,
           kind === "person" ? actor.username : undefined,
         );
@@ -314,12 +323,15 @@ function project(
   };
   const fmt = formats(locale, timeZone);
   const time = (at: string) => fmt.time(at);
-  function link(record: {
-    kind: string;
-    short_link: string | null;
-    key: string | null;
-    path?: string | null;
-  }) {
+  function link(
+    record: {
+      kind: string;
+      short_link: string | null;
+      key: string | null;
+      path?: string | null;
+    },
+    history = false,
+  ) {
     if (["space", "person", "agent"].includes(record.kind)) {
       const members = basedRouteHref(base, "space_members", scope);
       return allowedRouteHref(base, navigation, members, "space_members");
@@ -342,7 +354,10 @@ function project(
         : record.kind === "request" && record.key
           ? basedRouteHref(base, "request", keyed)
           : record.kind === "knowledge" && record.path
-            ? basedRouteHref(base, "knowledge", { ...scope, path: record.path })
+            ? basedRouteHref(base, "knowledge", {
+                ...scope,
+                path: history ? `${record.path}/history` : record.path,
+              })
             : undefined;
     return allowedRouteHref(base, navigation, href);
   }
@@ -350,9 +365,10 @@ function project(
   const task = card.record.kind === "task";
 
   function lineWords(line: FeedCard["lines"][number]) {
+    const history = Boolean(line.counts.knowledge_removed);
     const href = line.folded.length
       ? undefined
-      : line.records.map(link).find(Boolean);
+      : line.records.map((record) => link(record, history)).find(Boolean);
     const actor = line.actor;
     const requestKind = feedRequestKind(line.request);
     return {
@@ -367,9 +383,9 @@ function project(
               nested
             />
           )
-        ) : (
-          actor?.name
-        ),
+        ) : actor ? (
+          personLabel(t, actor)
+        ) : undefined,
       sentence: href ? (
         <Link
           href={href}
@@ -495,12 +511,25 @@ function project(
     changes: card.lines.filter((line) => !line.folded.length).map(lineWords),
     folds: card.lines
       .filter((line) => line.folded.length)
-      .map((line) => ({
-        id: line.changes.join(","),
-        // The server sends the fold's label as one string.
-        label: <DotValues values={line.text.split(" · ")} />,
-        changes: leaves(line).map(lineWords),
-      })),
+      .map((line) => {
+        const { actor, label_count: count } = line;
+        const values =
+          actor?.kind === "agent" &&
+          actor.sponsor?.former &&
+          feedSentenceNamesActor(line) &&
+          count !== undefined
+            ? [
+                agentName(t, actor.name, actor.sponsor, reader),
+                t("web.catchUp.feed.changeCount", { count }),
+              ]
+            : line.text.split(" · ");
+        return {
+          id: line.changes.join(","),
+          // The server sends the fold's label as one string.
+          label: <DotValues values={values} />,
+          changes: leaves(line).map(lineWords),
+        };
+      }),
     results: results.length > 0 && (
       <FileShelf
         title={t("web.catchUp.feed.resultsTitle", { count: results.length })}

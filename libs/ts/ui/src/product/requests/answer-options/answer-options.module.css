@@ -140,7 +140,7 @@
 }
 
 .editor[data-own-editor] {
-  inline-size: min(100%, var(--space-reading-max));
+  inline-size: 100%;
   gap: var(--space-xs);
   font: var(--type-body-sm);
 }
@@ -150,14 +150,23 @@
   gap: var(--space-xs);
 }
 
+.editorRow {
+  container: answer-editor / inline-size;
+  min-inline-size: 0;
+}
+
 .editorActions > button {
   min-block-size: var(--answer-options-active-height, var(--button-height));
 }
 
-.editorActions {
-  display: var(--answer-options-editor-layout, flex);
-  flex-wrap: wrap;
-  gap: var(--space-xs);
+@container answer-editor (width < 30rem) {
+  .editorActions:not([data-measuring]) {
+    flex-direction: column;
+  }
+
+  .editorActions:not([data-measuring]) > * {
+    inline-size: 100%;
+  }
 }
 
 [data-request-phone-pane] .root[data-variant="stacked"],
@@ -167,7 +176,6 @@
   --answer-options-active-padding: var(--answer-options-row-phone-padding);
   --answer-options-active-gap: var(--space-sm);
   --answer-options-active-type: var(--type-label-lg, var(--type-label-md));
-  --answer-options-editor-layout: grid;
 }
 
 @media (width <= 640px) {
@@ -176,7 +184,6 @@
     --answer-options-active-padding: var(--answer-options-row-phone-padding);
     --answer-options-active-gap: var(--space-sm);
     --answer-options-active-type: var(--type-label-lg, var(--type-label-md));
-    --answer-options-editor-layout: grid;
   }
 }
 

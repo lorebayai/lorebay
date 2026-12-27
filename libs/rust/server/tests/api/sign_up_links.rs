@@ -26,6 +26,8 @@ use crate::helpers::{Fixture, ListenerAddresses};
 use crate::listeners::configure;
 use crate::notifications::configure_security_email;
 
+mod email_changes;
+
 const EMAIL: &str = "alice@example.com";
 const PASSWORD: &str = "test-password";
 

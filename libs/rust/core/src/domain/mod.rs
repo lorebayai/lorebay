@@ -506,6 +506,7 @@ mod task_leases;
 mod task_links;
 mod task_list;
 mod task_marks;
+mod task_offers;
 pub use task_marks::AgentMark;
 mod task_outline;
 mod task_passages;

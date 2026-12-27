@@ -140,7 +140,7 @@ function resolveMove(choice: string, publishable: boolean): Story["play"] {
     ).toHaveTextContent("Support");
     const publish = canvas.getByRole("button", { name: "Publish" });
     if (publishable) await expect(publish).toBeEnabled();
-    else await expect(publish).toBeDisabled();
+    else await expect(publish).toHaveAttribute("aria-disabled", "true");
   };
 }
 export const ChangedMovedUseLatest: Story = {

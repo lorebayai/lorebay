@@ -84,6 +84,8 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
   const unpublished =
     only?.action === "create" &&
     (only.status === "rejected" || only.status === "withdrawn");
+  const approvedDeletion =
+    only?.action === "delete" && only.status === "approved";
   if (
     focused &&
     (req.target?.kind === "entry" || req.target?.kind === "knowledge") &&
@@ -93,9 +95,12 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
   ) {
     target = webAddress(
       host.bases,
-      routePath("knowledge", { ...scope, path: req.target.path }),
+      routePath("knowledge", {
+        ...scope,
+        path: approvedDeletion ? `${req.target.path}/history` : req.target.path,
+      }),
     );
-    target.searchParams.set("request", requestKey);
+    if (!approvedDeletion) target.searchParams.set("request", requestKey);
   } else if (
     focused &&
     (isKnowledgeProposal(req) || req.proposals.length > 0)

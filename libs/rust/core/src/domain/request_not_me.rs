@@ -426,6 +426,7 @@ impl NotMeReadContext {
             state.voided_by = Some(PersonRequestPerson {
                 id: self.reader.id.to_string(),
                 name: self.reader.name.clone(),
+                former: false,
             });
             return;
         }
@@ -470,6 +471,7 @@ fn not_me_state(
         voided_by: relay.voided_by.map(|id| PersonRequestPerson {
             id: id.to_string(),
             name: reader.name.clone(),
+            former: false,
         }),
         hold: None,
     };

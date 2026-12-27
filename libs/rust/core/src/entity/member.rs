@@ -37,6 +37,7 @@ pub struct Model {
     pub removed_cause: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub removed_actor_name: Option<String>,
+    pub return_needs_ok: bool,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub context_revision: Option<Uuid>,
