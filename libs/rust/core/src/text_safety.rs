@@ -14,7 +14,7 @@ use crate::LibraryState;
 use crate::config::{DEFAULT_REMOVED_ITEMS_NAMED, DEFAULT_SCAN_BYTES_PER_CHARACTER};
 use crate::domain::{KNOWLEDGE_SUMMARY_MAX_CHARACTERS, encode_personal_context_json_string};
 use crate::messages;
-use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, is_unseen, is_visible};
+use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, shown_characters};
 
 pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
 
@@ -541,30 +541,6 @@ pub(crate) fn quote_for_agent(text: &str) -> String {
         character => character,
     });
     encode_personal_context_json_string(&shown_characters(spaced))
-}
-
-/// The characters without what shows as nothing: unseen ones, variation selectors other than one
-/// that picks how a visible character is drawn, and joiners that join no letters or emoji.
-pub(crate) fn shown_characters(characters: impl Iterator<Item = char>) -> String {
-    let mut kept = String::new();
-    let mut selectable = false;
-    for character in characters.filter(|&character| !is_unseen(character)) {
-        match character {
-            '\u{FE0E}' | '\u{FE0F}' if selectable => kept.push(character),
-            '\u{180B}'..='\u{180D}'
-            | '\u{180F}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{E0100}'..='\u{E01EF}' => {}
-            _ => kept.push(character),
-        }
-        selectable = is_visible(character);
-    }
-    // Judged after the removals, which can leave a joiner with nothing to join.
-    let hidden: Vec<_> = hidden_chars(&kept).map(|(range, _)| range).collect();
-    for range in hidden.into_iter().rev() {
-        kept.replace_range(range, "");
-    }
-    kept
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]

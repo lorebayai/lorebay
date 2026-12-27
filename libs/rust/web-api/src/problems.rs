@@ -803,7 +803,9 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
         }
         PersonRequestError::NoApprovalPage(_) => lorebay_http::SERVER_FEATURE_UNSUPPORTED,
         PersonRequestError::NameTaken => KNOWLEDGE_PATH_TAKEN,
-        PersonRequestError::Outdated { .. } => KNOWLEDGE_PROPOSAL_OUT_OF_DATE,
+        PersonRequestError::Outdated { .. } | PersonRequestError::RevisionNeedsContent { .. } => {
+            KNOWLEDGE_PROPOSAL_OUT_OF_DATE
+        }
         PersonRequestError::OwnParty { .. } => ACCESS_ROLE_NOT_ALLOWED,
         PersonRequestError::ProposalStale => KNOWLEDGE_PROPOSAL_STALE,
         _ => return None,
