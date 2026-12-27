@@ -113,9 +113,11 @@ async fn resolve_remove_target(
     let (namespace_id, space_id, file_id, label) = if let (Some(space_id), Some(file_id)) =
         (current["space"]["id"].as_str(), current["id"].as_str())
     {
-        let ns = current["namespace"]["id"]
-            .as_str()
-            .unwrap_or(&space.session.sign_in.namespace);
+        let ns = space
+            .session
+            .sign_in
+            .namespace_id()
+            .ok_or_else(invalid_response)?;
         let label = format!(
             "{} {}",
             display_value(&current["key"]),
@@ -165,7 +167,8 @@ async fn resolve_erased_remove_target(
     };
     let ns = item["namespace_id"]
         .as_str()
-        .unwrap_or(&space.session.sign_in.namespace)
+        .or_else(|| space.session.sign_in.namespace_id())
+        .ok_or_else(invalid_response)?
         .to_owned();
     let space_id = item["space_id"]
         .as_str()
@@ -221,17 +224,16 @@ fn confirm_required_preview(error: &Failure) -> Option<Vec<Value>> {
     if body["status"] != 422 {
         return None;
     }
-    let needs_confirm = body["invalid_fields"]
+    let needs_confirm = body["errors"]
         .as_array()?
         .iter()
         .any(|field| field["field"] == "confirm" && field["code"] == "required");
     if !needs_confirm {
         return None;
     }
-    body["preview"]
-        .as_array()
-        .filter(|items| !items.is_empty())
-        .cloned()
+    let items = body["preview"].as_array()?;
+    let has_file = items.iter().any(|item| item["kind"] == "file");
+    (has_file && !items.is_empty()).then(|| items.clone())
 }
 
 fn remove_preview_file(error: &Failure) -> Option<Value> {

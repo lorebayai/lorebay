@@ -2045,4 +2045,12 @@ async fn goal_check_attaches_file_shows_attached_to_and_removes() {
     assert_success(&removed);
     let removed_text = String::from_utf8_lossy(&removed.stdout);
     assert!(removed_text.contains("removed by "), "{removed_text}");
+
+    // Repeating file remove --yes on an existing tombstone resolves IDs via preview and succeeds.
+    let removed_again = server
+        .run(&["file", "remove", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&removed_again);
+    let again_text = String::from_utf8_lossy(&removed_again.stdout);
+    assert!(again_text.contains("removed by "), "{again_text}");
 }

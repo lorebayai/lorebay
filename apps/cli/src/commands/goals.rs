@@ -100,7 +100,7 @@ async fn run_existing(
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
-        GoalCommand::Check(options) => check(store, options).await,
+        GoalCommand::Check(options) => check(store, options, mode).await,
         GoalCommand::Confirm {
             target,
             yes,
@@ -822,7 +822,7 @@ async fn pursuit_write(
     ))
 }
 
-async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
+async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target).await?;
     let reading = match &options.reading {
         Some(text) => {
@@ -840,7 +840,14 @@ async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
         "note": options.note, "wording_version": options.wording_version});
     let path = space.path(&[GOALS, &goal, "checks", &options.check, "findings"])?;
     let body = if let Some(file_path) = options.file {
-        check_with_file(store, &space, (&goal, &options.check), &file_path, request).await?
+        check_with_file(
+            store,
+            &space,
+            (&goal, &options.check),
+            (&file_path, mode),
+            request,
+        )
+        .await?
     } else {
         Http::new()?
             .authorized(&space.session, Method::POST, &path, Some(&request))
@@ -857,26 +864,29 @@ async fn check_with_file(
     store: &Store,
     space: &Space,
     (goal, check): (&str, &str),
-    file_path: &Path,
+    (file_path, mode): (&Path, OutputMode),
     mut request: Value,
 ) -> Result<Value> {
-    let info = super::uploads::inspect_file(file_path)?;
-    request["file"] = super::uploads::file_request(file_path, &info)?;
+    let upload = super::uploads::read_inline_upload(file_path)?;
+    request["file"] = upload.body;
     let http = Http::new()?;
-    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let write =
+        WriteKey::begin_with_target_and_digest(store, &space.session.sign_in, Some(&upload.digest))
+            .await?;
     let result = async {
-        let target =
-            resolve_check_target(&http, space, store, &write, (goal, check, &info.digest)).await?;
+        let target = resolve_check_target(&http, space, store, &write, (goal, check)).await?;
         let path = target.path.as_deref().ok_or_else(invalid_response)?;
         match http
             .authorized_write(&space.session, (Method::POST, path), &request, &write)
             .await
         {
             Ok(body) => Ok(body),
-            Err(error) if is_inline_too_large(&error) => Err(Failure::local(
-                CLI_USAGE,
-                "The file exceeds this server's inline upload limit; attach it in the web app or via the API.",
-            )),
+            Err(error) if !matches!(mode, OutputMode::Json) && is_inline_too_large(&error) => {
+                Err(Failure::local(
+                    CLI_USAGE,
+                    "The file exceeds this server's inline upload limit; attach it via the streamed API.",
+                ))
+            }
             Err(error) => Err(error),
         }
     }
@@ -892,15 +902,9 @@ async fn resolve_check_target(
     space: &Space,
     store: &Store,
     write: &WriteKey,
-    (goal, check, digest): (&str, &str, &str),
+    (goal, check): (&str, &str),
 ) -> Result<WriteTarget> {
     if let Some(target) = write.target(store).await? {
-        if target.hash.as_deref() != Some(digest) {
-            return Err(Failure::local(
-                CLI_USAGE,
-                "A pending goal check attachment exists for a different file; retry that file first.",
-            ));
-        }
         return Ok(target);
     }
     let current = http
@@ -911,21 +915,25 @@ async fn resolve_check_target(
             None,
         )
         .await?;
-    let namespace_id = space.session.sign_in.namespace.as_str();
-    let namespace_id = current["namespace"]["id"].as_str().unwrap_or(namespace_id);
+    let namespace_id = space
+        .session
+        .sign_in
+        .namespace_id()
+        .ok_or_else(invalid_response)?;
     let space_id = current["space"]["id"]
         .as_str()
         .ok_or_else(invalid_response)?;
     let goal_id = current["id"].as_str().ok_or_else(invalid_response)?;
-    let check_id = current["terms"]["checks"]
+    let checks = current["terms"]["checks"]
         .as_array()
-        .and_then(|checks| {
-            checks.iter().find(|entry| {
-                entry["key"].as_str() == Some(check) || entry["id"].as_str() == Some(check)
-            })
-        })
-        .and_then(|entry| entry["id"].as_str())
         .ok_or_else(invalid_response)?;
+    let Some(check_id) = checks
+        .iter()
+        .find(|entry| entry["key"].as_str() == Some(check) || entry["id"].as_str() == Some(check))
+        .and_then(|entry| entry["id"].as_str())
+    else {
+        return Err(Failure::not_found());
+    };
     let uuid = Uuid::parse_str(check_id).map_err(|_| invalid_response())?;
     let path = format!(
         "/v1/namespaces/{namespace_id}/spaces/{space_id}/goals/{goal_id}/checks/{check_id}/findings"
@@ -933,24 +941,22 @@ async fn resolve_check_target(
     write
         .bind_target(
             store,
-            WriteTarget::builder()
-                .id(uuid)
-                .hash(Some(digest.to_owned()))
-                .path(Some(path))
-                .build(),
+            WriteTarget::builder().id(uuid).path(Some(path)).build(),
         )
         .await
 }
 
 fn is_inline_too_large(error: &Failure) -> bool {
-    error.body()["status"] == 422
-        && error.body()["invalid_fields"]
-            .as_array()
-            .is_some_and(|fields| {
-                fields
-                    .iter()
-                    .any(|field| field["field"] == "file.content" && field["code"] == "too_large")
-            })
+    let body = error.body();
+    if body["status"] == 413 {
+        return true;
+    }
+    body["status"] == 422
+        && body["errors"].as_array().is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|field| field["field"] == "file.content" && field["code"] == "too_large")
+        })
 }
 
 async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
