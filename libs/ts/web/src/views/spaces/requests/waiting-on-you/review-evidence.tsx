@@ -959,6 +959,12 @@ export function KnowledgeProposal({
     sheet: Boolean(sheet),
     topLevel: topLevelText(t),
   });
+  const revisedAt = proposal.revised_at;
+  const revisedLabel =
+    revisedAt &&
+    t.rich("web.requestReview.evidence.revisedAt", {
+      when: () => <RelativeTime dateTime={revisedAt} />,
+    });
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
       <ChangeToDecide
@@ -973,7 +979,7 @@ export function KnowledgeProposal({
           }
         }
         context={
-          !around && (
+          !around ? (
             <>
               {actText(t, act)}
               {keepTogether(" · ")}
@@ -986,7 +992,15 @@ export function KnowledgeProposal({
                   })}
               {keepTogether(" · ")}
               <RelativeTime dateTime={proposer.at} />
+              {revisedLabel && (
+                <>
+                  {keepTogether(" · ")}
+                  {revisedLabel}
+                </>
+              )}
             </>
+          ) : (
+            revisedLabel || undefined
           )
         }
         notices={

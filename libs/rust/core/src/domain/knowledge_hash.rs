@@ -64,7 +64,12 @@ pub(super) fn proposal_hash(
             .as_deref()
             .or_else(|| base.and_then(|v| v.content.as_deref()))
             .ok_or_else(|| anyhow::anyhow!("Proposal has no content"))?;
-        json!({"body":body,"name":title,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
+        if proposal.action == "change" {
+            // Revising a change must change its approval hash even when the text repeats.
+            json!({"body":body,"name":title,"path":path,"revision":proposal.revision,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
+        } else {
+            json!({"body":body,"name":title,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
+        }
     };
     Ok(sha256_hex(
         &canonical_json(&value).map_err(anyhow::Error::from)?,
