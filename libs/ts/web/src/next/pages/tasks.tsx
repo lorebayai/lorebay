@@ -4,7 +4,12 @@ import { pageTitleMetadata } from "../page-metadata";
 
 import { listInbox } from "../../api/notifications";
 import { listPeople } from "../../api/people";
-import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
+import {
+  listTaskOutcomes,
+  listTasks,
+  readTask,
+  type TaskSummary,
+} from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
@@ -23,6 +28,7 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+import { TaskOutcomesClient } from "./task-outcomes-client";
 import { TasksClient } from "./tasks-client";
 import {
   apiInput,
@@ -161,6 +167,39 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
   } as const;
 }
 
+async function readOutcomesOrTasks(
+  scope: Params,
+  search: TasksSearch,
+  address: string,
+) {
+  const view = typeof search.view === "string" ? search.view : undefined;
+  if (view === "outcomes") {
+    const rows = getConfig().lists.rows;
+    const [page, discovery] = await Promise.all([
+      readSpacePage(scope),
+      host.slots.spaceBanner ? readDiscovery() : undefined,
+    ]);
+    if (
+      isReleased("figures", page.navigation.released) &&
+      isReleased("returned_failed", page.navigation.released)
+    ) {
+      const outcomes = await call(listTaskOutcomes, {
+        namespace: page.namespace.id,
+        space: page.space.id,
+        limit: rows,
+      });
+      return {
+        kind: "outcomes",
+        ...page,
+        outcomes,
+        discovery,
+        readAt: Date.now(),
+      } as const;
+    }
+  }
+  return readTasks(scope, search, address);
+}
+
 async function TasksPage({
   params,
   searchParams,
@@ -173,11 +212,46 @@ async function TasksPage({
     const access = await gate("tasks");
     if (access.kind === "notice") return { kind: "notice" } as const;
     const [scope, search] = await Promise.all([params, searchParams]);
-    return readTasks(scope, search, address);
+    return readOutcomesOrTasks(scope, search, address);
   });
   if (result.kind === "failed")
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "outcomes") {
+    const { namespace, space, navigation, outcomes, discovery, readAt } =
+      result.value;
+    const locale = await getLocale();
+    redirectToCurrentSpace(address, "tasks", await params, space);
+    return (
+      <>
+        <DrawnNamespace id={namespace.id} address={address} />
+        <TaskOutcomesClient
+          key={viewStateKey(namespace.id, space.id)}
+          scene={{
+            namespace: namespace.slug,
+            spaceId: space.id,
+            spaceSlug: space.slug,
+            navigation,
+          }}
+          webBase={host.bases.web}
+          initialItems={outcomes.items}
+          initialCursor={outcomes.next_cursor}
+          readAt={readAt}
+          spaceBanner={
+            discovery &&
+            host.slots.spaceBanner?.(
+              slotContext(
+                discovery,
+                namespace,
+                { id: space.id, slug: space.slug },
+                locale,
+              ),
+            )
+          }
+        />
+      </>
+    );
+  }
   const { namespace, space, closed, query, answer, navigation, readAt } =
     result.value;
   const { chosenPerson, unopened, moreUnopened, discovery } = result.value;
