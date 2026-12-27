@@ -598,6 +598,7 @@ export type RequestKnowledgeProposal = z.output<
 export const inboxKnowledgeProposals = z.array(
   requestKnowledgeProposal.pick({
     id: true,
+    action: true,
     status: true,
     proposed_title: true,
     decided_by: true,
@@ -605,6 +606,18 @@ export const inboxKnowledgeProposals = z.array(
     reject_reason: true,
   }),
 );
+
+export function approvedSingleRemoval(row: {
+  state: string;
+  proposals: readonly unknown[];
+}) {
+  if (row.state !== "resolved" || row.proposals.length !== 1) return;
+  const parsed = inboxKnowledgeProposals.safeParse(row.proposals);
+  const proposal = parsed.success ? parsed.data[0] : undefined;
+  return proposal?.action === "delete" && proposal.status === "approved"
+    ? proposal
+    : undefined;
+}
 
 export const requestDetail = z.object({
   id: z.string(),

@@ -3,6 +3,7 @@
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { DiffView } from "@lorebay/ui/diff-view";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { FactList } from "@lorebay/ui/fact-list";
@@ -28,6 +29,7 @@ import { requestTargetHref } from "../request-target";
 import type { RequestReviewDecisions } from "./request-review";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
@@ -572,6 +574,12 @@ export function RequestDetail({
           headShown
           sheet={{ why }}
         />
+      ) : request.removedKnowledge ? (
+        <RemovedKnowledgeEvidence
+          request={request}
+          navigation={navigation}
+          why={why}
+        />
       ) : changes ? (
         <>
           {why}
@@ -703,6 +711,58 @@ export function RequestDetail({
   );
 }
 
+function RemovedKnowledgeEvidence({
+  request,
+  navigation,
+  why,
+}: {
+  request: Request;
+  navigation: RouteNavigation;
+  why: ReactNode;
+}) {
+  const t = useTranslations();
+  const base = useContext(FrameWebBase);
+  const removed = request.removedKnowledge;
+  if (!removed) return null;
+  const href = requestTargetHref(base, navigation, request.target);
+  return (
+    <>
+      <SheetBand>
+        <p className={css.evidence}>
+          {t("web.requests.resolved.removesEntry")}
+          {removed.rule && ` ${t("web.requests.resolved.stopsRule")}`}
+        </p>
+        {removed.body && (
+          <DiffView
+            path=""
+            title=""
+            entries={request.knowledgeEntries}
+            changes={[
+              { byline: null, body: { before: removed.body, after: "" } },
+            ]}
+            surface="embedded"
+            context={removed.rule ? "full" : "folded"}
+            header="legend"
+          />
+        )}
+        {href && (
+          <p className={css.evidence}>
+            <Link
+              href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, navigation.onNavigate);
+              }}
+            >
+              {t("web.requests.resolved.viewHistory")}
+            </Link>
+          </p>
+        )}
+      </SheetBand>
+      {why}
+    </>
+  );
+}
+
 export function RequestReference({
   request,
   space,
@@ -720,6 +780,7 @@ export function RequestReference({
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
+    !target.history &&
     request.targetRequestId &&
     isReleased("focused_view", navigation.released)
       ? requestHref({ ...request, target: { ...target, href: targetHref } })

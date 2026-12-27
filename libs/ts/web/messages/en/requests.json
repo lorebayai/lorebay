@@ -165,7 +165,10 @@
     "declinedWith": "{actor, select, you {You} someone {A person} other {{name}}} declined: “{outcome}”",
     "declined": "{actor, select, you {You} someone {A person} other {{name}}} declined",
     "decidedWith": "{actor, select, you {You} someone {A person} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}: “{outcome}”",
-    "decided": "{actor, select, you {You} someone {A person} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}"
+    "decided": "{actor, select, you {You} someone {A person} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}",
+    "removesEntry": "Removes this entry.",
+    "stopsRule": "No longer a Rule.",
+    "viewHistory": "View history"
   },
   "decision": {
     "unavailable": "{brand} couldn’t record that decision. Try again."

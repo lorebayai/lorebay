@@ -12,6 +12,7 @@ import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge } from "../../api/objects";
 import {
+  approvedSingleRemoval,
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
   getInboxRequest,
@@ -440,8 +441,20 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     return { kind: "goal" as const, key: record.key, title: record.title };
   }
   if (target.kind === "entry") {
-    if (row.words && "proposals" in row.words) return;
-    const record = await call(getKnowledge, { ...scope, entry: target.id });
+    const removal = Boolean(approvedSingleRemoval(row));
+    if (row.words && "proposals" in row.words && !removal) return;
+    let record;
+    try {
+      record = await call(getKnowledge, { ...scope, entry: target.id });
+    } catch (error) {
+      if (
+        removal &&
+        error instanceof WebApiError &&
+        error.code === "not_found.generic"
+      )
+        return;
+      throw error;
+    }
     if (
       record.id !== target.id ||
       (record.space && record.space.id !== row.space.id)
@@ -451,6 +464,7 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
       kind: "knowledge" as const,
       path: record.path,
       title: record.name,
+      ...(removal ? { history: true } : {}),
     };
   }
 }
