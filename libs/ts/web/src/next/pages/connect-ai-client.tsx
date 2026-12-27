@@ -50,6 +50,7 @@ export type ConnectAiProps = {
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
   onSteps?: (open: boolean) => void;
+  refreshOnReturn?: boolean;
 };
 
 export function ConnectAi({
@@ -63,6 +64,7 @@ export function ConnectAi({
   line,
   secondary,
   onSteps,
+  refreshOnReturn = true,
 }: ConnectAiProps) {
   const t = useTranslations();
   const tools = joinToolCatalog.map(({ code }) => ({
@@ -76,7 +78,7 @@ export function ConnectAi({
     Partial<Record<PluginTool, boolean>>
   >({});
   const connecting = state.kind === "card" || state.kind === "next";
-  useReadOnReturn(connecting, refresh);
+  useReadOnReturn(connecting && refreshOnReturn, refresh);
   const open = chosen !== undefined;
   useEffect(() => {
     onSteps?.(open);

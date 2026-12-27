@@ -46,6 +46,11 @@ export function useTaskOffer(
     setSentTo(undefined);
   }
 
+  function update(next: OfferDraft) {
+    if (next.person?.id !== draft?.person?.id) setError(undefined);
+    setDraft(next);
+  }
+
   async function send(person: OfferPerson, typed: string) {
     if (busy.current) return;
     busy.current = true;
@@ -99,15 +104,17 @@ export function useTaskOffer(
     sentTo,
     open,
     close,
-    update: setDraft,
+    update,
     send,
     retryPeople: refresh,
   } satisfies Omit<OfferControls, "mode" | "people">;
 }
 
 export function TaskOfferConnect(
-  props: Omit<ConnectAiProps, "phone" | "route">,
+  props: Omit<ConnectAiProps, "phone" | "route" | "refreshOnReturn">,
 ) {
   const phone = usePhone();
-  return <ConnectAi {...props} phone={phone} route="home" />;
+  return (
+    <ConnectAi {...props} phone={phone} route="home" refreshOnReturn={false} />
+  );
 }

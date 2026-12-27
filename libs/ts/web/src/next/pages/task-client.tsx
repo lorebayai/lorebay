@@ -67,6 +67,7 @@ import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
 import { usePhone } from "./use-phone";
+import { useReadOnReturn } from "./use-read-on-return";
 import { taskOfferFact } from "./task-offer";
 import { useTaskOffer } from "./task-offer-client";
 import type { OfferPerson, OfferTaker } from "./task-offer-data";
@@ -424,9 +425,11 @@ export function TaskClient({
     canAct &&
     task.offering === "by_hand" &&
     task.state === "planned" &&
-    task.offer?.taken &&
+    task.offer?.taken === true &&
     task.offer.to.id === reader &&
     first.offer?.request_id === task.offer.request_id;
+  // Hiding the page unmounts the connection card until task files load again.
+  useReadOnReturn(onScreen && taker && offerTaker === "connect", refresh);
   const claim =
     taker && offerTaker === "copy"
       ? claimOfferAction(
