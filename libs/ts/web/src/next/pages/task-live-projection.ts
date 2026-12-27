@@ -1,6 +1,7 @@
 import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
+import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import type { Translate } from "@lorebay/ui/messages";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
@@ -335,7 +336,9 @@ function record(
             : undefined,
         title: row.record.what,
         mark: row.record.state_line,
-        detail: row.record.evidence ?? undefined,
+        detail: row.record.evidence_tombstone
+          ? fileTombstoneText(t, row.record.evidence_tombstone, clock)
+          : (row.record.evidence ?? undefined),
       };
     case "verification_outcome": {
       const { note, pass, evidence, by } = row.record;
@@ -434,6 +437,18 @@ function actorOf({ name, harness }: Named) {
 
 function checkKey(version: number | undefined, item: string | undefined) {
   return `${String(version)}:${item ?? ""}`;
+}
+
+function savedDeliverableVersions(
+  result: TaskDetail["result"],
+): Map<string, number> {
+  return new Map(
+    (result?.deliverables ?? []).flatMap((item) =>
+      !("tombstone" in item) && item.version !== undefined
+        ? [[item.key, item.version] as const]
+        : [],
+    ),
+  );
 }
 
 /** What each check says, by result version and item. */
@@ -821,7 +836,8 @@ export function projectLiveScene({
   const end = terminal && task.ended_at ? Date.parse(task.ended_at) : clock.now;
   const latest = index?.header?.latest_chapter;
   const latestAt = index?.chapters.find(({ number }) => number === latest)?.at;
-  const steps = [...(index?.objects ?? []), ...(open.body?.objects ?? [])]
+  const loadedRows = [...(index?.objects ?? []), ...(open.body?.objects ?? [])];
+  const steps = loadedRows
     .filter((row) => row.kind === "checkpoint")
     .find((row) => row.chapter === latest)?.record.steps;
   const verdict = standingVerdict(
@@ -859,21 +875,32 @@ export function projectLiveScene({
     version: task.result_version || undefined,
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
     tested: task.result
-      ? projectTested(
-          t,
-          reader,
-          task.result.verified,
-          agent.name,
-          clock,
-          agent.harness,
-        )
+      ? (() => {
+          const versions = savedDeliverableVersions(task.result);
+          return projectTested(
+            t,
+            reader,
+            task.result.verified,
+            agent.name,
+            clock,
+            agent.harness,
+          ).map((item) => {
+            const evidenceVersion = item.evidenceFileKey
+              ? versions.get(item.evidenceFileKey)
+              : undefined;
+            return evidenceVersion === undefined
+              ? item
+              : { ...item, evidenceVersion };
+          });
+        })()
       : [],
     chapters,
-    files: shelfFiles(
-      index?.header?.files ?? [],
-      [...(index?.objects ?? []), ...(open.body?.objects ?? [])],
-      { task, clock, download, fileHref },
-    ),
+    files: shelfFiles(index?.header?.files ?? [], loadedRows, {
+      task,
+      clock,
+      download,
+      fileHref,
+    }),
     requests: questions(t, reader, task, waits, agent, clock, taskHref),
     children: children(t, reader, task, index, open, childHref),
     canSuggest: false,

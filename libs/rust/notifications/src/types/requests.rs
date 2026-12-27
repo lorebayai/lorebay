@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -22,6 +22,7 @@ const TRIGGER: &str = "trigger";
 const AT: &str = "at";
 /// Why a request passed on, as its event names it.
 const CAUSE: &str = "cause";
+const DECISION: &str = "decision";
 const QUESTION: &str = "question";
 const APPROVAL: &str = "approval";
 const BLOCKED_GOAL: &str = "blocked_goal";
@@ -32,6 +33,8 @@ const PROPOSAL: &str = "proposal";
 pub(crate) const WAITING_KEY: &str = "requests.waiting";
 /// The key of the type that emails the reminder of a request still waiting.
 pub(crate) const REMINDER_KEY: &str = "requests.reminder";
+/// The key of the type that tells the person who asked about a decision on their request.
+pub const REQUESTS_ANSWERED_TYPE_KEY: &str = "requests.answered";
 
 /// How many characters of someone's words an email quotes.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -57,8 +60,8 @@ pub fn email_quote(words: &str, limit: usize) -> Option<String> {
     (!words.is_empty()).then(|| format_email_quote(&words, limit))
 }
 
-// TODO(#447): register request.resolved for the relay copy and the asker's Reply update.
-pub(super) fn types() -> [NotificationType; 2] {
+// TODO(#447): register request.resolved for the relay copy.
+pub(super) fn types() -> [NotificationType; 3] {
     let class = NotificationClass::Activity {
         category: Some(Category::WaitingOnYou),
     };
@@ -90,6 +93,18 @@ pub(super) fn types() -> [NotificationType; 2] {
             })
             .moments(BTreeMap::from([("request.reminder_due".into(), vec![1])]))
             .handler(Arc::new(Reminder))
+            .build(),
+        NotificationType::builder()
+            .key(REQUESTS_ANSWERED_TYPE_KEY)
+            .class(NotificationClass::Transactional)
+            .update_kind(Some(super::UpdateKind::Answer))
+            .email(EmailRule::Always {
+                footer: message!(messages, "notifications-always-answers"),
+                listed: Some(message!(messages, "notifications-listed-answers")),
+                pace: EmailPace::AtOnce,
+            })
+            .moments(BTreeMap::from([("request.resolved".into(), vec![1])]))
+            .handler(Arc::new(Answered))
             .build(),
     ]
 }
@@ -761,5 +776,254 @@ pub(crate) fn format_email_quote(text: &str, limit: usize) -> String {
         format!("{}…", kept.trim_end())
     } else {
         text.to_owned()
+    }
+}
+
+struct Answered;
+
+impl TypeHandler for Answered {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        if event.operation == "WithdrawRequest"
+            || event.states.as_ref()?.after.as_deref() != Some("resolved")
+        {
+            return None;
+        }
+        let kind = event_kind(event)?;
+        if !matches!(kind, QUESTION | APPROVAL) {
+            return None;
+        }
+        let _: Uuid = event.metadata.get(DECISION)?.as_str()?.parse().ok()?;
+        let _: Uuid = event
+            .metadata
+            .get(moments::REQUEST_ASKER)?
+            .as_str()?
+            .parse()
+            .ok()?;
+        let mut fields = request_fields(event, kind)?;
+        fields.insert(ACTOR_PERSON_ID.into(), json!(moments::actor_person(event)));
+        Some(Fields(fields))
+    }
+
+    fn recipients(&self, event: &Event) -> Option<BTreeSet<Uuid>> {
+        let asker = event
+            .metadata
+            .get(moments::REQUEST_ASKER)
+            .and_then(Value::as_str)
+            .and_then(|id| id.parse().ok());
+        Some(asker.into_iter().collect())
+    }
+
+    fn agent(&self, _event: &Event) -> Option<Uuid> {
+        None
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        AnswerView::read(fields, context).map(|view| view.render(context))
+    }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        AnswerView::read(fields, context).map(|view| view.email_text(context))
+    }
+}
+
+struct AnswerView<'a> {
+    kind: &'static str,
+    decider: MessageValue,
+    place: MessageValue,
+    target: Option<MessageValue>,
+    target_key: Option<&'a str>,
+    target_title: Option<&'a str>,
+    raw_words: Option<&'a str>,
+    link: Option<Link>,
+}
+
+impl<'a> AnswerView<'a> {
+    fn read(fields: &Fields, context: &'a RenderContext) -> Option<Self> {
+        fields.uuid(REQUEST_ID)?;
+        let tenant = fields.uuid(TENANT_ID)?;
+        let space = fields.optional_uuid(SPACE_ID)?;
+        fields.optional_uuid(ACTOR_PERSON_ID)?;
+        let _kind = fields.text(KIND)?;
+        let decision = context.decision.as_deref()?;
+        let kind = answer_kind(&decision.request_kind, decision.decision.as_deref())?;
+        let decider = context.name_or(
+            decision.decider_id,
+            message!(messages, "notifications-someone-first"),
+        );
+        let place = match space.or(decision.space_id) {
+            Some(id) => context.name_or(Some(id), message!(messages, "notifications-a-space")),
+            None => context.name_or(Some(tenant), message!(messages, "notifications-your-org")),
+        };
+        let raw_words = (kind != "approved")
+            .then_some(decision.words.as_deref())
+            .flatten()
+            .filter(|words| !words.trim().is_empty());
+        let target_key = decision.target_key.as_deref();
+        let target_title = decision.target_title.as_deref();
+        let target = target_key
+            .or(target_title)
+            .map(|value| MessageValue::Text(value.into()));
+        let link = decision.link.clone().map(|url| Link {
+            label: message!(messages, "notifications-request-open"),
+            url,
+        });
+        Some(Self {
+            kind,
+            decider,
+            place,
+            target,
+            target_key,
+            target_title,
+            raw_words,
+            link,
+        })
+    }
+
+    fn render(&self, context: &RenderContext) -> RenderedText {
+        let subject_words = self
+            .raw_words
+            .map(|words| MessageValue::Text(cut(words, context.quote.line)));
+        let inbox_words = self
+            .raw_words
+            .map(|words| MessageValue::Text(cut(words, context.quote.text)));
+        let subject = self.subject_message(subject_words);
+        let line = self.subject_message(inbox_words);
+        RenderedText {
+            subject,
+            preheader: None,
+            lines: vec![line],
+            action: Action::button(self.link.clone()),
+        }
+    }
+
+    fn email_text(&self, context: &RenderContext) -> RenderedText {
+        let short_words = self.raw_words.and_then(|words| {
+            let short = cut(words, context.quote.line);
+            (short == one_line(words)).then(|| MessageValue::Text(short))
+        });
+        let truncated = short_words.is_none();
+        let heading = self.heading_message(short_words);
+        let mut lines = vec![self.context_line()];
+        if truncated && let Some(words) = self.raw_words {
+            let quote = MessageValue::Quote(format_email_quote(words, context.quote.text));
+            lines.push(message!(
+                messages,
+                "notifications-request-words",
+                words = quote
+            ));
+        }
+        RenderedText {
+            subject: heading,
+            preheader: None,
+            lines,
+            action: Action::button(self.link.clone()),
+        }
+    }
+
+    fn subject_message(&self, words: Option<MessageValue>) -> Message {
+        let (kind, decider, place) = (
+            kind_value(self.kind),
+            self.decider.clone(),
+            self.place.clone(),
+        );
+        match (&self.target, words) {
+            (Some(target), Some(words)) => message!(
+                messages,
+                "notifications-answer-subject-target-words",
+                kind = kind,
+                decider = decider,
+                target = target.clone(),
+                words = words,
+                place = place,
+            ),
+            (Some(target), None) => message!(
+                messages,
+                "notifications-answer-subject-target",
+                kind = kind,
+                decider = decider,
+                target = target.clone(),
+                place = place,
+            ),
+            (None, Some(words)) => message!(
+                messages,
+                "notifications-answer-subject-words",
+                kind = kind,
+                decider = decider,
+                words = words,
+                place = place,
+            ),
+            (None, None) => message!(
+                messages,
+                "notifications-answer-subject",
+                kind = kind,
+                decider = decider,
+                place = place,
+            ),
+        }
+    }
+
+    fn heading_message(&self, words: Option<MessageValue>) -> Message {
+        let (kind, decider) = (kind_value(self.kind), self.decider.clone());
+        match (&self.target, words) {
+            (Some(target), Some(words)) => message!(
+                messages,
+                "notifications-answer-heading-target-words",
+                kind = kind,
+                decider = decider,
+                target = target.clone(),
+                words = words,
+            ),
+            (Some(target), None) => message!(
+                messages,
+                "notifications-answer-heading-target",
+                kind = kind,
+                decider = decider,
+                target = target.clone(),
+            ),
+            (None, Some(words)) => message!(
+                messages,
+                "notifications-answer-heading-words",
+                kind = kind,
+                decider = decider,
+                words = words,
+            ),
+            (None, None) => message!(
+                messages,
+                "notifications-answer-heading",
+                kind = kind,
+                decider = decider,
+            ),
+        }
+    }
+
+    fn context_line(&self) -> Message {
+        let place = self.place.clone();
+        let text = |words: &str| MessageValue::Text(words.to_owned());
+        match (self.target_key, self.target_title) {
+            (Some(key), Some(title)) => message!(
+                messages,
+                "notifications-answer-context-keyed",
+                place = place,
+                key = text(key),
+                title = text(title),
+            ),
+            (Some(title), None) | (None, Some(title)) => message!(
+                messages,
+                "notifications-answer-context-target",
+                place = place,
+                title = text(title),
+            ),
+            (None, None) => message!(messages, "notifications-answer-context", place = place),
+        }
+    }
+}
+
+fn answer_kind(request_kind: &str, decision: Option<&str>) -> Option<&'static str> {
+    match (request_kind, decision) {
+        (QUESTION, Some("answer_request")) => Some("answered"),
+        (QUESTION, Some("decline_request")) => Some("dismissed"),
+        (APPROVAL, Some("approve_request")) => Some("approved"),
+        (APPROVAL, Some("decline_request")) => Some("declined"),
+        _ => None,
     }
 }

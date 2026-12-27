@@ -1561,6 +1561,28 @@ async fn request_show_says_where_approval_is_clicked() {
 }
 
 #[tokio::test]
+async fn request_show_names_renamed_space_when_approval_archives_it() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Writer").await;
+    let token = agent["access_token"].as_str();
+    let path = format!("{}/archive", space_path(&space));
+    let asked = server.json(Method::POST, &path, json!({}), token).await;
+    let person = server.credentials();
+    let token = person["access_token"].as_str();
+    let renamed = json!({"name":"Crew"});
+    server
+        .json(Method::PATCH, &space_path(&space), renamed, token)
+        .await;
+    let id = asked["request_id"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", id, "--space", &space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("\nSpace: Crew\n"), "{text}");
+}
+
+#[tokio::test]
 async fn request_answer_refuses_wrong_kind() {
     let (server, space) = knowledge_context().await;
     let agent = server.agent("Release agent").await;

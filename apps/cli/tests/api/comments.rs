@@ -177,6 +177,9 @@ async fn comment_add_resends_to_entry_when_moved_after_lost_reply() {
     assert_success(&again);
     let added = String::from_utf8_lossy(&again.stdout).into_owned();
     assert_eq!(added, "Added comment 1 on K-1.\n");
+
+    let fresh = proxy.server.run(&[&add[..], &["--json"]].concat()).await;
+    assert_json_error(&fresh, 4, "not_found.generic");
 }
 
 #[tokio::test]

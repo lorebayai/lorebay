@@ -40,7 +40,7 @@ use super::short_links::request_short_link;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
 };
-use super::space_state::{open_spaces, open_spaces_for};
+use super::space_state::{HeldRequest, carry_request, open_spaces, open_spaces_for};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
@@ -1773,6 +1773,7 @@ async fn decide(
     // Boxed awaits keep a debug build's frames small enough for a 2 MiB stack.
     let (mut row, role) = Box::pin(lock_decision_target(write, caller, target, operation)).await?;
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
+    carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {
@@ -2794,6 +2795,9 @@ pub(super) async fn insert_hold(
 ) -> Result<(), PersonRequestError> {
     let now = stored_time(write.now_millis()?)?;
     let (db_now, app_now) = write.pick_clock().await?;
+    // The hold's space is whose pauses freeze it: none for a pick that may lift the pause.
+    let lifts = matches!(held, HoldKind::Pick { .. })
+        && HeldRequest::of_row(write.state().settings(), row).is_some();
     let (kind, option_id, decision_id) = match held {
         HoldKind::NotMe { decision } => ("not_me", None, Some(decision)),
         HoldKind::Pick { option } => ("pick", Some(option), None),
@@ -2801,7 +2805,7 @@ pub(super) async fn insert_hold(
     let hold = space_request_hold::Model {
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
-        space_id: row.space_id,
+        space_id: row.space_id.filter(|_| !lifts),
         request_id: row.id,
         kind: kind.into(),
         holder_person_id: require_stored_id(caller.person_id())?,

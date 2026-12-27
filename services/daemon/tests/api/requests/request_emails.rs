@@ -26,9 +26,9 @@ use crate::requests::inbox::{email_cfg, mail_contains, wait_for_mail, without_bd
 use crate::tasks::helpers::create as create_task;
 
 const ACT_DOMAIN: &str = "act.example.com";
-const TXN_DOMAIN: &str = "txn.example.com";
+pub(super) const TXN_DOMAIN: &str = "txn.example.com";
 const WEB_BASE: &str = "https://lorebay.example.com";
-const USERS: [(&str, &str); 4] = [
+pub(super) const USERS: [(&str, &str); 4] = [
     (TEST_USERNAME, TEST_PASSWORD),
     ("bob", TEST_PASSWORD),
     ("ana", TEST_PASSWORD),
@@ -157,7 +157,7 @@ async fn browser_agent(server: &Server, session: &Value, space: &str, name: &str
     tokens
 }
 
-async fn remove_person(server: &Server, admin: &Value, person: &Uuid) -> Result<()> {
+pub(super) async fn remove_person(server: &Server, admin: &Value, person: &Uuid) -> Result<()> {
     let path = namespace_path(&format!("/people/{person}"));
     let body = json!({"confirm": true});
     let response = send_person(server, admin, Method::DELETE, &path, body).await;
@@ -191,7 +191,7 @@ async fn ask_about_plan(server: &Server, asker: &Value, space: &Value, to: &Uuid
     Ok(())
 }
 
-async fn email_env() -> Result<(TestIssuer, MailStub, Url)> {
+pub(super) async fn email_env() -> Result<(TestIssuer, MailStub, Url)> {
     let issuer = TestIssuer::start().await?;
     let stub = MailStub::start().await?;
     let stub_url = stub.base_url()?;
@@ -239,7 +239,11 @@ async fn resume_request_deliveries(server: &Server) -> Result<()> {
     Ok(())
 }
 
-async fn person_with_email(server: &Server, username: &str, email: &str) -> Result<(Uuid, Value)> {
+pub(super) async fn person_with_email(
+    server: &Server,
+    username: &str,
+    email: &str,
+) -> Result<(Uuid, Value)> {
     let tokens = login(server, username).await;
     let claims = decode_claims(tokens["access_token"].as_str().context("tokens")?);
     let account = Uuid::parse_str(claims["sub"].as_str().context("account id")?)?;
@@ -277,7 +281,7 @@ async fn send_person(
         .unwrap()
 }
 
-async fn create_space_as(server: &Server, tokens: &Value, name: &str) -> Result<Value> {
+pub(super) async fn create_space_as(server: &Server, tokens: &Value, name: &str) -> Result<Value> {
     let response = send_person(
         server,
         tokens,
@@ -309,7 +313,7 @@ async fn list_page_as(server: &Server, tokens: &Value, path: &str) -> Result<Val
     Ok(response.json().await?)
 }
 
-async fn authorized_agent(server: &Server, sponsor: &Value, name: &str) -> Value {
+pub(super) async fn authorized_agent(server: &Server, sponsor: &Value, name: &str) -> Value {
     let client = server
         .register_client_with(json!({
             "client_name": name,
@@ -322,7 +326,7 @@ async fn authorized_agent(server: &Server, sponsor: &Value, name: &str) -> Value
     authorize_for_client(server, &client, sponsor).await.tokens
 }
 
-async fn add_member(
+pub(super) async fn add_member(
     server: &Server,
     owner: &Value,
     slug: &str,
@@ -346,7 +350,12 @@ async fn add_member(
     Ok(())
 }
 
-async fn remove_member(server: &Server, owner: &Value, slug: &str, username: &str) -> Result<()> {
+pub(super) async fn remove_member(
+    server: &Server,
+    owner: &Value,
+    slug: &str,
+    username: &str,
+) -> Result<()> {
     let path = format!("{}/members/{username}", namespace_space_path(slug));
     let response = send_person(
         server,
@@ -364,7 +373,7 @@ async fn remove_member(server: &Server, owner: &Value, slug: &str, username: &st
     Ok(())
 }
 
-async fn person_id(server: &Server, tokens: &Value, username: &str) -> Result<Uuid> {
+pub(super) async fn person_id(server: &Server, tokens: &Value, username: &str) -> Result<Uuid> {
     let page = list_page_as(server, tokens, &namespace_path("/people")).await?;
     let id = page["items"]
         .as_array()

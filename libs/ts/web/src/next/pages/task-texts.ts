@@ -54,21 +54,25 @@ export function useTaskFiles(
           refused.set(id, file.status);
       }),
     );
+    const refreshed = new Map<string, TaskResult["deliverables"][number]>();
+    if (
+      [...refused.values()].some((status) => status === 404 || status === 409)
+    ) {
+      const retry = await fetch(url, { signal, cache: "no-store" });
+      if (retry.ok) {
+        const latest = (await retry.json()) as TaskFilesRead;
+        for (const item of latest.result?.deliverables ?? []) {
+          if ("tombstone" in item) refreshed.set(item.key, item);
+        }
+      }
+    }
     const deliverables = result.deliverables.flatMap(
       (item): TaskResult["deliverables"] => {
         if (!("id" in item)) return [item];
         const status = refused.get(item.id);
         if (status === undefined) return [item];
-        return status === 409
-          ? [
-              {
-                key: item.key,
-                name: t("web.tasks.taskPage.deletedFileName"),
-                role: item.role ?? "supporting",
-                tombstone: t("web.tasks.taskPage.fileVersionDeleted"),
-              },
-            ]
-          : [];
+        const tombstone = refreshed.get(item.key);
+        return tombstone ? [tombstone] : [];
       },
     );
     const open = result.open.filter(
