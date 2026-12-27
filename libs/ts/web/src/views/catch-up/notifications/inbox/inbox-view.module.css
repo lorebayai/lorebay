@@ -424,7 +424,7 @@
 }
 
 @media (width <= 1024px) {
-  .page:not([data-phone]) .split {
+  .page:not([data-phone], [data-empty]) .split {
     grid-template-columns: minmax(260px, 0.7fr) minmax(0, 1fr);
     gap: var(--space-md);
   }
