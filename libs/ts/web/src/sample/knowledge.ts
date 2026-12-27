@@ -1561,7 +1561,7 @@ const proposalStates: Readonly<Record<string, ReviewProposal>> = {
   "proposal-comments-rule": rule,
   "request-erased": {
     ...users,
-    title: "R-55",
+    title: "Erased · Nov 19",
     rationale: "",
     changes: [],
     condition: "decided",

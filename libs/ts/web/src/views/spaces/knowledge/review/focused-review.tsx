@@ -883,7 +883,9 @@ export function FocusedReview({
       : undefined;
   const entryTitle = proposal.erasure
     ? survivingEntry?.name
-    : (reversalEntry?.name ?? proposal.title);
+    : changes.length === 0 && proposal.erasedAt
+      ? proposal.id
+      : (reversalEntry?.name ?? proposal.title);
   const requestMeta = (
     <div className={css.requestMeta}>
       {rule && (
