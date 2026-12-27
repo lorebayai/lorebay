@@ -218,15 +218,13 @@
 
 .facts[data-variant="cover"] {
   display: flex;
+  flex-wrap: wrap;
+  row-gap: var(--space-xs);
   align-items: stretch;
   max-inline-size: 100%;
   padding: 0;
   --cover-fact-divider: color-mix(in oklab, var(--cover-ink) 26%, transparent);
   --cover-fact-spacing: var(--space-lg);
-}
-
-.facts[data-variant="cover"]:not([data-phone]) {
-  container-type: normal;
 }
 
 .facts[data-variant="cover"]:not([data-phone]) :is(dt, .value) {
@@ -282,11 +280,11 @@
 .facts[data-variant="cover"][data-phone] {
   --cover-fact-divider: var(--color-outline-subtle);
   --cover-fact-spacing: var(--space-md);
-  justify-content: space-between;
+  justify-content: flex-start;
 }
 
 .facts[data-variant="cover"][data-phone] .fact {
-  flex: 1 0 min-content;
+  flex: 0 0 auto;
 }
 
 .facts[data-variant="cover"][data-phone] dd {
@@ -327,27 +325,22 @@
   }
 }
 
-@container knowledge-cover (width <= 9rem) {
-  .facts[data-variant="cover"]:not([data-phone]) {
-    flex-wrap: wrap;
-    row-gap: var(--space-xs);
-  }
+.facts[data-variant="cover"] .fact[data-figure] {
+  flex: 1 1 0;
+}
 
-  .facts[data-variant="cover"]:not([data-phone]) .fact[data-figure] {
+/* The chart takes its own line where the other facts or larger text crowd it out. */
+@container fact-list (width < 17rem) {
+  .facts[data-variant="cover"] .fact[data-figure] {
     flex: 1 0 100%;
   }
 
-  .facts[data-variant="cover"]:not([data-phone])
-    .fact[data-figure]:not(:first-child) {
+  .facts[data-variant="cover"] .fact[data-figure]:not(:first-child) {
     margin-inline-start: 0;
     padding-inline-start: 0;
     padding-block-start: var(--space-xs);
     border-inline-start: 0;
     border-block-start: var(--space-border) solid var(--cover-fact-divider);
-  }
-
-  .facts[data-variant="cover"]:not([data-phone]) strong {
-    line-height: 1.25;
   }
 }
 
