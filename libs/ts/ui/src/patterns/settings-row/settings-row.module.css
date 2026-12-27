@@ -346,9 +346,11 @@
   /* A borderless button starts its words on the value's edge. */
   .action > [data-variant="ghost"],
   .action > div > [data-variant="ghost"]:first-child {
+    justify-items: start;
     margin-inline-start: calc(
       -1 * (var(--button-padding) + var(--space-border))
     );
+    text-align: start;
   }
 
   .row[data-leading] .action {
