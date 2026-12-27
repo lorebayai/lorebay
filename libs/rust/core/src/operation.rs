@@ -27,6 +27,7 @@ use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use tokio::sync::{OnceCell, Semaphore};
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
@@ -842,7 +843,7 @@ impl LibraryState {
         space: &str,
     ) -> Option<crate::PluginSuggestion> {
         let claim = self.claim_task_plugin_offer(caller);
-        match tokio::time::timeout(self.settings().core.quick_request_timeout, claim).await {
+        match timeout(self.settings().core.quick_request_timeout, claim).await {
             Ok(Ok(true)) => Some(crate::plugin_suggestion(
                 "codex",
                 &self.settings().source_ref,

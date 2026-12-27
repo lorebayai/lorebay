@@ -140,7 +140,7 @@ fn codex_steps(
 
 1. Add the connection to your Codex settings. This step installs no program.
 {add}
-2. If adding didn't complete a fresh sign-in at that address, run "codex mcp login lorebay" once the entry matches it. Wait for me to sign in and press Connect. If setup fails for lack of network access, retry once with Codex's network approval prompt: use step 1 if the entry is missing or still has the old address, or login at the exact address above. Once sign-in succeeds, run "codex mcp list". If it shows the expected server and ID with OAuth, stop and ask me to paste this message into a new chat. Otherwise tell me in one sentence to use "Do it by hand" on Lorebay's Agents page, and stop.
+2. If adding didn't complete a fresh sign-in at that address, run "codex mcp login lorebay" once the entry matches it. Wait for me to sign in and press Connect. If setup fails for lack of network access, retry once with Codex's network approval prompt: use step 1 if the entry is missing or still has the old address, or login at the exact address above. Once sign-in succeeds, run "codex mcp list". Only if it shows the expected server and ID with OAuth, ask me to paste this message into a new chat. If setup or the check fails, tell me in one sentence to use "Do it by hand" on Lorebay's Agents page. Stop.
 3. {last}"#
     )
 }
