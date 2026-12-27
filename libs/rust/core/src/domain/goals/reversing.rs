@@ -45,6 +45,7 @@ fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
             .iter_mut()
             .find(|c| c.check_id == after.check_id)
         {
+            let prev_wording = check.wording.clone();
             macro_rules! check_fields {
                 ($($field:ident),* $(,)?) => { $(if old.$field != after.$field {
                     check.$field.clone_from(&old.$field);
@@ -61,11 +62,9 @@ fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
                 target_value,
                 decider_person_id
             );
-            if check.wording != after.wording {
+            if check.wording != prev_wording {
                 check.wording_version = 0;
             }
-        } else if old != after {
-            current.checks.push(old.clone());
         }
     }
     for old in before
@@ -74,7 +73,9 @@ fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
         .filter(|old| !approved.checks.iter().any(|c| c.check_id == old.check_id))
     {
         if !current.checks.iter().any(|c| c.check_id == old.check_id) {
-            current.checks.push(old.clone());
+            let mut restored = old.clone();
+            restored.wording_version = 0;
+            current.checks.push(restored);
         }
     }
 }

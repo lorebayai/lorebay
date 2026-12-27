@@ -1,10 +1,10 @@
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
-    GoalChanges, GoalDecline, GoalError, GoalState, LibraryState, NotMeRequestInput,
-    PersonRequestError, PersonRequestStatus, PersonRequestTarget, ProposedGoalChange, SpaceRole,
-    StepUpTarget, approve_goal, change_goal, create_step_up, decline_goal,
-    deliver_ordinary_arrivals, get_goal, not_me_request, propose_goal_change, read_person_request,
-    withdraw_person_request,
+    GoalChanges, GoalCheckChange, GoalDecline, GoalError, GoalState, LibraryState, NewFinding,
+    NotMeRequestInput, PersonRequestError, PersonRequestStatus, PersonRequestTarget,
+    ProposedGoalChange, SpaceRole, StepUpTarget, add_finding, approve_goal, change_goal,
+    create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, not_me_request,
+    propose_goal_change, read_person_request, withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -707,6 +707,29 @@ async fn change_difference_tags_budget_add_and_clear() {
         let clear_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":null}))).await);
         let cleared = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &clear_key).await.unwrap()).unwrap();
         assert!(cleared["words"]["proposals"][0]["difference"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("makes it easier")), "{cleared}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_reversing_change_keeps_removed_checks_and_valid_findings() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("Check one"), super::findings::pass_fail("Check two"), super::findings::pass_fail("Check three")], (false, true)).await;
+        r.state.run_write(async |w| add_finding(w, &r.sam, at("G-1"), "C-2", super::findings::pass()).await).await.unwrap();
+        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Small release","remove":["C-2"],"checks":[{"check":"C-3","evidence_needed":{"parts":[{"quoted":"Attach link"}]}}]}))).await;
+        let key = request(&proposed);
+        approve(&r.state, &r.juno, &key, 1, Some("Approved")).await.unwrap();
+        r.state.run_write(async |w| change_goal(w, &r.sam, SPACE, "G-1", GoalChanges { version: 2, checks: vec![GoalCheckChange { check: Some("C-1".into()), wording: Some("Check one v3".into()), ..Default::default() }], remove: vec!["C-3".into()], ..Default::default() }).await).await.unwrap();
+        r.state.run_write(async |w| add_finding(w, &r.sam, at("G-1"), "C-1", NewFinding { wording_version: Some(3), ..super::findings::pass() }).await).await.unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let reversal = request(&read(&r.state, &r.sam).await);
+        let detail = serde_json::to_value(read_person_request(&r.state, &r.sam, SPACE, &reversal).await.unwrap()).unwrap();
+        let checks = detail["words"]["proposals"][0]["goal"]["terms"]["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), 2, "{checks:?}");
+        assert_eq!(checks[0]["state"], "passed", "{checks:?}");
+        assert_eq!(checks[1]["state"], "not_checked", "{checks:?}");
+        assert!(detail["words"]["proposals"][0]["effects"].as_array().unwrap().is_empty());
     })
     .await;
 }
