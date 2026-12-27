@@ -92,7 +92,10 @@ pub struct InboxSpace {
 pub enum NotificationObjectKind {
     DigestUpdate,
     Notice,
-    RelayDecision { record_id: Option<Uuid> },
+    /// Always denied here; read relay candidates by event through `read_decisions_in`.
+    RelayDecision {
+        record_id: Option<Uuid>,
+    },
 }
 
 /// Core's access decision and resolved display names for one candidate.

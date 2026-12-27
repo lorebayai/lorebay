@@ -246,7 +246,10 @@ pub enum NotificationSource {
 pub enum NotificationReadKind {
     DigestUpdate,
     Notice,
-    RelayDecision { record_id: Option<Uuid> },
+    /// Read by source event ID; `record_id` is only a target hint.
+    RelayDecision {
+        record_id: Option<Uuid>,
+    },
     Request,
 }
 
