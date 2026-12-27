@@ -45,12 +45,11 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   }
   const hasLive = test.needs("surface.live");
   const liveRequests: string[] = [];
-  if (!hasLive) {
-    session.page.on("request", (request) => {
-      if (new URL(request.url()).pathname.endsWith("/web/live"))
-        liveRequests.push(request.url());
+  if (!hasLive)
+    session.page.on("request", (req) => {
+      if (new URL(req.url()).pathname.endsWith("/web/live"))
+        liveRequests.push(req.url());
     });
-  }
   await createEntry(
     session,
     space,
@@ -67,22 +66,10 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   await body.fill(draft);
   await settings.open(org.slug, space.slug);
   await settings.archive();
-  if (hasLive) {
-    await expect(
-      session.page.getByText(
-        `\u2068${spaceName}\u2069 is archived, so this can’t be published.`,
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await expect(
-      session.page.getByRole("button", { name: "Publish", exact: true }),
-    ).toBeDisabled();
-  }
+  if (hasLive) await knowledge.expectArchivedEditBlocked(spaceName);
   await expect(body).toHaveValue(draft);
   await settings.restore();
-  await expect(
-    session.page.getByRole("button", { name: "Publish", exact: true }),
-  ).toBeEnabled();
+  await knowledge.expectPublishEnabled();
   await knowledge.submit("Publish");
   await expect(knowledge.entryMoreButton("Refund Policy")).toBeVisible();
   await knowledge.expectEntryText(draft);
