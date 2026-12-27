@@ -898,7 +898,7 @@ impl SpaceChanges {
         Ok(())
     }
 
-    fn only_open_visibility(&self) -> bool {
+    pub(super) fn only_open_visibility(&self) -> bool {
         self.visibility == Some(SpaceVisibility::Open)
             && self.name.is_none()
             && self.about.is_none()

@@ -29,6 +29,7 @@ use super::request_routing::lock_control_caller;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space_membership,
 };
+use super::space_state::space_hold_at;
 use super::stored::require_stored_id;
 use crate::entity::{member, space_goal, space_person, space_person_request};
 use crate::messages;
@@ -1013,6 +1014,9 @@ async fn refer_removal(
     let member = reference("member", &asked.member)?;
     let tenant = &ask.approver.tenant_id;
     let person = find_person(write.transaction(), tenant, member).await?;
+    if person.id.to_string() == ask.approver.person_id {
+        refuse_leaving_held(write, ask.space).await?;
+    }
     let stored = StoredMember {
         person: person.id,
         agent: None,
@@ -1077,6 +1081,16 @@ async fn role_change_words(
     let mut values = vec![label, value("New role", role.label())];
     values.extend(effects);
     Ok((prompt, values))
+}
+
+/// Removing yourself is leaving, which a hold refuses though it lets a removal through.
+async fn refuse_leaving_held(write: &Write<'_>, space: Uuid) -> Result<(), PersonRequestError> {
+    let transaction = write.transaction();
+    let (space, _) = current_space(transaction, space).await?;
+    if let Some(hold) = space_hold_at(transaction, &space).await? {
+        return Err(hold.refusal(&write.state().settings().catalogs).into());
+    }
+    Ok(())
 }
 
 async fn removal_words(
