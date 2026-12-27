@@ -44,6 +44,7 @@ import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
+import { markedRevision, textChange } from "./marked-difference";
 import {
   DecisionActions,
   DecisionEvidence,
@@ -556,12 +557,53 @@ export function RequestDetail({
         <>
           {why}
           <strong>{outcome.message}</strong>
-          <ul className={css.knowledgeDecisions}>
-            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
-              <li key={id} dir="auto">
-                <DotValues leads values={[words, actor, reason]} />
-              </li>
-            ))}
+          <ul className={css.knowledgeDecisions} role="list">
+            {outcome.knowledgeDecisions.map(
+              ({ id, words, actor, reason, difference }) => {
+                const handled = request.removedKnowledge?.some(
+                  (item) => item.id === id,
+                );
+                const { spacing, body } =
+                  !handled && difference
+                    ? textChange(difference)
+                    : { spacing: [], body: undefined };
+                const notes =
+                  !handled && difference
+                    ? difference
+                        .filter((line) => !markedRevision(line).marked)
+                        .map((line) => markedRevision(line).after)
+                    : [];
+                return (
+                  <li key={id} dir="auto">
+                    <span>
+                      <DotValues leads values={[words, actor, reason]} />
+                    </span>
+                    {notes.map((line, index) => (
+                      <p key={index} className={css.subdued} dir="auto">
+                        {line}
+                      </p>
+                    ))}
+                    {body && (
+                      <DiffView
+                        path=""
+                        title=""
+                        entries={request.knowledgeEntries}
+                        changes={[{ byline: null, body }]}
+                        surface="embedded"
+                        context="folded"
+                        header="legend"
+                        headingLevel={2}
+                      />
+                    )}
+                    {spacing.map((line, index) => (
+                      <p key={index} className={css.subdued} dir="auto">
+                        {line}
+                      </p>
+                    ))}
+                  </li>
+                );
+              },
+            )}
           </ul>
           {!request.review &&
             !request.reviewError &&

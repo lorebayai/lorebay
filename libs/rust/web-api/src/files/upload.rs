@@ -6,12 +6,13 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, TryStreamExt};
 use lorebay_core::resolve_caller_namespace as read_namespace;
 use lorebay_core::{
-    AgentFileError, Caller, FileAt, LibraryState, StartedAgentFile, StorePart, StoreReport,
-    TenantError, complete_agent_file, find_repeat, prepare_agent_file_report, put_agent_file_part,
-    read_started_agent_file, resolve_path_target, upload_address_caller,
+    AgentFileError, Caller, CompletedUpload, FileAt, LibraryState, RecordedFinding,
+    StartedAgentFile, StorePart, StoreReport, TenantError, complete_upload_in_write, find_repeat,
+    prepare_agent_file_report, put_agent_file_part, read_started_agent_file, resolve_path_target,
+    upload_address_caller,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
-use lorebay_http::{AUTH_UNAUTHORIZED, HttpLimits, WriteOutcome, malformed};
+use lorebay_http::{AUTH_UNAUTHORIZED, HttpLimits, WriteOutcome, WriteResult, malformed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
@@ -109,6 +110,13 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
     }
 }
 
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+enum ReportAnswer {
+    File(Box<FileAnswer>),
+    Finding(Box<WriteResult<RecordedFinding>>),
+}
+
 #[utoipa::path(
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
@@ -129,7 +137,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
     ),
     responses(
         (status = 200, description = "The store's IDs and bytes received so far.", body = UploadProgress),
-        (status = 201, description = "The completed file after reporting the sent bytes.", body = FileAnswer),
+        (status = 201, description = "The completed task file or recorded check finding after reporting the sent bytes.", body = ReportAnswer),
         (status = 400, description = "validation.malformed (invalid query, a nonempty report body, or a report Content-Length other than 0)", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized (also an upload address that no longer works); caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -137,7 +145,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.store_name_taken; file.version_deleted; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.store_name_taken; file.version_deleted; goal.check_changed; goal.check_wording_removed; goal.state_invalid; space.archived; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -296,12 +304,17 @@ async fn report<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), caller, call.operation, call.target)
             .await?;
     }
-    let written = match find_repeat::<ApiProblem>(state.library(), &call).await? {
-        Some(outcome) => Written::Repeated(outcome),
-        None => finish_report(state, caller, (&space, &file, &query.store, sent), call).await?,
-    };
-    let file = match written {
-        Written::First(file) => file,
+    let written = finish_report(state, caller, (&space, &file, &query.store, sent), call).await?;
+    completed_report_response(state, caller, written).await
+}
+
+async fn completed_report_response<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    written: Written<CompletedUpload>,
+) -> Result<Response, ApiProblem> {
+    let completed = match written {
+        Written::First(completed) => completed,
         Written::Repeated(outcome) => match read_started_agent_file(
             state.library(),
             caller,
@@ -309,13 +322,25 @@ async fn report<S: WebApiState>(
         )
         .await?
         {
-            StartedAgentFile::Completed(file) => file,
+            StartedAgentFile::Completed(file) => CompletedUpload::Task(file),
+            StartedAgentFile::Finding(finding) => CompletedUpload::Finding(finding),
             StartedAgentFile::Open(_) => {
                 return Err(anyhow::anyhow!("Recorded file report is incomplete").into());
             }
         },
     };
-    Ok((StatusCode::CREATED, Json(FileAnswer::try_from(file)?)).into_response())
+    match completed {
+        CompletedUpload::Task(file) => Ok((
+            StatusCode::CREATED,
+            Json(ReportAnswer::File(Box::new(FileAnswer::try_from(file)?))),
+        )
+            .into_response()),
+        CompletedUpload::Finding(finding) => Ok((
+            StatusCode::CREATED,
+            Json(ReportAnswer::Finding(Box::new(WriteResult::done(*finding)))),
+        )
+            .into_response()),
+    }
 }
 
 async fn resolve_report_target<S: WebApiState>(
@@ -343,7 +368,10 @@ async fn finish_report<S: WebApiState>(
     caller: &Caller,
     (space, file, store, sent): (&str, &str, &str, u64),
     call: WriteCall<'_>,
-) -> Result<Written<lorebay_core::AgentFileCompleted>, ApiProblem> {
+) -> Result<Written<CompletedUpload>, ApiProblem> {
+    if let Some(outcome) = find_repeat::<ApiProblem>(state.library(), &call).await? {
+        return Ok(Written::Repeated(outcome));
+    }
     let prepared = prepare_agent_file_report(
         state.library(),
         state.file_streams(),
@@ -355,14 +383,28 @@ async fn finish_report<S: WebApiState>(
         },
     )
     .await?;
-    write_once(state.library(), call, async |write| {
-        let file = complete_agent_file(write, caller, prepared).await?;
+    let store_id = Uuid::parse_str(store).map_err(anyhow::Error::from)?;
+    // Complete and claim the idempotency key in one transaction so a reused key cannot publish.
+    let written = write_once(state.library(), call, async |write| {
+        let result = complete_upload_in_write(write, caller, prepared).await?;
+        let status = match &result {
+            Ok(_) => 201_u16,
+            Err(lorebay_core::GoalError::NotFound) => 404_u16,
+            Err(lorebay_core::GoalError::RoleNotAllowed(_)) => 403_u16,
+            Err(lorebay_core::GoalError::Validation { .. }) => 422_u16,
+            Err(_) => 409_u16,
+        };
         let outcome = RecordedOutcome {
-            status: 201_u16,
-            result_ids: vec![Uuid::parse_str(store).map_err(anyhow::Error::from)?],
+            status,
+            result_ids: vec![store_id],
             erasure_entry_id: None,
         };
-        Ok::<_, ApiProblem>((file, outcome))
+        Ok::<_, ApiProblem>((result, outcome))
     })
-    .await
+    .await?;
+    match written {
+        Written::First(Ok(completed)) => Ok(Written::First(completed)),
+        Written::First(Err(refusal)) => Err(refusal.into()),
+        Written::Repeated(outcome) => Ok(Written::Repeated(outcome)),
+    }
 }

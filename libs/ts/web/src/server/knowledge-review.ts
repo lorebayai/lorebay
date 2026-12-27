@@ -19,6 +19,7 @@ import {
   type SpaceRequestDetail,
 } from "../api/knowledge";
 import { initials } from "../views/people/members/model";
+import { channelWords } from "../views/spaces/requests/goal-outcome";
 import {
   deriveFolderName,
   folderPathLabel,
@@ -238,7 +239,10 @@ function mapDecision(
     item.status === "approved" || item.status === "resolved"
       ? "approved"
       : "declined";
-  const actor = item.decided_by ?? req.decided_by ?? undefined;
+  const actor =
+    item.decided_by ??
+    (req.proposals.length === 1 ? req.decided_by : undefined) ??
+    undefined;
   const at = item.decided_at ?? req.decided_at ?? undefined;
   return {
     kind,
@@ -256,6 +260,34 @@ function mapDecision(
           },
         }
       : {}),
+  };
+}
+
+function approvalRelay(
+  t: Translate,
+  { resolution, proposals }: SpaceRequestDetail,
+): ReviewProposal["approvalRelay"] {
+  if (resolution?.decision !== "approve_knowledge" || !resolution.relay)
+    return undefined;
+  const target = resolution.not_me;
+  const matching = proposals.filter(
+    (proposal) =>
+      proposal.status === "approved" &&
+      target?.operation === "not_me_knowledge" &&
+      proposal.target.id === target.entry.id,
+  );
+  return {
+    channel: channelWords(t, resolution),
+    sponsor: resolution.relay.sponsor.name,
+    quote: resolution.relay.quote,
+    changeId: matching.length === 1 ? matching[0]?.id : undefined,
+    takenBackBy: target?.state === "voided" ? target.voided_by.name : undefined,
+    notMe:
+      target?.state === "available" &&
+      target.operation === "not_me_knowledge" &&
+      target.version !== undefined
+        ? { entryId: target.entry.id, version: target.version }
+        : undefined,
   };
 }
 
@@ -856,6 +888,7 @@ export async function readKnowledgeReviewData({
         ? { adminDecides: true }
         : {}),
       changes,
+      approvalRelay: approvalRelay(t, req),
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
     };

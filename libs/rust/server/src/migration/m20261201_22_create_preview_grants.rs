@@ -15,7 +15,7 @@ impl MigrationTrait for Migration {
                 vec![PreviewGrant::TenantId, PreviewGrant::SpaceId],
             ),
             ("preview_grant_space_id_idx", vec![PreviewGrant::SpaceId]),
-            ("preview_grant_task_id_idx", vec![PreviewGrant::TaskId]),
+            ("preview_grant_record_id_idx", vec![PreviewGrant::RecordId]),
             ("preview_grant_file_id_idx", vec![PreviewGrant::FileId]),
             (
                 "preview_grant_version_id_idx",
@@ -53,7 +53,7 @@ fn preview_grant() -> TableCreateStatement {
         .primary_key(Index::create().name("preview_grant_pkey").col(Id))
         .col(uuid(TenantId))
         .col(uuid(SpaceId))
-        .col(uuid(TaskId))
+        .col(uuid(RecordId))
         .col(uuid(FileId))
         .col(uuid(VersionId))
         .col(uuid(PersonId))
@@ -87,10 +87,10 @@ enum PreviewGrant {
     PersonId,
     PersonSignInId,
     Purpose,
+    RecordId,
     SpaceId,
     TabKeyHash,
     Table,
-    TaskId,
     TenantId,
     UpdatedAt,
     VersionId,

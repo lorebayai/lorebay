@@ -34,8 +34,16 @@ impl WriteKey {
     }
 
     pub async fn begin_with_target(store: &Store, sign_in: &SignIn) -> Result<Self> {
+        Self::begin_with_target_and_digest(store, sign_in, None).await
+    }
+
+    pub async fn begin_with_target_and_digest(
+        store: &Store,
+        sign_in: &SignIn,
+        input_digest: Option<&str>,
+    ) -> Result<Self> {
         let _lock = store.lock().await?;
-        let mut write = Self::pending_key(store, sign_in, None)?;
+        let mut write = Self::pending_key(store, sign_in, input_digest)?;
         let users = OpenOptions::new()
             .read(true)
             .write(true)
