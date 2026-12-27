@@ -374,6 +374,11 @@ export function SettingsProfileClient({
             };
             clearHeldDeletion();
             if (saveResume(entry)) {
+              pendingDeleteRetry.current = {
+                confirm,
+                key: idempotencyKey,
+                resumed: false,
+              };
               window.location.assign(
                 freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
               );

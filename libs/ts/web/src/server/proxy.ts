@@ -22,9 +22,7 @@ import {
   type AccountDocumentRoute,
 } from "./account-document";
 import {
-  accountDeletedCookiePath,
   accountDeletedHeader,
-  accountDeletedOtherCookie,
   addressHeader,
   inboxDocumentHeader,
   languageHeader,
@@ -590,16 +588,6 @@ export function createProxy(
         if (ended && isData && !signsOut) continue;
         response.cookies.set(change);
       }
-    }
-    if (accountDeleted && (!isData || signsOut)) {
-      response.cookies.set({
-        name: accountDeletedOtherCookie,
-        value: "1",
-        httpOnly: true,
-        sameSite: "lax",
-        path: accountDeletedCookiePath(host.bases.web),
-        maxAge: getConfig().deletedNotice.lifetimeSeconds,
-      });
     }
     if (preflight || changes)
       response.headers.set("Cache-Control", "private, no-store");

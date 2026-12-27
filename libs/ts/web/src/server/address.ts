@@ -14,8 +14,6 @@ export const signInEndedHeader = "x-lorebay-sign-in-ended";
 export const accountDeletedHeader = "x-lorebay-account-deleted";
 /** One-time cookie holding the deleted account ID for the completing tab. */
 export const accountDeletedCookie = "lorebay-account-deleted-done";
-/** Short-lived marker set when refresh returned caller.account_deleted and cleared cookies. */
-export const accountDeletedOtherCookie = "lorebay-account-deleted-other";
 export const inboxDocumentHeader = "x-lorebay-inbox-document";
 export const languageHeader = "x-lorebay-language";
 
