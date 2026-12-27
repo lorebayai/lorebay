@@ -192,6 +192,7 @@ pub(super) async fn add_finding(
 
 #[derive(Deserialize)]
 struct RoundArguments {
+    spend: Option<lorebay_core::SpendInput>,
     headline: String,
     #[serde(default)]
     decisions: Vec<DecisionInput>,
@@ -227,6 +228,7 @@ pub(super) async fn add_round(
     let parsed = args.ask_input::<RoundArguments>()?;
     let input = NewRound {
         headline: parsed.headline,
+        spend: parsed.spend,
         decisions: parsed.decisions,
         found: parsed.found,
         findings: parsed
@@ -499,4 +501,51 @@ impl From<anyhow::Error> for GoalWriteExit {
     fn from(error: anyhow::Error) -> Self {
         Self::Transport(error.into())
     }
+}
+pub(super) async fn add_spend_report(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let parsed = args.ask_input::<SpendArguments>()?;
+    let input = lorebay_core::SpendInput {
+        amount: parsed.amount,
+        unit: parsed.unit,
+        basis: parsed.basis,
+        as_of: parsed.as_of,
+    };
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::AddSpendReport, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let report = Box::pin(lorebay_core::add_spend_report(
+            write,
+            caller,
+            goal,
+            input.clone(),
+        ))
+        .await?;
+        let outcome = recorded(report.id);
+        Ok::<_, ToolError>((report, outcome))
+    })
+    .await?;
+    let report = match written {
+        Written::First(report) => report,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_spend_report(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(report))
+}
+
+#[derive(Deserialize)]
+struct SpendArguments {
+    amount: Option<f64>,
+    unit: Option<String>,
+    basis: Option<String>,
+    as_of: Option<String>,
 }
