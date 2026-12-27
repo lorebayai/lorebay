@@ -726,7 +726,9 @@ function ScopedGoalsList({
     const canOpen = Boolean(sceneRouteHref(webBase, scope, "goal", goal.key));
     const compact = phone && canOpen;
     const latestUpdate =
-      compact && !goal.request && goal.updates?.updates.length
+      compact &&
+      goal.request?.kind !== "proposal" &&
+      goal.updates?.updates.length
         ? [...goal.updates.updates].sort(
             (a, b) => Date.parse(b.date) - Date.parse(a.date),
           )[0]
