@@ -965,6 +965,10 @@ async fn assert_deleted_cli_links(
         String::from_utf8_lossy(&human.stdout)
             .contains(&format!("You're reading v{current}, the current version."))
     );
+    assert_kept_cli_links(server, (space, file), current).await;
+}
+
+async fn assert_kept_cli_links(server: &Server, (space, file): (&str, &Value), current: i64) {
     for link in [
         &format!(
             "{}/team/{space}/files/{}?v={current}",
