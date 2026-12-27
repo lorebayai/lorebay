@@ -28,6 +28,8 @@ knowledge-rules-limit-reached = This Rule needs { $needed }% of the Rules limit;
 knowledge-version-changed = Knowledge entry changed since you opened it; version { $current_version } is in force.
     .title = Version changed
 knowledge-version-not-found = Knowledge version not found
+knowledge-version-restored-by = restored by { $person } from v{ $version }
+knowledge-version-taken-back-by = v{ $version } taken back by { $person } (Not me)
 request-invalid-query-knowledge-filter = Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both.
 
 core-access-role-not-allowed-personal-context-viewer = Viewer in { $space } · set by { $space }. You can only read Personal context.

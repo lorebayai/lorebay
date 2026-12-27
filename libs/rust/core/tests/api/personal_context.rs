@@ -1,7 +1,6 @@
 mod backup_restore;
 mod propose_knowledge;
 
-use crate::space_hold::hold_for_review;
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
@@ -25,6 +24,7 @@ use lorebay_http::{
     DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall,
 };
+use lorebay_messages::Message;
 use lorebay_problem::ExitCodes;
 use lorebay_storage::BlobStore;
 use lorebay_types::SystemClock;
@@ -32,6 +32,8 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, to_value};
 use uuid::Uuid;
+
+use crate::space_hold::hold_for_review;
 
 use super::helpers::{
     Fixture, Gates, JournalingBlobStore, Pc, Records, SPACE, TestCallerResolver, admit,
@@ -442,6 +444,10 @@ async fn assert_revision_and_proposal_conflicts(h: &Harness) {
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Test policies supply deliberately verbatim refusal text"
+)]
 async fn assert_proposal_and_error_contracts(h: &Harness) {
     let current = h.read(&h.agent).await.unwrap();
     let missing_proposal = h
@@ -463,7 +469,7 @@ async fn assert_proposal_and_error_contracts(h: &Harness) {
         "This private proposal doesn't exist or you don't have access."
     );
     let held_problem = PersonalContextError::Held {
-        detail: "Space is held.".into(),
+        detail: Message::verbatim("Space is held."),
         reason: "quota".to_owned(),
     }
     .problem()

@@ -48,6 +48,11 @@ file-part-changed = The unfinished part has different bytes
     .title = File refused
 file-part-misaligned = A part before the last must contain whole frames and be at least 5 MiB
     .title = File refused
+file-page-unread =
+    { $gap ->
+        [part] Page { $page }: some of its text can't be read
+       *[whole] Page { $page }: its text can't be read
+    }
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
@@ -71,6 +76,7 @@ file-too-large = The file exceeds the store size limit
     .title = File refused
 file-version-deleted = The file version was deleted.
     .title = File refused
+file-version-not-kept = v{ $asked } isn't kept. You're reading v{ $current }, the current version.
 step-create-export = Confirm starting an export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-save-export = Confirm saving the export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 storage-keys-unavailable = Couldn't open this file. Try again in a moment.

@@ -312,7 +312,7 @@ pub struct NotificationFacts {
     /// Current comment facts, read only for an authorized recipient.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
-    /// Current decision facts for a Reply update, read only for an authorized asker.
+    /// Current facts for a Reply or Relayed update, read only for its authorized recipient.
     #[builder(default = None)]
     pub decision: Option<Box<DecisionFacts>>,
     /// The ID and current name of the person of the update's agent; none once they are erased.
@@ -391,7 +391,7 @@ pub struct RelayDecision {
     pub text: RenderedText,
 }
 
-/// Authorized facts of a decision on a request the reader asked.
+/// Authorized facts of a decision on a request or recorded in the reader’s name.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct DecisionFacts {
@@ -404,6 +404,14 @@ pub struct DecisionFacts {
     pub space_id: Option<Uuid>,
     pub decided_at: Option<DateTime<Utc>>,
     pub link: Option<Url>,
+    #[builder(default = None)]
+    pub agent_id: Option<Uuid>,
+    #[builder(default = None)]
+    pub vendor_name: Option<String>,
+    #[builder(default = None)]
+    pub option_label: Option<String>,
+    #[builder(default = false)]
+    pub voided: bool,
 }
 
 impl Debug for AccountEmailState {

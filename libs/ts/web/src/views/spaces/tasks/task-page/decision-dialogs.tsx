@@ -10,6 +10,7 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
@@ -238,7 +239,7 @@ export function StopPromptDialog({
               {text}
             </p>
           </div>
-          <div className={css.actions}>
+          <DialogFooter className={css.actions}>
             <CopyButton
               text={text}
               label={t("web.tasks.taskPage.copyStopPrompt")}
@@ -246,7 +247,7 @@ export function StopPromptDialog({
               copiedLabel={t("web.tasks.taskPage.copied")}
               size={phone ? "touch" : "lg"}
             />
-          </div>
+          </DialogFooter>
         </div>
         <DialogClose className={css.close} />
       </DialogContent>
@@ -321,7 +322,7 @@ export function AskSponsorDialog({
               />
             </div>
           </div>
-          <div className={css.actions}>
+          <DialogFooter className={css.actions}>
             <Button
               type="submit"
               size={phone ? "touch" : "lg"}
@@ -329,7 +330,7 @@ export function AskSponsorDialog({
             >
               {t("web.tasks.taskPage.sendQuestion")}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
         <DialogClose className={css.close} />
       </DialogContent>

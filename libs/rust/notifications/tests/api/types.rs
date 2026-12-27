@@ -1093,6 +1093,7 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     context.request = Some(Box::new(request_facts()?));
     context.decision = Some(Box::new(
         DecisionFacts::builder()
+            .agent_id(Some(HARBOR))
             .decider_id(Some(SAM))
             .decision(Some("answer_request".to_owned()))
             .request_kind("question")
@@ -1192,6 +1193,11 @@ fn unreadable_required_cases() -> &'static [(
             &["kind", "at"],
         ),
         ("requests.answered", &["request_id", "tenant_id"], &["kind"]),
+        (
+            "decisions.recorded",
+            &["tenant_id", "space_id", "agent_id"],
+            &[],
+        ),
     ]
 }
 
@@ -1292,6 +1298,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     let mut fields = match key {
         "spaces.added" | "spaces.archived" | "spaces.removed" => ids(&["space_id"]),
         "goals.changed" => ids(&["space_id", "goal_id"]),
+        "decisions.recorded" => ids(&["space_id", "tenant_id", "agent_id"]),
         "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
