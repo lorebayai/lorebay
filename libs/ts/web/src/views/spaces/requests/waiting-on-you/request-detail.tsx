@@ -297,7 +297,11 @@ export function RequestDetail({
                   ? [...(request.options ?? [])]
                   : [...(request.options ?? []), ownAnswer]
               }
-              asker={{ name: actor.name, tint: actor.tint }}
+              asker={{
+                name: request.askerLabel ?? actor.name,
+                bareName: request.asker,
+                tint: actor.tint,
+              }}
               className={css.answerOptions}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
@@ -523,7 +527,7 @@ export function RequestDetail({
             changes={changes}
             entries={request.knowledgeEntries}
             targetTitle={request.target.title}
-            asker={actor.name}
+            asker={request.askerLabel ?? actor.name}
             phone={phone}
             openChange={openChange}
             setOpenChange={setOpenChange}
@@ -559,7 +563,7 @@ export function RequestDetail({
               <strong>{t("web.requests.requestDetail.pickedUp")}</strong>
               <span>
                 {t.rich("web.requests.requestDetail.pickedUpDetail", {
-                  asker: request.asker,
+                  asker: request.askerLabel ?? request.asker,
                   when: receipt.trail.pickedUp,
                   who: (chunks) => <bdi>{chunks}</bdi>,
                 })}
@@ -620,6 +624,8 @@ export function RequestReference({
   const base = useContext(FrameWebBase);
   const { target } = request;
   const shown = shownTarget(target);
+  const objectKey =
+    target.objectKey === target.title ? undefined : target.objectKey;
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
@@ -647,7 +653,7 @@ export function RequestReference({
     return (
       <RequestRef
         space={{ ...space, href: spaceHref }}
-        target={{ ...target, href }}
+        target={{ ...target, href, objectKey }}
         onClick={(event) => {
           const node = event.target;
           const clicked =
@@ -675,9 +681,9 @@ export function RequestReference({
       )}
       {hasTarget && (
         <span>
-          {target.objectKey && (
+          {objectKey && (
             <>
-              <LtrValue>{target.objectKey}</LtrValue>{" "}
+              <LtrValue>{objectKey}</LtrValue>{" "}
             </>
           )}
           {href ? (

@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     AccountCall, ActorChannel, Caller, SetupLinkSpace, SetupLinkSpaceOffer, Tenant,
@@ -41,7 +43,8 @@ pub struct SetupLinkView {
     /// spaces the host keeps from the reader (which accepting may still add).
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
-    /// The Open spaces the person may choose to join, on a read by the link's code.
+    /// Open choices on a read by code. For signed-in callers the joining role includes any
+    /// default-offer ceiling and the person's role cap.
     #[builder(default = Vec::new())]
     pub open_spaces: Vec<SetupLinkSpace>,
     #[builder(default = false)]
@@ -98,8 +101,7 @@ pub(crate) async fn read_by_code(
     let (link, acceptance, confirmed) =
         resolve_link_by_code(&transaction, state, code, account).await?;
     let tenant = live_tenant(&transaction, &link.tenant_id.to_string()).await?;
-    // The link's own code names no space; only a confirm link proves the account may see them.
-    let link_offers = if confirmed {
+    let link_offers = if account.is_some() {
         offers(&link)?
     } else {
         Vec::new()
@@ -109,7 +111,11 @@ pub(crate) async fn read_by_code(
         &transaction,
         &link,
         (link_offers, account),
-        LinkSpaceRead::OffersAndChoices,
+        if confirmed {
+            LinkSpaceRead::OffersAndChoices
+        } else {
+            LinkSpaceRead::ChoicesOnly
+        },
     )
     .await?;
     let named = named_account(&transaction, link.account_id).await?;
@@ -118,6 +124,30 @@ pub(crate) async fn read_by_code(
     (view.spaces, view.open_spaces) = (spaces, open_spaces);
     view.account = named;
     Ok((view, acceptance))
+}
+
+/// Returns the unused, unexpired IDs among `ids` in this live tenant.
+pub async fn live_setup_link_ids_in(
+    tx: &DatabaseTransaction,
+    state: &AuthState,
+    tenant: Uuid,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, SetupLinkError> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(SetupLinkRepository { connection: tx }
+        .live_ids(
+            tenant,
+            ids,
+            DateTime::<Utc>::from(state.clock.now()).fixed_offset(),
+        )
+        .await?
+        .into_iter()
+        .collect())
 }
 
 async fn resolve_link_by_code(
@@ -318,6 +348,7 @@ async fn live_confirm_link(
 
 #[derive(Clone, Copy)]
 enum LinkSpaceRead {
+    ChoicesOnly,
     OffersAndChoices,
     OffersOnly,
 }
@@ -329,19 +360,14 @@ async fn read_link_spaces(
     (link_offers, account): (Vec<SetupLinkSpaceOffer>, Option<Uuid>),
     mode: LinkSpaceRead,
 ) -> Result<(Vec<SetupLinkSpace>, Vec<SetupLinkSpace>), SetupLinkError> {
-    let needs_choices =
-        matches!(mode, LinkSpaceRead::OffersAndChoices) && link.account_id.is_none();
+    let needs_choices = !matches!(mode, LinkSpaceRead::OffersOnly) && link.account_id.is_none();
     let needs_open = needs_choices || link_offers.iter().any(|offer| offer.given_by.is_none());
     let (joiner, sees_open) = if link_offers.is_empty() && !needs_choices {
         (None, true)
     } else {
         joiner_visibility(state, transaction, link, (account, needs_open)).await?
     };
-    let offered: Vec<_> = link_offers
-        .into_iter()
-        .filter(|offer| sees_open || offer.given_by.is_some())
-        .collect();
-    let choice_offers = if needs_choices && sees_open {
+    let mut choice_offers = if needs_choices && sees_open {
         open_offers(
             open_space_ids(transaction, link.tenant_id)
                 .await
@@ -350,6 +376,23 @@ async fn read_link_spaces(
     } else {
         Vec::new()
     };
+    if account.is_some() {
+        let ceilings: HashMap<_, _> = link_offers
+            .iter()
+            .filter(|offer| offer.given_by.is_none())
+            .filter_map(|offer| Some((offer.space_id, offer.ceiling?)))
+            .collect();
+        for choice in &mut choice_offers {
+            choice.ceiling = ceilings.get(&choice.space_id).copied();
+        }
+    }
+    // Only the confirmation code authorizes disclosure of the link's own offers.
+    let offered: Vec<_> = link_offers
+        .into_iter()
+        .filter(|offer| {
+            !matches!(mode, LinkSpaceRead::ChoicesOnly) && (sees_open || offer.given_by.is_some())
+        })
+        .collect();
     let ctx = (state, transaction, link.tenant_id, joiner.as_ref());
     Ok((
         project_offers(ctx, &offered).await?,

@@ -243,6 +243,7 @@ pub(super) enum SpacePersonalContextProposal {
 pub(super) enum SpaceKnowledge {
     CreatedAt,
     DeletedAt,
+    DerivedDisplayName,
     DisplayName,
     Id,
     LatestVersion,

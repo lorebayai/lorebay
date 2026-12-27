@@ -28,7 +28,7 @@ export function ConnectorView(props: ConnectorViewProps) {
   if (props.state === "loading")
     return (
       <FocusedPageLoading
-        label={t("web.agents.connector.loading")}
+        label={t("web.agentPages.connector.loading")}
         shape="connector"
       />
     );
@@ -61,7 +61,7 @@ export function ConnectorView(props: ConnectorViewProps) {
       </dl>
       {address !== undefined && (
         <p>
-          {t.rich("web.agents.connector.addAddressAt", {
+          {t.rich("web.agentPages.connector.addAddressAt", {
             settings,
             link: (chunks) => (
               <Link

@@ -381,6 +381,9 @@ pub struct Task {
     #[builder(default = None)]
     pub used_by: Option<AgentIdentity>,
     #[builder(default = None)]
+    #[serde(skip)]
+    pub used_by_mark: Option<Box<AgentMark>>,
+    #[builder(default = None)]
     pub return_reason: Option<String>,
     #[builder(default = None)]
     pub return_tag: Option<TaskReturnTag>,

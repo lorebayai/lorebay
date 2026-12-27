@@ -102,6 +102,10 @@
   gap: 0;
 }
 
+.createSpace {
+  justify-self: center;
+}
+
 .rosterNote {
   padding: var(--space-xs) var(--space-sm);
 }
@@ -239,6 +243,10 @@
 
 .failedRecovery > :nth-child(n + 3) {
   grid-column: 1 / -1;
+}
+
+.failedRecovery > div {
+  overflow-wrap: anywhere;
 }
 
 .pluginHint {

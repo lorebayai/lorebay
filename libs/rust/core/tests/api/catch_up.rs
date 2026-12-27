@@ -989,7 +989,7 @@ async fn check_result_card(
         ..FeedFilters::default()
     };
     let read = async || {
-        read_feed(fixture, &fixture.state, filters.clone())
+        read_result_feed(fixture, filters.clone())
             .await
             .items
             .remove(0)
@@ -1003,8 +1003,8 @@ async fn check_result_card(
     remove_feed_words(fixture, delivered, ScopeKind::Version, version(delivered)).await;
     let card = read().await;
     assert_eq!(card.count, 3);
-    assert_eq!(card.lines[0].text, "Returned a removed result");
-    assert_eq!(card.lines[1].text, "Delivered a removed result");
+    assert_result_line(&card.lines[0], "Returned a removed result", None, true);
+    assert_result_line(&card.lines[1], "Delivered a removed result", None, true);
     assert_review_request(fixture, filters, opened).await;
 }
 
@@ -1074,9 +1074,11 @@ async fn check_replaced_result(
         .run_write(async |write| claim_task(write, &other, target(task)).await)
         .await
         .unwrap();
+    let headline = "a removed result";
+    let input = super::finish_done_input(headline);
     fixture
         .state
-        .run_write(async |write| finish_task(write, &other, target(task), super::ended()).await)
+        .run_write(async |write| finish_task(write, &other, target(task), input).await)
         .await
         .unwrap();
     let events = wait_for_events(&fixture.database, 2, |event| event.kind == "task.finished")
@@ -1090,9 +1092,15 @@ async fn check_replaced_result(
     apply_batch(&fixture.runtime, handler, from_ref(&replacement))
         .await
         .unwrap();
-    let read = async || read_feed(fixture, &fixture.state, filters.clone()).await;
+    let read = async || read_result_feed(fixture, filters.clone()).await;
     let page = read().await;
     let line = &page.items[0].lines[0];
+    assert_result_line(
+        &line.folded[0],
+        "Delivered a removed result",
+        Some(headline),
+        false,
+    );
     assert!(line.actor.is_none());
     assert_eq!(
         line.folded[0].actor.as_ref().unwrap().id,
@@ -1115,7 +1123,29 @@ async fn check_replaced_result(
     );
     assert_eq!(line.folded[0].records[0].version, Some(2));
     assert_eq!(line.folded[1].records[0].version, Some(1));
+    assert_result_line(&line.folded[0], "Delivered a removed result", None, true);
     mark(fixture, &replacement, scope, ErasureCause::Erasure).await;
+}
+
+async fn read_result_feed(fixture: &Fixture, filters: FeedFilters) -> lorebay_core::FeedPage {
+    list_feed(
+        &fixture.state,
+        &browser_caller(&fixture.person),
+        "team",
+        filters,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
+}
+
+fn assert_result_line(line: &FeedLine, text: &str, headline: Option<&str>, removed: bool) {
+    assert_eq!(line.text, text);
+    let wire = serde_json::to_value(line).unwrap();
+    assert_eq!(
+        wire["result"],
+        json!({ "headline": headline, "removed": removed })
+    );
 }
 
 async fn check_feed_history(fixture: &Fixture, handler: &dyn LogHandler, first: &Event) {
@@ -3232,8 +3262,8 @@ async fn check_joined_agent_line(fixture: &Fixture) {
     let agent = harbor.agent_id().unwrap();
     index_feed(fixture, 1, |record| record.id == agent).await;
 
-    let others = feed_texts(fixture, &fixture.person).await;
-    let own = feed_texts(fixture, &sam).await;
+    let others = feed_actor_texts(fixture, &fixture.person).await;
+    let own = feed_actor_texts(fixture, &sam).await;
 
     let named = "sam's Harbor joined".to_owned();
     assert!(others.contains(&named), "{others:?}");
@@ -3256,8 +3286,8 @@ async fn check_folded_agent_line(fixture: &Fixture) {
         .unwrap();
     index_feed(fixture, 2, |record| record.kind == "task").await;
 
-    let others = feed_texts(fixture, &fixture.person).await;
-    let own = feed_texts(fixture, &sam).await;
+    let others = feed_actor_texts(fixture, &fixture.person).await;
+    let own = feed_actor_texts(fixture, &sam).await;
 
     let named = "sam's Harbor · 2 changes".to_owned();
     assert!(others.contains(&named), "{others:?}");
@@ -3287,14 +3317,23 @@ async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRe
         .unwrap();
 }
 
-async fn feed_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
+async fn feed_actor_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
     let filters = FeedFilters::default();
     let position = FeedPosition::default();
-    let page = list_feed(&fixture.state, reader, "team", filters, position)
-        .await
-        .unwrap();
+    let page = list_feed(
+        &fixture.state,
+        &browser_caller(reader),
+        "team",
+        filters,
+        position,
+    )
+    .await
+    .unwrap();
     let lines = page.items.into_iter().flat_map(|card| card.lines);
-    lines.map(|line| line.text).collect()
+    lines
+        .filter(|line| line.text_names_actor == Some(true))
+        .map(|line| line.text)
+        .collect()
 }
 
 struct SharedChannelResolver;
@@ -3317,7 +3356,7 @@ impl lorebay_core::CallerResolver for SharedChannelResolver {
     }
 }
 
-fn shared_channel_state(fixture: &Fixture) -> LibraryState {
+pub(super) fn shared_channel_state(fixture: &Fixture) -> LibraryState {
     fixture.state_with(Gates {
         caller: Some(Arc::new(SharedChannelResolver)),
         ..Gates::default()
@@ -4328,20 +4367,33 @@ impl CallerResolver for FeedVendor {
 async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
     let scenario = async |f: &Fixture| {
         let (goal, scout, state) = feed_verifier_finding(f).await;
-        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
-        let texts = flat_lines(&page.items[0].lines)
+        let reader = browser_caller(&f.person);
+        let read = async || {
+            list_feed(
+                &state,
+                &reader,
+                "team",
+                goal_filter(&goal.key),
+                FeedPosition::default(),
+            )
+            .await
+            .unwrap()
+        };
+        let page = read().await;
+        let lines = flat_lines(&page.items[0].lines)
             .into_iter()
             .filter(|line| line.counts.contains_key("check_changed"))
-            .map(|line| line.text.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(texts.len(), 1);
+        assert_eq!(lines.len(), 1);
+        let line = lines[0];
         assert!(
-            texts[0].contains("bob's Scout (Codex) checked this"),
-            "{texts:?}"
+            line.text.contains("bob's Scout (Codex) checked this"),
+            "{line:?}"
         );
+        assert_eq!(line.text_names_actor, Some(true));
         let event = request_event(f, &goal.id.to_string(), "finding.added").await;
         remove_feed_words(f, &event, ScopeKind::Record, scout.agent_id().unwrap()).await;
-        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let page = read().await;
         let lines = flat_lines(&page.items[0].lines);
         let removed = lines
             .iter()
@@ -4353,6 +4405,7 @@ async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
             removed.text
         );
         assert!(!removed.text.contains("bob"));
+        assert_eq!(removed.text_names_actor, None);
     };
     with_postgres(scenario).await;
     with_sqlite(async |f, _| scenario(f).await).await;

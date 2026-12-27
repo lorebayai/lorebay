@@ -6,24 +6,28 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use axum::response::Response;
 use chrono::Utc;
-use futures_util::TryFutureExt;
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, TryFutureExt};
 use lorebay_auth::{
     AccountInbound, AddOrgPersonError, AuthState, ChangedOrgPerson, CheckedOrgPerson, CreatedOrg,
     InviteOrgPersonError, NewOrg, NewSetupLink, OrgPersonChange, OrgPersonError,
     OrgPersonInvitation, OrgPersonTarget, PersonCaller, ProfileChange, SetupLinkGiven,
     VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_org_person_checked_in,
     change_org_person_in, change_profile, create_org, create_setup_link, delete_account,
-    invite_org_person, org_members_in, org_role_in, previous_account_addresses_in,
+    invite_org_person, org_member_by_address_in, org_members_in, org_role_in,
+    previous_account_addresses_in,
 };
 use lorebay_core::OrgRole::{Admin, Member};
 use lorebay_core::RoleChange::{Changed, Unchanged};
 use lorebay_core::WriteOperation::{ChangePerson, ChangePersonGrants};
 use lorebay_core::{
-    ActorChannel, AuditNamesRequest, CallerError, Entitlements, Event, Namespace, OrgRole, Person,
-    PersonError, PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange,
-    TenantDetails, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject,
-    change_person_grants, person_by_id, read_audit_names, read_namespace, remove_person,
+    ActorChannel, AllowAll, Allowance, AuditNamesRequest, CallContext, Caller, CallerError,
+    CallerPolicy, Entitlements, Event, Namespace, OrgRole, Person, PersonError, PersonGrantChanges,
+    PersonIdentities, Refusal, RefusalKind, RoleChange, TenantDetails, TenantError, TenantKind,
+    Write, WriteAsk, WriteOperation, WriteSubject, change_person_grants, person_by_id,
+    read_audit_names, read_namespace, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_problem::ExitCodes;
@@ -38,8 +42,9 @@ use uuid::Uuid;
 
 use super::account_deletion::{PeopleEntitlements, org_person_identity, seed_org_goal};
 use super::helpers::{
-    AuthHarness, TestDatabase, auth_request, create_browser_session, person_id_in, response_json,
-    token, wait_for_database_lock_waiters, wait_for_events, with_database,
+    AuthHarness, TestDatabase, auth_json, auth_request, auth_request_with_headers,
+    create_browser_session, person_id_in, response_json, token, wait_for_database_lock_waiters,
+    wait_for_events, with_database,
 };
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
 use super::tokens::token_caller;
@@ -47,19 +52,53 @@ use super::tokens::token_caller;
 const RIVAL_WAITS: Duration = Duration::from_millis(100);
 const ROLE_PEOPLE: &[&str] = &["alice", "bob", "charlie"];
 
+struct FreshRemovalPolicy;
+
+impl CallerPolicy for FreshRemovalPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        CallerPolicy::allow(&AllowAll, transaction, call)
+    }
+
+    fn removal_needs_fresh_sign_in<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _person_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool>> {
+        async { Ok(true) }.boxed()
+    }
+}
+
 #[tokio::test]
 async fn org_person_removal_refuses_ownerless_goal() -> Result<()> {
     with_database(async |db| {
         let h = AuthHarness::new(db).await?;
         let (state, caller, _) = seed_org_goal(&h).await?;
+        let state = h.with_policy(&state, Arc::new(FreshRemovalPolicy))?;
         let session = create_browser_session(&state, "alice").await?;
+        let key = Uuid::now_v7().to_string();
         h.take_records();
-        let response = auth_request(
+        let response = auth_request_with_headers(
             &state,
-            Method::DELETE,
-            &format!("/namespaces/goal-org/people/{}", caller.person_id()),
+            (
+                Method::DELETE,
+                &format!("/namespaces/goal-org/people/{}", caller.person_id()),
+            ),
             json!({"confirm": true}),
             Some(token(&session)?),
+            &[("Idempotency-Key", &key)],
         )
         .await?;
         let problem = response_json(response, StatusCode::CONFLICT).await?;
@@ -77,6 +116,188 @@ async fn org_person_removal_refuses_ownerless_goal() -> Result<()> {
             .removed_at
             .is_none()
         );
+        Ok(())
+    })
+    .await
+}
+
+async fn delete_person_keyed(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+    key: &str,
+) -> Result<Response> {
+    auth_request_with_headers(
+        state,
+        (Method::DELETE, path),
+        json!({"confirm": true}),
+        Some(bearer),
+        &[("Idempotency-Key", key)],
+    )
+    .await
+}
+
+async fn assert_removal_fresh_refusal(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+    key: &str,
+) -> Result<String> {
+    let stale = delete_person_keyed(state, path, bearer, key).await?;
+    let refused = response_json(stale, StatusCode::FORBIDDEN).await?;
+    assert_eq!(refused["code"], "session.fresh_sign_in_required");
+    Ok(refused["challenge"]
+        .as_str()
+        .context("missing challenge")?
+        .to_owned())
+}
+
+async fn assert_bob_removed(
+    state: &AuthState,
+    tenant_id: &str,
+    bob_id: &str,
+    removed: bool,
+) -> Result<()> {
+    let person = person_by_id(state.database.connection(), tenant_id, bob_id)
+        .await?
+        .context("bob")?;
+    assert_eq!(person.removed_at.is_some(), removed);
+    Ok(())
+}
+
+async fn assert_keyless_removal_refused(state: &AuthState, path: &str, bearer: &str) -> Result<()> {
+    let keyless = auth_request(
+        state,
+        Method::DELETE,
+        path,
+        json!({"confirm": true}),
+        Some(bearer),
+    )
+    .await?;
+    let missing = response_json(keyless, StatusCode::UNPROCESSABLE_ENTITY).await?;
+    assert_eq!(missing["code"], "validation.failed");
+    assert_eq!(missing["errors"][0]["field"], "Idempotency-Key");
+    Ok(())
+}
+
+#[tokio::test]
+async fn remove_person_asks_fresh_sign_in_when_policy_requires_one() -> Result<()> {
+    with_database(async |db| {
+        let (h, configured, org, _) = fixture(db, &["alice", "bob"]).await?;
+        let state = h.with_policy(&configured, Arc::new(FreshRemovalPolicy))?;
+        let bob = person_id_in(&h, Uuid::parse_str(&org.tenant.id)?, "bob").await?;
+        let (path, bob_id) = (format!("/namespaces/first/people/{bob}"), bob.to_string());
+        let alice = create_browser_session(&state, "alice").await?;
+        let alice_token = token(&alice)?;
+        let bob_session = create_browser_session(&state, "bob").await?;
+
+        assert_keyless_removal_refused(&state, &path, alice_token).await?;
+        let key = Uuid::now_v7().to_string();
+        let challenge = assert_removal_fresh_refusal(&state, &path, alice_token, &key).await?;
+        assert_bob_removed(&state, &org.tenant.id, &bob_id, false).await?;
+        let leave_key = Uuid::now_v7().to_string();
+        let _ =
+            assert_removal_fresh_refusal(&state, &path, token(&bob_session)?, &leave_key).await?;
+
+        let fresh = auth_json(
+            &state,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"password","login":"alice","password":"test-password","fresh_challenge":challenge}),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+        let fresh_token = token(&fresh)?;
+        let other_key = Uuid::now_v7().to_string();
+        let _ = assert_removal_fresh_refusal(&state, &path, fresh_token, &other_key).await?;
+
+        for bearer in [fresh_token, alice_token] {
+            let done = delete_person_keyed(&state, &path, bearer, &key).await?;
+            assert_eq!(done.headers()["Lorebay-Namespace-Id"], org.tenant.id);
+            assert_eq!(done.headers()["Lorebay-Person-Id"], bob_id);
+            assert_eq!(response_json(done, StatusCode::OK).await?, json!({"outcome": "done"}));
+        }
+        assert_bob_removed(&state, &org.tenant.id, &bob_id, true).await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn fresh_alice_session(state: &AuthState, challenge: &str) -> Result<Value> {
+    auth_json(
+        state,
+        (Method::POST, "/me/sessions"),
+        json!({"method":"password","login":"alice","password":"test-password","fresh_challenge":challenge}),
+        None,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn delete_person_at(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+    added_at: &str,
+) -> Result<Response> {
+    let key = Uuid::now_v7().to_string();
+    auth_request_with_headers(
+        state,
+        (Method::DELETE, path),
+        json!({"confirm": true, "added_at": added_at}),
+        Some(bearer),
+        &[("Idempotency-Key", &key)],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn remove_person_refuses_when_added_at_does_not_match() -> Result<()> {
+    with_database(async |db| {
+        let (h, configured, org, _) = fixture(db, &["alice", "bob"]).await?;
+        let state = h.with_policy(&configured, Arc::new(FreshRemovalPolicy))?;
+        let bob = person_id_in(&h, Uuid::parse_str(&org.tenant.id)?, "bob").await?;
+        let (path, bob_id) = (format!("/namespaces/first/people/{bob}"), bob.to_string());
+        let alice = create_browser_session(&state, "alice").await?;
+        let alice_token = token(&alice)?;
+        let list = auth_json(
+            &state,
+            (
+                Method::GET,
+                &format!("/namespaces/first/people?person_id={bob_id}"),
+            ),
+            Value::Null,
+            Some(alice_token),
+            StatusCode::OK,
+        )
+        .await?;
+        let added_at = list["items"][0]["added_at"]
+            .as_str()
+            .context("missing added_at")?;
+
+        let wrong =
+            delete_person_at(&state, &path, alice_token, "2020-01-01T00:00:00.000Z").await?;
+        assert_eq!(
+            response_json(wrong, StatusCode::CONFLICT).await?["code"],
+            "person.membership_changed"
+        );
+        assert_bob_removed(&state, &org.tenant.id, &bob_id, false).await?;
+
+        let match_key = Uuid::now_v7().to_string();
+        let matching = auth_request_with_headers(
+            &state,
+            (Method::DELETE, &path),
+            json!({"confirm": true, "added_at": added_at}),
+            Some(alice_token),
+            &[("Idempotency-Key", &match_key)],
+        )
+        .await?;
+        let refused = response_json(matching, StatusCode::FORBIDDEN).await?;
+        assert_eq!(refused["code"], "session.fresh_sign_in_required");
+        let challenge = refused["challenge"].as_str().context("missing challenge")?;
+        let fresh = fresh_alice_session(&state, challenge).await?;
+        let _ = assert_removal_fresh_refusal(&state, &path, token(&fresh)?, &match_key).await?;
+        assert_bob_removed(&state, &org.tenant.id, &bob_id, false).await?;
         Ok(())
     })
     .await
@@ -211,6 +432,48 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
             assert_ne!(member.person_id, other.person.id);
         }
         read.commit().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_member_by_address_finds_verified_address_in_mixed_case() -> Result<()> {
+    with_database(async |db| {
+        let (harness, state, org, _) = fixture(db, &["alice", "bob"]).await?;
+        let alice = harness.personal_tenant("alice").await?;
+        let account = harness.account_id_from_records(&alice.id)?;
+        assign_first_verified_email(&state, account).await?;
+        delete_account(&state, account).await?;
+
+        let read = begin_read(state.database.connection()).await?;
+        let member = org_member_by_address_in(&read, &state, &org.tenant.id, "ALIce@example.com")
+            .await?
+            .context("verified member")?;
+        assert_eq!(member.person_id, org.person.id);
+        assert_eq!(member.role, Some(OrgRole::Admin));
+        assert_eq!(
+            member.verified_address.as_deref(),
+            Some("alice@example.com")
+        );
+        assert!(member.deleting);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_member_by_address_hides_members_in_other_organizations() -> Result<()> {
+    with_database(async |db| {
+        let (harness, state, _, other) = fixture(db, &["alice", "bob"]).await?;
+        let alice = harness.personal_tenant("alice").await?;
+        let account = harness.account_id_from_records(&alice.id)?;
+        assign_first_verified_email(&state, account).await?;
+
+        let read = begin_read(state.database.connection()).await?;
+        let member =
+            org_member_by_address_in(&read, &state, &other.tenant.id, "alice@example.com").await?;
+        assert!(member.is_none());
         Ok(())
     })
     .await

@@ -3,7 +3,7 @@ import { AddressStateView } from "../../../../shell/not-found/address-state-view
 import { OfflineNotice } from "../../../../shell/state-view";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { TaskView } from "./use-task";
-export { LoadingTask, useServerMarkup } from "./task-loading";
+export { useServerMarkup } from "./task-loading";
 
 export function MissingTask({ view }: { view: TaskView }) {
   const t = useTranslations();

@@ -42,7 +42,8 @@ use crate::entity::{
     space_task_verified_outcome as outcome,
 };
 use crate::repository::{
-    AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceSlugRepository,
+    AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceRepository,
+    SpaceSlugRepository,
 };
 
 /// Registers space row purging and the cleanup replayed when a tombstone is restored.
@@ -174,6 +175,7 @@ impl SpaceRows {
 
 pub(super) async fn end_space_access(
     tx: &DatabaseTransaction,
+    tenant: Uuid,
     rows: &SpaceRows,
 ) -> Result<(), DbErr> {
     MemberRepository::builder()
@@ -189,7 +191,7 @@ pub(super) async fn end_space_access(
     AgentArrivalRepository::builder()
         .connection(tx)
         .build()
-        .delete_for_space(rows.space_id)
+        .delete_for_space(tenant, rows.space_id)
         .await?;
     AgentDepartureNoticeRepository::builder()
         .connection(tx)
@@ -253,10 +255,19 @@ impl PurgeFunction for SpaceRowsPurge {
         part: &'a Value,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         async move {
-            let rows = serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
-            end_space_access(tx, &rows)
+            let rows: SpaceRows =
+                serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+            let space = SpaceRepository::builder()
+                .connection(tx)
+                .build()
+                .by_id_including_deleted(rows.space_id)
                 .await
                 .map_err(anyhow::Error::from)?;
+            if let Some(space) = space {
+                end_space_access(tx, space.tenant_id, &rows)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            }
             Ok(())
         }
         .boxed()

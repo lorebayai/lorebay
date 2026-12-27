@@ -1,4 +1,5 @@
 import { person, world } from "@lorebay/ui/story-data";
+import { blockingAgentTask } from "./agent-status";
 import type {
   RegistryAgentRecord,
   RegistryDisconnectPreview,
@@ -63,6 +64,19 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
         : null,
   };
 });
+
+export const registryFailedAndBlocked = registryItems.map(
+  (item): RegistryAgentRecord =>
+    item.id === "harbor"
+      ? { ...item, status: "failed" }
+      : item.id === "quill" || item.id === "scout"
+        ? { ...item, status: "blocked" }
+        : item,
+);
+
+export const registryBlockedDetails = {
+  quill: { blockingTask: blockingAgentTask },
+} satisfies Record<string, RegistryStatusDetail>;
 
 const slug = (name: string) => name.toLowerCase().replaceAll(/\W+/gu, "-");
 

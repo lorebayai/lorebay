@@ -230,6 +230,7 @@ export async function startBackend(
         underline_links: false,
         single_key_shortcuts: false,
         time_zone_offered: null,
+        language: null,
         revision: 1,
         ...(request.method === "PATCH" ? { outcome: "done" } : {}),
       });

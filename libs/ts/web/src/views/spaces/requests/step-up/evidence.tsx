@@ -76,7 +76,6 @@ export function TargetLink({
 
 export function Provenance({
   words = {
-    forPerson: (name: string) => `for ${name}`,
     openedFrom: (from: string) => `Opened from ${from}`,
   },
   request,
@@ -91,7 +90,6 @@ export function Provenance({
     "asker" | "age" | "openedFrom" | "requestKey" | "target"
   >;
   words?: {
-    forPerson: (name: string) => string;
     openedFrom: (from: string) => string;
   };
   showOpening?: boolean;
@@ -109,6 +107,7 @@ export function Provenance({
           {asker.kind === "agent" ? (
             <AgentMark
               name={asker.name}
+              bareName={asker.bareName}
               harness={asker.harness}
               tone={asker.tone}
             />
@@ -117,9 +116,6 @@ export function Provenance({
               <PersonMark person={asker} />
               <strong>{asker.name}</strong>
             </>
-          )}
-          {asker.kind === "agent" && (
-            <span>{words.forPerson(asker.sponsor)}</span>
           )}
         </span>
         {age && (

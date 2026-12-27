@@ -44,6 +44,7 @@ pub(crate) struct KnowledgeName {
     pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
+    pub derived_display_name: Option<String>,
 }
 
 /// The name a record would be stored under now.
@@ -236,6 +237,7 @@ impl From<&space_knowledge::Model> for SearchName {
             link_token: entry.link_token.clone(),
             path: entry.path.clone(),
             display_name: entry.display_name.clone(),
+            derived_display_name: entry.derived_display_name.clone(),
         })
     }
 }
@@ -243,7 +245,11 @@ impl From<&space_knowledge::Model> for SearchName {
 impl From<&KnowledgeName> for SearchName {
     fn from(entry: &KnowledgeName) -> Self {
         let key = format_key(KeyKind::Knowledge, entry.number);
-        let title = display_name_or_derived(&entry.path, entry.display_name.as_deref());
+        let title = display_name_or_derived(
+            &entry.path,
+            entry.display_name.as_deref(),
+            entry.derived_display_name.as_deref(),
+        );
         Self {
             tenant_id: entry.tenant_id,
             space_id: entry.space_id,

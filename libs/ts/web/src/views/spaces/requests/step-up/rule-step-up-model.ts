@@ -14,6 +14,7 @@ export type RuleStepUpAsker =
       kind: "agent";
       name: string;
       sponsorName: string;
+      bareName?: string;
       harness?: string;
       tone?: "tint-1" | "tint-2" | "tint-3";
     };

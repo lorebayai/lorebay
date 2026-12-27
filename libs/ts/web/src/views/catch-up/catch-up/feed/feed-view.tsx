@@ -161,6 +161,7 @@ function FeedMore({
           ? t("web.catchUp.feed.earlierFailed")
           : t("web.catchUp.feed.moreFailed")
       }
+      endLabel={earlier ? t("web.catchUp.feed.noEarlier") : undefined}
       onLoad={() => {
         if (continuation.kind === "end") return;
         beforeLoad?.();

@@ -3,10 +3,11 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
-import { createPageRoutes, matchRoute, isRouteId } from "../routes";
+import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
 import { samePath } from "../routes/web-address";
 import {
@@ -21,6 +22,7 @@ import {
   type AccountDocumentRoute,
 } from "./account-document";
 import {
+  accountDeletedHeader,
   addressHeader,
   inboxDocumentHeader,
   languageHeader,
@@ -29,6 +31,7 @@ import {
   webAddress,
   type InboxDocumentRestriction,
 } from "./address";
+import { appearanceHeader, type AppearanceSnapshot } from "./appearance";
 import {
   readProxyDiscovery,
   readProxySetupLink,
@@ -40,7 +43,7 @@ import { inboxNavigation, isInboxScopeDenial } from "./gate";
 import {
   acceptedLanguages,
   languageCookie,
-  matchLocale,
+  matchedLocale,
   matchSingleLocale,
   offeredLocales,
 } from "./locale";
@@ -157,6 +160,7 @@ async function refreshChanges(
   verified?: Extract<SessionState, { kind: "signed_in" }> | null;
   changes?: CookieChanges;
   ended?: true;
+  accountDeleted?: true;
 }> {
   const cookies = Object.fromEntries(
     request.cookies.getAll().map(({ name, value }) => [name, value]),
@@ -178,6 +182,9 @@ async function refreshChanges(
     return {
       session: "signed_out",
       ended: true,
+      ...(result.reason === "account_deleted"
+        ? { accountDeleted: true as const }
+        : {}),
       verified: null,
       changes: host.session.clear(cookies),
     };
@@ -214,10 +221,9 @@ async function authDocument(
   query: URLSearchParams,
   request: NextRequest,
   token: string | undefined,
+  discover: () => ReturnType<typeof readProxyDiscovery>,
 ) {
-  const discovery = projectAccountDiscovery(
-    await readProxyDiscovery(request.headers),
-  );
+  const discovery = projectAccountDiscovery(await discover());
   const blocked = { route, discovery, challenge: false };
   if (!routeReleased(route, discovery) || !discovery.capabilities.bot_check)
     return blocked;
@@ -274,11 +280,12 @@ async function preflightInbox(
   address: string,
   requested: string | null,
   token: string,
+  discover: () => ReturnType<typeof readProxyDiscovery>,
 ): Promise<InboxPreflight | undefined> {
   const { bases } = host;
   let context: HostContext;
   try {
-    const discovery = await readProxyDiscovery(request.headers);
+    const discovery = await discover();
     const surfaces = releasedSurfaces(discovery);
     if (!isReleased("inbox", surfaces)) return;
     const proxy = {
@@ -341,6 +348,31 @@ function emptyNotFound(): NextResponse {
   });
 }
 
+async function readLocaleAppearance(
+  request: NextRequest,
+  {
+    accessToken,
+    userId: viewerId,
+  }: Extract<SessionState, { kind: "signed_in" }>,
+): Promise<AppearanceSnapshot | undefined> {
+  try {
+    const appearance = await readProxyWithSession(
+      getAppearance,
+      {},
+      {
+        headers: request.headers,
+        device: request.cookies.get(deviceCookie)?.value,
+      },
+      accessToken,
+    );
+    return { viewerId, appearance };
+  } catch (error) {
+    if (!(error instanceof WebApiError)) return undefined;
+    const { status, code, kind } = error;
+    return { viewerId, refusal: { status, code, kind } };
+  }
+}
+
 /** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
@@ -377,18 +409,31 @@ export function createProxy(
     const hintedLocale = langHint
       ? matchSingleLocale(langHint, offered)
       : undefined;
+    const browserLocale = matchedLocale(
+      acceptedLanguages(request.headers.get("accept-language")),
+      offered,
+    );
     const picked = request.cookies.get(languageCookie)?.value;
+    const cookieLocale = picked
+      ? matchSingleLocale(picked, offered)
+      : undefined;
     request.headers.set(
       languageHeader,
-      hintedLocale ??
-        matchLocale(
-          [
-            ...(picked ? [picked] : []),
-            ...acceptedLanguages(request.headers.get("accept-language")),
-          ],
-          offered,
-        ),
+      hintedLocale ?? cookieLocale ?? browserLocale ?? "en",
     );
+    let discovery: ReturnType<typeof readProxyDiscovery> | undefined;
+    const discover = () => (discovery ??= readProxyDiscovery(request.headers));
+    const localizes = offered.length > 1 && !path.startsWith("/_next/");
+    const defaultLocale = async () => {
+      const fallback = await discover().then(
+        (answer) => answer.default_language,
+        () => undefined,
+      );
+      return fallback && offered.includes(fallback) ? fallback : "en";
+    };
+    if (localizes && !hintedLocale && !cookieLocale && !browserLocale) {
+      request.headers.set(languageHeader, await defaultLocale());
+    }
     const accountRoute = accountDocumentRoute(
       mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
     );
@@ -413,13 +458,25 @@ export function createProxy(
       !(accountRoute && fetchesAccountPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
-    const { session, verified, changes, ended } = await refreshChanges(
-      host,
-      request,
-    );
+    const { session, verified, changes, ended, accountDeleted } =
+      await refreshChanges(host, request);
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);
+    }
+    let appearance: AppearanceSnapshot | undefined;
+    if (localizes && verified && mountedRoute !== "second_step") {
+      appearance = await readLocaleAppearance(request, verified);
+      if (appearance && "appearance" in appearance) {
+        const choice = appearance.appearance.language;
+        request.headers.set(
+          languageHeader,
+          hintedLocale ??
+            (choice && offered.includes(choice) ? choice : undefined) ??
+            browserLocale ??
+            (await defaultLocale()),
+        );
+      }
     }
     const preflight =
       (request.method === "GET" || request.method === "HEAD") &&
@@ -432,14 +489,17 @@ export function createProxy(
               address,
               namespace,
               verified.accessToken,
+              discover,
             )
           : verified === null
             ? {
                 kind: "redirect" as const,
-                address: (ended ? endedSignInAddress : signInAddress)(
-                  host.bases,
-                  address,
-                ),
+                address: accountDeleted
+                  ? webAddress(host.bases, routePath("account_deleted"))
+                  : (ended ? endedSignInAddress : signInAddress)(
+                      host.bases,
+                      address,
+                    ),
               }
             : session === "unreachable"
               ? { kind: "unavailable" as const }
@@ -454,6 +514,7 @@ export function createProxy(
               query,
               request,
               verified?.accessToken,
+              discover,
             ).catch((error: unknown) => {
               if (error instanceof WebApiError) return "unavailable" as const;
               throw error;
@@ -473,7 +534,9 @@ export function createProxy(
       namespaceHeader,
       addressHeader,
       signInEndedHeader,
+      accountDeletedHeader,
       inboxDocumentHeader,
+      appearanceHeader,
       ...accountDocumentHeaders,
     ]) {
       headers.delete(name);
@@ -481,8 +544,15 @@ export function createProxy(
     // Next intercepts on `Next-Url` alone, so a page asking for its own address would open beside itself.
     const from = headers.get("next-url");
     if (from !== null && samePath(from, path)) headers.delete("next-url");
+    if (appearance && (request.method === "GET" || request.method === "HEAD")) {
+      headers.set(
+        appearanceHeader,
+        encodeURIComponent(JSON.stringify(appearance)),
+      );
+    }
     headers.set(addressHeader, address);
     if (ended) headers.set(signInEndedHeader, "1");
+    if (accountDeleted) headers.set(accountDeletedHeader, "1");
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
     if (document) writeAccountDocument(headers, document);

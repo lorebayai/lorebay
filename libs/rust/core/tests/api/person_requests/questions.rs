@@ -4,14 +4,15 @@ use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
-    ActorChannel, AgentDeparture, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest,
-    Caller, CancelTaskInput, CreatedTask, DecidedRequest, Event, FeedFilters, FeedPosition,
-    PageArgument, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer, RequestApproval,
-    RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskCancelCode, TaskCancelReason,
-    TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskOutlineContent,
-    TaskOutlineInput, TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request,
-    approve_request, ask_approval, ask_question, cancel_task, change_task, decline_request,
+    ActorChannel, AgentDeparture, AllowAll, ApproveRequestOutcome, AskApproval, AskQuestion,
+    AskedRequest, Caller, CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event,
+    FeedFilters, FeedPosition, PageArgument, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
+    RequestApproval, RequestDecline, RequestNotificationFacts, RequestNotificationRead,
+    SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
+    TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request, approve_request,
+    ask_approval, ask_question, cancel_task, change_task, decline_request, delete_task,
     finish_task, list_agent_waiting_requests, list_arrivals, list_feed, list_person_requests,
     list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
     read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
@@ -30,15 +31,90 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::catch_up::{index_change_at, request_event};
+use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
-    Fixture, Gates, SPACE, append, browser, change_space_member_role, new_task, target, title,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, append, browser, change_space_member_role, new_task, notification_reads,
+    page, target, title, wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
 use crate::agent_file_stores::support::FixedClock;
 use crate::request_reads::RequestReadExt;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
+
+#[tokio::test]
+async fn request_notification_names_task_only_to_its_readers() {
+    with_postgres(async |fixture| check_notification_task_name(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_notification_task_name(fixture).await.unwrap()).await;
+}
+
+async fn check_notification_task_name(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let task = fixture.task("Choose a route").await;
+    let words = "Which route should we take?";
+    let asked = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question": words, "task_id": task.task_id}),
+    )
+    .await?;
+    let request_id = asked.request.details.id.parse()?;
+    let policy = RefuseReadTarget {
+        operation: "get_task",
+        target: task.task_id.expose().clone(),
+        agent_only: false,
+    };
+    let hidden = notification_facts(fixture, (&policy, &bob), request_id).await?;
+    assert_eq!(hidden.target_key.as_deref(), Some(task.key.as_str()));
+    assert_eq!(hidden.target_title, None);
+    assert_eq!(hidden.words, words);
+
+    let owner = &fixture.person;
+    change_space_member_role(&fixture.state, owner, SPACE, "bob", SpaceRole::Viewer).await?;
+    let named = notification_facts(fixture, (&AllowAll, owner), request_id).await?;
+    assert_eq!(named.target_key, hidden.target_key);
+    assert_eq!(
+        named.target_title.as_deref(),
+        Some(task.task_title.as_str())
+    );
+    assert_eq!(named.words, words);
+
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, owner, target(&task)).await)
+        .await?;
+    let gone = notification_facts(fixture, (&AllowAll, owner), request_id).await?;
+    assert_eq!((gone.target_key, gone.target_title), (None, None));
+    assert_eq!(gone.missing_target, Some(TargetKind::Task));
+    assert_eq!(gone.words, words);
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        owner,
+        page(),
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(waiting.items.iter().any(|item| {
+        item.id == asked.request.details.id && item.source_task_deleted && item.target.is_none()
+    }));
+    Ok(())
+}
+
+async fn notification_facts(
+    fixture: &Fixture,
+    reader: (&dyn CallerPolicy, &Caller),
+    request_id: Uuid,
+) -> anyhow::Result<Box<RequestNotificationFacts>> {
+    let mut reads = notification_reads(fixture, reader, &[request_id]).await?;
+    match reads.remove(&request_id) {
+        Some(RequestNotificationRead::Open(facts)) => Ok(facts),
+        _ => anyhow::bail!("expected an open request"),
+    }
+}
 
 #[tokio::test]
 async fn identical_questions_and_request_notifications_report_counts_and_closed() {
@@ -108,11 +184,9 @@ async fn assert_identical_question_reads(
         .await
         .unwrap();
     assert_eq!(matched, HashSet::from([(second, person_id)]));
-    let read = lorebay_core::request_notifications_in(
-        &fixture.database,
-        "https://lorebay.example",
-        tenant_id,
-        person_id,
+    let read = notification_reads(
+        fixture,
+        (&AllowAll, &fixture.person),
         &[first, second, different, answered],
     )
     .await
@@ -1346,14 +1420,7 @@ async fn assert_expired_notification(
     id: &str,
 ) -> anyhow::Result<()> {
     let request_id = Uuid::parse_str(id)?;
-    let notifications = lorebay_core::request_notifications_in(
-        &fixture.database,
-        "https://lorebay.example",
-        Uuid::parse_str(&holder.tenant_id)?,
-        Uuid::parse_str(holder.person_id())?,
-        &[request_id],
-    )
-    .await?;
+    let notifications = notification_reads(fixture, (&AllowAll, holder), &[request_id]).await?;
     assert_eq!(
         notifications.get(&request_id),
         Some(&lorebay_core::RequestNotificationRead::Closed)

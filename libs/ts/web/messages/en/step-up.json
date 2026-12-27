@@ -4,7 +4,6 @@
   "backToInbox": "Back to Inbox",
   "by": "by {name}",
   "decidedStale": "No longer applies",
-  "forPerson": "for {name}",
   "hears": "{name} hears what you decide.",
   "hearsBoth": "{agent} and {person} hear what you decide.",
   "lockedRetryAt": "Too many wrong passwords. You can try again at {time}.",

@@ -5,6 +5,7 @@ import {
   FocusedPageLead,
   FocusedPageLoading,
 } from "@lorebay/ui/focused-page";
+import { useFormats } from "@lorebay/ui/format";
 import { Seal } from "@lorebay/ui/seal";
 import { useTranslations } from "#translator";
 import { useId, type ReactNode, type Ref } from "react";
@@ -80,10 +81,17 @@ export type SetupLinkViewProps =
       offline?: boolean;
     })
   | {
+      state: "joined";
+      organization: string;
+      href: string;
+      skippedSpaces: readonly string[];
+    }
+  | {
       state: "already_in";
       organization: string;
       message: ReactNode;
       href: string;
+      skippedSpaces?: readonly string[];
     }
   | (SetupLinkRefusal & { signInHref?: string })
   | { state: "loading" };
@@ -373,6 +381,7 @@ const refusalTitleKeys = {
 
 export function SetupLinkView(props: SetupLinkViewProps) {
   const t = useTranslations();
+  const format = useFormats();
   switch (props.state) {
     case "offer":
       return <JoinOffer {...props} />;
@@ -381,9 +390,28 @@ export function SetupLinkView(props: SetupLinkViewProps) {
     case "confirm_sent":
       return <ConfirmSent {...props} />;
     case "already_in":
+    case "joined":
       return (
         <AccountFocused
-          title={props.message}
+          title={
+            props.state === "joined"
+              ? t.rich("web.account.setupLink.joined", {
+                  org: () => <bdi>{props.organization}</bdi>,
+                })
+              : props.message
+          }
+          description={
+            props.skippedSpaces?.length ? (
+              <FocusedPageLead>
+                {t("web.account.setupLink.skippedSpaces", {
+                  spaces: format.list(
+                    props.skippedSpaces.map((name) => `\u2068${name}\u2069`),
+                    "and",
+                  ),
+                })}
+              </FocusedPageLead>
+            ) : undefined
+          }
           trust={<Seal pose="welcome" size="moment" />}
           actionLayout="stack"
           primaryAction={

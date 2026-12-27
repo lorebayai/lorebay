@@ -100,7 +100,9 @@ function GoalPicker({ filing, phone }: { filing: TaskFiling; phone: boolean }) {
         <ComboboxTrigger
           ref={setAnchor}
           className={css.goalTrigger}
-          aria-label={label}
+          aria-label={t("web.tasks.goalPicker.triggerLabel", {
+            goal: labelFor(selected),
+          })}
           aria-disabled={filing.pending || undefined}
           aria-busy={filing.pending || undefined}
           aria-describedby={filing.error ? `${id}-error` : undefined}

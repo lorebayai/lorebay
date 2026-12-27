@@ -13,7 +13,7 @@ use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_active_person,
     check_caller_namespace, check_space, read_operation_allowed, roles_in_spaces,
 };
-use crate::entity::space_task;
+use crate::entity::{space_goal, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{MemberRepository, RESULT_BATCH, SpaceRepository, TaskRepository};
 use crate::{
@@ -247,6 +247,24 @@ pub(super) async fn readable_live_tasks_by_policy(
         })
         .collect();
     readable_records_by_policy(policy, tx, caller, ("get_task", TargetKind::Task), records).await
+}
+
+/// Returns readable live goal IDs after the caller's space access has been checked.
+pub(super) async fn readable_live_goals<'a>(
+    policy: &dyn CallerPolicy,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    goals: impl Iterator<Item = &'a space_goal::Model>,
+) -> Result<HashSet<Uuid>> {
+    let records = goals
+        .map(|goal| ReadRecord {
+            tenant_id: goal.tenant_id,
+            space_id: goal.space_id,
+            id: goal.id,
+            target_id: goal.id.to_string(),
+        })
+        .collect();
+    readable_records_by_policy(policy, tx, caller, ("get_goal", TargetKind::Goal), records).await
 }
 
 /// Returns the IDs of records of one kind not covered by a non-removal tombstone and, given a caller, allowed to it.

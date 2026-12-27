@@ -1,44 +1,52 @@
 import type { Translate } from "@lorebay/ui/messages";
 
 import { unnamedComputer } from "../../account/accounts/sign-in/unnamed-computer";
+import {
+  channelArguments,
+  type ChannelArguments,
+} from "../knowledge/library/channel";
 import type { Outcome } from "./request";
 
 // Stored decisions keep "Lorebay CLI", the name an unnamed computer had before.
-const unnamedCli = [
-  "cli",
-  `cli, ${unnamedComputer.toLowerCase()}`,
-  "cli, lorebay cli",
-];
+const unnamedCli = [unnamedComputer.toLowerCase(), "lorebay cli"];
 
-/** The way a decision came in, as the messages select it; `custom` is one they have no words for. */
-export function decisionChannel(stated: string | null | undefined) {
-  const trimmed = stated?.trim() ?? "";
-  const lower = trimmed.toLowerCase();
-  const values = { channel: "cli", device: "", custom: "" };
-  if (lower === "web" || lower === "on the web") values.channel = "web";
-  else if (!trimmed || unnamedCli.includes(lower)) return values;
-  else if (lower.startsWith("cli, ")) {
-    values.device = trimmed.slice(5).trim();
-    if (values.device) values.channel = "cliDevice";
-  } else return { ...values, channel: "other", custom: trimmed };
-  return values;
+type DecisionChannel = {
+  channel: string | null | undefined;
+  channel_code?: string | null;
+  channel_values?: Record<string, unknown>;
+};
+
+export function decisionChannel(stated: DecisionChannel): ChannelArguments {
+  if (stated.channel_code === null) return channelArguments(undefined);
+  const rawValues = stated.channel_values ?? {};
+  const rawDevice = rawValues.device;
+  const device = typeof rawDevice === "string" ? rawDevice.trim() : "";
+  const values =
+    stated.channel_code === "cli_sign_in" &&
+    (!device || unnamedCli.includes(device.toLowerCase()))
+      ? {}
+      : rawValues;
+  return channelArguments({
+    code: stated.channel_code ?? "",
+    values,
+    words: stated.channel ?? "",
+  });
 }
 
 /** A closed goal request's answer as one sentence, which lists and the pane show whole. */
 export function goalOutcome(
   t: Translate,
   decision: "confirm_goal" | "not_yet_goal",
-  answered: {
+  answered: DecisionChannel & {
     you?: boolean;
     name?: string;
-    channel: string | null | undefined;
     reason?: string;
   },
 ): Outcome {
-  const { you, name = "", channel, reason = "" } = answered;
+  const { you, name = "", reason = "" } = answered;
   const values = {
-    ...decisionChannel(channel),
-    actor: you ? "you" : name ? "named" : "someone",
+    ...decisionChannel(answered),
+    actor: you ? "you" : name.trim() ? "named" : "someone",
     name,
   };
   const confirmed = decision === "confirm_goal";

@@ -1,8 +1,14 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useActionState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { z } from "zod";
 
 import type { changeAppearance, getAppearance } from "../../api/accounts";
@@ -20,18 +26,27 @@ import {
   type AppearancePreferences,
 } from "../../views/account/accounts/appearance/appearance-view";
 import inboxDark from "../../views/account/accounts/appearance/inbox-dark.jpg";
+import {
+  LanguageForm,
+  type LanguageOption,
+} from "../../views/account/accounts/appearance/language-form";
 import inboxLight from "../../views/account/accounts/appearance/inbox-light.jpg";
 import {
   changeAppearanceAction,
+  changeLanguageAction,
   type AppearanceActionResult,
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 
 type AppearanceData = z.output<typeof getAppearance.answer>;
 type AppearancePatch = Omit<
   z.input<typeof changeAppearance.input>,
-  "single_key_shortcuts" | "time_zone_offered"
+  | "single_key_shortcuts"
+  | "time_zone_offered"
+  | "language"
+  | "language_detected"
 >;
 
 type QueuedPatch = {
@@ -76,13 +91,18 @@ export function SettingsAppearanceClient({
   viewerId,
   title,
   initialAppearance,
+  languages,
+  languageKey,
 }: {
   viewerId: string;
   title: string;
   initialAppearance: AppearanceData;
+  languages?: readonly LanguageOption[];
+  languageKey?: string;
 }) {
-  const t = useTranslations();
   const router = useRouter();
+  const scope = useLocaleScope();
+  const t = useTranslations();
   const refresh = useAppRefresh();
   const returnPath = routePath("settings_appearance");
 
@@ -93,7 +113,13 @@ export function SettingsAppearanceClient({
   const [prevInitial, setPrevInitial] = useState(initialAppearance);
   const [undoPatch, setUndoPatch] = useState<AppearancePatch>();
   const [saveState, setSaveState] = useState<"saved" | "refused">();
-  const [refusalDetail, setRefusalDetail] = useState<string>();
+  const [refusal, setRefusal] = useState<{
+    result: Extract<AppearanceActionResult, { ok: false }>;
+    scope?: LocaleScope;
+  }>();
+  if (refusal?.scope && refusal.scope !== scope) {
+    setRefusal({ result: { ...refusal.result, detail: undefined } });
+  }
   const [canRetrySave, setCanRetrySave] = useState(true);
   const [queued, setQueued] = useState(false);
 
@@ -126,7 +152,7 @@ export function SettingsAppearanceClient({
         if (!queued) {
           setUndoPatch(undefined);
           setSaveState(undefined);
-          setRefusalDetail(undefined);
+          setRefusal(undefined);
           setCanRetrySave(true);
         }
       }
@@ -182,7 +208,7 @@ export function SettingsAppearanceClient({
             applyRootAppearance(document.documentElement, result.value);
             setUndoPatch(item.undoPatch);
             setSaveState(item.undoPatch ? "saved" : undefined);
-            setRefusalDetail(undefined);
+            setRefusal(undefined);
             setCanRetrySave(true);
             setQueued(false);
           }
@@ -201,11 +227,7 @@ export function SettingsAppearanceClient({
         confirmedRef.current = server;
         setConfirmed(server);
         showPreferences(appearanceFromApi(server));
-        setRefusalDetail(
-          result.code === "unavailable" && !result.messageKey
-            ? undefined
-            : refusalText(t, result),
-        );
+        setRefusal({ result, scope });
         setCanRetrySave(result.code !== "viewer.changed");
         setSaveState("refused");
         setQueued(queueRef.current.length > 0);
@@ -239,7 +261,7 @@ export function SettingsAppearanceClient({
       ? undefined
       : (buildAppearancePatch(next, current) ?? undefined);
     setSaveState(undefined);
-    setRefusalDetail(undefined);
+    setRefusal(undefined);
     setCanRetrySave(true);
     setUndoPatch(undefined);
     showPreferences(next);
@@ -262,7 +284,7 @@ export function SettingsAppearanceClient({
       next = applyAppearancePatch(next, item.patch);
     }
     setSaveState(undefined);
-    setRefusalDetail(undefined);
+    setRefusal(undefined);
     setCanRetrySave(true);
     showPreferences(next);
     setQueued(true);
@@ -278,9 +300,22 @@ export function SettingsAppearanceClient({
           guardChange={guardChange}
           state={offline ? "offline" : "ready"}
           preferences={preferences}
+          languageForm={
+            languages &&
+            languageKey && (
+              <AccountLanguageForm
+                key={JSON.stringify([initialAppearance.language, scope.locale])}
+                options={languages}
+                saved={initialAppearance.language ?? ""}
+                offline={offline}
+                viewerId={viewerId}
+                initialKey={languageKey}
+              />
+            )
+          }
           previews={previews}
           saveState={saveState}
-          refusalMessage={refusalDetail}
+          refusalMessage={refusal && refusalText(t, refusal.result)}
           canRetrySave={canRetrySave}
           onChange={guardChange((next) => {
             enqueueChange(next);
@@ -301,5 +336,56 @@ export function SettingsAppearanceClient({
         />
       )}
     </PersonalSection>
+  );
+}
+
+function AccountLanguageForm({
+  options,
+  saved,
+  offline,
+  viewerId,
+  initialKey,
+}: {
+  options: readonly LanguageOption[];
+  saved: string;
+  offline: boolean;
+  viewerId: string;
+  initialKey: string;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const refresh = useAppRefresh();
+  const [state, action, pending] = useActionState(changeLanguageAction, null);
+  const refreshed = useRef(state);
+  useEffect(() => {
+    if (state?.ok && refreshed.current !== state) {
+      refreshed.current = state;
+      refresh();
+    }
+  }, [state, refresh]);
+  const refusal = state && !state.ok ? state : undefined;
+  return (
+    <LanguageForm
+      options={options}
+      selected={refusal?.submitted ?? saved}
+      action={action}
+      pending={pending}
+      offline={offline}
+      refusal={
+        !pending && refusal
+          ? (refusalText(t, {
+              messageKey: refusal.messageKey,
+              detail: refusal.locale === locale ? refusal.detail : undefined,
+            }) ?? t("web.account.appearance.languageRefused"))
+          : undefined
+      }
+    >
+      <input type="hidden" name="viewerId" value={viewerId} />
+      <input
+        type="hidden"
+        name="idempotencyKey"
+        value={state?.nextKey ?? initialKey}
+      />
+    </LanguageForm>
   );
 }

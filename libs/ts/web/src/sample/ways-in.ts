@@ -229,6 +229,7 @@ const harbor = world.agents.find((agent) => agent.id === "harbor");
 const tide = world.agents.find((agent) => agent.id === "tide");
 const viewer = world.people.find((entry) => entry.id === "dana");
 if (!harbor || !tide || !viewer) throw new Error("Missing consent cast");
+const consentMcpHost = new URL(sampleBases.mcp).host;
 
 export const consentTools = {
   codex: {
@@ -291,7 +292,12 @@ export const consentTools = {
 } satisfies Record<string, ConsentTool>;
 
 export const consentFixture = {
-  org: { name: world.org.name, initial: world.org.initial, tone: "inverse" },
+  org: {
+    name: world.org.name,
+    initial: world.org.initial,
+    tone: "inverse",
+    address: `${consentMcpHost}/${world.org.slug}`,
+  },
   viewer: viewer.name,
   wrongAccount: `You're signed in as ${person("jordan").email}. This account can't use this connection.`,
 
@@ -325,18 +331,34 @@ export const consentFixture = {
     tool: "Pi",
     org: "Li",
     initial: "L",
+    address: `${consentMcpHost}/li`,
   },
   worst: {
     person: world.worstCase.longNonLatinName,
     tool: "NorthwindEnterpriseAutomationConnector",
     org: world.worstCase.org.name,
     initial: world.worstCase.org.initial,
+    address: `${consentMcpHost}/${world.worstCase.org.slug}`,
   },
 } as const satisfies {
   connect: ConsentRequest;
   addTool: ConsentRequest;
   addAgent: ConsentRequest;
 } & Record<string, unknown>;
+
+export const consentNamespaces = [
+  {
+    id: world.org.id,
+    ...consentFixture.org,
+    letter: consentFixture.org.initial,
+  },
+  {
+    id: "org-demo-2",
+    ...consentFixture.org,
+    letter: consentFixture.org.initial,
+    address: consentFixture.worst.address,
+  },
+] satisfies readonly OrgOption[];
 
 export const connectorFixture = {
   ...connectorCopy["claude-app"],

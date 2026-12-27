@@ -402,6 +402,7 @@ function KnowledgeReview({
           id={proposal.id}
           actor={{
             name: proposal.agent,
+            initial: Array.from(proposal.bareAgentName ?? proposal.agent)[0],
             type: proposal.person ? "person" : "agent",
           }}
           kind="Review"
@@ -428,15 +429,11 @@ function KnowledgeReview({
                     <HarnessLogo
                       className={css.harness}
                       harness={proposal.harness}
-                      namedBy={proposal.agent}
+                      namedBy={proposal.bareAgentName ?? proposal.agent}
                       presentation="nested"
                     />{" "}
                   </>
                 )}
-                {t.rich("web.knowledge.focusedReview.forSponsor", {
-                  sponsor: proposal.sponsor,
-                  person: (name) => <bdi>{name}</bdi>,
-                })}
               </>
             )
           }

@@ -8,6 +8,7 @@ import { Button } from "@lorebay/ui/button";
 import { Figure } from "@lorebay/ui/figure";
 import { formats, useFormats } from "@lorebay/ui/format";
 import type { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { personInitials } from "@lorebay/ui/person-initials";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import records from "./records.module.css";
 import css from "./widget-content.module.css";
@@ -335,7 +336,9 @@ export function Person({
   return (
     <span className={css.identity}>
       <Avatar aria-hidden="true" size="sm">
-        <AvatarFallback>{record?.initial ?? name[0]}</AvatarFallback>
+        <AvatarFallback>
+          {(record?.initial ?? personInitials(name, 1)).toUpperCase()}
+        </AvatarFallback>
       </Avatar>
       <span>{record?.name ?? name}</span>
     </span>

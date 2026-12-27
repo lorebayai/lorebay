@@ -1,3 +1,4 @@
+use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait, Iden, IntoCondition, Query, SimpleExpr};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, DeriveIden, EntityTrait, IntoActiveModel, QueryFilter,
@@ -13,6 +14,18 @@ pub(super) enum SpaceTenant {
     Id,
     Slug,
     Table,
+}
+
+pub(super) fn live_tenant(tenant: Uuid) -> Expr {
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(SpaceTenant::Table)
+            .and_where(Expr::col(SpaceTenant::Id).eq(tenant))
+            .and_where(Expr::col(SpaceTenant::DeletedAt).is_null())
+            .to_owned(),
+    )
+    .and(scope_has_tombstone(ScopeKind::Tenant, Expr::val(tenant)).not())
 }
 
 pub(crate) mod account;

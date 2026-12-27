@@ -627,6 +627,7 @@ mod tests {
 
     fn line(text: &str, at: &str) -> FeedLine {
         FeedLine {
+            text_names_actor: None,
             kind: "knowledge",
             actor: None,
             text: text.into(),
@@ -635,6 +636,9 @@ mod tests {
             counts: BTreeMap::new(),
             changes: Vec::new(),
             folded: Vec::new(),
+            request: None,
+            result: None,
+            label_count: None,
         }
     }
 

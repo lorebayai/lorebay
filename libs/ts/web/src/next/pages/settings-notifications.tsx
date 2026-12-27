@@ -1,4 +1,6 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
+import { webMessages } from "../../../messages";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { getNotificationSettings } from "../../api/notifications";
@@ -41,12 +43,14 @@ async function SettingsNotificationsPage() {
     };
   });
 
+  const title = webMessages(await getLocale()).shell.pageNames
+    .settings_notifications;
   if (result.kind === "failed") {
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={new URL(address, host.bases.web).href}
-        sectionTitle="Notifications"
+        sectionTitle={title}
       />
     );
   }
@@ -62,6 +66,7 @@ async function SettingsNotificationsPage() {
       <DrawnNamespace id={namespaceId} address={address} />
       <SettingsNotificationsClient
         viewerId={viewerId}
+        title={title}
         capabilities={{ notifier_channels: notifierChannels }}
         initialSettings={initialSettings}
       />

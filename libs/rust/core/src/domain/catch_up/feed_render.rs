@@ -7,8 +7,8 @@ use sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySel
 use uuid::Uuid;
 
 use super::feed::{
-    FeedActor, FeedAnchor, FeedCard, FeedError, FeedFilters, FeedIdentity, FeedKey, FeedLine,
-    FeedPerson, FeedRecord, wire_time,
+    FeedActor, FeedAnchor, FeedAsk, FeedCard, FeedError, FeedFilters, FeedIdentity, FeedKey,
+    FeedLine, FeedPerson, FeedRecord, FeedResult, wire_time,
 };
 use super::feed_query::{
     ChangeAccess, FeedAccess, FeedSpace, RecordRead, Selection, allow_targets, allowed_records,
@@ -42,8 +42,8 @@ use crate::entity::{
 use crate::messages;
 use crate::repository::{GoalTermsRepository, RequestRelayRepository, TaskVerdictRepository};
 use crate::{
-    AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState, NamespaceIdentity,
-    qualified_agent_name,
+    ActorChannel, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState,
+    NamespaceIdentity, qualified_agent_name,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
@@ -207,6 +207,7 @@ struct Records {
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
     reader_kind: ReaderKind,
+    web: bool,
     settings: Option<crate::LibrarySettings>,
     words: Words,
 }
@@ -347,6 +348,8 @@ impl Records {
             verdicts,
             reader: stored_id(access.caller.person_id()),
             reader_kind,
+            web: reader_kind == ReaderKind::Person
+                && access.caller.channel == Some(ActorChannel::Web),
             settings: Some(access.state.settings().clone()),
             ..records
         };
@@ -673,7 +676,7 @@ impl Records {
         row: &change::Model,
         record: &mut FeedRecord,
         removed: bool,
-    ) -> Option<String> {
+    ) -> Option<(String, Option<Uuid>)> {
         let check = self.checks.get(&row.record_id)?;
         let finding = self.findings.get(&value_id(row, "finding_id")?)?;
         let wording = self.wordings.get(&(check.id, row.version_number?))?;
@@ -687,7 +690,7 @@ impl Records {
         record.key = Some(key.clone());
         record.version = row.version_number;
         if removed || self.words.cause([record_scope(finding.id)]).is_some() {
-            return Some(message!(messages, "core-feed-removed").english());
+            return Some((message!(messages, "core-feed-removed").english(), None));
         }
         let names = match finding.agent_id {
             Some(id) => self
@@ -708,6 +711,7 @@ impl Records {
                 .person(finding.person_id)
                 .map(|person| (person.name.clone(), person.name)),
         };
+        let named_agent = names.as_ref().and(finding.agent_id);
         let (author, checker) = names.unwrap_or_else(|| {
             let removed = message!(messages, "core-feed-removed").english();
             (removed.clone(), removed)
@@ -722,7 +726,7 @@ impl Records {
             evidence_agent.as_deref(),
         )
         .ok()?;
-        Some(format!("{key} · {state}"))
+        Some((format!("{key} · {state}"), named_agent))
     }
 
     async fn load_proposal_entries(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
@@ -1033,29 +1037,85 @@ impl Records {
             short_link: None,
         };
         let removed = self.words.cause(scopes(row)).is_some();
-        let (kind, text) = match row.record_kind.as_str() {
-            "task" => self.task_words(row, &mut record, removed)?,
+        let (kind, text, named_agent) = match row.record_kind.as_str() {
+            "task" => {
+                let (kind, text) = self.task_words(row, &mut record, removed)?;
+                (kind, text, None)
+            }
             "knowledge" => (
                 "knowledge",
                 self.knowledge_words(row, &mut record, removed)?,
+                None,
             ),
-            "goal" => self.goal_words(row, &mut record, removed)?,
-            "check" => ("check", self.check_words(row, &mut record, removed)?),
+            "goal" => {
+                let (kind, text) = self.goal_words(row, &mut record, removed)?;
+                (kind, text, None)
+            }
+            "check" => {
+                let (text, named_agent) = self.check_words(row, &mut record, removed)?;
+                ("check", text, named_agent)
+            }
             "request" => self.request_words(row, &mut record, (removed, settings))?,
-            "agent" => ("people", self.agent_line(row, removed)?),
-            "person" => ("people", self.person_line(row, removed)?),
-            _ => ("people", "Removed".into()),
+            "agent" => (
+                "people",
+                self.agent_line(row, removed)?,
+                Some(row.record_id),
+            ),
+            "person" => ("people", self.person_line(row, removed)?, None),
+            _ => ("people", "Removed".into(), None),
         };
+        let actor = (!removed).then(|| self.actor(row)).flatten();
+        let text_names_actor = self.web
+            && actor
+                .as_ref()
+                .is_some_and(|actor| actor.kind == "agent" && Some(actor.id) == named_agent);
         Some(FeedLine {
             kind,
-            actor: (!removed).then(|| self.actor(row)).flatten(),
+            actor,
             text,
+            text_names_actor: text_names_actor.then_some(true),
             at: wire_time(row.event_time.to_utc()),
             records: vec![record],
             counts: BTreeMap::from([(row.subkind.clone(), 1)]),
             changes: vec![row.change_id],
             folded: Vec::new(),
+            request: self.feed_ask(row, kind, removed),
+            result: self.feed_result(row, removed),
+            label_count: None,
         })
+    }
+
+    fn feed_ask(&self, row: &change::Model, kind: &str, removed: bool) -> Option<FeedAsk> {
+        if !self.web || removed || kind != "request_opened" {
+            return None;
+        }
+        let request = self.requests.get(&row.record_id)?;
+        Some(FeedAsk {
+            kind: request_wire_kind(request).into(),
+            blocking: request_blocking(request),
+        })
+    }
+
+    fn feed_result(&self, row: &change::Model, removed: bool) -> Option<FeedResult> {
+        if !self.web || row.record_kind != "task" {
+            return None;
+        }
+        let delivery = row.subkind == "result_delivered";
+        (delivery || verdict_kind(row).is_some()).then(|| FeedResult {
+            headline: row
+                .version_id
+                .filter(|_| delivery && !removed)
+                .and_then(|id| self.result_headline(id))
+                .map(str::to_owned),
+            removed,
+        })
+    }
+
+    fn result_headline(&self, id: Uuid) -> Option<&str> {
+        self.results
+            .get(&id)
+            .and_then(|result| result.headline.as_deref())
+            .filter(|headline| !headline.trim().is_empty())
     }
 
     fn agent_line(&self, row: &change::Model, removed: bool) -> Option<String> {
@@ -1118,15 +1178,10 @@ impl Records {
                     |reason| format!("{verb} v{version} · {reason}"),
                 );
             }
-            return self
-                .results
-                .get(&id)
-                .and_then(|result| result.headline.as_deref())
-                .filter(|headline| !headline.trim().is_empty())
-                .map_or_else(
-                    || "Delivered a result".into(),
-                    |headline| format!("Delivered {headline}"),
-                );
+            return self.result_headline(id).map_or_else(
+                || "Delivered a result".into(),
+                |headline| format!("Delivered {headline}"),
+            );
         }
         match row.subkind.as_str() {
             "task_started" => "Started working".into(),
@@ -1232,7 +1287,7 @@ impl Records {
         row: &change::Model,
         record: &mut FeedRecord,
         (removed, settings): (bool, &LibrarySettings),
-    ) -> Option<(&'static str, String)> {
+    ) -> Option<(&'static str, String, Option<Uuid>)> {
         let request = self.requests.get(&row.record_id)?;
         record.key = request
             .number
@@ -1245,6 +1300,10 @@ impl Records {
         } else {
             "request_opened"
         };
+        let join_action = (!removed && request.kind == "agent_join")
+            .then(|| self.join_action(request))
+            .flatten();
+        let named_agent = join_action.as_ref().and(request.requester_agent_id);
         let words = if removed {
             if kind == "answer" {
                 "Answered a removed request".into()
@@ -1252,21 +1311,25 @@ impl Records {
                 "Opened a removed request".into()
             }
         } else if kind == "answer" {
-            self.answer_sentence(row, request)
+            self.answer_sentence(row, request, join_action.as_deref())
         } else {
-            self.request_opened_sentence(request)
+            self.request_opened_sentence(request, join_action.as_deref())
         };
-        Some((kind, words))
+        Some((kind, words, named_agent))
     }
 
-    fn request_opened_sentence(&self, request: &request::Model) -> String {
+    fn request_opened_sentence(
+        &self,
+        request: &request::Model,
+        join_action: Option<&str>,
+    ) -> String {
         let suffix = if request_blocking(request) {
             " · Blocking"
         } else {
             ""
         };
         if request.kind == "agent_join" {
-            return match self.join_action(request) {
+            return match join_action {
                 Some(action) => format!("Asked to approve {action}{suffix}"),
                 None => format!("Asked for approval{suffix}"),
             };
@@ -1377,7 +1440,12 @@ impl Records {
         )
     }
 
-    fn answer_sentence(&self, row: &change::Model, request: &request::Model) -> String {
+    fn answer_sentence(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+        join_action: Option<&str>,
+    ) -> String {
         let answer = self.answer(row, request);
         let prompt = request
             .prompt
@@ -1401,7 +1469,7 @@ impl Records {
                 None if answer == "Declined" => "Declined a Knowledge proposal".into(),
                 None => format!("Declined a Knowledge proposal · {answer}"),
             },
-            "agent_join" => match self.join_action(request) {
+            "agent_join" => match join_action {
                 Some(action) => format!("{answer} {action}"),
                 None => format!("{answer} a request"),
             },
@@ -1915,15 +1983,16 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 return lines;
             }
             let text = format!("{} · replaced an earlier version", latest.text);
-            vec![combine(lines, text)]
+            vec![combine(lines, text, None, None)]
         },
     );
     let lines = group(
         lines,
         |line| records.identical_question(line),
         |lines| {
-            let text = format!("{} identical questions", lines.len());
-            vec![combine(lines, text)]
+            let count = lines.len();
+            let text = format!("{count} identical questions");
+            vec![combine(lines, text, records.web.then_some(count), None)]
         },
     );
     let lines = fold_readings(lines);
@@ -1944,7 +2013,12 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
             });
             let count: usize = lines.iter().map(|line| line.changes.len()).sum();
             let text = format!("{name} · {count} changes");
-            vec![combine(lines, text)]
+            vec![combine(
+                lines,
+                text,
+                records.web.then_some(count),
+                records.web.then_some(true),
+            )]
         },
     )
 }
@@ -1986,7 +2060,8 @@ fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 day = MessageValue::Text(day)
             )
             .english();
-            vec![combine(lines, text)]
+            let text_names_actor = latest.text_names_actor;
+            vec![combine(lines, text, None, text_names_actor)]
         },
     )
 }
@@ -2013,7 +2088,12 @@ fn group<K: Eq + Hash>(
         .collect()
 }
 
-fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
+fn combine(
+    lines: Vec<FeedLine>,
+    text: String,
+    label_count: Option<usize>,
+    text_names_actor: Option<bool>,
+) -> FeedLine {
     let mut counts = BTreeMap::new();
     let mut records = Vec::new();
     let mut named = HashSet::new();
@@ -2027,19 +2107,21 @@ fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
             }
         }
     }
+    let actor = lines[0]
+        .actor
+        .as_ref()
+        .filter(|actor| {
+            lines.iter().all(|line| {
+                line.actor
+                    .as_ref()
+                    .is_some_and(|child| child.kind == actor.kind && child.id == actor.id)
+            })
+        })
+        .cloned();
     FeedLine {
         kind: "fold",
-        actor: lines[0]
-            .actor
-            .as_ref()
-            .filter(|actor| {
-                lines.iter().all(|line| {
-                    line.actor
-                        .as_ref()
-                        .is_some_and(|child| child.kind == actor.kind && child.id == actor.id)
-                })
-            })
-            .cloned(),
+        text_names_actor: actor.as_ref().and(text_names_actor),
+        actor,
         text,
         at: lines[0].at.clone(),
         records,
@@ -2049,6 +2131,9 @@ fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
             .flat_map(|line| line.changes.iter().copied())
             .collect(),
         folded: lines,
+        request: None,
+        result: None,
+        label_count,
     }
 }
 

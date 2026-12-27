@@ -157,7 +157,8 @@ async fn people(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let page = list_directory_people(state, caller, arguments.people()?).await?;
+    let options = arguments.people(state.settings().core.filter_ids)?;
+    let page = list_directory_people(state, caller, options).await?;
     let caps = page.space_role_caps;
     let items = page
         .items

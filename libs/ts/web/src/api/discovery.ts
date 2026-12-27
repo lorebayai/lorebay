@@ -141,6 +141,7 @@ export type Capabilities = z.infer<typeof capabilitiesSchema>;
 /** Validates discovery while preserving host-specific surface names. */
 export const discoverySchema = z.object({
   edition: z.string(),
+  default_language: z.string().nullish(),
   bases: z.object({
     web: z.string(),
     api: z.string(),

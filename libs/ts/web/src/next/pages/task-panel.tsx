@@ -21,6 +21,7 @@ export default withAreas(
     "ui.files",
     "goals",
     "knowledge",
+    "web.requestPages",
     "requests",
     "spaces",
     "tasks",

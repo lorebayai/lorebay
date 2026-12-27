@@ -1,15 +1,32 @@
 import type { Translate } from "@lorebay/ui/messages";
+import { agentName } from "../agent-name";
+import type { PersonRequestDetail } from "../api/requests";
+
+type RequestAsker = Pick<
+  PersonRequestDetail,
+  "asker" | "requested_by" | "requester_agent_name"
+>;
+
+export function requestAskerName(
+  t: Translate,
+  request: RequestAsker,
+  reader?: string,
+) {
+  const name = request.requester_agent_name;
+  const sponsor =
+    request.asker?.kind === "agent" ? request.asker.sponsor : undefined;
+  return name ? agentName(t, name, sponsor, reader) : request.requested_by;
+}
 
 /** Names a Knowledge Proposal request by its readable target's path, or a batch by its source task or, with none, its asker. */
 export function knowledgeProposalName(
   t: Translate,
-  request: {
-    requested_by: string;
-    requester_agent_name: string | null;
+  request: RequestAsker & {
     target: { path: string } | null;
     proposals: readonly unknown[];
     task: { key: string } | null;
   },
+  reader?: string,
 ): string {
   if (request.target)
     return t("web.requests.name.knowledgeTarget", {
@@ -21,22 +38,19 @@ export function knowledgeProposalName(
       count,
       key: request.task.key,
     });
-  const name = request.requester_agent_name ?? request.requested_by;
+  const name = requestAskerName(t, request, reader);
   return t("web.requests.name.proposes", { name, count });
 }
 
 /** Names a Question or an Approval by its asker, as a request with no target is named. */
 export function askedName(
   t: Translate,
-  request: {
-    kind: string;
-    requested_by: string;
-    requester_agent_name: string | null;
-  },
+  request: RequestAsker & { kind: string },
+  reader?: string,
 ): string | undefined {
   if (request.kind !== "question" && request.kind !== "approval") return;
   return t("web.requests.name.asked", {
-    name: request.requester_agent_name ?? request.requested_by,
+    name: requestAskerName(t, request, reader),
     kind: request.kind,
   });
 }
@@ -44,13 +58,10 @@ export function askedName(
 /** Names an agent's join request, with the space when it has one. */
 export function agentJoinName(
   t: Translate,
-  request: {
-    requester_agent_name: string | null;
-    requested_by: string;
-    space: { name: string } | null;
-  },
+  request: RequestAsker & { space: { name: string } | null },
+  reader?: string,
 ): string {
-  const name = request.requester_agent_name ?? request.requested_by;
+  const name = requestAskerName(t, request, reader);
   return request.space
     ? t("web.requests.name.joinSpace", { name, space: request.space.name })
     : t("web.requests.name.join", { name });

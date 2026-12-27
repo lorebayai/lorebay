@@ -1,18 +1,15 @@
 import {
   Activity,
-  BookOpen,
   Calendar,
   CheckCheck,
   CircleCheck,
   Coins,
-  Eye,
   FileText,
   Flag,
   HardDrive,
   History,
   Hourglass,
   ListChecks,
-  Newspaper,
   Pin,
   Plug,
   Radio,
@@ -63,8 +60,6 @@ import {
 } from "../widgets/done-lately/done-lately.fixtures";
 import { EvidenceForChecks } from "../widgets/evidence-for-checks";
 import { storyEvidenceForChecksInOps } from "../widgets/evidence-for-checks/evidence-for-checks.fixtures";
-import { Feed } from "../widgets/feed";
-import { storyFeedHome, storyFeedInOps } from "../widgets/feed/feed.fixtures";
 import {
   isGetStartedHidden,
   useGetStartedVisibility,
@@ -77,11 +72,6 @@ import {
 import { HomeGoals } from "../widgets/goals/home-content";
 import { KnowledgeHealth } from "../widgets/knowledge-health";
 import { storyKnowledgeHealthInput } from "../widgets/knowledge-health/knowledge-health.fixtures";
-import { KnowledgeToReview } from "../widgets/knowledge-to-review";
-import {
-  storyKnowledgeToReviewInput,
-  storyKnowledgeToReviewWaitingOnReader,
-} from "../widgets/knowledge-to-review/knowledge-to-review.fixtures";
 import { LatestResults } from "../widgets/latest-results";
 import {
   storyLatestResultsInput,
@@ -105,8 +95,6 @@ import {
 } from "../widgets/storage/storage.fixtures";
 import { ThisWeek } from "../widgets/this-week";
 import { storyThisWeekHome } from "../widgets/this-week/this-week.fixtures";
-import { ToReview } from "../widgets/to-review";
-import { storyToReviewInOps } from "../widgets/to-review/to-review.fixtures";
 
 type BoardContext = "home" | "overview";
 
@@ -198,7 +186,7 @@ export const boardTemplates = {
       ["deadlines", "S"],
       ["since-you-looked", "S"],
       ["at-work-now", "M"],
-      ["feed", "S"],
+      ["pinned", "S"],
     ),
     goalPush,
     template(
@@ -216,7 +204,7 @@ export const boardTemplates = {
       "Knowledge hub",
       "Guidance others rely on",
       ["knowledge-health", "L"],
-      ["feed", "S"],
+      ["cant-open", "S"],
       ["pinned", "M"],
       ["latest-results", "S"],
     ),
@@ -227,7 +215,7 @@ export const boardTemplates = {
       ["latest-results", "L"],
       ["goals", "M"],
       ["deadlines", "S"],
-      ["feed", "L"],
+      ["since-you-looked", "L"],
     ),
   ],
 } satisfies Record<BoardContext, readonly WidgetGalleryTemplate[]>;
@@ -291,7 +279,7 @@ const galleryGroups = [
     title: "Attention",
     question: "What is waiting on me?",
     home: ["asked-by-you", "this-week"],
-    overview: ["deadlines", "to-review"],
+    overview: ["deadlines"],
   },
   {
     id: "outcomes",
@@ -316,14 +304,14 @@ const galleryGroups = [
     id: "catch-up",
     title: "Catch-up",
     question: "What changed while I was away?",
-    home: ["since-you-looked", "feed"],
-    overview: ["since-you-looked", "feed"],
+    home: ["since-you-looked"],
+    overview: ["since-you-looked"],
   },
   {
     id: "knowledge",
     title: "Knowledge",
     question: "Is the knowledge I rely on sound?",
-    home: ["knowledge-to-review"],
+    home: ["knowledge-health"],
     overview: ["knowledge-health"],
   },
   {
@@ -343,10 +331,14 @@ const galleryGroups = [
 ] as const;
 
 export const knowledgeSuggestion = {
-  id: "knowledge-to-review",
-  title: "Knowledge to review",
-  icon: BookOpen,
-  detail: `${String(storyKnowledgeToReviewWaitingOnReader)} proposals wait on you.`,
+  id: "knowledge-health",
+  title: "Knowledge health",
+  icon: Flag,
+  detail: `${String(
+    storyKnowledgeHealthInput.counts.changesWaiting +
+      storyKnowledgeHealthInput.counts.brokenLinks +
+      storyKnowledgeHealthInput.counts.reviewDatesPassed,
+  )} flags in ${storyKnowledgeHealthInput.space.name}.`,
 };
 
 function definition(
@@ -414,9 +406,6 @@ export function useBoardWidgets(
           {...frameProps}
           seeAll={{ href: `${opsRoot}/goals?view=timeline` }}
         />
-      )),
-      "to-review": definition("To review", Eye, (_, { frameProps }) => (
-        <ToReview {...storyToReviewInOps} {...frameProps} />
       )),
       goals: definition("Goals", Target, (item, { frameProps }) => (
         <WidgetFrame {...frameProps}>
@@ -539,25 +528,6 @@ export function useBoardWidgets(
             {...(home ? storySinceYouLookedHome : storySinceYouLookedInOps)}
             {...frameProps}
             scopeIds={item.scope}
-          />
-        ),
-      ),
-      feed: definition("Feed", Newspaper, (item, { frameProps }) => (
-        <Feed
-          {...(home ? storyFeedHome : storyFeedInOps)}
-          {...frameProps}
-          filters={{ spaceIds: item.scope }}
-        />
-      )),
-      "knowledge-to-review": definition(
-        "Knowledge to review",
-        BookOpen,
-        (item, { frameProps }) => (
-          <KnowledgeToReview
-            {...storyKnowledgeToReviewInput}
-            {...frameProps}
-            scopeIds={item.scope}
-            seeAll={{ href: "/knowledge?view=to-review" }}
           />
         ),
       ),

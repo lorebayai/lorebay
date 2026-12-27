@@ -12,8 +12,8 @@ use lorebay_core::{
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemResponse, invalid_cursor, invalid_limit,
-    server_internal, server_timeout, validation_failed,
+    AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, invalid_cursor,
+    invalid_limit, server_internal, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
@@ -224,7 +224,7 @@ pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
 
 /// A Web API refusal; the server's `apply_problems` layer renders it.
 #[derive(Debug)]
-pub(crate) struct ApiProblem(ProblemResponse, bool);
+pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>);
 
 impl ApiProblem {
     pub(crate) fn is_stale_plan(&self) -> bool {
@@ -237,6 +237,11 @@ impl ApiProblem {
 
     pub(crate) fn into_response_inner(self) -> ProblemResponse {
         self.0
+    }
+
+    pub(crate) fn with_departure(mut self, notice: Option<&str>) -> Self {
+        self.2 = notice.map(str::to_owned);
+        self
     }
 
     pub(crate) fn unauthorized() -> Self {
@@ -277,19 +282,24 @@ impl ApiProblem {
 
 impl From<Problem> for ApiProblem {
     fn from(problem: Problem) -> Self {
-        Self(problem.into(), false)
+        Self(problem.into(), false, None)
     }
 }
 
 impl From<ProblemResponse> for ApiProblem {
     fn from(problem: ProblemResponse) -> Self {
-        Self(problem, false)
+        Self(problem, false, None)
     }
 }
 
 impl IntoResponse for ApiProblem {
     fn into_response(self) -> Response {
         let mut response = self.0.into_response();
+        if let Some(notice) = self.2 {
+            response
+                .extensions_mut()
+                .insert(ProblemNotice(notice.into()));
+        }
         if response.status() == StatusCode::UNAUTHORIZED {
             response
                 .headers_mut()
@@ -376,7 +386,11 @@ impl From<TenantError> for ApiProblem {
 impl From<SpaceAccessError> for ApiProblem {
     fn from(error: SpaceAccessError) -> Self {
         if let Some(problem) = error.problem() {
-            return Self(problem.into(), matches!(error, SpaceAccessError::StalePlan));
+            return Self(
+                problem.into(),
+                matches!(error, SpaceAccessError::StalePlan),
+                None,
+            );
         }
         match error {
             SpaceAccessError::Tenant(error) => error.into(),
@@ -723,7 +737,7 @@ impl From<PersonRequestError> for ApiProblem {
                 .map(Into::into)
                 .unwrap_or_else(|| Self::internal(&error)),
             PersonRequestError::Access(error) => error.into(),
-            PersonRequestError::StalePlan => Self(server_timeout().into(), true),
+            PersonRequestError::StalePlan => Self(server_timeout().into(), true, None),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::Space(error) => error.into(),

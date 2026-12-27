@@ -1,12 +1,9 @@
-use serde_json::json;
-
 use crate::agent_shell;
 use crate::args::{Command, OutputMode};
-use crate::constants::{DETAIL, FEATURE_UNSUPPORTED};
+use crate::constants::FEATURE_UNSUPPORTED;
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
-use crate::http;
 use crate::output::Outcome;
 
 mod agent_files;
@@ -101,13 +98,7 @@ pub(crate) async fn run(
             if let Some(device) = device {
                 return logout::other_device(&store, &device).await;
             }
-            Ok(match http::logout(&store).await? {
-                None => Outcome::completion("Signed out."),
-                Some(slug) => {
-                    let detail = format!("Signed out. {}", http::now_current(&slug));
-                    Outcome::sentence(json!({(DETAIL): detail}), detail)
-                }
-            })
+            logout::current_device(&store).await
         }
         Command::Agent { command } => agents::run(command, &store, mode).await,
     }

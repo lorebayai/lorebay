@@ -2142,6 +2142,7 @@ function FileRecordView({
                     who: (chunks) => (
                       <AgentName
                         name={copy.author.name}
+                        bareName={copy.author.bareName}
                         harness={copy.author.harness}
                       >
                         {chunks}

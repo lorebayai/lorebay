@@ -10,6 +10,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_departure_notice::clear_departure;
 use super::agent_names::{
     agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
 };
@@ -33,10 +34,11 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::{
-    AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
-    LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SHORT_LINKS_SURFACE,
-    SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write, WriteOperation,
-    fold_letters, lock_tenant_for_write, messages, person_by_id, read_role, require_live_tenant,
+    ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin,
+    HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
+    SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write,
+    WriteOperation, fold_letters, lock_tenant_for_write, messages, person_by_id, read_role,
+    require_live_tenant,
 };
 
 /// Longest agent name, in characters.
@@ -223,6 +225,9 @@ pub struct SpaceJoinPrompt {
     /// The message a person pastes into Claude Code, Codex or Antigravity to connect, sign in and join.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_note: Option<String>,
     pub connected_tool: Option<String>,
     /// The tool the person last named here.
     pub last_named_tool: Option<String>,
@@ -351,12 +356,14 @@ pub async fn get_space_join_prompt_for_tool(
         },
     );
     if !live || request.connect_step == ConnectStep::Always {
-        prompt.connect_step = Some(join_prompt_connect::connect_step(
+        let (step, note) = join_prompt_connect::connect_step(
             state,
             tool,
             &prompt.namespace.slug,
             &prompt.mcp_address,
-        ));
+        );
+        prompt.connect_step = Some(step);
+        prompt.connect_note = note.filter(|_| caller.channel == Some(ActorChannel::Web));
     }
     if let (Some(named), ToolNaming::Keep) = (request.tool, request.naming) {
         name_connect_tool(state, caller, named).await?;
@@ -408,6 +415,7 @@ async fn join_prompt_in_namespace(
                     prompt,
                     connect_message: None,
                     connect_step: None,
+                    connect_note: None,
                     connected_tool: None,
                     last_named_tool: last_named_tool(handle.transaction(), caller).await?,
                 };
@@ -610,6 +618,7 @@ async fn finish_existing_admission(
     )
     .await?;
     let agent = require_stored_id(&input.agent.id)?;
+    clear_departure(write.transaction(), agent).await?;
     if input.graph_changed {
         write.record_agent(
             (None, None),
@@ -1856,13 +1865,7 @@ async fn admit_membership(
     };
     let member =
         save_agent_membership(write, caller, (&space, role, existing, state), &input).await?;
-    if state == "active" {
-        crate::repository::AgentDepartureNoticeRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .delete_by_agent(agent)
-            .await?;
-    }
+    clear_departure(write.transaction(), agent).await?;
     open_pending_join_requests(
         write,
         caller,
@@ -2685,6 +2688,9 @@ pub(super) async fn apply_agent_join_outcome(
         .build()
         .update(active)
         .await?;
+    if approve && let Some(agent) = member.agent_id {
+        clear_departure(transaction, agent).await?;
+    }
     Ok(())
 }
 

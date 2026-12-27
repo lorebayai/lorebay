@@ -2,6 +2,7 @@
 
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
@@ -256,7 +257,9 @@ export function TaskClient({
       ? projectReading({
           result: shownResult,
           texts: fileData.texts,
-          agent: maker?.agent_name ?? task.person,
+          agent: maker?.agent_name
+            ? agentName(t, maker.agent_name, maker.agent_sponsor, reader)
+            : task.person,
           harness: maker?.agent_vendor?.name,
         })
       : undefined;
@@ -332,11 +335,11 @@ export function TaskClient({
     for (const candidate of candidates) {
       if (!candidate || seen.has(candidate.id)) continue;
       seen.add(candidate.id);
-      const entry = waitingHoldEntry(task, candidate, clock);
+      const entry = waitingHoldEntry(t, task, candidate, clock);
       if (entry) items.push(entry);
     }
     return items;
-  }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
+  }, [t, task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
     refresh();

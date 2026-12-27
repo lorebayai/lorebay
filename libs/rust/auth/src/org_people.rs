@@ -11,11 +11,13 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::AuthState;
 use crate::domain::access::AccessError;
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::messages;
 use crate::problem::personal_namespace_role_message;
-use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::account_person::{AccountPersonRepository, OrgMemberRow};
+use crate::sign_up_policy::address::{address_key, normalized_address};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -175,15 +177,28 @@ pub async fn org_members_in<C: ConnectionTrait>(
         .active_members(require_stored_id(tenant)?)
         .await?
         .into_iter()
-        .map(|row| {
-            Ok(OrgMember {
-                person_id: row.person_id.to_string(),
-                role: parse_role(row.role)?,
-                verified_address: row.email_verified_at.and(row.email),
-                deleting: row.deleting,
-            })
-        })
+        .map(org_member)
         .collect()
+}
+
+/// Finds an active member of a live tenant by verified address, ignoring case.
+/// Invalid addresses return none. The Host authorizes address disclosure.
+pub async fn org_member_by_address_in<C: ConnectionTrait>(
+    connection: &C,
+    state: &AuthState,
+    tenant: &str,
+    address: &str,
+) -> Result<Option<OrgMember>, TenantError> {
+    let Some(address) = normalized_address(address) else {
+        return Ok(None);
+    };
+    require_live_tenant(connection, tenant).await?;
+    let key = address_key(&state.identity.hash_key, &address);
+    AccountPersonRepository { connection }
+        .active_member_by_address(require_stored_id(tenant)?, &key)
+        .await?
+        .map(org_member)
+        .transpose()
 }
 
 /// Reads a person's role and active state in this live tenant without taking locks.
@@ -217,4 +232,13 @@ fn parse_role(value: Option<String>) -> Result<Option<OrgRole>, DbErr> {
             OrgRole::parse(&value).ok_or_else(|| DbErr::Type("Invalid stored org role".to_owned()))
         })
         .transpose()
+}
+
+fn org_member(row: OrgMemberRow) -> Result<OrgMember, TenantError> {
+    Ok(OrgMember {
+        person_id: row.person_id.to_string(),
+        role: parse_role(row.role)?,
+        verified_address: row.email_verified_at.and(row.email),
+        deleting: row.deleting,
+    })
 }

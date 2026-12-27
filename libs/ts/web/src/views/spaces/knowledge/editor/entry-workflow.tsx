@@ -520,11 +520,14 @@ export type EntryEditorPageProps = SceneNavigation & {
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  removed?: { who?: string; date?: string };
+  onKeepAsNew?: () => void;
   onUpdate: (draft: Draft) => void;
   folderOf: (id: string) => string;
   entryHref: (id: string) => string | undefined;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   actions?: ReactNode;
+  contributor?: boolean;
   overlay?: ReactNode;
   spaceBanner?: ReactNode;
   onBack: () => void;
@@ -548,11 +551,14 @@ export function EntryEditorPage({
   removedSecrets,
   conflict,
   onResolveConflict,
+  removed,
+  onKeepAsNew,
   onUpdate,
   folderOf,
   entryHref,
   entryLinks,
   actions,
+  contributor = false,
   overlay,
   spaceBanner,
   onBack,
@@ -588,6 +594,8 @@ export function EntryEditorPage({
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
+      removed={removed}
+      onKeepAsNew={onKeepAsNew}
       today={today}
       entryHref={(id) =>
         allowedRouteHref(webBase, navigation, entryHref(id), "knowledge", {
@@ -613,12 +621,19 @@ export function EntryEditorPage({
             onClick={onBack}
           />
         }
-        actionLayout="stack"
+        actionLayout="paired"
         actions={actions}
         onDismiss={onBack}
       >
         {spaceBanner}
         {editor}
+        <EntryEditorNotes
+          spaceName={spaceName}
+          base={base}
+          draft={draft}
+          contributor={contributor}
+          restriction={impact.restriction}
+        />
         {overlay}
       </FullScreenView>
     );
@@ -640,8 +655,47 @@ export type EntryEditorActionsProps = {
   contributor: boolean;
   restriction?: string;
   conflict?: boolean;
+  removed?: boolean;
   onClose: (dirty: boolean) => void;
 };
+
+function EntryEditorNotes({
+  spaceName,
+  base,
+  draft,
+  contributor,
+  restriction,
+}: {
+  spaceName: string;
+  base: Draft;
+  draft: Draft;
+  contributor: boolean;
+  restriction?: string;
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      {contributor && (
+        <p className={css.approvalNote}>
+          {t.rich("web.library.history.contributorApproval", {
+            space: spaceName,
+            value: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </p>
+      )}
+      {contributor && Boolean(draft.rule || base.rule) && (
+        <p role="status" className={css.approvalNote}>
+          {t("web.library.history.ruleEditorUnapprovable")}
+        </p>
+      )}
+      {restriction && (
+        <p role="status" className={css.restriction}>
+          {restriction}
+        </p>
+      )}
+    </>
+  );
+}
 
 export function EntryEditorActions({
   phone,
@@ -652,6 +706,7 @@ export function EntryEditorActions({
   contributor,
   restriction,
   conflict,
+  removed,
   onClose,
 }: EntryEditorActionsProps) {
   const t = useTranslations();
@@ -675,39 +730,20 @@ export function EntryEditorActions({
       type="submit"
       form={formId}
       data-confirm="publish"
-      disabled={!dirty || Boolean(restriction) || Boolean(conflict)}
+      disabled={
+        !dirty || Boolean(restriction) || Boolean(conflict) || Boolean(removed)
+      }
     >
       {contributor
         ? t("web.library.history.askForApproval")
         : t("web.library.history.publish")}
     </Button>
   );
-  const contributorNote = contributor && (
-    <p className={css.approvalNote}>
-      {t.rich("web.library.history.contributorApproval", {
-        space: spaceName,
-        value: (chunks) => <bdi>{chunks}</bdi>,
-      })}
-    </p>
-  );
-  const ruleNote = contributor && Boolean(draft.rule || base.rule) && (
-    <p role="status" className={css.approvalNote}>
-      {t("web.library.history.ruleEditorUnapprovable")}
-    </p>
-  );
-  const reason = restriction && (
-    <p role="status" className={css.restriction}>
-      {restriction}
-    </p>
-  );
   if (phone) {
     return (
       <>
-        {contributorNote}
-        {ruleNote}
-        {reason}
-        {publish}
         {cancel}
+        {publish}
       </>
     );
   }
@@ -715,9 +751,13 @@ export function EntryEditorActions({
     <footer className={css.actions}>
       {publish}
       {cancel}
-      {contributorNote}
-      {ruleNote}
-      {reason}
+      <EntryEditorNotes
+        spaceName={spaceName}
+        base={base}
+        draft={draft}
+        contributor={contributor}
+        restriction={restriction}
+      />
     </footer>
   );
 }

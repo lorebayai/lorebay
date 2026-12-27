@@ -16,6 +16,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
     check_version, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
 };
+use super::knowledge_input::stored_derived_display_name;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
@@ -1354,11 +1355,16 @@ async fn proposal_content(
                 .space_id
                 .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
             ensure_path_available(transaction, &space_id.to_string(), &input.path, None).await?;
+            let derived = stored_derived_display_name(
+                &input.path,
+                input.display_name.as_deref(),
+                Some(&input.content),
+            );
             let entry = insert_entry(
                 transaction,
                 (parent.tenant_id, &space_id.to_string()),
                 &input.path,
-                input.display_name.clone(),
+                (input.display_name.clone(), derived),
                 None,
             )
             .await?;
