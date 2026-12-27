@@ -9,11 +9,10 @@ use lorebay_core::{
 };
 use serde_json::json;
 
-use super::health::{clock, tick};
+use super::health::tick;
 use super::pursuit::{at, disconnect};
 use super::{databases, member};
-use crate::helpers::{Gates, SPACE, target, title};
-use crate::task_claims::StepClock;
+use crate::helpers::{SPACE, target, title};
 
 fn input() -> ProposedGoal {
     serde_json::from_value(json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"})).unwrap()
@@ -646,17 +645,12 @@ async fn owner_version(state: &LibraryState, owner: &Caller, goal: &str, action:
 #[tokio::test]
 async fn approved_proposal_opens_period_from_active_since_after_refusal_and_decline() {
     databases(async |f| {
-        let mut r = super::confirming::relay_setup(
+        let r = super::confirming::relay_setup(
             f,
             vec![super::findings::pass_fail("The release is usable")],
             (false, false),
         )
         .await;
-        let step = clock();
-        r.state = f.state_with(Gates {
-            clock: Some(step.clone()),
-            ..Gates::default()
-        });
         let goal = propose(&r.state, &r.quill).await;
         assert!(
             approve(&r.state, &r.quill, &goal, Some("Approved"), 1)
@@ -676,7 +670,7 @@ async fn approved_proposal_opens_period_from_active_since_after_refusal_and_decl
             .unwrap();
         let key = &goal.proposed.as_ref().unwrap().request.key;
         super::confirming::confirm_not_me(&r, key, relayed_decision(&r, key).await).await;
-        step.advance(2 * 24 * 3600);
+        r.clock.advance(2 * 24 * 3600);
         let active = approve(&r.state, &r.sam, &goal, None, 2).await.unwrap();
         r.state
             .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
@@ -719,41 +713,35 @@ async fn post_on_track_update(state: &LibraryState, caller: &Caller, key: &str) 
 #[tokio::test]
 async fn approval_not_me_from_unhealthy_goal_emits_no_recovery_or_dropped_history() {
     databases(async |f| {
-        let step = clock();
-        let mut r = super::confirming::relay_setup(
+        let r = super::confirming::relay_setup(
             f,
             vec![super::findings::pass_fail("The release is usable")],
             (false, false),
         )
         .await;
-        r.state = f.state_with(Gates {
-            clock: Some(step.clone()),
-            ..Gates::default()
-        });
-        for (idx, fail_check) in [(1, false), (2, true)] {
-            assert_not_me_no_dropped_history(&r, &step, idx, fail_check).await;
+        for fail_check in [false, true] {
+            assert_not_me_no_dropped_history(&r, fail_check).await;
         }
         let events = read_events(&f.database, Position::START, 1_000)
             .await
             .unwrap();
+        let to_null_events: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.kind == GOAL_HEALTH_CHANGED.name && e.metadata.get("to") == Some(&json!(null))
+            })
+            .collect();
+        assert_eq!(to_null_events.len(), 2);
         assert!(
-            events
+            to_null_events
                 .iter()
-                .filter(|e| {
-                    e.kind == GOAL_HEALTH_CHANGED.name && e.metadata.get("to") == Some(&json!(null))
-                })
                 .all(|e| !e.metadata.contains_key("recipients"))
         );
     })
     .await;
 }
 
-async fn assert_not_me_no_dropped_history(
-    r: &super::confirming::RelayTeam,
-    step: &StepClock,
-    idx: usize,
-    fail_check: bool,
-) {
+async fn assert_not_me_no_dropped_history(r: &super::confirming::RelayTeam, fail_check: bool) {
     let goal = propose(&r.state, &r.quill).await;
     approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
         .await
@@ -771,7 +759,7 @@ async fn assert_not_me_no_dropped_history(
             .await
             .unwrap();
     } else {
-        step.advance(24 * 3600 + 1);
+        r.clock.advance(24 * 3600 + 1);
         tick(&r.state).await;
     }
     let key = &goal.proposed.as_ref().unwrap().request.key;
@@ -794,12 +782,13 @@ async fn assert_not_me_no_dropped_history(
         .run_write(async |w| decline_goal(w, &r.sam, at(&goal.key), decline).await)
         .await
         .unwrap();
-    step.advance(10 * 24 * 3600);
+    r.clock.advance(10 * 24 * 3600);
     tick(&r.state).await;
-    let after = get_goal(&r.state, &r.sam, SPACE, &format!("G-{idx}"), None)
+    let after = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
         .await
         .unwrap()
         .goal;
+    assert!(!after.health.history.is_empty());
     assert!(
         after
             .health
@@ -814,17 +803,12 @@ async fn assert_not_me_no_dropped_history(
 #[tokio::test]
 async fn reapproval_after_not_me_opens_next_period_without_corrupting_prior_period() {
     databases(async |f| {
-        let step = clock();
-        let mut r = super::confirming::relay_setup(
+        let r = super::confirming::relay_setup(
             f,
             vec![super::findings::pass_fail("The release is usable")],
             (false, false),
         )
         .await;
-        r.state = f.state_with(Gates {
-            clock: Some(step.clone()),
-            ..Gates::default()
-        });
         let goal = propose(&r.state, &r.quill).await;
         approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
             .await
@@ -843,15 +827,20 @@ async fn reapproval_after_not_me_opens_next_period_without_corrupting_prior_peri
             })
             .await
             .unwrap();
-        step.advance(10 * 24 * 3600);
+        r.clock.advance(10 * 24 * 3600);
         tick(&r.state).await;
-        assert_eq!(post_on_track_update(&r.state, &r.quill, &goal.key).await, 2);
+        assert_eq!(post_on_track_update(&r.state, &r.quill, &goal.key).await, 3);
         let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
             .await
             .unwrap()
             .goal;
+        assert_eq!(read.health.history.len(), 2);
         assert_eq!(read.health.history[0].health, None);
         assert_eq!(read.health.history[0].reason, "Returned to proposed");
+        assert_eq!(
+            read.health.history[1].health,
+            Some(GoalHealthValue::OffTrack)
+        );
     })
     .await;
 }
