@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::slice::from_ref;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -41,6 +41,7 @@ use crate::unsubscribe::keys;
 const RECOVERING_READER: u128 = 5;
 const KEPT_UNREADABLE_READER: u128 = 6;
 const CONFIRM_REASON: &str = "You received this email to confirm access.";
+const QUEUED_ROLE: &str = "invited";
 const WAITING_EMAILS: u128 = 200;
 
 /// One account email due for each of `count` people.
@@ -912,6 +913,7 @@ async fn worker_fails_without_sending_when_captured_address_is_invalid() -> Resu
         let (addressed, record) = addressed_event()?;
         let authority = Arc::new(RecordAuthority {
             attempt: AtomicUsize::new(0),
+            policy_saw_queued_role: AtomicBool::new(false),
             owed: record,
             address: "bad\raddress@example.test",
             sender: Uuid::nil(),
@@ -966,6 +968,7 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
         let directory = Directory::default();
         let authority = Arc::new(RecordAuthority {
             attempt: AtomicUsize::new(0),
+            policy_saw_queued_role: AtomicBool::new(false),
             owed: record_id,
             address: CONFIRM_ADDRESS,
             sender: event.actor.as_ref().context("missing sender")?.person_id,
@@ -976,14 +979,8 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
         ended.occurred_at = start;
         seed_tenant(db, event.tenant_id.context("missing tenant")?).await?;
         seed_tenant(db, ended.tenant_id.context("missing tenant")?).await?;
-        queue_mail(
-            db,
-            vec![notice.clone()],
-            &directory,
-            &clock,
-            &[event, ended],
-        )
-        .await?;
+        let events = [event, ended];
+        queue_mail(db, vec![notice.clone()], &directory, &clock, &events).await?;
         let notifier = Arc::new(CapturingNotifier::answering([Delivery::Retry {
             wait: None,
             status: None,
@@ -1003,12 +1000,19 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
                 (start + TimeDelta::seconds(24)..=start + TimeDelta::seconds(36))
                     .contains(&retry.next_attempt_at)
             );
+            authority
+                .policy_saw_queued_role
+                .store(false, Ordering::SeqCst);
             clock.set(retry.next_attempt_at);
             delivery_when(db, record_id, |row| row.state == DeliveryState::Sent).await
         }
         .await;
         jobs.stop().await;
         assert!(result?.address.is_none());
+        assert!(
+            authority.policy_saw_queued_role.load(Ordering::SeqCst),
+            "the retry policy sees the original queued role"
+        );
         assert_record_mail(&notifier.emails());
         assert_eq!(authority.attempt.load(Ordering::SeqCst), 2);
         Ok(())
@@ -1025,6 +1029,7 @@ async fn send_does_not_start_when_claim_ends_within_provider_timeout() -> Result
         // 5 seconds of the 120-second claim are left, and a send may take 10.
         let authority = Arc::new(RecordAuthority {
             attempt: AtomicUsize::new(0),
+            policy_saw_queued_role: AtomicBool::new(false),
             owed: record_id,
             address: CONFIRM_ADDRESS,
             sender: event.actor.as_ref().context("missing sender")?.person_id,
@@ -1083,6 +1088,7 @@ fn assert_record_mail(emails: &[RenderedEmail]) {
 
 struct RecordAuthority {
     attempt: AtomicUsize,
+    policy_saw_queued_role: AtomicBool,
     owed: Uuid,
     address: &'static str,
     sender: Uuid,
@@ -1095,8 +1101,16 @@ impl TypeHandler for RecordAuthority {
         let sender = event.actor.as_ref()?.person_id;
         Some(Fields(BTreeMap::from([
             ("sender".into(), json!(sender)),
-            ("role".into(), json!("invited")),
+            ("role".into(), json!(QUEUED_ROLE)),
         ])))
+    }
+
+    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
+        self.policy_saw_queued_role.store(
+            fields.0.get("role").and_then(Value::as_str) == Some(QUEUED_ROLE),
+            Ordering::SeqCst,
+        );
+        None
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
