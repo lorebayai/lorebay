@@ -196,6 +196,7 @@ export function TasksClient({
   moreUnopened,
   chosenPerson,
   canConnect,
+  readOnly,
   spaceBanner,
 }: {
   scene: SceneNavigation;
@@ -211,6 +212,7 @@ export function TasksClient({
   /** The person the address filters by, as the page read it. */
   chosenPerson?: FilterOption;
   canConnect: boolean;
+  readOnly: boolean;
   spaceBanner?: ReactNode;
 }) {
   const locale = useLocale();
@@ -371,7 +373,7 @@ export function TasksClient({
     : undefined;
   const serverPrompt = first.prompt;
   const prompt =
-    serverPrompt?.kind === "copy"
+    !readOnly && serverPrompt?.kind === "copy"
       ? {
           kind: "copy" as const,
           label: serverPrompt.agent
@@ -397,6 +399,7 @@ export function TasksClient({
       {...scene}
       webBase={webBase}
       spaceBanner={spaceBanner}
+      readOnly={readOnly}
       phone={phone}
       presentation="page"
       state={state}

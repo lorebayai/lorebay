@@ -690,22 +690,30 @@ async fn resolve_goal_request(
             Ok((row, reopened, false))
         }
         "resolved" if answer.repeats(caller, &row) => Ok((row, false, true)),
-        "stale" => Err(stale_request_error(&label, row.reason.as_deref())),
+        "stale" => Err(stale_request_error(write, &label, &row)),
         "withdrawn" => Err(withdrawn(write, caller, &row).await?),
         _ => Err(decided(write, caller, &row).await?),
     }
 }
 
-// TODO(#1414): replace verbatim stale reason once stored request reasons carry codes.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "stored request reason has no code yet"
-)]
-fn stale_request_error(label: &str, reason: Option<&str>) -> GoalError {
-    GoalError::RequestStale(Message::verbatim(format!(
-        "Nothing was recorded. {label} went stale: {}.",
-        reason.unwrap_or_default()
-    )))
+fn stale_request_error(
+    write: &Write<'_>,
+    label: &str,
+    row: &space_person_request::Model,
+) -> GoalError {
+    let Some(reason) = crate::StoredReason::request(row) else {
+        return GoalError::RequestStale(message!(
+            messages,
+            "request-already-stale-gone",
+            request = MessageValue::Text(label.into())
+        ));
+    };
+    GoalError::RequestStale(message!(
+        messages,
+        "core-request-already-stale-reason",
+        request = MessageValue::Text(label.into()),
+        reason = MessageValue::Message(reason.message(write.handle().catalogs()))
+    ))
 }
 
 async fn withdrawn(

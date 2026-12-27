@@ -450,6 +450,7 @@
     "yourQuestion": "Your question"
   },
   "taskReview": {
+    "readOnly": "This space is read-only.",
     "checkOnlyLatest": "Checks can only be recorded on the latest saved result.",
     "newerResultSaved": "A newer result version was saved before this check.",
     "saveCheckFailed": "{brand} couldn’t save this check. Try again.",

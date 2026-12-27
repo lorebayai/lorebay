@@ -287,10 +287,12 @@ function approvalNote(t: Translate, provenance: KnowledgeProvenance) {
     capitalizeCustom: true,
   });
   const how =
-    args.channel === "none" ? undefined : t("web.knowledge.channel.note", args);
+    args.channel === "none"
+      ? undefined
+      : t("web.knowledgeServer.channel.note", args);
   const mark = provenance.mark || undefined;
   if (how && mark)
-    return t("web.knowledge.channel.noteWithMark", { how, mark });
+    return t("web.knowledgeServer.channel.noteWithMark", { how, mark });
   return how ?? mark;
 }
 
