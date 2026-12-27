@@ -215,6 +215,8 @@ export function WaitingList({
                 const request = item.request;
                 if (!request) return [];
                 const snapshot = receipt(item);
+                const knowledgeDecisions =
+                  outcomes[item.id]?.knowledgeDecisions;
                 return (
                   <QueueRow
                     key={item.id}
@@ -228,19 +230,27 @@ export function WaitingList({
                       takenBack === item.id ? (
                         t("web.catchUp.inbox.takenBack")
                       ) : (
-                        <DotValues
-                          leads
-                          values={[
-                            snapshot.words,
-                            ...(outcomes[item.id]?.knowledgeDecisions?.map(
-                              ({ words }) => words,
-                            ) ?? []),
-                            item.receipt?.channelCode === "web"
-                              ? t("web.catchUp.inbox.onTheWeb")
-                              : item.receipt?.channel &&
-                                lowerInitial(item.receipt.channel),
-                          ]}
-                        />
+                        <span
+                          className={
+                            knowledgeDecisions
+                              ? css.knowledgeReceipt
+                              : undefined
+                          }
+                        >
+                          <DotValues
+                            leads
+                            values={[
+                              snapshot.words,
+                              ...(knowledgeDecisions?.map(
+                                ({ words }) => words,
+                              ) ?? []),
+                              item.receipt?.channelCode === "web"
+                                ? t("web.catchUp.inbox.onTheWeb")
+                                : item.receipt?.channel &&
+                                  lowerInitial(item.receipt.channel),
+                            ]}
+                          />
+                        </span>
                       )
                     }
                     pressed={!phone && selected === item.id}
