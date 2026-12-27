@@ -528,7 +528,8 @@ pub fn knowledge_link_value(
         body["version"] = json!(requested);
         body["latest_version"] = json!(latest);
         if !kept {
-            body["notice"] = json!(knowledge_version_not_kept_notice(requested, latest));
+            notices.push(knowledge_version_not_kept_notice(requested, latest));
+            body["notice"] = json!(notices.join(" "));
             return Ok(body);
         }
         if entry.removed.is_none() && latest > requested {
