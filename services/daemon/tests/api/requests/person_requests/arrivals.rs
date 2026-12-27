@@ -1,3 +1,6 @@
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,6 +16,181 @@ use crate::helpers::{
 };
 use crate::requests::person_requests::actions::person_id;
 use crate::tasks::helpers::{abandon, create as create_task, space_member, tasks_path};
+
+#[tokio::test]
+async fn shared_channel_lists_only_waiting_notices() {
+    let (server, owner, agent) = fixture().await;
+    private_question(&server, &agent).await;
+    submit(&server, &owner, creation("Private guide")).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let mut args = json!({"space_id":server.space_id(),"limit":1});
+    let path = format!("{}/requests", namespace_space_path(server.space_id()));
+    for _ in 0..2 {
+        let mcp = call(&server, &shared, "list_requests", args.clone()).await;
+        let mut query = vec![("limit", "1")];
+        if let Some(cursor) = args["cursor"].as_str() {
+            query.push(("cursor", cursor));
+        }
+        let web = list_page(&server, &shared, &path, &query).await;
+        assert_eq!(mcp["items"], web["items"]);
+        assert_waiting_notice(&web["items"][0]);
+        args["cursor"] = web["next_cursor"].clone();
+        if let Some(cursor) = args["cursor"].as_str() {
+            let decoded = URL_SAFE_NO_PAD.decode(cursor).unwrap();
+            let position = str::from_utf8(&decoded).unwrap();
+            assert_eq!(position.lines().count(), 4);
+            assert_eq!(position.lines().last(), Some("i0"));
+        }
+    }
+    assert!(args["cursor"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_reads_only_waiting_notice() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let mut mcp = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    mcp.as_object_mut().unwrap().remove("arrived");
+    assert_waiting_notice(&mcp);
+    for path in [
+        format!("{}/{}", requests_path(), question["key"].as_str().unwrap()),
+        namespace_path(&format!("/requests/{}", question["id"].as_str().unwrap())),
+    ] {
+        let web = list_page(&server, &shared, &path, &[]).await;
+        assert_eq!(mcp, web);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ordinary_request_reads_stay_identical_after_shared_reads() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let path = format!("{}/{}", requests_path(), question["id"].as_str().unwrap());
+    let before = request_bytes(&server, &agent, &path).await;
+    let listed = request_bytes(&server, &agent, &requests_path()).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_eq!(before, request_bytes(&server, &agent, &path).await);
+    assert_eq!(
+        listed,
+        request_bytes(&server, &agent, &requests_path()).await
+    );
+    let read: Value = serde_json::from_str(&before).unwrap();
+    assert_eq!(read["words"]["question"], "Which lane?");
+    assert_eq!(read["key"], question["key"]);
+    assert_eq!(read["waits_on"]["name"], "alice");
+    let mcp = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_eq!(
+        mcp["say"],
+        "This Question asks alice; only alice's own words answer it."
+    );
+    server.stop().await;
+}
+
+async fn request_bytes(server: &Server, agent: &Value, path: &str) -> String {
+    request(server, agent, Method::GET, path, json!({}))
+        .await
+        .text()
+        .await
+        .unwrap()
+}
+
+fn assert_waiting_notice(value: &Value) {
+    assert_request_notice(value, "A request is waiting");
+}
+
+fn assert_request_notice(value: &Value, prefix: &str) {
+    let mut value = value.clone();
+    value.as_object_mut().unwrap().remove("arrived");
+    assert_eq!(value.as_object().unwrap().len(), 2, "{value}");
+    let address = value["address"].as_str().unwrap();
+    assert!(
+        Uuid::parse_str(address.rsplit('/').next().unwrap()).is_ok(),
+        "{value}"
+    );
+    let text = value.to_string();
+    for concealed in [
+        "R-",
+        "Which",
+        "lane",
+        "North",
+        "South",
+        "Delivery",
+        "route",
+        "alice",
+        "Arrival agent",
+        "Shared bot",
+        "Private guide",
+    ] {
+        assert!(!text.contains(concealed), "{concealed}: {text}");
+    }
+    assert_eq!(
+        value["say"],
+        format!("{prefix} · open in Lorebay: {address}")
+    );
+}
+
+#[tokio::test]
+async fn shared_channel_refuses_request_detail_filters() {
+    let (server, owner, agent) = fixture().await;
+    private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    for (field, value) in [
+        ("keyword", "Which"),
+        ("status", "pending"),
+        ("status", "resolved"),
+        ("status", "withdrawn"),
+        ("status", "stale"),
+    ] {
+        let mut args = json!({"space_id":server.space_id()});
+        args[field] = json!(value);
+        let error = call_error(&server, &shared, "list_requests", args).await;
+        assert_eq!(error["code"], "validation.failed");
+        let path = format!("{}?{field}={value}", requests_path());
+        let response = request(&server, &shared, Method::GET, &path, json!({})).await;
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+async fn private_question(server: &Server, agent: &Value) -> Value {
+    let to = person_id(server, agent, "alice").await;
+    call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":to,
+        "question":"Which lane?","options":[{"label":"North"},{"label":"South"}],
+        "why":"Delivery route","meanwhile":"Wait at depot","wait":false}),
+    )
+    .await
+}
 
 #[tokio::test]
 async fn list_arrivals_replays_approval_until_seen() {
@@ -87,20 +265,17 @@ async fn list_arrivals_refuses_other_agent_person_and_malformed_seen() {
     list_arrivals_mcp(&server, &agent, "sess-a", None).await;
     let q = ask_question(&server, &agent, "sess-a", None, "alice").await;
     answer_question(&server, &owner, &q).await;
-    assert_problem(
-        request(
-            &server,
-            &agent,
-            Method::GET,
-            &arrivals_path(&id, Some("sess-a"), Some("bad")),
-            Value::Null,
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
+    let shown = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let seen = shown["items"][0]["id"].as_str().unwrap();
+    let too_many = vec![seen; 101].join(",");
+    let refused = ["bad", "", too_many.as_str()].map(|told| format!("{seen}&told={told}"));
+    for seen in refused.iter().map(String::as_str).chain(["bad"]) {
+        let asked = (id.as_str(), Some("sess-a"), Some(seen));
+        let refusal = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+        assert_arrivals_refusal(&server, &agent, asked, refusal).await;
+    }
     let replay = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(replay, shown);
     assert_eq!(
         list_arrivals_web(
             &server,
@@ -235,6 +410,7 @@ async fn get_session_start_names_returned_and_declined_tasks_once() {
     assert!(text.contains("Returned work · Team · Returned"), "{text}");
     assert!(text.contains("Declined work · Team · Declined"), "{text}");
     assert_eq!(next["tasks"].as_array().unwrap().len(), 2, "{next}");
+    read_task(&server, &agent, "sess-b", &returned).await;
     let later = session_start(&server, &agent, "sess-c").await;
     assert_eq!(later["tasks"], json!([]));
     server.stop().await;
@@ -245,11 +421,10 @@ async fn get_session_start_names_cut_returned_tasks_at_next_start() {
     let (server, owner, agent) = fixture().await;
     for number in 0..10 {
         let title = format!("{number} {}", "long ".repeat(39));
-        let task = create_task(&server, &agent, "team", title.trim_end()).await;
-        finish_result(&server, &agent, &task).await;
-        return_result(&server, &owner, &task).await;
+        returned_task(&server, &owner, &agent, title.trim_end()).await;
     }
     let first = session_start(&server, &agent, "sess-b").await;
+    read_task(&server, &agent, "sess-b", &first["tasks"][0]).await;
     let next = session_start(&server, &agent, "sess-c").await;
     let named = |start: &Value| start["tasks"].as_array().unwrap().len();
     assert!(named(&first) < 10, "{first}");
@@ -264,6 +439,85 @@ async fn get_session_start_names_cut_returned_tasks_at_next_start() {
             .map(added)
             .sum::<usize>();
     assert!(shown < 2000, "{first}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_names_returned_task_again_until_told() {
+    let (server, owner, agent) = fixture().await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    for session in ["sess-b", "sess-c"] {
+        let start = session_start(&server, &agent, session).await;
+        assert_eq!(start["tasks"][0]["task_id"], task["task_id"], "{start}");
+        assert!(start["sent_back_arrivals"].is_null(), "{start}");
+    }
+    read_task(&server, &agent, "sess-b", &task).await;
+    let later = session_start(&server, &agent, "sess-d").await;
+    assert_eq!(later["tasks"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_names_no_task_when_overlapping_starts_are_told() {
+    let (server, owner, agent) = fixture().await;
+    let first = returned_task(&server, &owner, &agent, "First work").await;
+    session_start(&server, &agent, "sess-b").await;
+    returned_task(&server, &owner, &agent, "Second work").await;
+    let both = session_start(&server, &agent, "sess-c").await;
+    assert_eq!(both["tasks"].as_array().unwrap().len(), 2, "{both}");
+    read_task(&server, &agent, "sess-b", &first).await;
+    read_task(&server, &agent, "sess-c", &first).await;
+    let later = session_start(&server, &agent, "sess-d").await;
+    assert_eq!(later["tasks"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn web_session_start_names_returned_task_until_plugin_says_told() {
+    let (server, owner, agent) = fixture().await;
+    let id = named_agent_id(&server, &agent).await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    let first = web_session_start(&server, &agent, &id, "web-a").await;
+    read_task(&server, &agent, "web-a", &task).await;
+    let next = web_session_start(&server, &agent, &id, "web-b").await;
+    assert_eq!(next["tasks"][0]["task_id"], task["task_id"], "{next}");
+    assert_eq!(next["sent_back_arrivals"], first["sent_back_arrivals"]);
+    let told = next["sent_back_arrivals"][0].as_str().unwrap();
+    let path = arrivals_path(&id, Some("web-b"), None) + &format!("&told={told}");
+    let answer = request(&server, &agent, Method::GET, &path, Value::Null).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let later = web_session_start(&server, &agent, &id, "web-c").await;
+    assert_eq!(later["tasks"], json!([]), "{later}");
+    assert!(later["sent_back_arrivals"].is_null(), "{later}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_ignores_told_id_of_another_agent() {
+    let (server, owner, agent) = fixture().await;
+    let other = authorize_for(&server, &owner, "Other agent").await;
+    let id = named_agent_id(&server, &agent).await;
+    let other_id = named_agent_id(&server, &other).await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    let first = web_session_start(&server, &agent, &id, "web-a").await;
+    let told = first["sent_back_arrivals"][0].as_str().unwrap();
+    let path = arrivals_path(&other_id, Some("web-a"), None) + &format!("&told={told}");
+    let answer = request(&server, &other, Method::GET, &path, Value::Null).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let next = web_session_start(&server, &agent, &id, "web-b").await;
+    assert_eq!(next["tasks"][0]["task_id"], task["task_id"], "{next}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_shows_claimed_return_as_working() {
+    let (server, owner, agent) = fixture().await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    let claim = json!({"task_id":task["task_id"],"session_id":"sess-a"});
+    call(&server, &agent, "claim_task", claim).await;
+    let next = session_start(&server, &agent, "sess-b").await;
+    let text = next["text"].as_str().unwrap();
+    assert!(text.contains("Returned work · Team · Working"), "{text}");
     server.stop().await;
 }
 
@@ -1091,6 +1345,26 @@ async fn decline_result(server: &Server, owner: &Value, task: &Value, duplicate:
     .await;
 }
 
+async fn returned_task(server: &Server, owner: &Value, agent: &Value, title: &str) -> Value {
+    let task = create_task(server, agent, "team", title).await;
+    finish_result(server, agent, &task).await;
+    return_result(server, owner, &task).await;
+    task
+}
+
+/// An MCP call that isn't a start, so its answer shows that the Session's start arrived.
+async fn read_task(server: &Server, agent: &Value, session: &str, task: &Value) {
+    let args = json!({"task_id":task["task_id"],"session_id":session});
+    call(server, agent, "get_task", args).await;
+}
+
+async fn web_session_start(server: &Server, agent: &Value, id: &str, session: &str) -> Value {
+    let path = namespace_path(&format!("/agents/{id}/session-start?session_id={session}"));
+    let response = request(server, agent, Method::GET, &path, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
 async fn session_start(server: &Server, agent: &Value, session: &str) -> Value {
     call(
         server,
@@ -1161,7 +1435,7 @@ async fn add_space_member_as(
     .await;
 }
 
-pub(super) async fn connect_shared_agent(server: &Server, owner: &Value) -> Value {
+pub(crate) async fn connect_shared_agent(server: &Server, owner: &Value) -> Value {
     let client = server
         .register_client_with(json!({
             "client_name": "Shared bot",
@@ -1291,4 +1565,418 @@ async fn approve_join(server: &Server, agent: &str, space: &str) {
         .await
         .unwrap();
     body(response, StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn shared_channel_closed_read_keeps_answer_hidden_without_waiting() {
+    let (server, owner, _) = fixture().await;
+    let client = server.register_client("Consent bot").await;
+    let shared = authorize_for_client_with(&server, &client, &owner, REDIRECT_URI, Some(true))
+        .await
+        .tokens;
+    let question = private_question(&server, &shared).await;
+    answer_question(&server, &owner, &question).await;
+    let id = question["id"].as_str().unwrap();
+    let path = format!("{}/{id}", requests_path());
+    for route in [path.clone(), namespace_path(&format!("/requests/{id}"))] {
+        let notice = list_page(&server, &shared, &route, &[]).await;
+        let read = list_page(&server, &owner, &path, &[]).await;
+        assert!(read["receipts"].is_object(), "{read}");
+        assert!(read["receipts"]["picked_up_at"].is_null(), "{read}");
+        assert_request_notice(&notice, "A request has ended");
+    }
+    assert_request_notice(
+        &call(&server, &shared, "get_request", json!({"request_id":id})).await,
+        "A request has ended",
+    );
+    let read = list_page(&server, &owner, &path, &[]).await;
+    assert!(read["receipts"]["picked_up_at"].is_null(), "{read}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_list_contains_only_pending_requests() {
+    let (server, owner, agent) = fixture().await;
+    let closed = private_question(&server, &agent).await;
+    answer_question(&server, &owner, &closed).await;
+    let withdrawn = private_question(&server, &agent).await;
+    call(
+        &server,
+        &agent,
+        "withdraw_request",
+        json!({"request_id":withdrawn["id"]}),
+    )
+    .await;
+    let waiting = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let page = call(
+        &server,
+        &shared,
+        "list_requests",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1, "{page}");
+    assert_waiting_notice(&page["items"][0]);
+    assert!(
+        page["items"][0]["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(waiting["id"].as_str().unwrap())
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_task_reads_and_lists_show_only_waiting_notice() {
+    let (server, owner, agent) = fixture().await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    let question = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"task_id":task["task_id"],"question":"Which lane?","wait":true}),
+    )
+    .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{id}", tasks_path());
+    let before = request_bytes(&server, &agent, &path).await;
+    let mcp = call(&server, &shared, "get_task", json!({"task_id":id})).await;
+    let web = list_page(&server, &shared, &path, &[]).await;
+    assert_eq!(mcp["waiting_requests"], web["waiting_requests"]);
+    assert_waiting_notice(&web["waiting_requests"][0]);
+    for path in [tasks_path(), namespace_path("/tasks")] {
+        let listed = list_page(&server, &shared, &path, &[]).await;
+        assert_waiting_notice(&listed["items"][0]["waiting_request"]);
+    }
+    let listed = call(
+        &server,
+        &shared,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_waiting_notice(&listed["items"][0]["waiting_request"]);
+    assert_eq!(before, request_bytes(&server, &agent, &path).await);
+    assert_eq!(
+        list_page(
+            &server,
+            &owner,
+            &format!("{}/{}", requests_path(), question["id"].as_str().unwrap()),
+            &[]
+        )
+        .await["status"],
+        "pending"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_done_task_conceals_review_request() {
+    let (server, owner, agent) = fixture().await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    finish_result(&server, &agent, &task).await;
+    let reviewed = post_json(
+        &server,
+        &agent,
+        &task_path(&task, "review"),
+        json!({"reviewer":"bob"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(reviewed["request"]["key"].is_string(), "{reviewed}");
+    let shared = connect_shared_agent(&server, &owner).await;
+    let id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{id}", tasks_path());
+    let web = list_page(&server, &shared, &path, &[]).await;
+    assert_eq!(web["state"], "done");
+    assert_waiting_notice(&web["review_request"]);
+    let mcp = call(&server, &shared, "get_task", json!({"task_id":id})).await;
+    assert_eq!(mcp["review_request"], web["review_request"]);
+    let listed = list_page(&server, &shared, &tasks_path(), &[("state", "done")]).await;
+    assert_waiting_notice(&listed["items"][0]["review_request"]);
+    let listed = call(
+        &server,
+        &shared,
+        "list_tasks",
+        json!({"space_id":server.space_id(),"state":"done"}),
+    )
+    .await;
+    assert_waiting_notice(&listed["items"][0]["review_request"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_pending_task_offer_shows_only_waiting_notice() {
+    let (server, owner, agent) = fixture().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    let to = person_id(&server, &owner, "bob").await;
+    call(
+        &server,
+        &agent,
+        "offer_task",
+        json!({"task_id":task["task_id"],"to":to,"note":"Which lane?"}),
+    )
+    .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let mcp = call(
+        &server,
+        &shared,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_waiting_notice(&mcp["offer"]);
+    let web = list_page(
+        &server,
+        &shared,
+        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(web["offer"], mcp["offer"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_search_returns_no_requests() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    for q in [question["key"].as_str().unwrap(), "team#R-1", "Which lane?"] {
+        let found = list_page(&server, &shared, &namespace_path("/search"), &[("q", q)]).await;
+        assert_eq!(found["groups"], json!([]), "{found}");
+    }
+    let found = list_page(
+        &server,
+        &agent,
+        &namespace_path("/search"),
+        &[("q", question["key"].as_str().unwrap())],
+    )
+    .await;
+    assert_eq!(found["groups"][0]["items"][0]["id"], question["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_decision_refusals_name_no_request_or_person() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    for (tool, tail, input) in [
+        (
+            "answer_request",
+            "answer",
+            json!({"text":"North","quote":"North"}),
+        ),
+        ("decline_request", "decline", json!({"quote":"No"})),
+        ("approve_request", "approve", json!({"quote":"Yes"})),
+    ] {
+        let mut args = input.clone();
+        args["request_id"] = question["id"].clone();
+        if tool != "approve_request" {
+            let error = call_error(&server, &shared, tool, args).await;
+            assert_eq!(error["code"], "request.relay_not_allowed");
+            assert_shared_decision_link(&server, &error, question["id"].as_str().unwrap());
+        }
+        let path = format!(
+            "{}/{}/{}",
+            requests_path(),
+            question["id"].as_str().unwrap(),
+            tail
+        );
+        let error = assert_problem(
+            request(&server, &shared, Method::POST, &path, input).await,
+            StatusCode::FORBIDDEN,
+            "request.relay_not_allowed",
+        )
+        .await;
+        assert_shared_decision_link(&server, &error, question["id"].as_str().unwrap());
+    }
+    let read = list_page(
+        &server,
+        &owner,
+        &format!("{}/{}", requests_path(), question["id"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(read["status"], "pending");
+    assert!(read["resolution"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_declined_request_does_not_say_waiting() {
+    let (server, owner, agent) = fixture().await;
+    let to = person_id(&server, &owner, "alice").await;
+    let question = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(),"to":to,"action":"Choose lane"}),
+    )
+    .await;
+    let path = format!("{}/{}", requests_path(), question["id"].as_str().unwrap());
+    post_json(
+        &server,
+        &owner,
+        &format!("{path}/decline"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let read = list_page(&server, &shared, &path, &[]).await;
+    assert_request_notice(&read, "A request has ended");
+    let read = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_request_notice(&read, "A request has ended");
+    let listed = list_page(&server, &shared, &requests_path(), &[]).await;
+    assert_eq!(listed["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_expired_pick_does_not_say_waiting() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let path = format!("{}/{}", requests_path(), question["id"].as_str().unwrap());
+    body(
+        server
+            .browser_post(
+                "alice",
+                &format!("{path}/answer"),
+                &json!({"option":question["words"]["options"][0]["id"],"hold":true}),
+            )
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    server
+        .lapse_through(
+            "space_request_hold",
+            "deadline_at",
+            (Utc::now() + TimeDelta::days(1)).fixed_offset(),
+        )
+        .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let read = list_page(&server, &owner, &path, &[]).await;
+    assert_eq!(read["status"], "resolved");
+    let read = list_page(&server, &shared, &path, &[]).await;
+    assert_request_notice(&read, "A request has ended");
+    let read = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_request_notice(&read, "A request has ended");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_task_answer_removes_waiting_notices() {
+    let (server, owner, agent) = fixture().await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    let question = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"task_id":task["task_id"],"question":"Which lane?","wait":true}),
+    )
+    .await;
+    answer_question(&server, &owner, &question).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let read = call(
+        &server,
+        &shared,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_eq!(read["waiting_requests"], json!([]));
+    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+    assert_eq!(
+        list_page(&server, &shared, &path, &[]).await["waiting_requests"],
+        json!([])
+    );
+    for path in [tasks_path(), namespace_path("/tasks")] {
+        let listed = list_page(&server, &shared, &path, &[]).await;
+        assert!(listed["items"][0]["waiting_request"].is_null(), "{listed}");
+    }
+    let listed = call(
+        &server,
+        &shared,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert!(listed["items"][0]["waiting_request"].is_null(), "{listed}");
+    let request = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_request_notice(&request, "A request has ended");
+    server.stop().await;
+}
+
+pub(crate) fn assert_shared_decision_link(server: &Server, error: &Value, request: &str) {
+    let address = format!(
+        "{}/team/team/requests/{request}",
+        server.public_url.trim_end_matches('/')
+    );
+    assert_eq!(
+        error["detail"],
+        format!("Decide in Lorebay; this sign-in cannot relay. Open in Lorebay: {address}")
+    );
+}
+
+#[tokio::test]
+async fn shared_channel_not_me_refusal_links_request() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let responder = authorize_for(&server, &owner, "Responder").await;
+    call(
+        &server,
+        &responder,
+        "answer_request",
+        json!({"request_id":question["id"],"text":"North","quote":"North"}),
+    )
+    .await;
+    let id = question["id"].as_str().unwrap();
+    let path = format!("{}/{id}", requests_path());
+    let current = list_page(&server, &owner, &path, &[]).await;
+    let input = json!({"decision":current["resolution"]["not_me"]["decision"],"quote":"Not mine"});
+    let shared = connect_shared_agent(&server, &owner).await;
+    let error = assert_problem(
+        request(
+            &server,
+            &shared,
+            Method::POST,
+            &format!("{path}/not-me"),
+            input,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "request.relay_not_allowed",
+    )
+    .await;
+    assert_shared_decision_link(&server, &error, id);
+    assert_eq!(
+        list_page(&server, &owner, &path, &[]).await["status"],
+        "resolved"
+    );
+    server.stop().await;
 }

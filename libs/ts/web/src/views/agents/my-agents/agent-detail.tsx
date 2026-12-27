@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   AgentFace,
   AgentStatus,
@@ -13,6 +14,8 @@ import {
   type PluginTool,
 } from "../join-prompt/join-view";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { InfoTip } from "@lorebay/ui/info-tip";
@@ -47,6 +50,7 @@ import { filled } from "../../../slots";
 import layout from "../agent-view/agent-view.module.css";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
+import { useBlockedTaskLabel } from "./agent-status-task";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
 
@@ -54,32 +58,34 @@ export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
   "Waiting on another person": "waiting",
   Working: "working",
+  Failed: "failed",
 };
 
-function personalContextLabel(value: boolean | undefined) {
-  if (value === true) return "Receives Personal context";
-  if (value === false) return "No Personal context";
+function personalContextLabel(t: Translate, value: boolean | undefined) {
+  if (value === true) return t("web.agents.myAgents.receivesPersonalContext");
+  if (value === false) return t("web.agents.myAgents.noPersonalContext");
   return undefined;
 }
 
-const reconnectLine =
-  "If where the tool posts changes, disconnect it and connect it again.";
-
-function signInDetail(detail: string, value: boolean | undefined) {
-  const label = personalContextLabel(value);
+function signInDetail(
+  t: Translate,
+  detail: string,
+  value: boolean | undefined,
+) {
+  const label = personalContextLabel(t, value);
   if (!label) return detail;
   return (
     <>
       {detail} · <span className={styles.signInLabel}>{label}</span>
       <br />
-      {reconnectLine}
+      {t("web.agents.myAgents.reconnectLine")}
     </>
   );
 }
 
-function reconnectNote(value: boolean | undefined) {
-  return personalContextLabel(value) ? (
-    <small>{reconnectLine}</small>
+function reconnectNote(t: Translate, value: boolean | undefined) {
+  return personalContextLabel(t, value) ? (
+    <small>{t("web.agents.myAgents.reconnectLine")}</small>
   ) : undefined;
 }
 
@@ -138,13 +144,16 @@ function AgentWrites({
   activity: NonNullable<AgentRecord["activity"]>;
   expanded?: boolean;
 }) {
+  const t = useTranslations();
   return (
     <BarSeries
-      name="Shared writes today by hour"
+      name={t("web.agents.myAgents.sharedWritesTodayByHour")}
       points={activity.points}
       max={activity.max}
       height={expanded ? 56 : 20}
-      unit={(value) => `${String(value)} shared writes`}
+      unit={(value) =>
+        t("web.agents.myAgents.sharedWritesUnit", { count: value })
+      }
       values="none"
       latestLabel=""
       ticks={expanded ? "all" : "ends"}
@@ -279,18 +288,21 @@ function AgentMembership({
 }
 
 function strengthLabel(
+  t: Translate,
   strength: string | undefined,
   verified: boolean | undefined,
 ): string {
   switch (strength) {
     case "verified":
-      return "Verified";
+      return t("web.agents.myAgents.strengthVerified");
     case "self_described":
-      return "Self-described, not verified";
+      return t("web.agents.myAgents.strengthSelfDescribed");
     case "declared":
-      return "Declared by the tool, not verified";
+      return t("web.agents.myAgents.strengthDeclared");
     default:
-      return verified ? "Verified" : "Declared by the tool, not verified";
+      return verified
+        ? t("web.agents.myAgents.strengthVerified")
+        : t("web.agents.myAgents.strengthDeclared");
   }
 }
 
@@ -357,8 +369,10 @@ function AgentRecordCards({
   navigation: RouteNavigation;
   agentViewLines?: ReactNode;
 }) {
+  const t = useTranslations();
   const base = useContext(FrameWebBase);
   const { identity, waiting } = record;
+  const blocked = useBlockedTaskLabel(identity.blockingTask, navigation);
   const request = identity.request;
   const inline = request && inlineAgentRequest(request);
   const prompt = record.followUpPrompt;
@@ -393,7 +407,8 @@ function AgentRecordCards({
         {record.waitingEntries && record.waitingEntries.length > 0 && (
           <Card className={layout.waiting}>
             <CardTitle>
-              Waiting <small>{record.waitingEntries.length}</small>
+              {t("web.agents.myAgents.waiting")}{" "}
+              <small>{record.waitingEntries.length}</small>
             </CardTitle>
             <ul className={styles.waitingList}>
               {record.waitingEntries.map((entry) => (
@@ -415,7 +430,7 @@ function AgentRecordCards({
                         }
                       }}
                     >
-                      Open link
+                      {t("web.agents.myAgents.openLink")}
                     </Link>
                   )}
                 </li>
@@ -433,14 +448,23 @@ function AgentRecordCards({
                 tone={identity.tone}
                 nested
               />{" "}
-              asks, <bdi>{request.age} ago</bdi>
+              {t.rich("web.agents.myAgents.asksAgeAgo", {
+                age: request.age,
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </p>
             <CardTitle level={3} variant="record">
               {request.question}
             </CardTitle>
             <p>
               {request.meanwhile &&
-                `Meanwhile, ${identity.name} is ${request.meanwhile.charAt(0).toLowerCase() + request.meanwhile.slice(1)}`}
+                t.rich("web.agents.myAgents.meanwhileLine", {
+                  name: identity.name,
+                  activity:
+                    request.meanwhile.charAt(0).toLowerCase() +
+                    request.meanwhile.slice(1),
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
             </p>
             {inline && (!phone || waiting.onUndo) && waiting.decide && (
               <InlineDecision
@@ -459,7 +483,11 @@ function AgentRecordCards({
               (waiting.outcome ? (
                 <p role="status">
                   {waiting.outcome.message ??
-                    `${waiting.outcome.verb} ${waiting.outcome.answer}`}
+                    t("web.agents.myAgents.outcomeSpace", {
+                      verb: waiting.outcome.verb.replaceAll(" ", "_"),
+                      fallback: waiting.outcome.verb,
+                      answer: waiting.outcome.answer,
+                    })}
                 </p>
               ) : (
                 <AgentFocusedRequest
@@ -472,7 +500,7 @@ function AgentRecordCards({
         )}
         {!record.disconnected && (
           <Card className={layout.work}>
-            <CardTitle>Work</CardTitle>
+            <CardTitle>{t("web.agents.myAgents.work")}</CardTitle>
             <div className={layout.spread}>
               <AgentWorkLink
                 task={identity.task}
@@ -481,7 +509,7 @@ function AgentRecordCards({
               />
               <span className={layout.line}>
                 <AgentStatus
-                  label={record.workWord}
+                  label={blocked ?? record.workWord}
                   tone={statusTones[identity.status]}
                 />{" "}
                 <bdi>{record.workAge}</bdi>
@@ -493,7 +521,7 @@ function AgentRecordCards({
                 <AgentPromptCopy
                   variant="ghost"
                   text={prompt}
-                  label="Copy a follow-up prompt"
+                  label={t("web.agents.myAgents.copyFollowUpPrompt")}
                 />
                 {record.workPromptLink && workPromptHref && (
                   <Button
@@ -520,7 +548,8 @@ function AgentRecordCards({
         {!record.disconnected && (
           <>
             <CardTitle>
-              Spaces <small>{record.spaceCount}</small>
+              {t("web.agents.myAgents.spaces")}{" "}
+              <small>{record.spaceCount}</small>
             </CardTitle>
             {record.spaces.length > 0 ? (
               record.spaces.map((space) => {
@@ -547,20 +576,24 @@ function AgentRecordCards({
                                   <IconButton
                                     icon={Ellipsis}
                                     size={phone ? "touch" : "md"}
-                                    label={`Actions for ${space.name}`}
+                                    label={t("web.agents.myAgents.actionsFor", {
+                                      name: `\u2068${space.name}\u2069`,
+                                    })}
                                   />
                                 }
                               />
                               <MenuContent align="end">
                                 <MenuItem onSelect={space.onRemove}>
-                                  Remove from this space…
+                                  {t("web.agents.myAgents.removeFromSpace")}
                                 </MenuItem>
                               </MenuContent>
                             </Menu>
                           )}
                           {href && (
                             <IconButton
-                              label={`Open ${space.name}`}
+                              label={t("web.agents.myAgents.openSpace", {
+                                name: `\u2068${space.name}\u2069`,
+                              })}
                               icon={ChevronRight}
                               size={phone ? "touch" : "md"}
                               render={<a href={href} />}
@@ -580,13 +613,13 @@ function AgentRecordCards({
                 );
               })
             ) : !record.privateSpacesCount ? (
-              <p>No spaces connected</p>
+              <p>{t("web.agents.myAgents.noSpacesConnected")}</p>
             ) : null}
             {record.privateSpacesCount ? (
               <p className={styles.note}>
-                {record.privateSpacesCount === 1
-                  ? "1 private space"
-                  : `${String(record.privateSpacesCount)} private spaces`}
+                {t("web.agents.myAgents.privateSpaces", {
+                  count: record.privateSpacesCount,
+                })}
               </p>
             ) : null}
             {record.onAddSpace && (
@@ -596,11 +629,12 @@ function AgentRecordCards({
                 leadingIcon={Copy}
                 onClick={record.onAddSpace}
               >
-                Copy a space’s prompt
+                {t("web.agents.myAgents.copySpacePrompt")}
               </Button>
             )}
             <CardTitle>
-              Sign-ins <small>{record.signInCount}</small>
+              {t("web.agents.myAgents.signIns")}{" "}
+              <small>{record.signInCount}</small>
             </CardTitle>
             {record.signIns.length ? (
               record.signIns.map((tool) => (
@@ -611,7 +645,7 @@ function AgentRecordCards({
                   summary={tool.summary}
                   detail={
                     <>
-                      {signInDetail(tool.detail, tool.personalContext)}
+                      {signInDetail(t, tool.detail, tool.personalContext)}
                       {tool.pluginRequest && (
                         <span className={styles.signInPlugin}>
                           <PluginHint
@@ -627,12 +661,21 @@ function AgentRecordCards({
                     tool.unverified ? (
                       <span className={styles.signInTag}>
                         <InfoTip
-                          label="unverified"
-                          triggerLabel={`About unverified mark for ${tool.name}`}
+                          label={t("web.agents.myAgents.unverified")}
+                          triggerLabel={t(
+                            "web.agents.myAgents.aboutUnverifiedFor",
+                            { name: `\u2068${tool.name}\u2069` },
+                          )}
                           description={
                             tool.strength === "self_described"
-                              ? "Self-described by the tool, not verified. Lorebay shows the name the tool sends."
-                              : "Declared by the tool, not verified. Lorebay shows the name and version the tool sends."
+                              ? t(
+                                  "web.agents.myAgents.unverifiedSelfDescribedDetail",
+                                  { brand: t("brand") },
+                                )
+                              : t(
+                                  "web.agents.myAgents.unverifiedDeclaredDetail",
+                                  { brand: t("brand") },
+                                )
                           }
                           presentation={phone ? "sheet" : "popover"}
                         />
@@ -644,12 +687,17 @@ function AgentRecordCards({
                       <span className={styles.signInTag}>
                         <InfoTip
                           label={tool.shared.label}
-                          triggerLabel={`About shared sign-in for ${tool.name}`}
+                          triggerLabel={t(
+                            "web.agents.myAgents.aboutSharedSignInFor",
+                            { name: `\u2068${tool.name}\u2069` },
+                          )}
                           description={tool.shared.description}
                           action={
                             tool.shared.onDisconnect
                               ? {
-                                  label: "Disconnect this tool…",
+                                  label: t(
+                                    "web.agents.myAgents.disconnectThisTool",
+                                  ),
                                   onClick: tool.shared.onDisconnect,
                                 }
                               : undefined
@@ -672,7 +720,10 @@ function AgentRecordCards({
                         </Button>
                       ) : (
                         <IconButton
-                          label={`Open ${tool.name} sign-in, ${tool.detail}`}
+                          label={t("web.agents.myAgents.openSignInLabel", {
+                            name: `\u2068${tool.name}\u2069`,
+                            detail: tool.detail,
+                          })}
                           icon={ChevronRight}
                           size={phone ? "touch" : "md"}
                           onClick={tool.onOpen}
@@ -683,11 +734,13 @@ function AgentRecordCards({
                 />
               ))
             ) : (
-              <p>No sign-ins connected</p>
+              <p>{t("web.agents.myAgents.noSignInsConnected")}</p>
             )}
             {record.signInHistory?.length ? (
               <details className={styles.fold}>
-                <summary>Disconnected sign-ins</summary>
+                <summary>
+                  {t("web.agents.myAgents.disconnectedSignIns")}
+                </summary>
                 {record.signInHistory.map(({ id, name, detail }) => (
                   <p key={id}>
                     {name} · {detail}
@@ -697,26 +750,34 @@ function AgentRecordCards({
             ) : null}
             {record.unattended && (
               <details className={styles.fold}>
-                <summary>Advanced</summary>
+                <summary>{t("web.agents.myAgents.advanced")}</summary>
                 <Button
                   variant="ghost"
                   size="page-action"
                   onClick={record.unattended}
                 >
-                  Add an unattended run
+                  {t("web.agents.myAgents.addUnattendedRun")}
                 </Button>
               </details>
             )}
           </>
         )}
-        <CardTitle>About {identity.name}</CardTitle>
+        <CardTitle>
+          {t.rich("web.agents.myAgents.aboutName", {
+            name: identity.name,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </CardTitle>
         <FactList
           variant="detail"
           phone={phone}
           facts={[
-            { label: "Joined", value: identity.usage?.joined ?? "—" },
             {
-              label: "Vendor",
+              label: t("web.agents.myAgents.joined"),
+              value: identity.usage?.joined ?? "—",
+            },
+            {
+              label: t("web.agents.myAgents.vendor"),
               value: (
                 <span className={layout.line}>
                   <HarnessLogo
@@ -730,15 +791,18 @@ function AgentRecordCards({
               detail: record.disconnected
                 ? identity.usage?.verified
                   ? undefined
-                  : "unverified"
+                  : t("web.agents.myAgents.unverified")
                 : strengthLabel(
+                    t,
                     record.vendorStrength,
                     identity.usage?.verified,
                   ),
               figure: record.onVendor && !record.disconnected && (
                 <IconButton
                   icon={ChevronRight}
-                  label={`About ${identity.vendor}`}
+                  label={t("web.agents.myAgents.aboutVendor", {
+                    vendor: `\u2068${identity.vendor}\u2069`,
+                  })}
                   size={phone ? "touch" : "md"}
                   onClick={record.onVendor}
                 />
@@ -747,7 +811,7 @@ function AgentRecordCards({
             ...(record.sponsor
               ? [
                   {
-                    label: "Sponsor",
+                    label: t("web.agents.myAgents.sponsor"),
                     value: (
                       <span className={layout.line}>
                         <Avatar size="sm" aria-hidden="true">
@@ -768,7 +832,7 @@ function AgentRecordCards({
         <div className={layout.usage}>
           {showToday && (
             <Card className={layout.card}>
-              <CardTitle>Today</CardTitle>
+              <CardTitle>{t("web.agents.myAgents.today")}</CardTitle>
               {record.writes && <p>{record.writes}</p>}
               {identity.activity?.points.some(({ value }) => value > 0) && (
                 <AgentWrites activity={identity.activity} expanded />
@@ -777,11 +841,15 @@ function AgentRecordCards({
                 variant="detail"
                 facts={[
                   {
-                    label: "Spend today",
-                    value: identity.spendToday ?? "Nothing reported yet",
+                    label: t("web.agents.myAgents.spendToday"),
+                    value:
+                      identity.spendToday ??
+                      t("web.agents.myAgents.nothingReportedYet"),
                     detail: identity.spendNote
-                      ? `Reported ${identity.spendNote}`
-                      : "Reported",
+                      ? t("web.agents.myAgents.reportedAt", {
+                          note: identity.spendNote,
+                        })
+                      : t("web.agents.myAgents.reported"),
                   },
                 ]}
               />
@@ -793,7 +861,10 @@ function AgentRecordCards({
                   onClick={record.onStop}
                   trailingIcon={ChevronRight}
                 >
-                  How to stop {identity.name}
+                  {t.rich("web.agents.myAgents.howToStop", {
+                    name: identity.name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
                 </Button>
               )}
             </Card>
@@ -809,14 +880,17 @@ function AgentRecordCards({
                   onClick={record.onStop}
                   trailingIcon={ChevronRight}
                 >
-                  How to stop {identity.name}
+                  {t.rich("web.agents.myAgents.howToStop", {
+                    name: identity.name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
                 </Button>
               )}
             </div>
           )}
           {showTrackRecord && identity.trackRecord && (
             <Card className={layout.card}>
-              <CardTitle>Track record</CardTitle>
+              <CardTitle>{t("web.agents.myAgents.trackRecord")}</CardTitle>
               <TrackRecord {...identity.trackRecord} />
             </Card>
           )}
@@ -855,6 +929,8 @@ function AgentRecordFacts({
   navigation,
   agentViewLines,
 }: AgentRecordFactsProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const base = useContext(FrameWebBase);
   const {
     name,
@@ -874,16 +950,18 @@ function AgentRecordFacts({
   if (usage) {
     facts.push(
       {
-        label: "Verified",
-        value: usage.verified ? "Yes" : "No · Declared by the tool",
+        label: t("web.agents.myAgents.verified"),
+        value: usage.verified
+          ? t("web.agents.myAgents.verifiedYes")
+          : t("web.agents.myAgents.verifiedNoDeclared"),
       },
-      { label: "Joined", value: usage.joined },
+      { label: t("web.agents.myAgents.joined"), value: usage.joined },
     );
   }
 
   if (task || !readOnly) {
     facts.push({
-      label: "Working on",
+      label: t("web.agents.myAgents.workingOn"),
       value: (
         <AgentWorkLink
           task={task}
@@ -896,17 +974,23 @@ function AgentRecordFacts({
   }
   if (readOnly)
     facts.push({
-      label: "Last read",
-      value: record.line || "Nothing read yet",
+      label: t("web.agents.myAgents.lastReadLabel"),
+      value: record.line || t("web.agents.myAgents.nothingReadYet"),
     });
-  if (record.outcome) facts.push({ label: "Reason", value: record.outcome });
+  if (record.outcome)
+    facts.push({
+      label: t("web.agents.myAgents.reason"),
+      value: record.outcome,
+    });
   if (followUp) {
     facts.push({
-      label: "Next step",
+      label: t("web.agents.myAgents.nextStep"),
       value: (
         <AgentPromptCopy
           text={followUp}
-          label={`Copy a prompt for ${name}`}
+          label={t("web.agents.myAgents.copyPromptFor", {
+            name: `\u2068${name}\u2069`,
+          })}
           size={size}
           variant="ghost"
           disabled={offline}
@@ -919,7 +1003,7 @@ function AgentRecordFacts({
       const first = activity.points[0]?.label;
       const last = activity.points.at(-1)?.label;
       facts.push({
-        label: "Shared writes today",
+        label: t("web.agents.myAgents.sharedWritesToday"),
         value: activity.points.some(({ value }) => value > 0) ? (
           <span className={styles.writes}>
             <AgentWrites activity={activity} />
@@ -927,7 +1011,10 @@ function AgentRecordFacts({
         ) : (
           <span
             className={styles.writesEmpty}
-            aria-label={`No shared writes between ${first ?? ""} and ${last ?? ""}`}
+            aria-label={t("web.agents.myAgents.noWritesBetween", {
+              first: first ?? "",
+              last: last ?? "",
+            })}
           >
             <span>{first}</span>
             <span>{last}</span>
@@ -937,14 +1024,19 @@ function AgentRecordFacts({
     }
   }
   facts.push({
-    label: "Spend today",
-    value: record.spendToday ?? "Nothing reported yet",
-    detail: record.spendNote ? `Reported ${record.spendNote}` : "Reported",
+    label: t("web.agents.myAgents.spendToday"),
+    value: record.spendToday ?? t("web.agents.myAgents.nothingReportedYet"),
+    detail: record.spendNote
+      ? t("web.agents.myAgents.reportedAt", { note: record.spendNote })
+      : t("web.agents.myAgents.reported"),
   });
   facts.push(
     ...(spaces.length
       ? spaces.map((space, index) => ({
-          label: index === 0 ? "Spaces" : `Space ${String(index + 1)}`,
+          label:
+            index === 0
+              ? t("web.agents.myAgents.spaces")
+              : t("web.agents.myAgents.spaceNumber", { number: index + 1 }),
           value: (
             <AgentMembership
               name={space.name}
@@ -962,14 +1054,16 @@ function AgentRecordFacts({
                         <IconButton
                           icon={Ellipsis}
                           size={phone ? "touch" : "sm"}
-                          label={`Actions for ${space.name}`}
+                          label={t("web.agents.myAgents.actionsFor", {
+                            name: `\u2068${space.name}\u2069`,
+                          })}
                           disabled={offline}
                         />
                       }
                     />
                     <MenuContent align="end">
                       <MenuItem onSelect={actions.spaceRemovals[space.id]}>
-                        Remove from this space…
+                        {t("web.agents.myAgents.removeFromSpace")}
                       </MenuItem>
                     </MenuContent>
                   </Menu>
@@ -978,17 +1072,22 @@ function AgentRecordFacts({
             />
           ),
         }))
-      : [{ label: "Spaces", value: "No space yet" }]),
+      : [
+          {
+            label: t("web.agents.myAgents.spaces"),
+            value: t("web.agents.myAgents.noSpaceYet"),
+          },
+        ]),
   );
   if (signsIn.length) {
     facts.push(
       ...signsIn.map((item, index) => ({
         label:
           index === 0
-            ? "Tools"
+            ? t("web.agents.myAgents.tools")
             : index === 1
-              ? "Sign-in"
-              : `Sign-in ${String(index + 1)}`,
+              ? t("web.agents.myAgents.signIn")
+              : t("web.agents.myAgents.signInNumber", { number: index + 1 }),
         value: (
           <AgentSignInRecord
             fact
@@ -996,23 +1095,36 @@ function AgentRecordFacts({
             harness={record.harness}
             summary={
               <>
-                <small> · used {item.used}</small>
-                {personalContextLabel(item.personalContext) && (
+                <small>
+                  {t("web.agents.myAgents.usedLabel", { used: item.used })}
+                </small>
+                {personalContextLabel(t, item.personalContext) && (
                   <small>
                     {" · "}
                     <span className={styles.signInLabel}>
-                      {personalContextLabel(item.personalContext)}
+                      {personalContextLabel(t, item.personalContext)}
                     </span>
                   </small>
                 )}
                 {Boolean(item.sharedWith?.length) && (
-                  <small> · shared with {item.sharedWith?.join(", ")}</small>
+                  <small>
+                    {t("web.agents.myAgents.sharedWithLabel", {
+                      names: format.list(
+                        (item.sharedWith ?? []).map(
+                          (person) => `\u2068${person}\u2069`,
+                        ),
+                        "comma",
+                      ),
+                    })}
+                  </small>
                 )}
-                {usage && !usage.verified && <small> · unverified</small>}
+                {usage && !usage.verified && (
+                  <small> · {t("web.agents.myAgents.unverified")}</small>
+                )}
               </>
             }
             action={
-              <SignInFactAction note={reconnectNote(item.personalContext)}>
+              <SignInFactAction note={reconnectNote(t, item.personalContext)}>
                 {item.sharedWith?.length ? (
                   <Popover presentation={phone ? "sheet" : "popover"}>
                     <PopoverTrigger
@@ -1020,16 +1132,24 @@ function AgentRecordFacts({
                         <IconButton
                           icon={Info}
                           size={phone ? "touch" : "sm"}
-                          label={`Details for ${item.tool}, used ${item.used}`}
+                          label={t("web.agents.myAgents.detailsForToolUsed", {
+                            tool: `\u2068${item.tool}\u2069`,
+                            used: item.used,
+                          })}
                         />
                       }
                     />
                     <PopoverContent align="end">
-                      <PopoverTitle>Shared sign-in</PopoverTitle>
+                      <PopoverTitle>
+                        {t("web.agents.myAgents.sharedSignIn")}
+                      </PopoverTitle>
                       <PopoverDescription>
-                        {name} and {item.sharedWith.join(", ")} share this
-                        connected tool. Telling them apart is a label, not a
-                        boundary. Last used {item.used}.
+                        {t.rich("web.agents.myAgents.sharedSignInBody", {
+                          name,
+                          others: format.list(item.sharedWith, "comma"),
+                          used: item.used,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                        })}
                       </PopoverDescription>
                       {actions.toolDisconnects?.[item.id] && (
                         <PopoverClose
@@ -1042,7 +1162,7 @@ function AgentRecordFacts({
                           }
                           onClick={actions.toolDisconnects[item.id]}
                         >
-                          Disconnect this tool…
+                          {t("web.agents.myAgents.disconnectThisTool")}
                         </PopoverClose>
                       )}
                     </PopoverContent>
@@ -1054,14 +1174,17 @@ function AgentRecordFacts({
                         <IconButton
                           icon={Ellipsis}
                           size={phone ? "touch" : "sm"}
-                          label={`Actions for ${item.tool}, used ${item.used}`}
+                          label={t("web.agents.myAgents.actionsForToolUsed", {
+                            tool: `\u2068${item.tool}\u2069`,
+                            used: item.used,
+                          })}
                           disabled={offline}
                         />
                       }
                     />
                     <MenuContent align="end">
                       <MenuItem onSelect={actions.toolDisconnects[item.id]}>
-                        Disconnect this tool…
+                        {t("web.agents.myAgents.disconnectThisTool")}
                       </MenuItem>
                     </MenuContent>
                   </Menu>
@@ -1075,31 +1198,43 @@ function AgentRecordFacts({
   }
   if (record.connection === "expired") {
     facts.push({
-      label: signsIn.length ? "Connection" : "Tools",
+      label: signsIn.length
+        ? t("web.agents.myAgents.connection")
+        : t("web.agents.myAgents.tools"),
       value: actions.reconnect ? (
         <Button size={size} disabled={offline} onClick={actions.reconnect}>
-          Reconnect in {record.vendor}
+          {t.rich("web.agents.myAgents.reconnectIn", {
+            vendor: record.vendor,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </Button>
       ) : (
-        "Needs sign-in"
+        t("web.agents.myAgents.needsSignIn")
       ),
     });
   } else if (!signsIn.length) {
-    facts.push({ label: "Tools", value: "No tools connected" });
+    facts.push({
+      label: t("web.agents.myAgents.tools"),
+      value: t("web.agents.myAgents.noToolsConnected"),
+    });
   }
   if (disconnectedTools?.length) {
     facts.push({
-      label: "Disconnected tools",
+      label: t("web.agents.myAgents.disconnectedTools"),
       value: (
         <details className={styles.fold}>
           <summary>
-            {disconnectedTools.length}{" "}
-            {disconnectedTools.length === 1 ? "sign-in" : "sign-ins"}
+            {t("web.agents.myAgents.signInCount", {
+              count: disconnectedTools.length,
+            })}
           </summary>
           {disconnectedTools.map((item) => (
             <p key={item.id}>
-              <HarnessLogo harness={item.tool} presentation="named" /> · used{" "}
-              {item.used} · {item.disconnected}
+              <HarnessLogo harness={item.tool} presentation="named" />
+              {t("web.agents.myAgents.disconnectedToolDetail", {
+                used: item.used,
+                when: item.disconnected,
+              })}
             </p>
           ))}
         </details>
@@ -1137,11 +1272,13 @@ export function AgentDetail({
   focusReturn?: AgentPaneFocusReturn;
   onClose: () => void;
 }) {
+  const t = useTranslations();
   const [promptsOpen, setPromptsOpen] = useState(false);
   const { name, status, signsIn } = record;
+  const blocked = useBlockedTaskLabel(record.blockingTask, navigation);
   const singleSignInLabel =
     signsIn.length === 1
-      ? personalContextLabel(signsIn[0]?.personalContext)
+      ? personalContextLabel(t, signsIn[0]?.personalContext)
       : undefined;
   const readOnly = record.connection === "read-only";
   const size = phone ? "touch" : "lg";
@@ -1163,14 +1300,21 @@ export function AgentDetail({
           <>
             <span>{record.vendor}</span>
             <AgentStatus
-              label={record.statusLabel ?? status}
+              label={blocked ?? record.statusLabel ?? status}
               tone={statusTones[status]}
             />
             {trackRecord && (
               <TrackRecord variant="line" current={trackRecord.current} />
             )}
-            {readOnly && <span>Reads only</span>}
-            {record.sponsor && <span>for {record.sponsor}</span>}
+            {readOnly && <span>{t("web.agents.myAgents.readsOnly")}</span>}
+            {record.sponsor && (
+              <span>
+                {t.rich("web.agents.myAgents.forSponsor", {
+                  sponsor: record.sponsor,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
+              </span>
+            )}
           </>
         ),
       }}
@@ -1182,12 +1326,17 @@ export function AgentDetail({
               <>
                 <AgentPromptCopy
                   text={actions.stopPrompt}
-                  label="Copy a stop prompt"
+                  label={t("web.agents.myAgents.copyStopPrompt")}
                   size={size}
                   variant="primary"
                   disabled={offline}
                 />
-                <small>Stopping happens in {name}’s own chat.</small>
+                <small>
+                  {t.rich("web.agents.myAgents.stoppingInOwnChat", {
+                    name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+                </small>
               </>
             )}
             {actions.disconnect && (
@@ -1198,9 +1347,14 @@ export function AgentDetail({
                   disabled={offline}
                   onClick={actions.disconnect}
                 >
-                  Disconnect {name}…
+                  {t.rich("web.agents.myAgents.disconnectAction", {
+                    name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
                 </Button>
-                {singleSignInLabel && <small>{reconnectLine}</small>}
+                {singleSignInLabel && (
+                  <small>{t("web.agents.myAgents.reconnectLine")}</small>
+                )}
               </>
             )}
           </div>
@@ -1217,8 +1371,11 @@ export function AgentDetail({
         navigation={navigation}
       />
       {trackRecord && (
-        <section className={styles.trackRecord} aria-label="Track record">
-          <h3>Track record</h3>
+        <section
+          className={styles.trackRecord}
+          aria-label={t("web.agents.myAgents.trackRecord")}
+        >
+          <h3>{t("web.agents.myAgents.trackRecord")}</h3>
           <TrackRecord {...trackRecord} />
         </section>
       )}
@@ -1233,14 +1390,16 @@ export function AgentDetail({
               setPromptsOpen(!promptsOpen);
             }}
           >
-            Copy a prompt for {name}
+            {t("web.agents.myAgents.copyPromptFor", {
+              name: `\u2068${name}\u2069`,
+            })}
           </Button>
           {promptsOpen && (
             <div className={styles.actions}>
               {actions.renamePrompt && (
                 <AgentPromptCopy
                   text={actions.renamePrompt}
-                  label="Copy a rename prompt"
+                  label={t("web.agents.myAgents.copyRenamePrompt")}
                   size={size}
                   disabled={offline}
                 />
@@ -1248,7 +1407,7 @@ export function AgentDetail({
               {actions.followUpPrompt && (
                 <AgentPromptCopy
                   text={actions.followUpPrompt}
-                  label="Copy a follow-up prompt"
+                  label={t("web.agents.myAgents.copyFollowUpPrompt")}
                   size={size}
                   disabled={offline}
                 />
@@ -1260,7 +1419,7 @@ export function AgentDetail({
                   disabled={offline}
                   onClick={actions.addSpace}
                 >
-                  Copy a space’s prompt
+                  {t("web.agents.myAgents.copySpacePrompt")}
                 </Button>
               )}
             </div>

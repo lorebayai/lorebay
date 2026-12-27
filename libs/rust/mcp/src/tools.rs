@@ -1,10 +1,10 @@
 use lorebay_core::{
-    AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
-    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews,
-    SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle,
-    TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
-    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, list_arrivals_with_news, list_directory_people, list_space_members,
+    AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
+    ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
+    SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome,
+    TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task, change_task,
+    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
+    goals_to_file_under, list_arrivals_with_news, list_directory_people, list_space_members,
     list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
     read_space, read_task_by_id, read_task_history, read_task_outline_text, read_task_verdict,
     read_verified_item, resolve_result_passages, resolve_verified_item_id, return_task,
@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::arguments::Arguments;
-use super::catalog::ToolName;
+use super::catalog::{ToolName, WORK_FILE_NOTE};
 use super::error::ToolError;
 use super::idempotency::{
     Written, find_repeat, first_id, record_id, recorded, recorded_ids, write_once,
@@ -48,6 +48,12 @@ pub(super) async fn call(
         ToolName::ListGoals => Box::pin(goals::list(state, caller, &arguments)).await,
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
+        ToolName::BindGoal => Box::pin(goals::bind(state, caller, &arguments)).await,
+        ToolName::GetGoalBearings => Box::pin(goals::bearings(state, caller, &arguments)).await,
+        ToolName::GetGoalDeadEnds => Box::pin(goals::dead_ends(state, caller, &arguments)).await,
+        ToolName::GetGoalDoneCondition => {
+            Box::pin(goals::done_condition(state, caller, &arguments)).await
+        }
         ToolName::ReleaseGoal => Box::pin(goals::release(state, caller, &arguments)).await,
         ToolName::AddFinding => Box::pin(goals::add_finding(state, caller, &arguments)).await,
         ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,
@@ -69,7 +75,7 @@ pub(super) async fn call(
         ToolName::ChangeTask => Box::pin(change(state, streams, caller, &arguments)).await,
         ToolName::FinishTask => Box::pin(finish(state, streams, caller, &arguments)).await,
         ToolName::CancelTask => Box::pin(cancel(state, caller, &arguments)).await,
-        ToolName::ClaimTask => Box::pin(hold(state, caller, &arguments)).await,
+        ToolName::ClaimTask => return Box::pin(hold(state, caller, &arguments)).await,
         ToolName::ReviewTask => Box::pin(review(state, caller, &arguments)).await,
         ToolName::AcceptTask | ToolName::ReturnTask | ToolName::DeclineTask => {
             Box::pin(verdict(state, caller, &arguments, name)).await
@@ -151,7 +157,8 @@ async fn people(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let page = list_directory_people(state, caller, arguments.people()?).await?;
+    let options = arguments.people(state.settings().core.filter_ids)?;
+    let page = list_directory_people(state, caller, options).await?;
     let caps = page.space_role_caps;
     let items = page
         .items
@@ -299,25 +306,22 @@ async fn start_or_plan(
     };
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space));
     // start_task's schema takes none of these, so only create_task sends them.
-    let (brief, blocked_by, knowledge) = (
-        arguments.optional_string("brief"),
-        arguments.optional_task_ids("blocked_by")?,
-        arguments
-            .optional_string_list("knowledge")?
-            .unwrap_or_default(),
-    );
+    let new_task = NewTask::builder()
+        .title(title)
+        .goal(goal)
+        .brief(arguments.optional_string("brief"))
+        .blocked_by(arguments.optional_task_ids("blocked_by")?)
+        .knowledge(
+            arguments
+                .optional_string_list("knowledge")?
+                .unwrap_or_default(),
+        )
+        .build();
     let written = write_once(state, call, async |write| {
-        let task = NewTask::builder()
-            .title(title)
-            .goal(goal)
-            .brief(brief)
-            .blocked_by(blocked_by)
-            .knowledge(knowledge)
-            .build();
         let created = if let Some(parent) = parent.as_deref() {
-            plan_task(write, caller, &space, parent, task).await?
+            plan_task(write, caller, &space, parent, new_task).await?
         } else {
-            create_task(write, caller, &space, task).await?
+            create_task(write, caller, &space, new_task).await?
         };
         let id = task_record(created.task_id.expose())?;
         let task = created.into_task_write(write, caller).await?;
@@ -337,7 +341,28 @@ async fn start_or_plan(
             }
         }
     };
-    task_write_response(task)
+    finish_start_or_plan(state, caller, parent.is_none(), task).await
+}
+
+async fn finish_start_or_plan(
+    state: &LibraryState,
+    caller: &Caller,
+    started: bool,
+    task: TaskWrite,
+) -> Result<Value, ToolError> {
+    let offer_space =
+        (started && task.read.task.goal.is_none()).then(|| task.read.space.id.clone());
+    let mut answer = task_write_response(task)?;
+    if let Some(space_id) = offer_space {
+        let (goals, more) = goals_to_file_under(state, caller, &space_id).await;
+        if !goals.is_empty() {
+            answer["goals_to_file_under"] = json!(goals);
+        }
+        if more {
+            answer["more_goals"] = json!(true);
+        }
+    }
+    Ok(answer)
 }
 
 async fn resolve_if_fresh(
@@ -435,7 +460,7 @@ async fn tasks(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let query = arguments.tasks()?;
-    let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
+    let options = arguments.task_page()?;
     groups_response(list_task_groups(state, caller, &arguments.space_id()?, options, query).await?)
 }
 
@@ -705,7 +730,7 @@ async fn hold(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
-) -> Result<Value, ToolError> {
+) -> Result<CallToolResult, ToolError> {
     let take_over = arguments.optional_bool("take_over")?.unwrap_or(false);
     let read = write_task(
         state,
@@ -728,7 +753,9 @@ async fn hold(
         },
     )
     .await?;
-    task_response(read.read)
+    let mut result = CallToolResult::structured(task_response(read.read)?);
+    result.content.push(ContentBlock::text(WORK_FILE_NOTE));
+    Ok(result)
 }
 
 async fn write_task(

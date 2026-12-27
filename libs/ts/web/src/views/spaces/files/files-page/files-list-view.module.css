@@ -1,0 +1,27 @@
+.page {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.header.header {
+  flex-flow: row wrap;
+  align-items: start;
+  margin-block-end: 0;
+  padding-block-start: var(--space-lg);
+}
+
+.rows {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+@media (width < 640px), (height <= 640px) and (pointer: coarse) {
+  .header.header {
+    padding-block-start: var(--space-sm);
+  }
+}

@@ -86,6 +86,7 @@ export interface ReviewProposal {
   age: string;
   hours: number;
   agent: string;
+  bareAgentName?: string;
   harness?: string;
   sponsor: string;
   /** Set when a person, not an agent, wrote the proposal. */

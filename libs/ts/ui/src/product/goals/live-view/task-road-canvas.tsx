@@ -353,7 +353,7 @@ export function TaskRoadCanvas({
       chapters,
       steps: [],
       checks: [],
-      startLabel: t("ui.goals.taskRoad.start"),
+      startLabel: t("ui.goalLive.taskRoad.start"),
       lastSeenChapterId: chapters.at(-1 - arrivals)?.id,
     }),
     [chapters, arrivals, t],
@@ -714,7 +714,7 @@ export function TaskRoadCanvas({
   const childStrips = layoutNewest && currentChildren.length > 0 && (
     <section
       className={local.childList}
-      aria-label={t("ui.goals.taskRoad.childTasksLabel")}
+      aria-label={t("ui.goalLive.taskRoad.childTasksLabel")}
     >
       {visibleChildren.map((child) => (
         <ChildTaskStrip
@@ -735,8 +735,8 @@ export function TaskRoadCanvas({
           }}
         >
           {visibleChildren.length
-            ? t("ui.goals.taskRoad.moreCount", { count: moreChildren })
-            : t("ui.goals.taskRoad.childTasksCount", {
+            ? t("ui.goalLive.taskRoad.moreCount", { count: moreChildren })
+            : t("ui.goalLive.taskRoad.childTasksCount", {
                 count: moreChildren,
               })}{" "}
           <Icon icon={ChevronRight} />
@@ -755,7 +755,7 @@ export function TaskRoadCanvas({
   const detailBottom = Math.max(90, size.height - (story.roadY - 38));
   const earliest = story.group && {
     id: "earlier",
-    name: t("ui.goals.taskRoad.earlierChaptersCount", { count: olderCount }),
+    name: t("ui.goalLive.taskRoad.earlierChaptersCount", { count: olderCount }),
     dates: "",
     things: [],
     tasksDone: 0,
@@ -811,7 +811,7 @@ export function TaskRoadCanvas({
                 className={local.start}
                 style={{ left: story.start.x, top: story.start.y }}
               >
-                {t("ui.goals.taskRoad.start")}
+                {t("ui.goalLive.taskRoad.start")}
               </span>
             )}
             {earliest && story.group && (
@@ -827,7 +827,7 @@ export function TaskRoadCanvas({
                   task={{
                     kind: "earlier",
                     count: olderChildCount
-                      ? t("ui.goals.taskRoad.childTasksCount", {
+                      ? t("ui.goalLive.taskRoad.childTasksCount", {
                           count: olderChildCount,
                         })
                       : undefined,
@@ -926,7 +926,7 @@ export function TaskRoadCanvas({
                           onChildren(chapter.id);
                         }}
                       >
-                        {t("ui.goals.taskRoad.childTasksCount", { count })}
+                        {t("ui.goalLive.taskRoad.childTasksCount", { count })}
                       </Button>
                     </div>
                   )
@@ -999,7 +999,7 @@ export function TaskRoadCanvas({
               trailingIcon={ChevronRight}
               onClick={onFiles}
             >
-              {t("ui.goals.taskRoad.latestFiles")}
+              {t("ui.goalLive.taskRoad.latestFiles")}
             </Button>
           )}
         </div>
@@ -1021,7 +1021,7 @@ export function TaskRoadCanvas({
             arrivals: arrivals > 0 && (
               <div
                 className={local.arrivals}
-                aria-label={t("ui.goals.taskRoad.newCheckpoints")}
+                aria-label={t("ui.goalLive.taskRoad.newCheckpoints")}
                 role="group"
               >
                 {!tour ? (
@@ -1038,7 +1038,7 @@ export function TaskRoadCanvas({
                       if (level !== 1) camera.current?.toLevel(1);
                     }}
                   >
-                    {t.rich("ui.goals.taskRoad.stepThrough", {
+                    {t.rich("ui.goalLive.taskRoad.stepThrough", {
                       count: arrivals,
                       badge: (chunks) => (
                         <span className={local.arrivalCount}>{chunks}</span>
@@ -1057,10 +1057,10 @@ export function TaskRoadCanvas({
                         if (ready) setTour({ ...tour, index: tour.index - 1 });
                       }}
                     >
-                      {t("ui.goals.taskRoad.previous")}
+                      {t("ui.goalLive.taskRoad.previous")}
                     </Button>
                     <span data-arrival-step="" role="status" aria-live="polite">
-                      {t("ui.goals.taskRoad.stepPosition", {
+                      {t("ui.goalLive.taskRoad.stepPosition", {
                         position: tour.index + 1,
                         total: tour.ids.length,
                       })}
@@ -1078,8 +1078,8 @@ export function TaskRoadCanvas({
                     >
                       {t(
                         tour.index + 1 < tour.ids.length
-                          ? "ui.goals.taskRoad.next"
-                          : "ui.goals.taskRoad.done",
+                          ? "ui.goalLive.taskRoad.next"
+                          : "ui.goalLive.taskRoad.done",
                       )}
                     </Button>
                   </>

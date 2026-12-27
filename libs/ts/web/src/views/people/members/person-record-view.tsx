@@ -84,7 +84,9 @@ export interface PersonRecordViewProps extends PeopleNavigation {
   };
   removal?: {
     preview: (target: MemberTarget) => Promise<RemovalImpact>;
-    confirm: (target: MemberTarget) => Promise<MemberWrite>;
+    confirm: (
+      target: MemberTarget,
+    ) => Promise<MemberWrite | { impact: RemovalImpact }>;
   };
   onRetry?: () => void;
   initialOperation?: MemberOperation;
@@ -94,7 +96,11 @@ export interface PersonRecordViewProps extends PeopleNavigation {
 type RoleIntent = { kind: "role"; from: string; to: string };
 type RemovalIntent = { kind: "removal" };
 type Intent = RoleIntent | RemovalIntent;
-type WriteResult = { role?: string } | MemberRefusal | { preview: RoleChange };
+type WriteResult =
+  | { role?: string }
+  | MemberRefusal
+  | { preview: RoleChange }
+  | { impact: RemovalImpact };
 type RoleReview = {
   kind: "role";
   intent: RoleIntent;
@@ -110,6 +116,7 @@ type RemovalReview = {
   impact: RemovalImpact;
   confirm: () => Promise<WriteResult>;
   outcome?: MemberOutcome;
+  previewChanged?: boolean;
 };
 
 /** One change to the person, from the choice to the server's answer. */
@@ -158,6 +165,7 @@ async function answer(run: () => Promise<WriteResult>) {
   try {
     const result = await run();
     if ("preview" in result) return { preview: result.preview };
+    if ("impact" in result) return { impact: result.impact };
     return "refusal" in result
       ? {
           outcome: {
@@ -601,7 +609,7 @@ function Record({
           : undefined,
         confirm: async () => {
           const receipt = await confirm(target);
-          return "refusal" in receipt ? receipt : {};
+          return "refusal" in receipt || "impact" in receipt ? receipt : {};
         },
       });
     } catch {
@@ -622,14 +630,23 @@ function Record({
     writing.current = true;
     const { intent } = review;
     replace(review, { ...review, outcome: { kind: "pending" } });
-    const { outcome } = await answer(review.confirm);
-    if (outcome) {
-      replace(review, { ...review, outcome });
+    const { outcome, impact } = await answer(review.confirm);
+    if (impact) {
+      replace(review, {
+        ...review,
+        impact,
+        previewChanged: true,
+        outcome: impact.refusal
+          ? { kind: "refused", message: impact.refusal }
+          : undefined,
+      });
+    } else if (outcome) {
+      replace(review, { ...review, previewChanged: undefined, outcome });
     } else {
       replace(review, { kind: "done", intent });
     }
     writing.current = false;
-    return !outcome;
+    return !outcome && !impact;
   }
 
   const roleReview =
@@ -883,7 +900,8 @@ function Record({
                     canStart && removal
                       ? () => {
                           remove.current?.focus();
-                          void previewRemoval();
+                          if (outcome?.retry) outcome.retry();
+                          else void previewRemoval();
                         }
                       : undefined
                   }
@@ -962,6 +980,7 @@ function Record({
               : { ...removalReview.impact, webhooks: undefined }
           }
           outcome={memberOutcome(t, removalReview.outcome)}
+          previewChanged={removalReview.previewChanged}
           finalFocus={() => remove.current ?? title.current}
           onClose={() => {
             const { intent, outcome } = removalReview;

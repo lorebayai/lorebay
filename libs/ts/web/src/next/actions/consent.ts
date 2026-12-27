@@ -45,12 +45,13 @@ export async function consentAction(
 ): Promise<ConsentResult> {
   const route =
     typeof options.request === "string" ? "consent_link" : "consent";
+  const rawIntent = formFields(form, ["intent", "namespace"]);
   const review = z
     .object({
       intent: z.literal("review_namespace"),
       namespace: z.string().min(1),
     })
-    .safeParse(formFields(form, ["intent", "namespace"]));
+    .safeParse(rawIntent);
   const reviewed =
     previous?.ok && previous.value.kind === "review"
       ? previous.value.namespace
@@ -76,11 +77,21 @@ export async function consentAction(
       },
     };
   }
-  if (review.success && options.namespaces.includes(review.data.namespace))
+  if (rawIntent.intent === "review_namespace") {
+    if (review.success && options.namespaces.includes(review.data.namespace))
+      return {
+        ok: true,
+        value: { kind: "review", namespace: review.data.namespace },
+      };
     return {
-      ok: true,
-      value: { kind: "review", namespace: review.data.namespace },
+      ok: false,
+      code: "validation.failed",
+      messageKey: "web.accountAccess.consent.chooseNamespace",
+      draft: {
+        posting: options.choosePosts ? selected.data?.posting : undefined,
+      },
     };
+  }
   if (!selected.success) return { ok: false, code: "validation.failed" };
   const { decision, posting } = selected.data;
   // A refusal without script redraws the page, which must not fall back from "shared" to the preselected answer.
@@ -88,14 +99,14 @@ export async function consentAction(
   const namespace =
     selected.data.namespace ||
     reviewed ||
-    (options.namespaces.length === 1 || decision === "cancel"
-      ? options.namespaces[0]
-      : undefined);
-  if (!namespace || !options.namespaces.includes(namespace))
+    (options.namespaces.length === 1 ? options.namespaces[0] : undefined);
+  const targetNamespace =
+    namespace || (decision === "cancel" ? options.namespaces[0] : undefined);
+  if (!targetNamespace || !options.namespaces.includes(targetNamespace))
     return {
       ok: false,
       code: "validation.failed",
-      detail: "Choose a namespace.",
+      messageKey: "web.accountAccess.consent.chooseNamespace",
       draft,
     };
   const picked =
@@ -104,7 +115,7 @@ export async function consentAction(
       : undefined;
   const input = createSignIn.input.safeParse({
     decision,
-    namespace,
+    namespace: targetNamespace,
     request: options.request,
     agent: options.agent,
     name: options.name,

@@ -202,6 +202,15 @@ request-already-decided-goal-unnamed = Nothing new was recorded. { $request } wa
    *[not_yet] answered Not yet
 } by a person.
 
+goal-confirm-step-up-wait = { $statement }, so confirming { $goal } steps up. Review its checks and confirm at { $link }.
+goal-confirm-unclaimed = { $check } can't be passed here. Pass each claimed check once.
+goal-confirm-to-check = { $count } to check
+
+goal-mode-no-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $goal }. Take up { $goal }'s pursuit first.
+goal-mode-other-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $goal }. { $agent } has been working on { $goal } since { $date }. Ask { $sponsor }.
+goal-mode-one-line = Send a nonblank goal mode on one line, at most 200 characters.
+goal-dead-ends-part = Choose a part from 1 to { $parts }.
+
 core-feed-removed = Removed
 core-feed-goal-achieved = Achieved
 core-feed-goal-dropped = Dropped
@@ -226,7 +235,6 @@ goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } p
     [one] task
    *[other] tasks
 }.
-goal-returned-reason = not needed: { $goal } returned to Proposed
 
 core-validation-failed-goal-proposal-clean-parts = Remove hidden text or secrets from quoted and inferred parts before proposing the goal.
 

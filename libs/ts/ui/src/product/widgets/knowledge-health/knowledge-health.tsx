@@ -41,23 +41,27 @@ export function KnowledgeOverviewSummary({
   readTotal,
   reads,
 }: KnowledgeOverviewSummaryProps) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <div className={styles.overviewStats}>
       <p>
-        <strong>{entries}</strong>
-        <span>Entries</span>
+        <strong>{format.number(entries)}</strong>
+        <span>{t("ui.spaceOverview.knowledgeHealth.entries")}</span>
       </p>
       <p>
-        <strong>{toFix}</strong>
-        <span>To fix</span>
+        <strong>{format.number(toFix)}</strong>
+        <span>{t("ui.spaceOverview.knowledgeHealth.toFix")}</span>
       </p>
       <div className={styles.overviewReads}>
         <p>
-          <strong>{readTotal}</strong>
-          <span>Agent reads, 14 days</span>
+          <strong>{format.number(readTotal)}</strong>
+          <span>{t("ui.spaceOverview.knowledgeHealth.agentReads14Days")}</span>
         </p>
         <BarSeries
-          name={`Agent reads over 14 days, ${String(readTotal)} total`}
+          name={t("ui.spaceOverview.knowledgeHealth.agentReadsChartName", {
+            total: readTotal,
+          })}
           points={reads}
           unit="count"
           height={37}
@@ -70,35 +74,44 @@ export function KnowledgeOverviewSummary({
   );
 }
 
-const title = "Knowledge health";
-const orders = [
-  { value: "most-flags", label: "Most flags" },
-  { value: "alphabetical", label: "A–Z" },
-] as const;
+const orderValues = ["most-flags", "alphabetical"] as const;
 const coreFlags = [
-  { id: "changesWaiting", name: "Change waiting", plural: "changes waiting" },
-  { id: "brokenLinks", name: "Broken link", plural: "broken links" },
+  {
+    id: "changesWaiting",
+    nameKey: "ui.spaceOverview.knowledgeHealth.flagChangesWaiting",
+    wordKey: "ui.spaceOverview.knowledgeHealth.flagChangesWaitingWord",
+    columnKey: "ui.spaceOverview.knowledgeHealth.flagChangesWaitingColumn",
+  },
+  {
+    id: "brokenLinks",
+    nameKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinks",
+    wordKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinksWord",
+    columnKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinksColumn",
+  },
   {
     id: "reviewDatesPassed",
-    name: "Review date passed",
-    plural: "review dates passed",
+    nameKey: "ui.spaceOverview.knowledgeHealth.flagReviewDatesPassed",
+    wordKey: "ui.spaceOverview.knowledgeHealth.flagReviewDatesPassedWord",
+    columnKey: "ui.spaceOverview.knowledgeHealth.flagReviewDatesPassedColumn",
   },
 ] as const;
 const driftFlags = [
   {
     id: "changedSinceMarkedUpToDate",
-    label: "changed since marked up to date",
+    labelKey: "ui.spaceOverview.knowledgeHealth.driftChanged",
   },
-  { id: "orphaned", label: "orphaned" },
-  { id: "unused", label: "unused" },
+  {
+    id: "orphaned",
+    labelKey: "ui.spaceOverview.knowledgeHealth.driftOrphaned",
+  },
+  { id: "unused", labelKey: "ui.spaceOverview.knowledgeHealth.driftUnused" },
 ] as const;
-const number = new Intl.NumberFormat("en-US");
 
 type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
   | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 
-export type KnowledgeHealthOrder = (typeof orders)[number]["value"];
+export type KnowledgeHealthOrder = (typeof orderValues)[number];
 
 export type KnowledgeHealthCoreCounts = Readonly<
   Record<(typeof coreFlags)[number]["id"], number>
@@ -145,10 +158,6 @@ export type KnowledgeHealthProps = Omit<
   seeAll?: Destination;
 };
 
-function flagWord(count: number, flag: (typeof coreFlags)[number]) {
-  return count === 1 ? flag.name.toLowerCase() : flag.plural;
-}
-
 function FlagCounts({
   counts,
   driftCounts,
@@ -157,9 +166,10 @@ function FlagCounts({
 }: Pick<KnowledgeHealthProps, "counts" | "driftCounts" | "space"> & {
   phone: boolean;
 }) {
+  const t = useTranslations();
   const core = coreFlags.map((flag) => ({
     id: flag.id,
-    label: flag.name,
+    label: t(flag.nameKey),
     value: counts[flag.id],
   }));
   return (
@@ -168,24 +178,29 @@ function FlagCounts({
         <CountStrip
           className={styles.countWords}
           variant="words"
-          name="Knowledge flags"
+          name={t("ui.spaceOverview.knowledgeHealth.knowledgeFlags")}
           items={coreFlags.map((flag) => ({
             id: flag.id,
-            label: flagWord(counts[flag.id], flag),
+            label: t(flag.wordKey, { count: counts[flag.id] }),
             count: counts[flag.id],
           }))}
         />
       ) : (
-        <BarList name={`Knowledge flags in ${space.name}`} rows={core} />
+        <BarList
+          name={t("ui.spaceOverview.knowledgeHealth.knowledgeFlagsInSpace", {
+            space: `\u2068${space.name}\u2069`,
+          })}
+          rows={core}
+        />
       )}
       {driftCounts && (
         <CountStrip
           className={styles.countWords}
           variant="words"
-          name="Flags of entries that drift"
-          items={driftFlags.map(({ id, label }) => ({
+          name={t("ui.spaceOverview.knowledgeHealth.driftFlags")}
+          items={driftFlags.map(({ id, labelKey }) => ({
             id,
-            label,
+            label: t(labelKey),
             count: driftCounts[id],
           }))}
         />
@@ -207,7 +222,7 @@ function FolderFlags({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const name = "Flags by top-level folder";
+  const name = t("ui.spaceOverview.knowledgeHealth.flagsByFolder");
   const rows = folders
     .map(
       ({ id, name, counts }) =>
@@ -217,7 +232,7 @@ function FolderFlags({
           value: coreFlags.reduce((sum, flag) => sum + counts[flag.id], 0),
           segments: coreFlags.map((flag) => ({
             id: flag.id,
-            label: flagWord(counts[flag.id], flag),
+            label: t(flag.wordKey, { count: counts[flag.id] }),
             value: counts[flag.id],
           })),
         }) satisfies BarListRow,
@@ -231,28 +246,31 @@ function FolderFlags({
 
   const table = barListTable(t, rows, {
     caption: name,
-    rowColumn: "Folder",
-    valueColumn: "Flags",
+    rowColumn: t("ui.spaceOverview.knowledgeHealth.folderColumn"),
+    valueColumn: t("ui.spaceOverview.knowledgeHealth.flagsColumn"),
   });
-  const columns = table.columns.map((column) =>
-    column.id.startsWith("segment:") && typeof column.label === "string"
-      ? {
-          ...column,
-          label: column.label.slice(0, 1).toUpperCase() + column.label.slice(1),
-        }
-      : column,
+  const columnKeys = new Map<string, (typeof coreFlags)[number]["columnKey"]>(
+    coreFlags.map((flag) => [`segment:${flag.id}`, flag.columnKey]),
   );
+  const columns = table.columns.map((column) => {
+    const key = columnKeys.get(column.id);
+    return key ? { ...column, label: t(key) } : column;
+  });
 
   return (
     <Figure
       name={name}
       takeaway={
         changesWaiting > 0
-          ? `${number.format(changesWaiting)} ${flagWord(changesWaiting, coreFlags[0])}.`
-          : "No changes waiting."
+          ? t("ui.spaceOverview.knowledgeHealth.changesWaitingCount", {
+              count: changesWaiting,
+            })
+          : t("ui.spaceOverview.knowledgeHealth.noChangesWaiting")
       }
       continuation={
-        changesWaiting > 0 && oldest ? `Oldest ${oldest}.` : undefined
+        changesWaiting > 0 && oldest
+          ? t("ui.spaceOverview.knowledgeHealth.oldest", { oldest })
+          : undefined
       }
       table={rows.length > 0 ? { ...table, columns } : undefined}
     >
@@ -266,15 +284,19 @@ function FlaggedEntries({
 }: {
   entries: readonly KnowledgeHealthEntry[];
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const ranked = entries.toSorted((a, b) => b.reads - a.reads).slice(0, 8);
   return (
     <div className={styles.entries}>
       <p className={styles.takeaway}>
-        Flagged entries, <span>most read by agents first.</span>
+        {t.rich("ui.spaceOverview.knowledgeHealth.flaggedEntriesTakeaway", {
+          muted: (chunks) => <span>{chunks}</span>,
+        })}
       </p>
       <ul
         role="list"
-        aria-label="Flagged entries, most read by agents first"
+        aria-label={t("ui.spaceOverview.knowledgeHealth.flaggedEntriesLabel")}
         className={styles.rows}
       >
         {ranked.map((entry) => (
@@ -291,7 +313,7 @@ function FlaggedEntries({
               state={entry.flag}
               count={
                 entry.flag === "broken"
-                  ? number.format(entry.linkCount)
+                  ? format.number(entry.linkCount)
                   : undefined
               }
               since={
@@ -299,8 +321,9 @@ function FlaggedEntries({
               }
             />
             <span className={styles.reads}>
-              {number.format(entry.reads)}{" "}
-              {entry.reads === 1 ? "read" : "reads"}
+              {t("ui.spaceOverview.knowledgeHealth.readCount", {
+                count: entry.reads,
+              })}
             </span>
           </li>
         ))}
@@ -331,8 +354,18 @@ export function KnowledgeHealth({
 }: KnowledgeHealthProps) {
   const t = useTranslations();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
-  const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = boardOrder?.value ?? order ?? localOrder;
+  const orders = [
+    {
+      value: "most-flags",
+      label: t("ui.spaceOverview.knowledgeHealth.orderMostFlags"),
+    },
+    {
+      value: "alphabetical",
+      label: t("ui.spaceOverview.knowledgeHealth.orderAlphabetical"),
+    },
+  ] as const;
+  const boardOrder = orderValues.find((value) => value === menu?.order?.value);
+  const activeOrder = boardOrder ?? order ?? localOrder;
   const visibleDrift = viewer ? undefined : driftCounts;
   const inScope = !scopeIds?.length || scopeIds.includes(space.id);
   const hasFlags =
@@ -341,7 +374,9 @@ export function KnowledgeHealth({
       driftFlags.some(({ id }) => (visibleDrift?.[id] ?? 0) > 0));
   const empty = {
     kind: "empty",
-    message: `No flags in ${space.name}`,
+    message: t("ui.spaceOverview.knowledgeHealth.emptyInSpace", {
+      space: `\u2068${space.name}\u2069`,
+    }),
   } as const;
   const frameState =
     state?.kind === "empty"
@@ -368,7 +403,7 @@ export function KnowledgeHealth({
       className={cx(styles.frame, frameProps.className)}
       cardClassName={cx(styles.card, cardClassName)}
       size={size}
-      title={title}
+      title={t("ui.spaceOverview.knowledgeHealth.title")}
       icon={Flag}
       state={frameState}
       menu={{
@@ -377,7 +412,7 @@ export function KnowledgeHealth({
           value: activeOrder,
           options: orders,
           onChange: (value) => {
-            const next = orders.find((item) => item.value === value)?.value;
+            const next = orderValues.find((item) => item === value);
             if (!next) return;
             setLocalOrder(next);
             onOrderChange?.(next);
@@ -387,7 +422,7 @@ export function KnowledgeHealth({
       }}
       seeAll={
         seeAll && hasFlags
-          ? { ...seeAll, label: "See all in Health" }
+          ? { ...seeAll, label: t("ui.spaceOverview.knowledgeHealth.seeAll") }
           : undefined
       }
     >
@@ -407,12 +442,20 @@ export function KnowledgeHealth({
               {size === "L" && waits && (
                 <Figure
                   className={styles.waits}
-                  name="Changes waiting, by how long"
+                  name={t(
+                    "ui.spaceOverview.knowledgeHealth.changesWaitingByWait",
+                  )}
                   takeaway={ageHistogramWords(t, waits, oldest)}
-                  table={ageHistogramTable(t, waits, "Changes")}
+                  table={ageHistogramTable(
+                    t,
+                    waits,
+                    t("ui.spaceOverview.sinceYouLooked.valueColumn"),
+                  )}
                 >
                   <AgeHistogram
-                    name="Changes waiting, by wait"
+                    name={t(
+                      "ui.spaceOverview.knowledgeHealth.changesWaitingChart",
+                    )}
                     counts={waits}
                   />
                 </Figure>

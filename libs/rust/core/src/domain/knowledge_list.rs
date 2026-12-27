@@ -62,7 +62,7 @@ pub async fn list_knowledge(
     options: PageOptions,
     filters: KnowledgeFilters,
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let (binding, after) = decode_knowledge_cursor(caller, space, &options, &filters)?;
     state
         .run_read(
@@ -160,7 +160,11 @@ fn listed_item(
         KnowledgeListItem {
             space: Some(space.clone()),
             id: Some(row.id.to_string()),
-            name: super::knowledge::display_name_or_derived(&row.path, row.display_name.as_deref()),
+            name: super::knowledge::display_name_or_derived(
+                &row.path,
+                row.display_name.as_deref(),
+                row.derived_display_name.as_deref(),
+            ),
             path: row.path,
             key: Some(format_key(KeyKind::Knowledge, row.number)),
             short_link: super::short_links::short_link(

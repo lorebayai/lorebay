@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use lorebay_core::Caller;
 use lorebay_http::too_many_uploads;
@@ -21,7 +22,11 @@ pub(super) struct UploadSlot<'a> {
 }
 
 impl UploadSlots {
-    pub(super) fn take(&self, caller: &Caller) -> Result<UploadSlot<'_>, ApiProblem> {
+    pub(super) fn take(
+        &self,
+        caller: &Caller,
+        retry_after: Duration,
+    ) -> Result<UploadSlot<'_>, ApiProblem> {
         let key = (
             caller.tenant_id.clone(),
             caller.person_id.clone(),
@@ -30,7 +35,7 @@ impl UploadSlots {
         let mut callers = self.callers.lock().unwrap_or_else(PoisonError::into_inner);
         let count = callers.entry(key.clone()).or_default();
         if *count >= OPEN_UPLOAD_LIMIT {
-            return Err(too_many_uploads(OPEN_UPLOAD_LIMIT).into());
+            return Err(too_many_uploads(OPEN_UPLOAD_LIMIT, retry_after).into());
         }
         *count += 1;
         Ok(UploadSlot {

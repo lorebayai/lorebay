@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
@@ -13,21 +13,22 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::display_name_or_derived;
+use super::knowledge::{display_name_or_derived, readable_entries, resolved_display_name};
 use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before,
     proposal_difference_within_budget,
 };
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_input::{
-    KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, validate_knowledge_path,
+    KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, derive_knowledge_title,
+    validate_knowledge_path,
 };
 use super::knowledge_rules::{rules_effect, usage};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{proposal_decision, proposal_outdated};
 use super::request_decide::live_database_now;
-use super::short_links::request_short_link;
+use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::{require_stored_id, wire_time};
 use crate::entity::{
@@ -328,7 +329,7 @@ pub async fn list_knowledge_proposals(
     options: PageOptions,
     filters: KnowledgeProposalFilters,
 ) -> Result<KnowledgeProposalsPage, PersonRequestError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
             caller,
@@ -415,6 +416,7 @@ struct PendingGroup {
 struct HydrateLookups {
     proposals: HashMap<Uuid, proposal::Model>,
     entries: HashMap<Uuid, entry::Model>,
+    linkable_entries: HashSet<Uuid>,
     versions: Vec<version::Model>,
     folders: HashMap<String, Vec<PublishedFolderEntryRow>>,
     people: HashMap<String, String>,
@@ -906,6 +908,7 @@ async fn load_lookups(
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
+    let linkable_entries = review_entry_links((transaction, state), caller, &entries).await?;
     let pairs = collect_version_pairs(&proposals, &entries);
     let versions = KnowledgeVersionRepository::builder()
         .connection(transaction)
@@ -928,6 +931,7 @@ async fn load_lookups(
         held,
         proposals,
         entries,
+        linkable_entries,
         versions,
         folders: group_folder_rows(folder_rows),
         people,
@@ -935,6 +939,32 @@ async fn load_lookups(
         marks,
         current_rule_chars,
     })
+}
+
+async fn review_entry_links(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    entries: &HashMap<Uuid, entry::Model>,
+) -> anyhow::Result<HashSet<Uuid>> {
+    if !state
+        .settings()
+        .released
+        .contains(crate::SHORT_LINKS_SURFACE)
+    {
+        return Ok(HashSet::new());
+    }
+    let live_entries = entries
+        .values()
+        .filter(|entry| entry.deleted_at.is_none())
+        .cloned()
+        .collect();
+    Ok(
+        readable_entries(state, transaction, Some(caller), live_entries)
+            .await?
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect(),
+    )
 }
 
 fn collect_version_pairs(
@@ -1085,17 +1115,13 @@ fn resolve_target<'a>(
     let dest_path = child.new_path.as_deref().unwrap_or(&entry.path);
     let dest_display = if child.clear_display_name {
         None
+    } else if child.action == "create" {
+        child.new_display_name.as_deref()
     } else {
         child
             .new_display_name
             .as_deref()
             .or(entry.display_name.as_deref())
-    };
-    let after_name = display_name_or_derived(dest_path, dest_display);
-    let title = if child.action == "delete" {
-        display_name_or_derived(&entry.path, entry.display_name.as_deref())
-    } else {
-        after_name.clone()
     };
     let after_summary = child
         .new_summary
@@ -1107,6 +1133,14 @@ fn resolve_target<'a>(
         .as_deref()
         .or_else(|| latest_version.and_then(|version| version.content.as_deref()))
         .unwrap_or_default();
+    let after_name = dest_display
+        .map(str::to_owned)
+        .unwrap_or_else(|| derive_knowledge_title(dest_path, Some(after_body)));
+    let title = if child.action == "delete" {
+        resolved_display_name(entry)
+    } else {
+        after_name.clone()
+    };
     ResolvedTarget {
         dest_path,
         after_name,
@@ -1179,7 +1213,7 @@ fn build_review(
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
-    assemble_review(row, child, entry, (parts, settings))
+    assemble_review(row, child, entry, parts, (settings, lookups))
 }
 
 // Approving a reversal that no longer fits is refused, and it never reads as out of date.
@@ -1223,7 +1257,8 @@ fn assemble_review(
     row: &ClassifiedRow,
     child: &proposal::Model,
     entry: &entry::Model,
-    (parts, settings): (ReviewParts, &LibrarySettings),
+    parts: ReviewParts,
+    (settings, lookups): (&LibrarySettings, &HydrateLookups),
 ) -> Result<KnowledgeProposalReview, PersonRequestError> {
     Ok(KnowledgeProposalReview {
         id: child.id.to_string(),
@@ -1233,16 +1268,10 @@ fn assemble_review(
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
             path: entry.path.clone(),
-            short_link: entry
-                .deleted_at
-                .is_none()
-                .then(|| {
-                    super::short_links::short_link(
-                        settings,
-                        super::short_links::LinkKind::Knowledge,
-                        &entry.link_token,
-                    )
-                })
+            short_link: lookups
+                .linkable_entries
+                .contains(&entry.id)
+                .then(|| short_link(settings, LinkKind::Knowledge, &entry.link_token))
                 .flatten(),
         },
         proposed_by: parts.proposed_by,
@@ -1345,10 +1374,20 @@ fn placement_and_folder(
     let prev = pos
         .checked_sub(1)
         .and_then(|idx| siblings.get(idx))
-        .map(|s| display_name_or_derived(&s.path, s.display_name.as_deref()));
-    let next = siblings
-        .get(pos)
-        .map(|s| display_name_or_derived(&s.path, s.display_name.as_deref()));
+        .map(|s| {
+            display_name_or_derived(
+                &s.path,
+                s.display_name.as_deref(),
+                s.derived_display_name.as_deref(),
+            )
+        });
+    let next = siblings.get(pos).map(|s| {
+        display_name_or_derived(
+            &s.path,
+            s.display_name.as_deref(),
+            s.derived_display_name.as_deref(),
+        )
+    });
     let neighbors = match (prev, next) {
         (Some(p), Some(n)) => format!(", between {p} and {n}"),
         (Some(p), None) => format!(", after {p}"),
@@ -1395,7 +1434,13 @@ fn folder_window(
 ) -> Vec<String> {
     let mut names: Vec<String> = siblings
         .iter()
-        .map(|s| display_name_or_derived(&s.path, s.display_name.as_deref()))
+        .map(|s| {
+            display_name_or_derived(
+                &s.path,
+                s.display_name.as_deref(),
+                s.derived_display_name.as_deref(),
+            )
+        })
         .collect();
     if action != "delete" {
         names.insert(pos, after_name.to_owned());

@@ -1,4 +1,6 @@
-use crate::{LibraryState, ServerWordPlace, ServerWordsInput};
+use lorebay_messages::{Value, message};
+
+use crate::{LibraryState, ServerWordPlace, ServerWordsInput, messages};
 
 pub const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
@@ -90,7 +92,7 @@ pub(crate) fn connect_message(
         ConnectGoal::JoinSpace { slug, .. } => format!("join my space \"{slug}\""),
     };
     Some(format!(
-        "Please connect {name} to Lorebay and {outcome}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, {web}.\n\n{steps}\n\nDo only these steps. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop."
+        "Please connect {name} to Lorebay and {outcome}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, {web}.\n\n{steps}\n\nDo only these steps. If Lorebay's answer has a question for me, ask it; asking installs nothing. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop."
     ))
 }
 
@@ -113,7 +115,7 @@ fn claude_code_steps(
     format!(
         r#"First run "claude mcp list". If a name that starts with lorebay- has an address that ends in {namespace_id}, use that name below, and go to step 4, or to step 3 if you don't have its {needed} tool. Leave any other Lorebay connection as it is: each belongs to another organization.
 
-1. Add the connection. This adds Lorebay's address to your Claude Code settings, for all your folders. It installs no program. If the name {connection} already exists, it belongs to another address: use {connection}-2 in every step.
+1. Add the connection. This adds Lorebay's address to your Claude Code settings, for all your folders. This step installs no program. If the name {connection} already exists, it belongs to another address: use {connection}-2 in every step.
 {add}
 2. Stop there. Ask me to type /reload-plugins, then to say "go on".
 3. Start the sign-in of {connection} and give me its link. I'll sign in, press Connect and tell you. If you don't have its tools yet, ask me to start a new chat and paste this message again.
@@ -136,7 +138,7 @@ fn codex_steps(
 - It shows an address that ends in {namespace_id}: go to step 3, or to step 1 if you don't have the {needed} tool of the lorebay server.
 - It shows another address: Codex is connected to another organization. Tell me which one, by the part of that address before its ID, and that new chats will work in {namespace_slug} instead; its sign-in stays. Then start at step 1.
 
-1. Add the connection. This adds Lorebay's address to your Codex settings. It installs no program. The command needs network access and changes your Codex settings, so ask me to approve it. It opens my browser, where I sign in and press Connect; wait for it to finish.
+1. Add the connection. This adds Lorebay's address to your Codex settings. This step installs no program. The command needs network access and changes your Codex settings, so ask me to approve it. It opens my browser, where I sign in and press Connect; wait for it to finish.
 {add}
 2. Lorebay's tools load in a new chat. Stop there and ask me to start one and paste this message again.
 3. {last}"#
@@ -158,7 +160,7 @@ fn antigravity_steps(
 - It shows lorebay at an address that ends in {namespace_id}: go to step 3, or to step 2 if you don't have the {needed} tool of the lorebay server.
 - It shows lorebay at another address: agy is connected to another organization. Tell me which one, by the part of that address before its ID, and ask me if {namespace_slug} should replace it. If I say yes, start at step 1. If I don't, stop here: every step needs it.
 
-1. Add the connection. This adds Lorebay's address to your agy settings, for all your folders. It installs no program.
+1. Add the connection. This adds Lorebay's address to your agy settings, for all your folders. This step installs no program.
 {add}
 2. Ask me to type /mcp, choose lorebay, then Authenticate, and to tell you when I'm signed in. Wait for me here. Do not use subagents, restart agy or start a new conversation.
 3. {last}"#
@@ -203,40 +205,32 @@ pub(crate) fn connect_step(
     tool: &str,
     namespace_slug: &str,
     address: &str,
-) -> String {
-    match tool {
-        "claude-app" => {
-            let words = state.settings().server_words.render(
-                ServerWordPlace::JoinPromptConnectLine,
-                &ServerWordsInput::builder()
-                    .tool(tool_name(tool))
-                    .host(&state.settings().public_url)
-                    .build(),
-            );
-            let tail = if words.is_empty() {
-                String::new()
-            } else {
-                format!("\n\n{words}")
-            };
-            format!(
-                "Open Claude's connectors. Add a connector, paste the name and MCP address below, add it, then connect.\n\nName: Lorebay · {namespace_slug}\nMCP address: {address}{tail}"
-            )
-        }
+) -> (String, Option<String>) {
+    if tool == "claude-app" {
+        return claude_app_step(state, tool, namespace_slug, address);
+    }
+    let step = match tool {
         "claude-code" => {
             let connection = claude_code_connection(namespace_slug);
-            format!(
-                "This adds Lorebay's address to your Claude Code settings, for all your folders, and leaves other organizations as they are. It installs no program. Start a new chat, paste this and press Enter:\n```bash\n! {}\n```\nType /reload-plugins, then /mcp. Choose {connection}, then Authenticate, and sign in. Then paste the message above.",
-                add_claude_code(&connection, address)
+            let command = add_claude_code(&connection, address);
+            message!(
+                messages,
+                "join-prompt-connect-step-claude-code",
+                command = Value::Text(command),
+                connection = Value::Text(connection)
             )
+            .english()
         }
         "codex" => format!(
             "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:\n```bash\n{}\n```\nThen start a new chat in Codex and paste the message above.",
             add_codex(address)
         ),
-        "antigravity" => format!(
-            "This replaces any other organization in Lorebay that agy is connected to. It installs no program. Run it in a terminal:\n```bash\n{}\n```\nThen start a new conversation in agy and type /mcp. Choose lorebay, then Authenticate, sign in and paste the code back into agy. Then paste the message above.",
-            add_antigravity(address)
-        ),
+        "antigravity" => message!(
+            messages,
+            "join-prompt-connect-step-antigravity",
+            command = Value::Text(add_antigravity(address))
+        )
+        .english(),
         _ => {
             let api = state.settings().authorization_server.trim_end_matches('/');
             format!(
@@ -244,5 +238,31 @@ pub(crate) fn connect_step(
                 tool_name(tool)
             )
         }
-    }
+    };
+    (step, None)
+}
+
+fn claude_app_step(
+    state: &LibraryState,
+    tool: &str,
+    namespace_slug: &str,
+    address: &str,
+) -> (String, Option<String>) {
+    let words = state.settings().server_words.render(
+        ServerWordPlace::JoinPromptConnectLine,
+        &ServerWordsInput::builder()
+            .tool(tool_name(tool))
+            .host(&state.settings().public_url)
+            .build(),
+    );
+    let tail = if words.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{words}")
+    };
+    let step = format!(
+        "Open Claude's connectors. Add a connector, paste the name and MCP address below, add it, then connect.\n\nName: Lorebay · {namespace_slug}\nMCP address: {address}{tail}"
+    );
+    let note = words.trim();
+    (step, (!note.is_empty()).then(|| note.to_owned()))
 }

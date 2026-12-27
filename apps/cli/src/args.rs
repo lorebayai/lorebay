@@ -179,6 +179,33 @@ pub(crate) enum AuditCommand {
 }
 
 #[derive(Clone, Debug, Subcommand)]
+pub(crate) enum FeedCommand {
+    /// Read the newest changes in your spaces.
+    List(Box<FeedList>),
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FeedList {
+    #[arg(long, help = SPACE_HELP)]
+    pub space: Option<String>,
+    #[arg(long, help = "Goal key or ID in --space")]
+    pub goal: Option<String>,
+    #[arg(long, help = "Only changes by this agent ID")]
+    pub agent: Option<String>,
+    #[arg(long, help = "Only changes by this person ID")]
+    pub person: Option<String>,
+    #[arg(long, help = "Change kind; repeat to include several kinds")]
+    pub kind: Vec<String>,
+    #[arg(long, help = "Changes since a local YYYY-MM-DD date or RFC 3339 time")]
+    pub since: Option<String>,
+    #[arg(long, help = "Changes before this time, from the next-page command")]
+    pub before: Option<String>,
+    #[arg(long, help = "Card ID at --before, from the next-page command")]
+    pub before_card: Option<String>,
+}
+
+#[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
     /// Approve the exact version of a proposed goal.
     Approve {
@@ -186,8 +213,17 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         version: Option<i64>,
-        #[arg(long, value_name="TEXT", help=QUOTE_HELP)]
+        #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Read a goal's compact bearings.
+    Bearings(GoalReference),
+    /// Record the goal mode running toward a goal you pursue.
+    Bind {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        goal_mode: String,
     },
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),
@@ -199,8 +235,17 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long, help = "Confirm without a prompt")]
         yes: bool,
+        #[arg(long, help = "Print the step-up link without waiting")]
+        no_wait: bool,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Read a part of the goal's dead ends.
+    DeadEnds {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        part: Option<i64>,
     },
     /// Decline a proposed goal with a reason.
     Decline {
@@ -210,9 +255,11 @@ pub(crate) enum GoalCommand {
         version: Option<i64>,
         #[arg(long)]
         reason: String,
-        #[arg(long, value_name="TEXT", help=QUOTE_HELP)]
+        #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Read the goal's current done condition.
+    DoneCondition(GoalReference),
     /// Drop a goal with a reason, keeping it read-only.
     Drop {
         #[command(flatten)]
@@ -516,6 +563,11 @@ pub(crate) enum Command {
         space: Option<String>,
         #[arg(long, help = "Path for the ZIP file")]
         to: PathBuf,
+    },
+    /// Read the Feed in your namespace or one space.
+    Feed {
+        #[command(subcommand)]
+        command: FeedCommand,
     },
     /// List, read and set goals.
     Goal {
@@ -1077,6 +1129,8 @@ pub(crate) enum PersonRequestCommand {
         person_request: String,
         #[arg(long, help = "Confirm without a prompt")]
         yes: bool,
+        #[arg(long, help = "Print the step-up link without waiting")]
+        no_wait: bool,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
@@ -1671,6 +1725,15 @@ pub(crate) enum TaskCommand {
         reason: String,
         #[arg(long, help = "Confirm cancellation without prompting")]
         yes: bool,
+    },
+    /// File, move or unfile a task under a goal.
+    Change {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(long, help = "Goal key or ID in this space, or `unfiled`")]
+        goal: String,
     },
     /// Save a checkpoint on a task you hold, as its agent.
     Checkpoint(CheckpointOptions),

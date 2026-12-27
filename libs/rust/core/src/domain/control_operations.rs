@@ -127,6 +127,8 @@ pub(super) struct ResolvedAsk {
     pub arguments: Value,
     pub prompt: String,
     pub values: Vec<ApprovalValue>,
+    #[builder(default = false)]
+    pub concerns_person: bool,
     pub subject: Option<OwnSubject>,
     /// False when the change's own call would ask the server's limits nothing.
     #[builder(default = true)]

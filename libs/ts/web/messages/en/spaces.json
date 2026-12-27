@@ -71,6 +71,7 @@
     "stillPinned": "{name} is still pinned. {reason}",
     "notRestored": "{name} wasn’t pinned again. {reason}",
     "undoFailed": "Couldn’t pin it again. Try again.",
+    "updateFailed": "Couldn’t update this pin. Try again.",
     "failed": "Couldn't unpin. Try again.",
     "kindEntry": "Entry",
     "kindFile": "File",
@@ -94,7 +95,8 @@
     "ariaLabel": "Loading space settings"
   },
   "widgets": {
-    "latestResults": "Latest results"
+    "latestResults": "Latest results",
+    "pinned": "Pinned"
   },
   "spaceAction": {
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
@@ -149,5 +151,11 @@
   },
   "filePanelError": {
     "title": "This file didn’t load"
+  },
+  "taskPanelError": {
+    "title": "This task didn’t load"
+  },
+  "taskLoading": {
+    "label": "Loading the task…"
   }
 }

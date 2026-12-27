@@ -6,8 +6,9 @@ use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
-    approval_page, clean_text, inbox_with_request, invalid, space_goal_destination,
-    space_request_destination, space_task_destination, unapprovable,
+    approval_page, clean_text, inbox_destination, inbox_with_request, invalid,
+    space_goal_destination, space_record_destination, space_request_destination,
+    space_task_destination, unapprovable,
 };
 use super::request_decide::named_request;
 use super::short_links::request_short_link;
@@ -235,20 +236,42 @@ pub(super) async fn relay_gate_at(
     if !sign_in.unattended && !sign_in.posts {
         return Ok(Some(sign_in));
     }
+    if !sign_in.unattended {
+        return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
+    }
     let words = refusal_words_at((state, tx), caller, target, act).await?;
-    let why = if sign_in.unattended {
-        let person = &words.person;
-        format!("An unattended run can't relay {person}'s decisions")
-    } else {
-        format!("{} posts in a shared channel", words.agent)
-    };
     Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
-        "{} {why}, so {} {}{}.",
+        "{} An unattended run can't relay {}'s decisions, so {} {}{}.",
         words.prefix,
+        words.person,
         words.person,
         act.does(target),
         words.at()
     ))))
+}
+
+pub(super) async fn shared_relay_refusal(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    request: Option<&space_person_request::Model>,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let mut detail = "Decide in Lorebay; this sign-in cannot relay.".to_owned();
+    if let Some(request) = request {
+        let id = request.id.to_string();
+        let base = &state.settings().web_base;
+        let address = match request.space_id {
+            Some(space) => {
+                space_record_destination(tx, base, &caller.tenant_id, space, ("requests", &id))
+                    .await?
+            }
+            None => {
+                let inbox = inbox_destination(base, &caller.tenant_id);
+                inbox_with_request(&inbox, &id)
+            }
+        };
+        detail.push_str(&format!(" Open in Lorebay: {address}"));
+    }
+    Ok(PersonRequestError::RelayNotAllowed(agent_only(detail)))
 }
 
 pub(super) async fn relay_words(

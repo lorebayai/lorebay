@@ -2,6 +2,7 @@ pub(crate) const ACCESS_DENIED: &str = "access_denied";
 pub(crate) const AGENTS_DIR: &str = "agents";
 pub(crate) const AGENTS_FILE: &str = "agents.json";
 pub(crate) const AGENTS_LOCK: &str = "agents.lock";
+pub(crate) const AGENT_DISCONNECTED: &str = "agent.disconnected";
 pub(crate) const AGENT_GROUP: &str = "agent";
 pub(crate) const AGENT_HEADER: &str = "Lorebay-Agent";
 pub(crate) const AGENT_NO_SPACE: &str = "agent.no_space";
@@ -47,6 +48,8 @@ pub(crate) const ERROR: &str = "error";
 pub(crate) const EXIT_CODE: &str = "exit_code";
 pub(crate) const FAILURE_EXIT: u8 = 1;
 pub(crate) const FEATURE_UNSUPPORTED: &str = "server.feature_unsupported";
+pub(crate) const FEED_GROUP: &str = "feed";
+pub(crate) const FEED_SURFACE: &str = "feed";
 pub(crate) const FILE_GROUP: &str = "file";
 pub(crate) const GOAL_GROUP: &str = "goal";
 pub(crate) const GOAL_STATE_INVALID: &str = "goal.state_invalid";
@@ -79,6 +82,7 @@ pub(crate) const MEMBER_GROUP: &str = "member";
 pub(crate) const NAMESPACE_GROUP: &str = "namespace";
 pub(crate) const NAMESPACES: &str = "namespaces";
 pub(crate) const NOTICE: &str = "notice";
+pub(crate) const SPACE_SPONSOR_REMOVED: &str = "space.sponsor_removed";
 pub(crate) const SPACE_GROUP: &str = "space";
 pub(crate) const SPACES: &str = "spaces";
 pub(crate) const TASK_GROUP: &str = "task";
@@ -100,9 +104,10 @@ pub(crate) const SETUP_LINK_VERB: &str = "setup-link";
 pub(crate) const SERVER_SETTINGS_SURFACE: &str = "server_settings";
 pub(crate) const SETUP_LINK_PERSON_ONLY: &str = "setup_link.person_only";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
-pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 7] = [
+pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 8] = [
     (&[WEB_API_SURFACE], &WEB_API_GROUPS),
     (&[AUDIT_LOG_SURFACE], &[AUDIT_GROUP]),
+    (&[FEED_SURFACE], &[FEED_GROUP]),
     (&[PINS_SURFACE], &[PIN_GROUP]),
     (&[PROFILE_SURFACE], &[PROFILE_GROUP]),
     (&[SERVER_SETTINGS_SURFACE], &[SERVER_GROUP]),
@@ -126,10 +131,11 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 19] = [
+const WEB_API_GROUPS: [&str; 20] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
+    FEED_GROUP,
     GOAL_GROUP,
     KNOWLEDGE_GROUP,
     REQUEST_GROUP,

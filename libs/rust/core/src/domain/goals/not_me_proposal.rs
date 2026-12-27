@@ -4,18 +4,19 @@ use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use typed_builder::TypedBuilder;
 
+use super::GoalError;
 use super::change::goal_key;
 use super::confirmation;
-use super::finish::{Ending, end_goal};
+use super::finish::{Ending, end_goal, lock_open_with_descendants};
 use crate::domain::request_not_me::{
     NotMeStep, apply_due_void, check_preview_not_me, finish_preview_not_me, locked_relay,
     not_me_result, record_void,
 };
 use crate::domain::request_routing::lock_request_space;
-use crate::domain::space_access::WRITE_ROLES;
+use crate::domain::space_access::{SpaceAccessError, WRITE_ROLES};
 use crate::domain::stored::stored_time;
 use crate::entity::{space_goal, space_person_request, space_request_relay, space_task};
-use crate::repository::{GoalRepository, PersonRequestRepository, TaskRepository};
+use crate::repository::{GoalRepository, PersonRequestRepository};
 use crate::{Caller, DecidedRequest, NotMeRequestInput, PersonRequestError, Write, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -110,11 +111,12 @@ async fn lock_goal_for_not_me(
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     let tasks = if recorded.operation == "approve_goal" {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_open_under_goal(goal_id)
-            .await?
+        lock_open_with_descendants(write, goal_id)
+            .await
+            .map_err(|error| match error {
+                GoalError::Access(SpaceAccessError::StalePlan) => PersonRequestError::StalePlan,
+                other => anyhow::Error::from(other).into(),
+            })?
     } else {
         Vec::new()
     };

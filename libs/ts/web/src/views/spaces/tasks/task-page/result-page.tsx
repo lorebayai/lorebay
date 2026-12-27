@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Badge } from "@lorebay/ui/badge";
 import { Button } from "@lorebay/ui/button";
 import { CommentThread } from "@lorebay/ui/comment-thread";
@@ -81,6 +82,7 @@ function askCount(view: TaskView) {
 
 /** Brings the next ask after the current scroll position into view; past the last, the first. */
 export function AsksCount({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const count = askCount(view);
   if (!count) return null;
   return (
@@ -114,7 +116,7 @@ export function AsksCount({ view }: { view: TaskView }) {
         if (first) view.revealInReader(first.fileId, first.blockId);
       }}
     >
-      {count === 1 ? "1 ask" : `${String(count)} asks`}
+      {t("web.tasks.taskPage.asksCount", { count })}
     </button>
   );
 }
@@ -126,16 +128,21 @@ function ModeSwitch({
   mode: ReadingMode;
   onChange: (mode: ReadingMode) => void;
 }) {
+  const t = useTranslations();
   return (
     <SegmentedControl
-      aria-label="Reading mode"
+      aria-label={t("web.tasks.taskPage.readingMode")}
       value={mode}
       onValueChange={(value) => {
         if (value === "changes" || value === "whole") onChange(value);
       }}
     >
-      <SegmentedControlItem value="changes">Changes</SegmentedControlItem>
-      <SegmentedControlItem value="whole">Whole file</SegmentedControlItem>
+      <SegmentedControlItem value="changes">
+        {t("web.tasks.taskPage.changesMode")}
+      </SegmentedControlItem>
+      <SegmentedControlItem value="whole">
+        {t("web.tasks.taskPage.wholeFileMode")}
+      </SegmentedControlItem>
     </SegmentedControl>
   );
 }
@@ -149,8 +156,13 @@ function ModeLine({
   mode: ReadingMode;
   onChange: (mode: ReadingMode) => void;
 }) {
+  const t = useTranslations();
   return (
-    <p className={css.modeLine} role="group" aria-label="Reading mode">
+    <p
+      className={css.modeLine}
+      role="group"
+      aria-label={t("web.tasks.taskPage.readingMode")}
+    >
       <button
         type="button"
         aria-pressed={mode === "changes"}
@@ -158,7 +170,7 @@ function ModeLine({
           onChange("changes");
         }}
       >
-        Changes since version {String(version - 1)}
+        {t("web.tasks.taskPage.changesSinceVersion", { version: version - 1 })}
       </button>
       <span aria-hidden="true"> · </span>
       <button
@@ -168,7 +180,7 @@ function ModeLine({
           onChange("whole");
         }}
       >
-        Whole file
+        {t("web.tasks.taskPage.wholeFileMode")}
       </button>
     </p>
   );
@@ -187,11 +199,12 @@ function FilesRow({
   onSelect: (id: string) => void;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   if (phone) {
     return (
       <ToggleChips
         variant="scroll"
-        aria-label="Result files"
+        aria-label={t("web.tasks.taskPage.resultFiles")}
         className={css.fileChips}
       >
         {items.map((item) => (
@@ -213,7 +226,10 @@ function FilesRow({
   }
   return (
     <div className={css.filesRow}>
-      <TabsList aria-label="Result files" className={css.fileTabs}>
+      <TabsList
+        aria-label={t("web.tasks.taskPage.resultFiles")}
+        className={css.fileTabs}
+      >
         {items.map((item) => (
           <TabsTab key={item.id} value={item.id}>
             {item.title}
@@ -232,10 +248,14 @@ function FilesRow({
 }
 
 function FileThread({ view }: { view: TaskView }) {
+  const t = useTranslations();
   if (!view.fileComments?.length) return null;
   return (
-    <section className={css.thread} aria-label="Comments on this file">
-      <h2>Comments on this file</h2>
+    <section
+      className={css.thread}
+      aria-label={t("web.tasks.taskPage.commentsOnFile")}
+    >
+      <h2>{t("web.tasks.taskPage.commentsOnFile")}</h2>
       <CommentThread
         variant="embedded"
         comments={view.fileComments.map(({ author, date, words }, index) => ({
@@ -250,13 +270,17 @@ function FileThread({ view }: { view: TaskView }) {
 }
 
 export function ResultPage({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const delivered = view.scene.kind === "delivered";
   const body = delivered ? view.content.delivered : undefined;
   const hasBody = Boolean(body?.markdown || body?.document);
   const found = resultItems(view);
   const summaryTab = hasBody && found.length > 0;
   const items = summaryTab
-    ? [{ id: SUMMARY, title: "Summary", asks: 0 }, ...found]
+    ? [
+        { id: SUMMARY, title: t("web.tasks.taskPage.summaryTab"), asks: 0 },
+        ...found,
+      ]
     : found;
   const requested = view.reading?.fileId;
   if (view.historyRequest) return null;
@@ -281,7 +305,7 @@ export function ResultPage({ view }: { view: TaskView }) {
   const compareDocs = compareDoc
     ? view.documents.filter(({ id }) => id === compareDoc.id)
     : [];
-  const choices = resultChoices(view);
+  const choices = resultChoices(view, t);
   const hasSwitcher = choices.length > 1;
   const canCompare =
     Boolean(compareDoc && !compareDoc.singleVersion) &&
@@ -343,7 +367,7 @@ export function ResultPage({ view }: { view: TaskView }) {
               view.openCompare();
             }}
           >
-            Compare
+            {t("web.tasks.taskPage.compareAction")}
           </Button>
         )}
       </span>
@@ -393,15 +417,17 @@ export function ResultPage({ view }: { view: TaskView }) {
       {earlier && (
         <div className={css.earlier}>
           <p>
-            Reading version {String(view.version)} · version {String(latest)} is
-            the latest
+            {t("web.tasks.taskPage.readingEarlierVersion", {
+              version: view.version,
+              latest,
+            })}
           </p>
           <Button
             variant="ghost"
             size={view.phone ? "touch" : "md"}
             onClick={view.latest}
           >
-            Back to version {String(latest)}
+            {t("web.tasks.taskPage.backToVersion", { version: latest })}
           </Button>
         </div>
       )}

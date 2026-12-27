@@ -1,9 +1,11 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   AnswerOptions,
   type AnswerOptionsProps,
 } from "@lorebay/ui/answer-options";
+import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
@@ -15,14 +17,12 @@ import {
   type Outcome,
   type Request,
 } from "../request";
-import { DecisionActions, DecisionEvidence } from "./decision-view";
+import {
+  DecisionActions,
+  DecisionEvidence,
+  receiptVerbKey,
+} from "./decision-view";
 import css from "./decision-view.module.css";
-
-const ownAnswer = {
-  id: "own",
-  label: "Write my own answer",
-  own: true as const,
-};
 
 interface InlineDecisionProps {
   request: Request;
@@ -63,10 +63,16 @@ function RequestDecision({
   dialog,
   navigation,
 }: InlineDecisionProps) {
+  const t = useTranslations();
   const [refusal, setRefusal] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
+  const ownAnswer = {
+    id: "own",
+    label: t("web.requests.inlineDecision.writeOwnAnswer"),
+    own: true as const,
+  };
   function decide(...details: Parameters<Decide>) {
     if (pending.current) return;
     pending.current = true;
@@ -87,13 +93,20 @@ function RequestDecision({
   if (held)
     return (
       <p role="status" tabIndex={-1} data-decision-receipt="">
-        {held.message ?? `${held.verb} ${held.answer}`}
+        {held.message ??
+          t.rich("web.requests.decisionView.receiptLine", {
+            verb: receiptVerbKey(held.verb),
+            fallback: held.verb,
+            hasAnswer: held.answer ? "yes" : "no",
+            answer: held.answer,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         {onUndo && (
           <>
             {" "}
             ·{" "}
             <Link render={<button type="button" />} onClick={onUndo}>
-              Undo
+              {t("web.requests.inlineDecision.undo")}
             </Link>
           </>
         )}
@@ -112,7 +125,11 @@ function RequestDecision({
             : [...request.options, ownAnswer]
         }
         disabled={sending}
-        asker={{ name: request.who ?? request.asker, tint: askerTint }}
+        asker={{
+          name: request.who ?? request.askerLabel ?? request.asker,
+          bareName: request.who ?? request.asker,
+          tint: askerTint,
+        }}
         draft={request.optionOnly ? undefined : draft}
         onDraftChange={request.optionOnly ? undefined : setDraft}
         keepOpenOnPick
@@ -121,7 +138,9 @@ function RequestDecision({
             ? { kind: "editor", option: ownAnswer }
             : undefined
         }
-        labels={{ ownAnswerSubmit: "Send answer" }}
+        labels={{
+          ownAnswerSubmit: t("web.requests.inlineDecision.sendAnswer"),
+        }}
         onPick={({ option, text, keyboard }) => {
           decide(
             "Answered",
@@ -147,7 +166,9 @@ function RequestDecision({
   return (
     <>
       {actions}
-      {refusal && <p role="alert">Couldn’t send your decision. Try again.</p>}
+      {refusal && (
+        <p role="alert">{t("web.requests.inlineDecision.sendFailed")}</p>
+      )}
       <WaitingHint>{chatHint}</WaitingHint>
     </>
   );
@@ -160,17 +181,17 @@ export function InlineDecisionEvidence({
   request: Request;
   navigation: RouteNavigation;
 }) {
+  const { list } = useFormats();
+  const terms = [request.payee, request.approvalPeriod].filter(
+    (part): part is string => Boolean(part),
+  );
   return (
     <>
       {request.blocking && <RequestChip kind={request.kind} blocking />}
       {!request.amount && (
         <DecisionEvidence request={request} navigation={navigation} />
       )}
-      {request.amount && (
-        <span>
-          {[request.payee, request.approvalPeriod].filter(Boolean).join(" · ")}
-        </span>
-      )}
+      {request.amount && <span>{list(terms, "dot")}</span>}
     </>
   );
 }

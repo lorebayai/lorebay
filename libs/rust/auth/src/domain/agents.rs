@@ -35,7 +35,7 @@ use super::agent_names::check_new_agent_name;
 use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::personal_context::is_personal_tool;
-use super::plugin_offer::{awaits_plugin, holds_second_organization};
+use super::plugin_offer::awaits_plugin;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
@@ -524,8 +524,6 @@ struct AgentFacts {
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
     links: Vec<agent_sign_in_agent::Model>,
     spaces: HashMap<Uuid, AgentTaskSpace>,
-    /// The reader's sign-ins in every organization, read only while one here awaits the plugin.
-    reader_sign_ins: Vec<agent_sign_in::Model>,
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -538,11 +536,9 @@ struct ProjectionTime<'a> {
     source_ref: &'a str,
 }
 
-const MAX_AGENT_PAGE_LIMIT: u64 = 100;
-
 async fn facts_for_connections(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
 ) -> Result<AgentFacts, DbErr> {
     let connection_ids = connections
@@ -562,40 +558,27 @@ async fn facts_for_connections(
         .build()
         .by_ids_by_name(tenant, &agent_ids)
         .await?;
-    let spaces = run_spaces(transaction, (tenant, reader), &connections).await?;
-    let reader_awaits_plugin = connections
-        .iter()
-        .find(|(row, _)| row.sponsor_person_id == reader && awaits_plugin(row));
-    let reader_sign_ins = match reader_awaits_plugin {
-        Some((row, _)) => {
-            AgentSignInRepository::builder()
-                .connection(transaction)
-                .build()
-                .for_account(row.account_id)
-                .await?
-        }
-        None => Vec::new(),
-    };
+    let spaces = run_spaces(transaction, (tenant, reader, sees_open), &connections).await?;
     Ok(AgentFacts {
         reader,
         agents,
         connections,
         links,
         spaces,
-        reader_sign_ins,
     })
 }
 
 async fn run_spaces(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
     connections: &[(agent_sign_in::Model, Option<oauth_client::Model>)],
 ) -> Result<HashMap<Uuid, AgentTaskSpace>, DbErr> {
     let ids = connections
         .iter()
         .filter_map(|(row, _)| row.space_id)
         .collect::<Vec<_>>();
-    let found = findable_space_names(transaction, (&tenant.to_string(), reader), &ids).await?;
+    let found =
+        findable_space_names(transaction, (&tenant.to_string(), reader), &ids, sees_open).await?;
     Ok(found
         .into_iter()
         .map(|(id, (slug, name))| {
@@ -611,7 +594,7 @@ async fn run_spaces(
 
 async fn facts_for_agents(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
     agents: &[agent::Model],
     cutoff: i64,
 ) -> Result<AgentFacts, DbErr> {
@@ -633,7 +616,7 @@ async fn facts_for_agents(
         .by_ids_with_client(tenant, &connection_ids)
         .await?;
     connections.retain(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff));
-    facts_for_connections(transaction, (tenant, reader), connections).await
+    facts_for_connections(transaction, (tenant, reader, sees_open), connections).await
 }
 
 pub(super) fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
@@ -870,7 +853,7 @@ pub(crate) async fn list(
     let library_caller = caller.library_caller();
     let resolved_binding = resolved_requests_binding(&person.tenant_id, &person.account_id);
     let ((parsed, candidates, auth_facts), core_facts) =
-        load_agent_list_facts(&state.library, &library_caller, async |tx| {
+        load_agent_list_facts(&state.library, &library_caller, async |tx, sees_open| {
             if (options.all
                 || options.sponsor.is_some()
                 || options.resolved_requests_cursor.is_some())
@@ -883,9 +866,12 @@ pub(crate) async fn list(
                 &resolved_binding,
                 parsed.resolved_requests_cursor.as_deref(),
             )?;
-            let (candidates, auth_facts) =
-                load_auth_candidates(tx, (tenant, sponsor), (parsed.all, cutoff, sign_in_cutoff))
-                    .await?;
+            let (candidates, auth_facts) = load_auth_candidates(
+                tx,
+                (tenant, sponsor, sees_open),
+                (parsed.all, cutoff, sign_in_cutoff),
+            )
+            .await?;
             let request = build_core_request(
                 &candidates,
                 &parsed,
@@ -895,9 +881,10 @@ pub(crate) async fn list(
             Ok(((parsed, candidates, auth_facts), request))
         })
         .await?;
+    let largest = state.library.settings().core.pages.largest;
     build_list_page(
         (&person.tenant_id, &person.account_id),
-        (&options.page, &resolved_binding),
+        (&options.page, &resolved_binding, largest),
         (&parsed, candidates, &auth_facts, &core_facts),
         time,
     )
@@ -905,7 +892,7 @@ pub(crate) async fn list(
 
 fn build_list_page(
     (tenant_id, account_id): (&str, &str),
-    (page_options, resolved_binding): (&PageOptions, &CursorBinding),
+    (page_options, resolved_binding, largest): (&PageOptions, &CursorBinding, u16),
     (parsed, candidates, auth_facts, core_facts): (
         &ParsedListOptions,
         Vec<agent::Model>,
@@ -916,7 +903,7 @@ fn build_list_page(
 ) -> Result<AgentListPage, AgentError> {
     let binding = list_cursor_binding(tenant_id, account_id, parsed, core_facts)?;
     let after = decode_agent_cursor(&binding, page_options.cursor.as_deref())?;
-    let limit = page_options.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let limit = page_options.page_size.min(largest.into());
     let index = AgentFactsIndex::new(auth_facts);
     let projected = build_projected_candidates(
         candidates,
@@ -1018,7 +1005,7 @@ fn agent_refusal(
 
 async fn load_auth_candidates(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
     (all, cutoff, sign_in_cutoff): (bool, i64, i64),
 ) -> Result<(Vec<agent::Model>, AgentFacts), AgentError> {
     let repo = AgentRepository::builder().connection(transaction).build();
@@ -1035,8 +1022,13 @@ async fn load_auth_candidates(
                 .is_none_or(|at| wire_time(at) >= cutoff)
         })
         .collect();
-    let facts =
-        facts_for_agents(transaction, (tenant, reader), &candidates, sign_in_cutoff).await?;
+    let facts = facts_for_agents(
+        transaction,
+        (tenant, reader, sees_open),
+        &candidates,
+        sign_in_cutoff,
+    )
+    .await?;
     Ok((candidates, facts))
 }
 
@@ -1335,7 +1327,7 @@ pub(crate) async fn read_written_agent(
     let ((row, auth_facts), detail_facts) = read_agent_after_write(
         &state.library,
         &caller.library_caller(),
-        async |tx| -> Result<_, AgentError> {
+        async |tx, sees_open| -> Result<_, AgentError> {
             let row = AgentRepository::builder()
                 .connection(tx)
                 .build()
@@ -1344,8 +1336,13 @@ pub(crate) async fn read_written_agent(
                 .into_iter()
                 .next()
                 .ok_or(AgentError::NotFound)?;
-            let auth_facts =
-                facts_for_agents(tx, (tenant, reader), from_ref(&row), sign_in_cutoff).await?;
+            let auth_facts = facts_for_agents(
+                tx,
+                (tenant, reader, sees_open),
+                from_ref(&row),
+                sign_in_cutoff,
+            )
+            .await?;
             let (agent_id, sponsor_id) = (row.id, row.sponsor_person_id);
             Ok(((row, auth_facts), agent_id, sponsor_id))
         },
@@ -1397,9 +1394,9 @@ async fn read_agent_target(
     read_agent_transaction(
         &state.library,
         &caller.library_caller(),
-        async |tx| -> Result<_, AgentError> {
+        async |tx, sees_open| -> Result<_, AgentError> {
             let (row, auth_facts) =
-                load_agent_target(tx, caller, target, access, sign_in_cutoff).await?;
+                load_agent_target(tx, caller, target, access, (sign_in_cutoff, sees_open)).await?;
             let (agent_id, sponsor_id) = (row.id, row.sponsor_person_id);
             Ok(((row, auth_facts), agent_id, sponsor_id))
         },
@@ -1412,12 +1409,17 @@ async fn load_agent_target(
     caller: &VerifiedCaller,
     target: (&str, Result<Option<String>, ()>),
     access: (bool, &str),
-    sign_in_cutoff: i64,
+    (sign_in_cutoff, sees_open): (i64, bool),
 ) -> Result<(agent::Model, AgentFacts), AgentError> {
     let row = find_agent_target(tx, caller, target, access).await?;
     let reader = require_stored_id(&caller.person()?.person_id)?;
-    let auth_facts =
-        facts_for_agents(tx, (row.tenant_id, reader), from_ref(&row), sign_in_cutoff).await?;
+    let auth_facts = facts_for_agents(
+        tx,
+        (row.tenant_id, reader, sees_open),
+        from_ref(&row),
+        sign_in_cutoff,
+    )
+    .await?;
     Ok((row, auth_facts))
 }
 
@@ -1478,7 +1480,7 @@ fn sign_in_key(row: &agent_sign_in::Model, now: i64) -> SignInKey {
 fn page_sign_ins<R: Borrow<agent_sign_in::Model>, C>(
     mut rows: Vec<(R, C)>,
     (binding, now): (&CursorBinding, i64),
-    options: &PageOptions,
+    (options, largest): (&PageOptions, u16),
 ) -> Result<Page<(R, C)>, AgentError> {
     let after = options
         .cursor
@@ -1489,7 +1491,7 @@ fn page_sign_ins<R: Borrow<agent_sign_in::Model>, C>(
     if let Some(after) = after {
         rows.retain(|(row, _)| sign_in_key(row.borrow(), now) > after);
     }
-    let limit = usize::try_from(options.page_size.min(MAX_AGENT_PAGE_LIMIT))
+    let limit = usize::try_from(options.page_size.min(largest.into()))
         .map_err(|_| AgentError::InvalidCursor)?;
     let more = rows.len() > limit;
     rows.truncate(limit);
@@ -1530,7 +1532,8 @@ pub(crate) async fn list_agent_sign_ins(
         .iter()
         .map(|(row, client)| (row, client.as_ref()))
         .collect();
-    let page = page_sign_ins(rows, (&binding, time.now), &options)?;
+    let largest = state.library.settings().core.pages.largest;
+    let page = page_sign_ins(rows, (&binding, time.now), (&options, largest))?;
     let index = AgentFactsIndex::new(&auth_facts);
     let items = page
         .items
@@ -1833,10 +1836,15 @@ pub(crate) async fn list_sign_ins(
         .build()
         .list((&person.account_id, &person.tenant_id), cutoff)
         .await?;
-    let page = page_sign_ins(rows, (&binding, time.now), &options)?;
+    let largest = state.library.settings().core.pages.largest;
+    let page = page_sign_ins(rows, (&binding, time.now), (&options, largest))?;
+    let sees_open = state
+        .library
+        .sees_open_spaces(&transaction, &caller.library_caller())
+        .await?;
     let facts = facts_for_connections(
         &transaction,
-        (tenant, require_stored_id(&person.person_id)?),
+        (tenant, require_stored_id(&person.person_id)?, sees_open),
         page.items,
     )
     .await?;
@@ -1872,9 +1880,13 @@ pub(crate) async fn read_sign_in(
         .find(|(row, _)| can_manage || row.account_id.to_string() == person.account_id)
         .filter(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff))
         .ok_or(AgentError::NotFound)?;
+    let sees_open = state
+        .library
+        .sees_open_spaces(&transaction, &caller.library_caller())
+        .await?;
     let facts = facts_for_connections(
         &transaction,
-        (tenant, require_stored_id(&person.person_id)?),
+        (tenant, require_stored_id(&person.person_id)?, sees_open),
         vec![(row, client)],
     )
     .await?;
@@ -1895,7 +1907,6 @@ struct AgentFactsIndex<'a> {
     links_by_agent: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     links_by_connection: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     spaces: &'a HashMap<Uuid, AgentTaskSpace>,
-    reader_sign_ins: &'a [agent_sign_in::Model],
 }
 
 impl<'a> AgentFactsIndex<'a> {
@@ -1928,7 +1939,6 @@ impl<'a> AgentFactsIndex<'a> {
             .links_by_agent(links_by_agent)
             .links_by_connection(links_by_connection)
             .spaces(&facts.spaces)
-            .reader_sign_ins(facts.reader_sign_ins.as_slice())
             .build()
     }
 
@@ -2436,9 +2446,6 @@ fn project_connection(
             && awaits_plugin(row))
         .then(|| sign_in_tool(row))
         .flatten()
-        .filter(|tool| {
-            !holds_second_organization(index.reader_sign_ins, row.tenant_id, tool, time.now)
-        })
         .map(|tool| lorebay_core::plugin_request(tool, time.source_ref)),
     })
 }

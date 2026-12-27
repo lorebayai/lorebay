@@ -147,6 +147,7 @@ async function FeedPage({
         webBase={host.bases.web}
         timeZone={timeZone}
         viewerId={viewerId}
+        reader={namespace.person_id}
         spaceBanner={
           space && (
             <>
@@ -170,6 +171,6 @@ async function FeedPage({
 }
 
 export default withAreas(
-  ["agents", "catchUp", "ui.files", "requests", "spaces"],
+  ["agents", "web.catchUp", "ui.files", "requests", "spaces"],
   FeedPage,
 );

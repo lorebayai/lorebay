@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::Utc;
 use lorebay_http::ApiTime;
 use lorebay_messages::Catalogs;
-use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use lorebay_storage::{ScopeKind, non_removal_tombstones, scope_has_tombstone};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query, SelectStatement,
@@ -18,10 +18,20 @@ use uuid::Uuid;
 use super::SearchNameRepository;
 use super::knowledge::{collated, folded_words_condition};
 use super::member::reader_active_spaces;
+use super::tenant::live_tenant_ids;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{member, space_hold, space_person, space_slug, space_tenant};
 use crate::{MembershipPosition, SpaceIdentity, SpaceRole, SpaceVisibility, TaskKeyword};
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OutsideSpaces<'a> {
+    pub tenant: &'a str,
+    pub person: Uuid,
+    pub reach: bool,
+    pub open: bool,
+}
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -145,6 +155,25 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    pub async fn joinable_by_id(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        person: Uuid,
+    ) -> Result<bool, DbErr> {
+        Ok(Entity::find_by_id(space)
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::State.eq("active"))
+            .filter(addressable_space((Entity, Column::Id)))
+            .filter(joinable_outside(person))
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await?
+            .is_some())
+    }
+
     /// The tenant's Open spaces, by name, then ID.
     pub async fn open_ids_in_tenant(&self, tenant: Uuid) -> Result<Vec<Uuid>, DbErr> {
         let backend = self.connection.get_database_backend();
@@ -163,17 +192,22 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn outside_page(
         &self,
-        (tenant, person, reach): (&str, Uuid, bool),
+        outside: OutsideSpaces<'_>,
         after: Option<MembershipPosition<'_>>,
         limit: u64,
         filters: (Option<&TaskKeyword>, Option<SpaceVisibility>),
     ) -> Result<Vec<OutsideSpaceRow>, DbErr> {
-        let query = outside_spaces((tenant, person, reach))
+        let joinable = if outside.open {
+            joinable_outside(outside.person)
+        } else {
+            Expr::val(false)
+        };
+        let query = outside_spaces(outside)
             .select_only()
             .columns([Column::Id, Column::Name, Column::NameFolded])
             .columns([Column::Visibility, Column::About])
             .column(space_slug::Column::Slug)
-            .expr_as(joinable_outside(person), "joinable");
+            .expr_as(joinable, "joinable");
         space_page_query(
             self.connection.get_database_backend(),
             query,
@@ -219,6 +253,27 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         Entity::find()
             .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::Id.is_in(ids))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn live_by_ids_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let live_tenant = live_tenant_ids()
+            .and_where(space_tenant::Column::Id.eq(tenant))
+            .to_owned();
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids))
+            .filter(Expr::exists(live_tenant))
+            .filter(scope_has_tombstone(ScopeKind::Tenant, Expr::val(tenant)).not())
+            .filter(addressable_space((Entity, Column::Id)))
             .all(self.connection)
             .await
     }
@@ -393,23 +448,28 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 }
 
 /// The IDs of the spaces the directory shows a person who isn't their member.
-pub(crate) fn outside_space_ids(filters: (&str, Uuid, bool)) -> SelectStatement {
-    outside_spaces(filters)
+pub(crate) fn outside_space_ids(outside: OutsideSpaces<'_>) -> SelectStatement {
+    outside_spaces(outside)
         .select_only()
         .column(Column::Id)
         .into_query()
 }
 
 /// Active spaces a person sees from outside: the ones they may join, and every one with Reach.
-fn outside_spaces((tenant, person, reach): (&str, Uuid, bool)) -> Select<Entity> {
+fn outside_spaces(outside: OutsideSpaces<'_>) -> Select<Entity> {
+    let visible = if outside.open {
+        joinable_outside(outside.person).or(Expr::val(outside.reach))
+    } else {
+        Expr::val(outside.reach)
+    };
     Entity::find()
         .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
         .filter(addressable_space((Entity, Column::Id)))
-        .filter(Column::TenantId.eq(stored_id(tenant)))
+        .filter(Column::TenantId.eq(stored_id(outside.tenant)))
         .filter(Column::State.eq("active"))
         .filter(space_slug::Column::RetainedAt.is_null())
-        .filter(joinable_outside(person).or(Expr::val(reach)))
-        .filter(Column::Id.not_in_subquery(reader_active_spaces(person)))
+        .filter(visible)
+        .filter(Column::Id.not_in_subquery(reader_active_spaces(outside.person)))
 }
 
 pub(crate) fn current_identity_query() -> Select<Entity> {
@@ -452,7 +512,7 @@ pub(super) fn space_page_query<E: EntityTrait>(
         .limit(limit))
 }
 
-pub(super) fn addressable_space(id: impl IntoColumnRef) -> Expr {
+pub(crate) fn addressable_space(id: impl IntoColumnRef) -> Expr {
     Expr::not_exists(non_removal_tombstones(ScopeKind::Space, Expr::col(id)))
 }
 

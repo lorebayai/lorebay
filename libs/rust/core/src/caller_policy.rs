@@ -23,7 +23,8 @@ use crate::{
 
 /// Allows or refuses each call before Core locks a row. An agent's join first locks its sponsor's account, tenant and link.
 /// An agent's create asks its join too, after its own locks and any naming of the agent, before it writes the space.
-/// It answers from rows only: it locks and writes nothing and makes no outside call.
+/// It answers from rows only: it writes nothing, makes no outside call, and locks nothing
+/// except in `removal_needs_fresh_sign_in`, which may lock its own rows on the removal's transaction.
 /// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
 pub trait CallerPolicy: Send + Sync {
     /// Answers the namespace permissions in the read transaction, including any Host permissions.
@@ -62,6 +63,29 @@ pub trait CallerPolicy: Send + Sync {
             Ok(answers)
         }
         .boxed()
+    }
+
+    /// Whether Open spaces the caller isn't in are discovered by Open visibility alone.
+    /// Asked once per call that needs it, in that read's transaction. Defaults to `true`.
+    /// Setup-link reads may pass no org role and a new person ID for an account not yet in the org.
+    fn sees_open_spaces<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<bool>> {
+        ready(Ok(true)).boxed()
+    }
+
+    /// Whether this removal, leaving included, needs a fresh sign-in; default none.
+    /// Asked on the removal's transaction after `allow_person_removal` and before the sign-in check;
+    /// rows the server locks before the sign-in may be locked here. Writes nothing and makes no outside call.
+    fn removal_needs_fresh_sign_in<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _person_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool>> {
+        ready(Ok(false)).boxed()
     }
 }
 
@@ -306,6 +330,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::RevisePlan
             | WriteOperation::JoinGoal
             | WriteOperation::PursueGoal
+            | WriteOperation::BindGoal
             | WriteOperation::ReleaseGoal
             | WriteOperation::ReopenGoal
             | WriteOperation::SetGoal
@@ -328,6 +353,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateTenant
             | WriteOperation::DeleteAccount
             | WriteOperation::DeleteAgentFile
+            | WriteOperation::DeleteExpiredAccountLinks
             | WriteOperation::DeleteExpiredAuthorizationCodes
             | WriteOperation::DeleteExpiredDeviceSignInRequests
             | WriteOperation::DeleteExpiredSignIns

@@ -48,6 +48,8 @@ export interface PeopleNavigation {
 }
 
 export interface RemovalImpact {
+  /** The server's own Access line, when present. */
+  access?: string;
   agents?: readonly {
     agent: SponsoredAgent;
     pursuits?: number;
@@ -59,10 +61,26 @@ export interface RemovalImpact {
   cliSignIns?: number;
   webhooks?: number;
   goals?: readonly { id: string; name: string; recipient: string }[];
-  requests?: readonly { id: string; name: string; recipient: string }[];
-  privateTasks?: { tasks: number; spaces: number };
+  requests?: readonly {
+    id: string;
+    name: string;
+    count?: number;
+    recipient: string | null;
+  }[];
+  withdrawnRequests?: readonly {
+    id: string;
+    spaceName?: string;
+    count: number;
+  }[];
+  privateTasks?: {
+    tasks: number;
+    plannedTasks?: number;
+    taskRequests?: number;
+    pursuits?: number;
+    spaces: number;
+  };
   privateGoals?: { goals: number; spaces: number };
-  privateRequests?: { requests: number; spaces: number };
+  privateRequests?: { requests: number; unassigned?: number; spaces: number };
   hostLines?: readonly string[];
   /** The server's words when its own rule already holds the removal back. */
   refusal?: string;
@@ -88,7 +106,8 @@ export function initials(name: string, limit = 2) {
       (word) =>
         graphemes.segment(word)[Symbol.iterator]().next().value?.segment ?? "",
     )
-    .join("");
+    .join("")
+    .toUpperCase();
 }
 
 export function memberRole(member: MemberRecord, roles: readonly HostRole[]) {

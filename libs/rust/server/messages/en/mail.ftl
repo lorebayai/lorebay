@@ -7,6 +7,7 @@ server-relay-decision-recorded = Decision recorded
 
 # A summary email's rows for the requests waiting on the reader.
 server-digest-row-title = { $title }
+server-digest-a-task = a task
 server-digest-row-keyed-title = { $key } { $title }
 server-digest-row-open = Open { $title }
 # A row's line: who asks what, with their words where they wrote any.
@@ -23,3 +24,7 @@ server-digest-row-deliver = { $asker } delivered result v{ $version }
 server-digest-row-deliver-quoted = { $asker } delivered result v{ $version }: "{ $words }"
 # The summary's preview line where its first row has words.
 server-digest-row-preview = { $asker }: "{ $words }"
+
+server-recovery-subject = Reset your Lorebay password
+server-recovery-body = Someone asked to reset the password of your Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email; your password stays the same.
+server-recovery-action = Set a new password

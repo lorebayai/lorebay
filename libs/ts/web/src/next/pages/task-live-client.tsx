@@ -1,8 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import type { RecordPinControls } from "@lorebay/ui/pin-button";
-import { createToaster, ToastRegion } from "@lorebay/ui/toast";
+import { formats } from "@lorebay/ui/format";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -10,10 +9,8 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useMemo,
-  useOptimistic,
   useRef,
   useState,
-  useTransition,
 } from "react";
 
 import type { TaskDetail } from "../../api/tasks";
@@ -23,9 +20,8 @@ import {
 } from "../../api/view-choices";
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
-import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import type { RecordPinState } from "../../server/record-pin-read";
 import { refreshPage } from "../../shell/navigation";
-import { usePinUndoFeedback } from "../../shell/pin-undo";
 import {
   sceneRouteHref,
   type SceneNavigation,
@@ -36,11 +32,10 @@ import {
   type TaskLiveViewProps,
 } from "../../views/spaces/outlines/task-live-view/task-live-view";
 import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/model";
-import { taskPinAction } from "../actions/task-pin";
 import { saveLiveViewChoiceAction } from "../actions/view-choice";
 import { CurrentLiveView } from "../layouts/current-namespace";
 import { spaceFileHref } from "./files-data";
-import { networkResult } from "./network-result";
+import { useRecordPin } from "./use-record-pin";
 import {
   CHAPTER,
   decided,
@@ -60,6 +55,7 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { taskAgent } from "./tasks-data";
 import { useTaskDecision } from "./task-session";
 import { taskFileContentUrl } from "./task-texts";
 import { useDevice } from "./use-phone";
@@ -95,12 +91,6 @@ function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
   );
 }
 
-export interface TaskLivePinState {
-  pinned: boolean;
-  place?: number;
-  pinnedBy?: string;
-}
-
 export interface TaskLiveClientProps {
   scene: SceneNavigation;
   webBase: string;
@@ -111,7 +101,7 @@ export interface TaskLiveClientProps {
     archived?: boolean;
     held?: boolean;
   };
-  pin?: TaskLivePinState;
+  pin?: RecordPinState;
   choice?: LiveViewChoice;
   detail: TaskDetail;
   index: Outline;
@@ -303,90 +293,19 @@ export function TaskLiveClient({
         settle(false);
       });
   };
-  const [optimisticPin, setOptimisticPin] = useOptimistic(pin);
-  const [, startPin] = useTransition();
-  const pinFeedback = usePinUndoFeedback();
-  const [pinErrorToaster] = useState(() => createToaster({ duration: 10_000 }));
-  const canPin =
-    (space.role === "owner" || space.role === "admin") &&
-    !space.archived &&
-    !space.held;
-  const changePin = (next: boolean, intent?: "undo", restorePlace?: number) => {
-    const place = next ? restorePlace : optimisticPin?.place;
-    const key = `live-view:${detail.task_id}`;
-    const spaceName = space.name ?? "";
-    const pinnedText = (translate: typeof t) =>
-      translate("web.tasks.liveViewPin.pinned", {
-        key: detail.key,
-        space: spaceName,
-      });
-    const unpinnedText = (translate: typeof t) =>
-      translate("web.tasks.liveViewPin.unpinned", {
-        key: detail.key,
-        space: spaceName,
-      });
-    startPin(async () => {
-      setOptimisticPin(
-        next ? { pinned: true, place, pinnedBy: undefined } : { pinned: false },
-      );
-      const result = await networkResult(() =>
-        taskPinAction({
-          namespace: namespaceId,
-          space: scene.spaceId,
-          taskId: detail.task_id,
-          pinned: next,
-          place: next && intent === "undo" ? place : undefined,
-          idempotencyKey: newIdempotencyKey(),
-          moveKey:
-            next && intent === "undo" && place !== undefined
-              ? newIdempotencyKey()
-              : undefined,
-        }),
-      );
-      if (!result.ok) {
-        pinErrorToaster(
-          refusalText(t, result) ?? t("web.tasks.liveViewPin.updateFailed"),
-        );
-        return;
-      }
-      if (next) {
-        pinFeedback?.pinned(key, pinnedText);
-      } else {
-        pinFeedback?.unpinned({
-          key,
-          message: unpinnedText,
-          restoredMessage: pinnedText,
-          restore: () => {
-            changePin(true, "undo", place);
-            return false;
-          },
-        });
-      }
-      router.refresh();
-    });
-  };
-  const pinControls: RecordPinControls | undefined =
-    optimisticPin && (canPin || optimisticPin.pinned)
-      ? {
-          objectName: detail.key,
-          targets: [
-            {
-              id: scene.spaceId,
-              label: space.name ?? "",
-              pinned: optimisticPin.pinned,
-              disabled: !canPin,
-              pinnedBy: optimisticPin.pinned
-                ? optimisticPin.pinnedBy
-                : undefined,
-            },
-          ],
-          onTargetChange: canPin
-            ? (_id, next, intent) => {
-                changePin(next, intent);
-              }
-            : undefined,
-        }
-      : undefined;
+  const recordPin = useRecordPin({
+    namespaceId,
+    spaceId: scene.spaceId,
+    space: {
+      name: space.name,
+      role: space.role,
+      archived: Boolean(space.archived),
+      held: Boolean(space.held),
+    },
+    record: { id: detail.task_id, objectName: detail.key, kind: "live-view" },
+    pin,
+  });
+  const pinControls = recordPin.controls;
   const clock = useMinuteClock(
     pageClock,
     !detail.ended_at && !index?.header?.ended_at,
@@ -430,7 +349,7 @@ export function TaskLiveClient({
           : [],
       )[0]
     : undefined;
-  const settledBy = settled && decided(settled);
+  const settledBy = settled && decided(settled, t);
   const request =
     current ??
     held ??
@@ -438,7 +357,7 @@ export function TaskLiveClient({
     own[0] ??
     answerable[0];
   const holds = own.flatMap(
-    (entry) => waitingHoldEntry(task, entry, clock) ?? [],
+    (entry) => waitingHoldEntry(t, task, entry, clock) ?? [],
   );
   const decision = useTaskDecision(
     source,
@@ -484,6 +403,7 @@ export function TaskLiveClient({
   const people = snapshot?.people;
   const live = useMemo(() => {
     return projectLiveScene({
+      t,
       detail,
       index,
       open: {
@@ -520,6 +440,7 @@ export function TaskLiveClient({
       fileHref: links.file,
     });
   }, [
+    t,
     webBase,
     scene,
     detail,
@@ -537,7 +458,7 @@ export function TaskLiveClient({
   const shown = offline
     ? {
         ...live,
-        notice: { kind: "offline" as const, text: "Can’t update this page." },
+        notice: { kind: "offline" as const },
       }
     : live;
 
@@ -607,19 +528,31 @@ export function TaskLiveClient({
           closed
             ? {
                 id: request.id,
-                title: requestWording(request),
-                asker: requester(request, { name: live.agent }).name,
+                title: requestWording(request, t),
+                asker: requester(
+                  t,
+                  reader,
+                  request,
+                  {
+                    name: live.agent,
+                    bareName: taskAgent(task).name ?? undefined,
+                  },
+                  t("web.tasks.taskPage.formerMember"),
+                ),
                 outcome:
                   settledBy &&
-                  [
-                    settledBy.mark,
-                    settled.resolution?.by?.id === reader
-                      ? "you"
-                      : settledBy.by,
-                    settledBy.answer,
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
+                  formats(clock.locale, clock.timeZone).list(
+                    [
+                      settledBy.mark,
+                      settled.resolution?.by?.id === reader
+                        ? t("web.tasks.taskPage.you")
+                        : settledBy.by
+                          ? `\u2068${settledBy.by}\u2069`
+                          : undefined,
+                      settledBy.answer,
+                    ].filter((part): part is string => Boolean(part)),
+                    "dot",
+                  ),
                 close,
               }
             : undefined
@@ -681,12 +614,7 @@ export function TaskLiveClient({
         phone={phone}
         pin={pinControls}
         shortcuts
-        actors={Object.fromEntries(
-          namedAgents(task, index, opened).map((name) => [
-            name,
-            { name, tint: 1 },
-          ]),
-        )}
+        actors={namedAgents(t, reader, task, index, opened)}
         availability={
           at !== undefined &&
           (number === undefined ||
@@ -774,7 +702,7 @@ export function TaskLiveClient({
         onSuggest={noop}
         onWithdraw={noop}
       />
-      <ToastRegion toaster={pinErrorToaster} maxVisible={1} />
+      {recordPin.toaster}
     </>
   );
 }

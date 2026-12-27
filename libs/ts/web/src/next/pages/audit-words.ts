@@ -85,6 +85,7 @@ const eventKeys = new Map<string, Parameters<Translate>[0]>([
   ["goal.declined", "web.audit.event.goalDeclined"],
   ["goal.achieved", "web.audit.event.goalAchieved"],
   ["goal.dropped", "web.audit.event.goalDropped"],
+  ["goal.goal_mode_bound", "web.audit.event.goalModeBound"],
   ["goal.health_changed", "web.audit.event.goalHealthChanged"],
   ["goal.not_yet", "web.audit.event.goalNotYet"],
   ["goal.owner_changed", "web.audit.event.goalOwnerChanged"],

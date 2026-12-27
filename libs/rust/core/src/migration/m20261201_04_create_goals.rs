@@ -351,6 +351,26 @@ fn pursuit() -> TableCreateStatement {
         .col(timestamp_with_time_zone(StartedAt))
         .col(timestamp_with_time_zone_null(EndedAt))
         .col(text_null(EndReason))
+        .col(text_null(EndReasonCode))
+        .col(json_binary_null(EndReasonValues))
+        .col(text_null(GoalMode))
+        .col(timestamp_with_time_zone_null(GoalModeBoundAt))
+        .check((
+            "space_goal_pursuit_end_reason_code_values_check",
+            Expr::col(EndReasonCode)
+                .is_null()
+                .eq(Expr::col(EndReasonValues).is_null()),
+        ))
+        .check((
+            "space_goal_pursuit_end_reason_code_check",
+            length(EndReasonCode).between(1, 100),
+        ))
+        .check((
+            "space_goal_pursuit_end_reason_words_code_check",
+            Expr::col(EndReason)
+                .is_null()
+                .or(Expr::col(EndReasonCode).is_null()),
+        ))
         .col(timestamp_with_time_zone(CreatedAt))
         .col(timestamp_with_time_zone(UpdatedAt))
         .to_owned();
@@ -361,6 +381,16 @@ fn pursuit() -> TableCreateStatement {
 fn pursuit_constraints(table: &mut TableCreateStatement) {
     use SpaceGoalPursuit::*;
     table
+        .check((
+            "space_goal_pursuit_goal_mode_bound_at_check",
+            Expr::col(GoalMode)
+                .is_null()
+                .eq(Expr::col(GoalModeBoundAt).is_null()),
+        ))
+        .check((
+            "space_goal_pursuit_goal_mode_check",
+            length(GoalMode).between(1, TEXT_CEILING),
+        ))
         .index(
             Index::create()
                 .name("space_goal_pursuit_tenant_id_id_key")
@@ -384,9 +414,9 @@ fn pursuit_constraints(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_pursuit_ended_at_end_reason_check",
-            Expr::col(EndedAt)
+            Expr::col(EndedAt).is_null().eq(Expr::col(EndReason)
                 .is_null()
-                .eq(Expr::col(EndReason).is_null()),
+                .and(Expr::col(EndReasonCode).is_null())),
         ))
         .check((
             "space_goal_pursuit_end_reason_check",
@@ -513,15 +543,35 @@ fn round() -> TableCreateStatement {
 
 fn round_decision() -> TableCreateStatement {
     use SpaceGoalRoundDecision::*;
-    TableBuilder::create()
+    let mut table = TableBuilder::create()
         .table(Table)
         .col(uuid(RoundId))
         .col(integer(Position))
         .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(big_integer(Number))
         .col(text(Choice))
         .col(text_null(Reason))
         .col(text_null(AlternativesRuledOut))
         .col(text_null(DeadEnds))
+        .index(
+            Index::create()
+                .name("space_goal_round_decision_space_id_number_key")
+                .unique()
+                .col(SpaceId)
+                .col(Number),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_round_decision_tenant_id_space_id_fkey",
+            SpaceGoalRoundDecision::Table,
+            (TenantId, SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .check((
+            "space_goal_round_decision_number_check",
+            Expr::col(Number).gte(1),
+        ))
         .primary_key(
             Index::create()
                 .name("space_goal_round_decision_pkey")
@@ -539,6 +589,14 @@ fn round_decision() -> TableCreateStatement {
             "space_goal_round_decision_position_check",
             Expr::col(Position).gte(0),
         ))
+        .to_owned();
+    round_decision_checks(&mut table);
+    table
+}
+
+fn round_decision_checks(table: &mut TableCreateStatement) {
+    use SpaceGoalRoundDecision::*;
+    table
         .check((
             "space_goal_round_decision_choice_check",
             length(Choice).between(1, TEXT_CEILING),
@@ -554,8 +612,7 @@ fn round_decision() -> TableCreateStatement {
         .check((
             "space_goal_round_decision_dead_ends_check",
             length(DeadEnds).between(1, TEXT_CEILING),
-        ))
-        .to_owned()
+        ));
 }
 
 fn round_found() -> TableCreateStatement {
@@ -607,6 +664,7 @@ fn finding() -> TableCreateStatement {
         .col(big_integer(WordingVersion))
         .col(uuid(PersonId))
         .col(uuid_null(AgentId))
+        .col(uuid_null(EvidenceAgentId))
         .col(boolean(Independent))
         .col(boolean(SetsState))
         .col(text(Verdict))
@@ -669,6 +727,12 @@ fn finding_constraints(table: &mut TableCreateStatement) {
 
 fn finding_checks(table: &mut TableCreateStatement) {
     use SpaceGoalFinding::*;
+    table.check((
+        "space_goal_finding_evidence_agent_check",
+        Cond::any()
+            .add(Expr::col(EvidenceAgentId).is_null())
+            .add(Expr::col(AgentId).is_null()),
+    ));
     table
         .check((
             "space_goal_finding_verdict_check",

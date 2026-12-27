@@ -167,6 +167,7 @@ async function PersonalUpdates({
             host.bases.web,
             undefined,
             t,
+            namespace.person_id,
           ),
     );
     return {
@@ -340,7 +341,7 @@ async function NamespacePage({
     return (
       <>
         <DrawnNamespace id={namespace.id} address={address} />
-        <Messages areas={["catchUp", "ui.files", "ui.goals", "requests"]}>
+        <Messages areas={["web.catchUp", "ui.files", "ui.goals", "requests"]}>
           <Suspense fallback={<PersonalUpdatesLoading />}>
             <PersonalUpdates
               namespace={namespace}
@@ -359,10 +360,11 @@ async function NamespacePage({
         <DrawnNamespace id={namespace.id} address={address} />
         <Messages
           areas={[
-            "ui.agents",
+            "ui.diffView",
             "ui.files",
             "ui.goals",
             "web.knowledge",
+            "web.requestPages",
             "requests",
           ]}
         >
@@ -384,12 +386,14 @@ async function NamespacePage({
       <DrawnNamespace id={namespace.id} address={address} />
       <Messages
         areas={[
-          "ui.agents",
+          "ui.diffView",
           "ui.files",
           "ui.goals",
-          "home",
+          "web.home",
           "web.knowledge",
+          "web.requestPages",
           "requests",
+          "ui.spaces",
         ]}
       >
         <Suspense fallback={<NamespaceLoading />}>

@@ -36,6 +36,7 @@ use lorebay_core::{
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
 use lorebay_database::{Backend, DEFAULT_WRITE_TIME};
+use lorebay_http::PageSizes;
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
@@ -1050,7 +1051,7 @@ async fn earlier_task(auth: &AuthState, owner: &Caller, author: &Caller) -> Resu
                     .name
                     .clone(),
             ),
-            join_code: prompt.join_code,
+            join_code: Some(prompt.join_code),
             target_space: None,
             rename_of: None,
             new_agent: false,
@@ -1076,7 +1077,7 @@ async fn assert_earlier_task(
             library,
             caller,
             "earlier",
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             TaskGroupQuery {
                 filters: TaskFilters::builder()
                     .person(None)

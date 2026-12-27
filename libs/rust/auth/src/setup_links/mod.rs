@@ -38,10 +38,11 @@ pub use issue::{
 };
 pub(crate) use read::{SetupLinkAcceptanceMode, read_by_code};
 pub use read::{
-    SetupLinkAccount, SetupLinkView, read_setup_link_by_confirm_code_in, read_setup_link_in,
+    SetupLinkAccount, SetupLinkView, live_setup_link_ids_in, read_setup_link_by_confirm_code_in,
+    read_setup_link_in,
 };
 pub(crate) use reset::{AccountLinkError, ResetAccount, reset_account_by_link};
-pub use spaces::accepted_spaces_in;
+pub use spaces::{accepted_spaces_in, setup_link_offers_in};
 pub use used::{SetupLinkUsed, SetupLinkUsedCallback};
 
 /// A signed-in account's offer and actual channel, supplied by a trusted Host.

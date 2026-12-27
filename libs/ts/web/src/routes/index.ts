@@ -366,7 +366,7 @@ const sharedRoutes = {
   },
   settings_appearance: {
     path: "/settings/appearance",
-    surface: "appearance",
+    surface: "web",
     built: true,
     audience: "signed_in",
     frame: "shell",
@@ -550,7 +550,7 @@ const sharedRoutes = {
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
-    hints: ["knowledge", "requests", "comments"],
+    hints: ["knowledge", "requests", "comments", "pins"],
   },
   files: {
     path: "/[namespace]/[space]/files",
@@ -559,7 +559,7 @@ const sharedRoutes = {
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
-    hints: ["files", "tasks", "requests"],
+    hints: ["files", "tasks", "requests", "pins"],
   },
   file: {
     path: "/[namespace]/[space]/files/[...path]",
@@ -567,7 +567,7 @@ const sharedRoutes = {
     built: true,
     audience: { permission: "read_content" },
     frame: "shell",
-    hints: ["files", "comments", "tasks", "requests"],
+    hints: ["files", "comments", "tasks", "requests", "pins"],
   },
   space_feed: {
     path: "/[namespace]/[space]/feed",

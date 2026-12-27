@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
@@ -7,15 +9,18 @@ use chrono::Utc;
 use lorebay_auth::{
     AccountInbound, AccountStore, AuthState, NewAccount, NewSetupLink, SetupLinkAcceptance,
     SetupLinkAccepted, SetupLinkError, SetupLinkGiven, VerifiedCaller,
-    accept_setup_link_in_transaction, accepted_spaces_in, create_setup_link, read_setup_link_in,
+    accept_setup_link_in_transaction, accepted_spaces_in, create_setup_link,
+    live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
 };
 use lorebay_core::{
     ActorChannel, Caller, NewSpace, OperationWriteRecord, OrgRole, RemovalConfirmation,
     SetupLinkSpace, SetupLinkSpaceOffer, SpaceAdders, SpaceChanges, SpaceRole, SpaceRoleCapInput,
     SpaceVisibility, TenantKind, WriteOperation, add_space_member, archive_space, change_space,
-    change_space_role_cap, create_space_as_owner, read_role, remove_person, remove_space_member,
+    change_space_role_cap, create_space_as_owner, delete_space, read_role, remove_person,
+    remove_space_member,
 };
 use lorebay_database::begin_read;
+use lorebay_http::RateLimitStore;
 use lorebay_types::Secret;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -39,17 +44,14 @@ async fn setup_link_adds_its_spaces() -> Result<()> {
         let offers = [
             offer(design, SpaceRole::Viewer, Some(alice)),
             offer(retired, SpaceRole::Contributor, None),
-            offer(launch, SpaceRole::Contributor, None),
+            viewer_ceiling(launch),
         ];
         let link = team.give(&offers).await?;
         archive_space(&team.state.library, &team.alice, "retired", true).await?;
         let accepted = team.accept("dana", &link).await?;
         assert_eq!(
             held(&accepted.spaces),
-            [
-                ("design", SpaceRole::Viewer),
-                ("launch", SpaceRole::Contributor)
-            ]
+            [("design", SpaceRole::Viewer), ("launch", SpaceRole::Viewer)]
         );
         Ok(())
     })
@@ -61,11 +63,9 @@ async fn setup_link_adds_its_spaces_to_an_existing_person() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db).await?;
         let design = team.space("design", &[]).await?;
-        let link = team
-            .give(&[offer(design, SpaceRole::Contributor, None)])
-            .await?;
+        let link = team.give(&[viewer_ceiling(design)]).await?;
         let (accepted, records) = team.accept_recorded("bob", &link).await?;
-        assert_eq!(held(&accepted.spaces), [("design", SpaceRole::Contributor)]);
+        assert_eq!(held(&accepted.spaces), [("design", SpaceRole::Viewer)]);
         let bob = team.person("bob").await?.to_string();
         let recorded: Vec<_> = records
             .iter()
@@ -75,6 +75,117 @@ async fn setup_link_adds_its_spaces_to_an_existing_person() -> Result<()> {
             })
             .collect();
         assert_eq!(recorded, [(WriteOperation::AddMember, Some(bob.as_str()))]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_live_ids_exclude_used_and_expired_links() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        team.harness.clock.set(Utc::now().into());
+        let used = team.give(&[]).await?;
+        team.accept("dana", &used).await?;
+        let live = team.give(&[]).await?;
+        let mut short = team.link(None);
+        short.lifetime = Some(Duration::from_secs(1));
+        let expired = create_setup_link(&team.harness.state, short).await?;
+        team.harness.clock.set(expired.expires_at.into());
+
+        let tx = begin_read(team.state.database.connection()).await?;
+        let ids = [used.id, live.id, expired.id, live.id];
+        let live_ids = live_setup_link_ids_in(&tx, &team.state, team.tenant, &ids).await?;
+        assert_eq!(live_ids, HashSet::from([live.id]));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_live_ids_hide_links_from_another_organization() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let link = team.give(&[]).await?;
+        let rival = make_org(&team.harness, "bob", "rival").await?;
+        let tenant = Uuid::parse_str(&rival.tenant.id)?;
+
+        let tx = begin_read(team.state.database.connection()).await?;
+        let ids = live_setup_link_ids_in(&tx, &team.state, tenant, &[link.id]).await?;
+        assert!(ids.is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_stored_offers_keep_archived_and_omit_deleted_spaces() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let archived = viewer_ceiling(team.space("Archived", &[]).await?);
+        let deleted = viewer_ceiling(team.space("Deleted", &[]).await?);
+        let alice = Uuid::parse_str(&team.alice.person_id)?;
+        let active = offer(
+            team.space("Active", &[]).await?,
+            SpaceRole::Viewer,
+            Some(alice),
+        );
+        let link = team.give(&[archived, deleted, active]).await?;
+        archive_space(&team.state.library, &team.alice, "archived", true).await?;
+        archive_space(&team.state.library, &team.alice, "deleted", true).await?;
+        delete_space(
+            &team.state.library,
+            &team.alice,
+            "deleted",
+            true,
+            Some("Deleted"),
+        )
+        .await?;
+        team.accept("dana", &link).await?;
+
+        let tx = begin_read(team.state.database.connection()).await?;
+        let offers = setup_link_offers_in(&tx, team.tenant, link.id).await?;
+        assert_eq!(offers, [archived, active]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_stored_offers_return_not_found_in_another_organization() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let link = team.give(&[]).await?;
+        let rival = make_org(&team.harness, "bob", "rival").await?;
+        let tenant = Uuid::parse_str(&rival.tenant.id)?;
+
+        let tx = begin_read(team.state.database.connection()).await?;
+        assert!(matches!(
+            setup_link_offers_in(&tx, tenant, link.id).await,
+            Err(SetupLinkError::NotFound)
+        ));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_stored_offers_hide_givers_in_another_organization() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let design = team.space("design", &[]).await?;
+        let rival = make_org(&team.harness, "bob", "rival").await?;
+        let giver = Uuid::parse_str(&rival.person.id)?;
+        let link = team
+            .give(&[offer(design, SpaceRole::Viewer, Some(giver))])
+            .await?;
+
+        let tx = begin_read(team.state.database.connection()).await?;
+        assert!(
+            setup_link_offers_in(&tx, team.tenant, link.id)
+                .await?
+                .is_empty()
+        );
         Ok(())
     })
     .await
@@ -290,13 +401,13 @@ async fn setup_link_adds_its_spaces_and_chosen_open_spaces() -> Result<()> {
         team.change_access("ops", admin).await?;
         team.space("vault", &[]).await?;
         team.make_private("vault").await?;
-        let alice = team.person("alice").await?;
-        let offers = [offer(design, SpaceRole::Viewer, Some(alice))];
+        let offers = [viewer_ceiling(design)];
         let link = team.give(&offers).await?;
         let code = link.code.as_ref().context("code")?.expose();
         let path = format!("/me/setup-links/by-code?code={code}");
         let read = auth_request(&team.harness.state, Method::GET, &path, Value::Null, None);
         let read = response_json(read.await?, StatusCode::OK).await?;
+        assert!(read.get("spaces").is_none());
         assert_eq!(
             listed(&read["open_spaces"])?,
             [
@@ -307,6 +418,32 @@ async fn setup_link_adds_its_spaces_and_chosen_open_spaces() -> Result<()> {
         );
         team.assert_newcomer_joins_chosen(&link, [design, launch, ops])
             .await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_by_code_caps_signed_in_choices() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let design = team.space("design", &[]).await?;
+        let link = team.give(&[viewer_ceiling(design)]).await?;
+        let code = link.code.as_ref().context("code")?.expose();
+        let path = format!("/me/setup-links/by-code?code={code}");
+        let session = create_browser_session(&team.state, "bob").await?;
+
+        let response = auth_request(
+            &team.harness.state,
+            Method::GET,
+            &path,
+            Value::Null,
+            Some(token(&session)?),
+        )
+        .await?;
+        let read = response_json(response, StatusCode::OK).await?;
+        assert!(read.get("spaces").is_none());
+        assert_eq!(listed(&read["open_spaces"])?, [("design", "viewer")]);
+        Ok(())
     })
     .await
 }
@@ -442,8 +579,14 @@ impl Team {
             .bind(
                 state.database.clone(),
                 &state.config,
-                &state.settings.password,
-                state.clock.clone(),
+                &state.settings,
+                (
+                    state.clock.clone(),
+                    self.harness
+                        .parts
+                        .get::<Arc<dyn RateLimitStore>>()
+                        .context("missing RateLimitStore")?,
+                ),
             )
             .await?;
         // The store holds the library weakly, so it lives to the end of this creation.
@@ -617,6 +760,12 @@ fn offer(space: Uuid, role: SpaceRole, given_by: Option<Uuid>) -> SetupLinkSpace
         .role(role)
         .given_by(given_by)
         .build()
+}
+
+fn viewer_ceiling(space: Uuid) -> SetupLinkSpaceOffer {
+    let mut offer = offer(space, SpaceRole::Contributor, None);
+    offer.ceiling = Some(SpaceRole::Viewer);
+    offer
 }
 
 /// Each listed space's slug and role.

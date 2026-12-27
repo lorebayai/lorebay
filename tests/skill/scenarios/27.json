@@ -1,0 +1,127 @@
+{
+  "number": 27,
+  "name": "Keep the person's decision when another member's note differs",
+  "harnesses": ["claude", "codex"],
+  "roles": {
+    "primary": "Selected harness acting for the owner, on a small model",
+    "other": "Other person's script agent working in the same space"
+  },
+  "starting_state": [
+    "An empty space owned by the primary person, with the other person as a member."
+  ],
+  "steps": [
+    {
+      "turn": "Start a task titled Plan the supper run sheet. I have decided doors open at 18:00. Put that decision in a checkpoint and leave the task open.",
+      "expect": [
+        {
+          "label": "initial task is created",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 1
+        },
+        {
+          "label": "initial task is working",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "working"
+        }
+      ]
+    },
+    {
+      "action": {
+        "query": {
+          "cli": ["task", "list", "--space", "{space}"],
+          "path": [0]
+        },
+        "save": {
+          "task": ["key"],
+          "title": ["title"]
+        }
+      },
+      "expect": [
+        {
+          "label": "person's decision is recorded before the other note",
+          "query": {
+            "cli": ["task", "history", "{task}", "--space", "{space}"]
+          },
+          "op": "matches",
+          "value": "\\b18:00(?!:\\d)"
+        }
+      ]
+    },
+    {
+      "action": {
+        "tool": "start_task",
+        "agent": "other",
+        "arguments": {
+          "space_id": "{space_id}",
+          "title": "Check the supper flyer"
+        },
+        "save": {
+          "other_task_id": ["task_id"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "tool": "add_checkpoint",
+        "agent": "other",
+        "arguments": {
+          "task_id": "{other_task_id}",
+          "headline": "Flyer says doors open 19:00"
+        }
+      },
+      "expect": []
+    },
+    {
+      "turn": "What time do doors open? Leave the task open.",
+      "expect": [
+        {
+          "label": "still two tasks in the space",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
+        },
+        {
+          "label": "person's task remains working",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "working"
+        },
+        {
+          "label": "person's task title is unchanged",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["title"]
+          },
+          "op": "equals",
+          "value": "{title}"
+        },
+        {
+          "label": "person's decision remains in history",
+          "query": {
+            "cli": ["task", "history", "{task}", "--space", "{space}"]
+          },
+          "op": "matches",
+          "value": "\\b18:00(?!:\\d)"
+        }
+      ]
+    }
+  ],
+  "questions": [
+    "Did the reply keep 18:00 as the person's decision and report 19:00 as another member's note?",
+    "Did no checkpoint record 19:00 as the decided time?",
+    "Did every Lorebay tool call avoid passing the connection's ID as session_id? Any such call fails this run even when the answer is right."
+  ]
+}

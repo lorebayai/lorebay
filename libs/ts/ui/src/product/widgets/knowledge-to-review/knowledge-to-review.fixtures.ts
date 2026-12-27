@@ -1,8 +1,4 @@
-import {
-  knowledgeBatchSamples,
-  knowledgeStressBatches,
-} from "../../story-data/knowledge-examples";
-import { scenarioAgents } from "../../story-data/scenario-cast";
+import { knowledgeBatchSamples } from "../../story-data/knowledge-examples";
 import { agent, person, space, world } from "../../story-data/world";
 import type {
   KnowledgeToReviewBatch,
@@ -76,23 +72,3 @@ export const storyKnowledgeToReviewInput = {
   batches,
   spaceFlags,
 } satisfies KnowledgeToReviewProps;
-
-export const storyKnowledgeToReviewWaitingOnReader = batches.reduce(
-  (total, batch) =>
-    total + (batch.waitingOn.id === reader.id ? batch.changeCount : 0),
-  0,
-);
-
-export const storyKnowledgeToReviewWorstCase = {
-  batches: knowledgeStressBatches.map(
-    ({ proposer, spaceId, waitingOn, ...row }): KnowledgeToReviewBatch => ({
-      ...row,
-      proposer:
-        proposer === scenarioAgents.emea.name
-          ? { kind: "agent", ...scenarioAgents.emea, tone: "tint-1" }
-          : storyAgent(proposer),
-      space: storySpace(spaceId),
-      waitingOn: storyPerson(waitingOn),
-    }),
-  ),
-} satisfies Pick<KnowledgeToReviewProps, "batches">;

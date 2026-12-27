@@ -1,12 +1,9 @@
-use serde_json::json;
-
 use crate::agent_shell;
 use crate::args::{Command, OutputMode};
-use crate::constants::{DETAIL, FEATURE_UNSUPPORTED};
+use crate::constants::FEATURE_UNSUPPORTED;
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
-use crate::http;
 use crate::output::Outcome;
 
 mod agent_files;
@@ -16,6 +13,7 @@ mod comments;
 mod content;
 mod context;
 mod exports;
+mod feed;
 mod goals;
 mod knowledge;
 mod knowledge_proposals;
@@ -51,9 +49,8 @@ pub(crate) async fn run(
     json: bool,
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
-    let agent = agent_shell::from_environment().await?;
     let mut store = Store::from_environment()?;
-    (store.namespace, store.agent) = (namespace, agent);
+    (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
     let mode = if json {
         OutputMode::Json
     } else {
@@ -67,6 +64,7 @@ pub(crate) async fn run(
         Command::Export { space, to, .. } => {
             exports::run(&store, space.as_deref(), &to, mode).await
         }
+        Command::Feed { command } => feed::run(command, &store).await,
         Command::Goal { command } => goals::run(command, &store, mode, matches).await,
         Command::Knowledge { command } => knowledge::run(command, &store, mode).await,
         Command::Login {
@@ -99,13 +97,7 @@ pub(crate) async fn run(
             if let Some(device) = device {
                 return logout::other_device(&store, &device).await;
             }
-            Ok(match http::logout(&store).await? {
-                None => Outcome::completion("Signed out."),
-                Some(slug) => {
-                    let detail = format!("Signed out. {}", http::now_current(&slug));
-                    Outcome::sentence(json!({(DETAIL): detail}), detail)
-                }
-            })
+            logout::current_device(&store).await
         }
         Command::Agent { command } => agents::run(command, &store, mode).await,
     }

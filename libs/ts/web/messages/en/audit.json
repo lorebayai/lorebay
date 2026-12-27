@@ -125,6 +125,7 @@
     "goalDeclined": "Declined a goal",
     "goalAchieved": "Marked a goal achieved",
     "goalDropped": "Dropped a goal",
+    "goalModeBound": "Started a goal mode",
     "goalHealthChanged": "Changed a goal’s health",
     "goalNotYet": "Marked a goal not yet achieved",
     "goalOwnerChanged": "Changed a goal’s owner",
@@ -161,9 +162,8 @@
   "identity": {
     "dateTime": "{date}, {time}",
     "formerMember": "Former member",
+    "formerSponsor": "{name} · Sponsor is a former member",
     "namedFormerMember": "{name}, former member",
-    "agentFor": "{agent} for {sponsor}",
-    "sponsoredActor": "<agent></agent> for {sponsor}",
     "tokenActor": "{name} via token {token}"
   }
 }

@@ -48,11 +48,11 @@ def _process_start() -> float:
             age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(rest.split()[19]) / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, AttributeError, IndexError, ZeroDivisionError, ctypes.ArgumentError):
         return now
-    # hooks.json ends a hook at 3 s, so an age of a minute is a misread clock.
+    # hooks.json ends a hook at 10 s, so an age of a minute is a misread clock.
     return now - age if 0 <= age < 60 else now
 
 
-# Counts from the fork, because run.sh and Python's own start spend the hook's 3 s too.
+# Counts from the fork, because run.sh and Python's own start spend the hook's time too.
 _PROCESS_START = _process_start()
 
 import tomllib
@@ -62,7 +62,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-# Keep below the 3s hook timeout so timeouts always exit 0 and trip backoff cleanly.
+# Keep below the hook timeout so timeouts always exit 0 and trip backoff cleanly.
 REQUEST_DEADLINE_SECONDS = 2.5
 BACKOFF_SECONDS = 60.0
 DISCOVERY_TTL_SECONDS = 3600.0
@@ -181,6 +181,7 @@ SIGN_IN_STOP_ERROR_CODES = frozenset({
 })
 AGENT_TRANSIENT_REFUSAL_CODES = frozenset({"agent.too_many_writes"})
 SERVER_SCOPED_FIELDS = (
+    "launch_agent",
     "agent_id",
     "agent_name",
     "space_id",
@@ -195,8 +196,9 @@ SERVER_SCOPED_FIELDS = (
     "renewal_in_flight_until",
     "renewal_cursor",
     "last_seen_arrival_id",
+    "told_arrival_ids",
 )
-AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug", "space_name", "last_seen_arrival_id")
+AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug", "space_name", "last_seen_arrival_id", "told_arrival_ids")
 
 
 class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -845,7 +847,6 @@ def _sign_in_stores(harness: str) -> Iterator[dict[str, Any]]:
         service = "Codex MCP Credentials"
     if store := _read_mac_keychain_json(service):
         yield store
-
 
 def _codex_sign_in_addresses() -> list[str]:
     """The addresses Codex holds a `lorebay` sign-in for."""
@@ -1925,6 +1926,41 @@ def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
         _write_agent_shell_file(harness, mcp_url, session_id)
 
 
+def _codex_shared_server() -> bool | None:
+    pid = os.getppid()
+    try:
+        processes = {}
+        if sys.platform == "darwin":
+            listing = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,command="],
+                                     capture_output=True, text=True, check=True).stdout
+            for line in listing.splitlines():
+                fields = line.split(None, 2)
+                if len(fields) == 3:
+                    processes[int(fields[0])] = (int(fields[1]), fields[2].split())
+        elif not Path("/proc").is_dir():
+            return None
+        seen = set()
+        while pid > 1 and pid not in seen:
+            seen.add(pid)
+            if sys.platform == "darwin":
+                if pid not in processes:
+                    return False
+                parent, args = processes[pid]
+            else:
+                proc = Path(f"/proc/{pid}")
+                try:
+                    parent = int(proc.joinpath("stat").read_text().rpartition(")")[2].split()[1])
+                    args = proc.joinpath("cmdline").read_bytes().decode("utf-8", errors="replace").rstrip("\0").split("\0")
+                except FileNotFoundError:
+                    return False
+            if args and Path(args[0]).name == "codex":
+                return "app-server" in args[1:]
+            pid = parent
+        return False
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
 def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) -> int:
     harness = detect_harness()
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
@@ -1945,8 +1981,14 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
     notes = [_new_chat_line(chat)] if harness == "claude" and source in NEW_CHAT_SOURCES and chat.url else []
     notes = [note for note in (*notes, _use_command_line(harness, session_id, chat)) if note]
 
-    def say(text: str) -> int:
-        return _emit_hook_context("SessionStart", "\n".join([f"Lorebay session_id: {session_id}", *notes, text]))
+    launch_agent: str | None = None
+    named_note = ""
+
+    def say(text: str, *, refused: bool = False) -> int:
+        if refused and launch_agent:
+            text = f"Lorebay couldn't start this chat as {launch_agent}: {text} Tell your person, and don't work as another agent."
+        extra = [named_note] if named_note and not refused else []
+        return _emit_hook_context("SessionStart", "\n".join([f"Lorebay session_id: {session_id}", *notes, *extra, text]))
 
     mcp_url = chat.url
     target = extract_namespace(mcp_url) if mcp_url else None
@@ -1971,6 +2013,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
     startup_cur: dict[str, Any] | None = None
     startup_snap: dict[str, Any] | None = None
     repo_root: str | None = None
+    saved_space: str | None = None
 
     # Resolve session binding before network checks so PostToolUse always has start_cwd.
     # A record of the organization alone was never started, so its chat still takes the folder's choice.
@@ -1984,7 +2027,26 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         start_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else real_cwd
         agent_id = _nonempty_str(existing.get("agent_id"))
         space = _nonempty_str(existing.get("space_id"))
+        if not agent_id:
+            launch_agent = _nonempty_str(existing.get("launch_agent"))
+            agent_spec = launch_agent
+            agent_needs_resolve = bool(launch_agent)
     else:
+        launch_agent = _nonempty_str(_clean_line(os.environ.get("LOREBAY_AGENT", ""))) if harness != "antigravity" else None
+        if launch_agent and harness == "claude" and os.environ.get("CLAUDE_JOB_DIR"):
+            notes.append("LOREBAY_AGENT is ignored in a background session. To name a chat's agent, your person starts it in a terminal.")
+            launch_agent = None
+        if launch_agent and harness == "codex":
+            shared = _codex_shared_server()
+            if shared is not False:
+                notes.append(
+                    f"Codex's shared background server was started with LOREBAY_AGENT={launch_agent}. "
+                    "The name is ignored in every chat of that server. To name one chat's agent, your person runs: "
+                    "LOREBAY_AGENT=<agent> codex --no-daemon"
+                    if shared else
+                    f"LOREBAY_AGENT={launch_agent} is ignored: the plugin couldn't check whether this chat runs in Codex's shared background server."
+                )
+                launch_agent = None
         start_cwd = real_cwd
         choices_doc = {} if no_folder else read_json(paths["choices"])
         snapshots = choices_doc.get("snapshots") if isinstance(choices_doc.get("snapshots"), dict) else {}
@@ -2024,11 +2086,17 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
                 agent_id = None if agent_needs_resolve else _nonempty_str(effective_choice.get("agent_id"))
                 space = space_spec
 
+        if launch_agent:
+            saved_space = space
+            agent_spec, agent_needs_resolve, manually_edited = launch_agent, True, False
+            effective_choice, agent_id, space = {}, None, None
+
         def init_session(doc: dict[str, Any]) -> dict[str, Any]:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
             org_names = doc.get("org_names") if isinstance(doc.get("org_names"), dict) else {}
             entry = {
                 "start_cwd": start_cwd,
+                "launch_agent": launch_agent,
                 "agent_id": effective_choice.get("agent_id"),
                 "agent_name": effective_choice.get("agent_name"),
                 "space_id": effective_choice.get("space_id"),
@@ -2042,6 +2110,10 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], init_session)
+
+    if launch_agent:
+        named_note = (f"Your person launched this chat as the agent {launch_agent}. "
+                      f"If Lorebay asks which agent this chat is, use {launch_agent} without asking them.")
 
     if _circuit_open(paths["circuit"], mcp_url):
         return say(SESSION_START_NO_ANSWER_LINE)
@@ -2079,7 +2151,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         if check_status == 401:
             return say(_unauthorized_line(harness, chat, check_body, SESSION_START_SIGNED_OUT_LINE))
         if check_status in {403, 404} and isinstance(check_body, dict):
-            return say(_problem_detail(check_status, check_body))
+            return say(_problem_detail(check_status, check_body), refused=bool(launch_agent))
         if check_status != 200 or not isinstance(check_body, dict):
             return say(SESSION_START_NO_ANSWER_LINE)
         resolved_agent = check_body.get("agent") if isinstance(check_body.get("agent"), dict) else None
@@ -2087,6 +2159,10 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         if not resolved_id:
             return 0
         agent_id = resolved_id
+        if launch_agent:
+            spaces = check_body.get("spaces") if isinstance(check_body.get("spaces"), list) else []
+            space = next((_nonempty_str(item.get("id")) for item in spaces if isinstance(item, dict)
+                          and saved_space and saved_space in {item.get("id"), item.get("slug")}), None)
 
     params: dict[str, str] = {"session_id": session_id}
     if isinstance(agent_id, str) and agent_id:
@@ -2115,9 +2191,12 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
     if status in {403, 404} and isinstance(body, dict):
         if status == 404:
             _take_session_agent(paths, session_id, mcp_url)
-        return say(_problem_detail(status, body))
+        return say(_problem_detail(status, body), refused=bool(launch_agent))
     if status != 200 or not isinstance(body, dict):
         return say(SESSION_START_NO_ANSWER_LINE)
+
+    if named_note:
+        notes.append(named_note)
 
     is_selection = (
         isinstance(body.get("agents"), list)
@@ -2178,7 +2257,8 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         if has_resolved_agent:
             updated.pop("awaiting_agent_prompt", None)
             updated.pop("user_answered_agent_prompt", None)
-            _record_repo_agent(next_doc, mcp_url, repo_root, fields.get("agent_id"), now)
+            if not updated.get("launch_agent"):
+                _record_repo_agent(next_doc, mcp_url, repo_root, fields.get("agent_id"), now)
         current[session_id] = updated
         return _sessions_doc(next_doc, current)
 
@@ -2224,6 +2304,21 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         "SessionStart",
         _format_session_start(session_id, body, target.slug, harness, notes, plugin_offer=plugin_offer),
     )
+
+    def save_told_arrivals(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id)
+        if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url) or entry.get("agent_id") != fields.get("agent_id"):
+            return doc
+        updated = dict(entry)
+        if sent_back_arrivals := _id_list(body.get("sent_back_arrivals")):
+            updated["told_arrival_ids"] = sent_back_arrivals
+        else:
+            updated.pop("told_arrival_ids", None)
+        current[session_id] = updated
+        return _sessions_doc(doc, current)
+
+    update_json_file(paths["sessions"], save_told_arrivals)
 
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     if not _nonempty_str(org_names.get(mcp_url)) and (deadline - time.monotonic()) > 0.1:
@@ -3040,6 +3135,9 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     last_seen = _nonempty_str(session_rec.get("last_seen_arrival_id"))
     if last_seen:
         params["seen"] = last_seen
+    told_arrival_ids = _id_list(session_rec.get("told_arrival_ids"))
+    if told_arrival_ids:
+        params["told"] = ",".join(told_arrival_ids)
     if harness != "antigravity":
         params["news"] = "true"
     response = _get_api_json(
@@ -3065,15 +3163,31 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     if status != 200 or not isinstance(body, dict):
         return 0
 
+    if told_arrival_ids:
+        def clear_told_arrivals(doc: dict[str, Any]) -> dict[str, Any]:
+            current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            entry = current.get(session_id)
+            if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url) or entry.get("agent_id") != agent_id or entry.get("told_arrival_ids") != told_arrival_ids:
+                return doc
+            updated = dict(entry)
+            updated.pop("told_arrival_ids", None)
+            current[session_id] = updated
+            return _sessions_doc(doc, current)
+
+        update_json_file(paths["sessions"], clear_told_arrivals)
+
     news = body.pop("news", None)
     others_work = _safe_text(_render_others_work, _clean_response(news), harness)
     raw_items = body.get("items")
     dict_items = [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
-    if not dict_items and not others_work:
+    notice = _nonempty_str(_clean_response(body.get("notice")))
+    if not dict_items and not others_work and not notice:
         return 0
 
     agent_name = _nonempty_str(session_rec.get("agent_name")) or "this agent"
-    blocks = [_format_arrivals(body, dict_items, agent_name)] if dict_items else []
+    blocks = [notice] if notice else []
+    if dict_items:
+        blocks.append(_format_arrivals(body, dict_items, agent_name))
     if others_work:
         blocks.append(others_work)
     # Flush stdout before updating last_seen_arrival_id so a timeout kill replays rather than loses items.
@@ -3549,6 +3663,7 @@ def _record_lorebay_tool_use(
     git_loc = git_locations(save_cwd) if fields is not None and not no_folder else None
     repo_root, worktree_root = git_loc if git_loc else (None, None)
     answered_confirmation = {"value": False}
+    named_at_launch = {"value": False}
 
     if session_id:
         def update_session(doc: dict[str, Any]) -> dict[str, Any]:
@@ -3587,13 +3702,14 @@ def _record_lorebay_tool_use(
                 return doc
             current[session_id] = updated
             next_doc = dict(doc)
-            if fields is not None:
+            named_at_launch["value"] = bool(updated.get("launch_agent"))
+            if fields is not None and not named_at_launch["value"]:
                 _record_repo_agent(next_doc, mcp_url, repo_root, fields.get("agent_id"), now)
             return _sessions_doc(next_doc, current)
 
         update_json_file(paths["sessions"], update_session)
 
-    if fields is None or no_folder:
+    if fields is None or no_folder or named_at_launch["value"]:
         return
 
     choice_fields = _choice_only_fields(fields)

@@ -7,6 +7,7 @@ use lorebay_core::{
     finish_task, get_goal, plan_task, read_person_request, read_task, read_task_results,
     review_task, set_goal,
 };
+use lorebay_http::PageSizes;
 
 use super::findings::{Team, pass_fail, start, team};
 use super::pursuit::{assert_refused, at, drop_key, pursue, release};
@@ -384,7 +385,7 @@ fn refusal_cases<'a>(
     ]
 }
 
-async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> CreatedTask {
+pub(super) async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> CreatedTask {
     let mut item = NewTask::builder().title(title(name)).build();
     item.goal = Some("G-1".to_owned());
     state
@@ -393,7 +394,7 @@ async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> Creat
         .unwrap()
 }
 
-async fn finish_planned_task(
+pub(super) async fn finish_planned_task(
     state: &LibraryState,
     planner: &Caller,
     parent: &CreatedTask,
@@ -413,6 +414,12 @@ async fn finish_planned_task(
     let result = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some(format!("{name} done")))
+            .decisions(vec![
+                DecisionInput::builder()
+                    .choice("Task choice")
+                    .dead_ends(Some("Task-only dead end".into()))
+                    .build(),
+            ])
             .build(),
     )
     .unwrap();
@@ -528,7 +535,7 @@ async fn assert_used_task_views(t: &Team, plain_key: &str, req_key: &str, req_re
         &t.sam,
         SPACE,
         req_key,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
     )
     .await
     .unwrap();

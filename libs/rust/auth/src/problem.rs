@@ -501,9 +501,7 @@ impl IntoResponse for AuthProblem {
         let AuthProblemInner { problem, notice } = *self.inner;
         let status =
             StatusCode::from_u16(problem.code.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let delay = problem
-            .retry_after
-            .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND));
+        let delay = problem.retry_after;
         let document = if let Some(sentence) = notice.as_deref() {
             let mut rendered = problem.clone();
             prepend_problem_notice(&mut rendered, &sentence.into());
@@ -611,7 +609,7 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
             field_problem(field, "invalid", detail).into()
         }
         PersonError::InvalidName => field_problem("name", "invalid", error.message()).into(),
-        PersonError::InvalidPageSize(_) => invalid_limit(),
+        PersonError::InvalidPageSize(error) => invalid_limit(error.largest),
         PersonError::UsernameTaken => Problem::builder()
             .code(PERSON_USERNAME_TAKEN)
             .detail(error.message())
@@ -834,6 +832,12 @@ const PERSON_USERNAME_TAKEN: ErrorCode = ErrorCode {
     status: 409,
     title: "Username taken",
     exit_code: 1,
+};
+pub(crate) const ACCOUNT_CONFIRM_MISMATCH: ErrorCode = ErrorCode {
+    code: "account.confirm_mismatch",
+    status: 422,
+    title: "Confirmation mismatch",
+    exit_code: 2,
 };
 pub(crate) const PASSWORD_UNCHANGED: ErrorCode = ErrorCode {
     code: "password.unchanged",

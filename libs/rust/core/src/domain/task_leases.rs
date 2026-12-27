@@ -30,6 +30,7 @@ use super::task_links::queue_upstream_canceled;
 use super::task_state::{change_state, record_state_change};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
+use crate::StoredReason;
 use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
 use crate::repository::{
@@ -220,22 +221,32 @@ pub async fn cancel_task(
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
 }
 
+pub(in crate::domain) async fn has_unlocked_open_children(
+    tx: &DatabaseTransaction,
+    parents: &[Uuid],
+    locked: &BTreeSet<Uuid>,
+) -> Result<bool, sea_orm::DbErr> {
+    if parents.is_empty() {
+        return Ok(false);
+    }
+    // A concurrent plan_task may commit a child before its parent row is locked.
+    Ok(TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .open_child_ids(parents)
+        .await?
+        .into_iter()
+        .any(|id| !locked.contains(&id)))
+}
+
 async fn ensure_locked_children(
     write: &Write<'_>,
     root_id: Uuid,
     descendants: &[task::Model],
 ) -> Result<(), TaskError> {
-    // A concurrent plan_task may commit a child before lock_task locks its parent.
     let locked: BTreeSet<Uuid> = descendants.iter().map(|t| t.id).chain([root_id]).collect();
     let parents: Vec<Uuid> = locked.iter().copied().collect();
-    if TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .open_child_ids(&parents)
-        .await?
-        .into_iter()
-        .any(|id| !locked.contains(&id))
-    {
+    if has_unlocked_open_children(write.transaction(), &parents, &locked).await? {
         write.mark_stale_plan();
         return Err(TaskAccessError::from(SpaceAccessError::StalePlan).into());
     }
@@ -518,7 +529,7 @@ pub(super) async fn put_down(
     row.claim_lease_started_at = None;
     row.claim_lapsed_at = None;
     row.lapsed_holder = None;
-    row.state_reason = None;
+    StoredReason::set_task(None, row);
     row.quiet = false;
     if let Some(planner) = row.planner_person_id {
         row.person_id = planner;
@@ -542,6 +553,22 @@ pub(super) async fn put_down(
         (TASK_UNCLAIMED, "working"),
         now,
     )?;
+    Ok(())
+}
+
+pub(super) async fn check_live_claim(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut task::Model,
+) -> Result<(), super::TaskAccessError> {
+    if row.holder != caller.agent_id() || row.holder.is_none() {
+        return Ok(());
+    }
+    let now = write.now_millis()?;
+    reconcile_wait(write, row, now).await?;
+    if let Err(error) = require_live_claim(write, caller, row, now).await {
+        return Err(lapsed_refusal(write, caller, (row, now), error).await?);
+    }
     Ok(())
 }
 
@@ -633,7 +660,10 @@ async fn lapsed_refusal(
         .await?
         .and_then(|claim| claim.grace_ends_at)
         .map(Into::into);
-    ended.state_reason = Some(lapse_failure(write.task_settings().lapse));
+    StoredReason::set_task(
+        Some(&lapse_failure(write.task_settings().lapse)),
+        &mut ended,
+    );
     ended_refusal((write.state(), write.handle(), caller), &ended, error).await
 }
 
@@ -1070,6 +1100,9 @@ async fn lock_worker_task(
     let Some(row) = row.filter(|row| row.space_id == observed.space_id) else {
         return Ok(None);
     };
+    if with_parents && (row.goal_id != observed.goal_id || row.parent_id != observed.parent_id) {
+        return Ok(None);
+    }
     if !super::space_state::open_job_space(write, row.space_id).await? {
         return Ok(None);
     }
@@ -1248,20 +1281,27 @@ fn millis(duration: Duration) -> anyhow::Result<i64> {
     Ok(i64::try_from(duration.as_millis())?)
 }
 
-fn lapse_failure(lapse: Duration) -> String {
-    let lapse = lapse_words(lapse);
-    format!("Ended without a result: nothing recorded for {lapse}")
+fn lapse_failure(lapse: Duration) -> StoredReason {
+    let (count, unit) = lapse_values(lapse);
+    StoredReason::coded(
+        "work_end.nothing_recorded",
+        message!(
+            messages,
+            "work-end-nothing-recorded",
+            count = Value::Count(count),
+            unit = Value::Text(unit.into())
+        ),
+    )
 }
 
-/// The lapse timer in the largest unit up to hours that keeps it whole: "48 h", "90 min".
-fn lapse_words(lapse: Duration) -> String {
+fn lapse_values(lapse: Duration) -> (i64, &'static str) {
     let seconds = lapse.as_secs();
     if seconds.is_multiple_of(3600) {
-        format!("{} h", seconds / 3600)
+        ((seconds / 3600) as i64, "h")
     } else if seconds.is_multiple_of(60) {
-        format!("{} min", seconds / 60)
+        ((seconds / 60) as i64, "min")
     } else {
-        format!("{seconds} s")
+        (seconds as i64, "s")
     }
 }
 
@@ -1430,12 +1470,12 @@ async fn lapse_outcome(
             {
                 Some(reason)
             } else {
-                dropped_by.map(|agent| format!("dropped from {agent}'s plan"))
+                dropped_by.map(super::goals::plan_dropped_reason)
             };
             if let Some(reason) = reason {
                 row.state = "canceled".into();
                 row.ended_at = Some(ended);
-                row.state_reason = Some(reason);
+                StoredReason::set_task(Some(&reason), row);
                 suspend_claim(row);
                 TASK_CANCELED
             } else {
@@ -1443,35 +1483,48 @@ async fn lapse_outcome(
                 row.person_id = planner;
                 row.state = "planned".into();
                 row.ended_at = None;
-                let lapse = write.task_settings().lapse;
-                row.state_reason = Some(format!(
-                    "{} recorded nothing for {}",
-                    super::agent_names::agent_name(
-                        &super::agent_names::stored_agent_names(
-                            write.transaction(),
-                            tenant,
-                            &[row.space_id],
-                        )
-                        .await?,
-                        row.agent_id.context("Missing previous agent")?
-                    )?,
-                    lapse_words(lapse)
-                ));
+                let reason = lapsed_claim_reason(write, tenant, row).await?;
+                StoredReason::set_task(Some(&reason), row);
                 TASK_UNCLAIMED
             }
         } else {
             row.state = "failed".into();
             row.ended_at = Some(row.state_changed_at);
-            row.state_reason = Some(lapse_failure(write.task_settings().lapse));
+            StoredReason::set_task(Some(&lapse_failure(write.task_settings().lapse)), row);
             TASK_FINISHED
         }
     })
 }
 
+async fn lapsed_claim_reason(
+    write: &Write<'_>,
+    tenant: &str,
+    row: &task::Model,
+) -> anyhow::Result<StoredReason> {
+    let lapse = write.task_settings().lapse;
+    let agent = super::agent_names::agent_name(
+        &super::agent_names::stored_agent_names(write.transaction(), tenant, &[row.space_id])
+            .await?,
+        row.agent_id.context("Missing previous agent")?,
+    )?;
+    let (count, unit) = lapse_values(lapse);
+    let reason = StoredReason::coded(
+        "work_end.claim_lapsed",
+        message!(
+            messages,
+            "work-end-claim-lapsed",
+            agent = Value::Text(agent),
+            count = Value::Count(count),
+            unit = Value::Text(unit.into())
+        ),
+    );
+    Ok(reason)
+}
+
 pub(super) fn inactive_goal_reason(
     goal: &space_goal::Model,
     names: &HashMap<String, String>,
-) -> Option<String> {
+) -> Option<StoredReason> {
     if goal.state == "active" {
         return None;
     }
@@ -1479,12 +1532,10 @@ pub(super) fn inactive_goal_reason(
     if goal.state == "achieved" {
         return Some(super::goals::goal_achieved_reason(&goal_key));
     }
-    let dropper = match goal.finished_by_person_id {
-        Some(id) => names
-            .get(&id.to_string())
-            .map_or("a former member", String::as_str),
-        None => "a person",
-    };
+    let dropper = goal
+        .finished_by_person_id
+        .and_then(|id| names.get(&id.to_string()))
+        .map(String::as_str);
     Some(super::goals::goal_dropped_reason(&goal_key, dropper))
 }
 
@@ -1492,7 +1543,7 @@ pub(super) async fn inactive_goal_cancel_reason(
     tx: &DatabaseTransaction,
     tenant: &str,
     goal: Option<&space_goal::Model>,
-) -> Result<Option<String>, sea_orm::DbErr> {
+) -> Result<Option<StoredReason>, sea_orm::DbErr> {
     let Some(goal) = goal.filter(|goal| goal.state != "active") else {
         return Ok(None);
     };
@@ -1525,10 +1576,9 @@ pub(in crate::domain) async fn finish_canceled_task(
     ended.extend(planned.iter().cloned());
     let ended_ids: Vec<Uuid> = ended.iter().map(|t| t.id).collect();
     withdraw_tasks_requests(write, (tenant, caller.map(Caller::person_id)), &ended).await?;
-    let told: Vec<Uuid> = held
+    let told: Vec<(Uuid, Uuid)> = held
         .iter()
-        .filter(|child| cancel_target(child).0.is_some())
-        .map(|child| child.id)
+        .filter_map(|child| Some((child.id, cancel_target(child).0?)))
         .collect();
     queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
     let stored_tenant = require_stored_id(tenant)?;
@@ -1597,7 +1647,7 @@ async fn cancel_cascaded_planned(
         .map(|c| require_stored_id(c.person_id()))
         .transpose()?;
     let actor_agent = caller.and_then(Caller::agent_id);
-    let mut reasons = BTreeMap::<String, Vec<Uuid>>::new();
+    let mut reasons = BTreeMap::<StoredReason, Vec<Uuid>>::new();
     for task in planned.iter_mut() {
         let Some(parent_number) = task.parent_id.and_then(|id| numbers.get(&id).copied()) else {
             continue;
@@ -1610,10 +1660,8 @@ async fn cancel_cascaded_planned(
     if reasons.is_empty() {
         return Ok(());
     }
-    let grouped: BTreeMap<&str, Vec<Uuid>> = reasons
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.clone()))
-        .collect();
+    let grouped: BTreeMap<&StoredReason, Vec<Uuid>> =
+        reasons.iter().map(|(k, v)| (k, v.clone())).collect();
     let model = task::ActiveModel {
         state: Set("canceled".into()),
         state_changed_by: Set(actor),
@@ -1667,7 +1715,10 @@ async fn lock_open_descendants(
         .await
 }
 
-fn cascade_walk(roots: &[task::Model], rows: &[task::Model]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+pub(in crate::domain) fn cascade_walk(
+    roots: &[task::Model],
+    rows: &[task::Model],
+) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
     let mut by_parent: HashMap<Uuid, Vec<&task::Model>> = HashMap::new();
     for row in rows {
         if let Some(parent_id) = row.parent_id {
@@ -1707,17 +1758,17 @@ enum LeaseRenewal {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, lapse_words};
+    use super::{Duration, lapse_values};
 
     #[test]
-    fn lapse_words_names_largest_whole_unit_up_to_hours() {
+    fn lapse_values_name_largest_whole_unit_up_to_hours() {
         for (seconds, words) in [
-            (86_400, "24 h"),
-            (172_800, "48 h"),
-            (5_400, "90 min"),
-            (90, "90 s"),
+            (86_400, (24, "h")),
+            (172_800, (48, "h")),
+            (5_400, (90, "min")),
+            (90, (90, "s")),
         ] {
-            assert_eq!(lapse_words(Duration::from_secs(seconds)), words);
+            assert_eq!(lapse_values(Duration::from_secs(seconds)), words);
         }
     }
 }

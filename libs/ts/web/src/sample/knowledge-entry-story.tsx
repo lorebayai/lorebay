@@ -73,6 +73,7 @@ import {
   entryAddress,
   knowledgeFolderOptions,
   knowledgeHref,
+  knowledgeLinks,
   levelsAt,
   type Entry,
   type Folder,
@@ -1810,7 +1811,11 @@ function KnowledgeRecordStory({
     setRoot(tree);
     setLocation(entryAddress(tree, entryId) ?? { path: [] });
     setCreating(false);
-    setReceipt("Sent for approval. Readers still see the current version.");
+    setReceipt(
+      creating
+        ? "Sent for approval. It isn’t visible to readers until it’s approved."
+        : "Sent for approval. Readers still see the current version.",
+    );
   }
 
   function commit(path?: string) {
@@ -2323,9 +2328,11 @@ function KnowledgeRecordStory({
     base.rule ? base.body : "",
     draft.rule ? draft.body : "",
   );
+  const entryLinks = knowledgeLinks(root, home, available).markdown;
   const editorActions = {
     phone,
     formId,
+    spaceName,
     base,
     draft,
     contributor,
@@ -2354,6 +2361,9 @@ function KnowledgeRecordStory({
         canErase={canErase}
         key={dialog}
         dialog={dialog}
+        spaceName={spaceName}
+        creating={creating}
+        entryLinks={entryLinks}
         container={reviewConfirmation ? (reviewPane ?? undefined) : undefined}
         name={active.name}
         base={base}
@@ -2735,7 +2745,9 @@ function KnowledgeRecordStory({
                     }}
                     folderOf={publishedFolderOf}
                     entryHref={entryHref}
+                    entryLinks={entryLinks}
                     actions={<EntryEditorActions {...editorActions} />}
+                    contributor={editorActions.contributor}
                     overlay={phone ? confirmationPresence : undefined}
                     onBack={() => {
                       editorActions.onClose(hasDraftChanges(draft, base));
@@ -2766,6 +2778,7 @@ function KnowledgeRecordStory({
                     eraseDisabled={!canErase}
                     canVoid={canVoid}
                     disabled={off}
+                    entryLinks={entryLinks}
                     onSelect={setSelected}
                     onBack={() => {
                       setMode("read");

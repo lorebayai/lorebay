@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { getTranslations } from "next-intl/server";
+import type { Translate } from "@lorebay/ui/messages";
+import { agentName } from "../../agent-name";
 
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
@@ -17,9 +20,10 @@ import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
+import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
-import { readKnowledgeBatch } from "./knowledge-batch";
+import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
 import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
 
@@ -434,13 +438,15 @@ function reviewEvidenceFromText(
 function servedResultReview(
   task: TaskDetail,
   namespace: string,
+  t: Translate,
+  reader?: string,
 ): DecisionReview | undefined {
   const {
     state_changed_agent_id: agentId,
-    state_changed_agent_name: agentName,
+    state_changed_agent_name: bareName,
   } = task;
   const result = task.result;
-  if (!agentId || !agentName || !result || task.result_version <= 0) return;
+  if (!agentId || !bareName || !result || task.result_version <= 0) return;
   const fileHref = (path: string, version?: number) =>
     fileVersionHref(
       routePath("file", { namespace, space: task.space.slug, path }),
@@ -476,7 +482,10 @@ function servedResultReview(
   return {
     kind: "result",
     task: {
-      agent: { id: agentId, name: agentName },
+      agent: {
+        id: agentId,
+        name: agentName(t, bareName, task.state_changed_agent_sponsor, reader),
+      },
       result: {
         version: task.result_version,
         headline: result.headline ?? "",
@@ -492,7 +501,13 @@ function servedResultReview(
           evidence: reviewEvidenceFromText(item.evidence),
           outcomes: item.outcomes.map((outcome) => ({
             pass: outcome.pass,
-            by: outcome.by,
+            by: {
+              ...outcome.by,
+              name:
+                outcome.by.kind === "agent"
+                  ? agentName(t, outcome.by.name, outcome.by.sponsor, reader)
+                  : outcome.by.name,
+            },
             evidence: reviewEvidenceFromText(outcome.evidence),
             note: outcome.note,
             at: outcome.at,
@@ -518,18 +533,22 @@ export async function readInboxReview(
   namespace: { id: string; slug: string },
   row: InboxRequest,
   viewerPersonId?: string,
+  navigation?: RouteNavigation,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
   if (isKnowledgeProposal(row)) {
     const standing = await readSpace(namespace.id, space.id);
-    return withUnlisted(
+    const review = await withUnlisted(
       namespace.id,
       standing,
       row,
       viewerPersonId,
       await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId),
     );
+    return navigation
+      ? withKnowledgeEntryLinks(namespace, standing, navigation, review)
+      : review;
   }
   if (!target) return;
   const scope = { namespace: namespace.id, space: space.id };
@@ -557,7 +576,12 @@ export async function readInboxReview(
         "problem",
         "This task result changed. Open the request again.",
       );
-    return servedResultReview(task, namespace.slug);
+    return servedResultReview(
+      task,
+      namespace.slug,
+      await getTranslations(),
+      viewerPersonId,
+    );
   }
 
   if (target.kind === "goal") {

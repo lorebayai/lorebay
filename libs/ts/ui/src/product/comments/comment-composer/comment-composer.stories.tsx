@@ -278,7 +278,13 @@ export const NoMatches: Story = {
   play: async ({ canvasElement }) => {
     openMentionAtEnd(canvasElement);
     await waitFor(() =>
-      within(canvasElement).getByText("No one named “Zelda”"),
+      within(canvasElement).getByText(
+        (_, element) =>
+          element?.textContent === "No one named “Zelda”" &&
+          !Array.from(element.children).some(
+            (child) => child.textContent === "No one named “Zelda”",
+          ),
+      ),
     );
   },
 };
@@ -441,7 +447,13 @@ export const EquivalentDraftWhilePending: Story = {
     const scope = within(canvasElement);
     const field = scope.getByRole<HTMLTextAreaElement>("textbox");
     const original = field.value;
-    await scope.findByText("Dana will be told");
+    await scope.findByText(
+      (_, element) =>
+        element?.textContent === "Dana will be told" &&
+        !Array.from(element.children).some(
+          (child) => child.textContent === "Dana will be told",
+        ),
+    );
     await userEvent.click(scope.getByRole("button", { name: "Post comment" }));
     await scope.findByRole("button", { name: "Sending" });
     if (field.value !== original)

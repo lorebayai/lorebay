@@ -60,13 +60,12 @@ type PhotoLayout = { compact: boolean; container: HTMLElement };
 
 function matchesDeletion(
   account: ProfileAccount,
-  deletion: Pick<DeleteAccount, "accountId" | "email">,
+  deletion: Pick<DeleteAccount, "accountId" | "confirmation" | "by">,
 ) {
-  return (
-    Boolean(account.email) &&
-    deletion.accountId === account.id &&
-    deletion.email === account.email
-  );
+  if (deletion.accountId !== account.id) return false;
+  return deletion.by === "email"
+    ? Boolean(account.email) && deletion.confirmation === account.email
+    : Boolean(account.username) && deletion.confirmation === account.username;
 }
 
 function Address({ value }: { value: string }) {
@@ -265,17 +264,16 @@ function ProfileContent({
   const visibleFields = detailFields.filter(
     (field) => field !== "email" || Boolean(email),
   );
-  const canDelete = Boolean(
+  const canOpenDeletion = Boolean(
     canShowDeletion &&
-    !deletionRefusal &&
     deletion &&
-    props.onDelete &&
+    (props.onDelete || deletionRefusal) &&
     matchesDeletion(account, deletion),
   );
   // An open edit stays through a drop, so what is typed or chosen isn't lost.
   const active =
     (props.panel === "photo" && !props.onSavePhoto) ||
-    (props.panel === "delete" && !canDelete) ||
+    (props.panel === "delete" && !canOpenDeletion) ||
     (props.panel !== null &&
       props.panel !== "photo" &&
       props.panel !== "delete" &&
@@ -444,6 +442,16 @@ function ProfileContent({
             {downloadRefusals[props.downloadRefusal].detail}
           </Notice>
         )}
+        {props.deleteError && !canOpenDeletion && (
+          <Notice
+            variant="tinted"
+            tone="danger"
+            role="alert"
+            className={styles.refusedDownload}
+          >
+            {props.deleteError}
+          </Notice>
+        )}
         <SettingsTray
           heading={t("web.account.profile.heading")}
           icon={UserRound}
@@ -566,11 +574,19 @@ function ProfileContent({
                   label={t("web.account.profile.deleteRow.label")}
                   value={deletionRefusal ?? null}
                   action={
-                    canDelete
+                    canOpenDeletion
                       ? action(
                           "delete",
-                          t("web.account.profile.deleteRow.action"),
-                          t("web.account.profile.deleteRow.action"),
+                          t(
+                            deletionRefusal
+                              ? "web.account.profile.delete.inspectAction"
+                              : "web.account.profile.deleteRow.action",
+                          ),
+                          t(
+                            deletionRefusal
+                              ? "web.account.profile.delete.inspectAction"
+                              : "web.account.profile.deleteRow.action",
+                          ),
                           styles.rowAction,
                         )
                       : undefined
@@ -591,7 +607,9 @@ function ProfileContent({
         </SettingsTray>
       </div>
       <ConfirmDialogPresence
-        selection={active === "delete" && canDelete ? deletion : undefined}
+        selection={
+          active === "delete" && canOpenDeletion ? deletion : undefined
+        }
         presentation={compact ? "full" : "dialog"}
       >
         {(selectedDeletion, presence) => (
@@ -603,11 +621,12 @@ function ProfileContent({
             exportHref={exportHref}
             onFollow={follow}
             compact={compact}
+            refusal={deletionRefusal}
             error={offline ? offlineMessage : props.deleteError}
             deleting={deleting}
             onClose={close}
-            onDelete={(action) => {
-              if (!offline) props.onDelete?.(action);
+            onDelete={(action, typed) => {
+              if (!offline) props.onDelete?.(action, typed);
             }}
             finalFocus={() =>
               profile.current?.querySelector("[data-profile-edit=delete]") ??

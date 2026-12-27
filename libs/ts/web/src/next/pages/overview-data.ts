@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
@@ -7,7 +8,11 @@ import type { HomeGoal } from "@lorebay/ui/widget-content";
 import { formats } from "@lorebay/ui/format";
 import "server-only";
 
-import { getSpaceUnseenCounts, listFeed } from "../../api/catch-up";
+import {
+  feedSentenceNamesActor,
+  getSpaceUnseenCounts,
+  listFeed,
+} from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
 import { listSpaceGoals } from "../../api/objects";
 import { listSpacePins } from "../../api/pins";
@@ -45,6 +50,7 @@ export type OverviewContext = {
   namespaceId: string;
   userId: string;
   personId: string;
+  readerPersonId?: string;
   space: { id: string; slug: string; name: string };
   locale: string;
   webBase: string;
@@ -53,7 +59,11 @@ export type OverviewContext = {
 };
 
 function page(
-  { namespace, space, webBase }: OverviewContext,
+  {
+    namespace,
+    space,
+    webBase,
+  }: Pick<OverviewContext, "namespace" | "space" | "webBase">,
   route: RouteId,
   params?: { key: string } | { path: string },
 ) {
@@ -68,7 +78,7 @@ function age({ locale, nowMs }: OverviewContext, iso: string) {
 
 function agentMark(id: string, name: string) {
   const { letter, tone } = spaceActor(name);
-  return { id, name, letter, tone };
+  return { id, name, bareName: name, letter, tone };
 }
 
 /** Every page of a list, so no count or list stops at the first. */
@@ -147,7 +157,15 @@ async function readWaiting(context: OverviewContext) {
     }),
   );
   return rows.map((row) => {
-    const view = requestView(t, context.locale, row, scope, context.nowMs);
+    const view = requestView(
+      t,
+      context.locale,
+      row,
+      scope,
+      context.nowMs,
+      undefined,
+      context.readerPersonId,
+    );
     // A row names its target beside these words, so they must not repeat it.
     const question =
       view.question && view.question !== view.target.title
@@ -176,7 +194,7 @@ function atWork(
   task: TaskSummary,
   context: OverviewContext,
 ): AtWorkNowRecord | undefined {
-  const { id, name, harness } = taskAgent(task);
+  const { id, name, harness, sponsor } = taskAgent(task);
   if (!id || !name) return undefined;
   const record = {
     id: task.key,
@@ -184,7 +202,8 @@ function atWork(
     agent: {
       ...agentMark(id, name),
       harness,
-      sponsor: { id: task.person_id, name: task.person },
+      name: agentName(context.t, name, sponsor, context.readerPersonId),
+      sponsor,
     },
     age: age(context, task.last_activity_at),
     headline: task.latest_checkpoint?.headline ?? task.title,
@@ -254,6 +273,12 @@ async function readMembers(context: OverviewContext) {
         : {
             agent: {
               ...agentMark(agent.id, agent.name),
+              name: agentName(
+                context.t,
+                agent.name,
+                person,
+                context.readerPersonId,
+              ),
               harness: agent.vendor?.name,
               sponsor: { id: person.id, name: person.name },
             },
@@ -285,6 +310,12 @@ async function readResults(context: OverviewContext) {
       space,
       agent: {
         ...agentMark(result.agent.id, result.agent.name),
+        name: agentName(
+          context.t,
+          result.agent.name,
+          result.agent.sponsor,
+          context.readerPersonId,
+        ),
         harness: result.agent.vendor?.name,
       },
       file: {
@@ -360,24 +391,35 @@ async function readActivity(context: OverviewContext) {
     limit: 8,
   });
   return items.map(({ id, record, lines }) => {
-    const actor = lines[0]?.actor;
+    const line = lines[0];
+    const actor = line?.actor;
     const name = actor?.name ?? "";
     const kindKey = recordKindKeys[record.kind];
     return {
       id,
       title: record.title || (kindKey ? context.t(kindKey) : record.kind),
       note: lines[0]?.text,
-      credit: !name
-        ? undefined
-        : actor?.kind === "agent"
-          ? {
-              kind: "agent" as const,
-              agent: { ...spaceActor(name), harness: actor.vendor?.name },
-            }
-          : {
-              kind: "person" as const,
-              person: { name, initial: Array.from(name)[0] ?? "" },
-            },
+      credit:
+        !name || (line && feedSentenceNamesActor(line))
+          ? undefined
+          : actor?.kind === "agent"
+            ? {
+                kind: "agent" as const,
+                agent: {
+                  ...spaceActor(name),
+                  name: agentName(
+                    context.t,
+                    name,
+                    actor.sponsor,
+                    context.readerPersonId,
+                  ),
+                  harness: actor.vendor?.name,
+                },
+              }
+            : {
+                kind: "person" as const,
+                person: { name, initial: Array.from(name)[0] ?? "" },
+              },
       href:
         record.key && (record.kind === "goal" || record.kind === "task")
           ? page(context, record.kind, { key: record.key })
@@ -386,8 +428,14 @@ async function readActivity(context: OverviewContext) {
   });
 }
 
-async function readPins(context: OverviewContext) {
-  const items = await walk((cursor) =>
+export async function readPins(
+  context: Pick<
+    OverviewContext,
+    "namespace" | "namespaceId" | "space" | "webBase" | "t" | "readerPersonId"
+  >,
+  kinds?: readonly string[],
+) {
+  const allItems = await walk((cursor) =>
     call(listSpacePins, {
       namespace: context.namespaceId,
       space: context.space.id,
@@ -395,6 +443,9 @@ async function readPins(context: OverviewContext) {
       cursor,
     }),
   );
+  const items = kinds
+    ? allItems.filter(({ target }) => kinds.includes(target.kind))
+    : allItems;
   const liveTargets = items.filter(({ target }) => target.kind === "live_view");
   const liveViews = new Map<string, TaskDetail>();
   // Bound concurrent reads so one large space doesn't flood task endpoints.
@@ -454,7 +505,16 @@ async function readPins(context: OverviewContext) {
         state: task.state,
         by:
           agent.id && agent.name
-            ? { kind: "agent", ...agentMark(agent.id, agent.name) }
+            ? {
+                kind: "agent",
+                ...agentMark(agent.id, agent.name),
+                name: agentName(
+                  context.t,
+                  agent.name,
+                  agent.sponsor,
+                  context.readerPersonId,
+                ),
+              }
             : { kind: "person", name: task.person },
         summary: task.latest_checkpoint?.headline ?? task.state_reason ?? "",
       });

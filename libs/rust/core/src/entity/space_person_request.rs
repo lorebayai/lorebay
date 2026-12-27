@@ -41,6 +41,10 @@ pub struct Model {
     pub cause: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub reason: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub reason_code: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub reason_values: Option<Json>,
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
@@ -57,6 +61,8 @@ pub struct Model {
     pub options: Option<Json>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub values: Option<Json>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub details: Option<Json>,
     pub decision_id: Option<Uuid>,
     pub resolution_option_id: Option<Uuid>,
     pub take_option_id: Option<Uuid>,

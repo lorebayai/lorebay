@@ -490,11 +490,12 @@
   }
 }
 
-@media (width <= 640px) {
+@media (width <= 640px), (width <= 1024px) and (height <= 480px) {
   .dock {
     margin-block-start: auto;
     margin-inline: calc(-1 * var(--space-gutter-phone));
-    padding-inline: var(--space-md);
+    padding-left: max(var(--space-md), env(safe-area-inset-left));
+    padding-right: max(var(--space-md), env(safe-area-inset-right));
     background: var(--color-surface-raised);
     box-shadow: var(--shadow-float);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;

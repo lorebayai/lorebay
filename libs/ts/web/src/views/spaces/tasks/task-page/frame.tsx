@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Link, type LinkProps } from "@lorebay/ui/link";
 import {
   allowedRouteHref,
@@ -43,18 +45,22 @@ export function useTaskActor(name: string) {
 
 export function Mark({
   name,
+  bareName,
   size = "sm",
 }: {
   name: string;
+  bareName?: string;
   size?: "xs" | "sm" | "md" | "lg";
 }) {
   const actor = useTaskActor(name);
-  const initial = Array.from(actor?.initials ?? name)[0] ?? "";
-  return actor?.agent ? (
+  const initial = (
+    Array.from(bareName ?? actor?.initials ?? name)[0] ?? ""
+  ).toUpperCase();
+  return bareName !== undefined || actor?.agent ? (
     <Tile
       size={size}
       letter={initial}
-      tone={actorTints[actor.tint ?? 1]}
+      tone={actorTints[actor?.tint ?? 1]}
       aria-hidden="true"
     />
   ) : (
@@ -66,21 +72,28 @@ export function Mark({
 
 export function Name({
   name,
+  bareName,
   label = name,
   harness,
 }: {
   name: string;
+  bareName?: string;
   label?: string;
   harness?: string;
 }) {
-  if (!harness) return <>{label}</>;
+  const actor = useTaskActor(name);
+  if (!harness) return <bdi>{label}</bdi>;
   return (
     <bdi className={css.name}>
       {label}
       <span className={css.tool}>
         {/* A word joiner keeps the logo off a line of its own. */}
         {"\u2060"}
-        <HarnessLogo harness={harness} namedBy={label} presentation="nested" />
+        <HarnessLogo
+          harness={harness}
+          namedBy={bareName ?? actor?.initials ?? label}
+          presentation="nested"
+        />
       </span>
     </bdi>
   );
@@ -95,15 +108,21 @@ export function StepsLine({
   done: number;
   total: number;
 }) {
+  const t = useTranslations();
   return (
     <p>
-      {agent}’s steps · {done} of {total}
+      {t.rich("web.tasks.taskPage.agentSteps", {
+        agent,
+        done,
+        total,
+        bdi: (chunks) => <bdi>{chunks}</bdi>,
+      })}
     </p>
   );
 }
 
-export function forWhom({ sponsor, viewer }: Scene) {
-  return sponsor === viewer ? "you" : sponsor;
+export function forWhom(t: Translate, { sponsor, viewer }: Scene) {
+  return sponsor === viewer ? t("web.tasks.taskPage.you") : sponsor;
 }
 
 export function Who({
@@ -153,6 +172,7 @@ export function TaskStatus({
   phone?: boolean;
   scopeKey?: string;
 }) {
+  const t = useTranslations();
   const [open, setOpen] = useState(false);
   const long = scene.why.length > 160;
   const line = useRef<HTMLDivElement>(null);
@@ -220,7 +240,9 @@ export function TaskStatus({
                   setOpen(!open);
                 }}
               >
-                {open ? "Show less" : "Show all"}
+                {open
+                  ? t("web.tasks.taskPage.showLess")
+                  : t("web.tasks.taskPage.showAll")}
               </button>
             )}
           </span>

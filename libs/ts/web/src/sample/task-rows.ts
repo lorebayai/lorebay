@@ -177,6 +177,7 @@ const result: Scene = {
   sponsor: "Miles Carter",
   headline,
   tone: "wait",
+  status: "to review",
   word: "To review",
   why: `Harbor says “${headline}”`,
   facts: [
@@ -203,6 +204,7 @@ export const scenes = {
     ...result,
     viewer: "Miles Carter",
     tone: "risk",
+    status: "returned",
     word: "Returned",
     why: "Elena Ortiz needs evidence for answer 9",
     facts: [
@@ -245,6 +247,7 @@ export const scenes = {
     agent: "Harbor",
     sponsor: "Miles Carter",
     tone: "wait",
+    status: "waiting",
     word: "Waiting",
     why: "Harbor needs a send date",
     facts: [goal, harbor],
@@ -262,6 +265,7 @@ export const scenes = {
     agent: "Harbor",
     sponsor: "Miles Carter",
     tone: "wait",
+    status: "waiting",
     word: "Waiting on Miles",
     face: "Miles Carter",
     why: "R-23 · Question · Asked 3 hours ago",
@@ -301,6 +305,7 @@ export const scenes = {
     agent: "Harbor",
     sponsor: "Miles Carter",
     tone: "live",
+    status: "working",
     word: "Working",
     why: "Updated 20 min ago",
     facts: [stories, harbor],
@@ -317,6 +322,7 @@ export const scenes = {
     agent: "Harbor",
     sponsor: "Miles Carter",
     tone: "off",
+    status: "failed",
     word: "Failed",
     why: "Ended on Nov 24",
     facts: [
@@ -361,6 +367,7 @@ export const scenes = {
     headline:
       "The launch summary records what moved, what is stuck and what Elena can do next.",
     tone: "sent",
+    status: "delivered",
     word: "Done",
     why: "To you",
     facts: [goal, { id: "agent", label: "Agent", value: "Lark", who: "Lark" }],
@@ -376,6 +383,7 @@ export const scenes = {
     viewer: "Elena Ortiz",
     agent: "Scout",
     sponsor: "Alex Novak",
+    status: "planned",
     tone: "quiet",
     word: "Planned",
     why: "Starts Monday",

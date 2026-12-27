@@ -3,7 +3,13 @@
 import { z } from "zod";
 
 import { markInboxRead } from "../../api/notifications";
-import { cancelTask, taskId, taskRef, type TaskDetail } from "../../api/tasks";
+import {
+  cancelTask,
+  fileTask,
+  taskId,
+  taskRef,
+  type TaskDetail,
+} from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -13,6 +19,52 @@ import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 import { answerRequestAction, decideApprovalAction } from "./request";
+
+const fileSchema = z.strictObject({
+  namespace: liveSlug,
+  space: liveSlug,
+  task: taskRef,
+  goal: z.string().min(1),
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function fileTaskAction(
+  input: z.input<typeof fileSchema>,
+): Promise<ActionResult<TaskDetail>> {
+  const checked = fileSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = checked.data;
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces())) {
+        const error = new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "This task is unavailable.",
+        );
+        error.messageKey = "web.tasks.goalPicker.taskUnavailable";
+        throw error;
+      }
+      const task = await call(fileTask, body, { idempotencyKey });
+      if (task.outcome !== "done")
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      return task;
+    },
+    {
+      detail: "Lorebay couldn’t save the goal. Try again.",
+      messageKey: "web.tasks.goalPicker.saveFailed",
+    },
+  );
+  if (result.ok) return result;
+  return {
+    ok: false,
+    code: result.code,
+    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
+  };
+}
 
 const cancelSchema = z.strictObject({
   namespace: liveSlug,
@@ -30,24 +82,33 @@ export async function cancelTaskAction(
   const checked = cancelSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...cancel } = checked.data;
-  const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This task is unavailable.",
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces())) {
+        const error = new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "This task is unavailable.",
+        );
+        error.messageKey = "web.tasks.taskPage.unavailable";
+        throw error;
+      }
+      const task = await call(
+        cancelTask,
+        { ...cancel, confirm: true },
+        { idempotencyKey },
       );
-    const task = await call(
-      cancelTask,
-      { ...cancel, confirm: true },
-      { idempotencyKey },
-    );
-    if (task.outcome !== "done" || task.state !== "canceled")
-      throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-    return task;
-  }, "Lorebay couldn't get the result of this change. Try again.");
+      if (task.outcome !== "done" || task.state !== "canceled")
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      return task;
+    },
+    {
+      detail: "Lorebay couldn't get the result of this change. Try again.",
+      messageKey: "web.tasks.taskPage.changeUnavailable",
+    },
+  );
   if (result.ok) return result;
   return {
     ok: false,
@@ -110,14 +171,20 @@ export async function markTaskOpenedAction(
   const checked = openedSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { namespaceId: namespace, task } = checked.data;
-  return answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("inbox", await readReleasedSurfaces())) return 0;
-    const answer = await call(
-      markInboxRead,
-      { namespace, task },
-      { idempotencyKey: newIdempotencyKey() },
-    );
-    return answer.marked;
-  }, "Lorebay couldn’t mark this result read.");
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("inbox", await readReleasedSurfaces())) return 0;
+      const answer = await call(
+        markInboxRead,
+        { namespace, task },
+        { idempotencyKey: newIdempotencyKey() },
+      );
+      return answer.marked;
+    },
+    {
+      detail: "Lorebay couldn’t mark this result read.",
+      messageKey: "web.tasks.taskPage.markReadUnavailable",
+    },
+  );
 }

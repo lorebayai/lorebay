@@ -54,6 +54,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("social_sign_in"), true),
     (Surface("second_step"), true),
     (Surface("sign_in_security"), true),
+    (Surface("account_deletion"), true),
     (Surface("profile"), true),
     (Surface("appearance"), true),
     (Surface("single_key_shortcuts"), true),

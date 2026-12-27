@@ -1,5 +1,6 @@
 //! Accounts, sign-in, sessions, tokens and the OAuth server.
 
+pub use account_mail::*;
 pub use account_store::*;
 pub use bot_check::*;
 pub use browser_session::*;
@@ -58,9 +59,9 @@ pub use inbound::*;
 pub use jobs::*;
 pub use lorebay_core::OrgRole;
 pub use me::{
-    add_identity_route, appearance_routes, delete_current_session_route, delete_session_route,
-    list_identities_route, list_sessions_route, password_route, profile_routes,
-    remove_identity_route,
+    add_identity_route, appearance_routes, delete_account_route, delete_current_session_route,
+    delete_session_route, list_identities_route, list_sessions_route, password_route,
+    profile_routes, remove_identity_route,
 };
 pub use migration::*;
 pub use notification_reads::*;
@@ -81,6 +82,7 @@ pub use state::*;
 pub use tenant_rows_purge::tenant_purge_functions;
 pub use token_verifier::*;
 
+mod account_mail;
 mod account_store;
 mod bot_check;
 mod browser_session;

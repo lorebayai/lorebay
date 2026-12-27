@@ -24,11 +24,13 @@ use lorebay_core::{
     read_space_knowledge_part5, read_task, read_task_by_id, read_task_outline, read_task_results,
     remove_person, resolve_space, return_task, review_task, start_agent_file_store, verify_task,
 };
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
 
+use crate::request_reads::RequestReadExt;
 use events::harness::event;
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
@@ -89,6 +91,7 @@ mod goals;
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod helpers;
+mod host_checks;
 #[expect(
     clippy::unwrap_used,
     reason = "isolation assertions fail the API scenario"
@@ -113,6 +116,7 @@ mod person_requests;
 mod personal_context;
 #[expect(clippy::unwrap_used, reason = "pin assertions fail the API scenario")]
 mod pins;
+mod request_reads;
 #[expect(
     clippy::unwrap_used,
     reason = "assertion failures fail the name index scenarios"
@@ -974,14 +978,14 @@ async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Re
             )
             .await?;
     }
-    let first = list_namespace_tasks(state, person, PageOptions::new(Some(1), None)?).await?;
+    let sized = |size, cursor| PageOptions::new(Some(size), cursor, PageSizes::default());
+    let first = list_namespace_tasks(state, person, sized(1, None)?).await?;
     assert_eq!(first.items[0].summary.task_id.expose(), &newest);
     let mut actual = BTreeSet::from([newest]);
     let mut previous = first.items[0].summary.last_activity_at;
     let mut cursor = first.next_cursor;
     while let Some(next) = cursor {
-        let page =
-            list_namespace_tasks(state, person, PageOptions::new(Some(100), Some(next))?).await?;
+        let page = list_namespace_tasks(state, person, sized(100, Some(next))?).await?;
         for item in page.items {
             assert!(item.summary.last_activity_at <= previous);
             previous = item.summary.last_activity_at;
@@ -1442,6 +1446,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         title: None,
         state: Some(TaskState::Done),
         result: None,
+        goal: None,
     };
     let error = state
         .run_write(async |write| change_task(write, &fixture.agent, target(&task), invalid).await)
@@ -1790,6 +1795,7 @@ async fn assert_planned_title_refused(
                     title: Some(helpers::title("Renamed planned")),
                     state: None,
                     result: None,
+                    goal: None,
                 },
             )
             .await
@@ -2500,6 +2506,7 @@ fn report_changes(result: Option<TaskResultInput>) -> TaskChanges {
         title: None,
         state: Some(TaskState::Working),
         result,
+        goal: None,
     }
 }
 
@@ -2789,7 +2796,7 @@ async fn finish_many_short_verified_items(fixture: &helpers::Fixture) {
         &fixture.person,
         SPACE,
         &task.key,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
     )
     .await
     .unwrap();
@@ -2831,6 +2838,7 @@ async fn review_task_core_flow(fixture: &helpers::Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .waits_on
         .as_ref()
         .unwrap()
@@ -2844,6 +2852,7 @@ async fn review_task_core_flow(fixture: &helpers::Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .waits_on
         .as_ref()
         .unwrap()

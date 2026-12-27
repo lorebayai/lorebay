@@ -4,7 +4,8 @@ use utoipa::openapi::OpenApi as Document;
 
 use super::{
     accounts, agents, authorization, bot_checks, cli_steps, device_sign_in, people, person_sign_in,
-    server_accounts, sessions, setup_links, sign_in_attempts, step_ups, username, users,
+    recovery_links, server_accounts, sessions, setup_links, sign_in_attempts, step_ups, username,
+    users,
 };
 use crate::me::{self, namespaces};
 
@@ -33,6 +34,7 @@ use crate::me::{self, namespaces};
         agents::agent_session_start,
         agents::approve,
         agents::decline,
+        recovery_links::create,
         sessions::create,
         accounts::create,
         bot_checks::verify,
@@ -47,6 +49,7 @@ use crate::me::{self, namespaces};
         me::read,
         me::appearance::read,
         me::appearance::change,
+        me::account_delete::delete,
         me::password::change,
         me::profile::change,
         me::identities::list,

@@ -1,20 +1,25 @@
 import type { Translate } from "@lorebay/ui/messages";
 import { LatestResults } from "@lorebay/ui/latest-results";
-import { Files, type LucideIcon } from "lucide-react";
+import { Pinned } from "@lorebay/ui/pinned";
+import { Files, Pin, type LucideIcon } from "lucide-react";
 
 import type { Surface } from "./api/discovery";
 import { listSpaceFiles } from "./api/files";
+import { listSpacePins } from "./api/pins";
 import type { WidgetKind } from "./views/home/home-page/catalog";
 import type { FilesWidget } from "./views/spaces/files/files-page/files-page-view";
 
-export type WidgetId = "latest";
+export type WidgetId = "latest" | "pinned";
 
-export interface FilesWidgetDefinition extends FilesWidget {
+export interface FilesWidgetDefinition<
+  Read = typeof listSpaceFiles | typeof listSpacePins,
+  View = typeof LatestResults | typeof Pinned,
+> extends FilesWidget {
   readonly surface: Surface;
-  readonly read: typeof listSpaceFiles;
-  readonly view: typeof LatestResults;
+  readonly read: Read;
+  readonly view: View;
   readonly icon: LucideIcon;
-  readonly seeAll: string;
+  readonly seeAll?: string;
 }
 
 export const widgets = {
@@ -25,10 +30,28 @@ export const widgets = {
     icon: Files,
     seeAll: "?view=all",
   },
-} as const satisfies Record<WidgetId, Omit<FilesWidgetDefinition, "name">>;
+  pinned: {
+    surface: "pins",
+    read: listSpacePins,
+    view: Pinned,
+    icon: Pin,
+  },
+} as const satisfies {
+  latest: Omit<
+    FilesWidgetDefinition<typeof listSpaceFiles, typeof LatestResults>,
+    "name"
+  >;
+  pinned: Omit<
+    FilesWidgetDefinition<typeof listSpacePins, typeof Pinned>,
+    "name"
+  >;
+};
 
 export function widgetName(t: Translate, id: WidgetId): string {
-  const names = { latest: "web.spaces.widgets.latestResults" } as const;
+  const names = {
+    latest: "web.spaces.widgets.latestResults",
+    pinned: "web.spaces.widgets.pinned",
+  } as const;
   return t(names[id]);
 }
 

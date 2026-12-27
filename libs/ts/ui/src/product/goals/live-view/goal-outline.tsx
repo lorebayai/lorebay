@@ -66,7 +66,9 @@ function GoalReading({
       tally={
         isEarlier
           ? period
-            ? t("ui.goals.goalOutline.tasksEnded", { count: chapter.tasksDone })
+            ? t("ui.goalLive.goalOutline.tasksEnded", {
+                count: chapter.tasksDone,
+              })
             : tallies(t, chapter)
                 .map(({ text }) => text)
                 .join(" · ")
@@ -104,8 +106,8 @@ function GoalReading({
           <p>
             {t(
               scene.unassigned
-                ? "ui.goals.goalOutline.noAgent"
-                : "ui.goals.goalOutline.noChapters",
+                ? "ui.goalLive.goalOutline.noAgent"
+                : "ui.goalLive.goalOutline.noChapters",
             )}
           </p>
         )}
@@ -114,7 +116,7 @@ function GoalReading({
             className={local.outlineStop}
             data-stop-mark=""
             role="img"
-            aria-label={t("ui.goals.goalOutline.workStopped")}
+            aria-label={t("ui.goalLive.goalOutline.workStopped")}
           />
         )}
         <div
@@ -122,7 +124,7 @@ function GoalReading({
           data-ended={archived || undefined}
           data-stopped={dropped || undefined}
         >
-          {next.length > 0 && <h2>{t("ui.goals.goalOutline.next")}</h2>}
+          {next.length > 0 && <h2>{t("ui.goalLive.goalOutline.next")}</h2>}
           {next.slice(0, 2).map((step) => {
             const action = stepAction?.(step);
             const button = (
@@ -166,7 +168,7 @@ function GoalReading({
                 open({ kind: "plan" });
               }}
             >
-              {t("ui.goals.goalOutline.moreInPlan", {
+              {t("ui.goalLive.goalOutline.moreInPlan", {
                 count: next.length - 2,
               })}
             </Button>
@@ -202,13 +204,13 @@ function GoalReading({
       {earlier.length > 0 && (
         <section
           className={local.earlierChapters}
-          aria-label={t("ui.goals.goalOutline.earlierChapters")}
+          aria-label={t("ui.goalLive.goalOutline.earlierChapters")}
           data-spaced-earlier={
             (phone && (scene.endState === "achieved" || dropped)) || undefined
           }
         >
           <h2 tabIndex={-1} ref={earlierHeading}>
-            {t("ui.goals.goalOutline.earlierChapters")}
+            {t("ui.goalLive.goalOutline.earlierChapters")}
           </h2>
           <div className={local.earlierList}>
             {older.map((chapter) => chapterRow(chapter, true))}
@@ -225,10 +227,10 @@ function GoalReading({
               }}
             >
               {period
-                ? t("ui.goals.goalOutline.morePeriods", {
+                ? t("ui.goalLive.goalOutline.morePeriods", {
                     count: earlier.length - older.length,
                   })
-                : t("ui.goals.goalOutline.moreChapters", {
+                : t("ui.goalLive.goalOutline.moreChapters", {
                     count: earlier.length - older.length,
                   })}
             </Button>
@@ -304,7 +306,7 @@ function TaskOutline({ task }: TaskOutlineProps) {
           >
             <div className={local.taskOutlineHeading}>
               <h2 tabIndex={-1} ref={earlierHeading} id="task-earlier-chapters">
-                {t("ui.goals.goalOutline.earlierChapters")}
+                {t("ui.goalLive.goalOutline.earlierChapters")}
               </h2>
               <Button
                 size="page-action"
@@ -317,8 +319,8 @@ function TaskOutline({ task }: TaskOutlineProps) {
               >
                 {t(
                   oldest
-                    ? "ui.goals.goalOutline.oldestFirst"
-                    : "ui.goals.goalOutline.newestFirst",
+                    ? "ui.goalLive.goalOutline.oldestFirst"
+                    : "ui.goalLive.goalOutline.newestFirst",
                 )}
               </Button>
             </div>
@@ -349,7 +351,7 @@ function TaskOutline({ task }: TaskOutlineProps) {
                   setExpanded(true);
                 }}
               >
-                {t("ui.goals.goalOutline.moreChapters", {
+                {t("ui.goalLive.goalOutline.moreChapters", {
                   count: earlier.length - shown.length,
                 })}
               </Button>
@@ -366,8 +368,8 @@ function TaskOutline({ task }: TaskOutlineProps) {
               >
                 {t(
                   more.loading
-                    ? "ui.goals.goalOutline.loadingChapters"
-                    : "ui.goals.goalOutline.moreChaptersButton",
+                    ? "ui.goalLive.goalOutline.loadingChapters"
+                    : "ui.goalLive.goalOutline.moreChaptersButton",
                 )}
               </Button>
             )}
@@ -404,8 +406,8 @@ function OutlineFrame({
       className={task ? local.taskOutline : local.outline}
       aria-label={t(
         task
-          ? "ui.goals.goalOutline.taskOutlineLabel"
-          : "ui.goals.goalOutline.goalOutlineLabel",
+          ? "ui.goalLive.goalOutline.taskOutlineLabel"
+          : "ui.goalLive.goalOutline.goalOutlineLabel",
       )}
       data-live-outline={task ? "" : undefined}
       data-phone={phone || undefined}
@@ -461,7 +463,7 @@ function OutlineChapter({
           {!control && <small>{chapter.dates}</small>}
           {period && (
             <span className={local.periodSpend}>
-              {chapter.spend ?? t("ui.goals.goalOutline.spendNotReported")}
+              {chapter.spend ?? t("ui.goalLive.goalOutline.spendNotReported")}
             </span>
           )}
           {tally && <small>{tally}</small>}

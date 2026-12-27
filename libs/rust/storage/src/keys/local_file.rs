@@ -11,6 +11,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use lorebay_config::format_size;
 use rustix::fs::{FileType, Mode, OFlags, fstat, open};
 use rustix::io::Errno;
 use sea_orm::prelude::DateTimeUtc;
@@ -24,14 +25,15 @@ use zeroize::Zeroizing;
 
 use super::{KEY_LEN, framed, random_key, unwrap_bytes, wrap_bytes};
 use crate::{
-    GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError, KeyPurpose,
-    WrappedKey,
+    DEFAULT_KEY_FILE_LIMIT, GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities,
+    KeyProviderError, KeyPurpose, WrappedKey,
 };
 
 /// Opens on first use; an unset path is refused instead of creating a file in the working directory.
 #[derive(Clone, Debug)]
 pub struct LocalKeyFile {
     path: Option<PathBuf>,
+    file_limit: u64,
     masters: Arc<OnceCell<MasterFile>>,
 }
 
@@ -39,8 +41,15 @@ impl LocalKeyFile {
     pub fn new(path: Option<PathBuf>) -> Self {
         Self {
             path,
+            file_limit: DEFAULT_KEY_FILE_LIMIT,
             masters: Arc::new(OnceCell::new()),
         }
+    }
+
+    /// Sets the largest key file read, `keys.file`, in bytes.
+    pub fn with_file_limit(mut self, bytes: u64) -> Self {
+        self.file_limit = bytes;
+        self
     }
 
     async fn masters(&self) -> Result<&MasterFile, KeyProviderError> {
@@ -50,7 +59,8 @@ impl LocalKeyFile {
                     path: PathBuf::new(),
                     reason: "storage.key_file is not configured".to_owned(),
                 })?;
-                spawn_blocking(move || load_or_create(&path))
+                let limit = self.file_limit;
+                spawn_blocking(move || load_or_create(&path, limit))
                     .await
                     .map_err(|error| KeyProviderError::Other(Box::new(error)))?
             })
@@ -121,7 +131,6 @@ impl KeyProvider for LocalKeyFile {
 }
 
 const FILE_MODE: u32 = 0o600;
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -155,7 +164,7 @@ fn file_error(path: &Path, reason: impl ToString) -> KeyProviderError {
     }
 }
 
-fn load_or_create(path: &Path) -> Result<MasterFile, KeyProviderError> {
+fn load_or_create(path: &Path, limit: u64) -> Result<MasterFile, KeyProviderError> {
     let descriptor = match open(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
@@ -164,7 +173,7 @@ fn load_or_create(path: &Path) -> Result<MasterFile, KeyProviderError> {
         Ok(descriptor) => descriptor,
         Err(error) if error == Errno::NOENT => {
             create(path)?;
-            return load_or_create(path);
+            return load_or_create(path, limit);
         }
         Err(error) => return Err(file_error(path, error)),
     };
@@ -179,13 +188,15 @@ fn load_or_create(path: &Path) -> Result<MasterFile, KeyProviderError> {
             "expected a regular file with mode no wider than 0600",
         ));
     }
-    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_FILE_BYTES as usize + 1));
+    let capacity = usize::try_from(limit).map_err(|error| file_error(path, error))?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity + 1));
     File::from(descriptor)
-        .take(MAX_FILE_BYTES + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| file_error(path, error))?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(file_error(path, "key file exceeds 1 MiB"));
+    if bytes.len() as u64 > limit {
+        let reason = format!("key file exceeds {}", format_size(limit));
+        return Err(file_error(path, reason));
     }
     // Parser diagnostics may contain the secret token that failed to deserialize.
     let masters: MasterFile =

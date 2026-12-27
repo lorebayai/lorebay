@@ -1,6 +1,6 @@
 use std::io::{self, IsTerminal, Write};
 
-use chrono::{DateTime, NaiveDate};
+use chrono::DateTime;
 use clap::ArgMatches;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -19,9 +19,10 @@ use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
-use crate::writes::WriteKey;
+use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
+use super::pages::parse_date;
 use super::records::{self, RecordKind};
 use super::space_members;
 use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
@@ -69,6 +70,14 @@ pub(super) async fn run(
             )
             .await
         }
+        GoalCommand::Bearings(target) => context_read(store, &target, "bearings", None).await,
+        GoalCommand::DoneCondition(target) => {
+            context_read(store, &target, "done-condition", None).await
+        }
+        GoalCommand::DeadEnds { target, part } => {
+            context_read(store, &target, "dead-ends", part).await
+        }
+        GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
         command => run_existing(command, store, mode, matches).await,
     }
 }
@@ -80,17 +89,23 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::Propose(_) | GoalCommand::Approve { .. } | GoalCommand::Decline { .. } => {
-            Err(usage("Choose a supported goal command."))
-        }
+        GoalCommand::Propose(_)
+        | GoalCommand::Approve { .. }
+        | GoalCommand::Decline { .. }
+        | GoalCommand::Bearings(_)
+        | GoalCommand::DoneCondition(_)
+        | GoalCommand::DeadEnds { .. }
+        | GoalCommand::Bind { .. } => Err(usage("Choose a supported goal command.")),
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Check(options) => check(store, options).await,
-        GoalCommand::Confirm { target, yes, quote } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            confirm((&space, &goal), None, (yes, quote.as_deref(), mode)).await
-        }
+        GoalCommand::Confirm {
+            target,
+            yes,
+            quote,
+            no_wait,
+        } => confirm_named(store, &target, (yes, quote.as_deref(), mode, no_wait)).await,
         GoalCommand::NotYet {
             target,
             reason,
@@ -114,8 +129,7 @@ async fn run_existing(
         GoalCommand::Plan(options) => plan(store, options).await,
         GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
-            let body = json!({"reason": reason});
-            pursuit_write(store, &target, "release", Some(&body)).await
+            pursuit_write(store, &target, "release", Some(&json!({"reason": reason}))).await
         }
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
@@ -131,6 +145,15 @@ async fn run_existing(
             version,
         } => show(store, space.as_deref(), &goal, version).await,
     }
+}
+
+async fn confirm_named(
+    store: &Store,
+    target: &GoalReference,
+    choice: (bool, Option<&str>, OutputMode, bool),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    confirm((&space, &goal), None, choice).await
 }
 
 async fn show(
@@ -561,15 +584,18 @@ enum Previewed {
 pub(super) async fn confirm(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (yes, quote, mode): (bool, Option<&str>, OutputMode),
+    (yes, quote, mode, no_wait): (bool, Option<&str>, OutputMode, bool),
 ) -> Result<Outcome> {
-    let store = &space.session.store;
-    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
-    let result = confirm_bound((space, goal), request, (yes, quote, mode), &write).await;
-    write
-        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
-        .await?;
-    result
+    let outcome = confirm_bound((space, goal), request, (yes, quote, mode)).await?;
+    if outcome.body["outcome"] == OUTCOME_WAITING && outcome.body["destination"].is_string() {
+        return super::person_requests::hand_off_goal_step_up(
+            &space.session,
+            outcome.body,
+            no_wait,
+        )
+        .await;
+    }
+    Ok(outcome)
 }
 
 /// Binds the previewed revision to the write, so a retry sends what was confirmed.
@@ -577,11 +603,10 @@ async fn confirm_bound(
     (space, goal): (&Space, &str),
     request: Option<&str>,
     (yes, quote, mode): (bool, Option<&str>, OutputMode),
-    write: &WriteKey,
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::new()?;
-    let target = match write.target(store).await? {
+    let target = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => target,
         None => {
             let current = http
@@ -607,19 +632,31 @@ async fn confirm_bound(
             let key = current["key"].as_str().unwrap_or(goal);
             confirm_or_preview("Confirm", key, preview, yes, mode)?;
             let observed = WriteTarget::builder().id(id).version(Some(revision));
-            write.bind_target(store, observed.build()).await?
+            observed.build()
         }
     };
-    let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
-    let input = confirm_body(request, target.version, true, quote);
-    let body = http
-        .authorized_write(&space.session, (Method::POST, &path), &input, write)
-        .await?;
-    let mut lines = vec![record_line(&body)];
-    if let Some(words) = body["finished"]["words"].as_str() {
-        lines.push(words.to_owned());
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.version != target.version {
+        return Err(bound_elsewhere());
     }
-    Ok(goal_outcome(body, lines))
+    let result = async {
+        let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
+        let input = confirm_body(request, target.version, true, quote);
+        let body = http
+            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .await?;
+        let mut lines = vec![record_line(&body)];
+        if let Some(words) = body["finished"]["words"].as_str() {
+            lines.push(words.to_owned());
+        }
+        Ok(goal_outcome(body, lines))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
 }
 
 fn confirm_body(
@@ -748,12 +785,23 @@ async fn pursuit_write(
     let body = Http::new()?
         .authorized(&space.session, Method::POST, &path, request)
         .await?;
+    if verb == "bind" {
+        let text = format!(
+            "{}\n{}",
+            display_value(&body["goal_mode"]["words"]),
+            display_value(&body["bearings"]["text"])
+        );
+        return Ok(Outcome::text(body, text));
+    }
     let mut lines = vec![record_line(&body)];
     lines.extend(pursuit_line(&body));
     if verb == "join" {
         lines.extend(verifier_lines(&body));
     }
     if verb == "pursue" {
+        if let Some(text) = body["bearings"]["text"].as_str() {
+            lines.extend(text.lines().map(str::to_owned));
+        }
         if let Some(progress) = body["plan"]["progress_words"].as_str() {
             lines.push(progress.to_owned());
         }
@@ -1191,9 +1239,7 @@ fn gates(matches: &ArgMatches) -> Result<Vec<Value>> {
 }
 
 fn parse_due(text: &str) -> Result<()> {
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
-        .ok()
-        .filter(|date| date.format("%Y-%m-%d").to_string() == text)
+    parse_date(text)
         .map(|_| ())
         .ok_or_else(|| usage("Give the due date as YYYY-MM-DD."))
 }
@@ -1600,4 +1646,27 @@ fn proposal_lines(body: &Value, lines: &mut Vec<String>) {
             lines.push(words.into());
         }
     }
+}
+
+async fn context_read(
+    store: &Store,
+    target: &GoalReference,
+    verb: &str,
+    part: Option<i64>,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let mut path = space.path(&[GOALS, &goal, verb])?;
+    if let Some(part) = part {
+        path.push_str(&format!("?part={part}"));
+    }
+    let body = Http::new()?
+        .authorized(&space.session, Method::GET, &path, None)
+        .await?;
+    let text = display_value(&body["text"]);
+    Ok(Outcome::text(body, text))
+}
+
+async fn bind_mode(store: &Store, target: &GoalReference, mode: &str) -> Result<Outcome> {
+    let body = json!({"goal_mode":mode});
+    pursuit_write(store, target, "bind", Some(&body)).await
 }

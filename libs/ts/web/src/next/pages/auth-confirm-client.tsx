@@ -2,6 +2,7 @@
 
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
 import { useTranslations } from "#translator";
+import type { ReactNode } from "react";
 
 import type { ConfirmationKind } from "../../server/auth";
 import { refusalText } from "../../shell/action-result";
@@ -39,6 +40,7 @@ export function InvalidAuthLink() {
 
 type NewAccount = {
   email: string;
+  notice?: ReactNode;
   rule?: string;
   continueHref: string;
   signInHref?: string;
@@ -105,6 +107,7 @@ export function AuthConfirmClient({
         newAccount={
           newAccount && {
             email: newAccount.email,
+            notice: newAccount.notice,
             rule: newAccount.rule,
             ruleHidden: Boolean(fields?.password?.isRule),
             name: refusal?.draft?.name,

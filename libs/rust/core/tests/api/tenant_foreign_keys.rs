@@ -92,8 +92,10 @@ enum SpaceGoalRound {
 #[derive(DeriveIden)]
 enum SpaceGoalRoundDecision {
     Choice,
+    Number,
     Position,
     RoundId,
+    SpaceId,
     Table,
     TenantId,
 }
@@ -899,6 +901,7 @@ async fn finish_seeded_task(fixture: &Fixture, agent: &Caller, task: &CreatedTas
                     title: None,
                     state: Some(TaskState::Working),
                     result: Some(draft),
+                    goal: None,
                 },
             )
             .await
@@ -1332,12 +1335,14 @@ async fn verify_round_decision_inserts(
     {
         let statement = Query::insert()
             .into_table(Table)
-            .columns([RoundId, Position, TenantId, Choice])
+            .columns([RoundId, Position, TenantId, Choice, SpaceId, Number])
             .values_panic([
                 round_id.into(),
                 i32::try_from(number).unwrap().into(),
                 refs.tenant_a.into(),
                 "Ship now".into(),
+                refs.space_a.into(),
+                (number as i64 + 1).into(),
             ])
             .to_owned();
         let result = fixture.database.execute(&statement).await;

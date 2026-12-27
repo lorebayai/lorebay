@@ -1,4 +1,5 @@
 use lorebay_core::StorageOrigin;
+use lorebay_storage::Settings as StorageSettings;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -635,11 +636,14 @@ pub async fn blob_streams(
             .secret_access_key(service.secret_access_key().to_owned())
             .build();
     }
-    let blobs = default_blob_store(&config).await.unwrap();
+    let blobs = default_blob_store(&config, StorageSettings::default().storage_timeout)
+        .await
+        .unwrap();
     let keys = ScopeKeys::new(
         runtime.clone(),
         Arc::new(LocalKeyFile::new(Some(directory.0.join("keys")))),
         Arc::new(SystemClock),
+        &StorageSettings::default(),
     );
     let streams = FileStreams::new(blobs.clone(), keys, Root::new("lorebay").unwrap());
     (streams, directory, service)

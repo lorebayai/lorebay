@@ -1,6 +1,9 @@
 "use client";
 
+import { taskActorKey } from "../tasks-list/tasks-list-model";
+import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { DragPreview, ReviewMove } from "@lorebay/ui/review-drag";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -12,7 +15,7 @@ import {
 import { isReleased } from "../../../../capabilities";
 import { useContext, useRef, type ReactNode } from "react";
 import {
-  groupNames,
+  groupLabel,
   type Task,
   type TaskGroup,
 } from "../tasks-list/tasks-list-model";
@@ -28,21 +31,30 @@ import css from "./tasks-board-view.module.css";
 
 const lanes: readonly {
   id: string;
-  label: string;
+  label: (t: Translate) => string;
   groups: readonly TaskGroup[];
 }[] = [
-  { id: "planned", label: groupNames.planned, groups: ["planned"] },
+  {
+    id: "planned",
+    label: (t) => groupLabel(t, "planned"),
+    groups: ["planned"],
+  },
   {
     id: "agents",
-    label: "With agents",
+    label: (t) => t("web.taskBoard.board.laneAgents"),
     groups: ["failed", "returned", "working"],
   },
-  { id: "waiting", label: groupNames.waiting, groups: ["waiting"] },
-  { id: "review", label: groupNames.review, groups: ["review"] },
-  { id: "done", label: groupNames.done, groups: ["done"] },
+  {
+    id: "waiting",
+    label: (t) => groupLabel(t, "waiting"),
+    groups: ["waiting"],
+  },
+  { id: "review", label: (t) => groupLabel(t, "review"), groups: ["review"] },
+  { id: "done", label: (t) => groupLabel(t, "done"), groups: ["done"] },
 ];
 
 function columns(
+  t: Translate,
   tasks: readonly Task[],
   grouped: GroupBy,
   compare: (a: string, b: string) => number,
@@ -50,11 +62,13 @@ function columns(
   const shown = tasks.filter(({ group }) => group !== "canceled");
   if (grouped !== "status") {
     const key = (task: Task) =>
-      grouped === "agent" ? task.agent : (task.goal ?? "unfiled");
+      grouped === "agent" ? taskActorKey(task) : (task.goal ?? "unfiled");
     const names = new Map(
       shown.map((task) => [
         key(task),
-        grouped === "agent" ? task.agent : (task.goalLabel ?? "Unfiled"),
+        grouped === "agent"
+          ? task.agent
+          : (task.goalLabel ?? t("web.tasks.list.unfiled")),
       ]),
     );
     return [...names.entries()]
@@ -72,7 +86,7 @@ function columns(
   }
   return lanes.map(({ id, label, groups }) => ({
     id,
-    label,
+    label: label(t),
     tasks: groups.flatMap((group) =>
       shown.filter((task) => task.group === group),
     ),
@@ -199,6 +213,7 @@ function ScopedTasksBoard({
   onDecision,
   canReview,
 }: TasksBoardViewProps & { canReview: (task: Task) => boolean }) {
+  const t = useTranslations();
   const format = useFormats();
   const origin = useRef<HTMLElement>(null);
   const { kanban, shelves, layout, place } = useBoardPlace(
@@ -222,7 +237,7 @@ function ScopedTasksBoard({
         <div className={css.kanban} data-task-form="kanban" ref={kanban}>
           {!phone && (
             <KanbanBoard
-              columns={columns(tasks, groupBy, format.compare)}
+              columns={columns(t, tasks, groupBy, format.compare)}
               groupBy={groupBy}
               selectedId={selected}
               anchorTaskKey={place?.key}

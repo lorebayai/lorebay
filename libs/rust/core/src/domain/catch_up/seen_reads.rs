@@ -175,17 +175,22 @@ pub struct Halo {
 }
 
 impl SeenRead {
-    fn filters(&self) -> Result<FeedFilters, FeedError> {
+    fn filters(&self, filter_ids: usize) -> Result<FeedFilters, FeedError> {
         let filters = match self {
             Self::UnseenCards { filters, .. }
-                if filters.cards.is_none() && filters.since.is_none() && !filters.include_muted =>
+                if filters.cards.is_none()
+                    && filters.since.is_none()
+                    && filters.within.is_none()
+                    && !filters.include_muted =>
             {
                 filters.clone()
             }
-            Self::CardStates { cards, .. } if (1..=100).contains(&cards.len()) => FeedFilters {
-                cards: Some(cards.iter().copied().collect()),
-                ..Default::default()
-            },
+            Self::CardStates { cards, .. } if (1..=filter_ids).contains(&cards.len()) => {
+                FeedFilters {
+                    cards: Some(cards.iter().copied().collect()),
+                    ..Default::default()
+                }
+            }
             Self::Counts {
                 space,
                 spaces,
@@ -215,12 +220,12 @@ impl SeenRead {
                 spaces,
                 limit,
                 cursor,
-            } if spaces.len() <= 100
+            } if spaces.len() <= filter_ids
                 && (spaces.is_empty() || (limit.is_none() && cursor.is_none())) =>
             {
                 FeedFilters::default()
             }
-            Self::Halos { ids } if (1..=100).contains(&ids.len()) => FeedFilters::default(),
+            Self::Halos { ids } if (1..=filter_ids).contains(&ids.len()) => FeedFilters::default(),
             _ => {
                 return Err(FeedError::Invalid(
                     "read",
@@ -228,7 +233,7 @@ impl SeenRead {
                 ));
             }
         };
-        filters.validate()?;
+        filters.validate(filter_ids)?;
         Ok(filters)
     }
 }
@@ -252,7 +257,7 @@ pub async fn get_since_you_looked(
     read: SeenRead,
 ) -> Result<SeenState, FeedError> {
     require_seen_state(state, caller)?;
-    let mut filters = read.filters()?;
+    let mut filters = read.filters(state.settings().core.filter_ids)?;
     let mut coverage = Coverage::default();
     let now = state.read_time();
     let (result, tenant) = state
@@ -574,6 +579,13 @@ impl Reader<'_> {
         )
     }
 
+    /// The default and largest page of a read, whose default is larger across all spaces.
+    fn page_bounds(&self, all_spaces: bool) -> (u16, u16) {
+        let pages = self.access.state.settings().core.pages;
+        let default = if all_spaces { pages.seen } else { pages.list };
+        (default, pages.largest)
+    }
+
     async fn unseen_cards(
         &self,
         mutes: SeenMutes,
@@ -582,7 +594,7 @@ impl Reader<'_> {
         coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
         let mut token = self.position(ReadKind::UnseenCards, None, mutes);
-        let default = if self.filters.space.is_none() { 50 } else { 25 };
+        let bounds = self.page_bounds(self.filters.space.is_none());
         let page = FeedPosition {
             limit,
             cursor,
@@ -592,7 +604,7 @@ impl Reader<'_> {
             self.access.caller,
             "unseen_cards",
             &(self.filters, mutes),
-            default,
+            bounds,
         )?;
         let include_more = page.boundary.is_none() && self.filters.space.is_none();
         let limit = page.limit;
@@ -861,12 +873,13 @@ impl Reader<'_> {
         cursor: Option<String>,
     ) -> Result<SeenState, FeedError> {
         let ids = &Vec::from_iter(ids.iter().copied().collect::<BTreeSet<_>>());
+        let bounds = self.page_bounds(false);
         let page = FeedPosition {
             limit,
             cursor,
             ..Default::default()
         }
-        .page(self.access.caller, "changed_spaces", &(), 25)?;
+        .page(self.access.caller, "changed_spaces", &(), bounds)?;
         let mut before = page.boundary.map(|(_, id)| id);
         let membership = self.access.membership_filter()?;
         let size = (page.limit + 1) as u64;

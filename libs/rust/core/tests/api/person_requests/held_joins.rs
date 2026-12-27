@@ -13,11 +13,12 @@ use lorebay_core::{
     decide_agent_join_in, decline_request_in_namespace, delete_tenant, list_arrivals,
     list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
     read_person_request_by_id, read_space, record_request_opening_if_needed, remove_agent,
-    request_notifications_in, withdraw_host_request, withdraw_person_request,
+    withdraw_host_request, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_messages::message;
-use lorebay_storage::{DeletionLate, ErasureRegistry, Root};
+use lorebay_storage::{DeletionLate, ErasureRegistry, Root, Settings as StorageSettings};
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -32,8 +33,8 @@ use crate::events::{WAIT, eventually};
 use crate::space_hold::hold_for_review;
 
 use super::super::helpers::{
-    Fixture, Gate, Gates, Pause, SPACE, messages, next_pid, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gate, Gates, Pause, SPACE, messages, next_pid, notification_reads, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::reminders::{run_reminders_cursor, stored_openings};
@@ -271,7 +272,7 @@ async fn unregistered_reason(fixture: &Fixture) -> anyhow::Result<()> {
         Some(AgentMembershipError::Internal(_))
     ));
     for person in [&fixture.person, &host] {
-        let page = PageOptions::new(None, None)?;
+        let page = PageOptions::new(None, None, PageSizes::default())?;
         let filters = WaitingRequestFilters::default();
         let inbox = list_waiting_requests(&state, person, page, filters, None).await?;
         assert!(inbox.items.is_empty());
@@ -455,10 +456,13 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
             .code(),
         "agent.declined"
     );
-    let start_refused =
-        read_agent_session_start_spaces(&state, &agent_caller, PageOptions::new(None, None)?)
-            .await
-            .unwrap_err();
+    let start_refused = read_agent_session_start_spaces(
+        &state,
+        &agent_caller,
+        PageOptions::new(None, None, PageSizes::default())?,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(start_refused.code(), "agent.declined");
     assert!(
         start_refused.to_string().contains("Team"),
@@ -593,7 +597,7 @@ async fn waits_for_both(fixture: &Fixture) -> anyhow::Result<()> {
     let inbox = list_waiting_requests(
         &state,
         &host,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
@@ -791,7 +795,7 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
         &list_waiting_requests(
             &state,
             &host,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             WaitingRequestFilters::default(),
             None,
         )
@@ -839,7 +843,7 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
         &list_waiting_requests(
             &state,
             &host,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             WaitingRequestFilters::default(),
             None,
         )
@@ -917,10 +921,13 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(decline_spaces.len(), 2);
     assert!(decline_spaces.contains(&ok_space.id));
     assert!(decline_spaces.contains(&space_two.id));
-    let start_refused =
-        read_agent_session_start_spaces(&state, &caller_b, PageOptions::new(None, None)?)
-            .await
-            .unwrap_err();
+    let start_refused = read_agent_session_start_spaces(
+        &state,
+        &caller_b,
+        PageOptions::new(None, None, PageSizes::default())?,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(start_refused.code(), "agent.declined");
     assert!(
         start_refused.to_string().contains(&ok_space.name),
@@ -1395,7 +1402,7 @@ async fn held_join_org_removed(fixture: &Fixture) -> anyhow::Result<()> {
         registry.clone(),
         Root::new("lorebay")?,
         Arc::new(SystemClock),
-        DeletionLate::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     );
     let settings = RunnerSettings::builder()
         .database(fixture.runtime.clone())
@@ -1464,7 +1471,7 @@ async fn held_request(rig: &Rig, agent: &Caller) -> anyhow::Result<Uuid> {
     let inbox = list_waiting_requests(
         &rig.state,
         &rig.host,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
@@ -2084,10 +2091,7 @@ async fn lead_told_of_join(fixture: &Fixture) -> anyhow::Result<()> {
         .await?
         .remove(0);
     let id = Uuid::parse_str(&admission.request.context("join request")?)?;
-    let tenant = Uuid::parse_str(&lead.tenant_id)?;
-    let reader = Uuid::parse_str(&lead.person_id)?;
-    let base = "https://lorebay.example";
-    let read = request_notifications_in(&fixture.database, base, tenant, reader, &[id]).await?;
+    let read = notification_reads(fixture, (&AllowAll, lead), &[id]).await?;
     let Some(RequestNotificationRead::Open(facts)) = read.get(&id) else {
         anyhow::bail!("{read:?}");
     };

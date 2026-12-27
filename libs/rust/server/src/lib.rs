@@ -17,6 +17,7 @@ pub use refusals::ServerError;
 pub use signature::*;
 pub use timers::*;
 
+mod account_mail;
 mod agents;
 mod app_state;
 mod bases;
@@ -65,3 +66,4 @@ mod web_api_state;
 mod web_proxy;
 
 mod agent_tools;
+mod feed_tool;

@@ -129,6 +129,8 @@ fn person_request() -> TableCreateStatement {
         .col(text(SpacePersonRequest::Kind))
         .col(text_null(SpacePersonRequest::Cause))
         .col(text_null(SpacePersonRequest::Reason))
+        .col(text_null(SpacePersonRequest::ReasonCode))
+        .col(json_binary_null(SpacePersonRequest::ReasonValues))
         .col(uuid_null(SpacePersonRequest::DecidedBy))
         .col(timestamp_with_time_zone_null(SpacePersonRequest::DecidedAt))
         .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))
@@ -154,6 +156,7 @@ fn person_request() -> TableCreateStatement {
         );
     person_request_checks_and_keys(&mut table);
     request_checks(&mut table);
+    request_reason_checks(&mut table);
     request_columns(&mut table);
     table
 }
@@ -450,6 +453,7 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(text_null(SpaceKnowledgeProposal::RejectReason))
         .col(timestamp_with_time_zone(SpaceKnowledgeProposal::CreatedAt))
         .to_owned();
+    knowledge_proposal_decision_columns(&mut table);
     knowledge_proposal_decline_checks(&mut table);
     knowledge_proposal_checks(&mut table);
     knowledge_proposal_foreign_keys(&mut table);
@@ -908,6 +912,7 @@ fn request_columns(table: &mut TableCreateStatement) {
         ))
         .col(json_binary_null(SpacePersonRequest::Options))
         .col(json_binary_null(SpacePersonRequest::Values))
+        .col(json_binary_null(SpacePersonRequest::Details))
         .col(uuid_null(SpacePersonRequest::DecisionId))
         .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
         .col(uuid_null(SpacePersonRequest::TakeOptionId))
@@ -1620,6 +1625,7 @@ fn arrival_ack() -> TableCreateStatement {
         .col(uuid_null(AgentArrivalAck::NewsSpaceId))
         .col(timestamp_with_time_zone(AgentArrivalAck::NewsReadAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::CalledAt))
+        .col(json_binary_null(AgentArrivalAck::StartNamed))
         .col(timestamp_with_time_zone(AgentArrivalAck::UpdatedAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::CreatedAt))
         .check((
@@ -1651,6 +1657,27 @@ fn arrival_ack() -> TableCreateStatement {
                 .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
+}
+
+fn knowledge_proposal_decision_columns(table: &mut TableCreateStatement) {
+    use SpaceKnowledgeProposal as Proposal;
+
+    table
+        .col(text_null(Proposal::DecidedChannel))
+        .check((
+            "space_knowledge_proposal_decided_channel_check",
+            Expr::col(Proposal::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+        ))
+        .col(text_null(Proposal::DecidedDevice))
+        .check((
+            "space_knowledge_proposal_decided_device_check",
+            length(Proposal::DecidedDevice).between(1, INDEXED_LINE_CEILING),
+        ))
+        .col(text_null(Proposal::DecidedTool))
+        .check((
+            "space_knowledge_proposal_decided_tool_check",
+            length(Proposal::DecidedTool).between(1, INDEXED_LINE_CEILING),
+        ));
 }
 
 fn knowledge_proposal_decline_checks(table: &mut TableCreateStatement) {
@@ -1906,15 +1933,16 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .col(uuid(S::RequestId))
         .col(uuid(S::SessionId))
         .col(text(S::Decision))
-        .col(uuid(S::ProposalId))
-        .col(text(S::ProposalHash))
+        .col(uuid_null(S::ProposalId))
+        .col(text_null(S::ProposalHash))
         .col(timestamp_with_time_zone(S::ExpiresAt))
         .col(timestamp_with_time_zone_null(S::SpentAt))
         .col(timestamp_with_time_zone(S::CreatedAt))
         .check((
             "space_step_up_decision_check",
-            Expr::col(S::Decision).is_in(["approve"]),
+            Expr::col(S::Decision).is_in(["approve", "confirm"]),
         ))
+        .check(("space_step_up_proposal_check", step_up_target_check()))
         .check((
             "space_step_up_proposal_hash_check",
             length(S::ProposalHash).between(1, 256),
@@ -1943,6 +1971,23 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .to_owned();
     manager.create_table(table).await?;
     create_step_up_indexes(manager).await
+}
+
+fn step_up_target_check() -> Cond {
+    use SpaceStepUp as S;
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(S::Decision).eq("approve"))
+                .add(Expr::col(S::ProposalId).is_not_null())
+                .add(Expr::col(S::ProposalHash).is_not_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(S::Decision).eq("confirm"))
+                .add(Expr::col(S::ProposalId).is_null())
+                .add(Expr::col(S::ProposalHash).is_null()),
+        )
 }
 
 async fn create_step_up_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -2015,4 +2060,24 @@ async fn create_request_opener(manager: &SchemaManager<'_>) -> Result<(), DbErr>
         ))
         .await?;
     Ok(())
+}
+
+fn request_reason_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_person_request_reason_code_values_check",
+            Expr::col(SpacePersonRequest::ReasonCode)
+                .is_null()
+                .eq(Expr::col(SpacePersonRequest::ReasonValues).is_null()),
+        ))
+        .check((
+            "space_person_request_reason_code_check",
+            length(SpacePersonRequest::ReasonCode).between(1, 100),
+        ))
+        .check((
+            "space_person_request_reason_words_code_check",
+            Expr::col(SpacePersonRequest::Reason)
+                .is_null()
+                .or(Expr::col(SpacePersonRequest::ReasonCode).is_null()),
+        ));
 }

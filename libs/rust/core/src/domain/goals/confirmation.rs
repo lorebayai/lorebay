@@ -151,10 +151,11 @@ impl StandingCheck {
         let Some(evidence) = &finding.evidence else {
             return Vec::new();
         };
-        let attached = finding.source.sponsor.is_none().then(|| {
-            let day = format_month_day(evidence.at.0.fixed_offset());
-            format!("attached by {} · {day}", evidence.by.name)
-        });
+        let attached = (finding.source.sponsor.is_none() && evidence.by.id == finding.source.by.id)
+            .then(|| {
+                let day = format_month_day(evidence.at.0.fixed_offset());
+                format!("attached by {} · {day}", evidence.by.name)
+            });
         let link = evidence.link.iter().map(|link| (link, Some(link.clone())));
         let note = evidence.note.iter().map(|note| (note, None));
         link.chain(note)
@@ -585,6 +586,8 @@ pub(super) async fn new_request(
         kind: "achievement".into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at: now,
@@ -597,6 +600,7 @@ pub(super) async fn new_request(
         if_no_answer_at: None,
         options: None,
         values: Some(json!(values)),
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,

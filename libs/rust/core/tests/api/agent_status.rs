@@ -34,7 +34,7 @@ async fn status_of(fixture: &Fixture, reader: &Caller, agent: &Caller) -> AgentT
         agent_ids: vec![id],
         ..Default::default()
     };
-    let (_, mut facts) = load_agent_list_facts(&fixture.state, reader, async |_| {
+    let (_, mut facts) = load_agent_list_facts(&fixture.state, reader, async |_, _| {
         Ok::<_, anyhow::Error>(((), request))
     })
     .await

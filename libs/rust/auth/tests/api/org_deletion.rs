@@ -19,6 +19,7 @@ use lorebay_core::{
     delete_knowledge_entry, get_space_join_prompt, link_agent_file, read_namespace, remove_person,
 };
 use lorebay_database::begin_read;
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::journal_entry;
 use sea_orm::sea_query::Query;
 use sea_orm::{ConnectionTrait, DatabaseExecutor as Executor, DatabaseTransaction as Transaction};
@@ -376,9 +377,14 @@ async fn delete_with_row(state: &AuthState, caller: &Caller) -> Result<(), Tenan
         .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
         .await?;
     assert!(!outcome.value.tombstone_ids.is_empty());
-    journal_entry(&state.database, state.blobs.as_ref(), &outcome.value)
-        .await
-        .map_err(anyhow::Error::from)?;
+    journal_entry(
+        &state.database,
+        state.blobs.as_ref(),
+        StorageSettings::default().storage_timeout,
+        &outcome.value,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     Ok(())
 }
 

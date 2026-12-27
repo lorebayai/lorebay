@@ -5,6 +5,7 @@ import type { Endpoint } from "./endpoint";
 import { fileStateSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
 import {
+  decisionChannel,
   getPersonRequest,
   requestRelay,
   type PersonRequestDetail,
@@ -84,7 +85,7 @@ export const taskVerdict = z.object({
   verdict: z.enum(taskReviewStates),
   by: z.object({ id: z.string(), name: z.string() }),
   at: z.string(),
-  channel: z.string(),
+  ...decisionChannel,
   own_party: z.boolean(),
   words: z.string(),
   reason: z.string().nullable(),
@@ -100,8 +101,17 @@ export const taskVerdict = z.object({
 
 export type TaskVerdictResponse = z.output<typeof taskVerdict>;
 
+const taskGoal = z.object({
+  id: z.string(),
+  key: z.string(),
+  title: z.string(),
+});
+
+const sponsor = z.object({ id: z.string(), name: z.string() }).optional();
+
 const taskSummaryFields = {
   parent: parentTask.nullable().optional(),
+  goal: taskGoal.nullable().optional(),
   task_id: z.string(),
   key: z.string(),
   title: z.string(),
@@ -120,11 +130,13 @@ const taskSummaryFields = {
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: sponsor,
   holder: z.string().nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_id: z.string().nullable().optional(),
   planner_agent_name: z.string().nullable(),
   planner_agent_vendor: vendor.optional(),
+  planner_agent_sponsor: sponsor,
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
   claim: z.object({ lapses_at: z.string(), lapsed: z.boolean() }).nullish(),
@@ -191,6 +203,7 @@ export const taskCheckpoint = z.object({
   at: z.string(),
   agent: z.object({ id: z.string(), name: z.string() }),
   agent_vendor: vendor.optional(),
+  agent_sponsor: sponsor,
   headline: z.string(),
   body: z.string().nullable(),
   steps: z.object({ done: z.number().int(), of: z.number().int() }).nullable(),
@@ -257,6 +270,7 @@ export const verifiedOutcome = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
+    sponsor,
   }),
   evidence: z.string().nullable(),
   note: z.string().nullable(),
@@ -334,6 +348,7 @@ export const taskResultVersion = z.object({
   agent_id: z.string(),
   agent_name: z.string(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: sponsor,
   created_at: z.string(),
   review: z.enum(taskReviewStates),
   review_words: z.string(),
@@ -382,6 +397,7 @@ const taskLink = z.object({
   state: z.enum(taskStates),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: sponsor,
 });
 
 const taskDetail = z.object({
@@ -398,9 +414,14 @@ const taskDetail = z.object({
   state_changed_agent_id: z.string().nullable(),
   state_changed_agent_name: z.string().nullable(),
   state_changed_agent_vendor: vendor.optional(),
+  state_changed_agent_sponsor: sponsor,
   result: taskResult.nullable(),
   result_version: z.number().int(),
   verdicts: z.array(taskVerdict),
+  used_by: z
+    .object({ id: z.string(), name: z.string(), sponsor })
+    .nullable()
+    .optional(),
   hears_next_chat: z.literal(true).optional(),
   return_reason: z.string().nullable(),
   return_tag: z.enum(taskReturnTags).nullable(),
@@ -445,13 +466,16 @@ export const readTask = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-/** The task details for an authorized Inbox result review. */
-export const readInboxTask = {
+export const readTaskById = {
   ...readTask,
   path: "/v1/namespaces/{namespace}/tasks/{task}",
-  input: z.object({
-    namespace: z.string(),
-    task: taskId,
+  input: z.object({ namespace: z.string(), task: taskId }),
+} as const;
+
+/** The task details for an authorized Inbox result review. */
+export const readInboxTask = {
+  ...readTaskById,
+  input: readTaskById.input.extend({
     include_outline: z.literal(true),
     limit: z.number().int().min(1).max(100),
   }),
@@ -459,11 +483,8 @@ export const readInboxTask = {
 
 /** A read by ID alone that records the sponsor's opening of a failed task. */
 export const openTask = {
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/tasks/{task}",
-  input: z.object({
-    namespace: z.string(),
-    task: taskId,
+  ...readTaskById,
+  input: readTaskById.input.extend({
     opening: z.uuid(),
   }),
   answer: z.unknown(),
@@ -492,6 +513,18 @@ export const getTaskRequest = {
 
 export type TaskRequestDetail = PersonRequestDetail;
 export type { RequestWriteResult };
+
+export const fileTask = {
+  method: "PATCH",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
+  input: taskPath.extend({ goal: z.string().min(1) }).strict(),
+  answer: taskDetail.extend({
+    outcome: z.enum(["done", "partly_done", "waiting"]),
+    removed: z.array(z.string()).optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const cancelTask = {
   method: "POST",

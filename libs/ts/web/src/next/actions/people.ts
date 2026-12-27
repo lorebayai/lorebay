@@ -7,7 +7,12 @@ import { z } from "zod";
 import { getLocale } from "next-intl/server";
 
 import messages from "../../../messages/en/people.json";
-import { changePerson, removePerson } from "../../api/people";
+import {
+  changePerson,
+  parsePersonRemovalPreview,
+  removePerson,
+  type PersonRemovalPreview,
+} from "../../api/people";
 import { isReleased } from "../../capabilities";
 import { releasedRoles, type RoleChange } from "../../host";
 import { liveSlug } from "../../live/scope";
@@ -21,6 +26,7 @@ import { readNamespaces } from "../../server/namespace";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
+import { isConfirmPreviewError, parseConfirmPreview } from "./confirm-preview";
 
 const unavailableMessage = {
   detail: "Lorebay couldn’t get the result of this change. Try again.",
@@ -79,9 +85,17 @@ const hostRoleSchema = z.strictObject({
 
 const removeSchema = z.strictObject({
   namespace: liveSlug,
+  viewerId: z.string().trim().min(1),
   person: z.string().trim().min(1),
+  confirm: z.literal(true).optional(),
+  addedAt: z.iso.datetime({ offset: true }).optional(),
   idempotencyKey: z.uuidv7(),
 });
+
+export type PersonRemovalAnswer =
+  | { kind: "removed" }
+  | { kind: "left"; href: string }
+  | ({ kind: "preview" } & PersonRemovalPreview);
 
 async function answerResumable<T>(
   { viewerId, idempotencyKey }: { viewerId: string; idempotencyKey: string },
@@ -180,30 +194,46 @@ export async function changeHostRoleAction(
 
 export async function removePersonAction(
   input: z.input<typeof removeSchema>,
-): Promise<ActionResult<null> | undefined> {
+): Promise<RoleActionResult<PersonRemovalAnswer> | undefined> {
   const checked = removeSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, ...body } = checked.data;
+  const { idempotencyKey, viewerId, ...body } = checked.data;
   const address = await requestAddress();
-  const result = await answerAction(async () => {
-    await requireViewer(address);
-    if (!isReleased("members", await readReleasedSurfaces())) {
-      return localRefusals.pageUnavailable;
-    }
-    await call(removePerson, { ...body, confirm: true }, { idempotencyKey });
-    return null;
-  }, unavailableMessage);
+  const result = await answerResumable<PersonRemovalAnswer>(
+    { viewerId, idempotencyKey },
+    async () => {
+      if (!isReleased("members", await readReleasedSurfaces())) {
+        return { local: localRefusals.pageUnavailable };
+      }
+      try {
+        const { addedAt, ...rest } = body;
+        await call(
+          removePerson,
+          {
+            ...rest,
+            confirm: rest.confirm ?? false,
+            ...(addedAt !== undefined && { added_at: addedAt }),
+          },
+          { idempotencyKey },
+        );
+        return { done: { kind: "removed" } };
+      } catch (error) {
+        if (body.confirm || !isConfirmPreviewError(error)) {
+          throw error;
+        }
+        return {
+          done: {
+            kind: "preview",
+            ...parseConfirmPreview(error.preview, parsePersonRemovalPreview),
+          },
+        };
+      }
+    },
+  );
 
-  if (!result.ok) {
-    return {
-      ok: false,
-      code: result.code,
-      detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-      messageKey: result.messageKey,
-    };
+  if (!result.ok || result.value.kind === "preview") {
+    return result;
   }
-
-  if (result.value) return result.value;
 
   let namespaces: Awaited<ReturnType<typeof readNamespaces>> | undefined;
   try {
@@ -218,10 +248,10 @@ export async function removePersonAction(
       start.searchParams.set("namespace", personal.slug);
       const query = new URL(address, host.bases.web).searchParams;
       const consumed = query.getAll("notice").includes("lost")
-        ? ["notice", "org", "lost", "person"]
-        : ["person"];
+        ? ["notice", "org", "lost", "person", "resume"]
+        : ["person", "resume"];
       const href = withPageQuery(host.bases.web, start.href, query, consumed);
-      redirect(href, RedirectType.replace);
+      return { ok: true, value: { kind: "left", href } };
     }
     redirect(
       webAddress(host.bases, routePath("sign_in")).href,
@@ -229,5 +259,5 @@ export async function removePersonAction(
     );
   }
 
-  return { ok: true, value: null };
+  return { ok: true, value: { kind: "removed" } };
 }

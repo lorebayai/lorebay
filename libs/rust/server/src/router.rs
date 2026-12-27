@@ -110,6 +110,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/notification-settings",
     "/v1/me/identities",
     "/v1/me/password",
+    "/v1/me/recovery-links",
     "/v1/me/sessions",
     "/v1/me/sign-in-attempts",
     "/v1/me/cli-steps",
@@ -232,17 +233,7 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
         .merge(verified_internal_routes(
             state,
             WEB_API_SURFACE,
-            gate_any(
-                lorebay_auth::appearance_routes(),
-                state,
-                &[
-                    Surface("appearance"),
-                    Surface("single_key_shortcuts"),
-                    Surface("profile"),
-                ],
-                Surface("appearance"),
-                Some(WEB_API_SURFACE),
-            ),
+            lorebay_auth::appearance_routes(),
         ));
     let reference =
         Router::new().route("/openapi.json", openapi_route(state.documents.full.clone()));
@@ -761,7 +752,15 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
 
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
     bot_check_routes(state)
-        .route("/v1/me/account", lorebay_auth::create_account_route())
+        .route(
+            "/v1/me/account",
+            lorebay_auth::create_account_route().merge(gate_method(
+                lorebay_auth::delete_account_route(),
+                state,
+                Surface("account_deletion"),
+                Some(WEB_API_SURFACE),
+            )),
+        )
         .route(
             "/v1/me/sessions",
             gate_method(
@@ -772,6 +771,7 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
             ),
         )
         .route("/v1/me/password", lorebay_auth::password_route())
+        .route("/v1/me/recovery-links", lorebay_auth::recovery_link_route())
         .merge(Router::new().nest(
             "/v1",
             without_exit_codes(gate(

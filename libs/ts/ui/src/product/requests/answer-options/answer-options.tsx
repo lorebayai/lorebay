@@ -96,7 +96,7 @@ export type AnswerOptionsProps = Omit<PartProps<"div">, "children"> & {
   options: readonly AnswerOption[];
   variant?: "inline" | "stacked";
   layout?: "phone" | "compact";
-  asker?: string | { name: string; tint?: 1 | 2 | 3 };
+  asker?: string | { name: string; bareName?: string; tint?: 1 | 2 | 3 };
   disabled?: boolean;
   shortcuts?: boolean;
   canSendWrittenAnswer?: boolean;
@@ -210,6 +210,8 @@ export function AnswerOptions({
   );
   const { time } = useFormats();
   const name = typeof asker === "string" ? asker : asker?.name;
+  const bareName =
+    typeof asker === "string" ? asker : (asker?.bareName ?? name);
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
   const recommended = options.find(
     (option) => option.recommended && !option.own,
@@ -487,7 +489,7 @@ export function AnswerOptions({
                 <Tile
                   size="xs"
                   className={styles.recommendsTile}
-                  letter={Array.from(name)[0] ?? ""}
+                  letter={Array.from(bareName ?? "")[0] ?? ""}
                   tone={tones[tint]}
                 />
                 <span>

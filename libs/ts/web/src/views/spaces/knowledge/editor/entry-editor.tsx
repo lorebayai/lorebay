@@ -43,6 +43,7 @@ import {
 } from "./entry-draft";
 import { knowledgeRootName } from "../review/review-model";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
+import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
@@ -128,12 +129,14 @@ function ConflictSection({
   initial,
   draft,
   phone,
+  entryLinks,
   onResolve,
 }: {
   conflict: { latest: EntryParts; who?: string; date: string };
   initial: Draft;
   draft: Draft;
   phone: boolean;
+  entryLinks: Readonly<Record<string, MarkdownEntryLink>>;
   onResolve: (keep: boolean) => void;
 }) {
   const t = useTranslations();
@@ -168,6 +171,7 @@ function ConflictSection({
         <DiffView
           path={draft.folder}
           title={draft.name}
+          entries={entryLinks}
           header="legend"
           surface="embedded"
           className={css.conflictDiff}
@@ -205,6 +209,7 @@ function ConflictSection({
           <DiffView
             path={draft.folder}
             title={draft.name}
+            entries={entryLinks}
             header="legend"
             surface="embedded"
             className={css.conflictDiff}
@@ -271,6 +276,44 @@ function ConflictSection({
   );
 }
 
+function RemovedSection({
+  removed: { who, date },
+  phone,
+  onKeepAsNew,
+}: {
+  removed: { who?: string; date?: string };
+  phone: boolean;
+  onKeepAsNew: () => void;
+}) {
+  const t = useTranslations();
+  const heading = t("web.library.editor.removedHeading");
+  const size = phone ? "page-action" : "lg";
+  return (
+    <section className={css.conflict} aria-label={heading} role="alert">
+      <h2>{heading}</h2>
+      <p>
+        {t.rich("web.library.editor.removedBody", {
+          hasWho: who ? "yes" : "no",
+          hasDate: date ? "yes" : "no",
+          who: who ?? "",
+          date: date ?? "",
+          person: (chunks) => (
+            <span className={css.inlinePerson}>
+              {who && <Face name={who} />}
+              <bdi>{chunks}</bdi>
+            </span>
+          ),
+        })}
+      </p>
+      <div className={css.decisionActions} data-phone={phone || undefined}>
+        <Button size={size} variant="primary" onClick={onKeepAsNew}>
+          {t("web.library.editor.keepAsNewEntry")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function EntryEditor({
   draft,
   spaceName,
@@ -283,9 +326,12 @@ export function EntryEditor({
   removedSecrets = 0,
   conflict,
   onResolveConflict,
+  removed,
+  onKeepAsNew,
   availableFolders,
   today,
   entryHref,
+  entryLinks,
   impact,
   onConfirm,
   formId,
@@ -305,9 +351,12 @@ export function EntryEditor({
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  removed?: { who?: string; date?: string };
+  onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   impact: ReturnType<typeof ruleImpact>;
   onConfirm: (draft: Draft) => void;
   formId: string;
@@ -416,13 +465,28 @@ export function EntryEditor({
   const linked = entries.flatMap(({ id, name, removed, proposed }) => {
     const href = entryHref(id);
     return href && !removed && !proposed
-      ? [{ slug: id, name, path: folderOf(id), href }]
+      ? [
+          {
+            slug: id,
+            name,
+            path: folderOf(id),
+            href: new URL(href, "https://lorebay.example.com").pathname,
+          },
+        ]
       : [];
   });
+  const markdownLinks =
+    entryLinks ??
+    Object.fromEntries(
+      linked.map(({ slug, name, path, href }) => [
+        slug,
+        { href, title: `${path} › ${name}` },
+      ]),
+    );
 
   const unfollowable = deadLinks(
     draft.body,
-    new Set(linked.map(({ slug }) => slug)),
+    new Set([...linked.map(({ slug }) => slug), ...Object.keys(markdownLinks)]),
   );
 
   return (
@@ -525,6 +589,10 @@ export function EntryEditor({
           return;
         }
         if (impact.restriction) return;
+        if (removed) {
+          refuse(t("web.library.editor.resolveRemovedFirst"));
+          return;
+        }
         if (conflict) {
           refuse(t("web.library.editor.resolveConflictFirst"));
           return;
@@ -780,12 +848,23 @@ export function EntryEditor({
           })}
         </small>
       </div>
+      {removed && onKeepAsNew && (
+        <RemovedSection
+          removed={removed}
+          phone={phone}
+          onKeepAsNew={() => {
+            setRefusal(undefined);
+            onKeepAsNew();
+          }}
+        />
+      )}
       {conflict && (
         <ConflictSection
           conflict={conflict}
           initial={initial}
           draft={draft}
           phone={phone}
+          entryLinks={markdownLinks}
           onResolve={(keep) => {
             setRefusal(undefined);
             onResolveConflict?.(keep);
@@ -801,6 +880,7 @@ export function EntryEditor({
           update({ ...draft, body: cleaned.value });
         }}
         entries={linked}
+        entryLinks={markdownLinks}
         className={css.editorBody}
         required
       />

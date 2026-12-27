@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, TimeDelta};
+use chrono::{DateTime, Local, NaiveDate, TimeDelta};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -128,6 +128,17 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
     );
     outcome.delivery = output::extract_delivery(body);
     outcome.next = next;
+    if items
+        .first()
+        .is_some_and(|item| item.get("id").is_none() && item["say"].is_string())
+    {
+        let lines = items
+            .iter()
+            .filter_map(|item| item["say"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        outcome.human = Outcome::sentence(Value::Null, lines).human;
+    }
     if matches!(listing.paging, Paging::Grouped) {
         let grouped_next = group_pages(body, &listing.command);
         match grouped_next.as_slice() {
@@ -159,6 +170,12 @@ pub(crate) fn display_value(value: &Value) -> String {
         Value::String(text) => text.clone(),
         value => value.to_string(),
     }
+}
+
+pub(super) fn parse_date(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .filter(|date| date.format("%Y-%m-%d").to_string() == text)
 }
 
 pub(crate) fn display_time(value: &Value) -> String {

@@ -24,6 +24,8 @@ import {
   readWayToChange,
 } from "../../server/knowledge-review";
 import { requireViewer } from "../../server/session";
+import { readRecordPin } from "../../server/record-pin-read";
+import { PinUndoScope } from "../../shell/pin-undo";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
@@ -139,6 +141,21 @@ async function readKnowledgePage(params: Params, search: Search) {
     notFound();
   }
 
+  const pinPromise =
+    isReleased("pins", page.navigation.released) &&
+    resolvedBase?.mode === "entry" &&
+    !resolvedBase.entry.proposed &&
+    !resolvedBase.entry.removed &&
+    !resolvedBase.olderVersion?.removal
+      ? readRecordPin(
+          page.namespace.id,
+          page.space.id,
+          "entry",
+          resolvedBase.entry.id,
+          page.namespace.person_id ?? page.space.caller_person,
+        )
+      : Promise.resolve(undefined);
+
   const canReadReview =
     resolvedBase &&
     (((page.space.role === "owner" ||
@@ -214,6 +231,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     needsTool,
     resolved,
     review,
+    pin: await pinPromise,
     wayToChange,
     reviewMode: reviewView && resolved?.mode === "landing",
     focusedRequestKey: review?.focusedKey ?? requestKey,
@@ -260,6 +278,7 @@ async function KnowledgePage({
     navigation,
     resolved,
     review,
+    pin,
     wayToChange,
     reviewMode,
     focusedRequestKey,
@@ -321,47 +340,59 @@ async function KnowledgePage({
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
-      <KnowledgeClient
-        key={viewStateKey(reader, namespace.id, space.id)}
-        scene={{
-          namespace: namespace.slug,
-          namespaceId: namespace.id,
-          spaceId: space.id,
-          spaceSlug: space.slug,
-          navigation,
-        }}
-        webBase={webBase}
-        spaceName={space.name}
-        role={space.role}
-        readOnly={readOnly}
-        personalContext={personalContext}
-        viewer={viewer}
-        resolved={resolved}
-        address={addressKey}
-        reader={reader}
-        review={review}
-        wayToChange={wayToChange}
-        reviewMode={reviewMode}
-        focusedRequestKey={focusedRequestKey}
-        today={today}
-        needsTool={needsTool}
-        hostBanner={
-          discovery &&
-          host.slots.spaceBanner?.(
-            slotContext(
-              discovery,
-              namespace,
-              { id: space.id, slug: space.slug },
-              locale,
-            ),
-          )
-        }
-      />
+      <PinUndoScope>
+        <KnowledgeClient
+          key={viewStateKey(reader, namespace.id, space.id)}
+          scene={{
+            namespace: namespace.slug,
+            namespaceId: namespace.id,
+            spaceId: space.id,
+            spaceSlug: space.slug,
+            navigation,
+          }}
+          webBase={webBase}
+          spaceName={space.name}
+          role={space.role}
+          readOnly={readOnly}
+          pin={pin}
+          personalContext={personalContext}
+          viewer={viewer}
+          resolved={resolved}
+          address={addressKey}
+          reader={reader}
+          review={review}
+          wayToChange={wayToChange}
+          reviewMode={reviewMode}
+          focusedRequestKey={focusedRequestKey}
+          today={today}
+          needsTool={needsTool}
+          hostBanner={
+            discovery &&
+            host.slots.spaceBanner?.(
+              slotContext(
+                discovery,
+                namespace,
+                { id: space.id, slug: space.slug },
+                locale,
+              ),
+            )
+          }
+        />
+      </PinUndoScope>
     </>
   );
 }
 
 export default withAreas(
-  ["agents", "comments", "knowledge", "web.library", "requests", "spaces"],
+  [
+    "ui.charts",
+    "comments",
+    "ui.diffView",
+    "knowledge",
+    "web.library",
+    "ui.markdownEditor",
+    "requests",
+    "spaces",
+  ],
   KnowledgePage,
 );

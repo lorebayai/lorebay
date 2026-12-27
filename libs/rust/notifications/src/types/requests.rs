@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use lorebay_core::Event;
+use lorebay_core::{Event, TargetKind};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -341,8 +341,20 @@ impl<'a> View<'a> {
     }
 
     fn title(&self) -> Option<MessageValue> {
-        let title = self.request.target_title.as_deref()?;
-        Some(MessageValue::Text(title.into()))
+        let request = self.request;
+        if let Some(name) = request
+            .target_title
+            .as_ref()
+            .or(request.target_key.as_ref())
+        {
+            return Some(MessageValue::Text(name.clone()));
+        }
+        let fallback = match request.missing_target {
+            Some(TargetKind::Task) => message!(messages, "notifications-request-a-task"),
+            Some(TargetKind::Goal) => message!(messages, "notifications-request-a-goal"),
+            _ => return None,
+        };
+        Some(MessageValue::Message(fallback))
     }
 
     fn handed_off_headline(&self, actor: MessageValue) -> Headline {
@@ -608,8 +620,13 @@ impl<'a> View<'a> {
         let provenance = request.provenance.clone();
         let place = self.place.clone();
         let text = |words: &String| MessageValue::Text(words.clone());
-        match (&request.target_key, self.in_space, &request.target_title) {
-            (Some(key), true, Some(title)) => message!(
+        match (
+            &request.target_key,
+            self.in_space,
+            &request.target_title,
+            self.title(),
+        ) {
+            (Some(key), true, Some(title), _) => message!(
                 messages,
                 "notifications-request-header-keyed",
                 provenance = provenance,
@@ -617,12 +634,12 @@ impl<'a> View<'a> {
                 key = text(key),
                 title = text(title),
             ),
-            (_, _, Some(title)) => message!(
+            (_, _, _, Some(title)) => message!(
                 messages,
                 "notifications-request-header-target",
                 provenance = provenance,
                 place = place,
-                title = text(title),
+                title = title,
             ),
             _ => message!(
                 messages,

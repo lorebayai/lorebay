@@ -44,7 +44,7 @@ export function ProposalCardDetail({
     <>
       <dl className={styles.requestFacts}>
         <div>
-          <dt>{t("ui.goals.proposalCard.deadline")}</dt>
+          <dt>{t("ui.goalCards.proposalCard.deadline")}</dt>
           <dd>
             <del>
               <bdi>{change.deadline.before}</bdi>
@@ -55,9 +55,9 @@ export function ProposalCardDetail({
           </dd>
         </div>
         <div>
-          <dt>{t("ui.goals.proposalCard.detailChecks")}</dt>
+          <dt>{t("ui.goalCards.proposalCard.detailChecks")}</dt>
           <dd>
-            <Tag>{t("ui.goals.proposalCard.detailAdds")}</Tag>{" "}
+            <Tag>{t("ui.goalCards.proposalCard.detailAdds")}</Tag>{" "}
             <span className={styles.mono}>
               <bdi>{change.check.key}</bdi>
             </span>{" "}
@@ -69,7 +69,7 @@ export function ProposalCardDetail({
         agent={{ name, letter, tone }}
         text={rationale}
         variant="reason"
-        label={t("ui.goals.proposalCard.detailSaysWhy")}
+        label={t("ui.goalCards.proposalCard.detailSaysWhy")}
       />
     </>
   );
@@ -79,7 +79,7 @@ function FieldImpact({ impact }: { impact: "easier" | "harder" }) {
   const t = useTranslations();
   return (
     <Tag className={styles.impact} data-impact={impact} role="cell">
-      {t("ui.goals.proposalCard.impact", { impact })}
+      {t("ui.goalCards.proposalCard.impact", { impact })}
     </Tag>
   );
 }
@@ -89,14 +89,14 @@ export function ProposalFieldTable({ change }: { change: ProposalChange }) {
   return (
     <div
       role="table"
-      aria-label={t("ui.goals.proposalCard.changedFieldsLabel")}
+      aria-label={t("ui.goalCards.proposalCard.changedFieldsLabel")}
     >
       <div className={styles.row} role="row">
         <span className={styles.fieldName} role="rowheader">
-          {t("ui.goals.proposalCard.deadline")}
+          {t("ui.goalCards.proposalCard.deadline")}
         </span>
         <span className={styles.fieldValue} role="cell">
-          {t.rich("ui.goals.proposalCard.deadlineChange", {
+          {t.rich("ui.goalCards.proposalCard.deadlineChange", {
             before: change.deadline.before,
             after: change.deadline.after,
             del: (chunks) => <del>{chunks}</del>,
@@ -109,7 +109,7 @@ export function ProposalFieldTable({ change }: { change: ProposalChange }) {
       </div>
       <div className={styles.row} role="row">
         <span className={styles.fieldName} role="rowheader">
-          {t("ui.goals.proposalCard.newCheck")}
+          {t("ui.goalCards.proposalCard.newCheck")}
         </span>
         <span className={styles.fieldValue} role="cell">
           <ins>
@@ -130,7 +130,7 @@ function tally(
   formats: Formats,
   { passed, total }: ProposalCheckCount,
 ) {
-  return t("ui.goals.proposalCard.tally", {
+  return t("ui.goalCards.proposalCard.tally", {
     passed: formats.number(passed),
     total: formats.number(total),
   });
@@ -145,8 +145,8 @@ export function checkEffect(
 ) {
   return t.rich(
     sentence
-      ? "ui.goals.proposalCard.checkEffectSentence"
-      : "ui.goals.proposalCard.checkEffect",
+      ? "ui.goalCards.proposalCard.checkEffectSentence"
+      : "ui.goalCards.proposalCard.checkEffect",
     {
       key,
       passed: formats.number(current.passed),
@@ -176,7 +176,7 @@ function CheckLine({
       value={count.passed}
       max={Math.max(1, count.total)}
       getValueLabel={() =>
-        t("ui.goals.proposalCard.checksPassedLabel", {
+        t("ui.goalCards.proposalCard.checksPassedLabel", {
           passed,
           total,
           totalNumber: count.total,
@@ -213,11 +213,11 @@ export function ProposalCheckPreview({
     <div className={styles.effect}>
       <p>{checkEffect(t, formats, checkKey, checks)}</p>
       <div className={styles.checks}>
-        <CheckLine label={t("ui.goals.proposalCard.now")} count={checks} />
+        <CheckLine label={t("ui.goalCards.proposalCard.now")} count={checks} />
         <div hidden={!open} id={previewId}>
           {open && (
             <CheckLine
-              label={t("ui.goals.proposalCard.ifApproved")}
+              label={t("ui.goalCards.proposalCard.ifApproved")}
               count={{ ...checks, total: checks.total + 1 }}
               animate
             />
@@ -237,8 +237,8 @@ export function ProposalCheckPreview({
           }}
         >
           {open
-            ? t("ui.goals.proposalCard.hidePreview")
-            : t("ui.goals.proposalCard.previewAsApproved")}
+            ? t("ui.goalCards.proposalCard.hidePreview")
+            : t("ui.goalCards.proposalCard.previewAsApproved")}
         </Button>
       </div>
     </div>

@@ -14,6 +14,10 @@ use super::comments::PersonRef;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError, messages};
 
+pub use bearings::{
+    GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
+    get_goal_done_condition,
+};
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
@@ -38,19 +42,22 @@ pub use propose::{
     ProposedGoal, ProposedGoalBudget, ProposedGoalCheck, ProposedGoalGate, TextInput,
     TextInputPart, propose_goal,
 };
-pub use pursuit::{PursuitTarget, pursue_goal, read_pursuit, release_goal};
+pub use pursuit::{
+    BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
+};
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use rounds::{add_round, read_round};
 pub use verifying::join_goal;
-pub(super) use words::{goal_achieved_reason, goal_dropped_reason};
+pub(super) use words::{goal_achieved_reason, goal_dropped_reason, plan_dropped_reason};
 pub use write::set_goal;
 
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries;
 
+mod bearings;
 mod change;
 mod check_state;
 mod confirm;
@@ -639,6 +646,8 @@ pub struct RecordedPlanRevision {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PursuedGoal {
+    /// A compact account of the goal as it stands.
+    pub bearings: GoalBearings,
     /// The goal record as it stands now.
     #[serde(flatten)]
     pub goal: Goal,
@@ -765,6 +774,10 @@ pub struct GoalReleased {
     pub words: String,
     /// Why the agent stopped, on one line.
     pub reason: String,
+    #[schema(required = true)]
+    pub reason_code: Option<String>,
+    #[schema(required = true)]
+    pub reason_values: Option<serde_json::Value>,
     /// When the described action occurred, in RFC 3339 UTC.
     pub at: ApiTime,
 }
@@ -1572,8 +1585,8 @@ impl GoalError {
             | Self::NotPursuer(detail)
             | Self::NotReady(detail)
             | Self::Pursued(detail)
-            | Self::StepUpRelay { detail, .. }
             | Self::RelayNotAllowed(detail)
+            | Self::StepUpRelay { detail, .. }
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)

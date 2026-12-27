@@ -17,6 +17,7 @@ use lorebay_core::{
     ActorChannel, Caller, Event, FactsReader, LogHandler, OrgRole, Position, TenantKind,
     get_space_join_prompt, moment_facts, read_events,
 };
+use lorebay_http::PageSizes;
 use lorebay_http::{ClientIp, ListenerKind};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -245,7 +246,7 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
         &caller,
         JoinSpaceInput {
             name: Some("Harbor".into()),
-            join_code: prompt.join_code.clone(),
+            join_code: Some(prompt.join_code.clone()),
             target_space: None,
             rename_of: None,
             new_agent: false,
@@ -280,7 +281,7 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
         &caller,
         JoinSpaceInput {
             name: Some("Renamed after the notice".into()),
-            join_code: prompt.join_code,
+            join_code: Some(prompt.join_code),
             target_space: None,
             rename_of: Some(joined.agent.context("created identity")?.id),
             new_agent: false,
@@ -312,7 +313,7 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Even
     let spaces = lorebay_core::list_spaces(
         &harness.auth.library,
         &person,
-        lorebay_core::PageOptions::new(None, None)?,
+        lorebay_core::PageOptions::new(None, None, PageSizes::default())?,
         None,
     )
     .await?;
@@ -901,7 +902,14 @@ async fn admission_sources(
         Some(&rename_key),
     )
     .await?;
-    assert_eq!(rename_replayed, renamed);
+    assert_eq!(renamed["previous_name"], "Vega");
+    assert!(rename_replayed.get("previous_name").is_none());
+    let mut first = renamed.clone();
+    first
+        .as_object_mut()
+        .context("rename response")?
+        .remove("previous_name");
+    assert_eq!(rename_replayed, first);
     let named = Caller {
         agent: Some(lorebay_core::AgentIdentity {
             id: id.clone(),

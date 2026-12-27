@@ -180,6 +180,7 @@ function TwoTabs({
   details: ReactNode;
   withFiles?: boolean;
 }) {
+  const t = useTranslations();
   const sections = [
     ...(children ? (["result"] as const) : []),
     ...(withFiles && view.files.length ? (["files"] as const) : []),
@@ -198,7 +199,10 @@ function TwoTabs({
           view.setTab(tab);
       }}
     >
-      <TabsList className={css.tabs} aria-label="Task views">
+      <TabsList
+        className={css.tabs}
+        aria-label={t("web.tasks.taskPage.taskViewsLabel")}
+      >
         {children && (
           <TabsTab className={tabClass} value="result">
             {first}
@@ -206,11 +210,11 @@ function TwoTabs({
         )}
         {sections.includes("files") && (
           <TabsTab className={tabClass} value="files">
-            Files
+            {t("web.tasks.taskPage.filesTab")}
           </TabsTab>
         )}
         <TabsTab className={tabClass} value="details">
-          Details
+          {t("web.tasks.taskPage.detailsTab")}
         </TabsTab>
         <TabsIndicator />
       </TabsList>
@@ -245,14 +249,20 @@ function Agent({ view }: { view: TaskView }) {
 }
 
 function SponsorQuestions({ view }: { view: TaskView }) {
+  const t = useTranslations();
   if (!view.sponsorQuestions.length) return null;
   return (
-    <Detail label="Questions you sent">
+    <Detail label={t("web.tasks.taskPage.questionsYouSent")}>
       <ul className={css.sponsorQuestions}>
         {view.sponsorQuestions.map(({ words, status }, index) => (
           <li key={index}>
             <q>{words}</q>
-            <small>{status ?? `Waiting on ${view.scene.sponsor}`}</small>
+            <small>
+              {status ??
+                t("web.tasks.taskReview.waitingOnPerson", {
+                  name: view.scene.sponsor,
+                })}
+            </small>
           </li>
         ))}
       </ul>
@@ -267,15 +277,19 @@ function Suggest({
   view: TaskView;
   suggestions?: readonly Suggestion[];
 }) {
+  const t = useTranslations();
   const [text, setText] = useState("");
   const sent = suggestions ?? [];
   const [announcement, setAnnouncement] = useState("");
   const { agent } = view.scene;
   const hintId = useId();
-  const label = `Suggest something to ${agent}`;
+  const label = t("web.tasks.taskPage.suggestPlaceholder", { agent });
 
   return (
-    <section className={css.suggest} aria-label={`Suggest to ${agent}`}>
+    <section
+      className={css.suggest}
+      aria-label={t("web.tasks.taskPage.suggestAria", { agent })}
+    >
       {view.onSuggest && (
         <form
           className={css.field}
@@ -285,7 +299,9 @@ function Suggest({
             if (!words || !view.onSuggest) return;
             view.onSuggest(words);
             setText("");
-            setAnnouncement(`Suggestion sent to ${agent}`);
+            setAnnouncement(
+              t("web.tasks.taskPage.suggestionSentAnnouncement", { agent }),
+            );
           }}
         >
           <div className={css.fieldRow}>
@@ -308,11 +324,14 @@ function Suggest({
               size={view.buttonSize}
               disabled={!text.trim() || !view.onSuggest}
             >
-              Send
+              {t("web.tasks.taskPage.sendAction")}
             </Button>
           </div>
           <p id={hintId} className={css.hint}>
-            {agent} gets it at its next call.
+            {t.rich("web.tasks.taskPage.getsItAtNextCall", {
+              agent,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </p>
         </form>
       )}
@@ -335,28 +354,41 @@ function Suggest({
                 <span>
                   <q>{words}</q>
                   <small>
-                    {withdrawn ? "Withdrawn just now" : `Sent ${when}`}
+                    {withdrawn
+                      ? t("web.tasks.taskPage.withdrawnJustNow")
+                      : t("web.tasks.taskPage.sentWhen", { when })}
                   </small>
-                  {pickedUp && <small>Picked up · {pickedUp}</small>}
+                  {pickedUp && (
+                    <small>
+                      {t("web.tasks.taskPage.pickedUpWhen", { when: pickedUp })}
+                    </small>
+                  )}
                   {addressed && (
                     <small>
-                      Addressed · {addressed.when} ·{" "}
-                      <Link
-                        href={addressed.href}
-                        onClick={(event) => {
-                          if (addressed.chapter) {
-                            event.preventDefault();
-                            view.openHistory(addressed.chapter);
-                          }
-                        }}
-                      >
-                        {addressed.label}
-                      </Link>
+                      {t.rich("web.tasks.taskPage.addressedWhen", {
+                        when: addressed.when,
+                        link: () => (
+                          <Link
+                            href={addressed.href}
+                            onClick={(event) => {
+                              if (addressed.chapter) {
+                                event.preventDefault();
+                                view.openHistory(addressed.chapter);
+                              }
+                            }}
+                          >
+                            {addressed.label}
+                          </Link>
+                        ),
+                      })}
                     </small>
                   )}
                   {declined && (
                     <small>
-                      Not taken up · {declined.when} · <q>{declined.words}</q>
+                      {t.rich("web.tasks.taskPage.notTakenUpWhen", {
+                        when: declined.when,
+                        q: () => <q>{declined.words}</q>,
+                      })}
                     </small>
                   )}
                   {wait && !withdrawn && <small>{wait}</small>}
@@ -364,7 +396,12 @@ function Suggest({
                     <AskSponsor
                       view={view}
                       topic="suggestion"
-                      label={`Ask ${view.scene.sponsor.split(" ")[0] ?? view.scene.sponsor} about ${agent}`}
+                      label={t("web.tasks.taskPage.askSponsorAboutAgent", {
+                        sponsor:
+                          view.scene.sponsor.split(" ")[0] ??
+                          view.scene.sponsor,
+                        agent,
+                      })}
                     />
                   )}
                 </span>
@@ -374,10 +411,12 @@ function Suggest({
                     variant="ghost"
                     onClick={() => {
                       view.onWithdrawSuggestion?.(id);
-                      setAnnouncement("Suggestion withdrawn");
+                      setAnnouncement(
+                        t("web.tasks.taskPage.suggestionWithdrawnAnnouncement"),
+                      );
                     }}
                   >
-                    Withdraw
+                    {t("web.tasks.taskPage.withdrawAction")}
                   </Button>
                 )}
               </li>
@@ -500,7 +539,7 @@ function Drafts({
   const headingId = useId();
   return (
     <section className={css.drafts} aria-labelledby={headingId}>
-      <h2 id={headingId}>Result so far</h2>
+      <h2 id={headingId}>{t("web.tasks.taskPage.resultSoFar")}</h2>
       {result && (
         <TaskMarkdown
           markdown={result}
@@ -634,10 +673,14 @@ export function NowView({
   return (
     <TwoTabs
       view={view}
-      first="Now"
+      first={t("web.tasks.taskPage.nowTab")}
       details={
         <>
-          {content.brief && <Detail label="Asked for">{content.brief}</Detail>}
+          {content.brief && (
+            <Detail label={t("web.tasks.taskPage.askedForLabel")}>
+              {content.brief}
+            </Detail>
+          )}
           <Agent view={view} />
           {scene.claimLapsed && (
             <Detail label={t("web.tasks.claimLapsedLabel")}>
@@ -675,18 +718,23 @@ export function NowView({
               <p>
                 {speaker ? (
                   <small>
-                    <Name name={speaker} harness={speakerHarness} />
-                    {content.waitingFor ? (
-                      <>
-                        {" "}
-                        asked <Who name={content.waitingFor} size="xs" />
-                      </>
-                    ) : (
-                      " says"
-                    )}
+                    {content.waitingFor
+                      ? t.rich("web.tasks.taskPage.agentAskedPerson", {
+                          agent: () => (
+                            <Name name={speaker} harness={speakerHarness} />
+                          ),
+                          who: () => (
+                            <Who name={content.waitingFor ?? ""} size="xs" />
+                          ),
+                        })
+                      : t.rich("web.tasks.taskPage.agentSays", {
+                          agent: () => (
+                            <Name name={speaker} harness={speakerHarness} />
+                          ),
+                        })}
                   </small>
                 ) : (
-                  <small>Latest checkpoint</small>
+                  <small>{t("web.tasks.taskPage.latestCheckpoint")}</small>
                 )}
                 <strong>
                   {content.waitingFor && scene.ask ? (
@@ -710,7 +758,9 @@ export function NowView({
                 <div className={css.presence}>
                   {content.looking.map((name) => (
                     <span key={name}>
-                      <Who name={name} size="xs" /> is looking
+                      {t.rich("web.tasks.taskPage.personIsLooking", {
+                        who: () => <Who name={name} size="xs" />,
+                      })}
                     </span>
                   ))}
                 </div>
@@ -729,7 +779,7 @@ export function NowView({
                       followRouteLink(event, liveHref, view.navigate);
                     }}
                   >
-                    Open live view
+                    {t("web.tasks.taskPage.openLiveView")}
                   </Button>
                 ) : (
                   hasOutline &&
@@ -741,7 +791,11 @@ export function NowView({
                       onClick={toggleOutline}
                     >
                       <span>
-                        {outlineOpen ? "Hide outline" : "Open outline"}
+                        {t(
+                          outlineOpen
+                            ? "web.tasks.taskPage.hideOutline"
+                            : "web.tasks.taskPage.openOutline",
+                        )}
                       </span>
                       <Icon icon={ChevronRight} />
                     </button>
@@ -752,13 +806,15 @@ export function NowView({
                       {...outlineState}
                       onClick={toggleOutline}
                     >
-                      {outlineOpen
-                        ? displayOutline
-                          ? "Hide outline"
-                          : "Close live view"
-                        : displayOutline
-                          ? "Open outline"
-                          : "Open live view"}
+                      {t(
+                        outlineOpen
+                          ? displayOutline
+                            ? "web.tasks.taskPage.hideOutline"
+                            : "web.tasks.taskPage.closeLiveView"
+                          : displayOutline
+                            ? "web.tasks.taskPage.openOutline"
+                            : "web.tasks.taskPage.openLiveView",
+                      )}
                     </Button>
                   ))
                 )}
@@ -766,7 +822,10 @@ export function NowView({
                   <AskSponsor
                     view={view}
                     topic="quiet"
-                    label={`Ask ${scene.sponsor.split(" ")[0] ?? scene.sponsor} about ${scene.agent}`}
+                    label={t("web.tasks.taskPage.askSponsorAboutAgent", {
+                      sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
+                      agent: scene.agent,
+                    })}
                   />
                 )}
                 {canCopy && view.quietPrompt && (
@@ -774,8 +833,10 @@ export function NowView({
                     <CopyButton
                       size={view.buttonSize}
                       text={view.quietPrompt}
-                      label={`Copy a prompt for ${scene.agent}`}
-                      copiedLabel="Copied"
+                      label={t("web.tasks.taskReview.copyPromptForAgent", {
+                        agent: scene.agent,
+                      })}
+                      copiedLabel={t("web.tasks.taskPage.copied")}
                       failureAnnouncement=""
                       onResult={(result) => {
                         if (result === "failed")
@@ -788,7 +849,9 @@ export function NowView({
                     {manualQuiet === view.quietPrompt && (
                       <ManualCopy
                         key={manualQuietAttempt}
-                        label="Continue prompt to copy by hand"
+                        label={t(
+                          "web.tasks.taskPage.continuePromptCopyFallback",
+                        )}
                         value={manualQuiet}
                       />
                     )}
@@ -800,7 +863,11 @@ export function NowView({
               <section
                 id={outlineId}
                 className={css.outline}
-                aria-label={displayOutline ? "Outline" : "Live view"}
+                aria-label={t(
+                  displayOutline
+                    ? "web.tasks.taskPage.outlineLabel"
+                    : "web.tasks.taskPage.liveViewLabel",
+                )}
               >
                 <ChapterSpine
                   chapters={content.chapters}
@@ -871,6 +938,7 @@ function ReportedReason({
   words: string;
   failure?: boolean;
 }) {
+  const t = useTranslations();
   if (!actor)
     return (
       <div className={css.sentence}>
@@ -882,8 +950,14 @@ function ReportedReason({
       <Mark name={actor} size="lg" />
       <p>
         <small>
-          <Name name={actor} harness={harness} />{" "}
-          {failure ? "reports it failed:" : "says"}
+          {t.rich(
+            failure
+              ? "web.tasks.taskPage.agentReportsFailed"
+              : "web.tasks.taskPage.agentSays",
+            {
+              agent: () => <Name name={actor} harness={harness} />,
+            },
+          )}
         </small>
         <strong>
           <q>{words}</q>
@@ -917,13 +991,14 @@ export function FailedView({
   view: TaskView;
   content?: FailedContent;
 }) {
+  const t = useTranslations();
   if (!content) return null;
   const failure = content.expired ? undefined : content.failure;
   const rows: Reason[] = [];
   if (content.result)
     rows.push({
       icon: FileText,
-      label: "Partial result",
+      label: t("web.tasks.taskPage.partialResultLabel"),
       detail: (
         <TaskMarkdown
           markdown={content.result}
@@ -935,19 +1010,23 @@ export function FailedView({
       ),
     });
   for (const [icon, label, words] of [
-    [RotateCcw, "Tried", content.tried],
-    [FileX, "Needs", content.needs],
-    [ArrowRight, "Next", content.next],
+    [RotateCcw, t("web.tasks.taskPage.triedLabel"), content.tried],
+    [FileX, t("web.tasks.taskPage.needsLabel"), content.needs],
+    [ArrowRight, t("web.tasks.taskPage.sectionNext"), content.next],
   ] as const)
     if (words) rows.push({ icon, label, detail: words });
   return (
     <TwoTabs
       view={view}
-      first="What happened"
+      first={t("web.tasks.taskPage.whatHappenedTab")}
       withFiles
       details={
         <>
-          {content.brief && <Detail label="Asked for">{content.brief}</Detail>}
+          {content.brief && (
+            <Detail label={t("web.tasks.taskPage.askedForLabel")}>
+              {content.brief}
+            </Detail>
+          )}
           <Agent view={view} />
           <RelatedTask view={view} />
           <SponsorQuestions view={view} />
@@ -1026,15 +1105,16 @@ function TaskReferenceRow({ item }: { item: TaskReference }) {
 }
 
 export function Subtasks({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const { subtasks } = view.content;
   if (!subtasks) return null;
   return (
     <section
       className={css.subtasks}
       data-phone={view.phone || undefined}
-      aria-label="Sub-tasks"
+      aria-label={t("web.tasks.taskPage.subtasksLabel")}
     >
-      <p>Sub-tasks</p>
+      <p>{t("web.tasks.taskPage.subtasksLabel")}</p>
       {subtasks.items.map((item) => (
         <TaskReferenceRow key={item.href + item.label} item={item} />
       ))}
@@ -1050,6 +1130,7 @@ export function PlannedView({
   view: TaskView;
   content?: PlannedContent;
 }) {
+  const t = useTranslations();
   if (!content) return null;
   const { scene } = view;
   const { blockedBy = [], blocks = [], knowledge = [] } = content;
@@ -1061,7 +1142,7 @@ export function PlannedView({
   return (
     <TwoTabs
       view={view}
-      first="Brief"
+      first={t("web.tasks.taskPage.briefLabel")}
       withFiles
       details={<Agent view={view} />}
     >
@@ -1075,7 +1156,11 @@ export function PlannedView({
               <Mark name={scene.agent} size="lg" />
               <p>
                 <small>
-                  <Name name={scene.agent} harness={scene.harness} /> planned
+                  {t.rich("web.tasks.taskPage.agentPlanned", {
+                    agent: () => (
+                      <Name name={scene.agent} harness={scene.harness} />
+                    ),
+                  })}
                 </small>
                 <strong>
                   <q>{content.brief}</q>
@@ -1084,7 +1169,10 @@ export function PlannedView({
             </div>
           )}
           {blockedBy.length > 0 && (
-            <ol className={css.path} aria-label="What comes first">
+            <ol
+              className={css.path}
+              aria-label={t("web.tasks.taskPage.whatComesFirst")}
+            >
               <li>
                 {blockedBy.map((item) => (
                   <TaskReferenceRow
@@ -1108,8 +1196,11 @@ export function PlannedView({
             </ol>
           )}
           {blocks.length > 0 && (
-            <section className={css.taskRefs} aria-label="Blocked tasks">
-              <p>Blocked by this task</p>
+            <section
+              className={css.taskRefs}
+              aria-label={t("web.tasks.taskPage.blockedTasksLabel")}
+            >
+              <p>{t("web.tasks.taskPage.blockedByThisTask")}</p>
               {blocks.map((item) => (
                 <TaskReferenceRow
                   key={`${item.href} ${item.label}`}
@@ -1127,11 +1218,12 @@ export function PlannedView({
                     <span>
                       <strong>{entry.label}</strong>
                       <small>
-                        {entry.removed ? (
-                          "Removed"
-                        ) : (
-                          <>Knowledge {scene.agent} follows</>
-                        )}
+                        {entry.removed
+                          ? t("web.tasks.taskPage.removed")
+                          : t.rich("web.tasks.taskPage.knowledgeAgentFollows", {
+                              agent: scene.agent,
+                              bdi: (chunks) => <bdi>{chunks}</bdi>,
+                            })}
                       </small>
                     </span>
                   </Link>
@@ -1152,6 +1244,7 @@ export function CanceledView({
   view: TaskView;
   content?: CanceledContent;
 }) {
+  const t = useTranslations();
   const [manualFollowUp, setManualFollowUp] = useState<string>();
   const [manualFollowUpAttempt, setManualFollowUpAttempt] = useState(0);
   if (!content) return null;
@@ -1161,7 +1254,7 @@ export function CanceledView({
   if (content.result)
     rows.push({
       icon: FileText,
-      label: "Partial result",
+      label: t("web.tasks.taskPage.partialResultLabel"),
       detail: (
         <TaskMarkdown
           markdown={content.result}
@@ -1175,13 +1268,13 @@ export function CanceledView({
   else if (content.partial)
     rows.push({
       icon: FileText,
-      label: "Partial result",
+      label: t("web.tasks.taskPage.partialResultLabel"),
       detail: content.partial,
     });
   if (content.sideEffect) {
     rows.push({
       icon: Layers,
-      label: "Side effects",
+      label: t("web.tasks.taskPage.sideEffectsLabel"),
       detail: content.sideEffect,
     });
   }
@@ -1189,7 +1282,7 @@ export function CanceledView({
     const { href, label, agent, harness, state } = content.replacement;
     rows.unshift({
       icon: ArrowRight,
-      label: "Superseded by",
+      label: t("web.tasks.taskPage.supersededByLabel"),
       detail: (
         <span className={css.replacement}>
           <Link href={href}>{label}</Link>
@@ -1205,7 +1298,7 @@ export function CanceledView({
   return (
     <TwoTabs
       view={view}
-      first="What happened"
+      first={t("web.tasks.taskPage.whatHappenedTab")}
       withFiles
       details={
         <>
@@ -1230,8 +1323,8 @@ export function CanceledView({
                 size={view.buttonSize}
                 className={css.followUp}
                 text={followUp}
-                label="Copy a prompt to start a follow-up"
-                copiedLabel="Copied"
+                label={t("web.tasks.taskPage.copyFollowUpPrompt")}
+                copiedLabel={t("web.tasks.taskPage.copied")}
                 failureAnnouncement=""
                 onResult={(result) => {
                   if (result === "failed")
@@ -1242,7 +1335,7 @@ export function CanceledView({
               {manualFollowUp === followUp && (
                 <ManualCopy
                   key={manualFollowUpAttempt}
-                  label="Follow-up prompt to copy by hand"
+                  label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
                   value={manualFollowUp}
                 />
               )}

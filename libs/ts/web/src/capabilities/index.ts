@@ -19,6 +19,15 @@ export function isReleased(
   return released.has(surface);
 }
 
+export function hasAppearanceSettings(
+  released: ReadonlySet<string>,
+  multipleLanguages = false,
+): boolean {
+  return (
+    released.has("web") && (released.has("appearance") || multipleLanguages)
+  );
+}
+
 /** Whether sign-up is offered, an invite-only server offering it through a setup link alone. */
 export function signUpOffered(
   discovery: { capabilities: Pick<Capabilities, "sign_up"> },

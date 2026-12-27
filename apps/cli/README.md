@@ -39,7 +39,7 @@ cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' 
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
-cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
+cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
@@ -62,6 +62,7 @@ cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p # or:
 cargo run -p lorebay-cli -- search T-41 --space acme/team
 cargo run -p lorebay-cli -- context show --space acme/team # or: context set --space acme/team --revision <rev> --body-file - < notes.md
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
+cargo run -p lorebay-cli -- feed list --space acme/team --since 2026-11-18
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
@@ -78,10 +79,9 @@ or `<namespace>/<space>`, with a namespace slug or ID. `request approve` takes
 Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits
 5), while an Approval is approved only in the browser (exit 5 with its link);
 `decline` declines any of them. `answer` uses `--proposal-id`.
-Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people
-act in the `space use` space and agents use session keys; `request list` and
-`agent ok` cover the namespace, and request IDs need no space. `open` checks
-requests first.
+Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
+agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
+cover the namespace. Request IDs need no space; `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.

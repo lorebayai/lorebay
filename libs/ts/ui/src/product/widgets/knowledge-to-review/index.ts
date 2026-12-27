@@ -1,7 +1,5 @@
-export {
-  KnowledgeToReview,
-  type KnowledgeToReviewBatch,
-  type KnowledgeToReviewOrder,
-  type KnowledgeToReviewProps,
-  type KnowledgeToReviewSpaceFlags,
+export type {
+  KnowledgeToReviewBatch,
+  KnowledgeToReviewProps,
+  KnowledgeToReviewSpaceFlags,
 } from "./knowledge-to-review";

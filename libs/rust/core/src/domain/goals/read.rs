@@ -351,14 +351,9 @@ pub(super) async fn render(
         goal_board((tx, state, caller), (&row, space, &terms)).await?;
     let answers = confirmation::answers(tx, &caller.tenant_id, &[row.id], &mut names).await?;
     let reader = (&names, caller.person_id());
+    let owner = words::person(&names, row.owner_person_id)?;
     let (confirmation, mut waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
-    let (proposed, proposal_waiting) = proposal_view(
-        (tx, state, caller),
-        &row,
-        words::person(&names, row.owner_person_id)?,
-    )
-    .await?;
-    waiting.extend(proposal_waiting);
+    let proposed = proposal_view((tx, state, caller), &row, owner.clone(), &mut waiting).await?;
     let finished = words::finished(&row, &names)?;
     let title = terms.title.clone();
     let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
@@ -385,13 +380,15 @@ pub(super) async fn render(
         title,
         state: enum_value(&row.state)?,
         kind: enum_value(&row.kind)?,
-        owner: words::person(&names, row.owner_person_id)?,
+        owner,
         checks_passed: checks_passed(passed.count(), terms.checks.len()),
         spend: words::spend(terms.budget.clone()),
         terms,
         health,
         pursuer,
-        released: pursuit.as_ref().and_then(|latest| latest.released(&row)),
+        released: pursuit
+            .as_ref()
+            .and_then(|latest| latest.released(&row, &state.settings().catalogs)),
         verifiers,
         next_update_due: None,
         waiting,
@@ -498,8 +495,11 @@ async fn no_agent(
     }))
 }
 
-fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError> {
-    page.validate()
+fn validate_query(
+    query: &GoalQuery,
+    (page, largest): (&PageOptions, u16),
+) -> Result<(), GoalError> {
+    page.validate(largest)
         .map_err(|error| invalid("limit", error.message()))?;
     for (field, value, allowed) in [
         (
@@ -544,7 +544,7 @@ async fn list_in_spaces(
 ) -> Result<GoalPage, GoalError> {
     let namespace = matches!(scope, ListScope::Namespace);
     let can_set = !matches!(scope, ListScope::Space(_, SpaceRole::Viewer)) && !caller.is_agent();
-    validate_query(&query, &page)?;
+    validate_query(&query, (&page, state.settings().core.pages.largest))?;
     let tx = handle.transaction();
     let own = namespace || query.view.as_deref() == Some("mine");
     let explicit_owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
@@ -1018,18 +1018,20 @@ async fn proposal_view(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     goal: &space_goal::Model,
     owner: PersonRef,
-) -> Result<(Option<GoalProposed>, Vec<GoalWaiting>), GoalError> {
+    waiting: &mut Vec<GoalWaiting>,
+) -> Result<Option<GoalProposed>, GoalError> {
     let requests = super::proposal::requests(tx, &[goal.id]).await?;
-    let waiting = requests
-        .iter()
-        .filter(|r| r.status == "pending")
-        .map(|r| super::proposal::waiting(r, owner.clone()))
-        .collect();
-    let proposed =
+    waiting.extend(
+        requests
+            .iter()
+            .filter(|r| r.status == "pending")
+            .map(|r| super::proposal::waiting(r, owner.clone())),
+    );
+    Ok(
         super::proposal::views_for_requests((tx, state, caller), from_ref(goal), &requests)
             .await?
-            .remove(&goal.id);
-    Ok((proposed, waiting))
+            .remove(&goal.id),
+    )
 }
 
 fn goal_link(state: &LibraryState, goal: &space_goal::Model) -> String {

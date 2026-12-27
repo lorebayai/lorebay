@@ -1,13 +1,15 @@
 use lorebay_core::{
-    Caller, CreatedTask, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
-    KnowledgeInputError, KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestFilters,
-    PersonRequestRevision, PersonRequestSource, SpaceRole, SubmittedPersonRequest, TaskSettings,
-    TaskTitle, TenantKind, VersionedKnowledgeTarget, change_knowledge_entry, change_lapsed_claims,
-    claim_task, create_knowledge_entry, delete_knowledge_entry, delete_tenant,
+    Caller, CreatedTask, DecisionBound, DisplayNameChange, Event, KnowledgeChanges,
+    KnowledgeEntryState, KnowledgeFilters, KnowledgeInputError, KnowledgeProposalFilters,
+    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, PageOptions,
+    PersonRequestContent, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
+    PersonRequestStatus, SpaceRole, SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind,
+    VersionedKnowledgeTarget, change_knowledge_entry, change_lapsed_claims, claim_task,
+    create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_knowledge,
     list_knowledge_proposals, list_person_requests, plan_task, read_knowledge_entry,
-    revise_person_request, submit_person_request, submit_person_requests,
+    read_person_request, revise_person_request, submit_person_request, submit_person_requests,
 };
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, Statement};
 use serde_json::json;
@@ -16,10 +18,12 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
+use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
-    Fixture, Gates, SPACE, TENANT_ID, browser, new_task, target, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gates, SPACE, TENANT_ID, browser, new_task, page, target, wait_for_events,
+    with_postgres, with_sqlite,
 };
+use super::super::knowledge::create as create_entry;
 use super::super::task_claims::StepClock;
 use super::relays::decline;
 use super::writes::{create, decide, direct_entry, member, new_entry, person, proposal};
@@ -76,6 +80,46 @@ async fn assert_change_waiting(fixture: &Fixture) -> anyhow::Result<()> {
     let target = KnowledgeTarget::new(None, Some(key))?;
     let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target).await?;
     assert_eq!(entry.state, KnowledgeEntryState::ChangeWaiting);
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_knowledge_proposals_omits_link_when_entry_read_is_refused() {
+    with_postgres(async |fixture| assert_entry_link_access(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_entry_link_access(fixture).await.unwrap()).await;
+}
+
+async fn assert_entry_link_access(fixture: &Fixture) -> anyhow::Result<()> {
+    let (_, key) = waiting_change(fixture).await?;
+    let entry = read_knowledge_entry(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::new(None, Some(key))?,
+    )
+    .await?;
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: entry.id.clone(),
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let link = async |state: &LibraryState| -> anyhow::Result<Option<String>> {
+        let page = list_knowledge_proposals(
+            state,
+            &fixture.person,
+            SPACE,
+            page(),
+            KnowledgeProposalFilters::default(),
+        )
+        .await?;
+        Ok(page.page.items[0].proposals[0].entry.short_link.clone())
+    };
+    assert!(entry.short_link.is_some());
+    assert_eq!(link(&fixture.state).await?, entry.short_link);
+    assert_eq!(link(&denied).await?, None);
     Ok(())
 }
 
@@ -289,6 +333,71 @@ async fn assert_proposer_told_once(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn delete_knowledge_entry_keeps_web_channel_when_last_change_goes_stale() {
+    with_postgres(async |fixture| assert_stale_close_channel(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_stale_close_channel(fixture).await.unwrap()).await;
+}
+
+async fn assert_stale_close_channel(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Improve both guides").await;
+    let mut entries = Vec::new();
+    for name in ["First guide", "Second guide"] {
+        entries
+            .push(create_entry(&fixture.state, &fixture.person, name, "Summary", "Content").await?);
+    }
+    let changes = entries
+        .iter()
+        .map(|entry| summary_change(&entry.key, "Revised summary"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(&task)),
+                changes,
+            )
+            .await
+        })
+        .await?;
+    let batch = &submitted[0].person_request.details;
+    let first = batch
+        .proposals
+        .iter()
+        .find(|child| child.target.id == entries[0].id)
+        .unwrap();
+    decide(fixture, &browser(&fixture.person), &first.id).await?;
+    let entry = &entries[1];
+    let removal = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry.id.clone()))?,
+        entry.version.unwrap(),
+    )?;
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, &fixture.person, SPACE, removal).await
+        })
+        .await?;
+    let closed = read_person_request(&fixture.state, &fixture.person, SPACE, &batch.id)
+        .await?
+        .details;
+    assert_eq!(closed.status, PersonRequestStatus::Resolved);
+    let stale = closed
+        .proposals
+        .iter()
+        .find(|child| child.target.id == entry.id)
+        .unwrap();
+    assert_eq!(stale.status, PersonRequestStatus::Stale);
+    assert_eq!(
+        closed.resolution.unwrap().channel_code.as_deref(),
+        Some("web")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn change_knowledge_entry_tells_nobody_when_write_changes_nothing() {
     with_postgres(async |fixture| assert_nobody_told(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| assert_nobody_told(fixture).await.unwrap()).await;
@@ -482,7 +591,7 @@ pub(super) async fn assert_requests_found(
         &fixture.state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(None, Some(keyword.to_owned()))?,
     )
     .await?;
@@ -509,7 +618,7 @@ async fn assert_refuses_erased_tenant(fixture: &Fixture) {
         &fixture.state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
         KnowledgeProposalFilters::default(),
     )
     .await
@@ -588,7 +697,7 @@ async fn assert_too_large_budgets(fixture: &Fixture) {
         &fixture.state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
         KnowledgeProposalFilters::default(),
     )
     .await
@@ -627,4 +736,91 @@ async fn list_knowledge_proposals_enforces_too_large_budgets_sqlite() {
 #[tokio::test]
 async fn list_knowledge_proposals_enforces_too_large_budgets_postgres() {
     with_postgres(async |fixture| assert_too_large_budgets(fixture).await).await;
+}
+
+#[tokio::test]
+async fn approved_proposal_publishes_under_the_title_the_person_saw_sqlite() {
+    with_sqlite(async |fixture, _| assert_approved_proposal_title(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn approved_proposal_publishes_under_the_title_the_person_saw_postgres() {
+    with_postgres(async |fixture| assert_approved_proposal_title(fixture).await.unwrap()).await;
+}
+
+async fn submit_vat_proposal(fixture: &Fixture) -> anyhow::Result<String> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let entry = NewKnowledgeEntry::new(
+        "prices-include-vat".to_owned(),
+        None,
+        "Tax note".to_owned(),
+        "# Prices include VAT\nAll prices include tax.".to_owned(),
+    )?;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &bob,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create {
+                    entry,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await?;
+    Ok(submitted.proposal_ids[0].clone())
+}
+
+async fn assert_approved_proposal_title(fixture: &Fixture) -> anyhow::Result<()> {
+    let proposal_id = submit_vat_proposal(fixture).await?;
+    let listed = list_knowledge_proposals(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        KnowledgeProposalFilters::default(),
+    )
+    .await?;
+    let review = &listed.page.items[0].proposals[0];
+    assert_eq!(review.title, "Prices include VAT");
+    let DecisionBound::Proposal { hash, .. } = &review.decisions[0].bound else {
+        return Err(anyhow::anyhow!("expected proposal hash bound"));
+    };
+    let request = read_person_request(&fixture.state, &fixture.person, SPACE, "R-1").await?;
+    let proposal = &request.details.proposals[0];
+    assert_eq!(proposal.proposed_title, "Prices include VAT");
+    assert_eq!(proposal.new_name, None);
+    let expected_payload = r##"{"body":"# Prices include VAT\nAll prices include tax.","name":"Prices include VAT","path":"prices-include-vat","rule":false,"summary":"Tax note"}"##;
+    assert_eq!(hash, &lorebay_types::sha256_hex(expected_payload));
+    assert_eq!(&proposal.hash, hash);
+    let approved = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::approve_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &proposal_id,
+                (hash.clone(), None),
+            )
+            .await
+        })
+        .await?;
+    assert!(matches!(
+        approved,
+        lorebay_core::ApprovePersonRequestOutcome::Done { .. }
+    ));
+    let path_target = KnowledgeTarget::new(Some("prices-include-vat".to_owned()), None)?;
+    let published =
+        read_knowledge_entry(&fixture.state, &fixture.person, SPACE, path_target).await?;
+    assert_eq!(published.name, "Prices include VAT");
+    let filters = KnowledgeFilters::new(None, None)?;
+    let entries = list_knowledge(&fixture.state, &fixture.person, SPACE, page(), filters).await?;
+    assert_eq!(entries.items[0].name, "Prices include VAT");
+    Ok(())
 }

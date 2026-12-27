@@ -112,6 +112,8 @@ async fn signed_out_routes(
         }
         record(ledger, "POST", "/v1/me/bot-checks");
     }
+    recovery_link(server, advertised).await?;
+    record(ledger, "POST", "/v1/me/recovery-links");
     sign_in_attempts(server, ledger, advertised).await?;
     let response = server
         .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)
@@ -120,6 +122,40 @@ async fn signed_out_routes(
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
+    Ok(())
+}
+
+async fn recovery_link(server: &RunningServer, advertised: &Value) -> Result<()> {
+    let response = server
+        .request(Method::POST, "/v1/me/recovery-links", None)
+        .json(&json!({"email":"unknown@example.com"}))
+        .send()
+        .await?;
+    let offered = advertised["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.contains(&json!("recovery")))
+        && advertised["capabilities"]["flow_modes"]["recovery"] == "run";
+    if !offered {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    } else if !advertised["capabilities"]["bot_check"].is_null() {
+        problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bot_check.failed",
+        )
+        .await?;
+    } else {
+        ensure!(response.status() == StatusCode::OK, "recovery is offered");
+        ensure!(
+            response.json::<Value>().await? == json!({"outcome":"done"}),
+            "recovery request completed"
+        );
+    }
     Ok(())
 }
 
@@ -681,5 +717,43 @@ async fn identities(
         "expected Idempotency-Key error, got {body}"
     );
     record(ledger, "PATCH", "/v1/me/password");
+    account_delete_boundary(server, &fixture.bob.browser, ledger).await?;
+    Ok(())
+}
+
+async fn account_delete_boundary(
+    server: &RunningServer,
+    browser: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let advertised = discovery(server).await?;
+    let released = advertised["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.contains(&json!("account_deletion")));
+    let response = server
+        .request(Method::DELETE, "/v1/me/account", Some(browser))
+        .json(&json!({}))
+        .send()
+        .await?;
+    if released {
+        let body = problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await?;
+        ensure!(
+            body["preview"].is_array(),
+            "expected deletion preview array, got {body}"
+        );
+    } else {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    }
+    record(ledger, "DELETE", "/v1/me/account");
     Ok(())
 }

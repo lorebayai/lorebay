@@ -28,6 +28,7 @@ import {
   visibleModeEntries,
 } from "../../server/frame-counts";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
+import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
 import { taskTitleKey } from "../pages/agents-data";
 import { answerAction } from "./answer-action";
@@ -188,7 +189,7 @@ interface AgentEntry {
 async function runGatedAgentAction<T>(
   namespace: string,
   entries: readonly AgentEntry[],
-  unavailable: string,
+  unavailable: string | { detail: string; messageKey: WebMessageKey },
   action: () => Promise<T>,
 ): Promise<ActionResult<T>> {
   const result = await answerAction(async () => {
@@ -201,12 +202,14 @@ async function runGatedAgentAction<T>(
         isReleased(surface, released),
       );
       if (!open.length) {
-        throw new WebApiError(
+        const err = new WebApiError(
           403,
           "access.denied",
           "problem",
           "Agents are unavailable here.",
         );
+        err.messageKey = "web.agentPages.disconnect.unavailable";
+        throw err;
       }
       const record = await call(getNamespace, { namespace });
       const mode = personalFrameMode(
@@ -216,12 +219,14 @@ async function runGatedAgentAction<T>(
       );
       const visible = visibleModeEntries(mode);
       if (visible && !open.some(({ entryId }) => visible.includes(entryId))) {
-        throw new WebApiError(
+        const err = new WebApiError(
           403,
           "access.denied",
           "problem",
           "Agents are unavailable here.",
         );
+        err.messageKey = "web.agentPages.disconnect.unavailable";
+        throw err;
       }
     } catch (error) {
       endSessionOnRefusal(error, address);
@@ -258,7 +263,10 @@ export async function disconnectAgentAction(
   return runGatedAgentAction(
     payload.namespace,
     entries,
-    "Couldn’t disconnect. Try again.",
+    {
+      detail: "Couldn’t disconnect. Try again.",
+      messageKey: "web.agentPages.disconnect.failed",
+    },
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });
       if (payload.confirm) return response;
@@ -301,7 +309,10 @@ export async function removeAgentFromSpaceAction(
   return runGatedAgentAction(
     payload.namespace,
     [{ surface: "agent_view", entryId: "agent" }],
-    "Couldn’t remove the agent. Try again.",
+    {
+      detail: "Couldn’t remove the agent. Try again.",
+      messageKey: "web.agentPages.disconnect.removeActionFailed",
+    },
     async () => {
       const response = await call(removeAgentFromSpace, payload, {
         idempotencyKey,
@@ -370,7 +381,10 @@ export async function disconnectSignInAction(
   return runGatedAgentAction(
     payload.namespace,
     [{ surface: "agent_view", entryId: "agent" }],
-    "Couldn’t disconnect this sign-in. Try again.",
+    {
+      detail: "Couldn’t disconnect this sign-in. Try again.",
+      messageKey: "web.agentPages.disconnect.signInActionFailed",
+    },
     async () => {
       const response = await call(
         disconnectSignIn,

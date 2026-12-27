@@ -10,6 +10,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
+use super::person_request_apply::keep_channel;
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{is_asking_agent, person_request_result, unknown_request};
 use super::request_arrivals::queue_withdrawal;
@@ -455,12 +456,18 @@ pub(super) async fn withdrawn_error(
         .unwrap_or(&request.details.requested_by);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let task_key = request.details.task.as_ref().map(|task| task.key.as_str());
-    let detail = withdrawn_receipt(parent, task_key, (actor, at.with_timezone(&Utc)));
+    let detail = withdrawn_receipt(
+        parent,
+        write.handle().catalogs(),
+        task_key,
+        (actor, at.with_timezone(&Utc)),
+    );
     Ok(PersonRequestError::Withdrawn(detail))
 }
 
 fn withdrawn_receipt(
     parent: &request::Model,
+    catalogs: &lorebay_messages::Catalogs,
     task_key: Option<&str>,
     (actor, at): (&str, DateTime<Utc>),
 ) -> Message {
@@ -489,7 +496,7 @@ fn withdrawn_receipt(
             task = Value::Text(task.to_owned())
         );
     }
-    if let Some(reason) = withdrawal_reason(parent, task_key) {
+    if let Some(reason) = withdrawal_reason(parent, catalogs, task_key) {
         message!(
             messages,
             "request-already-withdrawn-reason",
@@ -975,6 +982,7 @@ async fn close_request(
         .filter(|_| !whole);
     let mut model = parent.into_active_model();
     model.decision_id = Set(decision.and_then(|child| child.decision_id));
+    keep_channel(&mut model, decision);
     model.status = Set(if decision.is_some() {
         "resolved"
     } else {

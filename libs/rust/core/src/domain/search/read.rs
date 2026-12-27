@@ -12,6 +12,7 @@ use super::{SearchError, SearchGroup, SearchHit, SearchKind, SearchResults, Sear
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
+use crate::domain::request_reads::conceals_request_details;
 use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
@@ -22,8 +23,8 @@ use crate::entity::{
     space_person_request as request, space_slug as slug, space_task as task,
 };
 use crate::repository::{
-    KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, SpaceRepository, current_name,
-    outside_space_ids, readable_spaces_subquery, visible_files_query,
+    KnowledgeName, NameRows, OutsideSpaces, SearchNames, SearchRow, SearchSpaces, SpaceRepository,
+    current_name, outside_space_ids, readable_spaces_subquery, visible_files_query,
 };
 use crate::search_text::fold;
 use crate::{
@@ -184,34 +185,46 @@ impl<'a> Search<'a> {
         handle: OperationHandle<'a>,
         caller: &'a Caller,
         current: Option<Uuid>,
-    ) -> Result<Self, SearchError> {
+        cached_open: Option<bool>,
+    ) -> Result<(Self, Option<bool>), SearchError> {
         check_active_person(handle, caller).await?;
         let agent = if caller.is_agent() {
             Some(require_stored_id(caller.agent()?)?)
         } else {
             None
         };
-        let directory = if agent.is_none() && caller.tenant_kind == TenantKind::Org {
+        let (directory, sees_open) = if agent.is_none() && caller.tenant_kind == TenantKind::Org {
             let person = person_for(handle, caller).await?;
-            Some(outside_space_ids((
-                &caller.tenant_id,
-                person.id,
-                person.reach,
-            )))
+            let open = match cached_open {
+                Some(open) => open,
+                None => state.sees_open_spaces(handle.transaction(), caller).await?,
+            };
+            let directory = (open || person.reach).then(|| {
+                outside_space_ids(OutsideSpaces {
+                    tenant: &caller.tenant_id,
+                    person: person.id,
+                    reach: person.reach,
+                    open,
+                })
+            });
+            (directory, Some(open))
         } else {
-            None
+            (None, None)
         };
-        Ok(Self {
-            state,
-            handle,
-            caller,
-            spaces: SearchSpaces {
-                tenant: require_stored_id(&caller.tenant_id)?,
-                current,
-                readable: readable_spaces_subquery(caller.person_id(), agent),
-                directory,
+        Ok((
+            Self {
+                state,
+                handle,
+                caller,
+                spaces: SearchSpaces {
+                    tenant: require_stored_id(&caller.tenant_id)?,
+                    current,
+                    readable: readable_spaces_subquery(caller.person_id(), agent),
+                    directory,
+                },
             },
-        })
+            sees_open,
+        ))
     }
 
     /// Puts the named space's hits first, else `not_found.generic` for one the caller can't see.
@@ -246,6 +259,11 @@ impl<'a> Search<'a> {
         let Some(kind) = letters.next().and_then(SearchKind::from_letter) else {
             return Ok(());
         };
+        if kind == SearchKind::Request
+            && conceals_request_details(self.state, self.handle.transaction(), self.caller).await?
+        {
+            return Ok(());
+        }
         let rest = letters.as_str();
         let digits = rest.strip_prefix(' ').unwrap_or(rest);
         if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -589,6 +607,7 @@ impl<'a> Search<'a> {
                 Column::LinkToken,
                 Column::Path,
                 Column::DisplayName,
+                Column::DerivedDisplayName,
             ])
             .into_model::<KnowledgeName>()
             .all(self.handle.transaction())
@@ -603,7 +622,11 @@ impl<'a> Search<'a> {
                 public_id: row.id.to_string(),
                 key: None,
                 path: Some(row.path.clone()),
-                name: display_name_or_derived(&row.path, row.display_name.as_deref()),
+                name: display_name_or_derived(
+                    &row.path,
+                    row.display_name.as_deref(),
+                    row.derived_display_name.as_deref(),
+                ),
                 stored: current_name(row),
                 version: None,
                 short_link: short_link(self.state.settings(), LinkKind::Knowledge, &row.link_token),

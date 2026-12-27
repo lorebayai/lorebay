@@ -106,12 +106,9 @@ impl ToolError {
         Self::validation_field(field, "invalid", &format!("`{field}` must be a UUID."))
     }
 
-    pub fn invalid_limit() -> Self {
-        Self::validation_field(
-            "limit",
-            "invalid",
-            "`limit` must be an integer from 1 to 100.",
-        )
+    pub fn invalid_limit(largest: u16) -> Self {
+        let detail = format!("`limit` must be an integer from 1 to {largest}.");
+        Self::validation_field("limit", "invalid", &detail)
     }
 
     pub fn invalid_cursor() -> Self {
@@ -287,7 +284,7 @@ impl ToolError {
                 problem
             }
             SpaceError::InvalidCursor => Self::invalid_cursor(),
-            SpaceError::InvalidPageSize(_) => Self::invalid_limit(),
+            SpaceError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             error => Self::from_operation(error.code(), error),
         }
     }
@@ -319,7 +316,7 @@ impl From<PersonError> for ToolError {
             PersonError::Caller(error) => Self::from_caller(error),
             PersonError::Tenant(error) => Self::from_tenant(error),
             PersonError::InvalidCursor => Self::invalid_cursor(),
-            PersonError::InvalidPageSize(_) => Self::invalid_limit(),
+            PersonError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             PersonError::InvalidFilter { field, detail } => {
                 Self::validation_field(field, "invalid", &detail.english())
             }
@@ -403,7 +400,7 @@ impl From<KnowledgeError> for ToolError {
                 Self::validation_field("keyword", "invalid", &error.to_string())
             }
             KnowledgeError::InvalidCursor => Self::invalid_cursor(),
-            KnowledgeError::InvalidPageSize(_) => Self::invalid_limit(),
+            KnowledgeError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             error => Self::from_operation(error.code(), &error),
         }
     }
@@ -460,7 +457,7 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::InvalidFilter => {
                 Self::validation_field("keyword", "invalid", &error.to_string())
             }
-            PersonRequestError::InvalidPageSize(_) => Self::invalid_limit(),
+            PersonRequestError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             error => Self::from_operation(error.code(), &error),
         }
     }
@@ -491,7 +488,7 @@ impl From<SpaceMemberError> for ToolError {
                 "This member doesn't exist or you don't have access.".to_owned(),
             ),
             SpaceMemberError::InvalidCursor => Self::invalid_cursor(),
-            SpaceMemberError::InvalidPageSize(_) => Self::invalid_limit(),
+            SpaceMemberError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             SpaceMemberError::InvalidInput {
                 field,
                 code,
@@ -519,7 +516,7 @@ impl From<TaskError> for ToolError {
             }
             TaskError::Caller(error) => Self::from_caller(&error),
             TaskError::InvalidCursor => Self::invalid_cursor(),
-            TaskError::InvalidPageSize(_) => Self::invalid_limit(),
+            TaskError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             TaskError::NoChanges(error) => error.into(),
             TaskError::Text { field, error } => Self::task_text(field, error),
             TaskError::Validation {

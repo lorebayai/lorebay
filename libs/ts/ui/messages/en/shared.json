@@ -1,4 +1,13 @@
 {
+  "checkPip": {
+    "passed": "Passed",
+    "claimedPass": "Claimed pass",
+    "failed": "Failed",
+    "notChecked": "Not checked",
+    "cleared": "Cleared",
+    "frozen": "Frozen",
+    "proposed": "Proposed"
+  },
   "statusLabel": {
     "onTrack": "On track",
     "atRisk": "At risk",
@@ -167,6 +176,8 @@
     "pinnedBy": "pinned by <v>{name}</v>",
     "unpin": "Unpin",
     "unpinName": "Unpin \u2068{name}\u2069",
+    "undo": "Undo",
+    "undoHint": "Undo for 10 seconds.",
     "empty": "Nothing pinned. Pin a goal, task or Knowledge entry to keep it here."
   },
   "promptCopy": {

@@ -1,9 +1,9 @@
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ACHIEVEMENT_REQUESTS_SURFACE, Caller, LibraryState, MAX_PAGE_SIZE, PageOptions,
-    PersonRequestError, PersonRequestListItem, PersonRequestStatus, RequestAsker, RequestWords,
-    TenantKind, WaitingRequestFilters, list_waiting_requests, notification_names_in, space_address,
+    ACHIEVEMENT_REQUESTS_SURFACE, Caller, LibraryState, PageOptions, PersonRequestError,
+    PersonRequestListItem, PersonRequestStatus, RequestAsker, RequestWords, TenantKind,
+    WaitingRequestFilters, list_waiting_requests, notification_names_in, space_address,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -75,7 +75,7 @@ impl ServerDigestSections {
     /// Every request waiting on the caller, since Core pages them by age alone.
     async fn waiting(&self, caller: &Caller) -> Result<Vec<PersonRequestListItem>> {
         let mut options = PageOptions::builder()
-            .page_size(MAX_PAGE_SIZE)
+            .page_size(self.library.settings().core.pages.largest)
             .cursor(None)
             .build();
         let mut waiting = Vec::new();
@@ -151,6 +151,9 @@ fn row(
             )),
             _ => text(&target.title),
         },
+        None if item.source_task_deleted => {
+            Value::Message(message!(messages, "server-digest-a-task"))
+        }
         None => item
             .space
             .as_ref()

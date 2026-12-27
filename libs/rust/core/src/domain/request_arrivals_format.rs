@@ -6,6 +6,7 @@ use lorebay_messages::{TimeStyle, Value, english_clock, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
+use crate::StoredReason;
 use crate::entity::{
     agent_arrival, space_goal, space_goal_finding, space_goal_plan, space_goal_pursuit,
     space_knowledge_proposal, space_person_request, space_request_assignment, space_request_relay,
@@ -14,7 +15,7 @@ use crate::entity::{
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
-use super::agent_waiting::worded_request;
+use super::agent_waiting::{generic_request_notice, worded_request};
 use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -88,7 +89,10 @@ pub(super) fn format_handoff(
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
     let words = if shared {
-        format!("A request is waiting · open in Lorebay: {address}")
+        generic_request_notice(
+            &address,
+            crate::PersonRequestStatus::try_from(request.status.as_str())?,
+        )
     } else {
         passing_words(
             label.as_deref().unwrap_or("The request"),
@@ -126,11 +130,12 @@ pub(super) fn request_name(request: &space_person_request::Model) -> Option<Stri
 /// Why a request was withdrawn, as a sentence's end; none where its asker withdrew it.
 pub(super) fn withdrawal_reason(
     request: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
     task_key: Option<&str>,
 ) -> Option<String> {
     let cause = request.cause.as_deref()?;
-    let reason = match &request.reason {
-        Some(reason) => reason.clone(),
+    let reason = match StoredReason::request(request) {
+        Some(reason) => reason.message(catalogs).english(),
         None if cause == "task_ended" => {
             task_key.map_or_else(|| "task ended".to_owned(), |task| format!("{task} ended"))
         }
@@ -161,7 +166,7 @@ pub(super) fn format_withdrawal(
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
         let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
-        let reason = withdrawal_reason(request, task_key.as_deref())?;
+        let reason = withdrawal_reason(request, &lookups.settings.catalogs, task_key.as_deref())?;
         format!("{label} was withdrawn: {reason}")
     };
     Some(
@@ -300,8 +305,9 @@ pub(super) fn format_cancellation(
             .map(|id| format!(" by {}", person_name(lookups.names, Some(id))))
             .unwrap_or_default();
         let time = english_clock(row.created_at.with_timezone(&Utc));
-        let reason = task
-            .state_reason
+        let reason = StoredReason::task(task)
+            .map(|reason| reason.message(&lookups.settings.catalogs).english());
+        let reason = reason
             .as_deref()
             .filter(|value| !value.is_empty())
             .unwrap_or("canceled");
@@ -330,7 +336,8 @@ pub(super) fn format_upstream_canceled(
     let key = format_key(KeyKind::Task, task.number);
     let address = task_web_address(lookups, task.space_id, &key);
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let is_parent = task.parent_id == Some(blocker.id);
+    let is_parent =
+        task.parent_id == Some(blocker.id) && task.holder.is_some() && task.holder == row.agent_id;
     let words = if shared {
         let what = if is_parent {
             "A task's parent was canceled"
@@ -616,7 +623,9 @@ pub(super) fn format_pursuit_released(
         format!("An agent was taken off a goal · open in Lorebay: {address}")
     } else {
         let actor = person_name(lookups.names, row.actor_person_id);
-        let reason = pursuit.end_reason.as_deref()?;
+        let reason = StoredReason::pursuit(pursuit)?
+            .message(&lookups.settings.catalogs)
+            .english();
         format!("{actor} took you off {goal_key}: '{reason}'")
     };
     Some(goal_item(
@@ -637,7 +646,7 @@ fn format_goal_notice(
         None => None,
     };
     let goal_id = match task {
-        Some(task) => task.goal_id?,
+        Some(_) => row.source_id?,
         None => lookups.pursuits.get(&row.source_id?)?.goal_id,
     };
     let goal = lookups.goals.get(&goal_id)?;

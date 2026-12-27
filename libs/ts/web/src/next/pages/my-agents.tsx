@@ -184,10 +184,11 @@ async function MyAgentsPage({
   if (result.kind === "failed") {
     const base = new URL(host.bases.web);
     const { pathname, search } = new URL(address, base);
+    const t = await getTranslations();
     return (
       <AddressStateView
         state="error"
-        detail={result.detail ?? "My agents couldn’t load."}
+        detail={result.detail ?? t("web.agents.myAgents.loadError")}
         retryHref={new URL(pathname + search, base.origin).href}
       />
     );
@@ -268,13 +269,14 @@ async function MyAgentsPage({
 
 export default withAreas(
   [
+    "web.agentPages",
     "agents",
     "web.connectAi",
     "ui.files",
     "goals",
     "requests",
     "spaces",
-    "widgets",
+    "ui.widgets",
   ],
   MyAgentsPage,
 );

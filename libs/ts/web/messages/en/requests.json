@@ -1,6 +1,130 @@
 {
   "decisionView": {
-    "reviewTested": "Tested · {count}"
+    "reviewTested": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
+    "filesWithHiddenText": "{countNumber, plural, one {{count} file has hidden text.} other {{count} files have hidden text.}}",
+    "acceptVersion": "Accept version {version}",
+    "askBeforeGate": "{hasKey, select, yes {<key></key> · } other {}}<strong>Ask before:</strong> <q><g></g></q>",
+    "checksLabel": "Checks",
+    "evidenceLabel": "Evidence",
+    "allChecksPass": "{totalNumber, plural, other {All {total} checks pass}}",
+    "someChecksPass": "{totalNumber, plural, other {{passed} of {total} checks pass}}",
+    "dueDate": "Due {date}",
+    "checkConfirmedBy": "<checker>{by}</checker> checked this · {when} · <proof></proof>",
+    "confirmAchieved": "Confirm achieved",
+    "notYetEllipsis": "Not yet…",
+    "whatRemains": "What remains?",
+    "askerNextCall": "{asker} gets your words at its next call.",
+    "keepGoalOpen": "Keep goal open",
+    "accept": "Accept",
+    "decline": "Decline",
+    "approveProposal": "Approve proposal",
+    "declineEllipsis": "Decline…",
+    "whyDecline": "Why decline?",
+    "declineProposal": "Decline proposal",
+    "approveChange": "Approve change",
+    "declineChange": "Decline change",
+    "approveAmountPayee": "Approve {amount} to {payee}",
+    "approveAmount": "Approve {amount}",
+    "approvePayee": "Approve to {payee}",
+    "approve": "Approve",
+    "goesBackTo": "Goes back to {asker}",
+    "declinePayment": "Decline payment",
+    "declineApproval": "Decline approval",
+    "sendTo": "Send to {asker}",
+    "textOrLink": "Text or a link",
+    "provideRequired": "Enter text or a link.",
+    "continueToApproval": "Continue to approval",
+    "receiptLine": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}}{hasAnswer, select, yes { <v>{answer}</v>} other {}}",
+    "achieved": "Achieved",
+    "goalOwnership": "Goal ownership",
+    "amountToPayee": "{amount} to {payee}",
+    "toPayee": "to {payee}",
+    "verdictWithReason": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}} · {reason}"
+  },
+  "reasonForm": {
+    "tag": "Tag",
+    "reason": "Reason",
+    "optionalLabel": "{label} (optional)",
+    "noTag": "No tag",
+    "noReason": "No reason",
+    "chooseReason": "Choose a reason",
+    "duplicateOfTaskOption": "Duplicate of T-n",
+    "duplicateOfEntryOption": "Duplicate of an entry",
+    "duplicateTaskKeyLabel": "Duplicate task key",
+    "entryNameOrKeyLabel": "Entry name or key",
+    "duplicateTaskPlaceholder": "T-41",
+    "invalidTaskKey": "Enter another task’s key, such as T-41.",
+    "enterTaskKey": "Enter a task key",
+    "duplicateRequired": "Enter the duplicate’s key.",
+    "requiredInput": "Enter a reason.",
+    "back": "Back",
+    "cancel": "Cancel",
+    "whatShouldChange": "What should change?",
+    "duplicatePlaceholder": "Which one? Enter its key",
+    "duplicateOfTarget": "Duplicate of {target}"
+  },
+  "resultVerdict": {
+    "acceptResult": "Accept result",
+    "requestChangesEllipsis": "Request changes…",
+    "declineEllipsis": "Decline…",
+    "whyRequestChanges": "Why are you requesting changes?",
+    "whatShouldChange": "What should change?",
+    "ownWordsPlaceholder": "Say it in your own words",
+    "requestChanges": "Request changes",
+    "sendChanges": "Send changes",
+    "writeWhatShouldChange": "Write what should change",
+    "whyDeclineResult": "Why are you declining this result?",
+    "whyDecline": "Why decline?",
+    "duplicateTaskPlaceholder": "Which task? Enter its task key",
+    "declineResult": "Decline result",
+    "addReasonToDecline": "Add a reason to decline"
+  },
+  "resultCard": {
+    "testedSummary": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
+    "tested": "Tested",
+    "checkState": "Check {index}: {state, select, passed {passed} says {reported passing} failed {failed} other {unchecked}}",
+    "summaryWithAfter": "{summary} · <after></after>",
+    "seeResult": "See the result"
+  },
+  "knowledgeReview": {
+    "viewed": "Viewed",
+    "notViewed": "Not viewed",
+    "settledOutcome": "{verb, select, Approved {Approved} Declined {Declined} other {{verb}}}{hasReason, select, yes { · <v>{reason}</v>} other {}}",
+    "declineChange": "Decline change",
+    "approve": "Approve",
+    "markViewed": "Mark viewed",
+    "progress": "{totalNumber, plural, other {{seen} of {total} viewed}}",
+    "approveAll": "{countNumber, plural, other {Approve all {count}}}",
+    "approveOther": "{countNumber, plural, other {Approve the other {count}}}",
+    "approveLastOne": "Approve the last one",
+    "nextChange": "Next change"
+  },
+  "inlineDecision": {
+    "writeOwnAnswer": "Write my own answer",
+    "sendAnswer": "Send answer",
+    "undo": "Undo",
+    "sendFailed": "Couldn’t send your decision. Try again."
+  },
+  "goalConfirmation": {
+    "title": "Confirm achieved",
+    "backToInbox": "Back to Inbox",
+    "tryAgain": "Try again",
+    "remainingToCheck": "{countNumber, plural, other {{count} to check}}",
+    "reportedSpend": "Reported spend",
+    "checkPassed": ". Passed",
+    "checkClaimed": ". Claimed pass",
+    "checkMissing": "no evidence linked",
+    "checkPass": "Pass this check"
+  },
+  "requestDetail": {
+    "reconnectToSend": "Reconnect to send",
+    "answerReceipt": "Answer receipt",
+    "answered": "Answered",
+    "pickedUp": "Picked up",
+    "pickedUpDetail": "<who>{asker}</who> · {when}",
+    "addressed": "Addressed",
+    "addressedLink": "Addressed ›",
+    "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",
@@ -30,22 +154,22 @@
     "spaceOnlyUnnamed": "{kind, select, Question {Question} Approval {Approval} Review {Review} other {Goal decision}}"
   },
   "channel": {
-    "words": "{channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}"
+    "words": "{channel, select, none {} cli {via CLI} cliDevice {via CLI ({device})} web {on the web} stepUp {on the step-up page} stepUpTool {on the step-up page, opened from {tool}} chatRelay {in chat, relayed by {agent} ({vendor})} cliRelay {relayed by {agent} ({vendor})} other {{custom}}}"
   },
   "stale": {
-    "answeredByYou": "Nothing new was recorded. You already answered {keyed, select, yes {{key}} other {This request}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
-    "answeredBy": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already answered by {actor, select, named {{name}} other {Someone}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
-    "decidedByYou": "Nothing new was recorded. You already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}} {keyed, select, yes {{key}} other {This request}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}.",
-    "decidedBy": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}} by {actor, select, named {{name}} other {Someone}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}."
+    "answeredByYou": "Nothing new was recorded. You already answered {keyed, select, yes {{key}} other {This request}}{channel, select, none {} cli { via CLI} cliDevice { via CLI ({device})} web { on the web} stepUp { on the step-up page} stepUpTool { on the step-up page, opened from {tool}} chatRelay { in chat, relayed by {agent} ({vendor})} cliRelay { relayed by {agent} ({vendor})} other { {custom}}}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
+    "answeredBy": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already answered by {actor, select, named {{name}} other {a person}}{channel, select, none {} cli { via CLI} cliDevice { via CLI ({device})} web { on the web} stepUp { on the step-up page} stepUpTool { on the step-up page, opened from {tool}} chatRelay { in chat, relayed by {agent} ({vendor})} cliRelay { relayed by {agent} ({vendor})} other { {custom}}}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
+    "decidedByYou": "Nothing new was recorded. You already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}} {keyed, select, yes {{key}} other {This request}}{channel, select, none {} cli { via CLI} cliDevice { via CLI ({device})} web { on the web} stepUp { on the step-up page} stepUpTool { on the step-up page, opened from {tool}} chatRelay { in chat, relayed by {agent} ({vendor})} cliRelay { relayed by {agent} ({vendor})} other { {custom}}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}.",
+    "decidedBy": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}} by {actor, select, named {{name}} other {a person}}{channel, select, none {} cli { via CLI} cliDevice { via CLI ({device})} web { on the web} stepUp { on the step-up page} stepUpTool { on the step-up page, opened from {tool}} chatRelay { in chat, relayed by {agent} ({vendor})} cliRelay { relayed by {agent} ({vendor})} other { {custom}}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}."
   },
   "resolved": {
-    "goalConfirmed": "{actor, select, you {You} someone {Someone} other {<bdi>{name}</bdi>}} confirmed it achieved · {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}",
-    "goalNotYet": "{actor, select, you {You} someone {Someone} other {<bdi>{name}</bdi>}} said not yet: “<bdi>{reason}</bdi>” · {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}",
-    "answered": "{actor, select, you {You} someone {Someone} other {{name}}} answered “{outcome}”",
-    "declinedWith": "{actor, select, you {You} someone {Someone} other {{name}}} declined: “{outcome}”",
-    "declined": "{actor, select, you {You} someone {Someone} other {{name}}} declined",
-    "decidedWith": "{actor, select, you {You} someone {Someone} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}: “{outcome}”",
-    "decided": "{actor, select, you {You} someone {Someone} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}"
+    "goalConfirmed": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} confirmed it achieved{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent} ({vendor})} cliRelay { · relayed by {agent} ({vendor})} other { · {custom}}}",
+    "goalNotYet": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} said not yet: “<bdi>{reason}</bdi>”{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent} ({vendor})} cliRelay { · relayed by {agent} ({vendor})} other { · {custom}}}",
+    "answered": "{actor, select, you {You} someone {A person} other {{name}}} answered “{outcome}”",
+    "declinedWith": "{actor, select, you {You} someone {A person} other {{name}}} declined: “{outcome}”",
+    "declined": "{actor, select, you {You} someone {A person} other {{name}}} declined",
+    "decidedWith": "{actor, select, you {You} someone {A person} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}: “{outcome}”",
+    "decided": "{actor, select, you {You} someone {A person} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}"
   },
   "notice": {
     "answeredByYou": "Already answered by you",
@@ -85,7 +209,32 @@
     "unavailable": "{brand} couldn’t take this back. Try again."
   },
   "stepUp": {
-    "claimedRecordPass": "Only an agent says a check passes. Check it yourself, record a pass, then confirm the goal.",
-    "claimedNotHere": "Only an agent says a check passes, so this goal can't be confirmed here yet."
+    "channel": "on the step-up page",
+    "channelFrom": "on the step-up page, opened from {from}",
+    "claimedNotHere": "Only an agent says a check passes, so this goal can't be confirmed here yet.",
+    "claimedRecordPass": "Only an agent says a check passes. Check it yourself, record a pass, then confirm the goal."
+  },
+  "ownAgent": {
+    "forSponsor": "for <bdi>{sponsor}</bdi>",
+    "meta": "· Approval · <age></age> · <key></key>",
+    "withdrawnReceipt": "Withdrawn · {words} <bdi>{agent}</bdi> was told.",
+    "noLongerOpen": "This request is no longer open.",
+    "declined": "Declined",
+    "alreadyDecided": "Already decided",
+    "declinedReceipt": "Declined by <bdi>{actor}</bdi> · {words} · <bdi>{agent}</bdi> told",
+    "approvedReceipt": "{hasWords, select, yes {{words} · } other {}}Approved by <bdi>{actor}</bdi>{hasChannel, select, yes { {channel}} other {}}{hasTime, select, yes { · {time}} other {}}",
+    "declineEllipsis": "Decline…",
+    "keepRequestOpen": "Keep request open",
+    "declineRequest": "Decline request",
+    "whyDecline": "Why decline?",
+    "reasonOptional": "Reason <muted>Optional</muted>",
+    "getsYourWords": "<bdi>{agent}</bdi> gets your words."
+  },
+  "actions": {
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
+    "unavailableRequest": "This request is unavailable."
+  },
+  "target": {
+    "plain": "{hasKey, select, yes {{hasTitle, select, yes {{key} {title}} other {{key}}}} other {{title}}}"
   }
 }

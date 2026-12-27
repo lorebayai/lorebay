@@ -16,11 +16,11 @@ use uuid::Uuid;
 
 use super::agent_waiting_list::audience_refusal;
 use super::control_members::{member_name, resolve_member_ids};
-use super::control_operations::{self, ControlOperation, OwnSubject, ResolveAsk};
+use super::control_operations::{self, ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
-use super::person_requests::{is_asking_agent, person_request_result};
+use super::person_requests::{add_control_details, is_asking_agent, person_request_result};
 use super::request_decide::{
     end_offers, is_task_holding_caller, live_database_now, named_request, request_event,
 };
@@ -570,10 +570,30 @@ async fn control_approval(
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     row.operation = Some(control.name().into());
+    let removed = prepare_control_words(&mut row, resolved)?;
+    Ok((row, removed))
+}
+
+fn prepare_control_words(
+    row: &mut space_person_request::Model,
+    resolved: ResolvedAsk,
+) -> Result<TextSanitizer, PersonRequestError> {
     row.arguments = Some(resolved.arguments);
-    row.prompt = Some(resolved.prompt);
-    row.values = Some(serde_json::to_value(resolved.values).map_err(anyhow::Error::from)?);
-    Ok((row, resolved.removed))
+    let mut values = resolved.values;
+    if resolved.concerns_person {
+        let change = ApprovalValue {
+            name: "Change".into(),
+            value: resolved.prompt,
+        };
+        values.insert(0, change);
+        row.details = Some(serde_json::to_value(&values).map_err(anyhow::Error::from)?);
+        values.clear();
+        row.prompt = Some(message!(messages, "core-request-private-change").english());
+    } else {
+        row.prompt = Some(resolved.prompt);
+    }
+    row.values = Some(serde_json::to_value(values).map_err(anyhow::Error::from)?);
+    Ok(resolved.removed)
 }
 
 /// Returns the canonical Inbox destination for a namespace.
@@ -629,7 +649,7 @@ pub(crate) async fn space_task_destination(
     space_record_destination(transaction, web_base, tenant_id, space_id, ("tasks", &key)).await
 }
 
-async fn space_record_destination(
+pub(super) async fn space_record_destination(
     transaction: &DatabaseTransaction,
     web_base: &str,
     tenant_id: &str,
@@ -1197,31 +1217,7 @@ async fn open_ask(
     let space_id = authorized.space.id.to_string();
     let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
     let (goal, task) = if let Some(task) = task {
-        let task = resolve_task(
-            write.transaction(),
-            caller,
-            Some(&authorized.space),
-            task.expose(),
-        )
-        .await?
-        .filter(|task| task.space_id == authorized.space.id)
-        .ok_or(TaskAccessError::NotFound)?;
-        // Goal before task matches drop_goal's lock order.
-        let goal = if let Some(goal_id) = task.goal_id {
-            GoalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .share_by_id(goal_id)
-                .await?
-        } else {
-            None
-        };
-        let locked = TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id_with(&task.id.to_string(), LockType::NoKeyUpdate)
-            .await?;
-        (goal, locked)
+        lock_ask_task_and_goal(write, caller, &authorized.space, task).await?
     } else {
         (None, None)
     };
@@ -1232,6 +1228,40 @@ async fn open_ask(
     )
     .await?;
     Ok((authorized, recipient, goal, task))
+}
+
+async fn lock_ask_task_and_goal(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &space::Model,
+    task: &Secret<String>,
+) -> Result<(Option<space_goal::Model>, Option<space_task::Model>), PersonRequestError> {
+    let tx = write.transaction();
+    let observed = resolve_task(tx, caller, Some(space), task.expose())
+        .await?
+        .filter(|task| task.space_id == space.id)
+        .ok_or(TaskAccessError::NotFound)?;
+    // Goal before task matches drop_goal's lock order.
+    let goal = if let Some(goal_id) = observed.goal_id {
+        GoalRepository::builder()
+            .connection(tx)
+            .build()
+            .share_by_id(goal_id)
+            .await?
+    } else {
+        None
+    };
+    let locked = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id_with(&observed.id.to_string(), LockType::NoKeyUpdate)
+        .await?
+        .ok_or(TaskAccessError::NotFound)?;
+    if locked.goal_id != observed.goal_id {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
+    }
+    Ok((goal, Some(locked)))
 }
 
 async fn opening(
@@ -1430,6 +1460,8 @@ fn new_request(
         kind: kind.into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at: now.fixed_offset(),
@@ -1442,6 +1474,7 @@ fn new_request(
         if_no_answer_at: None,
         options: None,
         values: None,
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,
@@ -1495,7 +1528,7 @@ async fn persist_ask(
             ((None, None), Some(inbox_with_request(&inbox, row.id)))
         }
     };
-    let request = person_request_result(
+    let mut request = person_request_result(
         &caller.tenant_id,
         Some(caller),
         (write.handle(), write.state()),
@@ -1503,6 +1536,7 @@ async fn persist_ask(
         super::key::ItemRef::Id(&row.id.to_string()),
     )
     .await?;
+    add_control_details(write.transaction(), caller, &row, &mut request).await?;
     Ok(AskedRequest {
         request,
         say,

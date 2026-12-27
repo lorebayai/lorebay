@@ -13,4 +13,7 @@ async function ConsentLinkPage({
   return <ConsentPageContent token={token} />;
 }
 
-export default withAreas(["account", "agents"], ConsentLinkPage);
+export default withAreas(
+  ["account", "accountAccess", "agents"],
+  ConsentLinkPage,
+);

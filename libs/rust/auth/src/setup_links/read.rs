@@ -1,6 +1,8 @@
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AccountCall, ActorChannel, SetupLinkSpace, SetupLinkSpaceOffer, Tenant,
+    AccountCall, ActorChannel, Caller, SetupLinkSpace, SetupLinkSpaceOffer, Tenant,
     givable_setup_link_spaces, open_space_ids, tenants_by_id,
 };
 use lorebay_database::begin_read;
@@ -37,10 +39,12 @@ pub struct SetupLinkView {
     /// Who gave it, or none for the server.
     #[builder(default = None)]
     pub issued_by: Option<Uuid>,
-    /// The spaces an acceptance would add now, in the link's order.
+    /// The spaces an acceptance would add now, in the link's order, leaving out default Open
+    /// spaces the host keeps from the reader (which accepting may still add).
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
-    /// The Open spaces the person may choose to join, on a read by the link's code.
+    /// Open choices on a read by code. For signed-in callers the joining role includes any
+    /// default-offer ceiling and the person's role cap.
     #[builder(default = Vec::new())]
     pub open_spaces: Vec<SetupLinkSpace>,
     #[builder(default = false)]
@@ -94,47 +98,88 @@ pub(crate) async fn read_by_code(
         return Err(SetupLinkError::NotOffered { org: tenant.name });
     }
 
-    let hash = state
-        .identity
-        .hash_key
-        .keyed_hash(CODE_LABEL, code.expose());
-    let original = SetupLinkRepository::builder()
-        .connection(&transaction)
-        .build()
-        .by_code_hash(&hash)
-        .await?;
-    let confirmed = original.is_none();
-    let (link, acceptance) = if let Some(link) = original {
-        if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
-            return Err(SetupLinkError::Ended);
-        }
-        // A link that names an account adds no person, so it offers no acceptance.
-        let acceptance = match account.filter(|_| link.account_id.is_none()) {
-            Some(id) => Some(original_acceptance(&transaction, state, &link, id).await?),
-            None => None,
-        };
-        (link, acceptance)
-    } else {
-        let account = account.ok_or(SetupLinkError::NotFound)?;
-        (
-            live_confirm_link(&transaction, state, account, code).await?,
-            Some(SetupLinkAcceptanceMode::WithCode),
-        )
-    };
+    let (link, acceptance, confirmed) =
+        resolve_link_by_code(&transaction, state, code, account).await?;
     let tenant = live_tenant(&transaction, &link.tenant_id.to_string()).await?;
-    // The link's own code names no space; only a confirm link proves the account may see them.
-    let spaces = if confirmed {
-        offered_now(state, &transaction, &link, &offers(&link)?, account).await?
+    let link_offers = if account.is_some() {
+        offers(&link)?
     } else {
         Vec::new()
     };
-    let open_spaces = open_now(state, &transaction, &link, account).await?;
+    let (spaces, open_spaces) = read_link_spaces(
+        state,
+        &transaction,
+        &link,
+        (link_offers, account),
+        if confirmed {
+            LinkSpaceRead::OffersAndChoices
+        } else {
+            LinkSpaceRead::ChoicesOnly
+        },
+    )
+    .await?;
     let named = named_account(&transaction, link.account_id).await?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
     let mut view = view(link, tenant)?;
     (view.spaces, view.open_spaces) = (spaces, open_spaces);
     view.account = named;
     Ok((view, acceptance))
+}
+
+/// Returns the unused, unexpired IDs among `ids` in this live tenant.
+pub async fn live_setup_link_ids_in(
+    tx: &DatabaseTransaction,
+    state: &AuthState,
+    tenant: Uuid,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, SetupLinkError> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(SetupLinkRepository { connection: tx }
+        .live_ids(
+            tenant,
+            ids,
+            DateTime::<Utc>::from(state.clock.now()).fixed_offset(),
+        )
+        .await?
+        .into_iter()
+        .collect())
+}
+
+async fn resolve_link_by_code(
+    transaction: &DatabaseTransaction,
+    state: &AuthState,
+    code: &Secret<String>,
+    account: Option<Uuid>,
+) -> Result<(setup_link::Model, Option<SetupLinkAcceptanceMode>, bool), SetupLinkError> {
+    let hash = state
+        .identity
+        .hash_key
+        .keyed_hash(CODE_LABEL, code.expose());
+    let original = SetupLinkRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_code_hash(&hash)
+        .await?;
+    if let Some(link) = original {
+        if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
+            return Err(SetupLinkError::Ended);
+        }
+        // A link that names an account adds no person, so it offers no acceptance.
+        let acceptance = match account.filter(|_| link.account_id.is_none()) {
+            Some(id) => Some(original_acceptance(transaction, state, &link, id).await?),
+            None => None,
+        };
+        Ok((link, acceptance, false))
+    } else {
+        let account = account.ok_or(SetupLinkError::NotFound)?;
+        let link = live_confirm_link(transaction, state, account, code).await?;
+        Ok((link, Some(SetupLinkAcceptanceMode::WithCode), true))
+    }
 }
 
 async fn named_account(
@@ -246,7 +291,15 @@ pub async fn read_setup_link_in(
     let spaces = if ended {
         Vec::new()
     } else {
-        offered_now(state, transaction, &link, &offers(&link)?, account).await?
+        let (spaces, _) = read_link_spaces(
+            state,
+            transaction,
+            &link,
+            (offers(&link)?, account),
+            LinkSpaceRead::OffersOnly,
+        )
+        .await?;
+        spaces
     };
     let mut view = view(link, org)?;
     view.spaces = spaces;
@@ -293,55 +346,114 @@ async fn live_confirm_link(
     Ok(link)
 }
 
-/// The offered spaces as an acceptance by `account` would add them now.
-async fn offered_now(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    link: &setup_link::Model,
-    offers: &[SetupLinkSpaceOffer],
-    account: Option<Uuid>,
-) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
-    if offers.is_empty() {
-        return Ok(Vec::new());
-    }
-    let joiner = match account {
-        Some(account) => {
-            let linked = AccountPersonRepository {
-                connection: transaction,
-            }
-            .by_account_and_tenant(account, link.tenant_id)
-            .await?;
-            let person = linked.map_or_else(primary_key, |row| row.person_id);
-            let tenant = link.tenant_id.to_string();
-            Some(joining_caller(person, tenant, ActorChannel::Web))
-        }
-        None => None,
-    };
-    givable_setup_link_spaces(
-        &state.library,
-        transaction,
-        link.tenant_id,
-        offers,
-        joiner.as_ref(),
-    )
-    .await
-    .map_err(space_error)
+#[derive(Clone, Copy)]
+enum LinkSpaceRead {
+    ChoicesOnly,
+    OffersAndChoices,
+    OffersOnly,
 }
 
-/// The Open spaces an acceptance may add now. A link that names an account adds no person.
-async fn open_now(
+async fn read_link_spaces(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     link: &setup_link::Model,
-    account: Option<Uuid>,
-) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
-    if link.account_id.is_some() {
-        return Ok(Vec::new());
+    (link_offers, account): (Vec<SetupLinkSpaceOffer>, Option<Uuid>),
+    mode: LinkSpaceRead,
+) -> Result<(Vec<SetupLinkSpace>, Vec<SetupLinkSpace>), SetupLinkError> {
+    let needs_choices = !matches!(mode, LinkSpaceRead::OffersOnly) && link.account_id.is_none();
+    let needs_open = needs_choices || link_offers.iter().any(|offer| offer.given_by.is_none());
+    let (joiner, sees_open) = if link_offers.is_empty() && !needs_choices {
+        (None, true)
+    } else {
+        joiner_visibility(state, transaction, link, (account, needs_open)).await?
+    };
+    let mut choice_offers = if needs_choices && sees_open {
+        open_offers(
+            open_space_ids(transaction, link.tenant_id)
+                .await
+                .map_err(anyhow::Error::from)?,
+        )
+    } else {
+        Vec::new()
+    };
+    if account.is_some() {
+        let ceilings: HashMap<_, _> = link_offers
+            .iter()
+            .filter(|offer| offer.given_by.is_none())
+            .filter_map(|offer| Some((offer.space_id, offer.ceiling?)))
+            .collect();
+        for choice in &mut choice_offers {
+            choice.ceiling = ceilings.get(&choice.space_id).copied();
+        }
     }
-    let ids = open_space_ids(transaction, link.tenant_id)
+    // Only the confirmation code authorizes disclosure of the link's own offers.
+    let offered: Vec<_> = link_offers
+        .into_iter()
+        .filter(|offer| {
+            !matches!(mode, LinkSpaceRead::ChoicesOnly) && (sees_open || offer.given_by.is_some())
+        })
+        .collect();
+    let ctx = (state, transaction, link.tenant_id, joiner.as_ref());
+    Ok((
+        project_offers(ctx, &offered).await?,
+        project_offers(ctx, &choice_offers).await?,
+    ))
+}
+
+async fn project_offers(
+    (state, transaction, tenant_id, joiner): (
+        &AuthState,
+        &DatabaseTransaction,
+        Uuid,
+        Option<&Caller>,
+    ),
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
+    givable_setup_link_spaces(&state.library, transaction, tenant_id, offers, joiner)
         .await
-        .map_err(anyhow::Error::from)?;
-    offered_now(state, transaction, link, &open_offers(ids), account).await
+        .map_err(space_error)
+}
+
+async fn joiner_visibility(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    link: &setup_link::Model,
+    (account, needs_open): (Option<Uuid>, bool),
+) -> Result<(Option<Caller>, bool), SetupLinkError> {
+    let Some(account_id) = account else {
+        return Ok((None, true));
+    };
+    let repo = AccountPersonRepository {
+        connection: transaction,
+    };
+    let linked = repo
+        .by_account_and_tenant(account_id, link.tenant_id)
+        .await?;
+    let person = linked
+        .as_ref()
+        .map_or_else(primary_key, |row| row.person_id);
+    let joiner = joining_caller(person, link.tenant_id.to_string(), ActorChannel::Web);
+    let sees_open = if needs_open {
+        let mut policy_caller = joiner.clone();
+        policy_caller.account_id = Some(account_id.to_string());
+        if linked.is_some() {
+            policy_caller.org_role = repo
+                .active_roles(link.tenant_id, Some(person), None)
+                .await?
+                .into_iter()
+                .next()
+                .and_then(|row| row.role)
+                .as_deref()
+                .and_then(OrgRole::parse);
+        }
+        state
+            .library
+            .sees_open_spaces(transaction, &policy_caller)
+            .await?
+    } else {
+        true
+    };
+    Ok((Some(joiner), sees_open))
 }
 
 fn view(link: setup_link::Model, org: Tenant) -> Result<SetupLinkView, SetupLinkError> {

@@ -5,11 +5,11 @@ use std::str::FromStr;
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 use lorebay_core::{
-    CallerError, FeedError, FeedFilters, FeedPage, FeedPosition, SeenMutes, SeenRead,
-    SpaceAccessError, list_feed,
+    FeedError, FeedFilters, FeedPage, FeedPosition, SeenMutes, SeenRead, SpaceAccessError,
+    list_feed,
 };
 use lorebay_http::{CALLER_BROWSER_ONLY, malformed};
-use lorebay_messages::message;
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -49,7 +49,7 @@ impl<'de> Deserialize<'de> for CatchUpQuery {
 }
 
 impl CatchUpQuery {
-    fn feed(mut self) -> Result<(FeedFilters, FeedPosition), ApiProblem> {
+    fn feed(mut self, filter_ids: usize) -> Result<(FeedFilters, FeedPosition), ApiProblem> {
         if self
             .fields
             .iter()
@@ -70,11 +70,16 @@ impl CatchUpQuery {
             let cards = self.fields.remove("cards").unwrap_or_default();
             let mut ids = BTreeSet::new();
             for (index, card) in cards.iter().flat_map(|cards| cards.split(',')).enumerate() {
-                if index == 100 {
+                if index == filter_ids {
                     return Err(ApiProblem::invalid(
                         "cards",
                         "invalid",
-                        message!(messages, "web-api-validation-failed-feed-cards"),
+                        message!(
+                            messages,
+                            "web-api-validation-failed-feed-cards",
+                            max =
+                                MessageValue::Count(i64::try_from(filter_ids).unwrap_or(i64::MAX))
+                        ),
                     ));
                 }
                 ids.insert(card.parse().map_err(|_| malformed())?);
@@ -206,14 +211,14 @@ fn invalid(field: &str) -> ApiProblem {
         ("before_card" = Option<String>, Query, description = "Card ID to break a tie at before"),
         ("cards" = Option<Vec<String>>, Query, style = Form, explode),
         ("include_muted" = Option<bool>, Query),
-        ("limit" = Option<usize>, Query, description = "Cards per part, 1 to 100. Defaults to 25."),
+        ("limit" = Option<usize>, Query, description = "Cards per part: 25 unless the server sets another, and at most 100 unless it sets more."),
         ("cursor" = Option<String>, Query),
     ),
     responses(
         (status = 200, body = FeedPage),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -227,7 +232,7 @@ pub(crate) async fn list<S: WebApiState>(
     ApiPath(namespace): ApiPath<String>,
     ApiQuery(query): ApiQuery<CatchUpQuery>,
 ) -> Result<Json<FeedPage>, ApiProblem> {
-    let (filters, position) = query.feed()?;
+    let (filters, position) = query.feed(state.library().settings().core.filter_ids)?;
     list_feed(state.library(), &caller, &namespace, filters, position)
         .await
         .map(Json)
@@ -239,11 +244,6 @@ pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
         FeedError::BrowserOnly(_) => ApiProblem::new(CALLER_BROWSER_ONLY, error.message()),
         FeedError::Timeout => lorebay_http::server_timeout().into(),
         FeedError::SeenStateUnsupported => lorebay_http::feature_unsupported("seen_state").into(),
-        FeedError::PersonOnly(_) => {
-            let mut problem = CallerError::PersonRequired.problem();
-            problem.detail = error.message();
-            problem.into()
-        }
         FeedError::NotFound | FeedError::Space(SpaceAccessError::NotFound) => {
             ApiProblem::not_found()
         }

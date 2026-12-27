@@ -4,9 +4,10 @@ use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalConfirm, GoalError,
     GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
     NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget,
-    TargetKind, Write, WriteOperation, confirm_goal, get_goal_by_id, join_goal, list_goals,
-    list_namespace_goals, not_yet_goal, pursue_goal, read_finding, read_plan_revision,
-    read_pursuit, read_round, release_goal,
+    TargetKind, Write, WriteOperation, confirm_goal, get_goal_bearings, get_goal_by_id,
+    get_goal_dead_ends, get_goal_done_condition, join_goal, list_goals, list_namespace_goals,
+    not_yet_goal, pursue_goal, read_finding, read_plan_revision, read_pursuit, read_round,
+    release_goal,
 };
 use lorebay_http::WriteResult;
 use serde::Deserialize;
@@ -64,6 +65,74 @@ pub(super) async fn pursue(
     let pursued = match written {
         Written::First(pursued) => pursued,
         Written::Repeated(_) => read_pursuit(state, caller, &goal_id).await?,
+    };
+    value(WriteResult::done(pursued))
+}
+
+pub(super) async fn bearings(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let target = PursuitTarget {
+        path_space: None,
+        goal_id: &goal_id,
+    };
+    value(get_goal_bearings(state, caller, target).await?)
+}
+
+pub(super) async fn done_condition(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let target = PursuitTarget {
+        path_space: None,
+        goal_id: &goal_id,
+    };
+    value(get_goal_done_condition(state, caller, target).await?)
+}
+
+pub(super) async fn dead_ends(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let target = PursuitTarget {
+        path_space: None,
+        goal_id: &goal_id,
+    };
+    value(get_goal_dead_ends(state, caller, target, args.optional_i64("part")).await?)
+}
+
+pub(super) async fn bind(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_mode = args.string("goal_mode")?;
+    let goal_id = args.id("goal_id")?;
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::BindGoal, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let (pursued, pursuit_id) =
+            lorebay_core::bind_goal(write, caller, goal, &goal_mode).await?;
+        let outcome = recorded(pursuit_id);
+        Ok::<_, ToolError>((pursued, outcome))
+    })
+    .await?;
+    let pursued = match written {
+        Written::First(pursued) => pursued,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_bound_goal(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
     };
     value(WriteResult::done(pursued))
 }
@@ -325,6 +394,7 @@ pub(super) async fn not_yet(
     args: &Arguments,
 ) -> Result<Value, ToolError> {
     let input = GoalNotYetAnswer {
+        from_step_up_page: false,
         request: args.optional_string("request"),
         reason: args.string("reason")?,
         quote: args.optional_string("quote"),
@@ -384,8 +454,11 @@ async fn write_goal(
     .await;
     let written = match written {
         Ok(written) => written,
-        Err(GoalWriteExit::Transport(error)) => return Err(error),
-        Err(GoalWriteExit::Goal(error)) => {
+        Err(error) => {
+            let error = match error {
+                GoalWriteExit::Goal(error) => error,
+                GoalWriteExit::Transport(error) => return Err(error),
+            };
             if let GoalError::StepUpRelay {
                 request_id,
                 tool_name,
@@ -479,7 +552,6 @@ impl From<GoalError> for GoalWriteExit {
         Self::Goal(error)
     }
 }
-
 impl From<lorebay_http::IdempotencyError> for GoalWriteExit {
     fn from(error: lorebay_http::IdempotencyError) -> Self {
         Self::Transport(error.into())

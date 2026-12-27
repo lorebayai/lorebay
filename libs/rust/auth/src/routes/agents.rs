@@ -20,7 +20,7 @@ use lorebay_core::{
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
     ApiQuery, ApiTime, HttpLimits, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
-    malformed, payload_too_large, server_internal,
+    malformed, payload_too_large, present, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_messages::{Message, message};
@@ -36,6 +36,7 @@ use uuid::Uuid;
 use crate::AuthState;
 use crate::caller::bearer;
 use crate::domain::access::AgentCaller;
+use crate::domain::agent_session_start::list_agent_arrivals_with_told;
 use crate::domain::agents::{
     self, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
     AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus,
@@ -83,7 +84,9 @@ pub(crate) struct ControlRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct JoinRequest {
     name: Option<String>,
-    code: String,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
+    code: Option<String>,
     rename_of: Option<String>,
     #[serde(default)]
     new_agent: bool,
@@ -201,6 +204,8 @@ pub(crate) struct JoinResponse {
     join: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<NamedAgentResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<SessionNamespaceResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -418,6 +423,10 @@ pub struct NamedStartResponse {
     personal_context: Option<PersonalContextDeliveryResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
+    /// The arrivals behind the returned and declined results named, for `list_arrivals`'s `told`.
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sent_back_arrivals: Vec<String>,
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     news: Option<SpaceNews>,
@@ -527,6 +536,10 @@ pub(crate) struct SessionStartTaskResponse {
     holder: Option<String>,
     #[schema(required = true)]
     state_reason: Option<String>,
+    #[schema(required = true)]
+    state_reason_code: Option<String>,
+    #[schema(required = true)]
+    state_reason_values: Option<serde_json::Value>,
     #[schema(required = true)]
     planner: Option<String>,
     #[schema(required = true)]
@@ -1344,6 +1357,9 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::NotFound => return not_found_problem().into(),
         NamedAgentError::NotNamed(_) => ("agent.not_named", 422, 2),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),
+        NamedAgentError::Required { field, detail } => {
+            return field_problem(*field, "required", detail.clone()).into();
+        }
         NamedAgentError::SignInHasAgent(_) => ("agent.sign_in_has_agent", 409, 1),
         NamedAgentError::SponsorRequired => {
             return lorebay_core::CallerError::PersonRequired.into();
@@ -1404,12 +1420,7 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
             field_problem(error.field(), error.field_code(), error.message()).into()
         }
         SpaceError::InvalidCursor => cursor_problem(),
-        SpaceError::InvalidPageSize(_) => field_problem(
-            "limit",
-            "out_of_range",
-            message!(lorebay_http, "validation-failed-limit"),
-        )
-        .into(),
+        SpaceError::InvalidPageSize(error) => lorebay_http::invalid_limit(error.largest).into(),
         SpaceError::FeatureUnsupported => {
             lorebay_http::feature_unsupported("personal_spaces").into()
         }
@@ -1539,6 +1550,9 @@ pub(crate) struct ArrivalsQuery {
     seen: Option<String>,
     /// `true` to hear others' work in the session's space.
     news: Option<bool>,
+    /// Comma-separated arrival IDs, at most 100, from `sent_back_arrivals` of a session start that
+    /// reached the session.
+    told: Option<String>,
 }
 
 #[utoipa::path(
@@ -1566,14 +1580,16 @@ pub(crate) async fn agent_arrivals(
 ) -> Result<Json<ArrivalsList>, AuthProblem> {
     read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
     let caller = caller.library_caller();
-    let (agent, session) = (path.agent.as_str(), query.session_id.as_deref());
-    let seen = query.seen.as_deref();
-    let arrivals = if query.news.unwrap_or(false) {
-        crate::list_agent_arrivals_with_news(&state, &caller, agent, session, seen).await
-    } else {
-        crate::list_agent_arrivals(&state, &caller, agent, session, seen).await
-    };
-    Ok(Json(arrivals.map_err(named_problem)?))
+    let arrivals = list_agent_arrivals_with_told(
+        &state,
+        &caller,
+        (path.agent.as_str(), query.session_id.as_deref()),
+        (query.seen.as_deref(), query.news.unwrap_or(false)),
+        query.told.as_deref(),
+    )
+    .await
+    .map_err(named_problem)?;
+    Ok(Json(arrivals))
 }
 
 #[utoipa::path(

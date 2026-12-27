@@ -102,6 +102,14 @@
   gap: var(--space-xs);
 }
 
+.words > small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .title {
   min-inline-size: 0;
   overflow-x: auto;

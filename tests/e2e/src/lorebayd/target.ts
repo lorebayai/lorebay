@@ -7,7 +7,9 @@ import {
   addresses,
   builds,
   journeyTimers,
+  localeFixture,
   requireFreePort,
+  serverAdmin,
   startServerUntilClose,
   type Server,
 } from "./server";
@@ -30,6 +32,7 @@ export interface Pool {
 
 /** The variable naming the empty Postgres database an org of its own runs on, beside the run's own. */
 const ownDatabaseVariable = "LOREBAY_E2E_OWN_DATABASE_URL";
+const dbAccountsDatabaseVariable = "LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL";
 
 function runFolder(): string {
   const folder = process.env[folderVariable];
@@ -124,30 +127,36 @@ async function claimServer(
 async function ownDatabaseUrl(
   folder: string,
   serverFolder: string,
+  databaseAccounts = false,
 ): Promise<string> {
   if (!process.env.DATABASE_URL?.startsWith("postgres")) {
     return `sqlite:${join(serverFolder, "lorebay.sqlite3")}`;
   }
-  const url = process.env[ownDatabaseVariable];
+  const variable = databaseAccounts
+    ? dbAccountsDatabaseVariable
+    : ownDatabaseVariable;
+  const marker = databaseAccounts ? "postgres-db-accounts" : "postgres-own";
+  const url = process.env[variable];
   if (!url) {
     throw new Error(
-      `Set ${ownDatabaseVariable} to an empty database on DATABASE_URL's server`,
+      `Set ${variable} to an empty database on DATABASE_URL's server`,
     );
   }
   try {
-    await mkdir(join(folder, "servers", "postgres-own"));
+    await mkdir(join(folder, "servers", marker));
   } catch (error) {
     if (taken(error)) {
-      throw new Error(
-        `${ownDatabaseVariable} holds one org of its own per run`,
-      );
+      throw new Error(`${variable} holds one org of its own per run`);
     }
     throw error;
   }
   return url;
 }
 
-async function orgOfItsOwn(count: number): Promise<Org> {
+async function orgOfItsOwn(
+  count: number,
+  databaseAccounts = false,
+): Promise<Org> {
   const folder = runFolder();
   const pool = await readPool(folder);
   if (count > pool.usernames.length) {
@@ -164,12 +173,51 @@ async function orgOfItsOwn(count: number): Promise<Org> {
       folder: serverFolder,
       at,
       org: own,
-      users: join(folder, "users.json"),
-      databaseUrl: await ownDatabaseUrl(folder, serverFolder),
+      ...(databaseAccounts ? {} : { users: join(folder, "users.json") }),
+      databaseUrl: await ownDatabaseUrl(folder, serverFolder, databaseAccounts),
     },
     ownShutdown.signal,
   );
   ownServers.set(server.web, server);
+  if (databaseAccounts) {
+    const code = server.setupLinkCode;
+    if (!code) {
+      throw new Error("Database-accounts server printed no setup link code");
+    }
+    const now = Date.now();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[0] = Math.floor(now / 2 ** 40) & 0xff;
+    bytes[1] = Math.floor(now / 2 ** 32) & 0xff;
+    bytes[2] = Math.floor(now / 2 ** 24) & 0xff;
+    bytes[3] = Math.floor(now / 2 ** 16) & 0xff;
+    bytes[4] = Math.floor(now / 2 ** 8) & 0xff;
+    bytes[5] = now & 0xff;
+    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
+    bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
+    const idempotencyKey = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    const response = await fetch(`http://${at.internal}/v1/me/password`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+        "Lorebay-Device": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      },
+      body: JSON.stringify({ code, password: pool.password }),
+    });
+    if (!response.ok) {
+      throw new Error(
+        `Failed to set initial database account password: ${String(response.status)} ${await response.text()}`,
+      );
+    }
+    return {
+      ...own,
+      web: server.web,
+      people: [{ username: serverAdmin, password: pool.password }],
+    };
+  }
   return {
     ...own,
     web: server.web,
@@ -210,10 +258,12 @@ export const lorebayd: Target = {
     "sign_in_methods.device_code",
     "account.password",
   ],
-  facts: { timers: journeyTimers },
+  facts: { timers: journeyTimers, offersLanguageChoice: localeFixture },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
-    if (options?.own) {
-      return ownOperation(() => orgOfItsOwn(people));
+    if (options?.own || options?.databaseAccounts) {
+      return ownOperation(() =>
+        orgOfItsOwn(people, options.databaseAccounts === true),
+      );
     }
     return { ...org, people: await freshPeople(people) };
   },

@@ -124,10 +124,7 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
                 || released.contains(Surface("search_by_name")));
     }
     if path == "/v1/me/appearance" {
-        return released.contains(Surface("web_api"))
-            && (released.contains(Surface("appearance"))
-                || released.contains(Surface("single_key_shortcuts"))
-                || released.contains(Surface("profile")));
+        return released.contains(Surface("web_api"));
     }
     if path == "/v1/me/notification-settings" && method == "patch" {
         return released.contains(Surface("web_api"))
@@ -395,8 +392,15 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
         "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
-        "/v1/me/account" => &["sign_in", "sign_up"],
+        "/v1/me/account" => {
+            if method == "delete" {
+                &["account_deletion"]
+            } else {
+                &["sign_in", "sign_up"]
+            }
+        }
         "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
+        "/v1/me/recovery-links" => &["recovery"],
         "/v1/me/password" => &["sign_in", "recovery", "sign_in_security"],
         "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
         "/v1/me/sessions" | "/v1/me/sessions/{session}" => session_surfaces(path, method),

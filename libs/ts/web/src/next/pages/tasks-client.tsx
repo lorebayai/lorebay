@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
@@ -131,10 +132,18 @@ function taskFilters(
   rows: readonly TaskSummary[],
   person: FilterField,
   query: TasksQuery,
+  readerId?: string,
 ): FilterField[] {
-  const agents = new Map<string, string>();
-  for (const { agent_id, agent_name } of rows) {
-    if (agent_id && agent_name) agents.set(agent_id, agent_name);
+  const agents = new Map<
+    string,
+    { name: string; sponsor?: { id: string; name: string } }
+  >();
+  for (const {
+    agent_id: id,
+    agent_name: name,
+    agent_sponsor: sponsor,
+  } of rows) {
+    if (id && name) agents.set(id, { name, sponsor });
   }
   return [
     {
@@ -142,7 +151,10 @@ function taskFilters(
       label: taskFilterLabel(t, "agent"),
       single: true,
       options: withChosen(
-        Array.from(agents, ([value, label]) => ({ value, label })),
+        Array.from(agents, ([value, { name, sponsor }]) => ({
+          value,
+          label: agentName(t, name, sponsor, readerId),
+        })),
         query.agent,
       ),
     },
@@ -330,13 +342,15 @@ export function TasksClient({
   const fresh = new Set(unopened.map(({ task_id }) => task_id));
   const tasks = [
     ...unopened.map((summary) => ({
-      ...taskRow(locale, summary, scene.spaceId, now),
+      ...taskRow(locale, summary, scene.spaceId, now, t, readerId),
       unopened: true,
       pastDone: summary.group === null,
     })),
     ...rows
       .filter(({ task_id }) => !fresh.has(task_id))
-      .map((summary) => taskRow(locale, summary, scene.spaceId, now)),
+      .map((summary) =>
+        taskRow(locale, summary, scene.spaceId, now, t, readerId),
+      ),
   ];
   const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
   const inbox = inboxBase
@@ -411,7 +425,7 @@ export function TasksClient({
           void onMore(group);
         },
       }}
-      filterFields={taskFilters(t, rows, personField, optimistic)}
+      filterFields={taskFilters(t, rows, personField, optimistic, readerId)}
       address={address}
       keptTask={keptRecord}
       onAddress={onAddress}

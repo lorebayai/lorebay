@@ -2,8 +2,10 @@ import { formats } from "@lorebay/ui/format";
 import { refuseClipboard } from "../../../sample/story-clipboard";
 import {
   registryAsOf as asOf,
+  registryBlockedDetails,
   registryDisconnectPreview,
   registryDisconnectRecords,
+  registryFailedAndBlocked,
   registryItems,
   registryLargeItems,
   registryStatusDetails,
@@ -15,7 +17,8 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { routePath } from "../../../routes";
-import { sharedFrame } from "../../../sample/frame";
+import { sampleNavigation, sharedFrame } from "../../../sample/frame";
+import { blockingAgentTask } from "../../../sample/agent-status";
 import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
 import { useSpaceStorySession } from "../../../sample/story-session";
@@ -38,6 +41,7 @@ type StoryProps = Pick<
   | "agentRegistryRowEnd"
   | "availability"
   | "initialSelection"
+  | "statusDetails"
 > & {
   phone?: boolean;
   items?: readonly RegistryAgentRecord[];
@@ -140,11 +144,7 @@ function RegistryStory({
           onFiltersChange={setFilters}
           disconnect={disconnect}
           bringInHref={routePath("my_agents")}
-          navigation={{
-            namespace: namespace.id,
-            released: frame.released,
-            onNavigate: frame.onNavigate,
-          }}
+          navigation={sampleNavigation(sharedFrame, frame.onNavigate)}
           onBack={() => {
             showSettings(true);
           }}
@@ -179,10 +179,10 @@ export const Registry: Story = {
       "Quill",
     );
     await expect(
-      canvas.getByRole("checkbox", { name: "Select Quill" }),
+      canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
     ).toBeVisible();
     await expect(
-      canvas.queryByRole("checkbox", { name: "Select Scout" }),
+      canvas.queryByRole("checkbox", { name: "Select \u2068Scout\u2069" }),
     ).toBeNull();
     await userEvent.clear(
       canvas.getByRole("searchbox", { name: "Search agents" }),
@@ -194,6 +194,30 @@ export const RegistryOnAPhone: Story = {
   name: "Agents registry on a phone",
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FailedAndBlocked: Story = {
+  name: "Failed and blocked agents",
+  args: {
+    items: registryFailedAndBlocked,
+    statusDetails: registryBlockedDetails,
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Failed", { exact: true })).toBeVisible();
+    await expect(
+      canvas.getByText("Blocked by a task", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("link", { name: blockingAgentTask.key }),
+    ).toHaveAttribute("href", blockingAgentTask.href);
+  },
+};
+
+export const FailedAndBlockedPhone: Story = {
+  ...FailedAndBlocked,
+  name: "Failed and blocked agents on a phone",
+  args: { ...FailedAndBlocked.args, phone: true },
+  globals: RegistryOnAPhone.globals,
 };
 
 export const RegistryNarrowedOnAPhone: Story = {
@@ -280,8 +304,12 @@ const openDisconnect: NonNullable<Story["play"]> = async ({
   canvasElement,
   userEvent,
 }) => {
-  await userEvent.click(canvas.getByRole("checkbox", { name: "Select Quill" }));
-  await userEvent.click(canvas.getByRole("checkbox", { name: "Select Lark" }));
+  await userEvent.click(
+    canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
+  );
+  await userEvent.click(
+    canvas.getByRole("checkbox", { name: "Select \u2068Lark\u2069" }),
+  );
   await userEvent.click(canvas.getByRole("button", { name: "Disconnect" }));
   const dialog = await within(canvasElement.ownerDocument.body).findByRole(
     "alertdialog",
@@ -325,7 +353,7 @@ export const StaleSelection: Story = {
   args: { refuse: true },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("checkbox", { name: "Select Quill" }),
+      canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
     );
     await userEvent.click(canvas.getByRole("button", { name: "Disconnect" }));
     const refused = await canvas.findByText(
@@ -335,7 +363,7 @@ export const StaleSelection: Story = {
       await expect(refused).toBeVisible();
     });
     await expect(
-      canvas.getByRole("checkbox", { name: "Select Quill" }),
+      canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
     ).toBeChecked();
   },
 };

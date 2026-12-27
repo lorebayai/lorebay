@@ -109,6 +109,8 @@ async function AppLayout({
     <FrameRoute
       frame={frame}
       reader={reader}
+      locale={locale}
+      direction={new Intl.Locale(locale).getTextInfo().direction ?? "ltr"}
       namespace={{ id, slug, kind, permissions }}
       namespaceBanner={
         fill && discovery
@@ -170,4 +172,4 @@ async function readAppFrame(
   return { frame, namespace, reader: viewer.userId, moved, deleted };
 }
 
-export default withAreas(["spaces"], AppLayout);
+export default withAreas(["web.spaces"], AppLayout);

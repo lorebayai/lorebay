@@ -16,6 +16,10 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
+import {
+  blockingAgentTask,
+  failedAgentTask,
+} from "../../../sample/agent-status";
 import { agentServer, joinTools } from "../../../sample/people";
 import { ConnectAiCard } from "../connect-ai/connect-ai";
 import { routePath } from "../../../routes";
@@ -61,7 +65,9 @@ const disconnectBelowRosterThreshold: StoryPlay = async ({
   await userEvent.click(
     page.getByRole("button", { name: "Disconnect Briar…" }),
   );
-  await userEvent.click(page.getByRole("button", { name: "Disconnect Briar" }));
+  await userEvent.click(
+    page.getByRole("button", { name: "Disconnect \u2068Briar\u2069" }),
+  );
 
   await waitFor(async () => {
     await expect(agentRows()).toHaveLength(5);
@@ -104,6 +110,29 @@ export const MyAgents: Story = {
     refusals: { briar: "This server allows 5 agents for each person." },
     agentRefusalEnd: { briar: <SlotPlaceholder name="agentRefusalEnd" /> },
   },
+};
+
+export const FailedAndBlocked: Story = {
+  ...story("failed-and-blocked"),
+  name: "Failed and blocked agents",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: failedAgentTask.title }),
+    ).toHaveAttribute("href", failedAgentTask.href);
+    await expect(canvas.getByText(failedAgentTask.reason)).toBeVisible();
+    await expect(
+      canvas.getByRole("link", { name: blockingAgentTask.key }),
+    ).toHaveAttribute("href", blockingAgentTask.href);
+    await expect(
+      canvas.getByRole("button", { name: "Copy a prompt to retry" }),
+    ).toBeVisible();
+  },
+};
+
+export const FailedAndBlockedPhone: Story = {
+  ...story("failed-and-blocked", true),
+  name: "Failed and blocked agents on a phone",
+  play: FailedAndBlocked.play,
 };
 export const ListAndWaitingOnPhone: Story = {
   ...story("default", true),

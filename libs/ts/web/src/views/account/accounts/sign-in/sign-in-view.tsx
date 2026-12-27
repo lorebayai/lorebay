@@ -133,6 +133,7 @@ export type SignInViewProps = {
   /** The browser's sign-in ended before arriving here. */
   ended?: boolean;
   providers: readonly AccountProvider[];
+  newAccountNotice?: ReactNode;
   methods: AccountMethods;
   /** The account store takes no username with a password. */
   emailOnly?: boolean;
@@ -187,6 +188,7 @@ export function SignInView({
   fresh,
   ended = false,
   providers,
+  newAccountNotice,
   methods,
   emailOnly,
   refused,
@@ -281,6 +283,7 @@ export function SignInView({
         ended || refusal?.kind === "ended",
       )}
       notice={refusalNotice ?? notice}
+      newAccountNotice={providers.length ? newAccountNotice : undefined}
       noticeBeforeProviders={
         !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")
       }

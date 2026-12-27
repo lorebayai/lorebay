@@ -309,10 +309,12 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
     let saved = server.credentials();
     let output = server.run(&["logout", "--json"]).await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"detail": "Signed out."}));
+    assert_eq!(body(&output), json!({"detail": logout_detail(&server)}));
     assert_signed_out(&server);
     assert_server_sign_in_ended(&server, &saved).await;
-    assert_success(&server.run(&["logout"]).await);
+    let absent = server.run(&["logout", "--json"]).await;
+    assert_success(&absent);
+    assert_eq!(body(&absent), json!({"detail": "Signed out."}));
     server.login().await;
     let output = server
         .cli(&["logout", "--json"])
@@ -338,6 +340,14 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
         String::from_utf8_lossy(&output.stderr).contains("sign-in was not ended on the server")
     );
     assert_signed_out(&server);
+}
+
+pub(super) fn logout_detail(server: &Server) -> String {
+    let host = server.url.trim_start_matches("http://");
+    format!(
+        "Signed out of {host}. CLI sign-in {} ended.",
+        expected_device_name()
+    )
 }
 
 #[tokio::test]
@@ -433,7 +443,12 @@ async fn logout_succeeds_when_server_sign_in_has_already_ended() {
             saved["access_token"].as_str(),
         )
         .await;
-    assert_success(&server.run(&["logout"]).await);
+    let output = server.run(&["logout"]).await;
+    assert_success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{}\n", logout_detail(&server))
+    );
     assert_signed_out(&server);
     server.login().await;
     assert_logout_unauthorized(&server).await;

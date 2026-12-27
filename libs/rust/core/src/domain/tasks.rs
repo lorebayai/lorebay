@@ -1,10 +1,6 @@
-use super::request_decide::{end_offers, live_database_now, replay_end_offers};
-use super::space_hold::HoldEpisodes;
-use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
-use std::time::{Duration, SystemTime};
-
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
+use std::time::{Duration, SystemTime};
 
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, Value, message};
@@ -21,7 +17,9 @@ use uuid::Uuid;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_agent, link_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
+use super::goals::{GoalQuery, list_goals};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::live::{can_read_live_task, readable_live_tasks};
@@ -30,18 +28,23 @@ use super::pagination::{
 };
 use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
+use super::request_decide::{end_offers, live_database_now, replay_end_offers};
+use super::request_reads::{conceals_request_details, waiting_notice};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token, short_link};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+    read_operation_allowed,
 };
 use super::space_files::FileVisibility;
+use super::space_hold::HoldEpisodes;
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{
-    TaskAccessError, TaskAction, TaskCheck, check_task, check_task_with_goal, display_error,
-    resolve_task,
+    GoalLocks, TaskAccessError, TaskAction, TaskCheck, TaskStateHint, check_file_task, check_task,
+    check_task_with_goal, display_error, resolve_task,
 };
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
+use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
 use super::task_links::{
     add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
     resolve_blockers,
@@ -63,6 +66,7 @@ use super::{
     TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
     TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
 };
+use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
     space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
@@ -78,8 +82,8 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters,
-    messages,
+    OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, TargetKind, TaskSettings,
+    TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -208,6 +212,8 @@ pub struct NamespaceTaskSummary {
 pub struct CreatedTask {
     pub parent: Option<ParentTask>,
     pub goal: Option<TaskGoal>,
+    #[serde(skip)]
+    pub space_id: Uuid,
     pub task_title: String,
     pub key: String,
     pub task_id: Secret<String>,
@@ -364,14 +370,17 @@ pub struct Task {
     #[builder(default = None)]
     pub review_revision: Option<i64>,
     #[builder(default = None)]
-    pub review_request: Option<TaskWaitingRequest>,
+    pub review_request: Option<RequestRead<TaskWaitingRequest>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub waiting_request: Option<TaskWaitingRequest>,
+    pub waiting_request: Option<RequestRead<TaskWaitingRequest>>,
     #[builder(default = Vec::new())]
     pub verdicts: Vec<TaskVerdict>,
     #[builder(default = None)]
     pub used_by: Option<AgentIdentity>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub used_by_mark: Option<Box<AgentMark>>,
     #[builder(default = None)]
     pub return_reason: Option<String>,
     #[builder(default = None)]
@@ -381,6 +390,8 @@ pub struct Task {
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
+    pub state_reason_code: Option<String>,
+    pub state_reason_values: Option<serde_json::Value>,
     pub state_changed_by: Option<String>,
     pub state_changed_agent_id: Option<String>,
     pub state_changed_at: i64,
@@ -400,6 +411,35 @@ pub struct Task {
     pub checkpoint_count: u64,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TaskGoalChange {
+    Under(String),
+    Unfiled,
+}
+
+impl TaskGoalChange {
+    pub fn parse(value: &str) -> Self {
+        if value == "unfiled" {
+            Self::Unfiled
+        } else {
+            Self::Under(value.to_owned())
+        }
+    }
+
+    pub fn reference(&self) -> Option<&str> {
+        match self {
+            Self::Under(reference) => Some(reference.as_str()),
+            Self::Unfiled => None,
+        }
+    }
+}
+
+impl From<String> for TaskGoalChange {
+    fn from(value: String) -> Self {
+        Self::parse(&value)
+    }
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskChanges {
@@ -409,6 +449,8 @@ pub struct TaskChanges {
     pub state: Option<TaskState>,
     #[builder(default = None)]
     pub result: Option<TaskResultInput>,
+    #[builder(default = None)]
+    pub goal: Option<TaskGoalChange>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -423,8 +465,8 @@ pub struct TaskOffer {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
-    pub waiting_requests: Vec<TaskWaitingRequest>,
-    pub offer: Option<TaskOffer>,
+    pub waiting_requests: Vec<RequestRead<TaskWaitingRequest>>,
+    pub offer: Option<RequestRead<TaskOffer>>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
@@ -501,7 +543,11 @@ impl TaskChangeError {
 
 impl TaskChanges {
     pub fn validate(&self) -> Result<(), TaskError> {
-        if self.title.is_none() && self.state.is_none() && self.result.is_none() {
+        if self.title.is_none()
+            && self.state.is_none()
+            && self.result.is_none()
+            && self.goal.is_none()
+        {
             return Err(TaskChangeError.into());
         }
         if matches!(
@@ -526,6 +572,7 @@ impl CreatedTask {
         Self {
             parent,
             goal,
+            space_id: task.space_id,
             removed: Vec::new(),
             claim: task.claim_lapses_at.map(|at| super::TaskClaim {
                 lapses_at: wire_time(at),
@@ -554,9 +601,10 @@ impl Task {
             lapses_at: wire_time(at),
             lapsed: task.claim_lapsed_at.is_some(),
         });
-        let failure = stored_failure(&task);
+        let failure = stored_failure(&task, &settings.catalogs);
         let cancel_reason = stored_cancellation(&task, cancel_of)?;
-        let state_reason = visible_state_reason(task.state_reason, cancel_reason.as_ref());
+        let (state_reason, state_reason_code, state_reason_values) =
+            visible_state_reason(&task, &settings.catalogs, cancel_reason.as_ref());
         let attempt = if task.state == "done" {
             task.result_version
         } else {
@@ -590,6 +638,8 @@ impl Task {
             .planner_agent_name(None)
             .state_changed_agent_name(None)
             .state_reason(state_reason)
+            .state_reason_code(state_reason_code)
+            .state_reason_values(state_reason_values)
             .state_changed_by(task.state_changed_by.map(|id| id.to_string()))
             .state_changed_agent_id(task.state_changed_agent_id.map(|id| id.to_string()))
             .state_changed_at(wire_time(task.state_changed_at))
@@ -611,15 +661,20 @@ impl Task {
 }
 
 fn visible_state_reason(
-    stored: Option<String>,
+    task: &task::Model,
+    catalogs: &lorebay_messages::Catalogs,
     cancel_reason: Option<&TaskCancellation>,
-) -> Option<String> {
-    match cancel_reason {
+) -> (Option<String>, Option<String>, Option<serde_json::Value>) {
+    let (words, values) = match cancel_reason {
         Some(reason) if reason.code == TaskCancelCode::Duplicate && reason.of.is_none() => {
-            Some("duplicate".to_owned())
+            (Some("duplicate".to_owned()), Some(serde_json::json!({})))
         }
-        _ => stored,
-    }
+        _ => (
+            StoredReason::task(task).map(|reason| reason.message(catalogs).english()),
+            task.state_reason_values.clone(),
+        ),
+    };
+    (words, task.state_reason_code.clone(), values)
 }
 
 /// The state reason a read would show this caller, which hides a duplicate of a task they can't read.
@@ -631,10 +686,7 @@ pub(super) async fn readable_state_reason(
     let parents = parents_for((state, Some(caller)), handle, from_ref(task)).await?;
     let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
     let cancel_reason = stored_cancellation(task, cancel_of)?;
-    Ok(visible_state_reason(
-        task.state_reason.clone(),
-        cancel_reason.as_ref(),
-    ))
+    Ok(visible_state_reason(task, handle.catalogs(), cancel_reason.as_ref()).0)
 }
 
 fn stored_checkpoint(
@@ -647,9 +699,16 @@ fn stored_checkpoint(
     })
 }
 
-fn stored_failure(task: &task::Model) -> Option<TaskFailure> {
+fn stored_failure(
+    task: &task::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<TaskFailure> {
     (task.state == "failed").then(|| TaskFailure {
-        reason: task.state_reason.clone().unwrap_or_default(),
+        reason: StoredReason::task(task)
+            .map(|reason| reason.message(catalogs).english())
+            .unwrap_or_default(),
+        reason_code: task.state_reason_code.clone(),
+        reason_values: task.state_reason_values.clone(),
         source: if task.state_changed_agent_id.is_some() {
             TaskFailureSource::Agent
         } else {
@@ -852,15 +911,17 @@ pub struct TaskSummary {
     #[builder(default = None)]
     pub review_revision: Option<i64>,
     #[builder(default = None)]
-    pub review_request: Option<TaskWaitingRequest>,
+    pub review_request: Option<RequestRead<TaskWaitingRequest>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub waiting_request: Option<TaskWaitingRequest>,
+    pub waiting_request: Option<RequestRead<TaskWaitingRequest>>,
     pub person: String,
     pub person_id: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
+    pub state_reason_code: Option<String>,
+    pub state_reason_values: Option<serde_json::Value>,
     pub state_changed_at: i64,
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
@@ -902,6 +963,8 @@ impl From<Task> for TaskSummary {
             holder_id: task.holder_id,
             holder: task.holder,
             state_reason: task.state_reason,
+            state_reason_code: task.state_reason_code,
+            state_reason_values: task.state_reason_values,
             state_changed_at: task.state_changed_at,
             planner: task.planner,
             planner_agent_id: task.planner_agent_id.map(|id| id.to_string()),
@@ -942,6 +1005,8 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
         row.serialize_entry("state_reason", &task.state_reason)?;
+        row.serialize_entry("state_reason_code", &task.state_reason_code)?;
+        row.serialize_entry("state_reason_values", &task.state_reason_values)?;
         row.serialize_entry("planner", &task.planner)?;
         row.serialize_entry("planner_agent_id", &task.planner_agent_id)?;
         row.serialize_entry("last_activity_at", &task.last_activity_at)?;
@@ -1027,7 +1092,7 @@ pub async fn plan_task(
     }
     if let Some(goal) = goal.as_ref() {
         let at = (write.transaction(), write.state().settings());
-        check_active_goal(at, &caller.tenant_id, goal, true).await?;
+        check_active_goal(at, &caller.tenant_id, goal, GoalUse::Plan).await?;
     }
     let content = PlannedContent {
         title: task.title,
@@ -1163,45 +1228,202 @@ pub async fn change_task(
     write
         .begin_operation(caller, WriteOperation::ChangeTask, target.into())
         .await??;
-    let mut task = check_task(write.access(), caller, target.check(TaskAction::Change)).await?;
-    super::task_leases::renew(write, caller, &mut task).await?;
-    let handle = write.handle();
-    let has_result = changes.result.is_some();
-    let (changed, removed) = match changed_task(
-        handle.transaction(),
-        caller,
-        task.clone(),
-        changes,
-        write.now_millis()?,
-    )
-    .await
-    {
-        Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
-            return Err(super::task_access::display_error(
-                handle.transaction(),
-                caller,
-                &task,
-                error,
-            )
-            .await?
-            .into());
-        }
-        result => result?,
+    let action = change_action(&changes);
+    let (mut task, goals) = if let Some(goal) = changes.goal.as_ref() {
+        check_file_task(
+            write.access(),
+            caller,
+            target.check(action),
+            goal.reference(),
+        )
+        .await?
+    } else {
+        let task = check_task(write.access(), caller, target.check(action)).await?;
+        (task, GoalLocks::default())
     };
+    if action == TaskAction::File {
+        super::task_leases::check_live_claim(write, caller, &mut task).await?;
+    } else {
+        super::task_leases::renew(write, caller, &mut task).await?;
+    }
+    let has_result = changes.result.is_some();
+    let (changed, removed) =
+        apply_task_changes(write, caller, (&task, &goals), changes, action).await?;
     if changed == task {
         write.finish_without_record();
         return task_write_response(write, caller, task, removed).await;
     }
     let task = TaskRepository::builder()
-        .connection(handle.transaction())
+        .connection(write.transaction())
         .build()
         .update(changed.into_active_model().reset_all())
         .await?;
-    let task = settle_task_requests(write, caller, task, has_result).await?;
+    let task = if action == TaskAction::File {
+        task
+    } else {
+        settle_task_requests(write, caller, task, has_result).await?
+    };
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
     task_write_response(write, caller, task, removed).await
+}
+
+const fn change_action(changes: &TaskChanges) -> TaskAction {
+    if changes.goal.is_some()
+        && changes.title.is_none()
+        && changes.state.is_none()
+        && changes.result.is_none()
+    {
+        TaskAction::File
+    } else {
+        TaskAction::Change
+    }
+}
+
+async fn apply_task_changes(
+    write: &Write<'_>,
+    caller: &Caller,
+    (task, goals): (&task::Model, &GoalLocks),
+    changes: TaskChanges,
+    action: TaskAction,
+) -> Result<(task::Model, Vec<String>), TaskError> {
+    let tx = write.transaction();
+    let mut changed = task.clone();
+    if let Some(goal_change) = changes.goal.as_ref() {
+        apply_goal_change(write, caller, (&mut changed, goals), goal_change, action).await?;
+    }
+    let rest = TaskChanges {
+        goal: None,
+        ..changes
+    };
+    let result = if action == TaskAction::File {
+        Ok((changed, Vec::new()))
+    } else {
+        changed_task(tx, caller, changed, rest, write.now_millis()?).await
+    };
+    match result {
+        Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
+            Err(display_error(tx, caller, task, error).await?.into())
+        }
+        result => result,
+    }
+}
+
+async fn apply_goal_change(
+    write: &Write<'_>,
+    caller: &Caller,
+    (task, goals): (&mut task::Model, &GoalLocks),
+    goal_change: &TaskGoalChange,
+    action: TaskAction,
+) -> Result<(), TaskError> {
+    let tx = write.transaction();
+    let current_id = task.goal_id;
+    let target_id = match goal_change {
+        TaskGoalChange::Unfiled => None,
+        TaskGoalChange::Under(reference) => {
+            let target = match goals.target.as_ref() {
+                Some(row) => row,
+                None => return Err(missing_goal_error(tx, task.space_id, reference).await?),
+            };
+            let allowed = read_operation_allowed(
+                tx,
+                write.state(),
+                caller,
+                CallTarget::Object(TargetKind::Goal, &target.id.to_string()),
+                "get_goal",
+            )
+            .await?;
+            if !allowed {
+                return Err(missing_goal_error(tx, task.space_id, reference).await?);
+            }
+            Some(target.id)
+        }
+    };
+    if action == TaskAction::File && !caller.is_agent() {
+        if !matches!(task.state.as_str(), "working" | "waiting" | "done") {
+            return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
+        }
+    } else {
+        check_task_changes(task)?;
+    }
+    if target_id == current_id {
+        return Ok(());
+    }
+    if caller.is_agent() && goals.current.as_ref().is_some_and(|g| g.state != "active") {
+        return Err(TaskAccessError::invalid_state(
+            task.state.clone(),
+            TaskStateHint::GoalInactive,
+        )
+        .into());
+    }
+    if let Some(goal) = goals.target.as_ref() {
+        let at = (tx, write.state().settings());
+        check_active_goal(at, &caller.tenant_id, goal, GoalUse::Change).await?;
+    }
+    task.goal_id = target_id;
+    Ok(())
+}
+
+async fn missing_goal_error(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+    reference: &str,
+) -> Result<TaskError, DbErr> {
+    let space_name = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .map_or_else(String::new, |space| space.name);
+    Ok(missing_goal_validation(&space_name, reference))
+}
+
+fn missing_goal_validation(space_name: &str, reference: &str) -> TaskError {
+    TaskError::Validation {
+        field: "goal",
+        code: "invalid",
+        detail: message!(
+            messages,
+            "core-validation-failed-goal-missing",
+            space = Value::Text(space_name.to_owned()),
+            reference = Value::Text(reference.to_owned())
+        ),
+    }
+}
+
+/// Lists active goals in `space_id` to offer after an unfiled task start.
+pub async fn goals_to_file_under(
+    state: &LibraryState,
+    caller: &Caller,
+    space_id: &str,
+) -> (Vec<TaskGoal>, bool) {
+    let query = GoalQuery {
+        state: Some("active".to_owned()),
+        ..GoalQuery::default()
+    };
+    let page = PageOptions {
+        page_size: state.settings().core.tasks.start_goals_offered,
+        cursor: None,
+    };
+    match list_goals(state, caller, space_id, query, page).await {
+        Ok(listed) => (
+            listed
+                .items
+                .into_iter()
+                .map(|item| TaskGoal {
+                    id: item.id,
+                    key: item.key,
+                    title: item.title,
+                })
+                .collect(),
+            listed.next_cursor.is_some(),
+        ),
+        Err(error) => {
+            tracing::warn!(%error, space_id, "Could not list active goals for task start");
+            (Vec::new(), false)
+        }
+    }
 }
 
 pub(super) async fn task_write_response(
@@ -1423,7 +1645,7 @@ pub async fn list_namespace_tasks(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<NamespaceTaskSummary>, TaskError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let binding = cursor_binding(
         format!("namespace-tasks:{}", sha256_hex(&caller.tenant_id)),
         1,
@@ -1644,7 +1866,6 @@ impl<'a> TaskCreation<'a> {
             parent_id: Set(self.parent().map(|parent| parent.id)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
-            state_reason: Set(None),
             state_changed_by: Set(Some(require_stored_id(&caller.person_id)?)),
             state_changed_agent_id: Set(caller.agent_id()),
             state_changed_at: Set(stored_time(now)?),
@@ -1671,6 +1892,7 @@ impl<'a> TaskCreation<'a> {
             started_at: Set((!planned).then_some(stored_time(now)?)),
             ended_at: Set(None),
             last_activity_at: Set(stored_time(now)?),
+            ..Default::default()
         })
     }
 
@@ -1695,60 +1917,113 @@ async fn resolve_start_goal(
         .share_in_space(space.id, reference)
         .await?
     else {
-        return Err(TaskError::Validation {
-            field: "goal",
-            code: "invalid",
-            detail: message!(
-                messages,
-                "core-validation-failed-goal-missing",
-                space = Value::Text(space.name.clone()),
-                reference = Value::Text(reference.to_owned())
-            ),
-        });
+        return Err(missing_goal_validation(&space.name, reference));
     };
-    check_active_goal((transaction, settings), tenant, &goal, false).await?;
+    check_active_goal((transaction, settings), tenant, &goal, GoalUse::Start).await?;
     Ok(goal)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GoalUse {
+    Change,
+    Plan,
+    Start,
 }
 
 async fn check_active_goal(
     (transaction, settings): (&DatabaseTransaction, &crate::LibrarySettings),
     tenant: &str,
     goal: &space_goal::Model,
-    planned: bool,
+    usage: GoalUse,
 ) -> Result<(), TaskError> {
     if goal.state == "active" {
         return Ok(());
     }
     let key = Value::Text(format_key(KeyKind::Goal, goal.number));
-    let action = Value::Text(if planned { "planned" } else { "started" }.to_owned());
     if goal.state == "proposed" {
         let reason = super::goals::proposed_refusal((transaction, settings), goal)
             .await
             .map_err(anyhow::Error::from)?;
+        let action = match usage {
+            GoalUse::Change => "changed",
+            GoalUse::Plan => "planned",
+            GoalUse::Start => "started",
+        };
         return Err(TaskError::GoalNotInForce(message!(
             messages,
             "task-goal-proposed-refusal",
-            action = action,
+            action = Value::Text(action.to_owned()),
             reason = Value::Message(reason)
         )));
     }
-    let sentence = if goal.state == "dropped" {
-        let dropper = goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?;
-        let reason = goal
-            .drop_reason
-            .as_deref()
-            .filter(|reason| !reason.is_empty())
-            .map(|reason| Value::Text(reason.to_owned()));
-        goal_dropped_message(action, key, dropper, reason)
-    } else {
-        message!(
+    let reason = goal
+        .drop_reason
+        .as_deref()
+        .filter(|reason| !reason.is_empty())
+        .map(|reason| Value::Text(reason.to_owned()));
+    let sentence = match (usage, goal.state.as_str()) {
+        (GoalUse::Change, "dropped") => {
+            let dropper = goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?;
+            goal_change_dropped_message(key, dropper, reason)
+        }
+        (GoalUse::Change, _) => message!(messages, "task-goal-not-in-force-change", goal = key),
+        (_, "dropped") => {
+            let action = start_or_plan_action(usage);
+            let dropper = goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?;
+            goal_dropped_message(action, key, dropper, reason)
+        }
+        _ => message!(
             messages,
             "task-goal-not-in-force",
-            action = action,
+            action = start_or_plan_action(usage),
             goal = key
-        )
+        ),
     };
     Err(TaskError::GoalNotInForce(sentence))
+}
+
+fn start_or_plan_action(usage: GoalUse) -> Value {
+    let word = if usage == GoalUse::Plan {
+        "planned"
+    } else {
+        "started"
+    };
+    Value::Text(word.to_owned())
+}
+
+fn goal_change_dropped_message(
+    goal: Value,
+    dropper: GoalDropper,
+    reason: Option<Value>,
+) -> Message {
+    match (dropper, reason) {
+        (GoalDropper::Named(name), Some(reason)) => message!(
+            messages,
+            "task-goal-not-in-force-change-dropped-reason",
+            goal = goal,
+            dropper = Value::Text(name),
+            reason = reason
+        ),
+        (GoalDropper::Named(name), None) => message!(
+            messages,
+            "task-goal-not-in-force-change-dropped",
+            goal = goal,
+            dropper = Value::Text(name)
+        ),
+        (who, Some(reason)) => message!(
+            messages,
+            "task-goal-not-in-force-change-dropped-unknown-reason",
+            goal = goal,
+            who = Value::Text(unknown_dropper(who).to_owned()),
+            reason = reason
+        ),
+        (who, None) => message!(
+            messages,
+            "task-goal-not-in-force-change-dropped-unknown",
+            goal = goal,
+            who = Value::Text(unknown_dropper(who).to_owned())
+        ),
+    }
 }
 
 enum GoalDropper {
@@ -2326,7 +2601,7 @@ async fn read_full_task(
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.offer = build_task_offer(latest_offer, &names)?;
+    read.offer = build_task_offer(latest_offer, &names)?.map(RequestRead::Full);
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
 }
@@ -2391,6 +2666,24 @@ async fn complete_read(
     (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
 ) -> Result<(), TaskError> {
     read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
+    if let Some(words) = task_request_words((state, tx), caller).await? {
+        let slug = &read.space.slug;
+        for request in read
+            .waiting_requests
+            .iter_mut()
+            .chain(&mut read.task.review_request)
+        {
+            conceal_task_request(request, &words, slug);
+        }
+        read.offer = read.offer.take().and_then(|offer| match offer {
+            RequestRead::Full(offer) if !offer.taken => Some(waiting_notice(
+                (&offer.request_id, Some(slug)),
+                &words,
+                PersonRequestStatus::Pending,
+            )),
+            _ => None,
+        });
+    }
     if marks == ToolMarks::Fill {
         let slots = read_slots(read);
         add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
@@ -2622,12 +2915,36 @@ async fn full_task_names(
     Ok(names_for(caller, handle, from_ref(task), extra).await?)
 }
 
+pub(super) async fn task_request_words(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+) -> Result<Option<ServerWordsInput>, TaskError> {
+    if !conceals_request_details(state, tx, caller).await? {
+        return Ok(None);
+    }
+    Ok(Some(
+        waiting_words_input(state.settings(), tx, caller, "")
+            .await
+            .map_err(anyhow::Error::from)?,
+    ))
+}
+
+pub(super) fn conceal_task_request(
+    request: &mut RequestRead<TaskWaitingRequest>,
+    words: &ServerWordsInput,
+    slug: &str,
+) {
+    if let RequestRead::Full(full) = request {
+        *request = waiting_notice((&full.id, Some(slug)), words, PersonRequestStatus::Pending);
+    }
+}
+
 pub(super) fn waiting_request_record(
     row: space_person_request::Model,
     names: &HashMap<String, String>,
     settings: &LibrarySettings,
-) -> Result<TaskWaitingRequest, DbErr> {
-    Ok(TaskWaitingRequest {
+) -> Result<RequestRead<TaskWaitingRequest>, DbErr> {
+    Ok(RequestRead::Full(TaskWaitingRequest {
         short_link: request_short_link(settings, &row.link_token),
         id: row.id.to_string(),
         key: format_key(
@@ -2649,7 +2966,7 @@ pub(super) fn waiting_request_record(
             })
             .transpose()?,
         asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
-    })
+    }))
 }
 
 async fn load_single_task_result(
@@ -2696,7 +3013,7 @@ fn waiting_request_records(
     rows: Vec<space_person_request::Model>,
     names: &HashMap<String, String>,
     settings: &LibrarySettings,
-) -> Result<Vec<TaskWaitingRequest>, DbErr> {
+) -> Result<Vec<RequestRead<TaskWaitingRequest>>, DbErr> {
     rows.into_iter()
         .map(|row| waiting_request_record(row, names, settings))
         .collect()
@@ -2955,9 +3272,9 @@ pub(super) async fn checkpoint_page(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &task::Model,
-    options: PageOptions,
+    (options, largest): (PageOptions, u16),
 ) -> Result<Page<Checkpoint>, TaskError> {
-    options.validate()?;
+    options.validate(largest)?;
     let binding = checkpoint_binding(task.space_id, task.number, caller);
     let after = match decode_keyset(
         &binding,
@@ -3069,7 +3386,9 @@ async fn task_with(
     let (mut outline, mut preview, mut results) = (None, None, None);
     match include {
         Some(TaskInclude::Outline(options)) => {
-            outline = Some(checkpoint_page(transaction, caller, &task, options).await?);
+            let largest = state.settings().core.pages.largest;
+            let page = (options, largest);
+            outline = Some(checkpoint_page(transaction, caller, &task, page).await?);
         }
         Some(TaskInclude::Preview(size)) => {
             let limit = state.settings().core.agents.checkpoint_preview;
@@ -3225,6 +3544,7 @@ pub(super) async fn namespace_task_items(
         .build()
         .identities(&caller.tenant_id, &ids, handle.catalogs())
         .await?;
+    let words = task_request_words((state, handle.transaction()), caller).await?;
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
@@ -3259,6 +3579,9 @@ pub(super) async fn namespace_task_items(
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request =
                     Some(waiting_request_record(request, &names, state.settings())?);
+            }
+            if let (Some(words), Some(request)) = (&words, &mut task.waiting_request) {
+                conceal_task_request(request, words, &space.slug);
             }
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(NamespaceTaskSummary {

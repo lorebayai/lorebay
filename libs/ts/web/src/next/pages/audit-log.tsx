@@ -175,6 +175,7 @@ async function AuditLogPage({
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <AuditLogClient
+        reader={namespace.person_id}
         namespace={{
           id: namespace.id,
           slug: namespace.slug,

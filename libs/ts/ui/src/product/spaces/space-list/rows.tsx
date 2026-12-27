@@ -101,10 +101,12 @@ export function Face({
 
 export function AgentName({
   name,
+  bareName = name,
   harness,
   children,
 }: {
   name: string;
+  bareName?: string;
   harness?: string;
   children?: ReactNode;
 }) {
@@ -112,7 +114,11 @@ export function AgentName({
     <span className={css.agentName}>
       <bdi>{children ?? name}</bdi>
       {harness && (
-        <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
+        <HarnessLogo
+          harness={harness}
+          namedBy={bareName}
+          presentation="nested"
+        />
       )}
     </span>
   );
@@ -120,6 +126,7 @@ export function AgentName({
 
 export function Agent({
   name,
+  bareName = name,
   label = false,
   small = false,
   labelContent,
@@ -128,6 +135,7 @@ export function Agent({
   tint,
 }: {
   name: string;
+  bareName?: string;
   label?: boolean;
   small?: boolean;
   labelContent?: ReactNode;
@@ -138,7 +146,7 @@ export function Agent({
   const t = useTranslations();
   const tone = tint === 2 ? "tint-2" : tint === 3 ? "tint-3" : "tint-1";
   const tool =
-    !small && harness && !harnessNamedBy(name, harness)
+    !small && harness && !harnessNamedBy(bareName, harness)
       ? resolveHarness(harness).name
       : undefined;
   return (
@@ -161,14 +169,14 @@ export function Agent({
         <Tile
           tone={tone}
           size={small ? "sm" : "md"}
-          letter={(Array.from(name.trim())[0] ?? "?").toUpperCase()}
+          letter={(Array.from(bareName.trim())[0] ?? "?").toUpperCase()}
           aria-hidden="true"
         />
         {!small && harness && (
           <HarnessLogo
             className={css.tileHarness}
             harness={harness}
-            namedBy={name}
+            namedBy={bareName}
             presentation="nested"
           />
         )}
@@ -179,7 +187,11 @@ export function Agent({
             labelContent
           ) : (
             <>
-              {small ? <AgentName name={name} harness={harness} /> : name}
+              {small ? (
+                <AgentName name={name} bareName={bareName} harness={harness} />
+              ) : (
+                name
+              )}
               {suffix && <> {suffix}</>}
             </>
           )}

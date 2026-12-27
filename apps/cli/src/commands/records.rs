@@ -85,7 +85,7 @@ pub(super) struct Named {
     pub space: Option<String>,
     /// The key, ID or Knowledge path from the link, or the argument as given.
     pub item: String,
-    /// The Knowledge revision (`?r=`) or goal terms version (`?v=`) a link names.
+    /// The Knowledge revision (`?r=`) or file or goal version (`?v=`) a link names.
     pub revision: Option<i64>,
 }
 
@@ -148,7 +148,7 @@ pub(super) async fn named(
                 });
             }
             let mut address = canonical_address(&store, &link, &api)?;
-            if kind == RecordKind::Entry {
+            if matches!(kind, RecordKind::Entry | RecordKind::File) {
                 address.query.extend(short.query.iter().cloned());
             }
             (store, address)
@@ -195,14 +195,23 @@ pub(super) async fn read_short(
     kind: &str,
     api: &str,
 ) -> Result<(Store, Value)> {
-    let revision = if kind == "space" {
-        None
-    } else {
-        refuse_versions(&short.query)?;
-        revision(&short.query)?
+    let query = match kind {
+        "space" => None,
+        "file" => version_query(&short.query)?.map(|version| (VERSION_QUERY, version)),
+        "goal" => {
+            if query_value(&short.query, VERSION_QUERY).is_some() {
+                return Err(unsupported(&[GOAL_VERSIONS.to_owned()]));
+            }
+            refuse_versions(&short.query)?;
+            revision(&short.query)?.map(|version| (REVISION_QUERY, version))
+        }
+        _ => {
+            refuse_versions(&short.query)?;
+            revision(&short.query)?.map(|version| (REVISION_QUERY, version))
+        }
     };
     let access = (OPEN_COMMAND, [WEB_API_SURFACE].as_slice());
-    resolve_short(store, (short, kind, revision), api, access).await
+    resolve_short(store, (short, kind, query), api, access).await
 }
 
 pub(super) async fn read_short_pin(
@@ -223,7 +232,7 @@ pub(super) async fn read_short_pin(
 /// A link names no namespace, so without `--namespace` each of a person's sign-ins may read it.
 async fn resolve_short(
     store: &Store,
-    (short, kind, revision): (&ShortLink, &str, Option<i64>),
+    (short, kind, query): (&ShortLink, &str, Option<(&str, i64)>),
     api: &str,
     (group, surfaces): (&str, &[&str]),
 ) -> Result<(Store, Value)> {
@@ -232,8 +241,8 @@ async fn resolve_short(
             return Err(Failure::login_required());
         }
         let mut path = api_path(&[NAMESPACES, &sign_in.namespace, LINKS, &short.token])?;
-        if let Some(revision) = revision {
-            path.push_str(&format!("?{REVISION_QUERY}={revision}"));
+        if let Some((name, version)) = query {
+            path.push_str(&format!("?{name}={version}"));
         }
         Ok(path)
     };
@@ -294,7 +303,10 @@ async fn named_address(
     } else {
         target(rest)?
     };
-    let revision = if matches!(target, Target::Goal(_)) {
+    let revision = if matches!(
+        target,
+        Target::File(_) | Target::Goal(_) | Target::TaskFile { .. }
+    ) {
         version_query(&address.query)
     } else {
         refuse_versions(&address.query).and_then(|()| {
@@ -339,7 +351,7 @@ const CHECKS: &str = "checks";
 const HISTORY: &str = "history";
 const COMPARE: &str = "compare";
 const FILES: &str = "files";
-const FILE_VERSIONS: &str = "file versions";
+const GOAL_VERSIONS: &str = "goal versions";
 const GOALS: &str = "goals";
 const KNOWLEDGE: &str = "knowledge";
 const LINKS: &str = "links";
@@ -376,7 +388,7 @@ fn query_value<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str>
 
 pub(super) fn refuse_versions(query: &[(String, String)]) -> Result<()> {
     if query_value(query, VERSION_QUERY).is_some() {
-        return Err(unsupported(&[FILE_VERSIONS.to_owned()]));
+        return Err(Failure::not_found());
     }
     if query_value(query, COMPARE).is_some() {
         return Err(unsupported(&[COMPARE.to_owned()]));
@@ -398,6 +410,18 @@ pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
         return Ok(Some(version));
     }
     Err(Failure::local(CLI_USAGE, "Choose one positive version."))
+}
+
+pub(super) fn merge_version(link: Option<i64>, flag: Option<i64>) -> Result<Option<i64>> {
+    if let (Some(link), Some(flag)) = (link, flag)
+        && link != flag
+    {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!("The link names version {link}, and --version names {flag}."),
+        ));
+    }
+    Ok(flag.or(link))
 }
 
 pub(super) fn request_key(query: &[(String, String)]) -> Result<Option<String>> {

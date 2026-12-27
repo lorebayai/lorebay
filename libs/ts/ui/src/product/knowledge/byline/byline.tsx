@@ -33,6 +33,7 @@ import styles from "./byline.module.css";
 
 export interface ProvenanceActor {
   name: string;
+  bareName?: string;
   initials?: string;
   /** Set for an agent, whose tool may not be known. */
   agent?: boolean;
@@ -58,6 +59,7 @@ export interface BylineProps {
   provenance: readonly ProvenanceRow[];
   proposer?: {
     actor: string;
+    bareName?: string;
     agent?: boolean;
     harness?: string;
     age: string;
@@ -86,7 +88,7 @@ function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
     );
   }
   const first = (
-    Array.from(actor.initials || actor.name)[0] ?? ""
+    Array.from(actor.initials || (actor.bareName ?? actor.name))[0] ?? ""
   ).toUpperCase();
   return (
     <Tile
@@ -108,7 +110,7 @@ function actorName(actor: ProvenanceActor) {
           <HarnessLogo
             className={styles.harness}
             harness={actor.harness}
-            namedBy={actor.name}
+            namedBy={actor.bareName ?? actor.name}
             presentation="nested"
           />
         </>
@@ -117,8 +119,8 @@ function actorName(actor: ProvenanceActor) {
   );
 }
 
-function actorLabel({ name, harness }: ProvenanceActor) {
-  return harness && !harnessNamedBy(name, harness)
+function actorLabel({ name, bareName, harness }: ProvenanceActor) {
+  return harness && !harnessNamedBy(bareName ?? name, harness)
     ? `${name} (${resolveHarness(harness).name})`
     : name;
 }
@@ -219,6 +221,7 @@ export function Byline({
   const visible = proposer
     ? {
         name: proposer.actor,
+        bareName: proposer.bareName,
         agent: proposer.agent,
         harness: proposer.harness,
       }

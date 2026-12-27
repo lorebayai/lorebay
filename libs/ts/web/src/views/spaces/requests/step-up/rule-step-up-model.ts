@@ -1,3 +1,4 @@
+import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { KnowledgeReview } from "../../../../api/decision-review";
 import type {
   PersonRequestDetail,
@@ -13,6 +14,7 @@ export type RuleStepUpAsker =
       kind: "agent";
       name: string;
       sponsorName: string;
+      bareName?: string;
       harness?: string;
       tone?: "tint-1" | "tint-2" | "tint-3";
     };
@@ -64,7 +66,7 @@ export type RuleStepUpHears =
   | { kind: "both"; agent: string; person: string }
   | null;
 
-export type RuleStepUpModel = {
+export type StepUpShared = {
   token: string;
   namespaceId: string;
   namespaceSlug: string;
@@ -79,7 +81,6 @@ export type RuleStepUpModel = {
   waitsOnReader: boolean;
   target: { title: string; href?: string; objectKey?: string; space: string };
   inboxHref?: string;
-  changes: RuleStepUpChange[];
   released: string[];
   navigation: {
     permissions: string[];
@@ -87,6 +88,25 @@ export type RuleStepUpModel = {
     spaces: { id: string; href: string; lead: boolean }[];
   };
 };
+
+export type RuleStepUpModel = StepUpShared & {
+  kind: "rule";
+  knowledgeEntries?: Readonly<
+    Record<string, { readonly href: string; readonly title: string }>
+  >;
+  changes: RuleStepUpChange[];
+};
+export type GoalStepUpModel = StepUpShared & {
+  kind: "goal";
+  changes: [];
+  goal: string;
+  preview?: GoalConfirmation;
+  canNotYet: boolean;
+  resolution: PersonRequestDetail["resolution"];
+  decidedAt: string | null;
+  time: string;
+};
+export type RequestStepUpModel = RuleStepUpModel | GoalStepUpModel;
 
 export type RuleStepUpRefusal = {
   code: string;

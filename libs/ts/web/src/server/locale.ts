@@ -57,11 +57,11 @@ export function matchSingleLocale(
   );
 }
 
-/** The first wanted tag an offered locale of the same language and script serves, else `en`. */
-export function matchLocale(
+/** The first wanted tag an offered locale of the same language and script serves. */
+export function matchedLocale(
   wanted: readonly string[],
   offered: readonly string[],
-): string {
+): string | undefined {
   const earlier: Intl.Locale[] = [];
   for (const tag of wanted) {
     const locale = parseTag(tag);
@@ -81,5 +81,4 @@ export function matchLocale(
     const match = matchSingleLocale(tag, offered);
     if (match) return match;
   }
-  return "en";
 }

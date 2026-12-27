@@ -1017,7 +1017,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let call = CallContext {
         caller,
         operation: SESSION_START_OPERATION.into(),
@@ -1056,7 +1056,7 @@ async fn space_page(
     q: Option<&TaskKeyword>,
     (view, operation): (SpaceView, &'static str),
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let hash = space_cursor_scope(caller, q, view, None)?;
     let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;
@@ -1745,6 +1745,7 @@ async fn insert_space(
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
             next_person_request_number: Set(1),
+            next_decision_number: Set(1),
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
             state: Set("active".into()),
@@ -2028,8 +2029,11 @@ pub async fn create_begun_agent_space(
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
     check_agent_name(&agent.name)?;
     // Creating a space joins it, and the write above is authorized as the sponsor alone.
-    if let Some(error @ SpaceAccessError::AgentJoinWithdrawn { .. }) =
-        Box::pin(ended_host_join(write.transaction(), caller)).await?
+    if let Some(error @ SpaceAccessError::AgentJoinWithdrawn { .. }) = Box::pin(ended_host_join(
+        (write.transaction(), write.handle().catalogs()),
+        caller,
+    ))
+    .await?
     {
         return Err(error.into());
     }
@@ -2104,7 +2108,7 @@ fn repeat_roles(
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
         AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun, AnswerRequest,
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
-        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeAccountStop,
+        AskApproval, AskQuestion, BindAgentSession, BindGoal, CancelTask, ChangeAccountStop,
         ChangeAppearance, ChangeConnectTool, ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate,
         ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
         ChangePassword, ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags,
@@ -2114,21 +2118,21 @@ fn repeat_roles(
         CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession, CreateSetupLink,
         CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
-        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
-        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
-        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
-        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
-        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
-        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
-        RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
-        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
+        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
+        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
+        DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
+        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
+        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
+        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
+        PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
+        RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
+        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2145,6 +2149,7 @@ fn repeat_roles(
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal
         | PursueGoal
+        | BindGoal
         | ReleaseGoal => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         AddPin | MovePin | RemovePin => {
             caller.person()?;
@@ -2251,6 +2256,7 @@ fn repeat_roles(
         | DeleteAccount
         | DeclineRequest
         | DeleteAgentFile
+        | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredConsentHandOffs
         | DeleteExpiredDeviceSignInRequests
