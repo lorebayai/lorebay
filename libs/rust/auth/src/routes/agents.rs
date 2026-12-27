@@ -194,6 +194,10 @@ pub(crate) struct PersonalContextDeliveryResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_step: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
@@ -2510,4 +2514,79 @@ fn task_renewal_problem(error: TaskError) -> AuthProblem {
         }
         error => internal_problem(&error, "claim renewal failed").into(),
     }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JoinOrgRequest {
+    name: Option<String>,
+    #[serde(default)]
+    new_agent: bool,
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/join", operation_id = "join_org",
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")), request_body = JoinOrgRequest,
+    responses((status = 200, body = JoinResponse), (status = 201, body = JoinResponse), (status = 202, body = JoinResponse),
+        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument)))]
+pub(crate) async fn join_org(
+    State(state): State<AuthState>,
+    caller: VerifiedCaller,
+    Path(namespace): Path<String>,
+    key: Option<IdempotencyKey>,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    let settings = state.library.settings();
+    if !settings.server_words.offers(
+        lorebay_core::ServerWordPlace::AccountJoinPrompt,
+        &settings.released,
+    ) {
+        return Err(lorebay_http::feature_unsupported("org_join_prompt").into());
+    }
+    let agent = match &caller {
+        VerifiedCaller::Agent(agent) => agent,
+        _ => {
+            return Err(named_problem(NamedAgentError::Caller(
+                lorebay_core::CallerError::AgentRequired,
+            )));
+        }
+    };
+    let library_caller = caller.library_caller();
+    read_namespace(&state.library, &library_caller, &namespace).await?;
+    let request = read_json::<JoinOrgRequest>(request, &state).await?;
+    let input = named_agents::JoinOrgInput {
+        name: request.name,
+        new_agent: request.new_agent,
+        session: None,
+    };
+    let keyed = key
+        .map(|key| {
+            named_agents::join_org_key(
+                &library_caller,
+                &input,
+                key,
+                RouteCall::builder()
+                    .method("POST")
+                    .route("/v1/namespaces/{namespace}/join")
+                    .tenant_id(Some(
+                        Uuid::parse_str(&library_caller.tenant_id).map_err(anyhow::Error::from)?,
+                    ))
+                    .build(),
+                state.clock.now(),
+            )
+        })
+        .transpose()
+        .map_err(named_problem)?;
+    let answer = named_agents::join_org(&state, agent, input, keyed)
+        .await
+        .map_err(named_problem)?;
+    let status = if answer.outcome == "waiting" {
+        StatusCode::ACCEPTED
+    } else if answer.first_agent {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, no_store_header(), Json(join_response(answer)?)).into_response())
 }

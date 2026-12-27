@@ -330,6 +330,7 @@ macro_rules! isolation_sweep {
             EditComment => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}"),
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             FinishTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish"),
+            JoinOrg => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             JoinSpace => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             JoinSpaceAsOwner => $crate::IsolationWriteDriver::Http(
                 "POST",

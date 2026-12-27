@@ -2126,9 +2126,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
         DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
         DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
-        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
-        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
+        FinishTask, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner,
+        LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn,
+        MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
         PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
         RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
@@ -2267,6 +2267,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | AddExportContents
         | DeleteReadyExports
         | RevokeExports
+        | JoinOrg
         | JoinSpace
         | MarkUnusedAgentSignIn
         | PassPersonRequest

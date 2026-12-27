@@ -75,13 +75,18 @@ pub(super) fn suggestion_for(
 ) -> Option<PluginSuggestion> {
     // The write says whether this was the first, so two calls at once can't both be.
     let tool = due.filter(|_| answer.first_agent && answer.join.as_deref() == Some("joined"))?;
-    let space = answer.space.as_ref()?;
+    let name = answer
+        .space
+        .as_ref()
+        .map(|space| space.name.as_str())
+        .or_else(|| {
+            answer
+                .namespace
+                .as_ref()
+                .map(|namespace| namespace.identity.name.as_str())
+        })?;
     let source_ref = &state.library.settings().source_ref;
-    Some(lorebay_core::plugin_suggestion(
-        tool,
-        source_ref,
-        &space.name,
-    ))
+    Some(lorebay_core::plugin_suggestion(tool, source_ref, name))
 }
 
 async fn first_tool_due(

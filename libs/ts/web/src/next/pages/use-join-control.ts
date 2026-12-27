@@ -6,7 +6,7 @@ import { useCallback, useEffect, useEffectEvent, useState } from "react";
 
 import {
   joinPromptTool,
-  type JoinPromptAnswer,
+  type ToolConnectAnswer,
   type JoinPromptTool,
 } from "../../api/space-settings";
 import type {
@@ -26,6 +26,7 @@ import { useJoinRequest, type AnswerState } from "./use-join-request";
 
 export type InitialJoin = {
   spaceId: string;
+  account?: boolean;
   prompt: string;
   mcpAddress: string;
   connectedTool: string | null;
@@ -44,7 +45,7 @@ type WaitState = "idle" | "waiting" | "expired" | "admin";
 const serverHost = (addr?: string) =>
   addr ? (URL.parse(addr)?.host ?? "") : "";
 
-function liveToolsOf(data?: JoinPromptAnswer): readonly string[] {
+function liveToolsOf(data?: ToolConnectAnswer): readonly string[] {
   if (!data) return [];
   return (
     data.connected_tools ?? (data.connected_tool ? [data.connected_tool] : [])
@@ -52,7 +53,7 @@ function liveToolsOf(data?: JoinPromptAnswer): readonly string[] {
 }
 
 function presetOf(
-  data: JoinPromptAnswer | undefined,
+  data: ToolConnectAnswer | undefined,
   remembered: string | null,
   view: "prompt" | "connect",
 ): JoinPromptTool | undefined {
@@ -66,7 +67,7 @@ function presetOf(
 
 function initialAnswer(
   namespaceId: string,
-  spaces: readonly AgentMemberSpace[],
+  spaces: readonly Pick<AgentMemberSpace, "id" | "slug" | "name">[],
   join?: InitialJoin,
 ): AnswerState | undefined {
   const space = join && spaces.find(({ id }) => id === join.spaceId);
@@ -78,8 +79,7 @@ function initialAnswer(
     tool: undefined,
     data: {
       namespace: { id: namespaceId },
-      space: { id: space.id, slug: space.slug, name: space.name },
-      join_code: "",
+      space: join.account ? undefined : { id: space.id },
       mcp_address: join.mcpAddress,
       prompt: join.prompt,
       connect_message: null,
@@ -93,13 +93,14 @@ function initialAnswer(
 }
 
 function targetsFor(
-  spaces: readonly AgentMemberSpace[],
+  spaces: readonly Pick<AgentMemberSpace, "id" | "slug" | "name">[],
   answer?: AnswerState,
 ): JoinTarget[] {
   return spaces.map(({ id, name }) => ({
     id,
     name,
-    prompt: answer?.spaceId === id ? answer.data.prompt : undefined,
+    prompt:
+      answer?.spaceId === id ? (answer.data.prompt ?? undefined) : undefined,
   }));
 }
 
@@ -145,7 +146,7 @@ export function useConnectWatch(
 
 export function useJoinControl({
   namespace,
-  memberSpaces,
+  memberSpaces: memberships,
   initialJoin,
   initialView = "prompt",
   webBase,
@@ -162,8 +163,11 @@ export function useJoinControl({
   check: ConnectCheck;
   onReceipt: (message: (t: Translate) => string) => void;
 }) {
+  const memberSpaces = initialJoin?.account
+    ? [{ id: namespace.id, slug: namespace.slug, name: namespace.name }]
+    : memberships;
   const t = useTranslations();
-  const fallbackSpaceId = defaultJoinSpace(memberSpaces)?.id;
+  const fallbackSpaceId = defaultJoinSpace(memberships)?.id;
   const startSpaceId = initialJoin?.spaceId ?? fallbackSpaceId;
   const [cardSpaceId, setCardSpaceId] = useState(startSpaceId);
   const [rememberedTool, setRememberedTool] = useState<string | null>(
@@ -172,6 +176,7 @@ export function useJoinControl({
   const cardReq = useJoinRequest({
     namespaceId: namespace.id,
     webBase,
+    account: initialJoin?.account,
     initialAnswer: () => initialAnswer(namespace.id, memberSpaces, initialJoin),
   });
   const [panelSpaceId, setPanelSpaceId] = useState(() =>
@@ -191,6 +196,7 @@ export function useJoinControl({
   const panelReq = useJoinRequest({
     namespaceId: namespace.id,
     webBase,
+    account: initialJoin?.account,
     initialRequest: () => {
       if (!flowOpen || !startSpaceId) return undefined;
       const seed = initialAnswer(namespace.id, memberSpaces, initialJoin);
@@ -428,16 +434,12 @@ export function useJoinControl({
     },
   );
 
-  const answerFor = (code: string): JoinPromptAnswer | undefined => {
+  const answerFor = (code: string): ToolConnectAnswer | undefined => {
     if (!panelSpace || !panelData) return undefined;
     const matched = panelReady !== undefined && panelReady.tool === code;
     return {
       ...panelData,
-      space: {
-        id: panelSpace.id,
-        slug: panelSpace.slug,
-        name: panelSpace.name,
-      },
+      space: initialJoin?.account ? undefined : { id: panelSpace.id },
       prompt: panelReady ? panelReady.data.prompt : "",
       connect_message: matched ? panelReady.data.connect_message : null,
       connect_step: matched ? panelReady.data.connect_step : null,
@@ -461,7 +463,7 @@ export function useJoinControl({
       : undefined;
 
   const offeredUnder = (
-    data: JoinPromptAnswer | undefined,
+    data: ToolConnectAnswer | undefined,
     recent: string | null,
     tool: string | null,
   ): PluginOffer | undefined => {
@@ -491,7 +493,7 @@ export function useJoinControl({
       ? {
           id: cardSpace.id,
           name: cardSpace.name,
-          prompt: cardReady?.data.prompt,
+          prompt: cardReady?.data.prompt ?? undefined,
         }
       : undefined;
   const panelTarget =
@@ -499,7 +501,7 @@ export function useJoinControl({
       ? {
           id: panelSpace.id,
           name: panelSpace.name,
-          prompt: panelReady?.data.prompt,
+          prompt: panelReady?.data.prompt ?? undefined,
         }
       : undefined;
 

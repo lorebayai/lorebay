@@ -124,6 +124,7 @@ import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 type Selection =
   { kind: "agent" | "request"; id: string } | { kind: "join" } | null;
 type Empty = {
+  accountJoin?: boolean;
   createSpaceHref?: string;
   onCreateSpace?: () => void;
   /** The org's name, while it has a space the person in none may join. */
@@ -419,7 +420,7 @@ function AgentSetup({
             setupCardLine={setupCardLine}
           />
         </div>
-      ) : empty?.connect ? (
+      ) : empty?.connect && !empty.accountJoin ? (
         <>
           {empty.connect}
           {createSpace}
@@ -434,7 +435,7 @@ function AgentSetup({
           </h2>
           <p>{t("web.agents.myAgents.firstSpaceLine")}</p>
           <div className={styles.setupActions}>
-            {join && (
+            {join && (!offline || !empty?.accountJoin) && (
               <Button
                 size={phone ? "touch" : "lg"}
                 variant="primary"

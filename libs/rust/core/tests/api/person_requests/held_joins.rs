@@ -149,6 +149,15 @@ impl CallerPolicy for HoldPolicy {
                 {
                     Allowance::Hold(held)
                 }
+                (_, Some(held))
+                    if call.operation
+                        == lorebay_core::CallOperation::Write(
+                            lorebay_core::WriteOperation::JoinOrg,
+                        )
+                        && (call.new_agent || held.request.is_some()) =>
+                {
+                    Allowance::Hold(held)
+                }
                 _ => Allowance::Allowed,
             })
         })
@@ -469,7 +478,7 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
         "{start_refused}"
     );
 
-    assert_declined_event(fixture, &agent_id, &pending.space_id).await?;
+    assert_declined_event(fixture, &agent_id, Some(&pending.space_id)).await?;
 
     state
         .run_write(async |write| {
@@ -487,19 +496,29 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
 async fn assert_declined_event(
     fixture: &Fixture,
     agent_id: &str,
-    space_id: &str,
+    space_id: Option<&str>,
 ) -> anyhow::Result<()> {
     let is_declined = |event: &Event| {
         event.kind == "agent.declined"
             && event.refs.record.as_ref().map(|rec| rec.id.to_string()) == Some(agent_id.into())
     };
-    let declined: Vec<_> = wait_for_events(&fixture.database, 1, is_declined)
-        .await?
-        .into_iter()
-        .filter(is_declined)
-        .collect();
+    let events = wait_for_events(&fixture.database, 1, is_declined).await?;
+    if space_id.is_none() {
+        assert!(!events.iter().any(|event| {
+            event.kind == "member.removed"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == agent_id)
+        }));
+    }
+    let declined: Vec<_> = events.into_iter().filter(is_declined).collect();
     assert_eq!(declined.len(), 1);
-    assert_eq!(declined[0].refs.space_id, Some(Uuid::parse_str(space_id)?));
+    assert_eq!(
+        declined[0].refs.space_id,
+        space_id.map(Uuid::parse_str).transpose()?
+    );
     assert_eq!(
         declined[0].recipients,
         [Uuid::parse_str(&fixture.person.person_id)?]
@@ -1386,6 +1405,15 @@ async fn held_join_org_removed(fixture: &Fixture) -> anyhow::Result<()> {
     let agent = Uuid::now_v7().to_string();
     let identity = (agent.as_str(), "Held", true);
     join_held_agent(&state, &fixture.person, SPACE, identity).await?;
+    join_held_org(
+        &state,
+        &fixture.person,
+        AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Harbor".into(),
+        },
+    )
+    .await?;
     let registry = ErasureRegistry::new(lorebay_core::tenant_purge_functions(), Vec::new())?;
     let org = &fixture.person.tenant_id;
     let delete = async || {
@@ -2096,5 +2124,302 @@ async fn lead_told_of_join(fixture: &Fixture) -> anyhow::Result<()> {
         anyhow::bail!("{read:?}");
     };
     assert_eq!(facts.words, "bob's Harbor's request to work in Ops");
+    Ok(())
+}
+
+async fn join_held_org(
+    state: &LibraryState,
+    sponsor: &Caller,
+    agent: AgentIdentity,
+) -> anyhow::Result<(Caller, lorebay_core::OrgAdmission)> {
+    let caller = Caller {
+        agent: Some(agent.clone()),
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..sponsor.clone()
+    };
+    let now = lorebay_types::now_millis()?;
+    let admission = state
+        .run_write(async |write| {
+            let held = match write.begin_org_join(&caller, true).await? {
+                Allowance::Hold(held) => Some(held),
+                _ => None,
+            };
+            lorebay_core::admit_org_agent(
+                write,
+                &caller,
+                lorebay_core::OrgAdmissionInput {
+                    graph_changed: false,
+                    agent,
+                    held,
+                    now,
+                },
+            )
+            .await
+        })
+        .await?;
+    Ok((caller, admission))
+}
+
+#[tokio::test]
+async fn held_org_join_waits_until_approved() {
+    with_postgres(async |fixture| org_join_approved(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| org_join_approved(fixture).await.unwrap()).await;
+}
+
+async fn org_join_approved(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let host = web_host(fixture, "bob").await?;
+    let (state, _, _) = held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
+    let agent = AgentIdentity {
+        id: Uuid::now_v7().to_string(),
+        name: "Harbor".into(),
+    };
+    let (caller, pending) = join_held_org(&state, &fixture.person, agent.clone()).await?;
+    assert_eq!(pending.state, "pending");
+    assert_eq!(pending.status.as_deref(), Some(HOST_LINE));
+    assert_eq!(
+        read_space(&state, &caller, SPACE).await.unwrap_err().code(),
+        "agent.join_waiting"
+    );
+    let (_, again) = join_held_org(&state, &fixture.person, agent.clone()).await?;
+    assert_eq!(again.request, pending.request);
+    let request = pending.request.unwrap();
+    state
+        .run_write(async |write| {
+            approve_request_in_namespace(write, &host, &request, RequestApproval::default()).await
+        })
+        .await?;
+    let (_, admitted) = join_held_org(&state, &fixture.person, agent).await?;
+    assert_eq!(admitted.state, "admitted");
+    let new_agent = state
+        .run_server_read(async |handle| {
+            lorebay_core::is_admitted_agent(
+                handle.transaction(),
+                &caller.tenant_id,
+                caller.agent_id().unwrap(),
+            )
+            .await
+        })
+        .await?;
+    assert!(new_agent);
+    Ok(())
+}
+
+#[tokio::test]
+async fn declined_org_join_refuses_and_can_join_again() {
+    with_postgres(async |fixture| org_join_declined(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| org_join_declined(fixture).await.unwrap()).await;
+}
+
+async fn org_join_declined(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let host = web_host(fixture, "bob").await?;
+    let (state, policy, _) = held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
+    let agent = AgentIdentity {
+        id: Uuid::now_v7().to_string(),
+        name: "Harbor".into(),
+    };
+    let (caller, pending) = join_held_org(&state, &fixture.person, agent.clone()).await?;
+    let request = pending.request.unwrap();
+    state
+        .run_write(async |write| {
+            decline_request_in_namespace(write, &host, &request, RequestDecline::default()).await
+        })
+        .await?;
+    assert_eq!(
+        read_space(&state, &caller, SPACE).await.unwrap_err().code(),
+        "agent.declined"
+    );
+    assert_declined_event(fixture, &agent.id, None).await?;
+    *policy.hold.lock().unwrap() = None;
+    let (_, admitted) = join_held_org(&state, &fixture.person, agent).await?;
+    assert_eq!(admitted.state, "admitted");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_host_request_keeps_org_join_and_closes_on_disconnect() {
+    with_postgres(async |fixture| shared_org_and_space_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shared_org_and_space_join(fixture).await.unwrap()).await;
+}
+
+async fn shared_org_and_space_join(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let host = web_host(fixture, "bob").await?;
+    for withdraw_space in [true, false] {
+        let (state, policy, _) =
+            held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
+        let space = create_space_as_owner(
+            &state,
+            &fixture.person,
+            NewSpace::new(format!("Ops {withdraw_space}"), None)?
+                .agent_joining(true, SpaceRole::Viewer)?,
+        )
+        .await?;
+        let agent = AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Harbor".into(),
+        };
+        let (caller, pending) = join_held_org(&state, &fixture.person, agent.clone()).await?;
+        let request = pending.request.unwrap();
+        policy.hold.lock().unwrap().as_mut().unwrap().request = Some(Uuid::parse_str(&request)?);
+        let (_, space_join) = join_held_agent(
+            &state,
+            &fixture.person,
+            &space.id,
+            (&agent.id, &agent.name, true),
+        )
+        .await?;
+        if withdraw_space {
+            withdraw_shared_space_join(
+                &state,
+                &caller,
+                &host,
+                (&space_join.request.unwrap(), &request),
+            )
+            .await?;
+            let (_, admitted) = join_held_org(&state, &fixture.person, agent).await?;
+            assert_eq!(admitted.state, "admitted");
+            continue;
+        }
+        disconnect_shared_join(&state, &fixture.person, &caller).await?;
+        let (read, _) = read_person_request_by_id(&state, &host, &request).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
+        policy.hold.lock().unwrap().as_mut().unwrap().request = None;
+        let (_, again) =
+            join_held_org(&state, &fixture.person, caller.agent.clone().unwrap()).await?;
+        assert_ne!(again.request.as_deref(), Some(request.as_str()));
+    }
+    Ok(())
+}
+
+async fn withdraw_shared_space_join(
+    state: &LibraryState,
+    caller: &Caller,
+    host: &Caller,
+    (lead_request, request): (&str, &str),
+) -> anyhow::Result<()> {
+    state
+        .run_write(async |write| {
+            withdraw_person_request(write, caller, PersonRequestTarget::Id(lead_request), None)
+                .await
+        })
+        .await?;
+    let (read, _) = read_person_request_by_id(state, host, request).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Pending);
+    state
+        .run_write(async |write| {
+            approve_request_in_namespace(write, host, request, RequestApproval::default()).await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn disconnect_shared_join(
+    state: &LibraryState,
+    sponsor: &Caller,
+    caller: &Caller,
+) -> anyhow::Result<()> {
+    let departure = lorebay_core::AgentDepartureInput {
+        agent_id: caller.agent.as_ref().unwrap().id.clone(),
+        space_id: None,
+        cause: "agent_disconnected".into(),
+        reason: lorebay_core::StoredReason::Words("Disconnected".into()),
+        actor_id: None,
+        now: lorebay_types::now_millis()?,
+        membership: lorebay_core::AgentMembershipEffect::Remove,
+    };
+    state
+        .run_write(async |write| {
+            write
+                .begin_operation(
+                    sponsor,
+                    lorebay_core::WriteOperation::DisconnectAgent,
+                    CallTarget::None,
+                )
+                .await??;
+            lorebay_core::end_agent_work(write, &caller.tenant_id, &departure).await
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn held_org_join_is_withdrawn_when_its_host_approver_leaves() {
+    with_postgres(async |fixture| org_join_approver_leaves(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| org_join_approver_leaves(fixture).await.unwrap()).await;
+}
+
+async fn org_join_approver_leaves(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let host = web_host(fixture, "bob").await?;
+    let (state, _, _) = held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
+    let (caller, pending) = join_held_org(
+        &state,
+        &fixture.person,
+        AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Harbor".into(),
+        },
+    )
+    .await?;
+    let request = pending.request.unwrap();
+    let tx = fixture.database.begin().await?;
+    let preview =
+        lorebay_core::preview_person_departure(&state, &tx, &fixture.person, &host.person_id)
+            .await?;
+    assert!(
+        preview
+            .withdrawn_requests
+            .iter()
+            .any(|row| row.space_id.is_none() && row.count > 0)
+    );
+    tx.rollback().await?;
+    state
+        .run_write(async |write| {
+            lorebay_core::remove_person_as(write, &fixture.person, &host.person_id).await
+        })
+        .await?;
+    let refused = read_space(&state, &caller, SPACE).await.unwrap_err();
+    assert_eq!(refused.code(), "agent.declined");
+    assert!(refused.message().english().contains("withdrawn"));
+    let (request, _) = read_person_request_by_id(&state, &fixture.person, &request).await?;
+    assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
+    Ok(())
+}
+
+#[tokio::test]
+async fn org_join_records_one_admission_event_without_a_space() {
+    with_postgres(async |fixture| org_join_event(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| org_join_event(fixture).await.unwrap()).await;
+}
+
+async fn org_join_event(fixture: &Fixture) -> anyhow::Result<()> {
+    let (state, policy, _) = held_state(
+        fixture,
+        Uuid::parse_str(&fixture.person.person_id)?,
+        false,
+        None,
+    );
+    *policy.hold.lock().unwrap() = None;
+    let agent = AgentIdentity {
+        id: Uuid::now_v7().to_string(),
+        name: "Harbor".into(),
+    };
+    join_held_org(&state, &fixture.person, agent.clone()).await?;
+    join_held_org(&state, &fixture.person, agent.clone()).await?;
+    let joined = |event: &Event| {
+        event.kind == "agent.joined"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id.to_string() == agent.id)
+    };
+    let events = wait_for_events(&fixture.database, 1, joined).await?;
+    let events: Vec<_> = events.iter().filter(|event| joined(event)).collect();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].refs.space_id.is_none());
+    assert_eq!(events[0].metadata.get("state"), Some(&json!("admitted")));
     Ok(())
 }

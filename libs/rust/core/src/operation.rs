@@ -2454,8 +2454,13 @@ impl<'a> Write<'a> {
         caller: &Caller,
         new_agent: bool,
     ) -> InterfaceResult<Allowance> {
-        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First)
-            .await
+        self.ask_agent_sign_in_link(
+            caller,
+            new_agent,
+            JoinPass::First,
+            WriteOperation::JoinSpace,
+        )
+        .await
     }
 
     /// Asks only the caller policy when replaying a confirmed space-less sign-in continuation.
@@ -2464,7 +2469,30 @@ impl<'a> Write<'a> {
         caller: &Caller,
         new_agent: bool,
     ) -> InterfaceResult<Allowance> {
-        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat)
+        self.ask_agent_sign_in_link(
+            caller,
+            new_agent,
+            JoinPass::Repeat,
+            WriteOperation::JoinSpace,
+        )
+        .await
+    }
+
+    pub async fn begin_org_join(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First, WriteOperation::JoinOrg)
+            .await
+    }
+
+    pub async fn begin_org_join_repeat(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat, WriteOperation::JoinOrg)
             .await
     }
 
@@ -2473,12 +2501,14 @@ impl<'a> Write<'a> {
         caller: &Caller,
         new_agent: bool,
         pass: JoinPass,
+        operation: WriteOperation,
     ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
-        self.current_operation = Some(WriteOperation::JoinSpace);
+        self.join_new_agent = new_agent;
+        self.current_operation = Some(operation);
         let call = CallContext {
             caller,
-            operation: CallOperation::Write(WriteOperation::JoinSpace),
+            operation: CallOperation::Write(operation),
             target: CallTarget::None,
             space: None,
             person_add: None,
@@ -2492,9 +2522,7 @@ impl<'a> Write<'a> {
             .await?;
         if pass == JoinPass::First
             && !matches!(allowance, Allowance::Refused(_))
-            && let Err(error) = self
-                .allow_write(caller, WriteOperation::JoinSpace, None, None)
-                .await?
+            && let Err(error) = self.allow_write(caller, operation, None, None).await?
         {
             return match error {
                 CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
@@ -3358,6 +3386,7 @@ pub enum WriteOperation {
     HideHomeSuggestion,
     HideSetupCard,
     JoinGoal,
+    JoinOrg,
     JoinSpace,
     JoinSpaceAsOwner,
     LeaveSpace,

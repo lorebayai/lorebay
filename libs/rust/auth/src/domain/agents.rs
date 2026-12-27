@@ -2285,7 +2285,7 @@ fn build_listed_agent(
         current_task,
         last_task_at,
         joined_at: ApiTime(agent.created_at.with_timezone(&chrono::Utc)),
-        awaiting_first_space: false,
+        awaiting_first_space: core.awaiting_first_space,
         refusal,
         refusal_code: agent.refusal_code,
         refusal_values,

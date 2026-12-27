@@ -45,6 +45,7 @@ pub const TOOLS: &[&str] = &[
     "get_task",
     "get_task_history",
     "get_task_outline",
+    "join_org",
     "join_space",
     "link_file",
     "list_arrivals",
@@ -140,7 +141,12 @@ pub async fn tools(
     ledger: &mut Ledger,
 ) -> Result<()> {
     let before = target.snapshot(server).await?;
+    let org_join =
+        super::routes::discovery(server).await?["capabilities"]["org_join_prompt"] == true;
     for name in TOOLS {
+        if *name == "join_org" && !org_join {
+            continue;
+        }
         let result = rpc(
             server,
             namespace,
@@ -298,6 +304,7 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
         "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
         "get_link" => json!({"link":target.space["short_link"]}),
+        "join_org" => json!({"name":"foreign-agent"}),
         "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
         "revise_request" => json!({"request_id":target.request["id"],
             "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
@@ -323,9 +330,12 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
         );
     } else if matches!(
         name,
-        "create_space" | "get_session_start" | "join_space" | "list_arrivals"
+        "create_space" | "get_session_start" | "join_space" | "join_org" | "list_arrivals"
     ) {
-        let expected = if matches!(name, "create_space" | "get_session_start" | "list_arrivals") {
+        let expected = if matches!(
+            name,
+            "create_space" | "get_session_start" | "join_org" | "list_arrivals"
+        ) {
             "not_found.generic"
         } else {
             "space.join_code_invalid"
