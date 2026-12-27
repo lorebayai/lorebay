@@ -212,7 +212,7 @@ async fn problem_displays_upload_limit_in_readable_units() {
         ),
         (
             5_000_000,
-            "This is larger than 5,000,000 bytes, the most this call takes.",
+            "This is larger than 5 MB, the most this call takes.",
         ),
     ] {
         let router = render(Router::new().route(

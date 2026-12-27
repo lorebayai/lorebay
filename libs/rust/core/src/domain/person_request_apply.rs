@@ -37,7 +37,7 @@ use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
 use super::pins::remove_entry_pins;
-use super::request_decide::{HoldAction, settle_held_voids};
+use super::request_decide::{HoldAction, decision_name, settle_held_voids};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
 use super::request_routing::lock_request_space_with_lock;
 use super::short_links::request_short_link;
@@ -881,7 +881,7 @@ async fn check_parent_child_state(
         );
     }
     if parent.status != "pending" || child.status != "pending" {
-        return Err(PersonRequestError::Decided);
+        return Err(proposal_decided_error(write, child, operation).await?);
     }
     if operation == WriteOperation::RejectPersonRequest && parent.reverses_decision.is_some() {
         let number = parent.number.ok_or(PersonRequestError::NotFound)?;
@@ -895,6 +895,24 @@ async fn check_parent_child_state(
         ));
     }
     Ok(())
+}
+
+async fn proposal_decided_error(
+    write: &Write<'_>,
+    child: &proposal::Model,
+    operation: WriteOperation,
+) -> Result<PersonRequestError, PersonRequestError> {
+    if operation == WriteOperation::RevisePersonRequest
+        || !matches!(child.status.as_str(), "approved" | "rejected" | "dismissed")
+    {
+        return Ok(PersonRequestError::Decided);
+    }
+    Ok(PersonRequestError::AlreadyDecided(message!(
+        messages,
+        "request-already-decided-proposal",
+        decision = MessageValue::Text(child.status.clone()),
+        decider = decision_name(write, child.decided_by).await?
+    )))
 }
 
 async fn save_decision(

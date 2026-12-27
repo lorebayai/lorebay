@@ -10,7 +10,6 @@ use crate::messages;
 pub const AGENT_FILE_NAME_MAX_BYTES: usize = 255;
 pub const AGENT_FILE_SUMMARY_MAX_CHARACTERS: usize = 500;
 pub const LINK_ADDRESS_MAX_BYTES: usize = 2048;
-pub const LINK_AUDIENCE_MAX_PEOPLE: usize = 50;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]

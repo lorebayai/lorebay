@@ -520,7 +520,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     // These set limits of their own, which the server's must not also bound.
-    let mut own_limits = file_routes();
+    let mut own_limits = file_routes(state);
     if listener == Listener::Internal {
         bounded = bounded.merge(internal_web_api_routes(state));
         own_limits = own_limits.merge(live_api_routes(state));

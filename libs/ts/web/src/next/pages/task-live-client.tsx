@@ -384,8 +384,8 @@ export function TaskLiveClient({
         target?.searchParams.set("request", key);
         return target?.href;
       },
-      file: (name: string, version?: number) =>
-        spaceFileHref(webBase, scene, name, version),
+      file: (fileId: string, version?: number) =>
+        spaceFileHref(webBase, scene, fileId, version),
     };
   }, [webBase, scene, detail.key]);
   const chapterQuery = at === undefined ? "" : `?at=${at}`;

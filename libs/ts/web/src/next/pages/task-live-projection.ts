@@ -134,7 +134,7 @@ interface FileSource {
   task: TaskDetail;
   clock: TaskClock;
   download: (file: string, version: number) => string;
-  fileHref: (name: string, version?: number) => string | undefined;
+  fileHref: (fileId: string, version?: number) => string | undefined;
 }
 
 function fileRecord(file: OutlineFile, source: FileSource) {

@@ -320,7 +320,8 @@ pub async fn read_space_file(
             },
         )
         .await?;
-    read_file_text(streams, detail, None, text).await
+    let limit = state.settings().core.files.scanned_text;
+    read_file_text(streams, detail, None, text, limit).await
 }
 
 pub(super) async fn space_file_at(
