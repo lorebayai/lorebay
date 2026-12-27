@@ -150,6 +150,11 @@ export function OfferDialog({
   const eligible = available
     ? people?.find(({ id }) => id === person?.id)
     : undefined;
+  const refusal =
+    available && person && people?.length && !eligible
+      ? t("web.taskOffer.dialog.personUnavailable")
+      : (error ??
+        (!available ? t("web.taskOffer.dialog.unavailable") : undefined));
   const byAgent = mode === "by_agent";
   const canSubmit = lifecycle.open && eligible !== undefined && !pending;
   const text =
@@ -204,7 +209,7 @@ export function OfferDialog({
             {available && people?.length ? (
               <PersonPicker
                 people={people}
-                selected={eligible ?? person}
+                selected={eligible}
                 onSelect={(id) => {
                   update({
                     ...draft,
@@ -251,13 +256,8 @@ export function OfferDialog({
                 </p>
               </>
             )}
-            {(error || !available) && (
-              <OutcomeLine
-                outcome={{
-                  kind: "refused",
-                  message: error ?? t("web.taskOffer.dialog.unavailable"),
-                }}
-              />
+            {refusal && (
+              <OutcomeLine outcome={{ kind: "refused", message: refusal }} />
             )}
           </div>
           <div className={css.actions}>
