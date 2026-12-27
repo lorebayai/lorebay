@@ -113,7 +113,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
     operation_id = "upload_file_content",
-    description = "Sends parts, reads progress, or reports completion of an upload_file. Supply exactly one of offset or sent. With offset, the key in the upload address stands in for a bearer token; a report takes the token.",
+    description = "Sends parts, reads progress, or reports completion of an upload_file. Supply exactly one of offset or sent. A person's store takes a bearer token from the sign-in that started it. For an agent's store, the upload address key can send parts or read progress; a report takes the token.",
     security(("bearer" = []), ()),
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
@@ -272,7 +272,6 @@ async fn report<S: WebApiState>(
         .await
         .unwrap_or_else(|never| match never {});
     empty_report(Request::from_parts(parts, body)).await?;
-    caller.agent()?;
     let (space, file) = resolve_report_target(state, caller, path, key.is_some()).await?;
     let call = (
         "POST",

@@ -12,7 +12,7 @@ use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
     AgentMembershipError, Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack,
     CheckpointResult, CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, ConnectStep,
-    CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput,
+    CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, FileAdder, HistoryPageInput,
     JoinPromptRequest, KnowledgeProposalVendor, LatestCheckpoint, NamespaceTaskSummary,
     NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
     PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence,
@@ -1368,8 +1368,12 @@ pub(crate) struct AgentFileResponse {
     key: String,
     #[schema(required = true)]
     short_link: Option<String>,
-    agent_id: String,
-    agent_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_by: Option<FileAdder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2643,6 +2647,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .short_link(file.short_link)
             .agent_id(file.agent_id)
             .agent_name(file.agent_name)
+            .added_by(file.added_by)
             .file_name(file.file_name)
             .summary(file.summary)
             .role(file.role.map(Into::into))

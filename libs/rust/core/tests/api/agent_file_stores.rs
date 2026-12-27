@@ -45,7 +45,8 @@ use uuid::Uuid;
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
     change_space_member_role, new_task, new_task_in_space, page, target, test_comment_count,
-    wait_for_events, with_blob_stores, with_postgres, with_postgres_blob_store, with_sqlite,
+    wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres,
+    with_postgres_blob_store, with_sqlite,
 };
 use super::task_claims::StepClock;
 use crate::space_hold::{hold_for_review, review_hold};
@@ -1695,6 +1696,41 @@ async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
 }
 
 #[tokio::test]
+async fn version_purge_scrubs_person_uploaded_file() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Person file cleanup").await;
+        let mut person = fixture.person.clone();
+        person.person_sign_in_id = Some(Uuid::now_v7().to_string());
+        let file = start_named_as(store, (&fixture.state, &person), &task, "notes.txt", 4)
+            .await
+            .unwrap();
+        put_as(store, (&person, SPACE), &file, 0, b"note".to_vec())
+            .await
+            .unwrap();
+        report_as(store, &fixture.state, (&person, SPACE), &file, 4)
+            .await
+            .unwrap();
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: file.id.parse().unwrap(),
+        };
+        erase_with_cause(store, scope, ErasureCause::Removal).await;
+        let entitlements = Arc::new(StoresRecorded::default());
+        purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
+        let stub = erased_detail(store, &file).await;
+        assert!(stub["tombstone"].is_string());
+        assert!(fixture.read(&task).await.files.is_empty());
+        assert_eq!(
+            entitlements.freed.lock().unwrap()[0].person_id,
+            person.person_id
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn version_purge_scrubs_payload_and_releases_quota_once() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -2472,7 +2508,7 @@ async fn assert_completed_file_order(fixture: &Fixture) {
             })
             .await
             .unwrap();
-        expected.push((linked.file.id, "research".to_owned()));
+        expected.push((linked.file.id, Some("research".to_owned())));
         rate_clock.advance(AGENT_WRITE_WINDOW.as_secs());
     }
 
@@ -2644,7 +2680,7 @@ async fn record_initial_link(
     assert_eq!(first.version_prompt, None);
     let link = first.file.link.as_ref().unwrap();
     assert_eq!(link.recorded_for_name, "alice");
-    assert_eq!(first.file.agent_name, "research");
+    assert_eq!(first.file.agent_name.as_deref(), Some("research"));
     let task_after = read_task(state, &fixture.person, SPACE, task.task_id.expose(), None)
         .await
         .unwrap();

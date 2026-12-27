@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::file_scopes;
-use super::agent_files::link_person_names;
+use super::agent_files::file_person_names;
 use super::agent_names::agent_names_for_reader;
 use super::file_gone::{FILE_GONE_DELETED, erased_values, gone_line};
 use super::id::primary_key;
@@ -474,7 +474,7 @@ pub(super) async fn snapshot_deliverables(
     let mut version_ids = Vec::new();
     let models = files
         .into_iter()
-        .filter(|file| versions.visible(file))
+        .filter(|file| versions.deliverable(file))
         .enumerate()
         .map(|(index, file)| {
             let version = versions.version(file.id);
@@ -890,7 +890,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         .build()
         .completed_for_tasks(space_id, draft_ids.keys().copied().collect())
         .await?;
-    let people = link_person_names(connection, tenant_id, &files).await?;
+    let people = file_person_names(connection, tenant_id, &files, []).await?;
     let versions = FileVisibility::load(connection, &files).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
     let owned_agents;
@@ -905,7 +905,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         agents
     };
     let mut map = HashMap::<_, Vec<_>>::new();
-    for file in files.into_iter().filter(|file| versions.visible(file)) {
+    for file in files.into_iter().filter(|file| versions.deliverable(file)) {
         if let Some(result_id) = draft_ids.get(&file.task_id) {
             let number = task_number(task_numbers, file.task_id)?;
             let version = versions.version(file.id);
@@ -944,7 +944,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
         .build()
         .by_ids(&file_ids.into_iter().collect::<Vec<_>>())
         .await?;
-    let people = link_person_names(connection, tenant_id, &files).await?;
+    let people = file_person_names(connection, tenant_id, &files, []).await?;
     let versions = load_snapshot_versions(connection, &rows).await?;
     let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;

@@ -945,9 +945,14 @@ fn format_check_outcome(
 }
 
 fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {
-    let author = mark_agent(
-        &summary.file.agent_name,
-        Some(&summary.file.agent_id),
+    let author = format_requester(
+        summary.file.agent_name.as_deref(),
+        summary.file.agent_id.as_deref(),
+        summary
+            .file
+            .added_by
+            .as_ref()
+            .map_or("", |person| &person.name),
         agents,
     );
     if let Some(link) = &summary.file.link {
@@ -984,8 +989,8 @@ fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marke
 
 fn format_link_status_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {
     let author = mark_agent(
-        &summary.file.agent_name,
-        Some(&summary.file.agent_id),
+        summary.file.agent_name.as_deref().unwrap_or_default(),
+        summary.file.agent_id.as_deref(),
         agents,
     );
     let link = summary.file.link.as_ref();

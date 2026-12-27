@@ -7,9 +7,9 @@ use base64::prelude::BASE64_STANDARD;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileCompleted, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
-    AgentFileText, FileAt, INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore, StartedAgentFile,
-    StorePart, StoreReport, TaskTarget, put_agent_file_part, read_started_agent_file,
-    report_agent_file, start_agent_file_store, store_start_upload_refusal,
+    AgentFileText, FileAdder, FileAt, INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore,
+    StartedAgentFile, StorePart, StoreReport, TaskTarget, put_agent_file_part,
+    read_started_agent_file, report_agent_file, start_agent_file_store, store_start_upload_refusal,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -42,7 +42,8 @@ pub(super) struct StartRequest {
     #[serde(default)]
     #[schema(value_type = ApiAgentFileRole, default = "requested")]
     role: AgentFileRole,
-    description: String,
+    /// Required for an agent's upload.
+    description: Option<String>,
     text: Option<String>,
     #[serde(default)]
     #[schema(default = false)]
@@ -65,6 +66,10 @@ struct FileRef {
 struct StoreAnswer {
     outcome: WriteOutcome,
     id: String,
+    namespace_id: String,
+    space_id: String,
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
     file: FileRef,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u64>,
@@ -82,11 +87,17 @@ struct StoreAnswer {
 pub(super) struct FileAnswer {
     outcome: WriteOutcome,
     id: String,
+    namespace_id: String,
+    space_id: String,
+    store_id: String,
     key: String,
     #[schema(required = true)]
     short_link: Option<String>,
     name: String,
-    description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_by: Option<FileAdder>,
     role: ApiAgentFileRole,
     #[schema(required = true)]
     text: Option<String>,
@@ -124,6 +135,9 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
                 short_link: store.short_link,
             },
             id: store.id,
+            namespace_id: store.namespace_id,
+            space_id: store.space_id,
+            task_id: store.task_id,
             version: store.version,
             declared_size: store.declared_size,
             received: store.received,
@@ -143,10 +157,14 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
         Ok(Self {
             outcome: WriteOutcome::Done,
             id: file.id,
+            namespace_id: completed.namespace_id,
+            space_id: completed.space_id,
+            store_id: completed.store_id,
             key: file.key,
             short_link: file.short_link,
             name: file.file_name.ok_or_else(missing)?,
-            description: file.summary.ok_or_else(missing)?,
+            description: file.summary,
+            added_by: file.added_by,
             role: file.role.ok_or_else(missing)?.into(),
             text: file.text,
             size: file.size.ok_or_else(missing)?,
@@ -223,9 +241,12 @@ impl StartRequest {
                     .map_err(|error| ApiProblem::invalid("name", "invalid", error.message()))?,
             )
             .summary(
-                AgentFileSummary::try_from(self.description).map_err(|error| {
-                    ApiProblem::invalid("description", "invalid", error.message())
-                })?,
+                self.description
+                    .map(AgentFileSummary::try_from)
+                    .transpose()
+                    .map_err(|error| {
+                        ApiProblem::invalid("description", "invalid", error.message())
+                    })?,
             )
             .role(self.role)
             .text(
@@ -243,7 +264,7 @@ impl StartRequest {
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
     operation_id = "upload_file",
-    description = "Opens a file store for a task or publishes a file with inline content.",
+    description = "Opens a file store for a task or publishes a file with inline content. A person with write access can add a separate file to a Planned, Working, Waiting, or Done task.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
@@ -294,7 +315,6 @@ pub(super) async fn start<S: WebApiState>(
     if input.size > lorebay_core::STORE_SIZE_LIMIT {
         return Err(lorebay_core::AgentFileError::FileTooLarge.into());
     }
-    caller.agent()?;
     let (space, task, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",

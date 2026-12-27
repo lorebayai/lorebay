@@ -135,16 +135,13 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
             .state
             .run_write_in_transaction(&transaction, async |write| {
                 new_space(write, &fixture.person, "second-team").await?;
-                let error = start_agent_file_store(
-                    write,
-                    &streams,
-                    &fixture.person,
-                    target(&task),
-                    agent_file_store_input(),
-                )
-                .await
-                .unwrap_err();
-                assert_eq!(error.code(), "task.agent_only");
+                let mut input = agent_file_store_input();
+                input.file.summary = None;
+                let error =
+                    start_agent_file_store(write, &streams, &fixture.agent, target(&task), input)
+                        .await
+                        .unwrap_err();
+                assert_eq!(error.code(), "validation.failed");
                 Ok::<_, anyhow::Error>(())
             })
             .await;

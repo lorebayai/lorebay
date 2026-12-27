@@ -19,7 +19,7 @@ use lorebay_storage::{
     lock_scope_for_publish, open, open_range, record_bytes, record_bytes_many, seal, seal_part,
     sealed_len, take_bytes, write as write_blob,
 };
-use lorebay_types::{Clock, Sha256, TextHiddenRun};
+use lorebay_types::{Clock, Secret, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
-use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
+use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
 use super::space_state::{SpaceEntry, open_locked_space, open_space};
 use super::storage_events::{PurgeEvents, StorageSettlement, ended_store_refs};
@@ -56,8 +56,8 @@ use crate::repository::{
     active_space_holds,
 };
 use crate::{
-    AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
-    FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
+    AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
+    FileStreams, FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
     PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, Settings, StorageOrigin, TargetKind,
     TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
 };
@@ -153,6 +153,10 @@ pub struct AgentFileStore {
     pub version: Option<u64>,
     #[serde(skip_serializing)]
     pub space_id: String,
+    #[serde(skip_serializing)]
+    pub namespace_id: String,
+    #[serde(skip_serializing)]
+    pub task_id: Secret<String>,
     pub upload: String,
     pub declared_size: u64,
     pub received: u64,
@@ -302,7 +306,12 @@ pub async fn start_agent_file_store(
     write
         .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
         .await??;
-    caller.agent()?;
+    let person_sign_in = if caller.is_agent() {
+        caller.agent()?;
+        None
+    } else {
+        Some(person_store_sign_in(caller)?)
+    };
     let id = Uuid::now_v7();
     write.check_store(caller, id, input.size).await??;
     let location = Location::new(
@@ -318,6 +327,7 @@ pub async fn start_agent_file_store(
     let multipart = Multipart::new()?;
     let store = version::ActiveModel {
         id: Set(id),
+        person_sign_in_id: Set(person_sign_in),
         storage_key: Set(Some(location.as_str().to_owned())),
         declared_size: Set(Some(input.size as i64)),
         received: Set(Some(0)),
@@ -327,19 +337,19 @@ pub async fn start_agent_file_store(
         )),
         ..Default::default()
     };
-    let (parent, row, task_title, removed) =
-        insert_registration(write, caller, target, input.file, store).await?;
-    check_scopes(write.transaction(), &row).await?;
+    let registration = insert_registration(write, caller, target, input.file, store).await?;
+    let row = &registration.version;
+    check_scopes(write.transaction(), row).await?;
     record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
     let mut answer = store_answer(
         write.handle(),
         caller,
-        (&parent, &row),
+        (&registration.file, row),
         write.state(),
-        task_title,
+        registration.task,
     )
     .await?;
-    answer.removed = removed;
+    answer.removed = registration.removed;
     Ok(answer)
 }
 
@@ -355,20 +365,7 @@ pub async fn read_started_agent_file(
             WriteOperation::CompleteAgentFile,
             store_target(None, file_id),
             async |handle| {
-                handle
-                    .check_live_tenant(&caller.tenant_id)
-                    .await
-                    .map_err(SpaceAccessError::from)?;
-                let row = store_row(handle.transaction(), caller, file_id).await?;
-                check_space(
-                    OperationAccess::Read(handle),
-                    caller,
-                    &row.space_id.to_string(),
-                    READ_ROLES,
-                )
-                .await
-                .map_err(|error| unknown_file(error.into()))?;
-                check_scopes(handle.transaction(), &row).await?;
+                let row = readable_started_store(handle, caller, file_id).await?;
                 let parent = file_parent(handle.transaction(), row.file_id, false).await?;
                 let task = TaskRepository::builder()
                     .connection(handle.transaction())
@@ -391,13 +388,51 @@ pub async fn read_started_agent_file(
                 if row.refused_at.is_some() {
                     return Err(ended_store_error(&row, caller, &state.settings().catalogs));
                 }
+                if !caller.is_agent() {
+                    check_file_report((state, handle), &task, caller).await?;
+                    preflight_store_hold(handle, &row).await?;
+                }
                 part_open(&row, received(&row)?)?;
-                let store =
-                    store_answer(handle, caller, (&parent, &row), state, task.title).await?;
+                let store = store_answer(
+                    handle,
+                    caller,
+                    (&parent, &row),
+                    state,
+                    (encode_task_id(task.random_id), task.title),
+                )
+                .await?;
                 Ok(StartedAgentFile::Open(store))
             },
         )
         .await
+}
+
+async fn readable_started_store(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    store: &str,
+) -> Result<version::Model, AgentFileError> {
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let row = store_row(handle.transaction(), caller, store).await?;
+    let roles = if caller.is_agent() {
+        READ_ROLES
+    } else {
+        WRITE_ROLES
+    };
+    check_space(
+        OperationAccess::Read(handle),
+        caller,
+        &row.space_id.to_string(),
+        roles,
+    )
+    .await
+    .map_err(|error| unknown_file(error.into()))?;
+    check_store_owner(caller, &row)?;
+    check_scopes(handle.transaction(), &row).await?;
+    Ok(row)
 }
 
 /// The size `store` declared, for a report that brings no count of its own.
@@ -529,7 +564,7 @@ pub async fn complete_agent_file(
             store_target(report.at.as_ref(), report.store),
         )
         .await??;
-    let (mut task, parent, row) = checked_store(
+    let (task, parent, row) = checked_store(
         write.access(),
         caller,
         report.at.as_ref(),
@@ -555,20 +590,41 @@ pub async fn complete_agent_file(
         .await;
     }
     check_file_report((write.state(), write.handle()), &task, caller).await?;
+    publish_prepared_file(write, caller, (task, parent, row), reported_at, content).await
+}
+
+async fn publish_prepared_file(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (mut task, parent, row): (space_task::Model, file::Model, version::Model),
+    reported_at: i64,
+    content: Option<PreparedVersion>,
+) -> Result<AgentFileCompleted, AgentFileError> {
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
     }
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let (time, state) = if caller.is_agent() {
+        super::task_leases::renew(write, caller, &mut task).await?;
+        (
+            reported_at.max(wire_time(task.last_activity_at)),
+            FileVersionState::Draft,
+        )
+    } else {
+        (reported_at, FileVersionState::Final)
+    };
     let id = row.id;
     let size = received(&row)?;
-    let time = reported_at.max(wire_time(task.last_activity_at));
     let content = content.ok_or(StorageError::Corrupt)?;
     let (parent, row) =
-        persist_completed_file(write.transaction(), parent, row, time, content).await?;
+        persist_completed_file(write.transaction(), parent, row, (time, state), content).await?;
     let task_id = encode_task_id(task.random_id);
-    let title = record_file_work(write, task, time).await?;
+    let title = if caller.is_agent() {
+        record_file_work(write, task, time).await?
+    } else {
+        task.title
+    };
     finish_completed_file(write, caller, (parent, &row), (id, size), (task_id, title)).await
 }
 
@@ -617,7 +673,7 @@ async fn persist_completed_file(
     transaction: &DatabaseTransaction,
     parent: file::Model,
     row: version::Model,
-    time: i64,
+    (time, state): (i64, FileVersionState),
     content: PreparedVersion,
 ) -> Result<(file::Model, version::Model), AgentFileError> {
     let number = next_file_version(&parent)?;
@@ -637,7 +693,7 @@ async fn persist_completed_file(
             .map_err(|_| AgentFileError::FileTooLarge)?);
     }
     row.version_number = Set(Some(number));
-    row.state = Set(Some(FileVersionState::Draft.as_str().to_owned()));
+    row.state = Set(Some(state.as_str().to_owned()));
     row.size = Set(Some(size));
     row.content_hash = Set(Some(content.hash));
     row.scanned = Set(Some(content.scanned));
@@ -647,7 +703,7 @@ async fn persist_completed_file(
         .connection(transaction)
         .build();
     if let Some(previous) = parent.latest_version {
-        versions.supersede_draft(parent.id, previous).await?;
+        versions.supersede_latest(parent.id, previous).await?;
     }
     let row = versions.update(row).await?;
     let mut parent = parent.into_active_model();
@@ -798,15 +854,19 @@ pub async fn get_agent_file_download(
                 let number = row.version_number.ok_or(StorageError::Corrupt)?;
                 let download = format!("{download}?v={number}");
                 let stored = row.state.as_deref().map(FileVersionState::from_db);
-                let state = TurnedDown::load(handle.transaction(), from_ref(&parent))
-                    .await?
-                    .state(parent.id, Some(number as u64), stored.transpose()?)
-                    .filter(|state| {
-                        matches!(
-                            state,
-                            FileVersionState::Canceled | FileVersionState::Declined
-                        )
-                    });
+                let state = if row.agent_id.is_some() {
+                    TurnedDown::load(handle.transaction(), from_ref(&parent))
+                        .await?
+                        .state(parent.id, Some(number as u64), stored.transpose()?)
+                        .filter(|state| {
+                            matches!(
+                                state,
+                                FileVersionState::Canceled | FileVersionState::Declined
+                            )
+                        })
+                } else {
+                    None
+                };
                 Ok(AgentFileDownload { download, state })
             },
         )
@@ -1032,11 +1092,21 @@ async fn store_answer(
     caller: &Caller,
     (parent, row): (&file::Model, &version::Model),
     state: &LibraryState,
-    task_title: String,
+    (task_id, task_title): (String, String),
 ) -> Result<AgentFileStore, AgentFileError> {
     let id = row.id;
     let base = &state.settings().authorization_server;
-    let address = content_address(handle, caller, parent, base, "upload").await?;
+    let address = if caller.is_agent() {
+        content_address(handle, caller, parent, base, "upload").await?
+    } else {
+        format!(
+            "{}/v1/namespaces/{}/spaces/{}/files/{}/upload",
+            base.trim_end_matches('/'),
+            row.tenant_id,
+            row.space_id,
+            parent.id
+        )
+    };
     // An agent's tool keeps its token from it, so the address itself lets the bytes be sent.
     let key = caller
         .agent_sign_in_id
@@ -1056,6 +1126,8 @@ async fn store_answer(
             &parent.link_token,
         ),
         space_id: row.space_id.to_string(),
+        namespace_id: row.tenant_id.to_string(),
+        task_id: task_id.into(),
         upload: format!("{address}?store={id}{key}"),
         declared_size: stored_declared_size(row)?,
         received: received(row)?,
@@ -1922,7 +1994,12 @@ async fn checked_store(
     store: &str,
     completing: bool,
 ) -> Result<(space_task::Model, file::Model, version::Model), AgentFileError> {
-    caller.agent()?;
+    let action = if caller.is_agent() {
+        caller.agent()?;
+        TaskAction::CompleteAgentFile
+    } else {
+        TaskAction::AddFile
+    };
     let handle = access.handle();
     let tx = handle.transaction();
     handle
@@ -1948,13 +2025,29 @@ async fn checked_store(
             path_space: at.map(|at| at.space),
             task_id: &task_id,
         }
-        .check(TaskAction::CompleteAgentFile),
+        .check(action),
     )
     .await
     .map_err(|error| match at {
         Some(_) => error.into(),
         None => unknown_file(error.into()),
     })?;
+    check_store_owner(caller, &candidate)?;
+    let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
+    check_scopes(tx, &row).await?;
+    if let OperationAccess::Read(_) = access {
+        preflight_store_hold(handle, &row).await?;
+    }
+    Ok((task, parent, row))
+}
+
+async fn lock_store(
+    handle: OperationHandle<'_>,
+    parent: file::Model,
+    candidate: version::Model,
+    completing: bool,
+) -> Result<(file::Model, version::Model), AgentFileError> {
+    let tx = handle.transaction();
     let lock = matches!(handle, OperationHandle::Write(..));
     let parent = if lock {
         file_parent(tx, parent.id, true).await?
@@ -1970,11 +2063,33 @@ async fn checked_store(
         versions.by_id(candidate.id, lock).await?
     }
     .ok_or(AgentFileError::NotFound)?;
-    check_scopes(tx, &row).await?;
-    if let OperationAccess::Read(_) = access {
-        preflight_store_hold(handle, &row).await?;
+    Ok((parent, row))
+}
+
+fn person_store_sign_in(caller: &Caller) -> Result<Uuid, CallerError> {
+    caller
+        .person_sign_in_id
+        .as_deref()
+        .and_then(stored_id)
+        .ok_or(CallerError::InvalidSession)
+}
+
+fn owns_person_store(caller: &Caller, row: &version::Model) -> bool {
+    !caller.is_agent()
+        && row.person_id == stored_id(caller.person_id())
+        && person_store_sign_in(caller).is_ok_and(|id| row.person_sign_in_id == Some(id))
+}
+
+fn check_store_owner(caller: &Caller, row: &version::Model) -> Result<(), AgentFileError> {
+    if caller.is_agent() && row.erased_at.is_some() {
+        return Ok(());
     }
-    Ok((task, parent, row))
+    match (caller.is_agent(), row.agent_id.is_some()) {
+        (true, true) => Ok(()),
+        (false, true) => Err(CallerError::AgentRequired.into()),
+        (false, false) if owns_person_store(caller, row) => Ok(()),
+        _ => Err(AgentFileError::NotFound),
+    }
 }
 
 async fn check_store_path(
@@ -2091,7 +2206,11 @@ fn part_open(row: &version::Model, offset: u64) -> Result<bool, AgentFileError> 
 }
 
 fn ended_store_error(row: &version::Model, caller: &Caller, catalogs: &Catalogs) -> AgentFileError {
-    if caller.agent_id() != row.agent_id {
+    let owns_refusal = row.agent_id.map_or_else(
+        || owns_person_store(caller, row),
+        |id| caller.agent_id() == Some(id),
+    );
+    if !owns_refusal {
         return AgentFileError::StoreEnded;
     }
     match (
