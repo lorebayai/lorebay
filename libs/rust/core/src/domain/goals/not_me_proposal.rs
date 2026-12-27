@@ -15,6 +15,7 @@ use crate::domain::request_not_me::{
 use crate::domain::request_routing::lock_request_space;
 use crate::domain::space_access::{SpaceAccessError, WRITE_ROLES};
 use crate::domain::stored::stored_time;
+use crate::domain::task_leases::cascade_walk;
 use crate::entity::{space_goal, space_person_request, space_request_relay, space_task};
 use crate::repository::{GoalRepository, PersonRequestRepository};
 use crate::{Caller, DecidedRequest, NotMeRequestInput, PersonRequestError, Write, messages};
@@ -57,11 +58,15 @@ pub(in crate::domain) async fn not_me_goal_proposal(
                 "declined"
             };
     let key = goal_key(&locked.goal);
-    let planned = locked
+    let direct_planned: Vec<_> = locked
         .tasks
         .iter()
-        .filter(|task| task.state == "planned")
-        .count();
+        .filter(|task| task.goal_id == Some(locked.goal.id) && task.state == "planned")
+        .cloned()
+        .collect();
+    let (mut canceled, _) = cascade_walk(&direct_planned, &locked.tasks);
+    canceled.extend(direct_planned.iter().map(|task| task.id));
+    let planned = canceled.len();
     let preview = if stands {
         vec![if planned == 0 {
             message!(

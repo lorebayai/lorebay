@@ -1,7 +1,9 @@
 use lorebay_core::{
-    Caller, CreatedTask, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState,
-    ProposedGoal, TaskFlagKind, TaskState, approve_goal, claim_task, decline_goal,
-    deliver_ordinary_arrivals, get_goal, propose_goal, pursue_goal, read_person_request, read_task,
+    Caller, CheckpointHeadline, CreatedTask, Goal, GoalApproval, GoalDecline, GoalError, GoalState,
+    LibraryState, NewCheckpoint, OfferTask, ProposedGoal, TaskChanges, TaskFlagKind,
+    TaskGoalChange, TaskState, add_checkpoint, approve_goal, change_task, claim_task, decline_goal,
+    deliver_ordinary_arrivals, get_goal, offer_task, propose_goal, pursue_goal,
+    read_person_request, read_task,
 };
 use serde_json::json;
 
@@ -439,6 +441,98 @@ async fn departure_cancels_claimed_work_with_current_proposal_reason() {
                 .task;
             assert_eq!(read.state, TaskState::Canceled);
             assert_eq!(read.state_reason_code.as_deref(), Some(reason));
+        }
+    })
+    .await;
+}
+
+async fn proposal_cancellation_tree(
+    r: &super::confirming::RelayTeam,
+    goal: &Goal,
+    recipient: &Caller,
+) -> (CreatedTask, CreatedTask, CreatedTask) {
+    let root = claimed_proposal_work(r, goal, &r.quill).await;
+    let child = super::tasks::try_plan(
+        &r.state,
+        (&r.quill, SPACE),
+        root.task_id.expose(),
+        "Working child",
+        None,
+    )
+    .await
+    .unwrap();
+    r.state
+        .run_write(async |w| claim_task(w, &r.quill, target(&child)).await)
+        .await
+        .unwrap();
+    let change = TaskChanges::builder().goal(TaskGoalChange::Unfiled).build();
+    r.state
+        .run_write(async |w| change_task(w, &r.quill, target(&child), change).await)
+        .await
+        .unwrap();
+    let grandchild = super::tasks::try_plan(
+        &r.state,
+        (&r.quill, SPACE),
+        child.task_id.expose(),
+        "Planned grandchild",
+        None,
+    )
+    .await
+    .unwrap();
+    let checkpoint = NewCheckpoint::builder()
+        .headline(CheckpointHeadline::try_from("Hand off the root".to_owned()).unwrap())
+        .body(None)
+        .steps(None)
+        .build();
+    r.state
+        .run_write(async |w| add_checkpoint(w, &r.quill, target(&root), checkpoint).await)
+        .await
+        .unwrap();
+    let offer = OfferTask::builder()
+        .task_id(root.task_id.clone())
+        .to(recipient.person_id())
+        .build();
+    r.state
+        .run_write(async |w| offer_task(w, &r.quill, SPACE, offer).await)
+        .await
+        .unwrap();
+    (root, child, grandchild)
+}
+
+#[tokio::test]
+async fn not_me_preview_stops_cancellation_at_working_child() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release opens")],
+            (false, false),
+        )
+        .await;
+        let goal = propose(&r.state, &r.quill).await;
+        approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+            .await
+            .unwrap();
+        let (root, child, grandchild) = proposal_cancellation_tree(&r, &goal, &f.person).await;
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let decision = relayed_decision(&r, key).await;
+        let preview = super::confirming::confirm_not_me(&r, key, decision).await;
+        assert_eq!(
+            preview,
+            vec![format!(
+                "Returns {} to Proposed and cancels 1 planned task.",
+                goal.key
+            )]
+        );
+        for (task, state) in [
+            (&root, TaskState::Canceled),
+            (&child, TaskState::Working),
+            (&grandchild, TaskState::Planned),
+        ] {
+            let read = read_task(&r.state, &r.sam, SPACE, &task.key, None)
+                .await
+                .unwrap()
+                .task;
+            assert_eq!(read.state, state);
         }
     })
     .await;
