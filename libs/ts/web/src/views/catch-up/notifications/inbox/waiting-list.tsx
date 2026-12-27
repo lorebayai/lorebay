@@ -232,6 +232,9 @@ export function WaitingList({
                           leads
                           values={[
                             snapshot.words,
+                            ...(outcomes[item.id]?.knowledgeDecisions?.map(
+                              ({ words }) => words,
+                            ) ?? []),
                             item.receipt?.channelCode === "web"
                               ? t("web.catchUp.inbox.onTheWeb")
                               : item.receipt?.channel &&

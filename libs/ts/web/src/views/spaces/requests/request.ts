@@ -175,6 +175,12 @@ export type Outcome = {
   message?: string;
   /** `message` with its quoted values isolated, for drawing. */
   rich?: ReactNode;
+  knowledgeDecisions?: readonly {
+    id: string;
+    words: string;
+    actor: string | null;
+    reason: string | null;
+  }[];
 };
 
 export type HeldPick = { until: number };

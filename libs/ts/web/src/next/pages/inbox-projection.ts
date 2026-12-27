@@ -6,6 +6,7 @@ import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 
 import {
+  inboxKnowledgeProposals,
   requiresInboxHandoff,
   type InboxDecision,
   type InboxRequest,
@@ -17,6 +18,7 @@ import {
   agentJoinName,
   knowledgeProposalName,
 } from "../../tables/request-name";
+import { isKnowledgeProposal } from "../../tables/request-notice";
 import { hasReview } from "../../tables/review-decision";
 import type { NotificationGroup } from "../../slots";
 import { refusalText } from "../../shell/action-result";
@@ -407,6 +409,30 @@ export function requestView(
   };
 }
 
+function mixedKnowledgeOutcome(t: Translate, row: InboxRequest) {
+  if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
+  const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
+  if (!proposals.success) return;
+  const approved = proposals.data.filter(({ status }) => status === "approved");
+  const declined = proposals.data.filter(({ status }) => status === "rejected");
+  if (!approved.length || !declined.length) return;
+  return {
+    summary: t("web.catchUp.inbox.mixedKnowledgeOutcome", {
+      approved: approved.length,
+      declined: declined.length,
+    }),
+    decisions: proposals.data.map((proposal) => ({
+      id: proposal.id,
+      words: t("web.catchUp.inbox.knowledgeChangeOutcome", {
+        title: `\u2068${proposal.proposed_title}\u2069`,
+        status: proposal.status,
+      }),
+      actor: proposal.decided_by,
+      reason: proposal.reject_reason,
+    })),
+  };
+}
+
 export function resolutionOutcome(
   t: Translate,
   row: InboxRequest,
@@ -423,6 +449,16 @@ export function resolutionOutcome(
       reason: outcome,
       showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
+  const mixed = mixedKnowledgeOutcome(t, row);
+  if (mixed)
+    return {
+      verb: "Resolved",
+      actor: by?.name,
+      answer: mixed.summary,
+      message: mixed.summary,
+      channel: channelWords(t, resolution),
+      knowledgeDecisions: mixed.decisions,
+    };
   const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
   const answer = resolution.outcome_bare
     ? ""
