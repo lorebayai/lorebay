@@ -146,6 +146,7 @@ export const AddFound: Story = {
     await dialog.findByText(foundMemberNote);
     await expect(readMember).toHaveBeenCalledTimes(1);
     await expect(dialog.getByRole("status")).toHaveTextContent(foundMemberNote);
+    await expect(dialog.getByRole("combobox")).toHaveTextContent("Contributor");
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
     await userEvent.clear(input);
     await expect(dialog.getByRole("status")).toBeEmptyDOMElement();
@@ -162,6 +163,26 @@ export const AddFoundPhone: Story = {
   tags: ["rtl"],
   args: { ...AddFound.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AddFoundRole: Story = {
+  name: "Add people, a member found with a role",
+  args: {
+    state: "add-found",
+    addPeopleOutside: <FoundMemberFill role="Viewer" />,
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    await dialog.findByText(foundMemberNote);
+    await expect(dialog.getByRole("combobox")).toHaveTextContent("Viewer");
+    await userEvent.click(dialog.getByRole("button", { name: /^Add$/u }));
+    await expect(
+      await page.findByRole("button", {
+        name: new RegExp(`${foundMember.name}.*Viewer`, "u"),
+      }),
+    ).toBeVisible();
+  },
 };
 
 export const Viewer: Story = {
