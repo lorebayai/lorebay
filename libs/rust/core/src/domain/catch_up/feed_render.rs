@@ -2063,7 +2063,7 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
     group(
         lines,
         |line| {
-            if line.counts.contains_key("check_reading") {
+            if line.kind == "goal_update" || line.counts.contains_key("check_reading") {
                 return None;
             }
             line.actor

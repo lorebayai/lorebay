@@ -546,7 +546,7 @@ fn valid_record(event: &Event, record: &RecordRef, membership: bool) -> bool {
         || (record.kind == "goal"
             && matches!(
                 event.kind.as_str(),
-                "finding.added" | "plan.revised" | "spend_report.added"
+                "finding.added" | "goal_update.added" | "plan.revised" | "spend_report.added"
             ))
 }
 
