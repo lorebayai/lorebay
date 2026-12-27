@@ -543,9 +543,11 @@ function sameBinding(
 async function prepareGoal(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "goal-preview" | "goal-confirm" }>,
+  reader?: string,
 ): Promise<PreparedWrite | { kind: "goal-changed" }> {
   const { request, revision, goal } = intent;
   const row = await readFocusedRequest(scope.namespaceId, request);
+  if (row.state === "resolved") await alreadyDecided(row, reader);
   if (
     !row.target ||
     row.target.id !== goal ||
@@ -1235,7 +1237,11 @@ export async function prepareInboxSubmission(
           break;
         case "goal-preview":
         case "goal-confirm":
-          prepared = await prepareGoal(scope, write);
+          prepared = await prepareGoal(
+            scope,
+            write,
+            access.namespace.person_id,
+          );
           break;
       }
     } catch (error) {
