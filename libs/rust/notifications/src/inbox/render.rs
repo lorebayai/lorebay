@@ -18,8 +18,8 @@ use crate::email::action_url;
 use crate::repository::notification::StoredUpdate;
 use crate::types::{SPACES_ARCHIVED, open_label, task_activity};
 use crate::{
-    Channel, CommentNoticeFacts, Fields, NotificationsState, RenderContext, RenderedText,
-    UpdateKind, with_moment_facts,
+    Channel, CommentNoticeFacts, DecisionFacts, Fields, NotificationsState, RenderContext,
+    RenderedText, UpdateKind, with_moment_facts,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -174,6 +174,7 @@ pub(crate) struct RenderCandidate<'a> {
     pub(crate) agent_person: Option<String>,
     pub(crate) comment: Option<Box<CommentNoticeFacts>>,
     pub(crate) current: BTreeMap<Uuid, MessageValue>,
+    pub(crate) decision: Option<Box<DecisionFacts>>,
     pub(crate) fields: &'a Fields,
     pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
     pub(crate) update: &'a StoredUpdate,
@@ -246,6 +247,7 @@ pub(crate) fn render_text(
     let ctx = RenderContext {
         names,
         comment: candidate.comment,
+        decision: candidate.decision,
         agent_person: candidate.agent_person,
         ..base.clone()
     };
