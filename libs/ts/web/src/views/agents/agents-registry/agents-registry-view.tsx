@@ -29,6 +29,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Fragment,
   useContext,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -449,30 +450,49 @@ function RegistrySpaces({
   );
 }
 
-function RegistryRow({
+function registryStatusWords({
+  agent,
+  viewerId,
+  date,
+  placed,
+  t,
+}: {
+  agent: RegistryAgentRecord;
+  viewerId: string;
+  date: string | undefined;
+  placed: boolean;
+  t: ReturnType<typeof useTranslations>;
+}) {
+  const { disconnected } = agent;
+  if (disconnected) {
+    return t("web.agents.registry.disconnected", {
+      actor: disconnected.by === viewerId ? "you" : disconnected.actor.kind,
+      name:
+        disconnected.actor.kind === "person"
+          ? `\u2068${disconnected.actor.name}\u2069`
+          : "",
+      brand: t("brand"),
+      hasDate: date ? "yes" : "no",
+      date: date ?? "",
+    });
+  }
+  if (agent.status === "idle" && !placed)
+    return t("web.agents.registry.idleNoSpace");
+  return t("web.agents.registry.statusLabel", { status: agent.status });
+}
+
+function useRegistryFactsModel({
   agent,
   detail,
   navigation,
   viewerId,
   asOf,
-  id,
-  selected,
-  onSelect,
-  end,
-  called,
-  phone,
 }: {
   agent: RegistryAgentRecord;
-  called: string;
   detail?: RegistryStatusDetail;
   navigation: RouteNavigation;
   viewerId: string;
   asOf: number;
-  id: string;
-  selected: boolean;
-  onSelect?: (checked: boolean) => void;
-  end?: ReactNode;
-  phone: boolean;
 }) {
   const t = useTranslations();
   const blocked = useBlockedTaskLabel(detail?.blockingTask, navigation);
@@ -508,6 +528,149 @@ function RegistryRow({
                 : format.age(minutes);
             })()
           : undefined;
+  const plainStatus = disconnected
+    ? t("web.agents.registry.disconnected", {
+        actor: disconnected.by === viewerId ? "you" : disconnected.actor.kind,
+        name:
+          disconnected.actor.kind === "person"
+            ? `\u2068${disconnected.actor.name}\u2069`
+            : "",
+        brand: t("brand"),
+        hasDate: date ? "yes" : "no",
+        date: date ?? "",
+      })
+    : agent.status === "idle" && !placed
+      ? t("web.agents.registry.idleNoSpace")
+      : (
+          <StatusLabel
+            object={object}
+            state={state}
+            who={detail?.who}
+            since={since}
+          />
+        );
+  const statusText = registryStatusWords({ agent, viewerId, date, placed, t });
+  return { seen, placed, spaces, private_spaces, blocked, plainStatus, statusText };
+}
+
+function RegistryAgentSheet({
+  agent,
+  called,
+  detail,
+  navigation,
+  viewerId,
+  asOf,
+  rowId,
+  onClose,
+}: {
+  agent: RegistryAgentRecord;
+  called: string;
+  detail?: RegistryStatusDetail;
+  navigation: RouteNavigation;
+  viewerId: string;
+  asOf: number;
+  rowId: string;
+  onClose: () => void;
+}) {
+  const t = useTranslations();
+  const { seen, placed, spaces, private_spaces, blocked, plainStatus } =
+    useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
+  return (
+    <PhoneSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <PhoneSheetContent
+        title={called}
+        finalFocus={() =>
+          document
+            .getElementById(`${rowId}${agent.id}`)
+            ?.querySelector<HTMLElement>("[data-registry-open]") ?? null
+        }
+      >
+        <div className={styles.sheetFacts}>
+          <RegistryAgentFacts
+            agent={{ name: agent.name, harness: harness(agent) }}
+            vendor={agent.vendor.name}
+            sponsor={agent.sponsor.name}
+            status={
+              <RegistryAgentStatus
+                state={registryStatus(agent)}
+                status={blocked ?? plainStatus}
+              />
+            }
+            seen={seen}
+            spaces={
+              placed && (
+                <RegistrySpaces
+                  spaces={spaces}
+                  private_spaces={private_spaces}
+                />
+              )
+            }
+          />
+          <PhoneSheetAction variant="primary">
+            {t("web.agents.registry.done")}
+          </PhoneSheetAction>
+        </div>
+      </PhoneSheetContent>
+    </PhoneSheet>
+  );
+}
+
+function RegistryRow({
+  agent,
+  detail,
+  navigation,
+  viewerId,
+  asOf,
+  id,
+  selected,
+  onSelect,
+  onOpenDetails,
+  end,
+  called,
+  phone,
+}: {
+  agent: RegistryAgentRecord;
+  called: string;
+  detail?: RegistryStatusDetail;
+  navigation: RouteNavigation;
+  viewerId: string;
+  asOf: number;
+  id: string;
+  selected: boolean;
+  onSelect?: (checked: boolean) => void;
+  onOpenDetails?: () => void;
+  end?: ReactNode;
+  phone: boolean;
+}) {
+  const t = useTranslations();
+  const { seen, placed, spaces, private_spaces, blocked, plainStatus, statusText } =
+    useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
+  const { disconnected } = agent;
+  const facts = (
+    <RegistryAgentFacts
+      compact={phone && Boolean(onOpenDetails)}
+      agent={{ name: agent.name, harness: harness(agent) }}
+      vendor={agent.vendor.name}
+      sponsor={agent.sponsor.name}
+      status={
+        <RegistryAgentStatus
+          state={registryStatus(agent)}
+          status={phone && onOpenDetails ? plainStatus : (blocked ?? plainStatus)}
+        />
+      }
+      seen={seen}
+      spaces={
+        placed && (
+          <RegistrySpaces spaces={spaces} private_spaces={private_spaces} />
+        )
+      }
+    />
+  );
   return (
     <RegistryListRow
       role="listitem"
@@ -536,48 +699,19 @@ function RegistryRow({
       }
       end={end}
     >
-      <RegistryAgentFacts
-        agent={{ name: agent.name, harness: harness(agent) }}
-        vendor={agent.vendor.name}
-        sponsor={agent.sponsor.name}
-        status={
-          <RegistryAgentStatus
-            state={registryStatus(agent)}
-            status={
-              disconnected
-                ? t("web.agents.registry.disconnected", {
-                    actor:
-                      disconnected.by === viewerId
-                        ? "you"
-                        : disconnected.actor.kind,
-                    name:
-                      disconnected.actor.kind === "person"
-                        ? `\u2068${disconnected.actor.name}\u2069`
-                        : "",
-                    brand: t("brand"),
-                    hasDate: date ? "yes" : "no",
-                    date: date ?? "",
-                  })
-                : agent.status === "idle" && !placed
-                  ? t("web.agents.registry.idleNoSpace")
-                  : (blocked ?? (
-                      <StatusLabel
-                        object={object}
-                        state={state}
-                        who={detail?.who}
-                        since={since}
-                      />
-                    ))
-            }
-          />
-        }
-        seen={seen}
-        spaces={
-          placed && (
-            <RegistrySpaces spaces={spaces} private_spaces={private_spaces} />
-          )
-        }
-      />
+      {phone && onOpenDetails ? (
+        <button
+          type="button"
+          data-registry-open=""
+          className={styles.phoneRowButton}
+          aria-label={`${called}, ${statusText}`}
+          onClick={onOpenDetails}
+        >
+          {facts}
+        </button>
+      ) : (
+        facts
+      )}
     </RegistryListRow>
   );
 }
@@ -745,6 +879,17 @@ function RegistryScope({
   const visible = page
     ? agents
     : matchingRegistryAgents(agents, query, filters);
+  const [detailAgentId, setDetailAgentId] = useState<string>();
+  const detailAgent =
+    phone && detailAgentId
+      ? visible.find(({ id }) => id === detailAgentId)
+      : undefined;
+  useEffect(() => {
+    if (detailAgentId && !detailAgent) {
+      setDetailAgentId(undefined);
+      focusFilters();
+    }
+  }, [detailAgentId, detailAgent]);
   const counts = page ? page.counts : registryCounts(agents, statusDetails);
   const stale = availability === "stale";
   const narrowed =
@@ -1003,6 +1148,13 @@ function RegistryScope({
                     selected={selected.some(({ id }) => id === agent.id)}
                     phone={phone}
                     end={agentRegistryRowEnd?.[agent.id]}
+                    onOpenDetails={
+                      phone
+                        ? () => {
+                            setDetailAgentId(agent.id);
+                          }
+                        : undefined
+                    }
                     onSelect={
                       disconnect
                         ? (checked) => {
@@ -1152,6 +1304,27 @@ function RegistryScope({
             setDisconnected(0);
           }}
           onConfirm={() => confirm(currentReview)}
+        />
+      )}
+      {phone && detailAgent && (
+        <RegistryAgentSheet
+          agent={detailAgent}
+          called={
+            shared.has(detailAgent.id)
+              ? t("web.agents.registry.sponsorsAgent", {
+                  sponsor: `\u2068${detailAgent.sponsor.name}\u2069`,
+                  agent: `\u2068${detailAgent.name}\u2069`,
+                })
+              : detailAgent.name
+          }
+          detail={statusDetails?.[detailAgent.id]}
+          navigation={navigation}
+          viewerId={viewerId}
+          asOf={asOf}
+          rowId={rowId}
+          onClose={() => {
+            setDetailAgentId(undefined);
+          }}
         />
       )}
       {phone && disconnect && (selected.length > 0 || disconnected > 0) && (

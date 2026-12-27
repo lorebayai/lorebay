@@ -1,7 +1,7 @@
 import { PersonalFirstSpaceStory } from "../../../sample/personal-first-space-story";
 import { Button } from "@lorebay/ui/button";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
-import { world } from "@lorebay/ui/story-data";
+import { EnlargedText, world } from "@lorebay/ui/story-data";
 import { useState, useSyncExternalStore, type ComponentProps } from "react";
 import {
   agentAnswerKey,
@@ -338,7 +338,17 @@ export const ViewersAgentDetailsPhone: Story = {
 };
 export const MyAgentsOnAPhone: Story = {
   ...story("phone", true),
+  tags: ["rtl"],
   name: "My agents on a phone",
+};
+export const LargeTextPhone: Story = {
+  ...story("default", true),
+  name: "Large text on a phone",
+  render: (args) => (
+    <EnlargedText>
+      <FreshAgentStory {...args} />
+    </EnlargedText>
+  ),
 };
 export const WorstCase: Story = { ...story("worst-case"), name: "Worst case" };
 export const WorstCasePhone: Story = {
