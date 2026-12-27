@@ -13,6 +13,7 @@ import {
   resolveHarness,
 } from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
+import { personLabel } from "../../shared/person-label";
 import { IconButton } from "../../../primitives/icon-button";
 import {
   Popover,
@@ -35,6 +36,8 @@ export interface ProvenanceActor {
   name: string;
   bareName?: string;
   initials?: string;
+  /** True when the person has left or was removed from the organization. */
+  former?: boolean;
   /** Set for an agent, whose tool may not be known. */
   agent?: boolean;
   harness?: string;
@@ -101,10 +104,10 @@ function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
   );
 }
 
-function actorName(actor: ProvenanceActor) {
+function actorName(t: Translate, actor: ProvenanceActor) {
   return (
     <>
-      <bdi>{actor.name}</bdi>
+      <bdi>{personLabel(t, actor)}</bdi>
       {actor.harness && (
         <>
           {" "}
@@ -120,8 +123,10 @@ function actorName(actor: ProvenanceActor) {
   );
 }
 
-function actorLabel({ name, bareName, harness }: ProvenanceActor) {
-  return harness && !harnessNamedBy(bareName ?? name, harness)
+function actorLabel(t: Translate, actor: ProvenanceActor) {
+  const name = personLabel(t, actor);
+  const { bareName, harness } = actor;
+  return harness && !harnessNamedBy(bareName ?? actor.name, harness)
     ? `${name} (${resolveHarness(harness).name})`
     : name;
 }
@@ -131,9 +136,9 @@ function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
     .map((row) =>
       t("ui.knowledge.byline.provenanceRow", {
         label: row.label,
-        actor: actorLabel(row),
+        actor: actorLabel(t, row),
         hasSponsor: row.forWhom ? "yes" : "no",
-        sponsor: row.forWhom ? actorLabel(row.forWhom) : "",
+        sponsor: row.forWhom ? actorLabel(t, row.forWhom) : "",
         hasNote: row.note ? "yes" : "no",
         note: row.note ?? "",
         date: row.date,
@@ -215,7 +220,7 @@ export function Byline({
       <div className={styles.inline}>
         <span className={styles.inlineActor}>
           {face(author, "sm")}
-          <span>{actorName(author)}</span>
+          <span>{actorName(t, author)}</span>
         </span>
         <time dateTime={author.isoDate}>{author.date}</time>
       </div>
@@ -246,10 +251,10 @@ export function Byline({
         <strong>
           {soleRow ? (
             <>
-              {soleRow.label} {actorName(visible)}
+              {soleRow.label} {actorName(t, visible)}
             </>
           ) : (
-            actorName(visible)
+            actorName(t, visible)
           )}
         </strong>
         <small className={approver && !proposer ? styles.approval : undefined}>
@@ -314,13 +319,13 @@ export function Byline({
                       {face(row)}
                       <span>
                         <strong>
-                          {row.label} {actorName(row)}
+                          {row.label} {actorName(t, row)}
                         </strong>
                         {sponsor && (
                           <small className={styles.sponsor}>
                             {face(sponsor)}{" "}
                             {t.rich("ui.knowledge.byline.forSponsor", {
-                              actor: () => actorName(sponsor),
+                              actor: () => actorName(t, sponsor),
                             })}
                           </small>
                         )}

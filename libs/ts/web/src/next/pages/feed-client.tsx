@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { AgentMark } from "@lorebay/ui/agent-mark";
+import { personLabel } from "@lorebay/ui/person-label";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import type { FileStatusTone } from "@lorebay/ui/file-list-row";
 import { FileShelf } from "@lorebay/ui/file-shelf";
@@ -367,9 +368,9 @@ function project(
               nested
             />
           )
-        ) : (
-          actor?.name
-        ),
+        ) : actor ? (
+          personLabel(t, actor)
+        ) : undefined,
       sentence: href ? (
         <Link
           href={href}

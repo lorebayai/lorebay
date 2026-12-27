@@ -265,12 +265,12 @@ function writerFact(
   { person, agent }: NonNullable<KnowledgeProvenance["written_by"]>,
   date: string,
 ): ProvenanceFact {
-  if (!agent) return { name: person.name, date };
+  if (!agent) return { name: person.name, former: person.former, date };
   return {
     name: agent.name,
     agent: true,
     harness: agent.vendor?.code ?? agent.vendor?.name,
-    forWhom: { name: person.name },
+    forWhom: { name: person.name, former: person.former },
     date,
   };
 }
@@ -312,7 +312,12 @@ function entryCredit(
   return {
     writtenBy: written_by ? writerFact(written_by, date) : undefined,
     approver: approved_by
-      ? { name: approved_by.name, date, note: approvalNote(t, provenance) }
+      ? {
+          name: approved_by.name,
+          former: approved_by.former,
+          date,
+          note: approvalNote(t, provenance),
+        }
       : undefined,
     putBack: put_back
       ? {

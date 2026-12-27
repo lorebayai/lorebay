@@ -41,7 +41,7 @@ use sea_orm::{
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -1412,6 +1412,204 @@ async fn assert_former_person_left(router: &Router, alice: &str, carol_id: &str)
     assert_eq!(items[0]["username"], "carol");
     assert!(items[0]["removed_at"].as_str().is_some());
     assert_eq!(items[0]["left"], true);
+}
+
+#[tokio::test]
+async fn former_member_marks_appear_on_entry_task_and_feed() {
+    let mut fixture = Fixture::new().await;
+    let (router, database) = closable_server(signed_in_builder(&mut fixture)).await;
+    let users_file = fixture.config.users_file.clone().unwrap();
+    let alice_api = sign_in_config(fixture.config.clone(), "alice")
+        .await
+        .unwrap();
+    let _bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
+    let ids = list_people_ids(&router, &alice_api).await;
+    promote_admin(&fixture, &ids["alice"]).await;
+    close_server(router, database).await;
+
+    let mut config = fixture.config.clone();
+    config.users_file = Some(users_file);
+    configure(&mut config);
+    let (serving, (public, internal, _)) = serve(users_file_builder(config)).await;
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    let space = json_call(
+        internal,
+        ("POST", "/v1/namespaces/team/spaces"),
+        &alice,
+        json!({"name":"Former marks"}),
+        201,
+    )
+    .await;
+    let slug = space["slug"].as_str().unwrap();
+    let base = format!("/v1/namespaces/team/spaces/{slug}");
+    let members = format!("{base}/members");
+    json_call(
+        internal,
+        ("POST", &members),
+        &alice,
+        json!({"person":"bob","role":"contributor"}),
+        201,
+    )
+    .await;
+    json_call(
+        internal,
+        ("PATCH", &format!("{members}/bob")),
+        &alice,
+        json!({"role":"admin"}),
+        200,
+    )
+    .await;
+    let agent = pin_file_agent((public.unwrap(), internal), &bob, &base).await;
+    let task = json_call(
+        public.unwrap(),
+        ("POST", &format!("/api{base}/tasks")),
+        &agent,
+        json!({"title":"Former task"}),
+        201,
+    )
+    .await;
+    let proposed = json_call(
+        internal,
+        ("POST", &format!("{base}/knowledge/propose")),
+        &alice,
+        json!({"proposals":[{"action":"create","path":"former-guide","summary":"Review","content":"Body"}]}),
+        201,
+    )
+    .await;
+    let proposal = &proposed["requests"][0]["proposals"][0];
+    let approve = format!(
+        "{base}/knowledge/proposals/{}/approve",
+        proposal["id"].as_str().unwrap()
+    );
+    json_call(
+        internal,
+        ("POST", &approve),
+        &bob,
+        json!({"hash":proposal["hash"]}),
+        200,
+    )
+    .await;
+    let feed_url = format!("/v1/namespaces/team/feed?space={slug}");
+    let (bob_id, alice_id) = (ids["bob"].as_str(), ids["alice"].as_str());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let feed = json_call(internal, ("GET", &feed_url), &alice, Value::Null, 200).await;
+        let actors = feed_actors(&feed);
+        if actors
+            .iter()
+            .any(|a| a["kind"] == "agent" && a["sponsor"]["id"] == bob_id)
+            && actors
+                .iter()
+                .any(|a| a["kind"] == "person" && a["id"] == bob_id)
+            && actors
+                .iter()
+                .any(|a| a["kind"] == "person" && a["id"] == alice_id)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for Feed: {feed}"
+        );
+        sleep(Duration::from_millis(50)).await;
+    }
+    serving.abort();
+    let _ = serving.await;
+
+    fixture.config.users_file = None;
+    let (router, database) = closable_server(Server::builder(fixture.config.clone())).await;
+    assert_former_marks_after_removal(
+        &router,
+        &alice_api,
+        (&base, &feed_url, task["key"].as_str().unwrap()),
+        (bob_id, alice_id),
+    )
+    .await;
+    close_server(router, database).await;
+    fixture.close().await;
+}
+
+fn feed_actors(feed: &Value) -> Vec<&Value> {
+    feed["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|card| card["lines"].as_array().into_iter().flatten())
+        .filter_map(|line| line.get("actor").filter(|actor| !actor.is_null()))
+        .collect()
+}
+
+async fn assert_former_marks_after_removal(
+    router: &Router,
+    alice: &str,
+    (base, feed_url, task_key): (&str, &str, &str),
+    (bob_id, alice_id): (&str, &str),
+) {
+    expect_json(
+        router,
+        (
+            Method::DELETE,
+            &format!("/api/v1/namespaces/team/people/{bob_id}"),
+        ),
+        Some(json!({"confirm":true})),
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    let entry = expect_json(
+        router,
+        (Method::GET, &format!("/api{base}/knowledge/former-guide")),
+        None,
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(entry["provenance"]["approved_by"]["id"], bob_id);
+    assert_eq!(entry["provenance"]["approved_by"]["former"], true);
+    assert_eq!(entry["provenance"]["written_by"]["person"]["id"], alice_id);
+    assert!(
+        entry["provenance"]["written_by"]["person"]
+            .get("former")
+            .is_none()
+    );
+
+    let task = expect_json(
+        router,
+        (Method::GET, &format!("/api{base}/tasks/{task_key}")),
+        None,
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(task["person_id"], bob_id);
+    assert_eq!(task["person_former"], true);
+
+    let feed = expect_json(
+        router,
+        (Method::GET, &format!("/api{feed_url}")),
+        None,
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    let actors = feed_actors(&feed);
+    let agent = actors
+        .iter()
+        .find(|a| a["kind"] == "agent" && a["sponsor"]["id"] == bob_id)
+        .unwrap();
+    assert_eq!(agent["sponsor"]["former"], true);
+    assert!(agent.get("former").is_none());
+    let bob_actor = actors
+        .iter()
+        .find(|a| a["kind"] == "person" && a["id"] == bob_id)
+        .unwrap();
+    assert_eq!(bob_actor["former"], true);
+    let alice_actor = actors
+        .iter()
+        .find(|a| a["kind"] == "person" && a["id"] == alice_id)
+        .unwrap();
+    assert!(alice_actor.get("former").is_none());
 }
 
 #[tokio::test]

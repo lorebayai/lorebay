@@ -1278,6 +1278,7 @@ export function projectTask(
       space: task.space.slug,
       viewer: isSponsor ? task.person : "",
       sponsor: task.person,
+      sponsorFormer: task.person_former,
       agent: review.maker,
       personIsAgentSponsor:
         !selectedRow && taskAgent(task).sponsor?.id === task.person_id,
@@ -1401,6 +1402,7 @@ export function projectTask(
     // Keep viewer strictly for the sponsor so namesakes do not resolve as "you".
     viewer: isSponsor ? task.person : "",
     sponsor: task.person,
+    sponsorFormer: task.person_former,
     agent,
     harness,
     personIsAgentSponsor: sponsor?.id === task.person_id,

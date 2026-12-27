@@ -1220,6 +1220,10 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
+    /// Present only when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    person_former: bool,
     /// Every checkpoint of the task, not only the outline page.
     checkpoint_count: u64,
     #[schema(required = true)]
@@ -2521,6 +2525,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
+            .person_former(task.person_former)
             .files(api_items(read.files)?)
             .outline(
                 page.map(TaskOutlineIncludeResponse::Page)
