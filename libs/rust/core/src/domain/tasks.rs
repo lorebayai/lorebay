@@ -26,7 +26,7 @@ use super::live::{can_read_live_task, readable_live_tasks};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
-use super::people::{people_names, person_by_id, person_by_username};
+use super::people::{people_names, people_with_former, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::request_reads::{conceals_request_details, waiting_notice};
@@ -389,6 +389,10 @@ pub struct Task {
     pub return_tag: Option<TaskReturnTag>,
     pub person: String,
     pub person_id: String,
+    /// Present only when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person_former: bool,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
@@ -2365,6 +2369,17 @@ pub(super) async fn names_for(
     tasks: &[task::Model],
     state_changers: impl Iterator<Item = String>,
 ) -> anyhow::Result<HashMap<String, String>> {
+    Ok(names_for_with_former(caller, handle, tasks, state_changers)
+        .await?
+        .0)
+}
+
+async fn names_for_with_former(
+    caller: &Caller,
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+    state_changers: impl Iterator<Item = String>,
+) -> anyhow::Result<(HashMap<String, String>, HashSet<String>)> {
     let tenant = &caller.tenant_id;
     let mut ids: Vec<String> = tasks
         .iter()
@@ -2380,9 +2395,16 @@ pub(super) async fn names_for(
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashSet::new()));
     }
-    let mut names = people_names(handle.transaction(), tenant, &ids).await?;
+    let mut names = HashMap::new();
+    let mut former = HashSet::new();
+    for (id, (name, is_former)) in people_with_former(handle.transaction(), tenant, &ids).await? {
+        if is_former {
+            former.insert(id.clone());
+        }
+        names.insert(id, name);
+    }
     let mut spaces = tasks.iter().map(|task| task.space_id).collect::<Vec<_>>();
     spaces.sort_unstable();
     spaces.dedup();
@@ -2392,7 +2414,7 @@ pub(super) async fn names_for(
             .into_iter()
             .map(|(id, name)| (id.to_string(), name)),
     );
-    Ok(names)
+    Ok((names, former))
 }
 
 pub(super) async fn readable_tasks(
@@ -2612,7 +2634,7 @@ async fn read_full_task(
         .open_result(open_result.as_ref())
         .latest_offer(latest_offer.as_ref())
         .build();
-    let names = full_task_names(caller, handle, &task, refs).await?;
+    let (names, person_former) = full_task_names(caller, handle, &task, refs).await?;
     let space = space_identity(handle, &task.space_id.to_string()).await?;
     let files = completed_agent_files(tx, state.settings(), caller, &task).await?;
     let silent_flag =
@@ -2631,6 +2653,7 @@ async fn read_full_task(
         true,
         (&parents, &goals),
     )?;
+    task.person_former = person_former;
     task.result = result;
     task.flags.extend(silent_flag);
     add_task_links(
@@ -2959,7 +2982,7 @@ async fn full_task_names(
     handle: OperationHandle<'_>,
     task: &task::Model,
     requests: FullTaskRequestRefs<'_>,
-) -> Result<HashMap<String, String>, TaskError> {
+) -> Result<(HashMap<String, String>, bool), TaskError> {
     let extra = task
         .state_changed_by
         .map(|id| id.to_string())
@@ -2982,7 +3005,9 @@ async fn full_task_names(
                 .and_then(|row| row.waits_on)
                 .map(|id| id.to_string()),
         );
-    Ok(names_for(caller, handle, from_ref(task), extra).await?)
+    let (names, former) = names_for_with_former(caller, handle, from_ref(task), extra).await?;
+    let person_former = former.contains(&task.person_id.to_string());
+    Ok((names, person_former))
 }
 
 pub(super) async fn task_request_words(

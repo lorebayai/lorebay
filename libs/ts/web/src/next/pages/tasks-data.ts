@@ -151,6 +151,15 @@ function reviewRowFields(
   };
 }
 
+export function taskOwnerSponsor(
+  task: { person_id: string; person_former?: boolean },
+  sponsor: { id: string; name: string; former?: boolean } | null | undefined,
+) {
+  return sponsor && sponsor.id === task.person_id && task.person_former
+    ? { ...sponsor, former: true }
+    : sponsor;
+}
+
 export function taskAgent(task: TaskSummary) {
   const planned =
     task.planner_agent_name !== null &&

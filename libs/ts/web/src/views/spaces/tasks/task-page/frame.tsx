@@ -9,6 +9,7 @@ import {
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { personLabel } from "@lorebay/ui/person-label";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { Tile } from "@lorebay/ui/tile";
 import {
@@ -121,8 +122,13 @@ export function StepsLine({
   );
 }
 
-export function forWhom(t: Translate, { sponsor, viewer }: Scene) {
-  return sponsor === viewer ? t("web.tasks.taskPage.you") : sponsor;
+export function forWhom(
+  t: Translate,
+  { sponsor, sponsorFormer, viewer }: Scene,
+) {
+  return sponsor === viewer
+    ? t("web.tasks.taskPage.you")
+    : personLabel(t, { name: sponsor, former: sponsorFormer });
 }
 
 export function Who({

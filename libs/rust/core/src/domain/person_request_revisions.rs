@@ -264,6 +264,7 @@ fn named_revision(
         author: PersonRequestPerson {
             id: author,
             name: author_name.clone(),
+            former: false,
         },
         agent,
         at: wire_time(row.written_at),
