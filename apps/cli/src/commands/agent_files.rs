@@ -722,6 +722,9 @@ fn deletion_references(items: &[Value], fields: &[&str]) -> String {
             fields
                 .iter()
                 .map(|field| {
+                    if *field == "place" {
+                        return format!("pin {}", item[*field]);
+                    }
                     item[*field]
                         .as_str()
                         .map_or_else(|| item[*field].to_string(), str::to_owned)
