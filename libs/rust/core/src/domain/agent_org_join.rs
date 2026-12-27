@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lorebay_messages::{Catalogs, Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -183,24 +183,26 @@ pub(super) async fn withdraw_org_joins(
     Ok(attached)
 }
 
-pub(super) async fn host_request_has_pending_joins(
+pub(super) async fn host_requests_with_pending_joins(
     transaction: &DatabaseTransaction,
-    request: Uuid,
-) -> Result<bool, sea_orm::DbErr> {
+    requests: &[Uuid],
+) -> Result<BTreeSet<Uuid>, sea_orm::DbErr> {
     let approvals = AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
-        .live_in_request(request)
+        .live_for_requests(requests)
         .await?;
-    if approvals.iter().any(|row| row.state == "pending") {
-        return Ok(true);
-    }
     let org = AgentOrgJoinRepository::builder()
         .connection(transaction)
         .build()
-        .pending_for_requests(&[request])
+        .pending_for_requests(requests)
         .await?;
-    Ok(!org.is_empty())
+    Ok(approvals
+        .iter()
+        .filter(|row| row.state == "pending")
+        .map(|row| row.request_id)
+        .chain(org.iter().filter_map(|row| row.request_id))
+        .collect())
 }
 type PreparedHold = Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>;
 

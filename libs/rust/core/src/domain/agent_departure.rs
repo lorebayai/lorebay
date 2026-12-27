@@ -635,13 +635,16 @@ async fn close_unblocked_host_requests(
         .delete_pending(&check_requests, Some(departing))
         .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let pending = super::agent_org_join::host_requests_with_pending_joins(
+        write.transaction(),
+        &check_requests,
+    )
+    .await?;
     for mut host_req in host_requests {
         if host_req.status != "pending" || host_req.space_id.is_some() {
             continue;
         }
-        if super::agent_org_join::host_request_has_pending_joins(write.transaction(), host_req.id)
-            .await?
-        {
+        if pending.contains(&host_req.id) {
             continue;
         }
         super::request_decide::settle_or_take_back(

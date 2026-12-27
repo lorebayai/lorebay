@@ -922,13 +922,14 @@ async fn close_empty_host_requests(
         .build()
         .locked_ids(request_ids)
         .await?;
+    let pending =
+        super::agent_org_join::host_requests_with_pending_joins(write.transaction(), request_ids)
+            .await?;
     for mut host_req in host_requests {
         if host_req.status != "pending" || host_req.space_id.is_some() {
             continue;
         }
-        if super::agent_org_join::host_request_has_pending_joins(write.transaction(), host_req.id)
-            .await?
-        {
+        if pending.contains(&host_req.id) {
             continue;
         }
         let prior_waits_on = host_req.waits_on;
