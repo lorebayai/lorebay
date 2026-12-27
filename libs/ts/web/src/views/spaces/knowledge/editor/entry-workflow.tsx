@@ -129,6 +129,14 @@ function versionWords(t: Translate, revision: EntryVersion) {
   }
 }
 
+function versionRowReason(t: Translate, version: EntryVersion) {
+  const action =
+    version.kind === "written" && !version.takenBack && version.person
+      ? t("web.library.history.writtenBy", { person: isolate(version.person) })
+      : versionWords(t, version);
+  return `${action} · ${version.date}`;
+}
+
 function approvedWords(t: Translate, { channel, writer }: EntryVersion) {
   return t("web.library.history.approved", {
     ...channelArguments(channel),
@@ -310,7 +318,7 @@ export function EntryHistory({
           key={item.n}
           leading={<Icon icon={FileText} />}
           title={t("web.library.history.versionShort", { version: item.n })}
-          reason={`${versionWords(t, item)} · ${item.date}`}
+          reason={versionRowReason(t, item)}
           wholeReason
           status={
             item.kind === "removed"
