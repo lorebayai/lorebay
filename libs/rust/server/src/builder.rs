@@ -22,9 +22,9 @@ use lorebay_auth::{
 use lorebay_config::{Checks, SectionsError};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
-    EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
-    RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, ServerWordPlace, ServerWords,
-    WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
+    EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibrarySettings,
+    LibraryState, LiveBus, RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, ServerWordPlace,
+    ServerWords, WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
     export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
     home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
     pin_purge_functions, record_deletion_purge_functions, register_positions,
@@ -909,11 +909,8 @@ impl ServerBuilder {
             .parts
             .get::<Arc<Catalogs>>()
             .context("missing message catalogs")?;
-        let bases = self.parts.get::<Bases>().context("missing Bases")?;
-        let mut read_settings = library_settings(&bases, &self.mcp_server_name, catalogs.clone());
-        if let Some(released) = self.parts.get::<lorebay_types::Released>() {
-            read_settings.released = released;
-        }
+        let read_settings = self.configured_library_settings()?;
+        self.parts.insert(read_settings.clone());
         let directory: Arc<dyn RecipientDirectory> = Arc::new(ServerNotificationDirectory::new(
             database.clone(),
             (web_base, short_links_released),
@@ -1280,23 +1277,7 @@ impl ServerBuilder {
         Ok(options)
     }
 
-    async fn open_library(&mut self, database: &Database) -> Result<()> {
-        let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
-        let identity = Arc::new(
-            Identity::new(
-                &self.config.identity,
-                self.parts
-                    .get::<Bases>()
-                    .context("missing Bases")?
-                    .api
-                    .as_str(),
-                &self.parts,
-                org_tenant,
-            )
-            .await?,
-        );
-        self.parts.insert(identity);
-        self.parts.insert(token_verifier(&self.parts)?);
+    fn configured_library_settings(&self) -> Result<LibrarySettings> {
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
         let catalogs = self
             .parts
@@ -1327,6 +1308,30 @@ impl ServerBuilder {
             .context("missing ServerWords")?;
         settings.released = self.parts.get::<Released>().unwrap_or(settings.released);
         settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
+        Ok(settings)
+    }
+
+    async fn open_library(&mut self, database: &Database) -> Result<()> {
+        let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
+        let identity = Arc::new(
+            Identity::new(
+                &self.config.identity,
+                self.parts
+                    .get::<Bases>()
+                    .context("missing Bases")?
+                    .api
+                    .as_str(),
+                &self.parts,
+                org_tenant,
+            )
+            .await?,
+        );
+        self.parts.insert(identity);
+        self.parts.insert(token_verifier(&self.parts)?);
+        let settings = self
+            .parts
+            .get::<LibrarySettings>()
+            .context("missing LibrarySettings")?;
         let library = library_state(settings, database, &self.parts)?;
         let shared_library = Arc::new(library.clone());
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
