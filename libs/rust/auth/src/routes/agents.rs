@@ -2544,6 +2544,8 @@ pub(crate) async fn join_org(
     ) {
         return Err(lorebay_http::feature_unsupported("org_join_prompt").into());
     }
+    let library_caller = caller.library_caller();
+    read_namespace(&state.library, &library_caller, &namespace).await?;
     let agent = match &caller {
         VerifiedCaller::Agent(agent) => agent,
         _ => {
@@ -2552,8 +2554,6 @@ pub(crate) async fn join_org(
             )));
         }
     };
-    let library_caller = caller.library_caller();
-    read_namespace(&state.library, &library_caller, &namespace).await?;
     let request = read_json::<JoinOrgRequest>(request, &state).await?;
     let input = named_agents::JoinOrgInput {
         name: request.name,
