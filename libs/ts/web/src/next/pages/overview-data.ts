@@ -3,6 +3,7 @@ import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
+import type { ReturnedAndFailedRecord } from "@lorebay/ui/returned-and-failed";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
 import type { HomeGoal } from "@lorebay/ui/widget-content";
 import { formats } from "@lorebay/ui/format";
@@ -14,6 +15,7 @@ import {
   listFeed,
 } from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
+import { getReturnedFailed } from "../../api/figures";
 import { listSpaceGoals } from "../../api/objects";
 import { listSpacePins } from "../../api/pins";
 import { listSpaceRequestRows } from "../../api/requests";
@@ -559,6 +561,7 @@ const sources = {
   members: readMembers,
   pins: readPins,
   results: readResults,
+  returned: readReturned,
   seen: readSeen,
   tasks: readTasks,
   waiting: readWaiting,
@@ -566,6 +569,40 @@ const sources = {
   OverviewSource,
   (context: OverviewContext) => Promise<unknown>
 >;
+
+async function readReturned({ namespaceId, space, t }: OverviewContext) {
+  const rows = await walk((cursor) =>
+    call(getReturnedFailed, {
+      namespace: namespaceId,
+      space_id: space.id,
+      cursor,
+    }),
+  );
+  return rows.map<ReturnedAndFailedRecord>(({ refs, points, reasons }) => {
+    const kinds = (point: (typeof points)[number]) => ({
+      checksFailed: point.checks_failed,
+      resultsReturned: point.results_returned,
+      resultsDeclined: point.results_declined,
+      tasksFailed: point.tasks_failed,
+    });
+    const previous = kinds(points[0]);
+    const current = kinds(points[1]);
+    const total = (period: typeof current) =>
+      Object.values(period).reduce((sum, count) => sum + count, 0);
+    return {
+      id: refs[0]?.id ?? "unfiled",
+      goal: refs[0]?.name,
+      spaceId: space.id,
+      previous: total(previous),
+      current: total(current),
+      previousKinds: previous,
+      currentKinds: current,
+      reasons: reasons.map(({ code, count }) =>
+        t("web.spaceOverview.client.returnedReason", { code, count }),
+      ),
+    };
+  });
+}
 
 export type OverviewAnswers = {
   [Source in OverviewSource]: Awaited<ReturnType<(typeof sources)[Source]>>;
