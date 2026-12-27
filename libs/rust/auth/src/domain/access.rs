@@ -768,8 +768,8 @@ async fn person_sign_in_state(
                 sessions.by_id(lookup.sign_in).await?
             };
             if let Some(row) = session {
-                let live =
-                    row.account_id == account_id && session_is_live(&row, now, limits.browser_idle)?;
+                let live = row.account_id == account_id
+                    && session_is_live(&row, now, limits.browser_idle)?;
                 return Ok(live.then(|| (PersonSignIn::Session(lookup.sign_in.to_string()), None)));
             }
             let device = cli_sign_in_device(

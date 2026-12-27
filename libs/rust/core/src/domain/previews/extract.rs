@@ -1,6 +1,5 @@
 //! Claims and settles `extract` jobs for Office uploads before their versions commit.
 
-use std::future::Future;
 use std::str::from_utf8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +13,7 @@ use lorebay_storage::covering_tombstones;
 use lorebay_types::{Secret, Sha256};
 use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 
@@ -25,7 +24,7 @@ use super::super::agent_file_stores::{
 use super::super::file_scan::{self, ExtractedText, Place, PlainTextBuffer, Verdict};
 use super::super::request_decide::database_now;
 use super::super::time::now_millis;
-use super::dispatch::AttemptFailure;
+use super::dispatch::{AttemptFailure, until};
 use super::kinds::{PreviewFileKind, extension, file_kind, renderer_kind, rendition_name};
 use super::outage::Outage;
 use super::renditions::{MAX_JOB_ATTEMPTS, hand_back, is_current};
@@ -93,6 +92,7 @@ pub(super) async fn run_attempt(
                 job,
                 &row,
                 (error, ExtractFence::Attempt(attempt)),
+                true,
             )
             .await
         }
@@ -112,7 +112,8 @@ pub(super) async fn fail_lapsed(
     let Some((row, name)) = read_job_store(state, job).await? else {
         return delete_extract_job(context, state, job.id, ExtractFence::Lapsed).await;
     };
-    let Some(error) = Verdict::CannotScan(file_scan::Reason::OfficeUnreadable).refusal(&name) else {
+    let Some(error) = Verdict::CannotScan(file_scan::Reason::OfficeUnreadable).refusal(&name)
+    else {
         return Ok(false);
     };
     settle_lapsed_refusal((context, state, streams), job, &row, error).await
@@ -128,19 +129,6 @@ struct PreparedExtract {
 enum ExtractOutcome {
     Clean(PreparedExtract),
     Refusal(AgentFileError, version::Model, String),
-}
-
-async fn until<T>(
-    context: &JobContext,
-    deadline: Instant,
-    work: impl Future<Output = Result<T, AttemptFailure>>,
-) -> Option<Result<T, AttemptFailure>> {
-    tokio::select! {
-        () = context.stopped() => None,
-        done = timeout_at(deadline, work) => Some(
-            done.unwrap_or_else(|error| Err(AttemptFailure::Failed(error.into()))),
-        ),
-    }
 }
 
 async fn extract_and_scan(
@@ -393,7 +381,7 @@ async fn settle_prepared_clean(
         attempt,
         (hash.to_owned(), Some(written_text)),
     );
-    match complete_office_extract(state, &caller, report).await {
+    match complete_office_extract(state, &caller, report, row.goal_id).await {
         Ok(_) => Ok(()),
         Err(error) if !error.is_server_fault() => {
             delete_extract_job(context, state, job.id, ExtractFence::Attempt(attempt)).await?;
@@ -416,6 +404,7 @@ async fn settle_refusal(
     job: &render_job::Model,
     row: &version::Model,
     (error, fence): (AgentFileError, ExtractFence),
+    allow_retry: bool,
 ) -> Result<()> {
     let caller = match rebuild_caller(state, job, row).await {
         Ok(Some(caller)) => caller,
@@ -425,7 +414,7 @@ async fn settle_refusal(
         }
         Err(fault) => {
             return match fence {
-                ExtractFence::Attempt(attempt) => {
+                ExtractFence::Attempt(attempt) if allow_retry => {
                     Box::pin(settle_failure(
                         (context, state, streams),
                         job,
@@ -434,7 +423,7 @@ async fn settle_refusal(
                     ))
                     .await
                 }
-                ExtractFence::Lapsed => Err(fault),
+                ExtractFence::Attempt(_) | ExtractFence::Lapsed => Err(fault),
             };
         }
     };
@@ -447,19 +436,13 @@ async fn settle_refusal(
     match end_scan_refusal((state, streams), &caller, &report, error, Some(fence)).await {
         Ok(_) => Ok(()),
         Err(error) if !error.is_server_fault() => {
-            if matches!(
-                error,
-                AgentFileError::Caller(_)
-                    | AgentFileError::Tenant(_)
-                    | AgentFileError::Access(_)
-                    | AgentFileError::StoreNameTaken
-            ) {
+            if !is_ended_store_outcome(&error) {
                 delete_extract_job(context, state, job.id, fence).await?;
             }
             Ok(())
         }
         Err(fault) => match fence {
-            ExtractFence::Attempt(attempt) => {
+            ExtractFence::Attempt(attempt) if allow_retry => {
                 Box::pin(settle_failure(
                     (context, state, streams),
                     job,
@@ -468,9 +451,18 @@ async fn settle_refusal(
                 ))
                 .await
             }
-            ExtractFence::Lapsed => Err(fault.into()),
+            ExtractFence::Attempt(_) | ExtractFence::Lapsed => Err(fault.into()),
         },
     }
+}
+
+fn is_ended_store_outcome(error: &AgentFileError) -> bool {
+    matches!(
+        error,
+        AgentFileError::SecretFound { .. }
+            | AgentFileError::ScanUnfinished { .. }
+            | AgentFileError::StoreEnded
+    )
 }
 
 async fn settle_lapsed_refusal(
@@ -501,13 +493,7 @@ async fn settle_lapsed_refusal(
     {
         Ok(_) => Ok(true),
         Err(error) if !error.is_server_fault() => {
-            if matches!(
-                error,
-                AgentFileError::Caller(_)
-                    | AgentFileError::Tenant(_)
-                    | AgentFileError::Access(_)
-                    | AgentFileError::StoreNameTaken
-            ) {
+            if !is_ended_store_outcome(&error) {
                 return delete_extract_job(context, state, job.id, ExtractFence::Lapsed).await;
             }
             Ok(true)
@@ -539,18 +525,12 @@ async fn settle_failure(
         | AttemptFailure::Unreached(_) => {}
     }
     let space_unreached = matches!(failure, AttemptFailure::Unreached(_));
-    let immediate = matches!(
-        failure,
-        AttemptFailure::OverBound | AttemptFailure::SourceTooLarge
-    );
     let reason = if matches!(failure, AttemptFailure::Locked) {
         file_scan::Reason::Encrypted
     } else {
         file_scan::Reason::OfficeUnreadable
     };
-    let ended =
-        release_or_finish_extract(context, state, job, attempt, (space_unreached, immediate))
-            .await?;
+    let ended = release_or_finish_extract(context, state, job, attempt, space_unreached).await?;
     if ended {
         let Some((row, name)) = read_job_store(state, job).await? else {
             return Ok(());
@@ -561,6 +541,7 @@ async fn settle_failure(
                 job,
                 &row,
                 (error, ExtractFence::Attempt(attempt)),
+                false,
             )
             .await?;
         }
@@ -573,7 +554,7 @@ async fn release_or_finish_extract(
     state: &LibraryState,
     job: &render_job::Model,
     attempt: Uuid,
-    (space_unreached, immediate): (bool, bool),
+    space_unreached: bool,
 ) -> Result<bool> {
     context
         .step(state.run_write(async |write| {
@@ -589,11 +570,12 @@ async fn release_or_finish_extract(
                 return Ok(false);
             }
             let now = database_now(tx).await?;
-            let finish_store = immediate || row.attempts >= MAX_JOB_ATTEMPTS;
+            let finish_store = row.attempts >= MAX_JOB_ATTEMPTS;
             if !finish_store {
                 if space_unreached {
                     let until = (now + UNREACHED_EXTRACT_WAIT).fixed_offset();
-                    jobs.space_attempt(&row, (now.fixed_offset(), until)).await?;
+                    jobs.space_attempt(&row, (now.fixed_offset(), until))
+                        .await?;
                 } else {
                     jobs.release(job.id, now.fixed_offset()).await?;
                 }

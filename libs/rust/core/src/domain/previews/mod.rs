@@ -1,6 +1,6 @@
 pub(crate) use backfill::PreviewBackfillJob;
-pub use consumer::previews_consumer;
 pub(in crate::domain) use consumer::pending_job;
+pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use image_process::run_image_child;
 pub(in crate::domain) use kinds::rendition_name;

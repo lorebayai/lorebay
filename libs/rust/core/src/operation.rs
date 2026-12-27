@@ -2157,8 +2157,7 @@ impl<'a> Write<'a> {
         {
             return Ok(Err(refused));
         }
-        let defer_allowance =
-            defer_explicit || preapproved || defers_allowance(operation, subject);
+        let defer_allowance = defer_explicit || preapproved || defers_allowance(operation, subject);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -3544,8 +3543,8 @@ pub enum WriteOperation {
     DeleteComment,
     DeleteExpiredAccountLinks,
     DeleteExpiredAuthorizationCodes,
-    DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,
+    DeleteExpiredHandOffs,
     DeleteExpiredSignIns,
     DeleteKnowledgeEntry,
     DeletePersonalContext,
@@ -3593,6 +3592,7 @@ pub enum WriteOperation {
     ReleaseGoal,
     RemoveAgent,
     RemoveComment,
+    RemoveFile,
     RemoveMember,
     RemovePerson,
     RemovePin,

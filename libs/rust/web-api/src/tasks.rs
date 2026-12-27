@@ -1220,6 +1220,10 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
+    /// Present only when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    person_former: bool,
     /// Every checkpoint of the task, not only the outline page.
     checkpoint_count: u64,
     #[schema(required = true)]
@@ -2521,6 +2525,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
+            .person_former(task.person_former)
             .files(api_items(read.files)?)
             .outline(
                 page.map(TaskOutlineIncludeResponse::Page)
@@ -3206,7 +3211,7 @@ async fn resolve_passages_if_fresh<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; agent.declined; agent.disconnected; agent.join_waiting; agent.no_space; space.sponsor_removed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.held; task.state_invalid; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.held; task.state_invalid; task.taken; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "agent.not_named; validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

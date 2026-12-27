@@ -33,12 +33,12 @@ pub(super) async fn convert(
 ) -> Result<RenditionStream, AttemptFailure> {
     let (kind, file_kind) =
         renderer_kind(file_kind).ok_or_else(|| failed("no converter for this job"))?;
-    let (hidden_runs, text_sha256) = if kind == PreviewKind::Office && rendition == RenditionKind::Text
-    {
-        office_text_runs(streams, version).await?
-    } else {
-        (Vec::new(), None)
-    };
+    let (hidden_runs, text_sha256) =
+        if kind == PreviewKind::Office && rendition == RenditionKind::Text {
+            office_text_runs(streams, version).await?
+        } else {
+            (Vec::new(), None)
+        };
     let mut source = source_base.clone();
     source.set_path(&format!("/render-sources/{attempt}"));
     let request = RenderRequest::builder()

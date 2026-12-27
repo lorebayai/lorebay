@@ -262,7 +262,10 @@ async fn render_preview_reads_ready_for_presentation_when_largest_preview_is_rai
     let finishing = tokio::spawn(
         server
             .client
-            .post(format!("{}&sent=50000000", deck["upload"].as_str().unwrap()))
+            .post(format!(
+                "{}&sent=50000000",
+                deck["upload"].as_str().unwrap()
+            ))
             .bearer_auth(agent["access_token"].as_str().unwrap())
             .send(),
     );
@@ -517,7 +520,10 @@ async fn office_preview_leaves_out_text_when_unscanned() {
     let id = document["id"].as_str().unwrap();
     let sheet_id = sheet["id"].as_str().unwrap();
     for file_id in [id, sheet_id] {
-        assert_eq!(ready_state(&server, &browser, file_id).await["reason"], "no_preview");
+        assert_eq!(
+            ready_state(&server, &browser, file_id).await["reason"],
+            "no_preview"
+        );
     }
     let directory = server.stop_gracefully().await;
     let server =

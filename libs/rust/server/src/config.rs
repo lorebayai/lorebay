@@ -206,7 +206,8 @@ impl ServerConfig {
             &provider_timeout,
             &mut group.group("capacity"),
         );
-        let (mut core, event_poll) = self.check_core(group, write_time.value, request_timeout.value, &http);
+        let (mut core, event_poll) =
+            self.check_core(group, write_time.value, request_timeout.value, &http);
         let live = self.check_live(group, &write_time, &event_poll);
         let emails = self.check_emails(group);
         let mut identity = self.check_identity(group, &http, &storage);

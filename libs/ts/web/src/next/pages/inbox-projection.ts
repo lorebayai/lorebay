@@ -6,7 +6,7 @@ import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 
 import {
-  inboxKnowledgeProposals,
+  approvedRemovals,
   requiresInboxHandoff,
   type InboxDecision,
   type InboxRequest,
@@ -18,7 +18,6 @@ import {
   agentJoinName,
   knowledgeProposalName,
 } from "../../tables/request-name";
-import { isKnowledgeProposal } from "../../tables/request-notice";
 import { hasReview } from "../../tables/review-decision";
 import type { NotificationGroup } from "../../slots";
 import { refusalText } from "../../shell/action-result";
@@ -33,7 +32,8 @@ import type {
   InboxFilterChoices,
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { knowledgeReceipt } from "../../views/spaces/knowledge/review/receipt";
+import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
 import {
   spaceOnlyTarget,
   type Outcome,
@@ -188,6 +188,7 @@ export function withSettledProposals(
   if (!value && detail.row.state !== "open") return detail;
   const live = value?.proposals ?? [];
   const proposals = live.map((proposal) => {
+    if (proposal.state !== "open") return proposal;
     const done = settledRow[proposal.id];
     return done && done.change.hash === proposal.change.hash ? done : proposal;
   });
@@ -278,6 +279,48 @@ export function ifNoAnswerBy(
     : `${format.date(at, now)}, ${time}`;
 }
 
+function removedKnowledgeFromRow(
+  row: InboxRequest,
+  scoped?: { namespace: string; space: string },
+  focus?: Extract<InboxDetail, { kind: "request" }>,
+): Request["removedKnowledge"] {
+  const removals = approvedRemovals(row);
+  if (!removals.length) return;
+  const words = row.words;
+  return removals.map((proposal) => {
+    const item =
+      words && "proposals" in words
+        ? words.proposals.find((entry) => entry.id === proposal.id)
+        : undefined;
+    const difference =
+      item && "difference" in item && Array.isArray(item.difference)
+        ? item.difference
+        : [];
+    const rule = difference.includes("Takes off Rule") || undefined;
+    const body = difference
+      .map((line) => markedRevision(line))
+      .filter((part) => part.marked)
+      .map((part) => part.before)
+      .join("\n\n");
+    const live = focus?.removedKnowledge?.targets[proposal.id];
+    const href =
+      scoped && live
+        ? routePath("knowledge", {
+            ...scoped,
+            path: `${live.path}/history`,
+          })
+        : undefined;
+    return {
+      id: proposal.id,
+      ...(proposal.target.key ? { key: proposal.target.key } : {}),
+      title: live?.title ?? (proposal.target.title || proposal.proposed_title),
+      ...(href ? { href } : {}),
+      ...(rule ? { rule } : {}),
+      ...(body ? { body } : {}),
+    };
+  });
+}
+
 export function requestView(
   t: Translate,
   locale: string,
@@ -313,10 +356,17 @@ export function requestView(
   const focusTarget = focus?.target;
   const space = row.space;
   const scoped = space && { namespace: scope.namespace, space: space.slug };
+  const history =
+    focusTarget?.kind === "knowledge" &&
+    "history" in focusTarget &&
+    focusTarget.history;
   const href =
     scoped && focusTarget
       ? focusTarget.kind === "knowledge"
-        ? routePath("knowledge", { ...scoped, path: focusTarget.path })
+        ? routePath("knowledge", {
+            ...scoped,
+            path: history ? `${focusTarget.path}/history` : focusTarget.path,
+          })
         : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
       : undefined;
   const section =
@@ -351,6 +401,7 @@ export function requestView(
           title: shownTitle(t, row, reader) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
+          ...(history ? { history: true } : {}),
         };
   return {
     id: row.id,
@@ -405,6 +456,10 @@ export function requestView(
       focus?.review && "detail" in focus.review
         ? refusalText(t, focus.review)
         : undefined,
+    removedKnowledge: removedKnowledgeFromRow(row, scoped ?? undefined, focus),
+    ...(focus?.removedKnowledge?.entries
+      ? { knowledgeEntries: focus.removedKnowledge.entries }
+      : {}),
     goalAction:
       "proposals" in words && section === "goals"
         ? "proposal"
@@ -431,56 +486,6 @@ export function requestView(
   };
 }
 
-function mixedKnowledgeOutcome(
-  t: Translate,
-  row: InboxRequest,
-  decision: string,
-) {
-  if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
-  const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
-  if (!proposals.success) return;
-  const approved = proposals.data.filter(({ status }) => status === "approved");
-  const declined = proposals.data.filter(({ status }) => status === "rejected");
-  if (!approved.length || !declined.length) return;
-  const closing =
-    decision === "approve_knowledge"
-      ? approved
-      : decision === "decline_knowledge"
-        ? declined
-        : [];
-  const [last, previous] = closing.toSorted(
-    (first, second) =>
-      Date.parse(second.decided_at ?? "") - Date.parse(first.decided_at ?? ""),
-  );
-  const title =
-    last && (!previous || last.decided_at !== previous.decided_at)
-      ? last.proposed_title
-      : undefined;
-  return {
-    summary: knowledgeReceipt(t, {
-      approved: approved.length,
-      declined: declined.length,
-      withdrawn: proposals.data.filter(({ status }) => status === "withdrawn")
-        .length,
-      stale: proposals.data.filter(({ status }) => status === "stale").length,
-    }),
-    closing: t("web.catchUp.inbox.closingKnowledgeDecision", {
-      decision,
-      named: title ? "yes" : "no",
-      title: title ? `\u2068${title}\u2069` : "",
-    }),
-    decisions: proposals.data.map((proposal) => ({
-      id: proposal.id,
-      words: t("web.catchUp.inbox.knowledgeChangeOutcome", {
-        title: `\u2068${proposal.proposed_title}\u2069`,
-        status: proposal.status,
-      }),
-      actor: proposal.decided_by,
-      reason: proposal.reject_reason,
-    })),
-  };
-}
-
 export function resolutionOutcome(
   t: Translate,
   row: InboxRequest,
@@ -497,16 +502,16 @@ export function resolutionOutcome(
       reason: outcome,
       showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
-  const mixed = mixedKnowledgeOutcome(t, row, decision);
-  if (mixed)
+  const batch = knowledgeBatchOutcome(t, row, decision);
+  if (batch)
     return {
       verb: "Resolved",
       actor: by?.name,
-      answer: mixed.summary,
-      message: mixed.summary,
+      answer: batch.summary,
+      message: batch.summary,
       channel: channelWords(t, resolution),
-      knowledgeDecisions: mixed.decisions,
-      closingKnowledgeDecision: mixed.closing,
+      knowledgeDecisions: batch.decisions,
+      closingKnowledgeDecision: batch.closing,
     };
   const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
   const answer = resolution.outcome_bare

@@ -52,14 +52,14 @@ For `CreateSpace`, take `lock_tenant_for_person_change` (`FOR NO KEY UPDATE`) be
 For `ChangeSpace` with visibility, Core holds `lock_tenant_for_space_state` (`FOR UPDATE`) when it asks.
 Call `count_private_spaces` on that transaction. It counts archived Private spaces too. Check the target's current visibility before charging for a transition to Private.
 
-`run_write` forwards ordered records. Handed transactions call `finish_write`
-with records and reservation, or empty records and `None` without Core changes.
-Reservations release on drop unless committed. Register
-`record_deletion_purge_functions(entitlements)` to replay file and task
-deletions, including quota release and byte cleanup. Task file uploads scan UTF-8,
-PDF, and (with Office previews) extracted Office text (~200 MB JSON + ~100 MB
-text per `capacity.previews_at_once` blocking step), seal text and hidden runs,
-and purge both; `read_agent_file` returns stripped text (`files.advanced.scanned_text` max) or metadata.
+`run_write` forwards ordered records. `finish_write` takes records and
+reservation, or empty and `None` when Core made no change. Reservations release
+on drop unless committed. `record_deletion_purge_functions` replays file/task
+deletions (quota and bytes). File uploads from people and agents scan UTF-8,
+PDF, and (`office` offered) Office extract jobs (up to ~200 MB parsing JSON,
+then ~100 MB text on a blocking thread per `capacity.previews_at_once` try:
+~800 MB at 4, ~12.8 GB at 64), sealing text/runs and purging both;
+`read_agent_file` returns stripped text (`scanned_text` max) or metadata.
 
 Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name

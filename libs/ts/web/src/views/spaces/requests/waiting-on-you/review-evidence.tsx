@@ -18,15 +18,17 @@ import {
 import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
-import { LtrValue } from "@lorebay/ui/ltr-value";
+import { DotValues, LtrValue } from "@lorebay/ui/ltr-value";
 import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { StatusLabel } from "@lorebay/ui/status-label";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import {
@@ -65,10 +67,10 @@ import {
 } from "../../knowledge/review/change-to-decide";
 import { TakeBack } from "../../knowledge/review/review-change-actions";
 import { redoLine } from "../../knowledge/review/review-model";
-import { declineKnowledge, ReasonForm } from "./decision-reason";
+import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
-import { markedRevision } from "./marked-difference";
+import { markedRevision, textChange } from "./marked-difference";
 import { usePressHold } from "../use-press-hold";
 import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
@@ -77,6 +79,17 @@ type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
 /** Level of the evidence's own heading; its sub-headings sit one below. */
 export type EvidenceHeadingLevel = 2 | 3;
 const headingTags = { 2: "h2", 3: "h3", 4: "h4" } as const;
+export type KnowledgeDeclineDrafts = {
+  get: (id: string, hash: string) => ReasonFieldValue;
+  set: (
+    id: string,
+    hash: string,
+    value: ReasonFieldValue,
+    title: string,
+  ) => void;
+  clear: (id: string, hash: string) => void;
+};
+
 export type KnowledgeReviewActions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (
@@ -696,30 +709,6 @@ function LargeText({
   );
 }
 
-const oneSpace = (text: string) => text.replace(/\s+/gu, " ").trim();
-
-/** The body's marked rows as one comparison, and a change of spacing alone as the server's marks. */
-function textChange(difference: readonly string[]) {
-  const spacing: string[] = [];
-  const body: { before: string; after: string }[] = [];
-  for (const row of difference) {
-    const { before, after, marked } = markedRevision(row);
-    if (!marked) continue;
-    // DiffView drops line breaks, so a change of spacing alone keeps the server's marks.
-    if (oneSpace(before) === oneSpace(after)) spacing.push(row);
-    else body.push({ before, after });
-  }
-  return {
-    spacing,
-    body: body.length
-      ? {
-          before: body.map(({ before }) => before).join("\n\n"),
-          after: body.map(({ after }) => after).join("\n\n"),
-        }
-      : undefined,
-  };
-}
-
 type Proposal = Extract<
   DecisionReview,
   { kind: "knowledge" }
@@ -838,6 +827,7 @@ export function KnowledgeProposal({
   canDecline = false,
   takeBack,
   suspended,
+  declineDrafts,
   around,
   sheet,
   headingLevel = 3,
@@ -859,10 +849,28 @@ export function KnowledgeProposal({
   canDecline?: boolean;
   takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
+  declineDrafts?: KnowledgeDeclineDrafts;
 }) {
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
+  const [localDraft, setLocalDraft] = useState<ReasonFieldValue>(emptyReason);
+  const declineDraft =
+    declineDrafts?.get(proposal.id, proposal.change.hash) ?? localDraft;
+  const setDeclineDraft = (value: ReasonFieldValue) => {
+    if (declineDrafts)
+      declineDrafts.set(
+        proposal.id,
+        proposal.change.hash,
+        value,
+        proposal.title,
+      );
+    else setLocalDraft(value);
+  };
+  const clearDeclineDraft = () => {
+    if (declineDrafts) declineDrafts.clear(proposal.id, proposal.change.hash);
+    else setLocalDraft(emptyReason);
+  };
   const tooSoon = usePressHold(decidable ?? proposal.id);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
@@ -934,9 +942,16 @@ export function KnowledgeProposal({
   }
   const state = proposal.state !== "open" && (
     <span className={css.sectionMeta}>
-      {t("web.requestReview.evidence.proposalState", {
-        state: proposal.state,
-      })}
+      <DotValues
+        leads
+        values={[
+          t("web.requestReview.evidence.proposalState", {
+            state: proposal.state,
+          }),
+          proposal.decidedBy,
+          proposal.rejectReason,
+        ]}
+      />
     </span>
   );
   const facts = proposalFacts(proposal, {
@@ -1117,7 +1132,7 @@ export function KnowledgeProposal({
           />
         )}
       </ChangeToDecide>
-      {declining && decline ? (
+      {declining && declines ? (
         <div inert={suspended}>
           <ReasonForm
             form={{
@@ -1132,18 +1147,34 @@ export function KnowledgeProposal({
             phone={phone}
             stacked={phone}
             size="compact"
+            draft={{
+              value: declineDraft,
+              focus: true,
+              onValueChange: setDeclineDraft,
+            }}
             send={(reason, choice) => {
-              decline(reason, {
+              clearDeclineDraft();
+              declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
               });
               close(around?.named ? { current: paneHeading() } : heading);
             }}
             cancel={() => {
+              clearDeclineDraft();
               close(declineButton);
             }}
           />
         </div>
+      ) : !declines && declineDraft.text.trim() ? (
+        <UnsentWords
+          words={declineDraft.text}
+          phone={phone}
+          onDismiss={() => {
+            clearDeclineDraft();
+            setDeclining(false);
+          }}
+        />
       ) : (
         (approve || declines || takeBack) && (
           <div
@@ -1635,6 +1666,7 @@ export function SelectedReview({
   phone,
   knowledge,
   knowledgeSuspended,
+  declineDrafts,
   headShown,
   sheet,
 }: {
@@ -1643,6 +1675,7 @@ export function SelectedReview({
   phone: boolean;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  declineDrafts?: KnowledgeDeclineDrafts;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
   /** Bands what is decided on the request's sheet, with its why after the band. */
@@ -1703,6 +1736,7 @@ export function SelectedReview({
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
           suspended={knowledgeSuspended}
+          declineDrafts={declineDrafts}
         />
       ));
       return (

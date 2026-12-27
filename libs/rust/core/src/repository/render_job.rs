@@ -301,7 +301,7 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
         let column = match scope.kind {
             ScopeKind::Tenant => Column::TenantId,
             ScopeKind::Space => Column::SpaceId,
-            ScopeKind::Record => Column::TaskId,
+            ScopeKind::Record => Column::RecordId,
             ScopeKind::File => Column::FileId,
             ScopeKind::Version => Column::VersionId,
             _ => return Ok(Vec::new()),
@@ -366,7 +366,7 @@ fn pending(pairs: &[(&str, &str)]) -> Select<Entity> {
         [
             Column::TenantId,
             Column::SpaceId,
-            Column::TaskId,
+            Column::RecordId,
             Column::FileId,
             Column::VersionId,
         ],

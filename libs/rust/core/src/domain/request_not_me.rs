@@ -19,7 +19,8 @@ use super::request_decide::{
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, relay_words};
 use super::short_links::request_short_link;
-use super::task_leases::{DueVoids, reconcile_request_at};
+use super::task_leases::{DueVoids, reconcile_request_at, reopened_wait_start};
+use super::task_offers::taker;
 use super::{PersonRequestError, PersonRequestPerson, RequestHold};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
@@ -426,6 +427,7 @@ impl NotMeReadContext {
             state.voided_by = Some(PersonRequestPerson {
                 id: self.reader.id.to_string(),
                 name: self.reader.name.clone(),
+                former: false,
             });
             return;
         }
@@ -470,6 +472,7 @@ fn not_me_state(
         voided_by: relay.voided_by.map(|id| PersonRequestPerson {
             id: id.to_string(),
             name: reader.name.clone(),
+            former: false,
         }),
         hold: None,
     };
@@ -487,7 +490,7 @@ fn not_me_state(
             short_link: request_short_link(settings, &request.link_token),
         }));
         state.decision = Some(relay.id.to_string());
-        state.mode = Some(not_me_mode(&request.kind, &relay.operation).into());
+        state.mode = Some(not_me_mode(request, &relay.operation).into());
     }
     Ok(state)
 }
@@ -510,8 +513,9 @@ fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry 
     }
 }
 
-fn not_me_mode(kind: &str, operation: &str) -> &'static str {
-    if kind == "goal_proposal"
+fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
+    if request.kind == "goal_proposal"
+        || request.take_option_id.is_some()
         || matches!(
             operation,
             "accept_task" | "return_task" | "decline_task" | "confirm_goal"
@@ -636,6 +640,9 @@ pub async fn not_me_request(
             (&relay, step, input),
         ))
         .await;
+    }
+    if observed.take_option_id.is_some() {
+        return not_me_offer(write, caller, target, (&relay, step, input)).await;
     }
     if observed.kind != "knowledge" {
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
@@ -915,6 +922,99 @@ async fn not_me_decision(
     not_me_result(write, caller, &parent, removed).await
 }
 
+/// Withdraws an answered task offer after the recipient confirms what taking it back does.
+async fn not_me_offer(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    target: super::PersonRequestTarget<'_>,
+    (recorded, step, input): (&relay::Model, NotMeStep, NotMeRequestInput),
+) -> Result<super::DecidedRequest, PersonRequestError> {
+    let prep = prepare_preview_not_me(
+        write,
+        caller,
+        target,
+        (recorded, step, input.quote.as_deref(), "offer"),
+    )
+    .await?;
+    if prep.row.status != "resolved" || prep.row.decision_id != Some(prep.relay.id) {
+        return Err(PersonRequestError::NotFound);
+    }
+    let preview = offer_preview_lines(write, &prep.row).await?;
+    let removed = finish_preview_not_me(
+        write,
+        caller,
+        (&prep.row, &prep.relay, prep.sign_in),
+        input,
+        preview,
+    )
+    .await?;
+    let at = write.now_millis()?;
+    let before = prep.row.clone();
+    let parent = reopen_request(write, prep.row, prep.relay.person_id, at).await?;
+    record_void(write, caller, (&before, &parent), (prep.relay, at)).await?;
+    queue_offer_void_withdrawal(write, &parent, at)?;
+    reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
+    not_me_result(write, caller, &parent, removed).await
+}
+
+async fn offer_preview_lines(
+    write: &crate::Write<'_>,
+    row: &request::Model,
+) -> Result<Vec<Message>, PersonRequestError> {
+    let request = Value::Text(format_key(
+        KeyKind::Request,
+        row.number.ok_or(PersonRequestError::NotFound)?,
+    ));
+    let mut lines = vec![message!(
+        messages,
+        "request-take-back-withdraws-offer",
+        request = request
+    )];
+    let Some(task_id) = row.from_task_id.filter(|_| !row.from_task_deleted) else {
+        return Ok(lines);
+    };
+    let Some(task) = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&task_id.to_string())
+        .await?
+    else {
+        return Ok(lines);
+    };
+    let task_key = Value::Text(format_key(KeyKind::Task, task.number));
+    if taker(row).is_some() && task.state == "planned" {
+        let current = PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .latest_offer_for_task(task.tenant_id, task.id)
+            .await?
+            .filter(|latest| latest.created_at >= task.state_changed_at);
+        if current.is_some_and(|latest| latest.id == row.id) {
+            lines.push(message!(
+                messages,
+                "request-take-back-releases-offer",
+                task = task_key
+            ));
+        }
+    } else if row.resolution_option_id == row.take_option_id
+        && row.waits_on == Some(task.person_id)
+        && matches!(task.state.as_str(), "working" | "waiting")
+    {
+        let state = Value::Message(message!(
+            messages,
+            "request-task-state",
+            state = Value::Text(task.state.clone())
+        ));
+        lines.push(message!(
+            messages,
+            "request-take-back-keeps-claim",
+            task = task_key,
+            state = state
+        ));
+    }
+    Ok(lines)
+}
+
 pub(super) struct PreviewedNotMe {
     pub sign_in: Option<RelaySignIn>,
     pub row: request::Model,
@@ -1095,6 +1195,8 @@ pub(super) async fn settle_void(
     let (decision, holder, at) = (relay.id, hold.holder_person_id, deadline.timestamp_millis());
     let before = row.clone();
     let knowledge = relay.operation == "decline_knowledge";
+    // Reopening clears the decision time used to detect a gap between blockers.
+    let wait_started_at = Box::pin(reopened_wait_start(write, row)).await?;
     let parent = if knowledge {
         let (proposal, entry) = declined_child(write, &relay).await?;
         reopen_decline(
@@ -1129,7 +1231,7 @@ pub(super) async fn settle_void(
     queue_offer_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
     if !knowledge {
-        reconcile_request_at(write, &parent, at, DueVoids::Leave).await?;
+        reconcile_request_at(write, &parent, at, DueVoids::Leave { wait_started_at }).await?;
     }
     *row = parent;
     Ok(())

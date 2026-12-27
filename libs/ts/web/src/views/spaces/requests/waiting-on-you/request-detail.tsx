@@ -3,6 +3,7 @@
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { DiffView } from "@lorebay/ui/diff-view";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { FactList } from "@lorebay/ui/fact-list";
@@ -21,6 +22,7 @@ import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
+  viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { needsStepUp, requestHref, shownTarget } from "../request";
@@ -39,9 +41,12 @@ import {
   type RefObject,
 } from "react";
 import { useTranslations } from "#translator";
+import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
+import { markedRevision, textChange } from "./marked-difference";
 import {
   DecisionActions,
   DecisionEvidence,
@@ -57,7 +62,11 @@ import type {
   Request,
   Settled,
 } from "../request";
-import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
+import {
+  SelectedReview,
+  type KnowledgeDeclineDrafts,
+  type KnowledgeReviewActions,
+} from "./review-evidence";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
@@ -183,6 +192,48 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const [declineDraft, setDeclineDraft] = useState(emptyReason);
+  const [knowledgeDrafts, setKnowledgeDrafts] = useState<
+    Readonly<
+      Record<
+        string,
+        { requestId: string; title: string; value: ReasonFieldValue }
+      >
+    >
+  >({});
+  const knowledgeKey = (id: string, hash: string) =>
+    viewStateKey(request.id, id, hash);
+  const drop = (key: string) => (c: typeof knowledgeDrafts) =>
+    Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
+  const declineDrafts: KnowledgeDeclineDrafts = {
+    get: (id, hash) =>
+      knowledgeDrafts[knowledgeKey(id, hash)]?.value ?? emptyReason,
+    set: (id, hash, value, title) => {
+      const key = knowledgeKey(id, hash);
+      setKnowledgeDrafts(
+        value.text || value.selectedId
+          ? (c) => ({ ...c, [key]: { requestId: request.id, title, value } })
+          : drop(key),
+      );
+    },
+    clear: (id, hash) => {
+      setKnowledgeDrafts(drop(knowledgeKey(id, hash)));
+    },
+  };
+  const shownProposals = new Set(
+    request.review?.kind === "knowledge" && !request.reviewError
+      ? request.review.proposals.map((item) =>
+          knowledgeKey(item.id, item.change.hash),
+        )
+      : [],
+  );
+  const goneKnowledgeDrafts = Object.entries(knowledgeDrafts).flatMap(
+    ([key, entry]) =>
+      entry.requestId === request.id &&
+      entry.value.text.trim() &&
+      !shownProposals.has(key)
+        ? [{ key, ...entry }]
+        : [],
+  );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
   if (declineDraft.text && outcome && !writesClosed)
@@ -209,7 +260,13 @@ export function RequestDetail({
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
   const keepingDraft =
-    hasDraft || keptAnswer || (approval && Boolean(declineDraft.text));
+    hasDraft ||
+    keptAnswer ||
+    goneKnowledgeDrafts.length > 0 ||
+    Object.values(knowledgeDrafts).some(
+      (entry) => entry.requestId === request.id && entry.value.text.trim(),
+    ) ||
+    (approval && Boolean(declineDraft.text));
   useEffect(
     () => (keepingDraft ? holdMove() : undefined),
     [keepingDraft, holdMove],
@@ -554,13 +611,63 @@ export function RequestDetail({
         <>
           {why}
           <strong>{outcome.message}</strong>
-          <ul className={css.knowledgeDecisions}>
-            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
-              <li key={id} dir="auto">
-                <DotValues leads values={[words, actor, reason]} />
-              </li>
-            ))}
+          <ul className={css.knowledgeDecisions} role="list">
+            {outcome.knowledgeDecisions.map(
+              ({ id, words, actor, reason, difference }) => {
+                const handled = request.removedKnowledge?.some(
+                  (item) => item.id === id,
+                );
+                const { spacing, body } =
+                  !handled && difference
+                    ? textChange(difference)
+                    : { spacing: [], body: undefined };
+                const notes =
+                  !handled && difference
+                    ? difference
+                        .filter((line) => !markedRevision(line).marked)
+                        .map((line) => markedRevision(line).after)
+                    : [];
+                return (
+                  <li key={id} dir="auto">
+                    <span>
+                      <DotValues leads values={[words, actor, reason]} />
+                    </span>
+                    {notes.map((line, index) => (
+                      <p key={index} className={css.subdued} dir="auto">
+                        {line}
+                      </p>
+                    ))}
+                    {body && (
+                      <DiffView
+                        path=""
+                        title=""
+                        entries={request.knowledgeEntries}
+                        changes={[{ byline: null, body }]}
+                        surface="embedded"
+                        context="folded"
+                        header="legend"
+                        headingLevel={2}
+                      />
+                    )}
+                    {spacing.map((line, index) => (
+                      <p key={index} className={css.subdued} dir="auto">
+                        {line}
+                      </p>
+                    ))}
+                  </li>
+                );
+              },
+            )}
           </ul>
+          {!request.review &&
+            !request.reviewError &&
+            !!request.removedKnowledge?.length && (
+              <RemovedKnowledgeEvidence
+                request={request}
+                navigation={navigation}
+                showHeading
+              />
+            )}
         </>
       ) : request.review || request.reviewError ? (
         <SelectedReview
@@ -569,8 +676,16 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          declineDrafts={declineDrafts}
           headShown
           sheet={{ why }}
+        />
+      ) : request.removedKnowledge?.length ? (
+        <RemovedKnowledgeEvidence
+          request={request}
+          navigation={navigation}
+          why={why}
+          showHeading={!request.target.objectKey}
         />
       ) : changes ? (
         <>
@@ -604,6 +719,17 @@ export function RequestDetail({
           sheet={{ why }}
         />
       )}
+      {goneKnowledgeDrafts.map(({ key, title, value }) => (
+        <UnsentWords
+          key={key}
+          title={title}
+          words={value.text}
+          phone={phone}
+          onDismiss={() => {
+            setKnowledgeDrafts(drop(key));
+          }}
+        />
+      ))}
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (
@@ -703,6 +829,86 @@ export function RequestDetail({
   );
 }
 
+function RemovedKnowledgeEvidence({
+  request,
+  navigation,
+  why,
+  showHeading = false,
+}: {
+  request: Request;
+  navigation: RouteNavigation;
+  why?: ReactNode;
+  showHeading?: boolean;
+}) {
+  const t = useTranslations();
+  const base = useContext(FrameWebBase);
+  const removed = request.removedKnowledge;
+  if (!removed?.length) return null;
+  return (
+    <>
+      {removed.map((item, index) => {
+        const href = allowedRouteHref(
+          base,
+          navigation,
+          item.href,
+          ["knowledge", "request"],
+          { spaceId: request.target.spaceId },
+        );
+        const heading = showHeading && (
+          <p className={css.evidence} dir="auto">
+            {item.key && (
+              <>
+                <LtrValue>{item.key}</LtrValue>{" "}
+              </>
+            )}
+            <bdi>{item.title}</bdi>
+          </p>
+        );
+        return (
+          <ChangeToDecide
+            key={item.id}
+            sheet={{
+              heading: heading || undefined,
+              why: index === removed.length - 1 ? why : undefined,
+            }}
+            facts={{
+              rule: item.rule ? "stops" : undefined,
+              removes: true,
+            }}
+          >
+            {item.body && (
+              <DiffView
+                path=""
+                title=""
+                entries={request.knowledgeEntries}
+                changes={[
+                  { byline: null, body: { before: item.body, after: "" } },
+                ]}
+                surface="embedded"
+                context={item.rule ? "full" : "folded"}
+                header="legend"
+                headingLevel={2}
+              />
+            )}
+            {href && (
+              <p className={css.evidence}>
+                <Link
+                  href={href}
+                  onClick={(event) => {
+                    followRouteLink(event, href, navigation.onNavigate);
+                  }}
+                >
+                  {t("web.requests.resolved.viewHistory")}
+                </Link>
+              </p>
+            )}
+          </ChangeToDecide>
+        );
+      })}
+    </>
+  );
+}
+
 export function RequestReference({
   request,
   space,
@@ -720,6 +926,7 @@ export function RequestReference({
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
+    !target.history &&
     request.targetRequestId &&
     isReleased("focused_view", navigation.released)
       ? requestHref({ ...request, target: { ...target, href: targetHref } })

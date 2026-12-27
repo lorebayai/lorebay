@@ -30,6 +30,7 @@ enum RenderJob {
     Parts,
     PersonSignInId,
     Reason,
+    RecordId,
     RecordedAt,
     RenditionKind,
     RenditionSize,
@@ -37,7 +38,6 @@ enum RenderJob {
     SpaceId,
     State,
     Table,
-    TaskId,
     TenantId,
     UpdatedAt,
     VersionId,
@@ -49,9 +49,9 @@ impl MigrationTrait for Migration {
         manager.create_table(render_job()).await?;
         for entry in [
             index(
-                "render_job_task_id_idx",
+                "render_job_record_id_idx",
                 RenderJob::Table,
-                [RenderJob::TaskId],
+                [RenderJob::RecordId],
             ),
             index(
                 "render_job_file_id_idx",
@@ -88,7 +88,7 @@ fn render_job() -> TableCreateStatement {
         .primary_key(Index::create().name("render_job_pkey").col(Id))
         .col(uuid(TenantId))
         .col(uuid(SpaceId))
-        .col(uuid(TaskId))
+        .col(uuid(RecordId))
         .col(uuid(FileId))
         .col(uuid(VersionId))
         .col(text(RenditionKind))

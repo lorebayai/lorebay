@@ -1036,9 +1036,8 @@ fn map_renderer_runs(runs: &[ExtractedRun]) -> Vec<TextHiddenRun> {
             start: run.start,
             end: run.end,
             kind: match run.kind {
-                HiddenKind::BackgroundColor | HiddenKind::HiddenStyle => {
-                    TextHiddenKind::HiddenStyle
-                }
+                HiddenKind::BackgroundColor => TextHiddenKind::BackgroundColor,
+                HiddenKind::HiddenStyle => TextHiddenKind::HiddenStyle,
                 HiddenKind::BidiControl => TextHiddenKind::BidiControl,
                 HiddenKind::HtmlComment => TextHiddenKind::HtmlComment,
                 HiddenKind::OffPage => TextHiddenKind::OffPage,

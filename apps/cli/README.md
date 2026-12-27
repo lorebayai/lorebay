@@ -11,7 +11,7 @@ From the repo root (installed `lorebay` replaces `cargo run -p lorebay-cli --`):
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status # or: profile show --json
-cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York --email sam@example.com
+cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
 cargo run -p lorebay-cli -- namespace list
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha
@@ -85,7 +85,7 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
-Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.
+Downloads save in `--to`; `--replace` overwrites; `goal check --file` attaches evidence to a check and `file remove` removes a check file.
 Knowledge opens old paths with the current path in `moved_notice`; History shows
 path/title changes. `--name` sets the title; `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.

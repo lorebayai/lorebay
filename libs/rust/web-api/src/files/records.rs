@@ -175,7 +175,7 @@ pub(crate) struct LiveFileDetailResponse {
     #[schema(required = true)]
     task: Option<FileTaskResponse>,
     #[schema(required = true)]
-    attached_to: Option<serde_json::Value>,
+    attached_to: Option<lorebay_core::FileAttachment>,
     versions: Vec<FileVersionResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hidden_runs: Option<u64>,

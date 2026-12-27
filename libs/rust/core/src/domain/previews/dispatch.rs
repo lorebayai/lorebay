@@ -146,18 +146,12 @@ impl Attempt {
                 &self.state,
                 &self.streams,
                 &self.job,
-                (
-                    self.id,
-                    &self.grant,
-                    deadline,
-                    &self.outage,
-                    &self.called,
-                ),
+                (self.id, &self.grant, deadline, &self.outage, &self.called),
             )
             .await;
         }
         let deadline = Instant::now() + self.state.settings().core.files.preview_time;
-        let Some(converted) = self.until(deadline, self.convert()).await else {
+        let Some(converted) = until(&self.context, deadline, self.convert()).await else {
             return Ok(());
         };
         // Told before the job is settled and its place is free, so the next claim sees it.
@@ -182,7 +176,7 @@ impl Attempt {
                 return Ok(());
             }
             let storing = self.store(&version, bound, rendition);
-            self.until(deadline, storing).await
+            until(&self.context, deadline, storing).await
         };
         let facts = match stored {
             None => return Ok(()),
@@ -250,7 +244,7 @@ impl Attempt {
             version,
             (self.location.clone(), size),
         );
-        match self.until(deadline, async { Ok(work.await) }).await? {
+        match until(&self.context, deadline, async { Ok(work.await) }).await? {
             Ok(prepared) => Some(prepared),
             Err(_) => {
                 tracing::warn!(
@@ -279,21 +273,23 @@ impl Attempt {
             self.outage.lock().await.answered(epoch);
         }
     }
+}
 
-    /// Runs `work` within the attempt's budget; `None` when the job is stopping.
-    async fn until<T>(
-        &self,
-        deadline: Instant,
-        work: impl Future<Output = Result<T, AttemptFailure>>,
-    ) -> Option<Result<T, AttemptFailure>> {
-        tokio::select! {
-            () = self.context.stopped() => None,
-            done = timeout_at(deadline, work) => Some(
-                done.unwrap_or_else(|error| Err(AttemptFailure::Failed(error.into()))),
-            ),
-        }
+/// Runs `work` within the attempt's budget; `None` when the job is stopping.
+pub(super) async fn until<T>(
+    context: &JobContext,
+    deadline: Instant,
+    work: impl Future<Output = Result<T, AttemptFailure>>,
+) -> Option<Result<T, AttemptFailure>> {
+    tokio::select! {
+        () = context.stopped() => None,
+        done = timeout_at(deadline, work) => Some(
+            done.unwrap_or_else(|error| Err(AttemptFailure::Failed(error.into()))),
+        ),
     }
+}
 
+impl Attempt {
     /// The job's version, its rendition's byte bound and the rendition on its way.
     async fn convert(&self) -> Result<(version::Model, u64, RenditionStream), AttemptFailure> {
         use PreviewFileKind::{Code, Csv, Image, Json, Markdown, PlainText, Svg};
@@ -595,7 +591,12 @@ async fn claim_attempts(
                 } else {
                     outage.lock().await.claimed(Instant::now())
                 };
-                spawn_attempt(attempts, (context, state, streams, outage), (job, id, location, grant), probe);
+                spawn_attempt(
+                    attempts,
+                    (context, state, streams, outage),
+                    (job, id, location, grant),
+                    probe,
+                );
             }
         }
     }
@@ -604,7 +605,12 @@ async fn claim_attempts(
 
 fn spawn_attempt(
     attempts: &mut JoinSet<()>,
-    (context, state, streams, outage): (&JobContext, &LibraryState, &FileStreams, &Arc<Mutex<Outage>>),
+    (context, state, streams, outage): (
+        &JobContext,
+        &LibraryState,
+        &FileStreams,
+        &Arc<Mutex<Outage>>,
+    ),
     (job, id, location, grant): (render_job::Model, Uuid, Location, Secret<String>),
     probe: Option<u64>,
 ) {
