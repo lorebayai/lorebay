@@ -152,7 +152,9 @@ export function OfferDialog({
     : undefined;
   const refusal =
     available && person && people?.length && !eligible
-      ? t("web.taskOffer.dialog.personUnavailable")
+      ? t("web.taskOffer.dialog.personUnavailable", {
+          name: `\u2068${person.name}\u2069`,
+        })
       : (error ??
         (!available ? t("web.taskOffer.dialog.unavailable") : undefined));
   const byAgent = mode === "by_agent";

@@ -9,7 +9,7 @@
     "noMatch": "No matching people.",
     "noPeople": "Nobody else in this space can take it.",
     "peopleFailed": "Couldn’t load the people in this space.",
-    "personUnavailable": "That person can no longer take this task. Choose someone else.",
+    "personUnavailable": "{name} can no longer take this task. Choose someone else.",
     "note": "Note (optional)",
     "send": "Send offer",
     "cancel": "Cancel",
